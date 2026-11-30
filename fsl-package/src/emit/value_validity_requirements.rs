@@ -942,6 +942,10 @@ pub(super) fn rows(
             Capability::Composition => CapabilityKind::Composition,
             Capability::ProbabilisticSatisfaction => CapabilityKind::ProbabilisticSatisfaction,
             Capability::Schedulability => CapabilityKind::Schedulability,
+            // Not a seam: `Capability::applies_to_declaration` is the one
+            // the probe reports; the crates above this one must compile.
+            #[cfg(seam_probe)]
+            Capability::__SeamProbe => unreachable!("never constructed outside the probe build"),
         };
         let claim_id =
             emitted

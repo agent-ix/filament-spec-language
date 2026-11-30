@@ -505,6 +505,7 @@ fn enumerate(
 /// FR-634 "Invariant findings": the entry for one `finding` seen at
 /// `position` of trace `trace`, `None` for a finding that is not an
 /// invariant's.
+#[implements("FR-634-AC-6")]
 fn finding_value(
     finding: &ModelFinding,
     trace: usize,
@@ -536,7 +537,7 @@ fn finding_value(
     entry.insert("invariant".to_owned(), json!(clause));
     entry.insert(
         "self".to_owned(),
-        serde_json::from_str(&text).map_err(|_| SimulationFault::Fault)?,
+        fsl_replay::shared_wire::typed_value_wire(&text).map_err(|_| SimulationFault::Fault)?,
     );
     entry.insert("trace".to_owned(), json!(trace.to_string()));
     entry.insert("position".to_owned(), json!(position.to_string()));

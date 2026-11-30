@@ -403,20 +403,18 @@ fn the_leaky_witness_exhausted_counterexample_replays_to_its_empty_set() {
     let world = opaque_over(Vault::Leaky);
     let counterexample = exhausted();
     let explored = world.explore_witness();
-    let start = explored
+    let start_id = explored
         .graph
         .initial()
         .get(counterexample.traces[0].initial as usize)
-        .and_then(|id| explored.graph.state(*id))
+        .copied()
         .expect("the trace starts at an initial product state");
+    let start = &explored.states[start_id.index()];
     assert_eq!(
-        (
-            high(&start.state.components[0]),
-            low(&start.state.components[0])
-        ),
+        (high(&start.components[0]), low(&start.components[0])),
         (0, 0)
     );
-    assert_eq!(members(&start.state), [(1, 0)]);
+    assert_eq!(members(start), [(1, 0)]);
     assert_eq!(
         world.replay(&counterexample).expect("the replay settles"),
         ModelTraceSettlement::Reproduced {

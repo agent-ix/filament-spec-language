@@ -3,6 +3,7 @@
 //! FR-273-AC-51 compile-resolution assertion for the shared evaluation interface.
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use ix_trace_rs::trace;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[test]
@@ -12,23 +13,8 @@ fn evaluation_location_interface_resolves_from_semantic_value_owner() {
 
     resolved_types(None, None);
 
-    let dependency_dir = std::env::current_exe()
-        .expect("test executable path")
-        .parent()
-        .expect("test executable directory")
-        .to_owned();
-    let semantic_value_rlib = std::fs::read_dir(&dependency_dir)
-        .expect("dependency directory")
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .find(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| {
-                    name.starts_with("libfilament_semantic_value-") && name.ends_with(".rlib")
-                })
-        })
-        .expect("compiled filament-semantic-value rlib");
+    let dependency_dirs = dependency_dirs();
+    let semantic_value_rlib = semantic_value_rlib(&dependency_dirs);
     let temp_dir = std::env::temp_dir().join(format!("fsl-fr273-ac51-{}", std::process::id()));
     std::fs::create_dir_all(&temp_dir).expect("temporary compile-fail directory");
 
@@ -50,8 +36,11 @@ fn evaluation_location_interface_resolves_from_semantic_value_owner() {
                 "filament_semantic_value={}",
                 semantic_value_rlib.display()
             ))
-            .arg("-L")
-            .arg(format!("dependency={}", dependency_dir.display()))
+            .args(
+                dependency_dirs
+                    .iter()
+                    .flat_map(|dir| ["-L".to_owned(), format!("dependency={}", dir.display())]),
+            )
             .arg("--out-dir")
             .arg(&temp_dir)
             .output()
@@ -68,4 +57,63 @@ fn evaluation_location_interface_resolves_from_semantic_value_owner() {
     }
 
     std::fs::remove_dir_all(temp_dir).expect("remove temporary compile-fail directory");
+}
+
+/// Every directory of the profile this test was built under that holds
+/// compiled dependencies: `deps/`, and each `build/<package>/<hash>/out/` of
+/// Cargo's per-unit build-directory layout.
+fn dependency_dirs() -> Vec<PathBuf> {
+    let exe = std::env::current_exe().expect("test executable path");
+    let profile = exe
+        .ancestors()
+        .find(|dir| dir.join("build").is_dir() || dir.join("deps").is_dir())
+        .expect("the test executable lies under a Cargo profile directory")
+        .to_owned();
+    let mut dirs = Vec::new();
+    let deps = profile.join("deps");
+    if deps.is_dir() {
+        dirs.push(deps);
+    }
+    for package in read_dirs(&profile.join("build")) {
+        for unit in read_dirs(&package) {
+            let out = unit.join("out");
+            if out.is_dir() {
+                dirs.push(out);
+            }
+        }
+    }
+    dirs
+}
+
+fn read_dirs(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .filter(|path| path.is_dir())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The most recently built `filament-semantic-value` rlib among `dirs`.
+fn semantic_value_rlib(dirs: &[PathBuf]) -> PathBuf {
+    dirs.iter()
+        .flat_map(|dir| std::fs::read_dir(dir).into_iter().flatten())
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    name.starts_with("libfilament_semantic_value-") && name.ends_with(".rlib")
+                })
+        })
+        .max_by_key(|path| {
+            std::fs::metadata(path)
+                .and_then(|meta| meta.modified())
+                .ok()
+        })
+        .expect("compiled filament-semantic-value rlib")
 }

@@ -1488,8 +1488,8 @@ fn same_mean_time_choice(
     use crate::exact_probabilistic::ProductAction;
     match (left, right) {
         (ProductAction::Identity(left), ProductAction::Identity(right)) => left == right,
-        (ProductAction::PostState(_), ProductAction::PostState(_))
-        | (ProductAction::TerminalStutter, ProductAction::TerminalStutter)
+        (ProductAction::PostState(left), ProductAction::PostState(right)) => left == right,
+        (ProductAction::TerminalStutter, ProductAction::TerminalStutter)
         | (ProductAction::UnitDelay, ProductAction::UnitDelay)
         | (ProductAction::EnterIdleDelay, ProductAction::EnterIdleDelay)
         | (ProductAction::EnterIdleTail, ProductAction::EnterIdleTail)

@@ -3435,12 +3435,12 @@ fn package_clause_selection_outcomes(
                     .is_some()
             {
                 let temporal = &actual.1["disposition"]["temporal"];
-                if temporal["kind"] == "violated" {
-                    assert_eq!(temporal["counterexample"]["trace"], "model", "{}", actual.1);
-                } else {
-                    assert_eq!(temporal["kind"], "undefined", "{}", actual.1);
-                    assert!(temporal.get("counterexample").is_none());
-                }
+                assert!(
+                    temporal["kind"] == "violated" || temporal["kind"] == "undefined",
+                    "{}",
+                    actual.1
+                );
+                assert_eq!(temporal["counterexample"]["trace"], "model", "{}", actual.1);
                 let mut malformed = actual.1.clone();
                 malformed["disposition"]["temporal"]["counterexample"] = Value::Null;
                 assert!(fsl_replay::spine::read_native_run_result(
@@ -3633,7 +3633,8 @@ fn a_model_counterexample_keeps_a_non_conforming_admitted_binding() {
         "observations": {snapshot_identity.as_str(): "s.json"}});
     let expected = json!({
         "type": "reference",
-        "identity": "a",
+        // FSpec FR-181: the UTF-8 byte of the key "a".
+        "identity": "61",
         "object_type": {"owner_effective_type": null, "original": {
             "package": "example/config-version", "node": identity("Published")}},
         "universe": {"package": "example/config-version", "ordinal": 0,

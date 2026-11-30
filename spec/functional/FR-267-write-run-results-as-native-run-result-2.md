@@ -379,7 +379,7 @@ FR-093-AC-5/6's closed, complete scope with no activation.
 | `inactive` | A closed, complete scope (a lasso or a closed finite trace) of a guarded clause whose every delivery has a false guard (FSpec FR-093-AC-5/6) | none | `success`, absent, `closed-scope` | absent |
 | `holds` | `Completed(true)` | none | `success`, `true`, `closed-scope` | absent |
 | `violated` | `Completed(false)` | `position`, `counterexample` | `violation`, `false`, `closed-scope` | absent |
-| `undefined` | `Undefined` with a kernel or family cause | `position`, `counterexample` (may be absent for a model trace's `Undefined`, FR-330) | `violation`, `false`, `closed-scope` | `{"kind": "undefined", "reason": R}`, `R` the undefined value's FR-100 reason |
+| `undefined` | `Undefined` with a kernel or family cause | `position`, `counterexample` | `violation`, `false`, `closed-scope` | `{"kind": "undefined", "reason": R}`, `R` the undefined value's FR-100 reason |
 | `insufficient-data` | `InsufficientData` (FR-327) | `position`, `count`, `min_count` | `undefined`, absent, `unavailable` | `{"kind": "undefined", "reason": "insufficient-data"}` |
 | `pending` | `Pending`, including FR-501's guarded scope with no activation that is open or not complete (FR-044 `unknown`) | none | `pending`, absent, `unsettled` | absent |
 | `pending-window` | FR-501's `Pending` of a finite-window activation | `position`, `deadline` | `pending`, absent, `unsettled` | absent |
@@ -458,8 +458,8 @@ FR-093-AC-5/6's closed, complete scope with no activation.
   there. An observed run whose `Undefined` verdict has no recorded first
   undefined reading at its position, or any `Completed(false)` violation
   whose counterexample is absent, is reported as an internal failure rather
-  than written without one. The model `Undefined` exception below preserves
-  its existing cause and position without requiring an observed witness.
+  than written without one. A model run's `Undefined` carries its model-arm
+  counterexample (FR-330-AC-21), under the same rule.
   `interval` for `violated` is the `{"lower", "upper"}` decimal strings
   (`upper` `"*"` when open) of the first operator, in operator order, that
   carries a step interval; a time-bounded operator's interval is in clock
@@ -468,8 +468,8 @@ FR-093-AC-5/6's closed, complete scope with no activation.
 - For a `TraceInput::Model` result, `counterexample` SHALL use FSpec
   FR-364's model arm and the existing native `interval` member. The pinned
   backend-provider schema's `TemporalCounterexample`, `ModelStep`, `State`
-  and `TransitionIdentity` definitions specify the model members, subject
-  only to the current native reference exception below: non-null
+  and `TransitionIdentity` definitions specify the model members, with
+  references as the model reference encoding below writes them: non-null
   `initial_state` in `Count` form; non-null `over_binding` holding the actual
   typed reference for this authored clause; and closed steps
   `{transition, post_state}`, with `post_state` the closed `{key}` containing
@@ -482,48 +482,34 @@ FR-093-AC-5/6's closed, complete scope with no activation.
   or unvalidated request keys. `trace_position` retains the report's
   `position`, never a model serializer's default. A carried undefined model
   envelope names `state_key` in place of `document` or `sample` and retains
-  the actual truncated prefix, locus and cause. A model trace's `Undefined`
-  MAY omit `counterexample` while keeping its reason and position; a
-  `violated` row SHALL always carry one. This authored-clause binding rule
+  the actual truncated prefix, locus and cause. A `violated` row and an
+  `undefined` row SHALL always carry `counterexample`, and the strict reader
+  SHALL refuse either row without it, naming the member. This authored-clause binding rule
   does not change the null binding of FSpec's generic deadlock arm, which is
   not a temporal clause-run result.
-- **Current native temporal model reference encoding.** At model
-  `over_binding`, transition `receiver`, and references in transition
-  `arguments` (including recursively nested typed values), the writer and
-  strict reader SHALL use the existing native producer's closed object
-  `{"type":"reference","universe":U,"object_type":E,"identity":S}`.
+- **Temporal model reference encoding.** At model `over_binding`,
+  transition `receiver`, and references in transition `arguments`
+  (including recursively nested typed values), the writer and strict reader
+  SHALL use FSpec FR-181's closed object
+  `{"type":"reference","universe":U,"object_type":E,"identity":H}`.
   `U` is the structural checked-package `NodeId` `{package, path, ordinal}`
-  of the universe root. `E` is the native `EffectiveId`: its required
-  `original` is the declaration key `{package, node}` and its required
-  `owner_effective_type` is null or another such effective identity, under
-  the existing effective-identity grammar. `S` is the object's UTF-8
-  identity text, not hexadecimal identity octets. For example, a produced
-  `Counter` binding with object identity `a` in the admitted `test/counters`
-  fixture (`fsl-eval/tests/it/model_simulation.rs`) has
+  of the universe root. `E` is the effective declaration identity: its
+  required `original` is the declaration key `{package, node}` and its
+  required `owner_effective_type` is null or another such effective
+  identity, under the existing effective-identity grammar. `H` is the
+  lowercase hexadecimal of the UTF-8 bytes of the object identity. For
+  example, a produced `Counter` binding with object identity `a` in the
+  admitted `test/counters` fixture
+  (`fsl-eval/tests/it/model_simulation.rs`) has
   `"object_type":{"owner_effective_type":null,"original":{"package":"test/counters","node":"ix://test/counters/Counter"}}`
-  and `"identity":"a"`; `universe` remains the actual produced node id.
-  The same native shape SHALL be used coherently across model value
-  projection, outcome counterexamples and task-product transition wires.
-  This exception changes no other model-arm member or typed-value rule.
-  The strict native reader SHALL validate this shape alone, without
-  accepting both native and backend reference encodings. FR-650's native
-  call/run value `{reference:{universe,type,object_identity}}` is a
-  different grammar and does not authorize this temporal encoding.
-- **Remaining QSL-2726 canonical reference conversion.** The required end
-  state is FSpec FR-181's backend `TypedValue.reference`: `universe` and
-  `object_type` are declaration `NodeId`s and `identity` is lowercase
-  even-length hexadecimal identity octets. Authoritative package-bound
-  conversion and replay restoration remain a separate change after the
-  current model-arm reader/writer change, covering all existing reference
-  producers: model projection, outcome counterexamples and task-product
-  receivers and arguments, including nested references. Conversion SHALL
-  resolve the actual admitted declaration identities and identity bytes;
-  guessed node ids or merely hex-encoding the present identity text do not
-  establish that mapping. Until that conversion lands, the current native
-  model reference SHALL NOT be claimed to conform to the backend schema's
-  `TypedValue.reference`. The native model-arm change SHALL remain
-  internally consistent with the current producers in the meantime; the
-  exception grants no general relaxation of the model contract.
+  and `"identity":"61"`; `universe` remains the actual produced node id. An
+  `identity` that is empty, of odd length, not lowercase hexadecimal or not
+  the bytes of UTF-8 text refuses. The one source-transition writer and
+  strict reader (FR-120-AC-40), which temporal, task and certificate wires
+  share, use this spelling, and a read transition holds the object identity
+  text. FR-650's native call/run value
+  `{reference:{universe,type,object_identity}}` is a different grammar and
+  does not authorize this temporal encoding.
 - The native reader SHALL discriminate counterexample arms by `trace` and
   restore the equal typed payload. It SHALL refuse, naming the offending
   member, a model arm with null or non-`Count` `initial_state`, null or
@@ -802,9 +788,9 @@ disposition kinds the document carries are the ones FSpec FR-352 registers.
 | FR-267-AC-27 | Through `command::run`, the AC-25 run whose snapshot replaces the payload object of a field of `child` with one whose `kind` is the JSON number `1` refuses `invalid_runtime_input`/`wrong-value-kind` (FR-106 payload check 1) with a `document` locus: the snapshot's labels and path, `pointer` to that `kind` member, `object` `{config_history, child}` and `member` `kind`; it reads back equal. A replay request whose member names no member of its package refuses with a `document` locus whose `pointer` is that request member and whose `member` is its name, never an `artifact` locus; an absent request file keeps a `null` locus. | Test (TC-3081) |
 | FR-267-AC-28 | A closed, complete scope (a lasso or a closed finite trace) of a guarded clause with every guard false writes `temporal` as `{"kind":"inactive"}`, no disposition `truth` or `outcome`, and axes activation `inactive`, execution `completed` and truth `null`; the reader restores the inactive verdict. Adding disposition truth `true` refuses. | Test |
 | FR-267-AC-29 | A locus `{"kind": "input", "member": "selection.json", "operand": "handoff", "pointer": null}` in AC-25's refused document reads back equal, and so does `{"kind": "input", "member": null, "operand": "handoff", "pointer": null}`; the reader refuses, naming `disposition.refusal.locus`, an `input` locus without `member`, one without `pointer`, one whose `operand` is `null`, one carrying `identity` beside its three members, and one whose `pointer` is `selection` (not an RFC 6901 pointer); a locus whose `kind` is `file` is refused as outside the six rows. | Test (TC-3081) |
-| FR-267-AC-30 | FR-330-AC-19's model violations write canonical `native-run-result/2` documents and read back equal typed model-arm counterexamples, preserving initial index, typed binding under the current native reference exception, fairness, transition identities, state keys, loop boundary, interval and report `trace_position`; a later failing activation keeps its nonzero position. The initially terminal case round-trips its actual terminal key. A model `Undefined` document with no counterexample reads back with its reason and position; any carried undefined witness round-trips the model state-key envelope and actual truncated prefix. AC-13's snapshot and FR-330-AC-18's sample documents retain their observed-arm forms. | Test (TC-1160) |
-| FR-267-AC-31 | The strict reader refuses AC-30's model document with `initial_state` null, a decimal string, negative or above the `Count` maximum; with null or malformed typed-reference binding; with a document or sample step in either prefix or loop; with a mixed step, unknown member, missing transition member or malformed base64url state key; or with `trace_position` unequal to the report position. It refuses a carried undefined model envelope with `document` or `sample` instead of `state_key`, and AC-13's observed document with a model step, non-null initial state or non-null binding. Removing `counterexample` from a `violated` row still refuses. A well-shaped foreign key or binding is subjected to FR-128's semantic replay checks, independently of this structural read. | Test (TC-1160) |
-| FR-267-AC-32 | AC-30's actually produced model binding and transition references strictly read and round-trip with `universe` a `NodeId`, `object_type` an `EffectiveId` and `identity` UTF-8 text (`a` in the Counter fixture), including references nested in typed arguments. Independently deleting or adding a reference member, giving `universe` the wrong kind, replacing `object_type` with a backend `NodeId`, corrupting its effective identity, or making `identity` non-text refuses naming the offending member in each reference position. Substituting FR-650's run-value wrapper refuses. These native shape assertions establish no backend-schema reference conformance and do not replace semantic replay authentication. | Test (TC-1160) |
+| FR-267-AC-30 | FR-330-AC-19's model violations write canonical `native-run-result/2` documents and read back equal typed model-arm counterexamples, preserving initial index, typed binding, fairness, transition identities, state keys, loop boundary, interval and report `trace_position`; a later failing activation keeps its nonzero position. The initially terminal case round-trips its actual terminal key. A model `Undefined` document's witness (FR-330-AC-21) round-trips the model state-key envelope and actual truncated prefix. AC-13's snapshot and FR-330-AC-18's sample documents retain their observed-arm forms. | Test (TC-1160) |
+| FR-267-AC-31 | The strict reader refuses AC-30's model document with `initial_state` null, a decimal string, negative or above the `Count` maximum; with null or malformed typed-reference binding; with a document or sample step in either prefix or loop; with a mixed step, unknown member, missing transition member or malformed base64url state key; or with `trace_position` unequal to the report position. It refuses a carried undefined model envelope with `document` or `sample` instead of `state_key`, and AC-13's observed document with a model step, non-null initial state or non-null binding. Removing `counterexample` from a `violated` or an `undefined` row refuses. A well-shaped foreign key or binding is subjected to FR-128's semantic replay checks, independently of this structural read. | Test (TC-1160) |
+| FR-267-AC-32 | AC-30's actually produced model binding and transition references strictly read and round-trip with `universe` a `NodeId`, `object_type` an `EffectiveId` and `identity` the lowercase hexadecimal of the object identity's UTF-8 bytes (`61` for the Counter fixture's object `a`), including references nested in typed arguments; the read reference holds the text `a`. Independently deleting or adding a reference member, giving `universe` the wrong kind, replacing `object_type` with a backend `NodeId`, corrupting its effective identity, or making `identity` non-text, empty, of odd length, uppercase or not UTF-8 bytes refuses naming the offending member in each reference position. Substituting FR-650's run-value wrapper refuses. These shape assertions do not replace semantic replay authentication. | Test (TC-1160) |
 | FR-267-AC-33 | Replacing AC-25's refusal locus with TC-3081's imported origin reads back with the exact `sourceIdentity`, path and coordinates and absent bytes. Its ordinary native-span control reads back with both byte offsets and no `sourceIdentity`. The same loci in `filament-outcome/1` diagnostics read back equally. Case-distinct admitted identities remain distinct; neither reading case-folds the name or derives native source labels from the URI. | Test |
 | FR-267-AC-34 | In each document kind, TC-3081's missing imported identity, identity on a byte-bearing span, one-sided byte, null identity, null byte and added native source-pair mutations each refuse at the locus or its defective member. A byte-zero endpoint does not repair an imported location with unavailable bytes. Complete authored range endpoints read back exactly even when unequal. | Test |
 | FR-267-AC-35 | The command writer's stage-`call` errors read back with the same `stage`, `code`, `cause` and closed `details`: an FR-650 argument defect retains its catalog cause and `position`/`path` (plus the unit-bound triple when present); FR-283's `SourceNotSupplied` retains `invalid_runtime_input`/`missing-member` and `{"field":"sources"}`; FR-960's unknown requirement claim retains `missing_declaration` and `{"claim":{"node":N,"occurrence":O}}`; FR-100's unqualified supplied helper retains `unsupported_construct` and either its parameter `position` or `{}`; and FR-049's object-environment refusal retains its typed code/cause and `object`/`field`. A replay recompile that refuses `unknown_edition` writes no cause, stage `profile` and FR-027's profile diagnostic (`phase`, `code`, `path`), and reads back. The reader refuses each form when its cause, closed members or required value types are changed. | Test |

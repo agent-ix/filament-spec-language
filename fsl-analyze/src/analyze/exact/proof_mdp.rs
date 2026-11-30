@@ -483,7 +483,7 @@ fn ranks(
                 let rank = candidate
                     .checked_add(1)
                     .filter(|rank| *rank <= MAX_RANK)
-                    .ok_or_else(|| rank_limit(u64::MAX))?;
+                    .ok_or_else(|| rank_limit(MAX_RANK + 1))?;
                 cx.charge(std::mem::size_of::<(Vec<u8>, u64)>() + label.len())?;
                 ranks.insert(label.clone(), rank);
                 changed = true;
