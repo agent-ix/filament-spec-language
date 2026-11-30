@@ -1312,6 +1312,7 @@ fn work<'a>(
                 analysis,
                 binding,
                 *limits,
+                provision,
                 &item.claim,
                 item.request_index,
                 form,

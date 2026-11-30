@@ -35,6 +35,7 @@ pub(super) fn hyper_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
     limits: AnalyzeLimits,
+    provision: &'a super::SourceProvision,
     key: &OccurrenceKey,
     index: RequestIndex,
     form: &TemporalItem,
@@ -131,6 +132,8 @@ pub(super) fn hyper_item<'a>(
                             form: &form,
                             limits,
                             cancel,
+                            provision,
+                            binding: &binding,
                         },
                     );
                 }
@@ -229,6 +232,8 @@ struct SingleControl<'a> {
     form: &'a TemporalItem,
     limits: AnalyzeLimits,
     cancel: &'a Cancel,
+    provision: &'a super::SourceProvision,
+    binding: &'a SubjectBinding<'a>,
 }
 
 /// Decide and settle an HP-5 item, instance by instance, and report the record
@@ -248,6 +253,8 @@ fn single(
         form,
         limits,
         cancel,
+        provision,
+        binding,
     } = control;
     let mut budgets = form.limits;
     if let Some(samples) = form.witness_samples {
@@ -274,7 +281,7 @@ fn single(
         Err(refusal) => return EngineReport::Refused(model_refusal(&refusal)),
     };
     let subjects = [ModelSubject {
-        simulation,
+        simulation: simulation.clone(),
         proof_bounds: form.proof_bounds.clone(),
     }];
     let request = fsl_replay::ProductClosureRequest {
@@ -320,15 +327,41 @@ fn single(
                 .iter()
                 .map(|(parameter, reference)| (*parameter, reference))
                 .collect();
+            let locus = fsl_replay::graph_undefined_occurrence(
+                package,
+                evidence,
+                clause.assembled_occurrence(),
+            );
             wire = match fsl_replay::graph_evidence_wire_for_parameters(
                 evidence,
                 StateGraphPropertyForm::Possible,
                 &bindings,
-                clause.assembled_occurrence(),
+                locus.as_ref(),
             ) {
                 Ok(wire) => Some(wire),
                 Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
             };
+            // FR-170: the evidence is replayed from its written document by the one
+            // reader, as the state-graph items replay theirs.
+            // The closed event-position settlement keeps its own replay (settle_closed).
+            let closed = clause.profile()
+                == fsl_semantics::check::TemporalProfile::EventPositionFalseExtension;
+            if let (Some(document), false) = (wire.as_ref(), closed) {
+                let replay = ReplayEnvelope {
+                    package,
+                    provision,
+                    binding,
+                    limits,
+                    form,
+                    simulation: &simulation,
+                    clause,
+                    document,
+                };
+                match replay.run() {
+                    Ok(true) => {}
+                    Ok(false) | Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+                }
+            }
         }
         let refuted = matches!(settled.record.value, TerminalValue::Refuted);
         let proved = matches!(settled.record.value, TerminalValue::Proved { .. });
@@ -690,4 +723,112 @@ pub(super) fn counterexample_instance(
                     })
                 })
         })
+}
+
+/// The replay of one HP-5 instance's written evidence through the replay
+/// boundary (FR-170, FSpec FR-393): the envelope carries the canonical bytes
+/// of the document, its obligation is the hyper item's own (`Authored`), and
+/// the checker reads the document back over the recompiled package.
+struct ReplayEnvelope<'r, 'a> {
+    package: &'r fsl_package::CheckedPackage,
+    provision: &'r super::SourceProvision,
+    binding: &'r SubjectBinding<'a>,
+    limits: AnalyzeLimits,
+    form: &'r TemporalItem,
+    simulation: &'r ModelSimulationRequest<'a>,
+    clause: &'r fsl_semantics::check::CheckedHyperClause,
+    document: &'r serde_json::Value,
+}
+
+impl ReplayEnvelope<'_, '_> {
+    /// Whether the replay reproduced the evidence.
+    fn run(&self) -> Result<bool, Box<fsl_replay::ReplayRefusal>> {
+        use fsl_replay::{
+            GraphEvidenceEnvelope, GraphReplaySettlement, ModelTraceSubject, ProfileSelection,
+            ReplayRequestWire, ReplayResult, ReplaySource, RequestTargetWire, SubjectIdentity,
+        };
+        let fault = |cause: &'static str| {
+            Box::new(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new("analyze", cause),
+            ))
+        };
+        let occurrence = self
+            .clause
+            .assembled_occurrence()
+            .cloned()
+            .ok_or_else(|| fault("hyper-occurrence"))?;
+        let node = occurrence.node().clone();
+        let selections = super::clause_item::clock_selections(self.package, self.provision);
+        let emission = fsl_package::emit_checked_with_temporal_selections(
+            self.package,
+            &selections,
+            self.limits.emit,
+        )
+        .map_err(|_| fault("package-emission"))?;
+        let package = super::clause_item::read_package(emission.package().bytes(), &self.limits)
+            .map_err(Box::new)?;
+        let obligation = fsl_package::ObligationIdentity::new(node.clone(), None, 0);
+        let item = fsl_route::deadlock::ItemObligation {
+            subject: SubjectIdentity::of(&ModelSubject {
+                simulation: self.simulation.clone(),
+                proof_bounds: self.form.proof_bounds.clone(),
+            }),
+            kind: fsl_route::deadlock::ObligationKind::Authored(occurrence.clone()),
+            reductions: fsl_route::reductions::ObligationReductions::default(),
+        };
+        let document =
+            quire_canonical::to_vec(self.document, quire_canonical::Limits::new(u64::MAX))
+                .map_err(|_| fault("hyper-evidence-bytes"))?;
+        let envelope = GraphEvidenceEnvelope::new(
+            obligation.clone(),
+            item,
+            occurrence,
+            node,
+            Vec::<ProfileSelection>::new(),
+            self.limits.accounting,
+            Vec::new(),
+            fsl_foundation::BackendId::new(manifest::BACKEND_ID),
+            document,
+        );
+        let wire = ReplayRequestWire {
+            certificate: None,
+            package,
+            profile_selections: Vec::new(),
+            dependencies: super::request::dependency_wires(self.package),
+            replay_target: RequestTargetWire::default(),
+            source: ReplaySource::ModelGraph(Box::new(envelope)),
+            obligation_identity: obligation,
+            backend: manifest::BACKEND_ID.to_owned(),
+            state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
+            accounting_limits: self.limits.accounting,
+            stage_limits: std::collections::BTreeMap::new(),
+            supplied_limits: None,
+            object_environment: None,
+            declared_domains: Vec::new(),
+            byte_provision: self.provision.wire_entries(),
+            documents: self.binding.replay_documents()?,
+        };
+        let subject = ModelTraceSubject {
+            timed: None,
+            initial: self.binding.initial.clone(),
+            universes: self.binding.universes.clone(),
+            expansion: ExpansionLimits {
+                max_candidates: self.form.max_candidates,
+            },
+            stutter_closure: false,
+        };
+        match fsl_replay::replay_model_graph_with_temporal_selections(
+            wire,
+            &subject,
+            &selections,
+            self.limits.replay,
+        )
+        .map_err(Box::new)?
+        {
+            ReplayResult::ModelGraph(replayed) => {
+                Ok(replayed.settlement == GraphReplaySettlement::Reproduced)
+            }
+            _ => Err(fault("hyper-replay-result")),
+        }
+    }
 }
