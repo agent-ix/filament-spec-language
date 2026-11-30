@@ -12,7 +12,7 @@ use fsl_eval::simulation::model::{
     ModelSystem, ModelTerminalDeclaration, PackageModelInput, TerminalWhen,
 };
 use fsl_eval::simulation::TransitionSystem;
-use fsl_eval::temporal::{InsufficientData, UndefinedCause};
+use fsl_eval::temporal::UndefinedCause;
 use fsl_semantics::check::PredicateRole;
 use ix_trace_rs::implements;
 use serde_json::Value;
@@ -442,20 +442,13 @@ fn undefined(
             return Err(invalid("/undefined/where/transition"))
         }
     };
-    let cause = if written.cause == "insufficient-data" {
-        UndefinedCause::InsufficientData(InsufficientData {
-            count: 0,
-            min_count: 0,
-        })
-    } else {
-        match crate::spine::undefined_cause(&written.cause)
-            .ok_or_else(|| invalid("/undefined/cause"))?
-        {
-            crate::spine::TemporalUndefinedCause::Kernel(kernel) => UndefinedCause::Kernel(kernel),
-            crate::spine::TemporalUndefinedCause::Family(record) => UndefinedCause::Family(record),
-            crate::spine::TemporalUndefinedCause::InsufficientData {
-                count, min_count, ..
-            } => UndefinedCause::InsufficientData(InsufficientData { count, min_count }),
+    let cause = match crate::spine::undefined_cause(&written.cause)
+        .ok_or_else(|| invalid("/undefined/cause"))?
+    {
+        crate::spine::TemporalUndefinedCause::Kernel(kernel) => UndefinedCause::Kernel(kernel),
+        crate::spine::TemporalUndefinedCause::Family(record) => UndefinedCause::Family(record),
+        crate::spine::TemporalUndefinedCause::InsufficientData { .. } => {
+            return Err(invalid("/undefined/cause"))
         }
     };
     let locus = if at.locus == WireLocus::of(subject.claim) {
@@ -491,6 +484,13 @@ fn location_of(
                     .located_applications()
                     .find(|(_, occurrence)| WireLocus::of(occurrence) == *locus)
                     .map(|(location, _)| location.clone())
+                    .or_else(|| {
+                        let root = projection.root();
+                        let occurrence = projection.occurrence(root)?;
+                        (WireLocus::of(occurrence) == *locus)
+                            .then(|| projection.location(root).cloned())
+                            .flatten()
+                    })
             };
             for role in [PredicateRole::From, PredicateRole::Target] {
                 // A claim with no written predicate for the role has none.

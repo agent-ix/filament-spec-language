@@ -2583,6 +2583,14 @@ pub fn package_graph_undefined_occurrence(
                 *found == location && *occurrence.origin().role() == expression
             })
             .map(|(_, occurrence)| occurrence.clone())
+            .or_else(|| {
+                // A clause body's root is the location the evaluator reports
+                // for the clause as a whole.
+                let root = projection.root();
+                (projection.location(root) == Some(location))
+                    .then(|| projection.occurrence(root).cloned())
+                    .flatten()
+            })
     };
     if let Some(claim) = claim {
         for role in [

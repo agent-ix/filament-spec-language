@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 fn written() -> (World, Value) {
     let (world, over, paths) = returned(&[vec![0], vec![1]], false);
     let bytes = crate::fixture_ids::evidence_document(
+        &world.package,
         world.subject(&["a"], UNLIMITED).simulation,
         world.claim("ReachesTwo"),
         &evidence(&paths, &over),
