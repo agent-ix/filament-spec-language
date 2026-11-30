@@ -109,6 +109,7 @@ fn holds_reference(value_type: &ValueType) -> bool {
 /// The selected source-record row carries clock members outside the Exact
 /// type graph. Rebuild only the Clock reference data type those rows encode.
 #[implements("FR-106-AC-72")]
+#[ix_trace_rs::string_edge]
 fn source_clock_value_type(
     member_type: &str,
     layers: &[filament_contract_model::SelectedClockCollectionLayer],

@@ -626,6 +626,7 @@ fn probe_axis(axis: &str, sizes: &[usize], parser: &ParserContext) -> ExitCode {
 }
 
 #[cfg(feature = "engine-probe")]
+#[string_edge]
 fn probe_engine_mc(axis: &str, objects: usize, values: usize, parser: &ParserContext) -> ExitCode {
     match mc::run_engine_probe(axis, objects, values, parser) {
         Ok(counts) => {
