@@ -2199,6 +2199,7 @@ impl TimedModel {
 
     /// List a `clock_constraint` node a claim names on a clock of this
     /// model: `false` when `claim`'s place is no clock of this model.
+    #[implements("FR-254-AC-14")]
     pub(crate) fn add_claim_constraint(&mut self, claim: &ClaimConstraint) -> bool {
         let Some(index) = self
             .place_nodes
@@ -2901,6 +2902,7 @@ pub(crate) struct ClaimClockInput<'a> {
 /// A part constrains the `over` object's own clocks. A read through another
 /// object or a collection, or a presence read, is not checked yet; a
 /// disjunct that constrains no clock has no package form.
+#[implements("FR-254-AC-14", "FR-254-AC-15")]
 pub(crate) fn claim_clock_parts(
     input: &ClaimClockInput<'_>,
     meter: &mut Meter,
