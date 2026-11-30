@@ -5275,12 +5275,11 @@ fn a_clock_guard_binder_in_the_reserved_slot_form_is_refused() {
     );
 }
 
-/// FSpec FR-420 "Windows on an idle tail": a clock read in a claim predicate
-/// reaches the typed `unsupported_construct`/`not-yet-implemented` refusal
-/// however the clock is named: directly, below a record field, as a whole
-/// clock-bearing value, or through a reference. The refusal is at the read.
+/// FR-254-AC-14/18: an own-clock predicate checks; clock reads below a record,
+/// through a whole clock-bearing value or through a reference retain their
+/// typed `unsupported_construct`/`not-yet-implemented` refusal at the read.
 /// The same claim over data fields checks.
-#[trace("TC-709")]
+#[trace("TC-709", "FR-254-AC-14", "FR-254-AC-18")]
 #[test]
 fn a_clock_in_a_claim_predicate_refuses_typed_through_every_path() {
     use crate::model_operations::admit_and_assemble_with_profiles;
@@ -5307,8 +5306,12 @@ fn a_clock_in_a_claim_predicate_refuses_typed_through_every_path() {
             .map_err(|refusals| (refusals, body))
     };
     let document = with_peers(&timer_document(|_| {}));
+    checked(
+        &document,
+        "elapsed from holds(c.x >= 1 ms) until holds(c.late) within 4 ms <= 1 ms",
+    )
+    .expect("the over object's own clock predicate checks");
     for (read, text) in [
-        ("c.x >= 1 ms", "c.x"),
         ("c.t.x >= 1 ms", "c.t.x"),
         ("c.t = c.u", "c.t"),
         ("c.peer.x >= 1 ms", "c.peer.x"),
