@@ -419,14 +419,27 @@ pub(super) fn run(
         claim,
         limits,
     };
-    let (built, _) =
+    let (built, monitor) =
         match build_retaining_monitor_routed(product_request, work.clone(), region_route, cancel) {
             Ok(built) => built,
             Err(refusal) => return build_refusal(refusal, subject),
         };
-    let product = match timed_product(built, &limits, subject) {
-        Ok(product) => product,
-        Err(report) => return *report,
+    let product = match built {
+        ProbBuild::Built(product) => product,
+        ProbBuild::Partial { .. } => return not_yet(),
+        ProbBuild::Undefined(path) => {
+            return undefined::run(
+                simulation,
+                claim,
+                path,
+                monitor,
+                &limits,
+                cancel,
+                subject,
+                tamper_witness,
+                &work,
+            );
+        }
     };
     let [(_, _, start)] = product.initial.as_slice() else {
         return not_yet();

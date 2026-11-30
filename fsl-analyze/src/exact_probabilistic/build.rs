@@ -1163,6 +1163,7 @@ impl Builder<'_, '_, '_, '_> {
                 action: step.action.clone(),
                 draw: step.draw.clone(),
                 probability: step.probability.clone(),
+                elapsed: Rational::from_integer(Integer::zero()),
                 target: Box::new(key.clone()),
                 resolved: None,
             })
@@ -1171,9 +1172,11 @@ impl Builder<'_, '_, '_, '_> {
         let mut chosen = resolved;
         let mut cursor = parent;
         let mut initial = initial;
+        let mut initial_key = None;
         while let Some(at) = cursor {
             initial = self.nodes[at].initial;
             let Some((before, taken)) = &self.nodes[at].parent else {
+                initial_key = Some(self.nodes[at].key.clone());
                 break;
             };
             match taken {
@@ -1183,6 +1186,7 @@ impl Builder<'_, '_, '_, '_> {
                         action: taken.action.clone(),
                         draw: taken.draw.clone(),
                         probability: taken.probability.clone(),
+                        elapsed: Rational::from_integer(Integer::zero()),
                         target: Box::new(
                             resolution
                                 .clone()
@@ -1198,6 +1202,7 @@ impl Builder<'_, '_, '_, '_> {
             cursor = Some(*before);
         }
         steps.reverse();
+        let initial_key = initial_key.unwrap_or_else(|| key.clone());
         let probability = steps
             .iter()
             .fold(Rational::from_integer(Integer::one()), |total, step| {
@@ -1205,6 +1210,7 @@ impl Builder<'_, '_, '_, '_> {
             });
         Halt::Undefined(Box::new(UndefinedPath {
             initial,
+            initial_key: Box::new(initial_key),
             binding: key.binding.clone(),
             position: u64::try_from(steps.len()).unwrap_or(u64::MAX),
             steps,
@@ -1447,6 +1453,7 @@ impl Builder<'_, '_, '_, '_> {
     /// The undefined path to the contract conjunction found at swept state
     /// `last`: the path to decided node `root`, then the model steps the
     /// sweep took, which carry the decided control unchanged.
+    #[implements("FR-196-AC-21")]
     fn swept_path(
         &self,
         root: usize,
@@ -1480,6 +1487,7 @@ impl Builder<'_, '_, '_, '_> {
                 action: taken.action,
                 draw: taken.draw,
                 probability: taken.probability,
+                elapsed: Rational::from_integer(Integer::zero()),
                 target: Box::new(target),
                 resolved: None,
             });

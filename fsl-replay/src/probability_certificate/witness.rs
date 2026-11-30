@@ -17,6 +17,7 @@ mod measure;
 mod step;
 mod subsystem;
 mod undefined;
+mod undefined_timed;
 pub(in crate::probability_certificate) use undefined::replay_undefined_owned;
 pub use undefined::ProbabilityUndefinedWitness;
 
