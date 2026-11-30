@@ -365,15 +365,18 @@ claim the run drove, in two top-level members:
   its unit, and SHALL omit it when compile did not complete.
 - `claim` is the FSpec FR-331 `{node, occurrence}` locus of the state clause
   or temporal clause the run's selection names: `node` is the clause's node
-  identity, in the spelling a request item's `claim` takes, and `occurrence`
-  is `{"role": "claim", "ordinal": n}`. A producer SHALL write it when the
+  identity, in the spelling a request item's `claim` takes (each operand node
+  written in full, not as the package's FSpec FR-322 index segment), and
+  `occurrence` is `{"role": "claim", "ordinal": n}`. A producer SHALL write it when the
   run compiled its unit and a `Clause`, `ClauseWithPath`, `Temporal`,
   `SampledTemporal` or trace-subject selection names a clause the package
   declares. It SHALL omit it for a `Function`, `CanonicalFunction` or `Frame`
   selection and for a name the package does not declare.
 
-A run over a checked package the caller already holds compiles no unit and
-writes neither member. A value-invariant item document of a request that
+A command run over a selected checked package (FR-1039) writes both members
+from the admitted package and its clause-name row, equal to the source
+route's. A library run over a `CheckedPackage` the caller holds, which has no
+emitted identity, writes neither. A value-invariant item document of a request that
 compiled writes `package_id` and no `claim`; an item document of a population
 the request does not hold writes neither.
 
@@ -849,6 +852,7 @@ disposition kinds the document carries are the ones FSpec FR-352 registers.
 | FR-267-AC-38 | A `Function` selection and a `Clause` selection naming an undeclared clause write `package_id` and no `claim`; a unit that refuses at compile writes neither. | Test |
 | FR-267-AC-39 | The strict reader refuses, naming the member: `package_id` or `claim` of `null`; a `package_id` lacking `lock` or carrying an unknown member; a `claim` lacking `occurrence`, carrying an unknown member, with a malformed node identity or with an occurrence role other than `claim`; a `claim` without `package_id`; and either member beside a `compile` stage. | Test |
 | FR-267-AC-40 | A value-invariant item document of a compiled request writes `package_id` and no `claim`, and reads back; the population-not-held item document writes neither. | Test |
+| FR-267-AC-41 | A clause run and a cross-evaluation clause report over a selected checked package (FR-1039) write `package_id` and `claim` equal to the source route's for the same request. | Test |
 
 ## Dependencies
 
