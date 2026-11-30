@@ -1207,7 +1207,9 @@ pub(super) fn check_with(
 
 /// FR-923's path-set replay of a refuted time-window event (`probability op
 /// θ [M op c]` or `[fraction ... op θ']`) on the checker's own rebuild, as
-/// the deadline replay prices its paths.
+/// the deadline replay prices its paths. The keys price the path set; the
+/// stated delays must also reach those keys in one concrete run.
+#[implements("FR-204-AC-38")]
 pub(in crate::probability_certificate) fn replay(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -1304,6 +1306,23 @@ pub(in crate::probability_certificate) fn replay(
     else {
         return Ok(Replay::Parity);
     };
+    let subject = super::run::RunSubject {
+        system,
+        timed: &timed,
+        claim,
+        binding: binding.as_ref(),
+        route,
+        grid: scale,
+        bound: measure.watch.query.horizon,
+        window_horizon: Some(measure.watch.query.horizon),
+        // The window monitor is already checked as part of each priced key.
+        steps: None,
+    };
+    if !super::run::paths_run(&subject, witness, &kept, cancel, &mut meter)
+        .map_err(from_document)?
+    {
+        return Ok(Replay::Parity);
+    }
     let mut validated = witness.clone();
     validated.paths = kept
         .into_iter()

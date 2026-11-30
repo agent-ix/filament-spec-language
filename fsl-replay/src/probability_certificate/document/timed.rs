@@ -7194,6 +7194,7 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
         route,
         grid,
         bound: clock_bound,
+        window_horizon: None,
         steps: run::steps_watch(claim),
     };
     if !run::paths_run(&subject, witness, &kept, cancel, &mut meter).map_err(from_document)? {
