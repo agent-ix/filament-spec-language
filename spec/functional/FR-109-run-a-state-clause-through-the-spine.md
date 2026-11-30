@@ -96,7 +96,11 @@ selection, admission or evaluation result is a report.
   `frame_violation`/`unauthorized-change` and the complete FR-115
   `FrameWitness` as `frame_witness`, with no `outcome` member; for `evaluate` `internal-failure`, the `InternalFault`'s stage
   and invariant, as FR-100's internal-failure section gives them;
-- `package_id`: the compiled package's identity, when compile completed;
+- `package_id`: the compiled package's identity, when compile completed, and
+  `claim`: the FSpec FR-331 claim occurrence of the selected state or temporal
+  clause, both as
+  [FR-267](FR-267-write-run-results-as-native-run-result-2.md)'s "Run identity
+  wire" defines them;
 - `consequent_source_events`: `Unavailable` for every run that completes no
   Boolean truth and for a `Function` or `Frame` selection; for a `Clause`
   run that completes a Boolean, `Produced(events)` or a typed `Refused`; for

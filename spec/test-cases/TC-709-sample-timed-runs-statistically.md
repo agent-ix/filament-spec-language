@@ -16,7 +16,7 @@ relationships:
 
 Verify timed statistical measurement, exact delays on the `2^-q` grid, witness replay with draw recomputation, latency measures, regeneration, the exact route and time windows.
 
-Scope: FR-254-AC-1 to FR-254-AC-17, FR-193-AC-7 and FR-204-AC-27, FR-204-AC-28, FR-204-AC-36 and FR-204-AC-37.
+Scope: FR-254-AC-1 to FR-254-AC-17, FR-193-AC-7 and FR-204-AC-27, FR-204-AC-28, FR-204-AC-36, FR-204-AC-37 and FR-204-AC-39.
 
 ## Test Procedure
 
@@ -33,7 +33,7 @@ Fixtures: the stochastic `Rpc` variant and its `uniform` reply variant; a model 
 
    Check the FR-254-AC-11 and AC-12 claims from source, emit the unit's package and read it with the strict reader; emit variants with the parts and constraints written in another order and with `1000 ms` for `1 s`; check the refused variants of FR-254-AC-15; and analyze a clock-reading claim from the emitted package (FR-254-AC-14 to AC-16). Then emit the verification plans of a unit whose plan names a clock-reading claim, and run `analyze` naming one (FR-254-AC-17).
 
-9. Decide the time-window claims of FR-204-AC-27 over `Send` with `reward cost on M::Call::send = 1;` and `reward cost on M::Call::reply = 3;`, and its variant with `reply` `discrete { 3 ms: 1 }`, with exact evidence, and measure the same claims as in step 5; then decide the claims of FR-204-AC-28, FR-204-AC-36 and FR-204-AC-37 over their variants. For each claim the table gives the exact result; a sampled estimate that disagrees with the exact value is a defect.
+9. Decide the time-window claims of FR-204-AC-27 over `Send` with `reward cost on M::Call::send = 1;` and `reward cost on M::Call::reply = 3;`, and its variant with `reply` `discrete { 3 ms: 1 }`, with exact evidence, and measure the same claims as in step 5; then decide the claims of FR-204-AC-28, FR-204-AC-36 and FR-204-AC-37 over their variants, and the claims of FR-204-AC-39 under every scheduler. For each claim the table gives the exact result; a sampled estimate that disagrees with the exact value is a defect.
 
 | Claim (each `on origin`, `over (c: M::Call)`) | Fixture | Exact |
 | --- | --- | --- |
@@ -44,9 +44,9 @@ Fixtures: the stochastic `Rpc` variant and its `uniform` reply variant; a model 
 | `probability >= 0.5 [accumulate cost from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 4]` | `Send` | `proved`, 1 |
 | `probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 11 ms <= 5]` | `Send` | `refuted`, 0 |
 | `probability >= 0.5 [steps from holds(c.phase = 1) until holds(c.phase = 2) within 11 ms <= 5]` and its `accumulate cost` form | `Send` | `refuted`, 0 |
-| the FR-204-AC-28, AC-36 and AC-37 claims | their variants | as those criteria state |
+| the FR-204-AC-28, AC-36, AC-37 and AC-39 claims | their variants | as those criteria state |
 
-Tag the tests `#[trace("TC-709", "FR-254-AC-n")]`, and step 7's `#[trace("TC-709", "FR-193-AC-7")]`. A step 8 test also carries the FSpec criterion it asserts, `#[trace("TC-709", "FR-254-AC-11", "FSpec-TC-374", "FSpec-FR-420-AC-20")]`, or the AC-12 and AC-21 pair, or the AC-13 and AC-22 pair. Step 9's tests carry `#[trace("TC-709", "FR-204-AC-27")]`, or AC-28, AC-36 or AC-37.
+Tag the tests `#[trace("TC-709", "FR-254-AC-n")]`, and step 7's `#[trace("TC-709", "FR-193-AC-7")]`. A step 8 test also carries the FSpec criterion it asserts, `#[trace("TC-709", "FR-254-AC-11", "FSpec-TC-374", "FSpec-FR-420-AC-20")]`, or the AC-12 and AC-21 pair, or the AC-13 and AC-22 pair. Step 9's tests carry `#[trace("TC-709", "FR-204-AC-27")]`, or AC-28, AC-36, AC-37 or AC-39; the AC-39 test also carries `FSpec-FR-421-AC-18`.
 
 ## Expected Results
 
@@ -59,4 +59,4 @@ Tag the tests `#[trace("TC-709", "FR-254-AC-n")]`, and step 7's `#[trace("TC-709
 - Step 7: the step records both racers' delay draws at consecutive choice indices; the recorded witness replays `Reproduced`; each changed copy settles `Inconclusive(ReplayParity)`. A tied race records every delay and tie-break draw on its first taken step and none on the later tied steps, including when a middle pick is not taken, and replays `Reproduced`.
 - Step 8: by hand, the positions are stamped 0 (`x = 0`) and 1 ms (`x = 1 ms`, the idle tail's first), and `x >= 2 ms` holds only at stutter positions stamped 2 ms or later. The `elapsed` claim is a quantile, conditioned on activation: the empty completion is not counted, and a completion with a stutter position at 2 ms is counted and censored. Each FR-254-AC-11 claim settles at trace 0 with one typed stop, `Unsupported(NotStochasticIdleTail{state})` or `Incomplete(IdleTailUndecided{state, reason: ClockPredicate})`, `state` the timed state just after `go`; the test asserts the stop EN-4 takes, by its typed cause. None settles `measured`, and no sample is read as a window that never starts. A recorded run of trace 0 ends `idle-tail`, never `complete`, since `x >= 2 ms` can still start its window at a stutter position of the idle tail, and the record checker reads it so (FSpec FR-410 "Sampled witness"). The FR-254-AC-12 claims settle `Accepted`, estimates 1 and 0; the `elapsed` claim's witnesses end `idle-tail`. The FR-254-AC-13 `on each` claim is refused at checking `unsupported_construct`/`not-yet-implemented` (`TimedNotChecked{ClockReadingPredicate}`) at the read `k.x`, never `UnknownField`; the unit emits no package, so no sample is drawn and no item settles. Note (not an expected result; sampling it is tracked in QSL-3703): by hand, the empty completion is not activated, and one with a stutter position at 2 ms is activated with its event false.
   The FR-254-AC-14 package holds the `clock_predicate` nodes that criterion states, with equal ids across the reordered and respelled variants; each FR-254-AC-15 variant is refused with its stated cause and emits nothing; the package analysis of FR-254-AC-16 is typed pending; the plan emission and the `analyze` run of FR-254-AC-17 are refused.
-- Step 9: the exact words and values of the table, each verdict with a `time-window-measure` certificate FR-921 accepts; each FR-204-AC-27 claim's sampled estimate equals its exact value; no item settles `unsupported` or `not-yet-implemented` except FR-204-AC-28's zero-weight window and FR-204-AC-37's pending stops.
+- Step 9: the exact words and values of the table, each verdict with a `time-window-measure` certificate FR-921 accepts; each FR-204-AC-27 claim's sampled estimate equals its exact value; no item settles `unsupported` or `not-yet-implemented` except FR-204-AC-28's zero-weight window and FR-204-AC-37's pending stops; AC-37's fairness-set and mixed-delay claims settle `incomplete`, route unavailable.

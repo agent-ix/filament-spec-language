@@ -173,7 +173,8 @@ fn items_document(output: &Output) -> Value {
 /// FR-702-AC-3: a negative `amount_minor` makes the `NonNegative` item a
 /// violation naming the invariant and the path, and the document a
 /// violation, exit 10; a non-negative one gives success, exit 0.
-#[trace("TC-1908", "FR-702-AC-3")]
+/// FR-267-AC-41: each item document names the compiled package, and no claim.
+#[trace("TC-1908", "FR-702-AC-3", "FR-267-AC-41")]
 #[test]
 fn a_false_type_invariant_is_a_violation_through_run() {
     let directory = tempfile::tempdir().unwrap();
@@ -187,6 +188,17 @@ fn a_false_type_invariant_is_a_violation_through_run() {
         .filter(|item| item["result"]["disposition"]["category"] == "violation")
         .collect();
     assert_eq!(violating.len(), 1, "{document}");
+    for item in items {
+        assert_eq!(
+            item["result"]["package_id"]["name"], "test:fr-702:unit.native",
+            "{document}"
+        );
+        assert!(
+            item["result"]["package_id"]["lock"].is_object(),
+            "{document}"
+        );
+        assert!(item["result"].get("claim").is_none(), "{document}");
+    }
     assert_eq!(
         violating[0]["invariant"]["node"],
         id("Money/NonNegative"),

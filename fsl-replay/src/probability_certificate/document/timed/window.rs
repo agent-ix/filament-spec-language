@@ -364,9 +364,11 @@ use crate::probability_certificate::document::{
     TimedProbabilityRoute,
 };
 use crate::probability_certificate::{
-    end_components, CheckerGraph, CheckerState, ComponentKind, ExactProbabilityCertificate,
-    ExactProbabilityCertificateCheck, ExactProbabilityGraphError, ProbabilityBoundSide,
-    ProbabilityObjective, ProbabilityProductKey, RewardValues,
+    end_components, nonprogressive_end_components, stops_for_every_scheduler, CertificateRole,
+    CheckerGraph, CheckerState, ComponentKind, ExactProbabilityCertificate,
+    ExactProbabilityCertificateCheck, ExactProbabilityGraphError, GraphWork, ProbabilityBoundSide,
+    ProbabilityCertificateLocus, ProbabilityCertificateRejection, ProbabilityCertificateRule,
+    ProbabilityObjective, ProbabilityProductKey, RewardValues, SubsystemBoundKind, ValueRelation,
 };
 use filament_exact::{Cancel, Identifier, Value};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, TimedSystem};
@@ -631,6 +633,7 @@ impl WindowWatch<'_> {
     }
 
     /// The discrete step to `post` whose draw has `rewards`.
+    #[implements("FR-204-AC-31")]
     pub(super) fn fire(
         &self,
         system: &ModelSystem<'_>,
@@ -739,6 +742,11 @@ pub(super) fn settled(keyed: &Keyed) -> Result<Option<(Rational, bool)>, Probabi
     }
 }
 
+/// What an open window state would pay were it a time-lock.
+pub(super) fn open_payoff(keyed: &Keyed) -> Payoff {
+    keyed.query.locked(&keyed.window)
+}
+
 /// The time-lock value of an open window state.
 pub(super) fn locked_value(keyed: &Keyed) -> Result<(Rational, bool), ProbabilityDocumentError> {
     match keyed.query.locked(&keyed.window) {
@@ -758,9 +766,10 @@ fn lock_closed_zero_time_classes(
     watch: &WindowWatch<'_>,
     terminals: &mut BTreeMap<ProbabilityProductKey, (Rational, bool)>,
     cancel: &Cancel,
+    work: &mut GraphWork<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
-    let components =
-        end_components(graph, cancel, None, ComponentKind::ZeroTime).map_err(unsupported_graph)?;
+    let components = end_components(graph, cancel, None, ComponentKind::ZeroTime, work)
+        .map_err(|error| graph_failure(work, error))?;
     let open = watch.open.borrow();
     for members in components {
         let inside = members.iter().collect::<BTreeSet<_>>();
@@ -882,7 +891,19 @@ fn unsupported_graph(error: ExactProbabilityGraphError) -> ProbabilityDocumentEr
     }
 }
 
-/// The checker's own graph of a time-window measure under its workload,
+/// A graph pass's failure, with the meter's own refusal where a charge
+/// stopped it.
+fn graph_failure(
+    work: &mut GraphWork<'_>,
+    error: ExactProbabilityGraphError,
+) -> ProbabilityDocumentError {
+    work.spent.take().map_or_else(
+        || unsupported_graph(error),
+        ProbabilityDocumentError::Accounting,
+    )
+}
+
+/// The checker's own graph of a time-window measure under its scheduler,
 /// after the lock pre-pass, with each terminal's payoff.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn rebuild(
@@ -902,7 +923,7 @@ pub(super) fn rebuild(
     ),
     ProbabilityDocumentError,
 > {
-    if !matches!(claim.scheduler, ProbScheduler::Workload(_)) || !claim.fairness.is_empty() {
+    if !claim.fairness.is_empty() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let binding = claim_binding(system, claim)
@@ -925,14 +946,101 @@ pub(super) fn rebuild(
         &mut terminals,
         &mut BTreeSet::new(),
     )?;
-    lock_closed_zero_time_classes(&mut graph, &measure.watch, &mut terminals, cancel)?;
+    lock_closed_zero_time_classes(
+        &mut graph,
+        &measure.watch,
+        &mut terminals,
+        cancel,
+        &mut GraphWork::metered(meter),
+    )?;
     Ok((graph, terminals))
 }
 
-/// FR-921 item 6: check a `time-window-measure` document against the
+/// The witness of a refuting document under every scheduler, and the relation
+/// its kind states between a certified value and the induced chain's.
+pub(super) struct Witnessed<'a> {
+    rows: &'a [(ProbabilityProductKey, crate::ProductAction)],
+    relation: ValueRelation,
+}
+
+/// The chain `rows` induces on `graph` from its initial state: one choice at
+/// each state it reaches. `None` where a reached state has no row, a row names
+/// no choice of its state, or a row names a state the chain never reaches.
+fn induced_chain(
+    graph: &CheckerGraph,
+    rows: &[(ProbabilityProductKey, crate::ProductAction)],
+    meter: &mut filament_exact::Meter,
+    cancel: &Cancel,
+) -> Result<Option<CheckerGraph>, ProbabilityDocumentError> {
+    let mut wanted = BTreeMap::new();
+    for (key, action) in rows {
+        if wanted.insert(key, action).is_some() {
+            return Ok(None);
+        }
+    }
+    let mut states = BTreeMap::new();
+    let mut pending = vec![graph.initial.clone()];
+    while let Some(key) = pending.pop() {
+        super::charge_work(meter, cancel, 1)?;
+        if states.contains_key(&key) {
+            continue;
+        }
+        let state = graph
+            .states
+            .get(&key)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        let choices = if state.terminal.is_some() {
+            Vec::new()
+        } else {
+            let chosen = wanted.remove(&key).and_then(|action| {
+                let aliases = graph.scheduler_actions.get(&key)?;
+                let index = aliases
+                    .iter()
+                    .position(|aliases| aliases.contains(action))?;
+                state.choices.get(index)
+            });
+            let Some(choice) = chosen else {
+                return Ok(None);
+            };
+            pending.extend(
+                choice
+                    .iter()
+                    .filter(|edge| edge.probability > int(0))
+                    .map(|edge| edge.target.clone()),
+            );
+            // An edge of probability 0 reaches nothing the chain holds.
+            vec![choice
+                .iter()
+                .filter(|edge| edge.probability > int(0))
+                .cloned()
+                .collect()]
+        };
+        states.insert(
+            key,
+            CheckerState {
+                terminal: state.terminal,
+                choices,
+            },
+        );
+    }
+    if !wanted.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(CheckerGraph {
+        initial: graph.initial.clone(),
+        states,
+        scheduler_actions: BTreeMap::new(),
+        actions_by_state: None,
+    }))
+}
+
+/// FR-921 items 5 and 6: check a `time-window-measure` document against the
 /// checker's own rebuild, its bound being `bound` (the claim's, or a neutral
-/// one when only the certified value is wanted).
+/// one when only the certified value is wanted). With `witness` the document
+/// is checked on the chain the witness induces; `None` means the witness
+/// induces no chain that reaches a terminal state with probability 1.
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-204-AC-30", "FR-204-AC-33", "FR-204-AC-34", "FR-921-AC-9")]
 pub(super) fn check_with(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -941,11 +1049,12 @@ pub(super) fn check_with(
     route: TimedProbabilityRoute,
     scale: u64,
     bound: Option<&Bound>,
+    witness: Option<&Witnessed<'_>>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
-) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+) -> Result<Option<ExactProbabilityCertificateCheck>, ProbabilityDocumentError> {
     let Some(measure) = window_claim(system, claim, scale, limits, cancel, storage)? else {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     };
@@ -964,8 +1073,18 @@ pub(super) fn check_with(
         system, claim, &measure, timed, scale, limits, cancel, meter, storage,
     );
     let (graph, terminals) = rebuilt?;
-    let residual = graph.states.values().any(|state| state.choices.len() > 1);
-    let optimization = super::workload_objective_for(&measure.bound, residual);
+    let every = matches!(claim.scheduler, ProbScheduler::Every);
+    // Over every scheduler a `>=` bound reads the minimum and a `<=` bound
+    // the maximum (FSpec FR-420 "The race"); a workload states its own.
+    let optimization = if every {
+        match measure.bound {
+            Bound::AtLeast(_) => ProbabilityObjective::Minimum,
+            Bound::AtMost(_) => ProbabilityObjective::Maximum,
+        }
+    } else {
+        let residual = graph.states.values().any(|state| state.choices.len() > 1);
+        super::workload_objective_for(&measure.bound, residual)
+    };
     if document.optimization != optimization {
         return Err(ProbabilityDocumentError::OptimizationMismatch);
     }
@@ -983,14 +1102,65 @@ pub(super) fn check_with(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     let bound = bound.unwrap_or(&measure.bound);
-    // QSL-3672 R4.1 step 1: the graph left after the lock pre-pass must be
-    // absorbing; a closed class with no terminal is refused, never accepted.
-    if !absorbing(&graph, meter, cancel)? {
-        return Err(ProbabilityDocumentError::Unsupported);
-    }
-    let certificate = ExactProbabilityCertificate {
-        values: document.values,
+    let mut values = document.values;
+    let (graph, relation, order) = match witness {
+        Some(witness) => {
+            let Some(chain) = induced_chain(&graph, witness.rows, meter, cancel)? else {
+                return Ok(None);
+            };
+            // A chain that stays in a component it could leave is the
+            // witness's fault, not a time-lock.
+            if !absorbing(&chain, meter, cancel)? {
+                return Ok(None);
+            }
+            // The document certifies the chain's states; a key outside the
+            // checker's graph stays, to be rejected.
+            values.retain(|value| {
+                chain.states.contains_key(&value.state) || !graph.states.contains_key(&value.state)
+            });
+            (
+                chain,
+                witness.relation,
+                crate::probability_certificate::TerminalOrder::Stopping(witness.relation),
+            )
+        }
+        None if every => {
+            let relation = ValueRelation::Exact;
+            (
+                graph,
+                relation,
+                crate::probability_certificate::TerminalOrder::Stopping(relation),
+            )
+        }
+        None => {
+            // QSL-3672 R4.1 step 1: the graph left after the lock pre-pass
+            // must be absorbing; a closed class with no terminal is refused,
+            // never accepted.
+            if !absorbing(&graph, meter, cancel)? {
+                return Err(ProbabilityDocumentError::Unsupported);
+            }
+            (
+                graph,
+                ValueRelation::Exact,
+                crate::probability_certificate::TerminalOrder::Absorbing,
+            )
+        }
     };
+    // Every graph pass of the value check charges the meter.
+    let mut work = GraphWork::metered(meter);
+    // An event's check collapses components itself; whether every scheduler
+    // then stops is this check's.
+    if every && witness.is_none() && !measure.mean {
+        let components = nonprogressive_end_components(&graph, cancel, None, &mut work)
+            .map_err(|error| graph_failure(&mut work, error))?;
+        if stops_for_every_scheduler(&graph, &components, cancel, &mut work)
+            .map_err(|error| graph_failure(&mut work, error))?
+            .is_some()
+        {
+            return Err(ProbabilityDocumentError::Unsupported);
+        }
+    }
+    let certificate = ExactProbabilityCertificate { values };
     let objective = super::scheduler_objective(optimization);
     let checked = if measure.mean {
         // A chain has one choice per state, whose expectation is its minimum.
@@ -1014,8 +1184,9 @@ pub(super) fn check_with(
                 Bound::AtMost(_) => ProbabilityBoundSide::AtMost,
             },
             &BTreeSet::new(),
-            crate::probability_certificate::TerminalOrder::Absorbing,
+            order,
             cancel,
+            &mut work,
         )
     } else {
         crate::probability_certificate::check_reachability_values(
@@ -1024,11 +1195,14 @@ pub(super) fn check_with(
             objective,
             bound,
             crate::probability_certificate::GraphCycles::CollapseNonprogressive,
-            crate::probability_certificate::ValueRelation::Exact,
+            relation,
             cancel,
+            &mut work,
         )
     };
-    checked.map_err(unsupported_graph)
+    checked
+        .map(Some)
+        .map_err(|error| graph_failure(&mut work, error))
 }
 
 /// FR-923's path-set replay of a refuted time-window event (`probability op
@@ -1141,12 +1315,14 @@ pub(in crate::probability_certificate) fn replay(
 }
 
 /// FSpec FR-413 "Subsystem certificate" for a refuted window measure (a
-/// `mean of (fraction ...)`, or an event over a cyclic chain) under its
-/// workload: the witness carries the
-/// `time-window-measure` document of the chain the workload induces (its
-/// residual choices optimised for the bound, as the claim's value is). The
-/// checker checks the document against its own rebuild and reproduces the
-/// refutation when the certified initial value is past the claim's bound.
+/// `mean of (fraction ...)`, or an event over a cyclic chain). The witness
+/// carries a `time-window-measure` document. Under a workload it is that of
+/// the chain the workload induces (its residual choices optimised for the
+/// bound, as the claim's value is). Under every scheduler it is checked on the
+/// chain the witness's scheduler rows induce, and may be `exact`, `lower` for
+/// a `<=` claim or `upper` for a `>=` claim. The checker checks the document
+/// against its own rebuild and reproduces the refutation when the certified
+/// initial value is past the claim's bound.
 pub(in crate::probability_certificate) fn replay_subsystem(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -1162,14 +1338,25 @@ pub(in crate::probability_certificate) fn replay_subsystem(
         ProbabilityWitnessError as Error, ProbabilityWitnessReplay as Replay,
     };
     let subsystem = witness.subsystem.as_ref().ok_or(Error::Refused)?;
-    if !witness.paths.is_empty() || !witness.scheduler.is_empty() {
+    let every = matches!(claim.scheduler, ProbScheduler::Every);
+    if !witness.paths.is_empty() || (!every && !witness.scheduler.is_empty()) {
         return Err(Error::Refused);
     }
+    let rows = crate::probability_certificate::deterministic_scheduler_rows(&witness.scheduler)?;
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
     let mut meter = document_limits.accounting_meter_in_scope(cancel, work);
     let mut storage = 0;
+    // A workload's subsystem is an exact document only.
+    let wrapped = if every {
+        super::super::value_bounds::unwrap(subsystem.as_bytes(), document_limits, cancel)?
+    } else {
+        None
+    };
+    let side = wrapped.as_ref().map(|wrapped| wrapped.side);
     let document = super::super::read_document_profile(
-        subsystem.as_bytes(),
+        wrapped
+            .as_ref()
+            .map_or(subsystem.as_bytes(), |wrapped| wrapped.exact.as_slice()),
         document_limits,
         cancel,
         &mut meter,
@@ -1205,6 +1392,24 @@ pub(in crate::probability_certificate) fn replay_subsystem(
     let Some((_, _, _, bound, _)) = claim_measure(claim) else {
         return Err(Error::Refused);
     };
+    // A refutation's bound is on the other side of the value from a proof's:
+    // `lower` refutes a `<=` claim and `upper` a `>=` claim.
+    if matches!(
+        (side, &bound),
+        (Some(SubsystemBoundKind::Lower), Bound::AtLeast(_))
+            | (Some(SubsystemBoundKind::Upper), Bound::AtMost(_))
+    ) {
+        return Err(Error::CertificateRejected(
+            ProbabilityCertificateRejection {
+                rule: ProbabilityCertificateRule::Malformed,
+                at: ProbabilityCertificateLocus::Member("kind"),
+            },
+        ));
+    }
+    let witnessed = every.then(|| Witnessed {
+        rows: &rows,
+        relation: ValueRelation::of(side, CertificateRole::Counterpart),
+    });
     // The certified value itself is wanted: every value of a fraction or a
     // probability meets `>= 0`, so only the document's own equations decide
     // acceptance.
@@ -1217,12 +1422,15 @@ pub(in crate::probability_certificate) fn replay_subsystem(
         route,
         scale,
         Some(&neutral),
+        witnessed.as_ref(),
         document_limits,
         cancel,
         &mut meter,
         &mut storage,
     ) {
-        Ok(checked) => checked,
+        Ok(Some(checked)) => checked,
+        // The witness induces no chain the document can be checked on.
+        Ok(None) => return Ok(Replay::Parity),
         // The document states another objective than the checker's rebuild
         // has: no refutation of this claim.
         Err(ProbabilityDocumentError::OptimizationMismatch) => return Err(Error::Refused),
@@ -1854,7 +2062,13 @@ mod tests {
         };
         let mut terminals = BTreeMap::new();
         assert_eq!(
-            lock_closed_zero_time_classes(&mut graph(), &watch, &mut terminals, &Cancel::new()),
+            lock_closed_zero_time_classes(
+                &mut graph(),
+                &watch,
+                &mut terminals,
+                &Cancel::new(),
+                &mut GraphWork::default(),
+            ),
             Err(ProbabilityDocumentError::Unsupported)
         );
         watch
@@ -1862,8 +2076,14 @@ mod tests {
             .borrow_mut()
             .insert(locked.clone(), Payoff::Value(int(0)));
         let mut rebuilt = graph();
-        lock_closed_zero_time_classes(&mut rebuilt, &watch, &mut terminals, &Cancel::new())
-            .expect("the lock is valued");
+        lock_closed_zero_time_classes(
+            &mut rebuilt,
+            &watch,
+            &mut terminals,
+            &Cancel::new(),
+            &mut GraphWork::default(),
+        )
+        .expect("the lock is valued");
         assert_eq!(rebuilt.states[&locked].terminal, Some(false));
         assert!(rebuilt.states[&locked].choices.is_empty());
         assert_eq!(terminals.get(&locked), Some(&(int(0), false)));

@@ -10,6 +10,7 @@
 //! [`fsl_package::BarePackage`] of the admitted package. No source is read or
 //! compiled, and no refusal falls back to source.
 
+use ix_trace_rs::implements;
 use std::path::Path;
 
 use fsl_replay::CertificationPolicy;
@@ -537,28 +538,17 @@ fn execute_clause(
     }
     .map_err(|refusal| not_read(refusal.to_string()))?;
     let package = bare.package();
-    let named = package
-        .temporal_clause_names()
-        .unwrap_or_default()
-        .iter()
-        .find(|row| *row.name == *work.name);
-    let found = named
-        .map(|row| {
-            let key = fsl_package::checked_views::temporal_subject(package, &row.declaration)
-                .ok()
-                .and_then(|subject| subject.declaration_key())
-                .ok_or_else(|| RunCause::TlFault("an admitted clause node has a key".to_owned()))?;
-            let claim = filament_semantic_value::provenance::OccurrenceKey::new(
-                key.clone(),
-                filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
-            );
+    let found = package_binding(package, &work.name)?
+        .claim
+        .as_ref()
+        .map(|claim| {
             let (source_clause, _evaluator_clause) = model
                 .temporal_run_clause_with_source(
-                    &claim,
+                    claim,
                     filament_semantic_value::checking::CheckingLimits::default().nodes(),
                 )
                 .map_err(|refusal| not_read(refusal.to_string()))?;
-            Ok::<_, RunCause>((source_clause, key))
+            Ok::<_, RunCause>((source_clause, claim.node().clone()))
         })
         .transpose()?;
     let report = match &work.over {
@@ -601,6 +591,17 @@ fn execute_clause(
         }
     };
     output::clause_report(report, &work.selection)
+}
+
+/// FR-1039, FR-267 "Run identity wire": the binding of a clause run of `name`
+/// over the admitted `package`, as the source route writes it.
+#[implements("FR-267-AC-42")]
+fn package_binding(
+    package: &filament_contract_model::CheckedPackageV2,
+    name: &str,
+) -> Result<fsl_replay::spine::RunBinding> {
+    fsl_replay::spine::RunBinding::of_admitted(package, name)
+        .ok_or_else(|| RunCause::TlFault("an admitted clause node has a key".to_owned()))
 }
 
 fn selection_not_read(refusal: fsl_replay::spine::PackageSelectionNotRead) -> RunCause {
@@ -1153,7 +1154,11 @@ fn execute_inner(
                     sources: crate::Sources::default(),
                 },
                 // The source route's clause report for the same stop.
-                super::tl::PackageLowered::Reported(reported) => {
+                super::tl::PackageLowered::Reported(mut reported) => {
+                    reported.report.binding = Some(Box::new(package_binding(
+                        bare.package(),
+                        &reported.selection.clause_name(),
+                    )?));
                     output::clause_report(*reported.report, &reported.selection)?
                 }
             };

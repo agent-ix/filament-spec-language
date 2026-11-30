@@ -1159,7 +1159,7 @@ impl Context<'_, '_, '_> {
                     names
                         .into_iter()
                         .zip(choices)
-                        .map(|(name, edges)| (vec![name], edges)),
+                        .map(|(name, (_, edges))| (vec![name], edges)),
                 );
             } else {
                 let actions = self
