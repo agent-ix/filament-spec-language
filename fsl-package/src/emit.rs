@@ -9261,7 +9261,7 @@ fn model_union_rows(
                     original_type,
                 } => Payload::Data {
                     node: emitted
-                        .get(&node)
+                        .get(node)
                         .cloned()
                         .ok_or(EmitRefusal::SourceMapInvariant)?,
                     original_type: original_type.clone(),
@@ -9552,7 +9552,7 @@ fn source_object_rows(
                 .ok_or(EmitRefusal::SourceMapInvariant)?;
             let optional = record.presence == filament_exact::Presence::Optional;
             let collections = collection_layers(&record.multiplicity);
-            let rendering = fsl_semantics::check::clock_field_member_type(&record);
+            let rendering = fsl_semantics::check::clock_field_member_type(record);
             let mut member = SelectedSourceObjectMember::clock(name, rendering);
             member.collections = collections;
             member.optional = optional;

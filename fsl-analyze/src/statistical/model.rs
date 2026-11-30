@@ -152,8 +152,8 @@ fn read_on_each(
 /// [`StatisticalRefusal::Admission`] when the subject does not admit;
 /// [`StatisticalRefusal::RequiresBound`] when the `over` type's population has
 /// no universe; [`StatisticalRefusal::Workers`] for zero workers;
-/// [`StatisticalRefusal::GeneratorMismatch`]; and every refusal
-/// and every refusal returned by sampled checking.
+/// [`StatisticalRefusal::GeneratorMismatch`]; and every refusal returned by
+/// sampled checking.
 #[implements("FR-191-AC-8")]
 pub fn check_statistical(
     request: StatisticalRequest<'_>,
