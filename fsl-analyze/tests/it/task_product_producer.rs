@@ -765,7 +765,7 @@ fn the_symbolic_pass_stops_at_its_work_limit_and_on_cancel() {
             Err(SymbolicStop::Budget(BudgetStop::Limit(limit)))
                 if limit.setting() == Setting::ZoneCheckMaxCheckWork
                     && limit.configured_bound() == bound
-                    && limit.actual() == bound + 1
+                    && limit.actual() == u128::from(bound) + 1
         ));
         assert_eq!(budget.consumed(Setting::ZoneCheckMaxCheckWork), bound);
     }
