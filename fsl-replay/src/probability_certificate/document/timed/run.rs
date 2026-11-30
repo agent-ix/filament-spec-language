@@ -632,6 +632,23 @@ fn timed_steps_key(
         .and_then(|model| model.get_mut(1))
         .and_then(JsonValue::as_array_mut)
         .ok_or(ProbabilityDocumentError::Unsupported)?;
+    // Before a per-instance guard holds, the producer has not started a
+    // window product at all: it carries no claim clock, monitor or
+    // accumulator. Preserve that unactivated key shape until activation.
+    if matches!(phase, StepsPhase::NotActivated) {
+        *members
+            .get_mut(5)
+            .ok_or(ProbabilityDocumentError::Unsupported)? = JsonValue::Null;
+        *root
+            .get_mut(5)
+            .ok_or(ProbabilityDocumentError::Unsupported)? = JsonValue::Null;
+        *root
+            .get_mut(6)
+            .ok_or(ProbabilityDocumentError::Unsupported)? = JsonValue::Null;
+        let bytes = fsl_foundation::canonical_json::encode(&root)
+            .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+        return Ok(ProbabilityProductKey::from_canonical_bytes(bytes));
+    }
     let elapsed = match phase.started() {
         Some(started) => time_units(&reached.elapsed.sub(started), subject.grid)
             .ok_or(ProbabilityDocumentError::Unsupported)?,
