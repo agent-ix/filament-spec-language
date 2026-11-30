@@ -15,8 +15,8 @@ use fsl_foundation::{IdentityLimits, Setting};
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
     BoundedFairProbabilityPhase, CertificateRole, CyclicMdpProbabilityPhase,
-    ExactProbabilityCertificate, ExactProbabilityCertificateCheck, ExactProbabilityGraphError,
-    LongRunProbabilityPhase, PhaseProbe, ProbabilityDocumentError, RewardProbabilityPhase,
+    ExactProbabilityCertificate, ExactProbabilityCertificateCheck, LongRunProbabilityPhase,
+    PhaseProbe, ProbabilityDocumentError, RewardProbabilityPhase,
 };
 use ix_trace_rs::trace;
 
@@ -355,7 +355,7 @@ fn the_cyclic_reward_entry_observes_passes_and_stops_at_them() {
 
 #[trace("FR-1051-AC-24")]
 #[test]
-fn reachability_over_no_instances_is_an_unsupported_binding_on_both_routes() {
+fn reachability_over_no_instances_is_no_instance_on_both_routes() {
     let world = World::with_objects(&prob_world::link(EXACT), &[]);
     let item = {
         let occurrence = world
@@ -374,8 +374,8 @@ fn reachability_over_no_instances_is_an_unsupported_binding_on_both_routes() {
                 1_000,
                 &Cancel::new()
             ),
-            Err(ExactProbabilityGraphError::UnsupportedBinding),
-            "{route}: an empty over-population cannot bind the claim"
+            Ok(ExactProbabilityCertificateCheck::NoInstance),
+            "{route}: an empty over-population is no instance"
         );
     });
 }

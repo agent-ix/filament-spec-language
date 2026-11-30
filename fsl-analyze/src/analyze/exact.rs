@@ -719,6 +719,12 @@ fn graph_failure(
         | ExactProbabilityGraphError::UnsupportedInitial
         | ExactProbabilityGraphError::UnsupportedBinding
         | ExactProbabilityGraphError::UnsupportedClaimForm => not_yet(),
+        ExactProbabilityGraphError::NoInitialState => {
+            EngineReport::Exact(Box::new(ExactReport::NoInitialState))
+        }
+        ExactProbabilityGraphError::NoInstance => {
+            EngineReport::Exact(Box::new(ExactReport::NoInstance))
+        }
         ExactProbabilityGraphError::RequiresBound => EngineReport::Refused(Refusal::RequiresBound),
         ExactProbabilityGraphError::ExtentLimit => EngineReport::Refused(Refusal::Incomplete(
             fsl_replay::IncompleteCause::ResourceExhausted,
@@ -733,7 +739,10 @@ fn graph_failure(
         // A refusal whose cause the checker graph does not keep (a key that
         // will not encode, an undecided or refused expansion): not an engine
         // fault, since a model can cause it.
-        ExactProbabilityGraphError::ExpansionRefused => not_yet(),
+        // The request refuses a conflicting identity with its record before
+        // an engine builds a graph.
+        ExactProbabilityGraphError::ExpansionRefused
+        | ExactProbabilityGraphError::ConflictingIdentity => not_yet(),
         ExactProbabilityGraphError::MissingSuccessor
         | ExactProbabilityGraphError::InvalidDigitalKey
         | ExactProbabilityGraphError::ClaimNotBound => broken(),
@@ -1636,14 +1645,23 @@ pub(super) fn run_package_exact(request: ProductRequest<'_>, cancel: &Cancel) ->
     run(request, cancel, None, None, None)
 }
 
-/// The report of an `over` claim with no admitted instance, by the one
-/// mapping of [`ModelSystem::claim_instances`] (`instance_stop`); `None` when
-/// the claim has instances, has no `over`, or the subject does not admit (the
-/// route's own admission then reports it).
-#[implements("FR-203-AC-20", "FR-203-AC-34")]
+/// The report of a claim with no initial state, or of an `over` claim with no
+/// admitted instance, by the one mapping of
+/// [`ModelSystem::claim_instances`] (`instance_stop`); `None` when the claim
+/// has what it needs or the subject does not admit (the route's own admission
+/// then reports it).
+#[implements("FR-203-AC-20", "FR-203-AC-34", "FR-203-AC-37")]
 fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<EngineReport> {
-    let over = request.claim.over.as_ref()?;
     let system = ModelSystem::new_with_cancel(request.subject.simulation.clone(), cancel).ok()?;
+    let Some(over) = &request.claim.over else {
+        // A claim over no object type has no instance to miss, only an
+        // initial state.
+        return system
+            .initial_iter()
+            .next()
+            .is_none()
+            .then(|| EngineReport::Exact(Box::new(ExactReport::NoInitialState)));
+    };
     let failure = system.claim_instances(&over.value_type).err()?;
     Some(match instance_stop(failure) {
         InstanceStop::Inconclusive(InconclusiveCause::NoInstance) => {

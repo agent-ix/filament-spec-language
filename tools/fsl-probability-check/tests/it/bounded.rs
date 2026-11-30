@@ -274,18 +274,23 @@ fn requests_for(
         .probabilistic_model()
         .claim("Likely")
         .unwrap();
-    // The universe is the snapshot's first population and its first object.
+    // One universe per snapshot population, over the keys it holds.
     let shape: Value = serde_json::from_slice(snapshot).unwrap();
     let universe_package = shape["model"]["identity"].as_str().unwrap().to_owned();
-    let universe_node = shape["populations"][0]["population"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let universe_keys: Vec<String> = shape["populations"][0]["objects"]
+    let universes: Vec<(String, Vec<String>)> = shape["populations"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|object| object["key"].as_str().unwrap().to_owned())
+        .map(|population| {
+            let node = population["population"].as_str().unwrap().to_owned();
+            let keys = population["objects"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|object| object["key"].as_str().unwrap().to_owned())
+                .collect();
+            (node, keys)
+        })
         .collect();
     let document = DocumentRef {
         authority: "test".to_owned(),
@@ -300,13 +305,16 @@ fn requests_for(
         normalization: limits.model,
         snapshots: &snapshots,
         initial: vec![document],
-        universes: vec![PopulationUniverse {
-            population: DeclarationKey {
-                package: universe_package.clone(),
-                node: universe_node.clone(),
-            },
-            keys: universe_keys.clone(),
-        }],
+        universes: universes
+            .iter()
+            .map(|(node, keys)| PopulationUniverse {
+                population: DeclarationKey {
+                    package: universe_package.clone(),
+                    node: node.clone(),
+                },
+                keys: keys.clone(),
+            })
+            .collect(),
         observation: ObservationLimits::default(),
         expansion: ExpansionLimits {
             max_candidates: 100_000,
@@ -389,7 +397,7 @@ fn requests_for(
             "byte_provision":[["test","bounded-certificate-source",source.as_bytes()]],
             "documents":[domain,snapshot],
             "initial":[{"authority":"test","identity":"s0"}],
-            "universes":[{"population":{"package":universe_package,"node":universe_node},"keys":universe_keys}],
+            "universes":universes.iter().map(|(node, keys)| json!({"population":{"package":universe_package,"node":node},"keys":keys})).collect::<Vec<_>>(),
             "certificate":String::from_utf8(bytes.to_vec()).unwrap(),
             "claim_side":position == 0,
             "limits":{"bytes":1_000_000,"storage_bytes":8_000_000,"states":100,"edges":1000,"scalar_bits":128,"expansion":100_000,"stages":{}},
