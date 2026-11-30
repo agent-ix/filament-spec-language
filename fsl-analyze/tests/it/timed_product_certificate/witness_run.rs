@@ -180,8 +180,7 @@ fn steps_late_activation() -> World {
          pre Reply using v on M::Call::reply {{ self.phase = 2 }}\n\
          post Replied using v on M::Call::reply {{ self.phase = 3 }}\n\
          delay M::Call::reply ~ discrete {{ 0 ms: 1 }};\n\
-         workload All on M {{ weight Call::arm = 1; weight Call::send = 1; weight Call::reply = 1; }}\n\
-         probabilistic LateActivation using ev on M over (c: M::Call) under All \
+         probabilistic LateActivation using ev on M over (c: M::Call) under every scheduler \
            on each (q: M::Call) when (q.phase = 1) {{ probability >= 0.5 [ steps from \
            holds(c.phase = 1) until holds(c.phase = 3) within 5 ms <= 1 ] }}\n",
         timed_world::DENSE,
