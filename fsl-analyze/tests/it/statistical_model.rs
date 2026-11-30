@@ -950,8 +950,10 @@ fn timed_workers_keep_the_first_unpaid_work_unit_in_order() {
 #[test]
 fn model_worker_request_is_capped_to_available_parallelism() {
     let world = service();
-    let threads = Arc::new(Mutex::new(std::collections::HashSet::new()));
-    let observed_threads = Arc::clone(&threads);
+    let active_workers = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let peak_workers = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let observed_active = Arc::clone(&active_workers);
+    let observed_peak = Arc::clone(&peak_workers);
     let outcome = fsl_analyze::statistical::check_statistical_with_worker_observer(
         StatisticalRequest {
             subject: world.subject(),
@@ -970,13 +972,15 @@ fn model_worker_request_is_capped_to_available_parallelism() {
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
         },
         &Cancel::new(),
-        move |_, event| {
-            if event == fsl_analyze::statistical::ModelSampleEvent::Started {
-                observed_threads
-                    .lock()
-                    .expect("worker thread set")
-                    .insert(std::thread::current().id());
+        move |_, event| match event {
+            fsl_analyze::statistical::ModelSampleEvent::Started => {
+                let active = observed_active.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+                observed_peak.fetch_max(active, std::sync::atomic::Ordering::AcqRel);
             }
+            fsl_analyze::statistical::ModelSampleEvent::Finished => {
+                observed_active.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+            }
+            fsl_analyze::statistical::ModelSampleEvent::Evaluating => {}
         },
     )
     .expect("a huge worker ceiling is safely capped");
@@ -985,12 +989,12 @@ fn model_worker_request_is_capped_to_available_parallelism() {
         StatisticalOutcome::Completed(_) | StatisticalOutcome::Stopped { .. }
     ));
     let available = std::thread::available_parallelism().map_or(1, |count| count.get());
-    let threads = threads.lock().expect("worker thread set");
-    assert!(!threads.is_empty());
+    assert_eq!(active_workers.load(std::sync::atomic::Ordering::Acquire), 0);
+    let peak = peak_workers.load(std::sync::atomic::Ordering::Acquire);
+    assert!(peak > 0);
     assert!(
-        threads.len() <= available,
-        "spawned {} workers, ceiling {available}",
-        threads.len()
+        peak <= available,
+        "ran {peak} concurrent workers, ceiling {available}"
     );
 }
 

@@ -116,7 +116,6 @@ fn read_on_each(
     claim: &CheckedProbabilisticClaim,
     cancel: &Cancel,
 ) -> OnEachRead {
-    let probabilistic = simulation.input.probabilistic;
     if let Err(error) = crate::analyze::claim_identity(claim) {
         return OnEachRead::Document(error.into());
     }
