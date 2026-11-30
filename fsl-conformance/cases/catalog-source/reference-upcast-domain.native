@@ -1,9 +1,9 @@
 language "ix:native" edition "1-draft";
 domain "catalog/reference-upcast";
 object Widget {
-  child: Reference<Gadget>;
-  same: Reference<Widget>;
-  other: Reference<Rock>;
+  child: Gadget;
+  same: Widget;
+  other: Rock;
   operation accept(x: Reference<Widget>): Boolean;
   operation acceptChild(x: Reference<Gadget>): Boolean;
 }
