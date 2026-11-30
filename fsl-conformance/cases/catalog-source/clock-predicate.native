@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
+profile t = "filament.temporal.complete/v1";
 profile ev = "filament.temporal.timed/v1";
 model Config = "catalog/timed";
 dimension Time;
