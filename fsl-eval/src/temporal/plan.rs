@@ -159,7 +159,7 @@ impl Plan {
                 // A window aggregate atom is an atom of the plan: the letter
                 // reads it at a position as it reads a `holds` atom (FR-532
                 // "Window aggregates").
-                FormulaNode::Holds { .. } | FormulaNode::Aggregate { .. } => {
+                FormulaNode::Holds | FormulaNode::Aggregate => {
                     atoms.push(index);
                     Node::Atom
                 }

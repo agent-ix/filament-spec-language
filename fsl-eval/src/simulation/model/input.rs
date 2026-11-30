@@ -904,7 +904,7 @@ impl<'p> PackageModelInput<'p> {
     /// the package's nodes ([`BarePackage::temporal_clause_run_form`], each operator's
     /// step interval read) with the
     /// population domains of the supplied domain packages, and rebuilt as S3
-    /// builds it ([`CheckedTemporalClause::of_package_form`]) within S3's
+    /// builds it ([`fsl_semantics::source::CheckedTemporalClause::of_package_form`]) within S3's
     /// domain `position_limit`.
     ///
     /// # Errors
@@ -1029,7 +1029,7 @@ impl<'p> PackageModelInput<'p> {
     /// read from the package's nodes ([`BarePackage::hyper_clause_form`]) with
     /// the populations of the supplied domain packages that overlap each
     /// object parameter's type, and rebuilt as S3 builds it
-    /// ([`CheckedHyperClause::of_package_form`]) within S3's domain
+    /// ([`fsl_semantics::source::CheckedHyperClause::of_package_form`]) within S3's domain
     /// `position_limit`.
     ///
     /// # Errors
@@ -2177,7 +2177,7 @@ impl ModelEvaluator for CheckedPackage {
             for (index, formula) in clause.formula().nodes().iter().enumerate() {
                 if matches!(
                     formula,
-                    filament_checked::model::temporal::FormulaNode::Holds { .. }
+                    filament_checked::model::temporal::FormulaNode::Holds
                 ) {
                     if let Some((condition, _)) =
                         fsl_semantics::source::temporal_condition(node, index)
@@ -2831,7 +2831,7 @@ impl ModelEvaluator for BarePackage<'_> {
         for (index, formula) in clause.formula().nodes().iter().enumerate() {
             if matches!(
                 formula,
-                filament_checked::model::temporal::FormulaNode::Holds { .. }
+                filament_checked::model::temporal::FormulaNode::Holds
             ) {
                 if let Ok(term) = self.project_holds(key, index) {
                     collect(term.projection());
@@ -2912,7 +2912,7 @@ impl ModelEvaluator for BarePackage<'_> {
         for (index, formula) in clause.formula().nodes().iter().enumerate() {
             if !matches!(
                 formula,
-                filament_checked::model::temporal::FormulaNode::Holds { .. }
+                filament_checked::model::temporal::FormulaNode::Holds
             ) {
                 continue;
             }
