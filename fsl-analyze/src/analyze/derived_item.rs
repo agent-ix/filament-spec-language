@@ -11,6 +11,7 @@
 
 use std::collections::BTreeSet;
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Identifier, Meter};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
@@ -24,7 +25,6 @@ use fsl_replay::{
 };
 use fsl_route::request::ItemKind;
 use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
-use fsl_semantics::check::FormulaNodeId;
 
 use super::clause_item::{replay_over, request_and_envelope, ReplayInputs, ReplayShape, WireParts};
 use super::items::{joined_replay, run_model_item, CounterexampleReplayFn, ModelItem};

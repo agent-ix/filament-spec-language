@@ -2857,7 +2857,7 @@ struct Positions<'r> {
 impl TupleLetters for Positions<'_> {
     fn atom(
         &mut self,
-        atom: FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         _joint: TemporalPosition,
         components: &[ComponentPosition],
         meter: &mut Meter,
@@ -2877,7 +2877,12 @@ impl TupleLetters for Positions<'_> {
             states.push(state);
         }
         self.letters
-            .atom(atom, self.instance, &states, meter)
+            .atom(
+                FormulaNodeId::from_arena_index(atom.index()),
+                self.instance,
+                &states,
+                meter,
+            )
             .map_err(LetterStop::from)
     }
 }

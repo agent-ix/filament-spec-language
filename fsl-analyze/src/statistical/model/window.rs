@@ -3,6 +3,7 @@
 //! run, and each formula and measure is read from its positions by the
 //! reference evaluator (ADR-038 RL-1).
 
+use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_exact::{Integer, Meter, ObjectReference, Rational};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::{
@@ -73,10 +74,10 @@ fn zero() -> Rational {
 /// The atoms of a claim formula, each read by `read`.
 struct FormulaLetters<F>(F);
 
-impl<F: FnMut(FormulaNodeId, usize) -> AtomReading> TemporalLetters for FormulaLetters<F> {
+impl<F: FnMut(EvaluatorFormulaNodeId, usize) -> AtomReading> TemporalLetters for FormulaLetters<F> {
     fn atom(
         &mut self,
-        atom: FormulaNodeId,
+        atom: EvaluatorFormulaNodeId,
         position: TemporalPosition,
         _meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
@@ -869,7 +870,7 @@ impl Shared<'_, '_, '_> {
                 filament_exact::Undefined::DivisionByZero,
             ))
         };
-        let mut letters = FormulaLetters(|atom: FormulaNodeId, position: usize| {
+        let mut letters = FormulaLetters(|atom: EvaluatorFormulaNodeId, position: usize| {
             let state = run
                 .run
                 .positions()

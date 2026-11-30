@@ -1489,7 +1489,7 @@ impl<'a> PackageProtocolWork<'a> {
 
 /// The `state_clause` target of a checked temporal clause: its name.
 fn named(
-    clause: &fsl_semantics::check::CheckedTemporalClause,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
 ) -> Result<QualifiedName, ClauseItemRefusal> {
     let segment = Identifier::new(clause.name()).map_err(|_| ClauseItemRefusal::UnnamedClause)?;
     QualifiedName::new(vec![segment]).map_err(|_| ClauseItemRefusal::UnnamedClause)
