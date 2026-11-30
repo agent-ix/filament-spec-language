@@ -932,12 +932,7 @@ fn occurrences_by_location(occurrences: &family::OccurrenceMap<Location>) -> Occ
 /// outside `check`:
 /// ```compile_fail,E0451
 /// use fsl_semantics::CheckedGraph;
-/// let forged = FslCheckedGraph {
-///     scope: todo!(),
-///     functions: Vec::new(),
-///     dispatch_tables: Vec::new(),
-///     occurrences: todo!(),
-/// };
+/// let forged = CheckedGraph { graph_identity: todo!() };
 /// ```
 /// Its pair must compile, so a rename or a move of the FSL graph breaks
 /// the build rather than making the block above fail for another reason

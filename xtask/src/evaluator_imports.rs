@@ -76,6 +76,7 @@ struct ImportVisitor {
 }
 
 impl ImportVisitor {
+    #[implements("FR-400-AC-2")]
     fn record(&mut self, span: Span, path: &[String]) {
         let is_checker_path = path
             .first()
@@ -112,6 +113,7 @@ impl ImportVisitor {
         }
     }
 
+    #[implements("FR-400-AC-2")]
     fn push(&mut self, span: Span, path: &[String], reason: &str) {
         self.findings.push(Finding {
             file: self.file.clone(),
@@ -120,6 +122,7 @@ impl ImportVisitor {
         });
     }
 
+    #[implements("FR-400-AC-2")]
     fn record_use_tree(&mut self, tree: &UseTree, prefix: &mut Vec<String>) {
         match tree {
             UseTree::Path(path) => {
@@ -152,24 +155,28 @@ impl ImportVisitor {
 }
 
 impl<'ast> Visit<'ast> for ImportVisitor {
+    #[implements("FR-400-AC-2")]
     fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
         if !has_cfg_test(&node.attrs) {
             syn::visit::visit_item_mod(self, node);
         }
     }
 
+    #[implements("FR-400-AC-2")]
     fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
         if !has_cfg_test(&node.attrs) {
             syn::visit::visit_item_fn(self, node);
         }
     }
 
+    #[implements("FR-400-AC-2")]
     fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
         if !has_cfg_test(&node.attrs) {
             self.record_use_tree(&node.tree, &mut Vec::new());
         }
     }
 
+    #[implements("FR-400-AC-2")]
     fn visit_path(&mut self, node: &'ast syn::Path) {
         let segments = node
             .segments

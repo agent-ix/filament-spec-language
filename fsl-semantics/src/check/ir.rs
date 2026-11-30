@@ -71,6 +71,11 @@ impl fmt::Debug for NodeId {
 ///     node
 /// }
 /// ```
+/// A caller can name the same public type while retaining its checked fields:
+/// ```no_run
+/// use fsl_semantics::check::Node;
+/// fn preserve(node: &mut Node) { let _ = node; }
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct Node {
     pub(in crate::check) kind: NodeKind<NodeId>,

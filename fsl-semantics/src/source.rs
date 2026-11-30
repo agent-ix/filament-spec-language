@@ -8,7 +8,7 @@
 pub use crate::check::footprint;
 pub use crate::check::NodeId;
 pub use crate::check::{operation_text, OperationKey};
-pub use crate::check::{Activation, ClockOp, ProtocolNodeKind, StateClauseKind, TemporalProfile};
+pub use crate::check::{Activation, ClockOp, TemporalProfile};
 pub use crate::check::{
     AggregateComparison, AggregateKind, AggregateWindow, ApplicationTerm, AssemblyRefusal,
     BinaryTemporal, BodyTerm, Bound, CaptureOwner, CaptureSite, CheckedActivation,
@@ -28,11 +28,13 @@ pub use crate::check::{
     VariantTypeDeclaration, Written,
 };
 pub use crate::check::{PackageClauseRefusal, PackageProbabilisticRefusal};
+pub use filament_semantic_value::protocol::ProtocolNodeKind;
+pub use filament_semantic_value::temporal::StateClauseKind;
 
 /// Source-owned metadata paired with a provider hyper-clause projection.
 #[derive(Clone, Debug)]
 pub struct HyperClauseMetadata {
-    occurrence: Option<fsl_foundation::source::provenance::OccurrenceKey>,
+    occurrence: Option<filament_semantic_value::provenance::OccurrenceKey>,
     subject_models: Option<std::collections::BTreeMap<String, std::sync::Arc<str>>>,
     requirements: Result<
         crate::family::requirements::Requirements,
@@ -42,7 +44,7 @@ pub struct HyperClauseMetadata {
 
 impl HyperClauseMetadata {
     /// The checked claim occurrence, when the clause has been assembled.
-    pub fn occurrence(&self) -> Option<&fsl_foundation::source::provenance::OccurrenceKey> {
+    pub fn occurrence(&self) -> Option<&filament_semantic_value::provenance::OccurrenceKey> {
         self.occurrence.as_ref()
     }
 
@@ -80,7 +82,7 @@ pub fn hyper_clause_metadata(
 /// Resolve a source-owned relation record by its admitted claim occurrence.
 pub fn step_relation<'a>(
     graph: &'a crate::check::FslCheckedGraph,
-    occurrence: &fsl_foundation::source::provenance::OccurrenceKey,
+    occurrence: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> Option<&'a CheckedModelRelation> {
     graph
         .step_relations()
