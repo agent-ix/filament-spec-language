@@ -517,6 +517,7 @@ fn with_deadline<T>(cancel: &Cancel, remaining: Option<Duration>, work: impl FnO
 }
 
 /// The reported plan as the outcome document writes it.
+#[implements("FR-1012-AC-2")]
 fn render(
     package: &CheckedPackage,
     system: &ModelSystem<'_>,
@@ -588,6 +589,7 @@ fn method_failure(reason: &str) -> RunCause {
 
 /// A state as a `filament.state.snapshot/v1` object world, its values in
 /// FSpec FR-181's typed form.
+#[implements("FR-1012-AC-2")]
 fn state_document(
     system: &ModelSystem<'_>,
     scope: &fsl_semantics::check::Scope,
