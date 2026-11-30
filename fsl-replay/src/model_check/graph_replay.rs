@@ -204,8 +204,15 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
         emit: caller.spine.package.emit().with_read(caller.spine.imports),
     };
     let system = ModelSystem::new(simulation.clone()).map_err(ReplayRefusal::Admission)?;
+    // The kind is what the replay resolved, never a caller's say-so: a
+    // state-graph claim or a single-existential clause.
+    let expected_kind = if claim.is_some() {
+        ObligationKind::StateGraphAuthored(envelope.occurrence_key().clone())
+    } else {
+        ObligationKind::Authored(envelope.occurrence_key().clone())
+    };
+    admit_subject_part(envelope, &simulation, expected_kind)?;
     if claim.is_some() {
-        admit_subject_part(envelope, &simulation)?;
         admit_graph_reading(
             !simulation.input.time_sources.is_empty(),
             subject.timed.as_ref(),
@@ -473,7 +480,11 @@ pub fn replay_model_graph_from_package(
         emit: caller.spine.package.emit().with_read(caller.spine.imports),
     };
     let system = ModelSystem::new(simulation.clone()).map_err(ReplayRefusal::Admission)?;
-    admit_subject_part(envelope, &simulation)?;
+    admit_subject_part(
+        envelope,
+        &simulation,
+        ObligationKind::StateGraphAuthored(envelope.occurrence_key().clone()),
+    )?;
     admit_graph_reading(
         !input.input().time_sources.is_empty(),
         subject.timed.as_ref(),
@@ -625,6 +636,7 @@ pub(super) type Position = (ModelSimState, StateKey);
 fn admit_subject_part(
     envelope: &GraphEvidenceEnvelope,
     simulation: &ModelSimulationRequest<'_>,
+    expected: ObligationKind,
 ) -> Result<(), ReplayRefusal> {
     let part = envelope.subject_obligation();
     let initial: BTreeSet<_> = simulation
@@ -645,7 +657,7 @@ fn admit_subject_part(
         .iter()
         .map(|selection| selection.identity.clone())
         .collect();
-    if part.kind != ObligationKind::StateGraphAuthored(envelope.occurrence_key().clone())
+    if part.kind != expected
         || *part.subject.initial_labels() != initial
         || *part.subject.universes() != universes
         || *part.subject.packages() != packages

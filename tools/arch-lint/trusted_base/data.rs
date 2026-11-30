@@ -347,6 +347,7 @@ const BASE: &[BaseRow] = &[
             "application",
             "model_check::identity",
             "model_check::limits",
+            "outcome",
             "spine_eval_api",
         ],
         prefix: "fsl_replay::",
