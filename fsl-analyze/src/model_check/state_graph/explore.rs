@@ -552,13 +552,11 @@ impl Exploration<'_, '_, '_> {
 
     /// Charge a successor the expansion returned to the run's
     /// `analysis.retained_bytes` allowance before the graph stores it (FR-255
-    /// "Retained bytes"): the fixed entry overhead and its key, as the node
-    /// and the index each hold it.
+    /// "Retained bytes"): the fixed entry overhead and its key. The node and
+    /// index share the key's immutable byte allocation.
     #[implements("FR-255-AC-44")]
     fn retain_successor(&self, key_len: usize) -> Option<Halt> {
-        let bytes = widen(key_len)
-            .saturating_mul(2)
-            .saturating_add(EN1_STATE_OVERHEAD_BYTES);
+        let bytes = retained_successor_bytes(key_len);
         match self.retained.charge(Setting::AnalysisRetainedBytes, bytes) {
             Ok(()) => None,
             Err(BudgetStop::Limit(limit)) => Some(stopped(
@@ -686,6 +684,28 @@ impl Exploration<'_, '_, '_> {
                 },
             },
         })
+    }
+}
+
+fn retained_successor_bytes(key_len: usize) -> u64 {
+    widen(key_len).saturating_add(EN1_STATE_OVERHEAD_BYTES)
+}
+
+#[cfg(test)]
+mod tests {
+    use ix_trace_rs::trace;
+
+    use super::retained_successor_bytes;
+    use crate::model_check::check::EN1_STATE_OVERHEAD_BYTES;
+
+    #[test]
+    #[trace("FR-255-AC-44")]
+    fn retained_successor_charge_counts_shared_key_bytes_once() {
+        let key_len = 1024;
+        assert_eq!(
+            retained_successor_bytes(key_len),
+            EN1_STATE_OVERHEAD_BYTES + key_len as u64
+        );
     }
 }
 
