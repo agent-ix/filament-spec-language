@@ -1343,7 +1343,7 @@ fn source_two_test_p95_provenance_keeps_identity_across_methods() {
             .as_array()
             .expect("the source verdict records test provenance");
         assert_eq!(tests.len(), 2, "{result}");
-        for (index, key) in ["a", "b"].into_iter().enumerate() {
+        for (index, identity) in ["61", "62"].into_iter().enumerate() {
             let test = &tests[index];
             assert_eq!(
                 test["index"],
@@ -1351,7 +1351,7 @@ fn source_two_test_p95_provenance_keeps_identity_across_methods() {
                 "{test}"
             );
             assert_eq!(test["initial_state"], 0, "{test}");
-            assert_eq!(test["binding"]["identity"], key, "{test}");
+            assert_eq!(test["binding"]["identity"], identity, "{test}");
             assert_eq!(test["first_trace_index"], index.to_string(), "{test}");
             let first = test["first_trace_index"]
                 .as_str()

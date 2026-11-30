@@ -657,8 +657,8 @@ fn probabilistic_on_each_settles_per_instance() {
     let (each, origin) = (entry(item), entry(&document["items"][1]));
     assert_eq!(each["value"], origin["value"], "{document}");
     assert_eq!(each["binding"], Value::Null, "{each}");
-    assert_eq!(each["instance"]["identity"], "m", "{each}");
-    assert_eq!(origin["binding"]["identity"], "m", "{origin}");
+    assert_eq!(each["instance"]["identity"], "6d", "{each}");
+    assert_eq!(origin["binding"]["identity"], "6d", "{origin}");
     assert_eq!(origin["instance"], Value::Null, "{origin}");
     assert!(each["value"].to_string().contains("391"), "{each}");
 }
@@ -743,7 +743,7 @@ fn probabilistic_on_each_never_activating_instance_is_vacuous() {
     let item = &refuted["items"][0];
     assert_eq!(label(item), "refuted", "{item}");
     assert_eq!(
-        item["counterexample"]["instance"]["identity"], "m",
+        item["counterexample"]["instance"]["identity"], "6d",
         "{item}"
     );
 }
@@ -765,7 +765,7 @@ fn probabilistic_on_each_names_first_failing_instance() {
     let item = &first["items"][0];
     assert_eq!(label(item), "refuted", "{item}");
     assert_eq!(
-        item["counterexample"]["instance"]["identity"], "a",
+        item["counterexample"]["instance"]["identity"], "61",
         "{item}"
     );
     assert_eq!(item, &once()["items"][0], "a rerun names the same instance");
@@ -795,7 +795,7 @@ fn probabilistic_on_each_reports_conditional_certificate_and_instance() {
         .as_array()
         .expect("entries");
     assert_eq!(entries.len(), 1, "{item}");
-    assert_eq!(entries[0]["instance"]["identity"], "m", "{item}");
+    assert_eq!(entries[0]["instance"]["identity"], "6d", "{item}");
     assert_eq!(entries[0]["binding"], Value::Null, "{item}");
     assert!(entries[0]["value"].to_string().contains("391"), "{item}");
     // `m` activates at position 0, so at its initial key the numerator is the
@@ -2907,7 +2907,7 @@ fn assert_admitted_msg_reference(binding: &Value) {
         "{binding}"
     );
     assert_eq!(binding["type"], "reference", "{binding}");
-    assert_eq!(binding["identity"], "m", "{binding}");
+    assert_eq!(binding["identity"], "6d", "{binding}");
     assert_eq!(
         binding["object_type"]["original"],
         json!({"node": "ix://test/link/Msg", "package": "test/link"}),

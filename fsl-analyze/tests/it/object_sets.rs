@@ -699,6 +699,19 @@ fn probabilistic_findings(from: Subject, route: Probabilistic, cases: &[Case]) -
             wrong.extend(judge(case, 0, &document, 0));
             continue;
         };
+        // These authored cases use five ASCII object keys. FR-181 writes
+        // their UTF-8 octets, retaining the same instance order.
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|key| match *key {
+                "a" => "61",
+                "b" => "62",
+                "c" => "63",
+                "d" => "64",
+                "e" => "65",
+                other => panic!("add the hand-written wire oracle for {other}"),
+            })
+            .collect();
         let item = &document["items"][0];
         let entries = match route {
             Probabilistic::Exact => &item["record"]["basis"]["entries"],
