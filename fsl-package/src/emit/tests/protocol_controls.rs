@@ -25,11 +25,12 @@ use filament_semantic_value::location::{
 
 fn channel_connection_model() -> fsl_semantics::model::intake::SelectedModel {
     use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use fsl_foundation::Span;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::domain_package::{
-        ComponentRecord, DomainPackage, DomainPackageRecord, DomainPackageRef, EndpointRecord,
-        Multiplicity, ObjectTypeRecord, PortDirection, RelationshipDirection, RelationshipEnd,
+        ComponentRecord, DomainPackage, DomainPackageRecord, EndpointRecord, Multiplicity,
+        ObjectTypeRecord, PortDirection, RelationshipDirection, RelationshipEnd,
         RelationshipRecord,
     };
     use fsl_semantics::model::intake::SelectedModel;
@@ -1088,11 +1089,12 @@ fn protocol_correlation_missing_member_is_typed_unavailable_only_when_needed() {
 fn a_related_clause_carries_its_relationship_and_both_ends_into_the_package() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use fsl_foundation::Span;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::domain_package::{
-        DomainPackage, DomainPackageRecord, DomainPackageRef, Multiplicity, ObjectTypeRecord,
-        RelationshipDirection, RelationshipEnd, RelationshipRecord,
+        DomainPackage, DomainPackageRecord, Multiplicity, ObjectTypeRecord, RelationshipDirection,
+        RelationshipEnd, RelationshipRecord,
     };
     use fsl_semantics::model::intake::SelectedModel;
     use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};

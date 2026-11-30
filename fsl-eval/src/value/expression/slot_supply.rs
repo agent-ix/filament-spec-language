@@ -47,7 +47,10 @@ impl SlotHost for CheckedHost<'_, '_, '_> {
         self.package.graph().protocol_population_types(node)
     }
 
-    fn holds_model(&self, model: &fsl_semantics::model::domain_package::DomainPackageRef) -> bool {
+    fn holds_model(
+        &self,
+        model: &filament_checked::model::domain_package::DomainPackageRef,
+    ) -> bool {
         self.package.graph().model_selections().contains(model)
     }
 
@@ -87,7 +90,10 @@ pub(super) trait SlotHost {
         &filament_checked::key::DeclarationKey,
         &[filament_exact::EffectiveId],
     )>;
-    fn holds_model(&self, model: &fsl_semantics::model::domain_package::DomainPackageRef) -> bool;
+    fn holds_model(
+        &self,
+        model: &filament_checked::model::domain_package::DomainPackageRef,
+    ) -> bool;
     fn observation_is_for_view(
         &self,
         observation: &fsl_package::AdmittedProtocolObservation<'_>,

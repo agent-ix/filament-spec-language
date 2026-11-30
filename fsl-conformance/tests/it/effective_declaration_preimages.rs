@@ -2,12 +2,14 @@
 //! Public effective-declaration identity and derivation mutations.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{EffectiveId, OriginalDeclarationKey, Presence};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, FieldMemberRecord, Multiplicity,
-    ObjectTypeRecord, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
+    ValueTypeRef,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::key::{EffectiveDeclarationPreimage, Fact, RULE_QUALIFY};
 use fsl_semantics::model::normalize::{normalize, EffectiveView, NormalizeOutcome};
 use fsl_semantics::model::refusal::ModelRefusalCause;

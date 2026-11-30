@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use ix_trace_rs::trace;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_eval::{CallFailure, Evaluation};
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::EffectiveId;
@@ -52,10 +53,11 @@ use fsl_semantics::family::FamilyKind;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::dispatch::GeneralizationClosure;
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, FieldMemberRecord, Multiplicity,
-    NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord, OperationResult,
-    ProcessRecord, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, NativeValueType,
+    ObjectTypeRecord, OperationEffect, OperationMemberRecord, OperationResult, ProcessRecord,
+    ValueTypeRef,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::normalize::{
     normalize, EffectiveView, ModelRefusalCause, NormalizeOutcome,
 };

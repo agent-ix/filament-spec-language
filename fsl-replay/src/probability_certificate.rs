@@ -2414,7 +2414,7 @@ fn choice_values(
     let best = match objective {
         ProbabilityObjective::Minimum => each.iter().min(),
         ProbabilityObjective::Maximum => each.iter().max(),
-        ProbabilityObjective::Workload if each.len() == 1 => each.iter().next(),
+        ProbabilityObjective::Workload if each.len() == 1 => each.first(),
         ProbabilityObjective::Workload => {
             return Err(ExactProbabilityGraphError::UnsupportedClaimForm);
         }

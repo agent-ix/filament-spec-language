@@ -51,7 +51,7 @@ use crate::model::normalize::{EffectiveView, ModelRefusal, ModelRefusalCause};
 use filament_checked::key::DeclarationKey;
 use fsl_foundation::diagnostic::Code;
 
-/// Whether a [`crate::model::domain_package::DomainPackageRef`]'s generalization graph
+/// Whether a [`filament_checked::model::domain_package::DomainPackageRef`]'s generalization graph
 /// is closed. See the module docs: this is not a `DomainPackage` field.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GeneralizationClosure {

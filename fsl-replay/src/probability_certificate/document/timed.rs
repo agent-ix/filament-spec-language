@@ -2081,12 +2081,7 @@ fn bounded_event(claim: &CheckedProbabilisticClaim, scale: u64) -> Option<(Bound
     } = &claim.form
     {
         return match measure {
-            BoundedMeasure::Elapsed {
-                from,
-                until,
-                within: _,
-                ..
-            } => Some((
+            BoundedMeasure::Elapsed { from, until, .. } => Some((
                 bound.clone(),
                 Watch::Elapsed(ElapsedWatch {
                     from,
