@@ -203,6 +203,20 @@ fn a_source_clock_claim_with_one_reading_is_decided() {
     }
 }
 
+/// `id` with each operand index segment replaced by the id it names (FSpec
+/// FR-322 "Operand index segments"): an index is a position in one package,
+/// so ids of two packages compare only expanded.
+fn expanded(nodes: &[serde_json::Value], id: &serde_json::Value) -> serde_json::Value {
+    let mut id = id.clone();
+    for segment in id["path"].as_array_mut().expect("an id path") {
+        if let Some(at) = segment.get("operand").and_then(serde_json::Value::as_u64) {
+            let at = usize::try_from(at).expect("an index");
+            *segment = expanded(nodes, &nodes[at]["node_id"]);
+        }
+    }
+    id
+}
+
 /// The wire ids of the `clock_predicate` nodes of the package of `world`,
 /// emitted and admitted by the strict reader, which checks each node's id,
 /// its part and constraint order, and that the `timed_model` root lists each
@@ -219,12 +233,11 @@ fn clock_predicates(world: &crate::timed_world::World) -> Vec<String> {
     )
     .expect("the strict reader admits the written bytes");
     let wire: serde_json::Value = serde_json::from_slice(emission.package().bytes()).expect("JSON");
-    let mut ids: Vec<String> = wire["semantic_graph"]["nodes"]
-        .as_array()
-        .expect("nodes")
+    let nodes = wire["semantic_graph"]["nodes"].as_array().expect("nodes");
+    let mut ids: Vec<String> = nodes
         .iter()
         .filter(|node| node["semantic_form"] == "clock_predicate")
-        .map(|node| node["node_id"].to_string())
+        .map(|node| expanded(nodes, &node["node_id"]).to_string())
         .collect();
     ids.sort();
     ids
@@ -321,11 +334,9 @@ fn a_clock_read_with_no_package_form_is_refused() {
 #[trace("TC-709", "FR-254-AC-16", "FSpec-TC-353")]
 #[test]
 fn a_package_clock_reading_claim_stays_typed_pending() {
-    let claim = format!(
-        "probabilistic E using ev on M over (c: M::Call) under W on origin {{ {} }}\n",
-        AC_11[0].1
-    );
-    let world = timed_world::world(&document(), PROFILES, &body(&claim));
+    let claim = "probabilistic E using inf on M over (c: M::Call) under every scheduler on origin \
+                 { expected elapsed until holds(c.x >= 2 ms) <= 3 ms }\n";
+    let world = timed_world::world(&document(), PROFILES, &body(claim));
     let emission = fsl_package::emit_checked(&world.package, EmitLimits::fixture())
         .expect("the package emits");
     let domain = fsl_semantics::model::intake::package_input([document().as_slice()])
