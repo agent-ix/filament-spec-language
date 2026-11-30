@@ -171,8 +171,8 @@ fn enumeration_references_are_checked_against_the_bundle() {
         "self.verified implies Accounts::tier::Gold = Accounts::tier::Gold",
     ));
     source_clauses.push((
-        "unsupported_sequence_query",
-        "count<QuireFenceCount>(x in sequence[1]: true) = 1",
+        "unsupported_filter_query",
+        "filter(x in sequence[Accounts::tier::Gold]: true) = sequence[Accounts::tier::Gold]",
     ));
     let entries = inventory(account(&source_clauses, false), Some(tier()));
     let report = run(&entries, CheckLimits::default(), &Cancel::new()).expect("inventory intake");
