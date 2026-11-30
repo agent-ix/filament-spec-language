@@ -1300,6 +1300,9 @@ pub(in crate::probability_certificate) fn replay(
         failing,
         &threshold,
         &sequences,
+        // These paths are not run concretely, so nothing beyond their keys
+        // is checked to tell two of them apart.
+        &mut |_, _| Ok(false),
         limits.max_rational_bits,
         cancel,
     )?

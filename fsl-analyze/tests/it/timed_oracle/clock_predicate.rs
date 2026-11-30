@@ -402,10 +402,7 @@ fn linked_document() -> Vec<u8> {
     document.to_string().into_bytes()
 }
 
-/// FR-254-AC-18: a clock-reading predicate of an `over` claim that reads a
-/// clock other than through the `over` object's own clock fields has no
-/// part, and neither has one that writes `self`; each is refused at the
-/// read and the unit emits no package.
+/// FR-254-AC-18: foreign clocks and authored `self` have no predicate part.
 #[trace("TC-709", "FR-254-AC-18")]
 #[test]
 fn an_over_claim_reading_a_clock_other_than_its_own_is_refused() {
@@ -431,6 +428,62 @@ fn an_over_claim_reading_a_clock_other_than_its_own_is_refused() {
         ("c.x >= 2 ms and self.phase = 0", "c.x"),
     ] {
         refused_at(&linked_document(), &body(&mean(predicate)), read);
+    }
+}
+
+/// A traversal over data beside an own-clock constraint remains the data
+/// predicate of that part; no traversal body reads another object's clock.
+#[trace("TC-709", "FR-254-AC-14", "FR-254-AC-18")]
+#[test]
+fn a_data_only_traversal_beside_an_own_clock_constraint_checks() {
+    for predicate in [
+        "c.x >= 1 ms and exists(d in M::calls: d.phase = 0)",
+        "c.x >= 1 ms and exists(t in c.ts: t.n = 0)",
+    ] {
+        let claim = claim_on(
+            "on origin",
+            &format!("mean of (fraction holds({predicate}) over [0, 4 ms]) <= 0.25"),
+        );
+        timed_world::try_refusals(&linked_document(), PROFILES, &body(&claim))
+            .expect("a data-only traversal does not make the own-clock predicate unsupported");
+    }
+}
+
+/// The foreign-read refusal must not mask an invalid scalar use of an own
+/// clock, alone or beside a supported atomic clock constraint.
+#[trace("TC-709", "FR-254-AC-18")]
+#[test]
+fn an_own_clock_scalar_read_retains_its_invalid_timed_model_cause() {
+    let mean = |predicate: &str| {
+        claim_on(
+            "on origin",
+            &format!("mean of (fraction holds({predicate}) over [0, 4 ms]) <= 0.25"),
+        )
+    };
+
+    for predicate in ["c.x + 1 ms >= 2 ms", "c.x >= 1 ms and c.x + 1 ms >= 2 ms"] {
+        let own_scalar = body(&mean(predicate));
+        let refusals = timed_world::try_refusals(&linked_document(), PROFILES, &own_scalar)
+            .expect_err("an own clock cannot be read as a scalar");
+        let [refusal] = refusals.as_slice() else {
+            panic!("one scalar misuse refusal: {refusals:?}");
+        };
+        assert_eq!(
+            (refusal.cause.code(), refusal.cause.cause()),
+            (
+                fsl_foundation::diagnostic::Code::InvalidTimedModel,
+                Some("clock-read-outside-constraint")
+            ),
+            "{refusal:?}"
+        );
+        let CheckCause::Temporal(cause) = refusal.cause.as_ref() else {
+            panic!("an own-clock scalar misuse is a timed-model error: {refusal:?}");
+        };
+        let TemporalCause::ClockReadOutsideConstraint { span } = cause.as_ref() else {
+            panic!("the specific own-clock scalar cause is retained: {cause:?}");
+        };
+        let unit = timed_world::unit_text(timed_world::PACKAGE, PROFILES, &own_scalar);
+        assert_eq!(&unit[span.start..span.end], "c.x");
     }
 }
 

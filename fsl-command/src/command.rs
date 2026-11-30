@@ -1538,6 +1538,7 @@ impl RunError {
     }
 
     #[ix_trace_rs::string_edge]
+    #[implements("FR-621-AC-17", "FR-254-AC-17")]
     fn refusal_document(&self, operation: fsl_replay::Operation) -> fsl_replay::OutcomeDocument {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
 
@@ -1781,7 +1782,7 @@ impl RunError {
                     match &self.cause {
                         RunCause::IntegerDivisionLaw { .. } => Some("unsupported-selection"),
                         RunCause::UnknownExtensionCapability(_) => Some("unknown-feature"),
-                        RunCause::AnalyzeEmission(stop) => stop.cause(),
+                        RunCause::AnalyzeEmission(cause) => cause.cause(),
                         _ => None,
                     },
                     self.cause.code().as_str(),
@@ -6122,7 +6123,7 @@ mod tests {
     /// the run with the emission cause and a category that is no internal
     /// failure; an id with no held form stays an analyze fault.
     #[test]
-    #[trace("TC-3154", "FR-621-AC-17")]
+    #[trace("TC-3154", "FR-621-AC-17", "FR-254-AC-17")]
     fn a_package_without_a_graph_ends_the_run_with_the_typed_emission_cause() {
         use fsl_analyze::analyze::document::HeldIdentityError;
         use fsl_analyze::analyze::GraphUnavailable;
@@ -6140,6 +6141,23 @@ mod tests {
             RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(_))
         ));
         assert_eq!(cause.code(), Code::StageLimitExceeded);
+        let clock = RunError {
+            cause: identity_cause(HeldIdentityError::NoGraph(GraphUnavailable::EmitRefused(
+                Box::new(fsl_package::clock_claim_unnamed()),
+            ))),
+            sources: crate::Sources::default(),
+        };
+        let outcome: serde_json::Value = serde_json::from_slice(
+            &clock
+                .outcome_document(fsl_replay::Operation::Analyze)
+                .to_bytes()
+                .expect("the typed clock refusal serializes"),
+        )
+        .expect("the refusal is an outcome document");
+        assert_eq!(outcome["diagnostics"][0]["code"], "unsupported_construct");
+        assert_eq!(outcome["diagnostics"][0]["cause"], "not-yet-implemented");
+        assert_eq!(outcome["items"], serde_json::json!([]));
+        assert!(outcome["result"].is_null());
         assert_ne!(
             cause.category(),
             filament_semantic_value::catalog::Category::InternalFailure

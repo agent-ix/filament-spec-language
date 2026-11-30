@@ -2199,6 +2199,7 @@ impl TimedModel {
 
     /// List a `clock_constraint` node a claim names on a clock of this
     /// model: `false` when `claim`'s place is no clock of this model.
+    #[implements("FR-254-AC-14")]
     pub(crate) fn add_claim_constraint(&mut self, claim: &ClaimConstraint) -> bool {
         let Some(index) = self
             .place_nodes
@@ -2901,7 +2902,8 @@ pub(crate) struct ClaimClockInput<'a> {
 /// A part constrains the `over` object's own clocks. A read through another
 /// object or a collection, or a presence read, is not checked yet; a
 /// disjunct that constrains no clock has no package form.
-#[implements("FR-254-AC-15")]
+#[implements("FR-254-AC-14", "FR-254-AC-15")]
+#[implements("FR-254-AC-18")]
 pub(crate) fn claim_clock_parts(
     input: &ClaimClockInput<'_>,
     meter: &mut Meter,
@@ -2928,34 +2930,6 @@ pub(crate) fn claim_clock_parts(
         .is_some_and(|source| matches!(source.source, TimeSourceKind::Dense))
     {
         return Err(not_checked());
-    }
-    // A read through a population binder (`exists(d in M::calls: d.x >= 2 ms)`)
-    // is another object's clock whichever disjunct the object's own reads
-    // share it with, so the claim has no part to write.
-    if let Some(population) = input
-        .model
-        .named_populations()
-        .find_map(|population| population.members.first().cloned())
-    {
-        let binders: BTreeSet<&str> = form
-            .expression
-            .iter()
-            .filter_map(|node| traversal(node.node()).map(|(binder, _)| binder))
-            .collect();
-        if binders.into_iter().any(|binder| {
-            first_clock_read_of_binder(
-                form,
-                Some(binder),
-                input.model,
-                input.models,
-                input.clock_reading,
-                input.scope,
-                &population,
-            )
-            .is_some()
-        }) {
-            return Err(not_checked());
-        }
     }
     let root = form.expression.root_id();
     let names = BTreeSet::from([input.binder]);
@@ -3025,6 +2999,19 @@ pub(crate) fn claim_clock_parts(
             })
         })
     };
+    // A traversal that reads a clock has no claim part. Only its body is
+    // tested: an own-clock constraint outside it does not make a data-only
+    // traversal a clock read.
+    if located.form.expression.iter().any(|node| {
+        traversal(node.node()).is_some_and(|(_, source)| {
+            node.node()
+                .children()
+                .into_iter()
+                .any(|child| child != source && located.reads_clock(child))
+        })
+    }) {
+        return Err(not_checked());
+    }
     let own_place = |span: Span| {
         !within_body(span)
             && located.spans.iter().enumerate().any(|(at, at_span)| {

@@ -562,6 +562,9 @@ pub(super) fn replay(
         &BTreeMap::new(),
         &payoff,
         &sequences,
+        // Every scheduler picks the tied identities, so no two runs of one
+        // policy share their keys.
+        &mut |_, _| Ok(false),
         limits.max_rational_bits,
         cancel,
     )?

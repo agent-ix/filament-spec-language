@@ -77,7 +77,7 @@ mod tests {
     #[trace("FR-191-AC-6")]
     #[test]
     fn load_baseline_flag_keeps_following_cell_filter() {
-        let selection = BenchmarkSelection::from_args([
+        let selection = super::BenchmarkSelection::from_args([
             "--load-baseline",
             "--baseline",
             "prior-run",
@@ -91,7 +91,7 @@ mod tests {
     #[trace("FR-191-AC-6")]
     #[test]
     fn exact_filter_selects_only_its_en4_cell() {
-        let selection = BenchmarkSelection::from_args(["en4/sample/400/1", "--exact"]);
+        let selection = super::BenchmarkSelection::from_args(["en4/sample/400/1", "--exact"]);
 
         assert!(selection.includes("en4/sample/400/1"));
         assert!(!selection.includes("en4/sample/400/2"));
