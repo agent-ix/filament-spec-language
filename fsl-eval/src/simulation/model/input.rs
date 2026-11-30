@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::probabilistic::CheckedProbabilisticModel;
+use filament_checked::model::refinement::CheckedRow;
 use filament_checked::model::temporal::{CheckedTemporalClause, FormulaNodeId};
 use filament_eval::{CallFailure, Evaluation};
 use filament_exact::{EffectiveId, Meter, NodeKey, ObjectReference, Value, ValueType};
@@ -42,8 +43,8 @@ use fsl_semantics::StatePredicate;
 // Remaining evaluator families are migrated in their own batches; their FSL
 // source adapters stay checker-owned until those projections are wired.
 use fsl_semantics::check::{
-    CheckedProbabilisticModel as SourceProbabilisticModel, CheckedProtocol, CheckedRow,
-    CheckedStateClause, CheckedTerminalPredicate, EnumBinding, ModelTimeSource, Reward, TimedModel,
+    CheckedProbabilisticModel as SourceProbabilisticModel, CheckedProtocol, CheckedStateClause,
+    CheckedTerminalPredicate, EnumBinding, ModelTimeSource, Reward, TimedModel,
     VariantTypeDeclaration, Written,
 };
 use ix_trace_rs::implements;
@@ -2350,8 +2351,7 @@ impl ModelEvaluator for CheckedPackage {
         bindings: Vec<Value>,
         meter: &mut Meter,
     ) -> Result<Evaluation, InternalFault> {
-        let evaluator_row = row.evaluator_view();
-        crate::value::evaluate_refinement_row(self, &evaluator_row, current, bindings, meter)
+        crate::value::evaluate_refinement_row(self, row, current, bindings, meter)
     }
 
     fn evaluate_history_update(
@@ -2361,8 +2361,7 @@ impl ModelEvaluator for CheckedPackage {
         bindings: Vec<Value>,
         meter: &mut Meter,
     ) -> Result<Evaluation, InternalFault> {
-        let evaluator_row = row.evaluator_view();
-        crate::value::evaluate_history_update(self, &evaluator_row, states, bindings, meter)
+        crate::value::evaluate_history_update(self, row, states, bindings, meter)
     }
 
     fn evaluate_protocol_slot(
