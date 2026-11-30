@@ -5,6 +5,7 @@ use ix_trace_rs::implements;
 
 impl crate::model::operation::OperationTable {
     /// Project declared operations into the provider's evaluator-only table.
+    #[implements("FR-103-AC-1", "FR-230-AC-23", "FR-400-AC-3")]
     pub(crate) fn evaluator_view(&self) -> filament_checked::model::operation::OperationTable {
         use filament_checked::construct;
 
