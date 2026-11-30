@@ -278,7 +278,7 @@ pub(super) fn replay(
     Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
         ReproducedProbabilityWitness {
             evidence,
-            mass,
+            mass: Some(mass),
             undefined: None,
         },
     )))

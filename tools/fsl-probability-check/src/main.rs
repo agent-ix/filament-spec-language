@@ -475,12 +475,19 @@ fn check_undefined(request: Request, cancel: &Cancel) -> Result<Value, String> {
         .replay_undefined(&item, &evidence, &ExactProbLimits::default(), cancel)
         .map_err(|error| format!("undefined witness replay refused: {error:?}"))?
     {
-        fsl_replay::ProbabilityWitnessReplay::Reproduced(_) => Ok(json!({
-            "status": "reproduced",
-            "evidence": "undefined-path",
-            "instance": evidence.path.instance.as_ref().map(|instance| instance.object().as_str()),
-            "position": evidence.evaluation.site.position,
-        })),
+        fsl_replay::ProbabilityWitnessReplay::Reproduced(reproduced)
+            if reproduced.mass().is_none() =>
+        {
+            Ok(json!({
+                "status": "reproduced",
+                "evidence": "undefined-path",
+                "instance": evidence.path.instance.as_ref().map(|instance| instance.object().as_str()),
+                "position": evidence.evaluation.site.position,
+            }))
+        }
+        fsl_replay::ProbabilityWitnessReplay::Reproduced(_) => {
+            Err("an undefined-path reproduction has no path-set mass".to_owned())
+        }
         fsl_replay::ProbabilityWitnessReplay::Parity => {
             Err("the independently rebuilt undefined witness did not replay".to_owned())
         }

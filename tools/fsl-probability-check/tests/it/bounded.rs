@@ -376,7 +376,10 @@ fn requests_for(
         else {
             panic!("native refutation evidence must reproduce");
         };
-        assert_eq!(replayed.mass(), token.mass());
+        assert_eq!(
+            replayed.mass().expect("replayed path-set mass"),
+            token.mass().expect("producer path-set mass")
+        );
     }
     let documents: Vec<&[u8]> = [
         terminal.exact_certificate_document(),

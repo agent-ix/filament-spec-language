@@ -1346,7 +1346,7 @@ fn the_refutation_without_random_has_value_zero() {
         .probabilistic_counterexample
         .expect("the refutation retains replayed witness evidence");
     assert_eq!(
-        witness.mass(),
+        witness.mass().expect("replayed path-set mass"),
         &filament_exact::Rational::from_integer(1_i64.into())
     );
 }

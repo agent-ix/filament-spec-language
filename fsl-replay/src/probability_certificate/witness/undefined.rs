@@ -282,7 +282,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                         check_bits(&mass, limits.max_rational_bits)?;
                         let token = ReproducedProbabilityWitness {
                             evidence: evidence.clone(),
-                            mass,
+                            mass: Some(mass),
                             undefined: Some(Box::new(witness.clone())),
                         };
                         poll_cancel(cancel)?;
@@ -509,7 +509,7 @@ fn contract_witness(
     Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
         ReproducedProbabilityWitness {
             evidence: carried.evidence.clone(),
-            mass: carried.mass,
+            mass: Some(carried.mass),
             undefined: Some(Box::new(carried.witness.clone())),
         },
     )))

@@ -216,7 +216,11 @@ fn replay(
 }
 fn mass(world: &World, witness: &ProbabilisticCounterexample) -> Rational {
     match replay(world, witness, &ExactProbLimits::default(), &Cancel::new()).unwrap() {
-        ProbabilityWitnessReplay::Reproduced(token) => token.mass().clone(),
+        ProbabilityWitnessReplay::Reproduced(token) => token
+            .mass()
+            .expect("replayed path-set mass")
+            .expect("replayed path-set mass")
+            .clone(),
         ProbabilityWitnessReplay::Parity => panic!("expected reproduced bounded refutation"),
     }
 }

@@ -5587,7 +5587,7 @@ mod time_window_exact {
             record
                 .probabilistic_counterexample
                 .as_ref()
-                .map(|witness| ratio(1, 1).sub(witness.mass()))
+                .map(|witness| ratio(1, 1).sub(witness.mass().expect("replayed path-set mass")))
         };
         (word, value)
     }
@@ -6250,6 +6250,8 @@ mod time_window_exact {
             .as_ref()
             .unwrap_or_else(|| panic!("a witness: {record:#?}"))
             .mass()
+            .expect("replayed path-set mass")
+            .expect("replayed path-set mass")
             .clone()
     }
 

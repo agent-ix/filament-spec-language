@@ -1127,7 +1127,10 @@ fn timed_detour_refutation_replays_its_free_delay_scheduler() {
         .probabilistic_counterexample
         .as_ref()
         .unwrap_or_else(|| panic!("expected replayed Detour witness: {record:#?}"));
-    assert_eq!(replayed_witness.mass(), &ratio(3, 4));
+    assert_eq!(
+        replayed_witness.mass().expect("replayed path-set mass"),
+        &ratio(3, 4)
+    );
     assert!(replayed_witness
         .evidence()
         .scheduler
@@ -1448,7 +1451,10 @@ fn a_witness_row_naming_b_alone_refuses() {
         .probabilistic_counterexample
         .as_ref()
         .expect("the maximum refutation replays");
-    assert_eq!(evidence.mass(), &ratio(1, 1));
+    assert_eq!(
+        evidence.mass().expect("replayed path-set mass"),
+        &ratio(1, 1)
+    );
     let expected_body = ReplayProductAction::free_delays(&world.system(), &rows)
         .expect("the expected FreeDelays action canonicalizes");
     assert!(evidence.evidence().scheduler.iter().any(|(_, choice)| {
