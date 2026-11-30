@@ -328,7 +328,6 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
     assert_eq!(key[4][1][5], serde_json::json!(["deadline", "3", "1"]));
     assert_eq!(key[4][1][4][0][1], "1");
 
-    let system = fsl_eval::simulation::model::ModelSystem::new(world.request()).unwrap();
     let decided = world
         .package
         .graph()
