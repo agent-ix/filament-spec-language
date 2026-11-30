@@ -2093,10 +2093,12 @@ fn deadline_event(
 }
 
 /// The live clocks, model and obligation clocks together, that the checker's
-/// window walk represents: its own capacity, the default
-/// `exact_prob.max_clocks` the producer admits a window state under (FR-922).
-/// A state above it is refused, never walked inexactly.
-const WINDOW_CLOCKS: u64 = crate::DEFAULT_EXACT_PROB_MAX_CLOCKS;
+/// window walk represents: its own capacity, as large as the default
+/// `exact_prob.max_clocks` (10) under which the producer admits a window
+/// state (FR-922). It is the checker's own limit, never read from the
+/// document or the producer's settings; a state above it is refused, never
+/// walked inexactly.
+const WINDOW_CLOCKS: u64 = 10;
 
 /// The ticks per plain-LCD unit of the checker's own window walk (FR-922
 /// interim walk, FR-920: the grid is not stated in the document). The walk
