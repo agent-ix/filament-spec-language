@@ -296,6 +296,8 @@ impl Ord for Pending {
 pub struct ProbKey {
     /// The `over` binding, when the claim has one.
     pub binding: Option<ModelInstance>,
+    /// The `on each` object binding, when this state belongs to one.
+    pub activation_binding: Option<ModelInstance>,
     /// FR-101's complete `filament.simulation.state-key/v1` bytes of the model
     /// state.
     pub model: Vec<u8>,
@@ -317,7 +319,7 @@ impl ProbKey {
     /// Every product-key member is encoded, including absent controls for
     /// unbounded digital forms. The model member is the full encoded model
     /// and clock state; no Rust `Debug` representation participates.
-    #[implements("FR-125-AC-9")]
+    #[implements("FR-125-AC-9", "FR-875-AC-9")]
     pub fn digital_cycle_identity(&self) -> String {
         let mut identity = String::from("filament.probability-digital-cycle-state/v1;");
         match &self.binding {
@@ -326,6 +328,10 @@ impl ProbKey {
                 cycle_identity_field(&mut identity, binding.key.as_bytes());
             }
             None => identity.push_str("binding=none;"),
+        }
+        if let Some(binding) = &self.activation_binding {
+            identity.push_str("activation-binding=some;");
+            cycle_identity_field(&mut identity, binding.key.as_bytes());
         }
         cycle_identity_field(&mut identity, &self.model);
         encode_cycle_monitor(&mut identity, self.monitor);
@@ -474,10 +480,11 @@ impl PartialOrd for ProbKey {
 }
 
 impl Ord for ProbKey {
-    #[implements("FR-196-AC-6", "FR-196-AC-10")]
+    #[implements("FR-196-AC-6", "FR-196-AC-10", "FR-875-AC-9")]
     fn cmp(&self, other: &Self) -> Ordering {
         self.binding
             .cmp(&other.binding)
+            .then_with(|| self.activation_binding.cmp(&other.activation_binding))
             .then_with(|| self.model.cmp(&other.model))
             .then_with(|| self.monitor.cmp(&other.monitor))
             .then_with(|| self.accumulator.cmp(&other.accumulator))

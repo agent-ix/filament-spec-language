@@ -456,6 +456,7 @@ mod tests {
     fn partial_completion_preserves_omitted_successor_mass() {
         let key = |model| ProbKey {
             binding: None,
+            activation_binding: None,
             model: vec![model],
             monitor: None,
             accumulator: None,
@@ -835,6 +836,7 @@ impl Builder<'_, '_, '_, '_> {
                             self.plan.initial_control(&mut self.measure_meter)?;
                         let key = ProbKey {
                             binding: self.bindings[binding].0.clone(),
+                            activation_binding: None,
                             model: hit.model.clone(),
                             monitor,
                             accumulator,
@@ -1056,6 +1058,7 @@ impl Builder<'_, '_, '_, '_> {
     ) -> ProbKey {
         ProbKey {
             binding: self.bindings[binding].0.clone(),
+            activation_binding: None,
             model,
             monitor,
             accumulator,

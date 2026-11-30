@@ -3063,6 +3063,7 @@ mod tests {
             states: (0..state_count)
                 .map(|state| ProbKey {
                     binding: None,
+                    activation_binding: None,
                     model: vec![u8::try_from(state).expect("small state id")],
                     monitor: None,
                     accumulator: None,
@@ -3097,6 +3098,7 @@ mod tests {
         let mut edge = edge(from, to, probability);
         edge.choice = ProductAction::PostState(Box::new(ProbKey {
             binding: None,
+            activation_binding: None,
             model: vec![action],
             monitor: None,
             accumulator: None,

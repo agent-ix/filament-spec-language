@@ -1619,6 +1619,7 @@ mod tests {
     fn product() -> ProbProduct {
         let key = |model| super::super::ProbKey {
             binding: None,
+            activation_binding: None,
             model: vec![model],
             monitor: None,
             accumulator: None,
@@ -1661,6 +1662,7 @@ mod tests {
     fn scheduler_product() -> ProbProduct {
         let key = |model| super::super::ProbKey {
             binding: None,
+            activation_binding: None,
             model: vec![model],
             monitor: None,
             accumulator: None,
@@ -1706,6 +1708,7 @@ mod tests {
     fn zero_time_mec_collapses_to_the_objectives_best_exit() {
         let key = |model| super::super::ProbKey {
             binding: None,
+            activation_binding: None,
             model: vec![model],
             monitor: None,
             accumulator: None,
@@ -1787,6 +1790,7 @@ mod tests {
     fn zero_time_mec_policy_takes_the_canonical_shortest_path_to_its_exit() {
         let key = |model| super::super::ProbKey {
             binding: None,
+            activation_binding: None,
             model: vec![model],
             monitor: None,
             accumulator: None,
@@ -2000,6 +2004,7 @@ mod tests {
     fn leaky_cycle_beside_an_end_component() -> ProbProduct {
         let key = |model| super::super::ProbKey {
             binding: None,
+            activation_binding: None,
             model: vec![model],
             monitor: None,
             accumulator: None,

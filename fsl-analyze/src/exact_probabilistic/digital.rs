@@ -113,7 +113,8 @@ pub(super) fn build<'s, 'a>(
     "FR-877-AC-14",
     "FR-877-AC-15",
     "FR-877-AC-16",
-    "FR-877-AC-17"
+    "FR-877-AC-17",
+    "FR-875-AC-9"
 )]
 fn configured<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
@@ -172,7 +173,7 @@ fn configured<'s, 'a, 'c>(
     if region || symbolic_elapsed || window.is_some() {
         region_preflight(limits, &timed, &form, base_scale, subdivisions, &caps)?;
     }
-    let bindings = match &claim.over {
+    let over_bindings = match &claim.over {
         None => vec![(None, None)],
         Some(over) => {
             let ValueType::Reference(object) = &over.value_type else {
@@ -195,6 +196,38 @@ fn configured<'s, 'a, 'c>(
                 .collect::<Result<Vec<_>, ProductRefusal>>()?
         }
     };
+    let each_bindings = match &claim.activation {
+        fsl_semantics::check::ClaimActivation::Each { value_type, .. } => {
+            let ValueType::Reference(object) = &**value_type else {
+                return Err(fault("on-each-activation-is-an-object-type"));
+            };
+            system
+                .claim_bindings(value_type)
+                .map_err(ProductRefusal::NotSimulated)?
+                .into_instances()
+                .into_iter()
+                .map(|instance| {
+                    let reference = system
+                        .written_reference(object.clone(), &instance)
+                        .map_err(ProductRefusal::Internal)?;
+                    Ok(Some((instance, reference)))
+                })
+                .collect::<Result<Vec<_>, ProductRefusal>>()?
+        }
+        fsl_semantics::check::ClaimActivation::Origin => vec![None],
+        _ => return Err(fault("claim-activation-is-origin-or-each")),
+    };
+    let bindings = over_bindings
+        .into_iter()
+        .flat_map(|(instance, reference)| {
+            each_bindings.iter().cloned().map(move |each| ProductBinding {
+                instance: instance.clone(),
+                reference: reference.clone(),
+                each: each.as_ref().map(|(_, reference)| reference.clone()),
+                activation_binding: each.map(|(instance, _)| instance),
+            })
+        })
+        .collect();
     // A plain deadline form on the region route takes the symbolic tail
     // (FR-196 item 1): one `EnterIdleTail` move to a decided entry state.
     let plain_tail = subdivisions > 1 && plain_form(&form);
@@ -453,6 +486,7 @@ impl WindowForm<'_> {
 }
 
 /// The time-window measure `claim` states, `None` for any other claim.
+#[implements("FR-875-AC-9")]
 fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c>> {
     use fsl_semantics::check::{ClaimActivation, Weighting};
     let activation_supported = match &claim.activation {
@@ -1707,7 +1741,7 @@ struct Builder<'r, 'a, 'c> {
     base_scale: u64,
     subdivisions: u64,
     caps: Vec<u64>,
-    bindings: Vec<(Option<ModelInstance>, Option<ObjectReference>)>,
+    bindings: Vec<ProductBinding>,
     /// Whether quiescent states take `EnterIdleTail` (plain deadline, region).
     plain_tail: bool,
     /// Whether the claim's bound makes the scheduler maximise acceptance.
@@ -1742,6 +1776,15 @@ struct Builder<'r, 'a, 'c> {
     working_bytes: Rc<Cell<u64>>,
     max_working_bytes: u64,
     largest_key_bytes: u64,
+}
+
+/// One `over` binding and, for an `on each` claim, its activation object.
+#[derive(Clone)]
+struct ProductBinding {
+    instance: Option<ModelInstance>,
+    reference: Option<ObjectReference>,
+    each: Option<ObjectReference>,
+    activation_binding: Option<ModelInstance>,
 }
 
 fn timed_refusal(stop: TimedStop) -> Halt {
@@ -2233,7 +2276,8 @@ impl<'c> Builder<'_, '_, 'c> {
             _ => None,
         };
         Ok(ProbKey {
-            binding: self.bindings[binding].0.clone(),
+            binding: self.bindings[binding].instance.clone(),
+            activation_binding: self.bindings[binding].activation_binding.clone(),
             model: certificate_state.as_bytes().to_vec(),
             monitor,
             accumulator,
@@ -2270,7 +2314,7 @@ impl<'c> Builder<'_, '_, 'c> {
     fn certificate_key(
         &self,
         state: &DState,
-        binding: usize,
+        binding_index: usize,
         monitor: Option<MonitorState>,
         pending: Option<&Pending>,
     ) -> Step<ProbabilityProductKey> {
@@ -2286,8 +2330,8 @@ impl<'c> Builder<'_, '_, 'c> {
             .map_err(|_| fault("certificate-discrete-state-key-encodes"))?;
         let discrete: JsonValue = serde_json::from_slice(&discrete)
             .map_err(|_| fault("certificate-discrete-state-key-is-json"))?;
-        let binding = self.bindings[binding]
-            .1
+        let binding = self.bindings[binding_index]
+            .reference
             .as_ref()
             .map(|reference| {
                 let text = fsl_eval::simulation::model::reference_canonical_text(reference)
@@ -2295,6 +2339,16 @@ impl<'c> Builder<'_, '_, 'c> {
                 serde_json::from_str(&text).map_err(|_| fault("certificate-binding-is-json"))
             })
             .transpose()?;
+        let binding = match &self.bindings[binding_index].each {
+            Some(each) => {
+                let text = fsl_eval::simulation::model::reference_canonical_text(each)
+                    .map_err(|_| fault("certificate-activation-binding-encodes"))?;
+                let each: JsonValue = serde_json::from_str(&text)
+                    .map_err(|_| fault("certificate-activation-binding-is-json"))?;
+                Some(json!({"over": binding, "each": each}))
+            }
+            None => binding,
+        };
         let unit = json!([
             "declared",
             fsl_foundation::node_wire::node_key_to_json(&self.timed.source().unit_node)
@@ -2540,7 +2594,7 @@ impl<'c> Builder<'_, '_, 'c> {
         if let Some(known) = self.readings.get(&(binding, model.clone())) {
             return Ok(Ok(known.clone()));
         }
-        let over = self.bindings[binding].1.as_ref();
+        let over = self.bindings[binding].reference.as_ref();
         let predicates: Vec<(&CheckedPredicate, Option<&ObjectReference>)> = self
             .form
             .reads()
@@ -2572,10 +2626,67 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(Ok(truths))
     }
 
+    /// Read claim predicates only after this instance has activated. Before
+    /// activation their undefined values are outside the claim's reading
+    /// scope (FR-875).
+    #[implements("FR-875-AC-9")]
+    fn truths_at(
+        &mut self,
+        state: &ModelSimState,
+        binding: usize,
+        active: bool,
+    ) -> Step<Result<Vec<bool>, Hit>> {
+        if !active
+            && self.bindings[binding].each.is_some()
+            && !self.activation_holds(state, binding)?
+        {
+            return Ok(Ok(vec![false; self.form.reads().len()]));
+        }
+        self.truths(state, binding)
+    }
+
+    /// Whether the activation object has triggered at this timed position.
+    #[implements("FR-875-AC-9")]
+    fn activation_holds(&self, state: &ModelSimState, binding: usize) -> Step<bool> {
+        let Some(instance) = self.bindings[binding].each.as_ref() else {
+            return Ok(true);
+        };
+        let Some(guard) = self.claim.activation.guard() else {
+            return Ok(true);
+        };
+        let readings = self
+            .system
+            .state_predicates_bound_with_cancel(
+                state,
+                &[(
+                    &guard,
+                    self.bindings[binding].reference.as_ref(),
+                    vec![Value::Reference(instance.clone())],
+                )],
+                self.cancel,
+            )
+            .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop)))?;
+        match readings.as_slice() {
+            [PredicateReading::True] => Ok(true),
+            [PredicateReading::False] => Ok(false),
+            [PredicateReading::Refused(outcome)] => {
+                Err(ProductRefusal::PredicateRefused(outcome.clone()).into())
+            }
+            [PredicateReading::Undefined { .. }] => {
+                Err(fault("on-each-activation-guard-is-defined").into())
+            }
+            _ => Err(fault("on-each-activation-guard-has-one-reading").into()),
+        }
+    }
+
+    #[implements("FR-875-AC-9")]
     fn binding_of(&self, at: usize) -> Step<usize> {
         self.bindings
             .iter()
-            .position(|(instance, _)| *instance == self.nodes[at].key.binding)
+            .position(|binding| {
+                binding.instance == self.nodes[at].key.binding
+                    && binding.activation_binding == self.nodes[at].key.activation_binding
+            })
             .ok_or_else(|| fault("node-binding-is-a-binding").into())
     }
 
@@ -2741,16 +2852,28 @@ impl<'c> Builder<'_, '_, 'c> {
         &self,
         source: &DState,
         reached: &mut DState,
+        binding: usize,
         letters: &[Vec<bool>],
         weights: Option<&[Rational]>,
     ) -> Step<Option<MonitorState>> {
         let Form::Window(window) = &self.form else {
             return Err(fault("window-after-reads-a-window-form").into());
         };
-        let control = source
-            .window
-            .clone()
-            .ok_or_else(|| fault("a-window-state-has-a-control"))?;
+        let Some(control) = source.window.clone() else {
+            if !self.activation_holds(&reached.model, binding)? {
+                reached.deadline = None;
+                reached.window = None;
+                return Ok(None);
+            }
+            let truths = letters
+                .last()
+                .ok_or_else(|| fault("activation-start-is-a-discrete-position"))?;
+            let horizon = self.bound_units(&window.horizon)?;
+            let state = window.measure.start(horizon, window.reading(truths));
+            reached.deadline = Some(0);
+            reached.window = Some(state.control.clone());
+            return Ok(Some(window_monitor(&state.control)));
+        };
         let mut state = WindowState {
             horizon: self.bound_units(&window.horizon)?,
             clock: source.deadline.unwrap_or(0),
@@ -2810,7 +2933,8 @@ impl<'c> Builder<'_, '_, 'c> {
                 state.corner = Some(state.clocks.clone());
             }
             for binding in 0..self.bindings.len() {
-                let truths = match self.truths(&state.model, binding)? {
+                let activated = self.activation_holds(&state.model, binding)?;
+                let truths = match self.truths_at(&state.model, binding, activated)? {
                     Ok(truths) => truths,
                     Err(hit) => {
                         let monitor = match &self.form {
@@ -2837,7 +2961,15 @@ impl<'c> Builder<'_, '_, 'c> {
                     }
                 };
                 let mut state = state.clone();
-                let monitor = self.deadline_start(&truths, &mut state)?;
+                if !activated && self.bindings[binding].each.is_some() {
+                    state.deadline = None;
+                    state.window = None;
+                }
+                let monitor = if activated {
+                    self.deadline_start(&truths, &mut state)?
+                } else {
+                    None
+                };
                 let key = self.key_of(&state, binding, monitor, None)?;
                 self.admit_state(&key)?;
                 super::observe_target_construction();
@@ -2849,7 +2981,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     trace_step: None,
                 };
                 let id = self.intern(target, None, None, at)?;
-                starts.push((at, self.bindings[binding].0.clone(), ProbStateId(id)));
+                starts.push((at, self.bindings[binding].instance.clone(), ProbStateId(id)));
             }
         }
         while let Some(at) = self.queue.pop_front() {
@@ -3063,7 +3195,11 @@ impl<'c> Builder<'_, '_, 'c> {
             let elapsed_measure = matches!(self.form, Form::Elapsed { .. });
             let mut elapsed_clock = taken.chain.first().and_then(|hop| hop.reached.deadline);
             for hop_index in 0..taken.chain.len() {
-                let truths = match self.truths(&taken.chain[hop_index].reached.model, binding)? {
+                let truths = match self.truths_at(
+                    &taken.chain[hop_index].reached.model,
+                    binding,
+                    source.is_some(),
+                )? {
                     Ok(truths) => truths,
                     Err(hit) => {
                         let key =
@@ -3098,6 +3234,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     let monitor = self.window_after(
                         &previous,
                         &mut state,
+                        binding,
                         letter,
                         Some(std::slice::from_ref(weight)),
                     )?;
@@ -3140,7 +3277,7 @@ impl<'c> Builder<'_, '_, 'c> {
         }
         let mut letters = Vec::with_capacity(landed.len());
         for model in landed {
-            match self.truths(model, binding)? {
+            match self.truths_at(model, binding, self.nodes[at].key.monitor.is_some())? {
                 Ok(truths) => letters.push(truths),
                 Err(hit) => {
                     let source = self.nodes[at].key.monitor;
@@ -3162,7 +3299,11 @@ impl<'c> Builder<'_, '_, 'c> {
         }
         let truths = match letters.last() {
             Some(last) => last.clone(),
-            None => match self.truths(&reached.model, binding)? {
+            None => match self.truths_at(
+                &reached.model,
+                binding,
+                self.nodes[at].key.monitor.is_some(),
+            )? {
                 Ok(truths) => truths,
                 Err(_) => return Err(fault("a-pure-delay-reads-what-the-parent-read").into()),
             },
@@ -3177,7 +3318,13 @@ impl<'c> Builder<'_, '_, 'c> {
             }
             None if matches!(self.form, Form::Window(_)) => {
                 let source_state = self.nodes[at].state.clone();
-                self.window_after(&source_state, &mut reached, &letters, weights.as_deref())?
+                self.window_after(
+                    &source_state,
+                    &mut reached,
+                    binding,
+                    &letters,
+                    weights.as_deref(),
+                )?
             }
             None => self.control_after(source, &mut reached, &letters)?,
         };
@@ -4139,7 +4286,10 @@ impl<'c> Builder<'_, '_, 'c> {
                 // delay reads no position, so no letter.
                 _ if matches!(self.form, Form::Window(_)) => {
                     let source = self.nodes[at].state.clone();
-                    monitor_decided(self.window_after(&source, &mut probe, &[], None)?.as_ref())
+                    let binding = self.binding_of(at)?;
+                    monitor_decided(
+                        self.window_after(&source, &mut probe, binding, &[], None)?.as_ref(),
+                    )
                 }
                 Some(residual) => {
                     self.residual_after(&residual, &mut probe, &[], least)?;
