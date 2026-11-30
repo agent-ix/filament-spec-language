@@ -15,7 +15,7 @@ of `run_with_requirements`, a replay context built from the same compile and
 limits, that the context builds requests only for the call's own items and
 only with the run's opaque token while carrying the package's identity and
 version separately, and that a consumer obtains it through the `fsl_replay`
-root alone. Scope: FR-404-AC-1 to FR-404-AC-9.
+root alone. Scope: FR-404-AC-1 to FR-404-AC-10.
 
 ## Test Procedure
 
@@ -61,8 +61,9 @@ member's request index unless a step says otherwise; the request's
 9. In a root-only test (like `call_requirements_root_only.rs`), run step 1,
    build step 2's request and settle a step 4 refusal naming only `fsl_replay`
    root paths and `fsl_route::items_from_requirements`; run FR-060's T12-A
-   rule over that test. Add one `compile_fail` doctest for each FR-404-AC-9
-   case: a `CallReplayContext` struct literal, `CallReplayContext::new()`,
+   rule over that test. Add ten `compile_fail` doctests, one for each
+   FR-404-AC-9 case: a `CallReplayContext` struct literal,
+   `CallReplayContext::new()`,
    `CallReplayContext::default()`,
    `serde_json::from_str::<CallReplayContext>("{}")`,
    a `ReplayRunToken` struct literal, `ReplayRunToken::new()`,
@@ -70,6 +71,9 @@ member's request index unless a step says otherwise; the request's
    `serde_json::from_str::<ReplayRunToken>("{}")`,
    `let _: &PluginReplayContext = &*context;` and
    `let _: &PluginReplayContext = context.as_ref();`.
+10. Retain R's `q` replay pairing key from step 1, then drop that run's
+    `CallReplayContext`. Start another run with identical inputs and submit
+    the retained key to its context.
 
 Tag the tests `#[trace("TC-1173", "<AC id>")]`.
 
@@ -105,4 +109,8 @@ Tag the tests `#[trace("TC-1173", "<AC id>")]`.
    `Cancelled`, each equal to `run_with_requirements`' refusal, with no context
    and no members.
 9. The root-only test compiles and passes; T12-A reports no call site; each
-   of the six doctests fails to compile.
+   of the ten doctests fails to compile.
+10. The later run has a different token despite the identical inputs,
+    package identity, checked-package value and request index. Its context
+    returns `ForeignRun`, retains the old and current tokens, and builds no
+    request for the retained key.
