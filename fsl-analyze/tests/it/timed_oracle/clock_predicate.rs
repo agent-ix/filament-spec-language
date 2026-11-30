@@ -9,7 +9,9 @@
 //! (FSpec FR-322) and is sampled (FR-254-AC-11, AC-12, AC-14); the reads
 //! with no package form are refused (FR-254-AC-13, AC-15).
 
-use filament_exact::{Cancel, Integer, ObjectReference, Origin, Rational, Role, ValueType};
+use filament_exact::{
+    Cancel, Integer, NodeKey, ObjectReference, Origin, Rational, Role, ValueType,
+};
 use fsl_eval::simulation::model::{
     sample_timed_from, PlaceConstraint, PredicateReading, TimedReading, TimedSample, TimedState,
     TimedSystem, WindowStart,
@@ -203,41 +205,34 @@ fn a_source_clock_claim_with_one_reading_is_decided() {
     }
 }
 
-/// `id` with each operand index segment replaced by the id it names (FSpec
-/// FR-322 "Operand index segments"): an index is a position in one package,
-/// so ids of two packages compare only expanded.
-fn expanded(nodes: &[serde_json::Value], id: &serde_json::Value) -> serde_json::Value {
-    let mut id = id.clone();
-    for segment in id["path"].as_array_mut().expect("an id path") {
-        if let Some(at) = segment.get("operand").and_then(serde_json::Value::as_u64) {
-            let at = usize::try_from(at).expect("an index");
-            *segment = expanded(nodes, &nodes[at]["node_id"]);
-        }
-    }
-    id
-}
-
 /// The wire ids of the `clock_predicate` nodes of the package of `world`,
 /// emitted and admitted by the strict reader, which checks each node's id,
 /// its part and constraint order, and that the `timed_model` root lists each
 /// constraint it names.
-fn clock_predicates(world: &crate::timed_world::World) -> Vec<String> {
+fn clock_predicates(world: &crate::timed_world::World) -> Vec<NodeKey> {
     let emission = fsl_package::emit_checked(&world.package, EmitLimits::fixture())
         .expect("the package emits");
     let domain = fsl_semantics::model::intake::package_input([document().as_slice()])
         .expect("the domain package admits");
-    fsl_package::admit_checked_package(
+    let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         &domain,
         V2ReadLimits::fixture(),
     )
     .expect("the strict reader admits the written bytes");
+    // A written id names its operands by their position in this package, so
+    // ids of two packages compare by the structural key each rebuilds.
+    let bare = BarePackage::new(&admitted);
     let wire: serde_json::Value = serde_json::from_slice(emission.package().bytes()).expect("JSON");
-    let nodes = wire["semantic_graph"]["nodes"].as_array().expect("nodes");
-    let mut ids: Vec<String> = nodes
+    let mut ids: Vec<NodeKey> = wire["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("nodes")
         .iter()
         .filter(|node| node["semantic_form"] == "clock_predicate")
-        .map(|node| expanded(nodes, &node["node_id"]).to_string())
+        .map(|node| {
+            let id = serde_json::from_value(node["node_id"].clone()).expect("a node id");
+            bare.node_key(&id).expect("the node has a structural key")
+        })
         .collect();
     ids.sort();
     ids
