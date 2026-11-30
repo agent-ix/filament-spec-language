@@ -16,8 +16,8 @@ relationships:
 
 Verify that the EN-1 model-check request carries an explicit fingerprint width
 and seed, remains deterministic for that pair, exact-replays a found violation,
-and never reports a clean fingerprint run as a proof. Scope: FR-126-AC-32 and
-FR-625-AC-6.
+and never reports a clean fingerprint run as a proof. It verifies
+FR-126-AC-33 and FR-625-AC-6.
 
 ## Test Procedure
 

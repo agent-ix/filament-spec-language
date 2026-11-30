@@ -16,8 +16,8 @@ relationships:
 
 Verify that an explicit resident-memory ceiling spills EN-1's frontier and
 seen set without changing a successful result, and that spill storage failures
-return a typed refusal without a model verdict. Scope: FR-126-AC-33,
-FR-625-AC-6 and NFR-139-AC-3.
+return a typed refusal without a model verdict. It verifies FR-126-AC-34,
+FR-126-AC-35, FR-625-AC-6 and NFR-139-AC-3.
 
 ## Test Procedure
 
