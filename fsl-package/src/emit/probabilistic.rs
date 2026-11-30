@@ -596,11 +596,26 @@ fn reward_node(
     })
 }
 
+/// The key `key` has now: the timed writer gives a `clock_constraint`, the
+/// `clock_predicate` holding it and the claim naming that one new ids after
+/// S3 keyed them (`renamed`, oldest first).
+fn current_key<'k>(renamed: &'k [(NodeKey, NodeKey)], key: &'k NodeKey) -> &'k NodeKey {
+    renamed.iter().fold(
+        key,
+        |current, (old, new)| {
+            if current == old {
+                new
+            } else {
+                current
+            }
+        },
+    )
+}
+
 /// The term of `statement` in a claim body: a text as a text literal, a
 /// reference as a reference to its emitted node, an exact value as a literal of
-/// its type node. A referenced node that was given a new id after S3 keyed it
-/// (`renamed`, oldest first) is named by that id. `None` when a node it names
-/// is not emitted.
+/// its type node. A referenced node is named by its current id
+/// ([`current_key`]). `None` when a node it names is not emitted.
 #[ix_trace_rs::string_edge]
 fn statement_term(
     ids: &StructuralIds,
@@ -610,17 +625,7 @@ fn statement_term(
     statement: &Statement,
 ) -> Option<Result<CheckedTerm, EmitRefusal>> {
     let emitted = |key: &NodeKey| {
-        let current = renamed.iter().fold(
-            key,
-            |current, (old, new)| {
-                if current == old {
-                    new
-                } else {
-                    current
-                }
-            },
-        );
-        let id = node_id(ids, current);
+        let id = node_id(ids, current_key(renamed, key));
         nodes.iter().any(|node| node.node_id == id).then_some(id)
     };
     Some(match statement {
@@ -655,8 +660,7 @@ fn statement_term(
 /// S3 keyed, the five bindings `subject`, `scheduler`, `reward`,
 /// `distributions` and `delays`, referencing the nodes the claim's path holds.
 /// Neither a table nor a sidecar row carries what a claim reads. `renamed`
-/// holds the ids the timed writer changed, oldest first: a claim statement
-/// names a `clock_predicate` by the id S3 gave it.
+/// holds the ids the timed writer changed ([`current_key`]).
 ///
 /// # Errors
 ///
@@ -682,7 +686,7 @@ pub(super) fn write_claim_bodies(
         };
         let claim_id = claim
             .occurrence()
-            .map(|occurrence| node_id(ids, occurrence.node()))
+            .map(|occurrence| node_id(ids, current_key(renamed, occurrence.node())))
             .ok_or_else(unkeyed)?;
         let reads = claim.reads(package, model, &rewards);
         match &reads.fault {

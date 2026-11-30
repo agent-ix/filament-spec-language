@@ -5083,7 +5083,7 @@ fn checked_term_data(
     term_data.protocol_locations =
         protocol_locations::checked_protocol_locations(graph, producer_node_ids)?;
     meter.charge(&term_data.protocol_locations)?;
-    term_data.probabilistic_claims = checked_probabilistic_claims(graph, emitted_node_ids)?;
+    term_data.probabilistic_claims = checked_probabilistic_claims(graph, producer_node_ids)?;
     meter.charge(&term_data.probabilistic_claims)?;
     // Location rows retain original S3 application keys, just as equality
     // does. Resolve them through the actual timed substitutions, without
@@ -5109,7 +5109,7 @@ fn checked_term_data(
 /// read from the claim's name, span or form.
 fn checked_probabilistic_claims(
     graph: &CheckedGraph,
-    emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
+    producer_node_ids: &HashMap<NodeKey, CheckedNodeId>,
 ) -> Result<Vec<filament_contract_model::CheckedProbabilisticClaim>, EmitRefusal> {
     let claims = graph.probabilistic_model().claims();
     let mut rows = Vec::with_capacity(claims.len());
@@ -5118,7 +5118,7 @@ fn checked_probabilistic_claims(
             claim: claim.name.clone(),
         };
         let occurrence = claim.occurrence().ok_or_else(unkeyed)?;
-        let declaration = emitted_node_ids
+        let declaration = producer_node_ids
             .get(occurrence.node())
             .cloned()
             .ok_or_else(unkeyed)?;
