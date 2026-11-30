@@ -49,7 +49,7 @@ use fsl_semantics::model::state::ModelState;
 
 use super::encode::declaration_text;
 use super::state_predicate::PredicateReading;
-use super::walk::{expand_enabled_with_clock_selectors, stop};
+use super::walk::stop;
 use super::BROKEN;
 use super::{ModelSimState, ModelSystem};
 use crate::simulation::expansion::ExpansionStop;
@@ -2102,6 +2102,16 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             .map_or(0, guarded_memo::GuardedMemo::len)
     }
 
+    /// The actual candidate count attached to a retained source expansion.
+    #[cfg(feature = "test-support")]
+    pub fn task_source_cached_candidates(&self, state: &ModelSimState) -> Option<u64> {
+        let key = self.system.canonical_state_key_ref(state).ok()?;
+        self.task_guarded
+            .as_ref()?
+            .find(key, state.anchor())
+            .map(|entry| entry.candidates)
+    }
+
     fn compute_guarded_expansion(
         &self,
         state: &ModelSimState,
@@ -2113,7 +2123,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         if self.free_delay {
-            return self.free_delay_steps(state);
+            return self.free_delay_steps(state, candidates);
         }
         // A postcondition's `present(self.v)` reads the candidate's presence
         // bits (FSpec FR-322 `CW-05`).
@@ -2375,12 +2385,17 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// Data-enabled steps of an untimed subject: no concrete clock guards,
     /// resets, carries or placements.
-    fn free_delay_steps(&self, state: &ModelSimState) -> Result<GuardedSteps, TimedStop> {
-        let (expansion, enabled) = expand_enabled_with_clock_selectors(
+    fn free_delay_steps(
+        &self,
+        state: &ModelSimState,
+        candidates: Option<&std::cell::Cell<u64>>,
+    ) -> Result<GuardedSteps, TimedStop> {
+        let (expansion, enabled) = super::walk::expand_enabled_counted(
             self.system,
             state,
             None,
             Some(&self.clock_selectors),
+            candidates,
         )?;
         let undefined = first_undefined(&expansion.findings);
         let refused = first_refused(&expansion.findings);

@@ -2449,6 +2449,19 @@ impl<'a> ModelSystem<'a> {
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// Result units admitted by this run's optional model-result retention.
+    #[cfg(feature = "test-support")]
+    pub fn optional_result_retention_units(&self) -> u64 {
+        self.transition_keys
+            .lock()
+            .expect("transition key cache lock")
+            .retained
+            .as_ref()
+            .map_or(0, |meter| {
+                meter.consumed(filament_exact::LimitKind::ResultUnits)
+            })
+    }
+
     #[cfg(feature = "engine-probe")]
     fn record_work(&self, event: probe::ModelWorkEvent, count: usize) {
         if let Some(observer) = &self.input.work_observer {

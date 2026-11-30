@@ -1,0 +1,338 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Reuse boundaries of a task product's real guarded source expansion.
+
+use super::*;
+use filament_exact::{Cancel, CancelCause};
+use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_eval::simulation::model::{GuardedSteps, TaskProductSystem};
+use fsl_semantics::model::observation::{AnchorKind, SelectedAnchor};
+
+const TASK: &str =
+    "taskset One { task a periodic 4 ms deadline 3 ms bcet 1 ms wcet 1 ms priority 1 lo; }\n\
+    release One.a on M::Call::send;\n\
+    schedulable OneFp on One under fixed_priority;\n";
+
+fn task_world(extra: &str) -> World {
+    world(&rpc_unit(4, &format!("{TASK}\n{extra}")))
+}
+
+fn product<'s, 'a>(system: &'s ModelSystem<'a>) -> TaskProductSystem<'s, 'a> {
+    TaskProductSystem::new(TimedSystem::new(system, "M").expect("timed"), "OneFp")
+        .expect("task product")
+}
+
+fn relation(steps: &GuardedSteps) -> String {
+    format!("{steps:?}")
+}
+
+#[test]
+fn stable_source_reuse_keeps_anchor_identity_and_warms_retained_post_keys() {
+    let world = task_world("");
+    let system = system(&world);
+    let product = product(&system);
+    let timed = product.source();
+    let initial = timed.initial().remove(0);
+    let first = timed
+        .guarded_expansion(initial.discrete())
+        .expect("expanded");
+    assert!(!first.steps.is_empty());
+    assert_eq!(timed.task_source_memo_entries(), 1);
+    let encoded = system.canonical_encode_count();
+    for step in &first.steps {
+        system
+            .state_key(step.post(), IdentityLimits::default())
+            .expect("retained post key");
+    }
+    assert_eq!(
+        system.canonical_encode_count(),
+        encoded,
+        "retained shared lazy keys are already materialized"
+    );
+    let second = timed.guarded_expansion(initial.discrete()).expect("cached");
+    assert_eq!(relation(&first), relation(&second));
+    assert_eq!(timed.task_source_expansion_count(), 1);
+
+    let other = system.pre_state(
+        initial.discrete().state().clone(),
+        SelectedAnchor {
+            kind: AnchorKind::Handler,
+            name: "other".to_owned(),
+        },
+    );
+    let (_, first_key) = system
+        .state_key(initial.discrete(), IdentityLimits::default())
+        .expect("key");
+    let (bytes, other_key) = system
+        .state_key(&other, IdentityLimits::default())
+        .expect("same state key");
+    assert_eq!(first_key, other_key);
+    timed.guarded_expansion(&other).expect("different anchor");
+    assert_eq!(timed.task_source_expansion_count(), 2);
+    assert_eq!(timed.task_source_memo_entries(), 2);
+
+    let restored = system
+        .restore_state_key_for_reconstruction(&bytes, IdentityLimits::default())
+        .expect("restored");
+    assert!(restored.anchor().is_none());
+    let expanded = timed
+        .guarded_expansion(&restored)
+        .expect("restored expansion");
+    assert!(!expanded.steps.is_empty());
+    assert!(expanded
+        .steps
+        .iter()
+        .all(|step| step.post().anchor().is_none()));
+    assert_eq!(timed.task_source_expansion_count(), 3);
+    assert_eq!(timed.task_source_memo_entries(), 3);
+}
+
+#[test]
+fn cached_symbolic_guards_filter_each_concrete_clock_valuation() {
+    let world = task_world("");
+    let system = system(&world);
+    let product = product(&system);
+    let timed = product.source();
+    let initial = timed.initial().remove(0);
+    let waiting = timed
+        .steps(&initial)
+        .expect("initial steps")
+        .into_iter()
+        .find(|(step, _)| step.operation().contains("Call/send"))
+        .expect("send")
+        .1;
+    let early = timed.steps(&waiting).expect("waiting at zero");
+    let expanded = timed.task_source_expansion_count();
+    let delayed = timed
+        .delay(&waiting, &exact(1, 1))
+        .expect("delay")
+        .expect("admitted");
+    let later = timed.steps(&delayed).expect("waiting at one");
+    assert!(!early
+        .iter()
+        .any(|(step, _)| step.operation().contains("Call/reply")));
+    assert!(later
+        .iter()
+        .any(|(step, _)| step.operation().contains("Call/reply")));
+    assert_eq!(timed.task_source_expansion_count(), expanded);
+}
+
+#[test]
+fn undefined_and_refused_source_findings_are_recomputed() {
+    for (function, guard, undefined) in [
+        (
+            "function q using v(x: Integer): Integer pure { 6 mod x }",
+            "q(self.phase) >= 0",
+            true,
+        ),
+        (
+            "function narrow using v(x: Integer): Int[0, 2] pure { x }",
+            "narrow(self.phase + 3) >= 0",
+            false,
+        ),
+    ] {
+        let world = task_world(&format!(
+            "{function}\npre ZGuard using v on M::Call::send {{ {guard} }}"
+        ));
+        let system = system(&world);
+        let product = product(&system);
+        let timed = product.source();
+        let initial = timed.initial().remove(0);
+        let first = timed
+            .guarded_expansion(initial.discrete())
+            .expect("findings remain metadata");
+        assert_eq!(first.undefined.is_some(), undefined, "{first:?}");
+        assert_eq!(first.refused.is_some(), !undefined, "{first:?}");
+        let second = timed
+            .guarded_expansion(initial.discrete())
+            .expect("recomputed finding");
+        assert_eq!(relation(&first), relation(&second));
+        assert_eq!(timed.task_source_memo_entries(), 0);
+        assert_eq!(timed.task_source_expansion_count(), 2);
+    }
+}
+
+#[test]
+fn a_warm_source_memo_observes_requested_and_deadline_cancellation() {
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        let world = task_world("");
+        let system = system(&world);
+        let product = product(&system);
+        let timed = product.source();
+        let initial = timed.initial().remove(0);
+        timed.guarded_expansion(initial.discrete()).expect("warm");
+        assert_eq!(timed.task_source_memo_entries(), 1);
+        let cancel = Cancel::new();
+        system.cancel_plan_with(&cancel);
+        cancel.cancel(cause);
+        assert!(matches!(
+            timed.guarded_expansion(initial.discrete()),
+            Err(TimedStop::Expansion(_))
+        ));
+        assert_eq!(system.plan_cancel_cause(), Some(cause));
+        assert_eq!(
+            timed.task_source_expansion_count(),
+            1,
+            "a cancelled hit returns no old result"
+        );
+    }
+}
+
+#[test]
+fn stopped_candidate_expansions_are_not_retained_and_exact_boundary_reuses() {
+    let world = task_world("");
+    let baseline = system(&world);
+    let baseline_product = product(&baseline);
+    let initial = baseline_product.source().initial().remove(0);
+    baseline_product
+        .source()
+        .guarded_expansion(initial.discrete())
+        .expect("count actual trials");
+    let needed = baseline_product
+        .source()
+        .task_source_cached_candidates(initial.discrete())
+        .expect("stable counted entry");
+    assert!(needed > 0);
+    for bound in [needed - 1, needed] {
+        let system = system_limited(&world, &["c"], bound);
+        let product = product(&system);
+        let timed = product.source();
+        let initial = timed.initial().remove(0);
+        if bound == needed {
+            let first = timed
+                .guarded_expansion(initial.discrete())
+                .expect("exact candidate boundary");
+            let second = timed
+                .guarded_expansion(initial.discrete())
+                .expect("same boundary on hit");
+            assert_eq!(relation(&first), relation(&second));
+            assert_eq!(timed.task_source_expansion_count(), 1);
+            assert_eq!(timed.task_source_memo_entries(), 1);
+        } else {
+            for _ in 0..2 {
+                let Err(TimedStop::Expansion(stop)) = timed.guarded_expansion(initial.discrete())
+                else {
+                    panic!("one below the candidate boundary must stop");
+                };
+                assert_eq!(
+                    stop.limit,
+                    Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates)
+                );
+            }
+            assert_eq!(timed.task_source_expansion_count(), 2);
+            assert_eq!(timed.task_source_memo_entries(), 0);
+        }
+    }
+}
+
+#[test]
+fn retention_uses_existing_byte_allowance_and_never_changes_fresh_output() {
+    let world = task_world("");
+    let system = system(&world);
+    let first_product = product(&system);
+    let timed = first_product.source();
+    let initial = timed.initial().remove(0);
+    let expected = timed.guarded_expansion(initial.discrete()).expect("warm");
+    assert_eq!(timed.task_source_memo_entries(), 1);
+    let needed = system.optional_result_retention_units();
+    assert!(
+        needed > 1_000,
+        "post states and their lazy keys consume real storage"
+    );
+    for (bound, entries, expansions) in [(needed, 1, 1), (needed - 1, 0, 2)] {
+        let mut limits = METER;
+        limits.result_units = bound;
+        let system = system_metered(&world, &["c"], 1_000_000, limits);
+        let product = product(&system);
+        let timed = product.source();
+        let initial = timed.initial().remove(0);
+        let first = timed
+            .guarded_expansion(initial.discrete())
+            .expect("fresh result survives optional admission");
+        let second = timed
+            .guarded_expansion(initial.discrete())
+            .expect("fresh or retained");
+        assert_eq!(relation(&first), relation(&expected));
+        assert_eq!(relation(&second), relation(&expected));
+        assert_eq!(timed.task_source_memo_entries(), entries);
+        assert_eq!(timed.task_source_expansion_count(), expansions);
+        assert!(system.optional_result_retention_units() <= bound);
+    }
+    drop(first_product);
+    let fresh = product(&system);
+    assert_eq!(
+        fresh.source().task_source_memo_entries(),
+        0,
+        "owner replacement starts with an empty memo"
+    );
+}
+
+#[test]
+fn shared_request_accounting_bypasses_source_reuse() {
+    let world = task_world("");
+    let system = system(&world);
+    let product = product(&system);
+    let timed = product.source();
+    let initial = timed.initial().remove(0);
+    timed.guarded_expansion(initial.discrete()).expect("warm");
+    system.share_evaluation_meter(METER);
+    timed
+        .guarded_expansion(initial.discrete())
+        .expect("shared evaluation");
+    timed
+        .guarded_expansion(initial.discrete())
+        .expect("shared evaluation again");
+    assert_eq!(timed.task_source_expansion_count(), 3);
+    assert_eq!(
+        timed.task_source_memo_entries(),
+        1,
+        "shared calls insert no entries"
+    );
+}
+
+#[test]
+fn probability_work_scope_bypasses_task_source_reuse_and_keeps_charging() {
+    let world = task_world("");
+    let scope = filament_exact::WorkScope::new(METER);
+    let cancel = Cancel::new();
+    let system = ModelSystem::new_probability_worker(
+        model_request(&world, &["c"], 1_000_000, METER),
+        scope.clone(),
+        &cancel,
+    )
+    .expect("worker");
+    let product = product(&system);
+    let timed = product.source();
+    let initial = timed.initial().remove(0);
+    timed
+        .guarded_expansion(initial.discrete())
+        .expect("first worker call");
+    let before = scope.consumed_work();
+    timed
+        .guarded_expansion(initial.discrete())
+        .expect("second worker call");
+    assert!(
+        scope.consumed_work() > before,
+        "shared work remains cumulative"
+    );
+    assert_eq!(timed.task_source_expansion_count(), 2);
+    assert_eq!(timed.task_source_memo_entries(), 0);
+}
+
+#[test]
+fn ordered_admission_alone_bypasses_a_warm_task_source_memo() {
+    let world = task_world("");
+    let system = system(&world);
+    let product = product(&system);
+    let timed = product.source();
+    let initial = timed.initial().remove(0);
+    timed.guarded_expansion(initial.discrete()).expect("warm");
+    let scope = filament_exact::WorkScope::new(METER);
+    let batch = scope.ordered_batch(1);
+    let ticket = batch.ticket(0);
+    system.set_probability_admission(Some(ticket.admission()));
+    timed
+        .guarded_expansion(initial.discrete())
+        .expect("ordered admission");
+    assert_eq!(timed.task_source_expansion_count(), 2);
+    assert_eq!(timed.task_source_memo_entries(), 1);
+}

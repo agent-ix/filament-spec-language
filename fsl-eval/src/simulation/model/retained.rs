@@ -127,3 +127,48 @@ pub(super) fn effect(effect: &StepEffect) -> usize {
     }
     bytes
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_exact::{OptionValue, ValueType};
+
+    #[test]
+    fn nested_values_and_spare_capacity_are_counted_for_retention() {
+        let key = |name: &str| DeclarationKey {
+            package: "retained".to_owned(),
+            node: name.to_owned(),
+        };
+        let mut text = String::with_capacity(32_768);
+        text.push_str("leaf");
+        let capacity = text.capacity();
+        let nested =
+            OptionValue::present(ValueType::String, Value::String(text)).expect("typed option");
+        let state = ModelState {
+            populations: std::collections::BTreeMap::from([(
+                key("objects"),
+                std::collections::BTreeMap::from([(
+                    "one".to_owned(),
+                    StateObject {
+                        type_identity: key("Object"),
+                        fields: std::collections::BTreeMap::from([(key("value"), nested)]),
+                    },
+                )]),
+            )]),
+            extents: Vec::with_capacity(16),
+        };
+        let bytes = model(&state);
+        assert!(
+            bytes >= capacity + vector(&state.extents),
+            "{bytes} must count the nested payload and empty vector's spare allocation"
+        );
+        let compact = ModelState {
+            populations: state.populations.clone(),
+            extents: Vec::new(),
+        };
+        assert!(
+            bytes > model(&compact),
+            "unused extent capacity is retained too"
+        );
+    }
+}

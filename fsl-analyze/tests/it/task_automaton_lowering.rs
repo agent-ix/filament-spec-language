@@ -457,6 +457,50 @@ fn reduced_en7(third: u32, claim: &str) -> Value {
     .item(0)
 }
 
+fn reduced_en6_native_outcome(third: u32, claim: &str) {
+    let item = run(
+        &format!("b-reduced-{third}-{claim}-en6"),
+        &["t1", "t2", "t3"],
+        &task_set_b_reduced(third),
+        json!([{"claim": claim, "backend": "en-6"}]),
+    )
+    .item(0);
+    eprintln!("BReduced work {third} {claim} EN6 native outcome: {item}");
+    match label(&item) {
+        "proved" => {
+            assert_eq!(item["certificate"]["accepted"], true, "{item}");
+            assert_eq!(label(&item), label(&reduced_en7(third, claim)), "{item}");
+        }
+        "incomplete" => {
+            assert_eq!(item["record"]["cause"]["kind"], "limit-reached", "{item}");
+            assert_eq!(item["record"]["cause"]["limit"], "max_check_work", "{item}");
+            assert_eq!(
+                item["record"]["cause"]["setting"], "zone_check.max_check_work",
+                "{item}"
+            );
+            assert!(item.get("certificate").is_none(), "{item}");
+        }
+        other => panic!(
+            "EN6 must produce its own accepted proof or native typed limit, got {other}: {item}"
+        ),
+    }
+}
+
+#[test]
+fn b_reduced_work_three_fixed_priority_has_a_native_en6_outcome() {
+    reduced_en6_native_outcome(3, "BFp");
+}
+
+#[test]
+fn b_reduced_work_three_edf_has_a_native_en6_outcome() {
+    reduced_en6_native_outcome(3, "BEdf");
+}
+
+#[test]
+fn b_reduced_work_four_edf_has_a_native_en6_outcome() {
+    reduced_en6_native_outcome(4, "BEdf");
+}
+
 #[trace("TC-3008", "FR-249-AC-8")]
 #[test]
 fn b_reduced_work_three_fixed_priority_is_schedulable_on_en7() {

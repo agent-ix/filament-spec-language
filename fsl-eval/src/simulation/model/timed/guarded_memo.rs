@@ -156,3 +156,32 @@ fn step_bytes(step: &GuardedStep) -> Option<usize> {
     }
     (bytes != usize::MAX).then_some(bytes)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropping_the_task_memo_releases_its_stored_result() {
+        let memo = GuardedMemo::default();
+        let cached = Arc::new(Cached {
+            steps: GuardedSteps {
+                steps: Vec::new(),
+                undefined: None,
+                refused: None,
+            },
+            candidates: 0,
+        });
+        let weak = Arc::downgrade(&cached);
+        memo.entries
+            .lock()
+            .expect("memo lock")
+            .insert(StateKey::default(), vec![(None, cached)]);
+        assert!(weak.upgrade().is_some());
+        drop(memo);
+        assert!(
+            weak.upgrade().is_none(),
+            "no stored expansion escapes the owner"
+        );
+    }
+}

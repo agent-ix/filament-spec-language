@@ -32,6 +32,8 @@ use serde_json::{json, Value as Json};
 
 const PACKAGE: &str = "test/rpc";
 
+mod task_source_memo;
+
 type ClockReferenceEnumeration = Result<
     (
         Result<(), NotSimulated>,
@@ -391,7 +393,25 @@ fn system_over<'w>(world: &'w World, keys: &[&str]) -> ModelSystem<'w> {
 
 /// [`system_over`] under the expansion bound `max_candidates`.
 fn system_limited<'w>(world: &'w World, keys: &[&str], max_candidates: u64) -> ModelSystem<'w> {
-    ModelSystem::new(ModelSimulationRequest {
+    system_metered(world, keys, max_candidates, METER)
+}
+
+fn system_metered<'w>(
+    world: &'w World,
+    keys: &[&str],
+    max_candidates: u64,
+    meter: ScalarLimits,
+) -> ModelSystem<'w> {
+    ModelSystem::new(model_request(world, keys, max_candidates, meter)).expect("the system admits")
+}
+
+fn model_request<'w>(
+    world: &'w World,
+    keys: &[&str],
+    max_candidates: u64,
+    meter: ScalarLimits,
+) -> ModelSimulationRequest<'w> {
+    ModelSimulationRequest {
         emit: fsl_package::EmitLimits::fixture(),
         input: fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
         packages: &world.packages,
@@ -407,9 +427,8 @@ fn system_limited<'w>(world: &'w World, keys: &[&str], max_candidates: u64) -> M
         }],
         observation: ObservationLimits::default(),
         expansion: ExpansionLimits { max_candidates },
-        meter: METER,
-    })
-    .expect("the system admits")
+        meter,
+    }
 }
 
 fn exact(numerator: i64, denominator: i64) -> Rational {
@@ -573,9 +592,7 @@ fn stochastic_rpc_exposes_checked_delay_windows() {
         .expect("reply window");
     assert!(matches!(
         reply.distribution,
-        Some(filament_checked::model::probabilistic::DelayDistribution::Discrete(
-            _
-        ))
+        Some(filament_checked::model::probabilistic::DelayDistribution::Discrete(_))
     ));
     assert_eq!(reply.intervals.len(), 1);
     assert_eq!(reply.intervals[0].lower(), (&exact(1, 1), true));
@@ -1831,10 +1848,7 @@ fn under_event_position_the_execution_closes_at_its_last_position() {
     );
     assert_eq!(
         behaviour
-            .clause_reading(
-                &timed,
-                fsl_semantics::check::TemporalProfile::InfiniteTrace,
-            )
+            .clause_reading(&timed, fsl_semantics::check::TemporalProfile::InfiniteTrace,)
             .expect("an idle tail"),
         BehaviourReading::Untimed(TemporalTrace::Lasso {
             prefix: 2,
