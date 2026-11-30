@@ -515,7 +515,7 @@ impl<'a> ClauseState<'a> {
         let stream = match reading {
             Reading::Streamed | Reading::Subject => {
                 let mut meter = Meter::new(request.limits.accounting);
-                match ClauseStream::open(clause.clause(), &mut meter) {
+                match ClauseStream::open(&clause.clause().evaluator_view(), &mut meter) {
                     Ok(Ok(stream)) => Some(stream),
                     Ok(Err(StreamStop::Incomplete(incomplete))) => {
                         exhausted = Some(incomplete);
@@ -530,7 +530,7 @@ impl<'a> ClauseState<'a> {
             // position is read.
             Reading::Snapshot if request.kind != ClauseTraceKind::Timestamped => {
                 let mut meter = Meter::new(request.limits.accounting);
-                match ClauseStream::open(clause.clause(), &mut meter) {
+                match ClauseStream::open(&clause.clause().evaluator_view(), &mut meter) {
                     Ok(Ok(stream)) => Some(stream),
                     Ok(Err(StreamStop::Incomplete(incomplete))) => {
                         exhausted = Some(incomplete);
@@ -2123,8 +2123,12 @@ impl<'a> ClauseState<'a> {
             state.stream = match &object["stream"] {
                 Json::Null => None,
                 carried => Some(
-                    ClauseStream::from_state(clause.clause(), carried, &mut meter)
-                        .ok_or_else(mismatch)?,
+                    ClauseStream::from_state(
+                        &clause.clause().evaluator_view(),
+                        carried,
+                        &mut meter,
+                    )
+                    .ok_or_else(mismatch)?,
                 ),
             };
             if let Some(stream) = state.stream.as_mut() {
@@ -2168,9 +2172,12 @@ impl<'a> ClauseState<'a> {
                 state.evaluated = Some((state.seen.len(), None));
                 return Ok(state);
             }
-            let mut stream =
-                ClauseStream::from_state(clause.clause(), &object["stream"], &mut meter)
-                    .ok_or_else(mismatch)?;
+            let mut stream = ClauseStream::from_state(
+                &clause.clause().evaluator_view(),
+                &object["stream"],
+                &mut meter,
+            )
+            .ok_or_else(mismatch)?;
             if let Some(index) = object["stop"].as_u64() {
                 let position = state
                     .seen

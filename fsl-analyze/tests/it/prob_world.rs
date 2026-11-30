@@ -25,12 +25,13 @@ use fsl_eval::value::S6aRewardEvaluator;
 use fsl_package::CheckedPackage;
 use fsl_replay::ModelCheckLimits;
 use fsl_semantics::check::{
-    CheckedGraph, CheckedProbabilisticClaim, PackageDeclarations, Reward, RewardEvaluationFailure,
+    CheckedProbabilisticClaim, PackageDeclarations, Reward, RewardEvaluationFailure,
     RewardEvaluator, SemanticCheckRefusal,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
+use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value as Json};
 
 /// Cancel a request at its first dense elimination poll, after row conversion.
@@ -763,7 +764,7 @@ impl World {
         mut check: impl FnMut(
             &str,
             &fsl_replay::ProbabilityCheckSubject<'_>,
-            &[CheckedProbabilisticClaim],
+            &[filament_checked::model::probabilistic::CheckedProbabilisticClaim],
         ),
     ) {
         let cancel = filament_exact::Cancel::new();
@@ -773,11 +774,15 @@ impl World {
             &cancel,
         )
         .expect("the source subject admits");
-        check(
-            "source",
-            &source,
-            self.package.graph().probabilistic_model().claims(),
-        );
+        let source_claims: Vec<_> = self
+            .package
+            .graph()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .map(fsl_semantics::evaluator::probabilistic_claim)
+            .collect();
+        check("source", &source, &source_claims);
         let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
         let emission = fsl_package::emit_checked(&self.package, fsl_package::EmitLimits::fixture())
             .expect("the checked package emits");

@@ -1033,7 +1033,9 @@ fn bounded_deliver_exact_minimum_maximum_and_workload_cross_the_process_boundary
         stronger["item"] = identity.clone();
         let context = fsl_eval::automaton::StateContext {
             root: fsl_eval::automaton::ContextRoot::Clause(claim.occurrence().unwrap().clone()),
-            profile: fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
+            profile: filament_checked::model::temporal::TemporalProfile::ALL
+                .into_iter()
+                .find(|profile| profile.identity() == claim.profile.identity())
                 .unwrap(),
             activation: fsl_eval::automaton::ContextActivation::Origin,
             binding: vec![fsl_eval::automaton::ContextBinding::instance(
@@ -1048,9 +1050,12 @@ fn bounded_deliver_exact_minimum_maximum_and_workload_cross_the_process_boundary
         else {
             panic!("a bounded formula claim")
         };
-        let monitor =
-            fsl_eval::automaton::QualifiedBoundedMonitor::new(formula.formula(), &context, 100)
-                .unwrap();
+        let monitor = fsl_eval::automaton::QualifiedBoundedMonitor::new(
+            &formula.formula().evaluator_view(),
+            &context,
+            100,
+        )
+        .unwrap();
         let actual: Value =
             serde_json::from_slice(monitor.decision_key(true).unwrap().as_bytes()).unwrap();
         let limits = fsl_replay::ProbabilityDocumentLimits {
@@ -1755,13 +1760,13 @@ fn replace_source_and_rebind_with_mode(
         let previous_context = monitor_context(previous_claim, Some(&binding.reference)).unwrap();
         let context = monitor_context(claim, Some(&binding.reference)).unwrap();
         let mut previous_monitor = fsl_eval::automaton::QualifiedBoundedMonitor::new(
-            previous_formula.formula(),
+            &previous_formula.formula().evaluator_view(),
             &previous_context,
             u64::try_from(limits.states).unwrap(),
         )
         .unwrap();
         let mut monitor = fsl_eval::automaton::QualifiedBoundedMonitor::new(
-            formula.formula(),
+            &formula.formula().evaluator_view(),
             &context,
             u64::try_from(limits.states).unwrap(),
         )

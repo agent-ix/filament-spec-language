@@ -85,7 +85,7 @@ fn refuse(code: Code, pointer: &str, cause: &'static str, reason: impl Into<Stri
 /// # Errors
 ///
 /// A refusal at the member's pointer, or the compile's refusal.
-#[implements("FR-480-AC-2")]
+#[implements("FR-480-AC-2", "FR-1038-AC-2")]
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],
@@ -133,7 +133,8 @@ pub(super) fn run_bytes(
         FileCounts {
             programs: request.libraries.len().saturating_add(1),
             models: request.models.len(),
-            observations: usize::from(plan_request.initial.is_some()),
+            observations: usize::from(plan_request.initial.is_some())
+                + usize::from(plan_request.universe_snapshot.is_some()),
             extensions: request.extensions.len(),
         },
         limits.dependent_bytes,
@@ -189,8 +190,116 @@ pub(super) fn run_bytes(
                 RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(Box::new(refusal)))
             })?;
             let plan = select(&plans, plan_request.plan.as_deref())?;
+            let mut provision = SourceProvision::default();
+            for unit in std::iter::once(&source).chain(units) {
+                provision.insert(
+                    unit.source().reference(),
+                    unit.source().text().as_bytes().to_vec(),
+                );
+            }
+            let mut inputs = PlanInputs {
+                backend: requirements.call.backend.clone(),
+                backend_options: requirements.call.options.clone(),
+                bindings: std::collections::BTreeMap::new(),
+                provision,
+                seed: plan_request.seed,
+                max_trace_length: plan_request.max_trace_length,
+                max_value_bits: plan_request.max_value_bits,
+                certification,
+            };
+            // The native-run request carries no analysis limits or deadline member
+            // (FSpec FR-824 "no member sets a step's limits"), so the limits are
+            // the analyze route's own over its empty `limits` member.
+            let analyze_limits = super::overrides::analyze_limits(
+                super::analyze::analyze_limits(&wire::AnalyzeLimits::default(), None),
+                overrides,
+            );
+            if plan_request.universe_snapshot.is_some()
+                && plan_consumers(package, plan, &inputs, &analyze_limits)
+                    .map_err(plan_refusal)?
+                    .initial
+                    .is_empty()
+            {
+                return Err(refuse(
+                    Code::InvalidRuntimeInput,
+                    "/universe_snapshot",
+                    "unknown-member",
+                    "no selected step consumes a population universe",
+                ));
+            }
             let mut documents = DocumentProvision::default();
             let mut initial = Vec::new();
+            let mut universe = None;
+            if let Some(file) = &plan_request.universe_snapshot {
+                let bytes = intake
+                    .file(file, intake.remaining)
+                    .map_err(|error| match error {
+                        RunCause::Io { .. } => refuse(
+                            Code::IoError,
+                            "/universe_snapshot",
+                            "io-error",
+                            error.to_string(),
+                        ),
+                        other => other,
+                    })?;
+                let read = fsl_replay::spine::SuppliedObservation::from_document(
+                    "verification_plan.universe_snapshot",
+                    bytes,
+                )
+                .map_err(|error| {
+                    refuse(
+                        Code::InvalidRuntimeInput,
+                        "/universe_snapshot",
+                        "invalid-value",
+                        error.reason,
+                    )
+                })?;
+                universe = Some(read.reference.clone());
+                documents.insert(read.reference.clone(), read.bytes);
+                let input = fsl_eval::simulation::model::ModelCheckInput::source(package);
+                fsl_semantics::model::observation::admit_current_snapshot(
+                    fsl_semantics::model::observation::ModelSelections::new(
+                        package.graph().model_selections(),
+                        package.graph().source_packages(),
+                    ),
+                    input.types,
+                    &packages,
+                    fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+                    &documents,
+                    &read.reference,
+                    fsl_semantics::model::observation::ObservationLimits::default(),
+                )
+                .map_err(|failure| match failure {
+                    fsl_semantics::model::observation::AdmissionFailure::Refused(record)
+                    | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => {
+                        let mut pointer = "/universe_snapshot".to_owned();
+                        for step in &record.path {
+                            use fsl_semantics::model::observation::PathStep;
+                            match step {
+                                PathStep::Field(name) => {
+                                    pointer.push('/');
+                                    pointer.push_str(&name.replace('~', "~0").replace('/', "~1"));
+                                }
+                                PathStep::Index(index) => {
+                                    pointer.push('/');
+                                    pointer.push_str(&index.to_string());
+                                }
+                                PathStep::OptionValue => pointer.push_str("/value"),
+                            }
+                        }
+                        refuse(
+                            Code::from_code(record.catalog.code())
+                                .unwrap_or(Code::InvalidRuntimeInput),
+                            &pointer,
+                            record.catalog.cause(),
+                            format!("universe snapshot admission: {record:?}"),
+                        )
+                    }
+                    fsl_semantics::model::observation::AdmissionFailure::Fault(_) => {
+                        RunCause::AnalyzeFault
+                    }
+                })?;
+            }
             if let Some(file) = &plan_request.initial {
                 let bytes = intake.file(file, intake.remaining)?;
                 let read = fsl_replay::spine::SuppliedObservation::from_document(
@@ -205,12 +314,30 @@ pub(super) fn run_bytes(
                         error.reason,
                     )
                 })?;
+                if documents
+                    .get(&read.reference)
+                    .is_some_and(|bytes| *bytes != read.bytes)
+                {
+                    return Err(refuse(
+                        Code::InvalidRuntimeInput,
+                        "/initial",
+                        "conflicting-identity",
+                        "initial and universe snapshots reuse one identity for different documents",
+                    ));
+                }
                 initial.push(read.reference.clone());
                 documents.insert(read.reference, read.bytes);
             }
             // FSpec FR-824: `initial` is the state each consuming step starts
             // from, and its complete populations are the subject's universes.
-            let mut binding = SubjectSelection::default_over(&documents)
+            let mut selection = SubjectSelection::default_over(&documents);
+            if let Some(reference) = universe {
+                selection.universes = vec![fsl_analyze::analyze::document::DocumentSelection {
+                    authority: reference.authority,
+                    identity: reference.identity,
+                }];
+            }
+            let mut binding = selection
                 .binding_with_source_packages(
                     &packages,
                     &documents,
@@ -225,34 +352,11 @@ pub(super) fn run_bytes(
                     )
                 })?;
             binding.initial = initial;
-            let mut provision = SourceProvision::default();
-            for unit in std::iter::once(&source).chain(units) {
-                provision.insert(
-                    unit.source().reference(),
-                    unit.source().text().as_bytes().to_vec(),
-                );
-            }
-            let inputs = PlanInputs {
-                backend: requirements.call.backend.clone(),
-                backend_options: requirements.call.options.clone(),
-                bindings: plan
-                    .nodes
-                    .iter()
-                    .map(|node| (node.name.clone(), binding.clone()))
-                    .collect(),
-                provision,
-                seed: plan_request.seed,
-                max_trace_length: plan_request.max_trace_length,
-                max_value_bits: plan_request.max_value_bits,
-                certification,
-            };
-            // The native-run request carries no analysis limits or deadline member
-            // (FSpec FR-824 "no member sets a step's limits"), so the limits are
-            // the analyze route's own over its empty `limits` member.
-            let analyze_limits = super::overrides::analyze_limits(
-                super::analyze::analyze_limits(&wire::AnalyzeLimits::default(), None),
-                overrides,
-            );
+            inputs.bindings = plan
+                .nodes
+                .iter()
+                .map(|node| (node.name.clone(), binding.clone()))
+                .collect();
             let consumers =
                 plan_consumers(package, plan, &inputs, &analyze_limits).map_err(plan_refusal)?;
             plan_request.close_by_plan(&request::Consumers {

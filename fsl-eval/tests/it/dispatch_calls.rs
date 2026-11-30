@@ -109,10 +109,8 @@ fn view_type(view: &EffectiveView, label: &str) -> EffectiveId {
     let original = DeclarationKey::fixture(label);
     view.declarations()
         .iter()
-        .find(|entry| {
-            entry.preimage.owner_effective_type.is_none() && entry.preimage.original == original
-        })
-        .map(|entry| entry.effective_id.clone())
+        .find(|entry| entry.owner_effective_type().is_none() && *entry.original() == original)
+        .map(|entry| entry.effective_id())
         .unwrap_or_else(|| panic!("{label} has a type-level effective declaration"))
 }
 
@@ -2119,8 +2117,8 @@ fn type_identities_hold_only_type_level_declarations() {
     let members: Vec<&DeclarationKey> = view
         .declarations()
         .iter()
-        .filter(|entry| entry.preimage.owner_effective_type.is_some())
-        .map(|entry| &entry.preimage.original)
+        .filter(|entry| entry.owner_effective_type().is_some())
+        .map(|entry| entry.original())
         .collect();
     assert!(!members.is_empty(), "the fixture must declare a member");
     for member in members {

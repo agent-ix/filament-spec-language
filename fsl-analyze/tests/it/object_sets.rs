@@ -728,6 +728,15 @@ fn probabilistic_findings(from: Subject, route: Probabilistic, cases: &[Case]) -
                     .or_else(|| entry["binding"]["key"]["identity"].as_str())
             })
             .collect();
+        // The statistical verdict's binding is the FSpec FR-181 reference,
+        // whose identity is the lowercase hex of the key's bytes.
+        let expected: Vec<String> = expected
+            .iter()
+            .map(|key| match route {
+                Probabilistic::Exact => (*key).to_owned(),
+                Probabilistic::Statistical => key.bytes().map(|b| format!("{b:02x}")).collect(),
+            })
+            .collect();
         if listed != expected {
             wrong.push(format!(
                 "{}: expected {expected:?}, listed {listed:?}, item {} {}",

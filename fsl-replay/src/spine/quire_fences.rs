@@ -77,7 +77,7 @@ pub struct FenceReport {
 pub enum QuireFenceCheckCause {
     /// FCD or FR-056 refused the complete inventory.
     #[error("inventory intake failed: {0}")]
-    Intake(#[from] InventoryPackageFailure),
+    Intake(#[source] Box<InventoryPackageFailure>),
     /// A caller-supplied artifact identity or source was refused.
     #[error("artifact source refused: {0}")]
     Source(#[source] Box<Diagnostic>),
@@ -97,7 +97,11 @@ impl QuireFenceCheckCause {
     #[implements("FR-355-AC-7")]
     pub fn code(&self) -> Code {
         match self {
-            Self::Intake(InventoryPackageFailure::FcdLimit { .. }) => Code::ResourceExhausted,
+            Self::Intake(failure)
+                if matches!(**failure, InventoryPackageFailure::FcdLimit { .. }) =>
+            {
+                Code::ResourceExhausted
+            }
             Self::Intake(_) | Self::MissingPackage | Self::Context(_) => Code::InvalidModelBinding,
             Self::Source(diagnostic) => diagnostic.code,
             Self::Extraction(error) => error.code(),
@@ -126,11 +130,8 @@ pub fn check_fences(
     if let Some(cause) = cancel.cause() {
         return Err(StageFailure::Cancelled(cause));
     }
-    let artifacts: Vec<ArtifactInput<'_>> = request
-        .inventory
-        .iter()
-        .map(|item| item.input.clone())
-        .collect();
+    let artifacts: Vec<ArtifactInput<'_>> =
+        request.inventory.iter().map(|item| item.input).collect();
     let admitted = match fsl_semantics::model::intake::package_input_from_inventory(
         request.root,
         &artifacts,
@@ -145,7 +146,11 @@ pub fn check_fences(
         Err(InventoryPackageFailure::InputLimit(limit)) => {
             return Err(StageFailure::Limit(limit));
         }
-        Err(failure) => return Err(StageFailure::Refused(QuireFenceCheckCause::Intake(failure))),
+        Err(failure) => {
+            return Err(StageFailure::Refused(QuireFenceCheckCause::Intake(
+                Box::new(failure),
+            )));
+        }
     };
     let package_identity = admitted.identity.clone();
     let mut report = FenceReport { fences: Vec::new() };

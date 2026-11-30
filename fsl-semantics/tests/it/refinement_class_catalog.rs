@@ -9,9 +9,9 @@ use std::collections::BTreeSet;
 
 use filament_exact::ValueType;
 use fsl_semantics::check::{
-    CheckedGraph, CheckedRefinement, KeyedCatalogClass, RefinementCatalogClass,
-    RefinementCatalogNode,
+    CheckedRefinement, KeyedCatalogClass, RefinementCatalogClass, RefinementCatalogNode,
 };
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use filament_semantic_value::checking::CheckingLimits;

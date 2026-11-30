@@ -535,7 +535,7 @@ fn a_clock_start_witness_replays_only_with_its_own_end() {
     let workload = world
         .package
         .graph()
-        .probabilistic_model()
+        .evaluator_probabilistic_model()
         .workload("W")
         .expect("the workload checks");
     let cancel = Cancel::new();

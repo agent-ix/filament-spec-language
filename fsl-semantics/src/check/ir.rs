@@ -11,6 +11,7 @@ use filament_semantic_value::declaration::{EqualityOperator, EqualitySchedule};
 use filament_semantic_value::enumeration::EnumMemberIndex;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::quantity::UnitTable;
+use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::fmt;
@@ -69,6 +70,11 @@ impl fmt::Debug for NodeId {
 ///     node.value_type = filament_exact::ValueType::Boolean;
 ///     node
 /// }
+/// ```
+/// A caller can name the same public type while retaining its checked fields:
+/// ```no_run
+/// use fsl_semantics::check::Node;
+/// fn preserve(node: &mut Node) { let _ = node; }
 /// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct Node {
@@ -455,6 +461,9 @@ struct CheckedBodyData {
     nodes: Vec<Node>,
     /// Integer nodes whose lowered type must widen to Integer.
     lowered_integer: Vec<bool>,
+    /// The source-free node arena used by evaluator consumers. Node indices
+    /// are identical to `nodes`, while source-bearing facts stay here.
+    evaluator_view: Arc<std::sync::OnceLock<filament_checked::CheckedBody>>,
 }
 
 impl fmt::Debug for CheckedBody {
@@ -478,6 +487,7 @@ impl CheckedBody {
             data: Box::new(CheckedBodyData {
                 lowered_integer: lowered_integer_types(&nodes),
                 nodes,
+                evaluator_view: Arc::new(std::sync::OnceLock::new()),
             }),
             identity: Arc::default(),
         }
@@ -631,6 +641,40 @@ impl CheckedBody {
         self.data.nodes.is_empty()
     }
 
+    /// Copy the evaluator-readable operation arena into `filament_checked`,
+    /// mapping each child index while leaving this source-bearing body intact.
+    #[implements("FR-400-AC-2")]
+    pub fn evaluator_view(&self) -> &filament_checked::CheckedBody {
+        self.data
+            .evaluator_view
+            .get_or_init(|| Self::project_evaluator_view(&self.data.nodes))
+    }
+
+    fn project_evaluator_view(nodes: &[Node]) -> filament_checked::CheckedBody {
+        let nodes = nodes
+            .iter()
+            .map(|node| {
+                let kind = node
+                    .kind
+                    .map_ref(
+                        |id| filament_checked::construct::node_id(id.index()),
+                        |literal| &literal.0,
+                    )
+                    .map_ref(
+                        |id| *id,
+                        |value| filament_checked::node::CheckedLiteral((**value).clone()),
+                    );
+                filament_checked::construct::node(
+                    kind,
+                    node.value_type.clone(),
+                    node.location.clone(),
+                )
+            })
+            .collect();
+        filament_checked::construct::checked_body(nodes)
+            .expect("a checked body contains its root node")
+    }
+
     /// Whether a node of the body reads the local slot `slot`: for a slot
     /// below the body's parameter count, whether it reads that parameter.
     pub fn reads_local(&self, slot: Slot) -> bool {
@@ -711,6 +755,14 @@ impl<'a> CheckedNode<'a> {
     /// This node's id in its body.
     pub fn id(self) -> NodeId {
         self.id
+    }
+
+    /// The provider node at the same arena index as this FSL source node.
+    #[implements("FR-400-AC-2")]
+    pub fn evaluator_node(self) -> filament_checked::CheckedNode<'a> {
+        self.body
+            .evaluator_view()
+            .node(filament_checked::construct::node_id(self.id.index()))
     }
 
     /// The body this node lives in.
@@ -1391,11 +1443,42 @@ fn try_for_each_node_child<E>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use filament_checked::node::NodeKind as EvaluatorNodeKind;
     use filament_semantic_value::location::ExpressionOwner as Origin;
     use ix_trace_rs::trace;
 
     /// How many nodes the deep body holds.
     const DEEP: usize = 100_000;
+
+    #[trace("FR-400-AC-2")]
+    #[test]
+    fn evaluator_view_preserves_root_and_child_indices() {
+        let source = CheckedBody::fixture(
+            vec![ValueType::Integer],
+            |ids| NodeKind::Negate(ids[0]),
+            ValueType::Integer,
+        );
+        let source_root = source.root();
+        let source_child = source_root.children()[0];
+        let evaluator = source.evaluator_view();
+        let evaluator_root = source_root.evaluator_node();
+        let evaluator_child = source_child.evaluator_node();
+
+        assert!(matches!(
+            evaluator_root.kind(),
+            EvaluatorNodeKind::Negate(_)
+        ));
+        assert_eq!(evaluator.len(), source.len());
+        assert_eq!(evaluator_root.children().len(), 1);
+        assert_eq!(evaluator_root.id().index(), source_root.id().index());
+        assert_eq!(
+            evaluator_root.children()[0].id().index(),
+            source_child.id().index()
+        );
+        assert_eq!(evaluator_child.id().index(), source_child.id().index());
+        assert_eq!(evaluator_child.value_type(), source_child.value_type());
+        assert_eq!(evaluator_child.location(), source_child.location());
+    }
 
     /// `-(-(… -x))`: [`DEEP`] nodes, the local read `slot` at the bottom.
     fn negations(slot: Slot) -> CheckedBody {

@@ -16,6 +16,7 @@
 //! evaluation, including cases where later bindings have shallower findings.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{
     Cancel, CancelCause, Incomplete, Meter, ObjectId, ObjectReference, ScalarLimits,
 };
@@ -29,7 +30,6 @@ use fsl_replay::{
     CounterexampleKind, IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
     ModelCheckOutcome, ReachedLimit, TemporalCounterexample, UndefinedLocus,
 };
-use fsl_semantics::check::FormulaNodeId;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::declared_type_universe_for;
 use ix_trace_rs::trace;
@@ -560,7 +560,7 @@ pub(crate) struct Versions<'w> {
 
 impl<'w> Versions<'w> {
     pub(crate) fn new(world: &'w World, reads: Vec<fn(i64) -> Option<bool>>) -> Self {
-        let atoms = fsl_eval::automaton::translate(&world.clauses[0], 1 << 20)
+        let atoms = fsl_eval::automaton::translate(&world.clauses[0].evaluator_view(), 1 << 20)
             .expect("the clause translates")
             .atoms()
             .to_vec();

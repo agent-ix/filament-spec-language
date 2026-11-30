@@ -7,7 +7,7 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::location::ExpressionLocation as Location;
 
 use filament_semantic_value::admission::{ObservationAdmission, PathStep};
-use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
+use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
 use fsl_package::AdmittedProtocolObservation;
 use ix_trace_rs::implements;
 
@@ -233,35 +233,71 @@ pub(crate) fn reference_occurrences(
     Ok(references)
 }
 
-/// Whether a caller-supplied value contains a typed Clock reference.
-///
-/// Clock references do not participate in `reference_occurrences`, which is
-/// specifically the ordinary ObjectReference walk. Until external Clock
-/// membership has an authenticated origin representation, slot supply must
-/// refuse them instead of silently accepting an unenumerated target.
-pub(crate) fn contains_clock_reference(value: &Value) -> bool {
-    let mut pending = vec![value];
-    while let Some(value) = pending.pop() {
+/// Clock-place occurrences in the same deterministic typed paths used for
+/// ordinary object-reference admission.
+#[implements("FR-390-AC-6")]
+pub(crate) fn clock_reference_occurrences(
+    value: &Value,
+    types: &TypeEnvironment,
+) -> Result<Vec<(Vec<PathStep>, filament_exact::ClockPlaceReference)>, ()> {
+    let mut references = Vec::new();
+    let mut pending = vec![(value, Vec::new())];
+    while let Some((value, path)) = pending.pop() {
         match value {
-            Value::ClockReference(_) => return true,
-            Value::Option(option) => pending.extend(option.payload()),
-            Value::Composite(composite) => {
-                pending.extend(composite.slots().iter().filter_map(|slot| match slot {
-                    filament_exact::FieldValue::Present(value) => Some(value),
-                    filament_exact::FieldValue::Absent => None,
-                    filament_exact::FieldValue::Null => None,
-                }));
-            }
-            Value::Collection(collection) => pending.extend(collection.elements()),
-            Value::Map(map) => {
-                for (key, value) in map.entries() {
-                    pending.push(key);
-                    pending.push(value);
+            Value::ClockReference(reference) => references.push((path, reference.clone())),
+            Value::Option(option) => {
+                if let Some(value) = option.payload() {
+                    let mut nested = path;
+                    nested.push(PathStep::OptionValue);
+                    pending.push((value, nested));
                 }
             }
-            Value::Union(union) => pending.extend(union.payload()),
-            Value::Reference(_)
-            | Value::Boolean(_)
+            Value::Composite(composite) => {
+                match types
+                    .composite(composite.declaration().clone())
+                    .map(CompositeDeclaration::shape)
+                {
+                    Some(CompositeShape::Record(fields)) => {
+                        for (field, slot) in fields.iter().zip(composite.slots()).rev() {
+                            if let filament_exact::FieldValue::Present(value) = slot {
+                                let mut nested = path.clone();
+                                nested.push(PathStep::Field(field.name().to_owned()));
+                                if field.presence() == filament_exact::Presence::Optional {
+                                    nested.push(PathStep::OptionValue);
+                                }
+                                pending.push((value, nested));
+                            }
+                        }
+                    }
+                    Some(CompositeShape::Tuple(_)) => {
+                        for (position, slot) in composite.slots().iter().enumerate().rev() {
+                            let filament_exact::FieldValue::Present(value) = slot else {
+                                return Err(());
+                            };
+                            let mut nested = path.clone();
+                            nested.push(PathStep::Index(position));
+                            pending.push((value, nested));
+                        }
+                    }
+                    Some(CompositeShape::Union(_)) | None => {}
+                }
+            }
+            Value::Collection(collection) => {
+                for (index, value) in collection.elements().iter().enumerate().rev() {
+                    let mut nested = path.clone();
+                    nested.push(PathStep::Index(index));
+                    pending.push((value, nested));
+                }
+            }
+            Value::Map(_) => return Err(()),
+            Value::Union(union) => pending.extend(
+                union
+                    .payload()
+                    .iter()
+                    .rev()
+                    .map(|value| (value, path.clone())),
+            ),
+            Value::Boolean(_)
             | Value::Integer(_)
             | Value::Rational(_)
             | Value::Decimal(_)
@@ -274,10 +310,11 @@ pub(crate) fn contains_clock_reference(value: &Value) -> bool {
             | Value::Enum(_)
             | Value::Population(_)
             | Value::Uuid(_)
-            | Value::Timestamp(_) => {}
+            | Value::Timestamp(_)
+            | Value::Reference(_) => {}
         }
     }
-    false
+    Ok(references)
 }
 
 /// Whether a nested Clock-place value carries a universe outside the

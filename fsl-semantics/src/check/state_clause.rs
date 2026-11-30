@@ -78,7 +78,7 @@ pub struct ClauseOperation {
 
 /// FR-115 (ADR-017 PF-3): a `Frame` selection's operation, resolved once
 /// against a checked package by
-/// [`CheckedGraph::resolve_operation`](super::CheckedGraph::resolve_operation):
+/// [`FslCheckedGraph::resolve_operation`](super::FslCheckedGraph::resolve_operation):
 /// the object type's declaration key, which carries its domain package, and
 /// the operation's identifier, looked up under that key. Its fields are
 /// private, so no other path builds one:
@@ -364,13 +364,13 @@ enum FunctionGraph<'a> {
         functions: &'a [&'a CheckedBody],
     },
     Imported {
-        graph: &'a super::CheckedGraph,
+        graph: &'a super::FslCheckedGraph,
         package: &'a str,
     },
 }
 
 impl<'a> FunctionGraph<'a> {
-    fn imported(self, callee: &NodeKey) -> Option<&'a super::CheckedGraph> {
+    fn imported(self, callee: &NodeKey) -> Option<&'a super::FslCheckedGraph> {
         match self {
             Self::Local { scope, .. } => scope.imported_graph(callee),
             Self::Imported { graph, .. } => graph.scope.imported_graph(callee),
@@ -385,7 +385,7 @@ enum FunctionTarget<'a> {
         index: usize,
     },
     Imported {
-        graph: &'a super::CheckedGraph,
+        graph: &'a super::FslCheckedGraph,
         package: &'a str,
         index: usize,
     },
@@ -1466,7 +1466,7 @@ pub(crate) fn operation_reference(operation: &ClauseOperation) -> (EffectiveId, 
 
 /// `domain`'s ADR-012 §15.7 key, `object` being its member type's
 /// `model`/`object_type` node: the one place a population's key is built,
-/// for a requirement record and for `CheckedGraph::population_domain`
+/// for a requirement record and for `FslCheckedGraph::population_domain`
 /// alike.
 pub(crate) fn population_key(
     domain: &PopulationDomain,

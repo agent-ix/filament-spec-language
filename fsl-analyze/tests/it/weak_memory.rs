@@ -21,6 +21,8 @@ use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState};
 use ix_trace_rs::trace;
 
+use filament_checked::model::protocol::AccessClass;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::Meter;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::memory::MemoryModelName;
@@ -42,7 +44,6 @@ use fsl_replay::{
     UndecidedCause,
 };
 use fsl_route::model_request::ModelRequest;
-use fsl_semantics::check::{AccessClass, FormulaNodeId};
 use serde_json::{json, Value as Json};
 
 use crate::fill::{reachable, Explored, Reached};

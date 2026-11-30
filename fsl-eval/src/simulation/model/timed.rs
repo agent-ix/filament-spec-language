@@ -31,15 +31,16 @@
 
 use std::sync::Arc;
 
+use filament_checked::model::task::ClockOp;
 use filament_exact::{EffectiveId, Integer, ObjectReference, Rational};
 use filament_semantic_value::catalog::UndefinedReason;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::model_transition::ModelTransition;
 use ix_trace_rs::implements;
 
-use fsl_semantics::check::{
-    CheckedTimedPredicate, ClockConstraint, ClockId, ClockOp, ElementBinding, ModelTimeSource,
-    PlaceStep, QuantifiedFamily, SlotRef, TimeSourceKind, TimedModel, Urgency,
+use fsl_semantics::source::{
+    CheckedTimedPredicate, ClockConstraint, ClockId, ElementBinding, ModelTimeSource, PlaceStep,
+    QuantifiedFamily, SlotRef, TimeSourceKind, TimedModel, Urgency,
 };
 
 use filament_checked::key::DeclarationKey;
@@ -323,6 +324,16 @@ pub struct PlaceConstraint {
     bound: Rational,
 }
 
+fn evaluator_clock_op(op: fsl_semantics::source::ClockOp) -> ClockOp {
+    match op {
+        fsl_semantics::source::ClockOp::Less => ClockOp::Less,
+        fsl_semantics::source::ClockOp::LessOrEqual => ClockOp::LessOrEqual,
+        fsl_semantics::source::ClockOp::Equal => ClockOp::Equal,
+        fsl_semantics::source::ClockOp::GreaterOrEqual => ClockOp::GreaterOrEqual,
+        fsl_semantics::source::ClockOp::Greater => ClockOp::Greater,
+    }
+}
+
 impl PlaceConstraint {
     /// `place op bound`, over a place index the caller names: one of
     /// [`TimedSystem::places`], or a clock an engine adds past them, such as
@@ -350,7 +361,17 @@ impl PlaceConstraint {
     pub fn holds(&self, clocks: &ClockValuation) -> bool {
         clocks
             .get(self.place)
-            .is_some_and(|value| self.op.holds(value, &self.bound))
+            .is_some_and(|value| clock_op_holds(self.op, value, &self.bound))
+    }
+}
+
+pub(super) fn clock_op_holds(op: ClockOp, value: &Rational, bound: &Rational) -> bool {
+    match op {
+        ClockOp::Less => value < bound,
+        ClockOp::LessOrEqual => value <= bound,
+        ClockOp::Equal => value == bound,
+        ClockOp::GreaterOrEqual => value >= bound,
+        ClockOp::Greater => value > bound,
     }
 }
 
@@ -804,7 +825,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     .iter()
                     .any(|random| {
                         random.parameter() == name
-                            && random.operation().declaring() == guard.operation().declaring
+                            && random.operation().declaring() == &guard.operation().declaring
                             && random.operation().name() == guard.operation().declaration.name()
                     })
             };
@@ -1815,7 +1836,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     fn applying(
         &self,
         state: &ModelSimState,
-        alternatives: &[fsl_semantics::check::StateAlternative],
+        alternatives: &[fsl_semantics::source::StateAlternative],
         context: EffectiveId,
         site: &dyn Fn() -> TimedSite,
     ) -> Result<Vec<ObjectReference>, TimedStop> {
@@ -1834,7 +1855,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     fn holding(
         &self,
         state: &ModelSimState,
-        alternatives: &[fsl_semantics::check::StateAlternative],
+        alternatives: &[fsl_semantics::source::StateAlternative],
         context: EffectiveId,
         site: &dyn Fn() -> TimedSite,
     ) -> Result<Holding, TimedStop> {
@@ -1895,7 +1916,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 })
                 .map(move |(place, _)| PlaceConstraint {
                     place,
-                    op: constraint.op(),
+                    op: evaluator_clock_op(constraint.op()),
                     bound: constraint.bound().clone(),
                 })
         })
@@ -2499,7 +2520,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             };
             placed.push(PlaceConstraint {
                 place,
-                op: constraint.op(),
+                op: evaluator_clock_op(constraint.op()),
                 bound: constraint.bound().clone(),
             });
         }
@@ -2802,7 +2823,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     .ok_or_else(|| stop(BROKEN))?;
                 Ok(PlaceConstraint {
                     place,
-                    op: constraint.op(),
+                    op: evaluator_clock_op(constraint.op()),
                     bound: constraint.bound().clone(),
                 })
             })
@@ -2913,7 +2934,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     .ok_or_else(|| stop(BROKEN))?;
                 Ok(PlaceConstraint {
                     place,
-                    op: constraint.op(),
+                    op: evaluator_clock_op(constraint.op()),
                     bound: constraint.bound().clone(),
                 })
             })
@@ -3490,7 +3511,7 @@ impl TimedBehaviour {
     pub fn clause_reading(
         &self,
         system: &TimedSystem<'_, '_>,
-        profile: fsl_semantics::check::TemporalProfile,
+        profile: fsl_semantics::source::TemporalProfile,
     ) -> Result<BehaviourReading, MoveRefusal> {
         let len = u64::try_from(self.positions.len()).unwrap_or(u64::MAX);
         if profile.is_bounded() {
@@ -3499,7 +3520,7 @@ impl TimedBehaviour {
             ));
         }
         let timed = self.timed_trace(system, true)?;
-        if profile == fsl_semantics::check::TemporalProfile::Timed {
+        if profile == fsl_semantics::source::TemporalProfile::Timed {
             return Ok(BehaviourReading::Timed(Box::new(timed)));
         }
         Ok(BehaviourReading::Untimed(
@@ -3550,7 +3571,7 @@ impl<L: crate::model_subject::ModelLetters> crate::temporal::TemporalLetters
 {
     fn atom(
         &mut self,
-        atom: fsl_semantics::check::FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         position: crate::temporal::TemporalPosition,
         meter: &mut filament_exact::Meter,
     ) -> Result<crate::temporal::AtomReading, crate::temporal::LetterStop> {

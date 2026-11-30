@@ -84,4 +84,5 @@ mod statistical_coverage;
 mod statistical_fr192;
 mod statistical_manifest;
 mod statistical_model;
+mod statistical_witness_wire;
 mod weighted_long_run_certificate;

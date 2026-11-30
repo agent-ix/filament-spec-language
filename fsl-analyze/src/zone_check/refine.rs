@@ -49,6 +49,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use filament_checked::model::task::ClockOp;
 use filament_exact::{Cancel, Rational};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::{
@@ -64,7 +65,7 @@ use fsl_replay::{
     UndefinedEvaluation, Undetermined, ZoneCertificate,
 };
 use fsl_route::deadlock::ItemObligation;
-use fsl_semantics::check::{CheckedRefinement, ClockOp};
+use fsl_semantics::check::CheckedRefinement;
 use fsl_semantics::model::observation::DocumentRef;
 use fsl_semantics::model::state::ModelState;
 

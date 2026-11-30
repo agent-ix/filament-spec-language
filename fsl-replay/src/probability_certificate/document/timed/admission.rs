@@ -10,14 +10,14 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use filament_checked::model::probabilistic::DelayDistribution;
 use fsl_eval::simulation::model::{
     en5_route, workload_mean_time, ClaimForm, DelayClass, PredicateReading, ReadFrom, RouteChoice,
     RouteConditions,
 };
 use fsl_semantics::check::{
     BinaryTemporal, BoundedMeasure, CheckedInterval, CheckedTemporalFormula, ClaimActivation,
-    DelayDistribution, Event, FormulaNode, FractionMeasure, ProbForm, ReachTarget, UnaryTemporal,
-    Weighting,
+    Event, FormulaNode, FractionMeasure, ProbForm, ReachTarget, UnaryTemporal, Weighting,
 };
 
 use super::region::CheckerRegion;
@@ -34,6 +34,7 @@ use crate::ClockPlace;
 /// `Unsupported` for a continuous delay, and the time-lock search's limit,
 /// cancellation or reading failure.
 #[implements("FR-921-AC-5", "FSpec-FR-421-AC-8")]
+#[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-10", "FR-877-AC-15")]
 pub(super) fn certificate_route(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -42,14 +43,28 @@ pub(super) fn certificate_route(
     cancel: &Cancel,
 ) -> Result<TimedProbabilityRoute, ProbabilityDocumentError> {
     let (form, takes_event_maximum) = claimed_form(claim);
+    let evaluator_claim = system
+        .input()
+        .probabilistic
+        .claims()
+        .iter()
+        .find(|candidate| candidate.name() == claim.name)
+        .ok_or(ProbabilityDocumentError::Unsupported)?;
     let conditions = RouteConditions {
         closed: !super::region_route(timed, claim),
         delays: delays_of(system, claim)?,
         fairness: !claim.fairness.is_empty(),
         form,
+        elapsed_quantile: matches!(
+            claim.form,
+            ProbForm::Quantile {
+                measure: BoundedMeasure::Elapsed { .. },
+                ..
+            }
+        ),
         read_from: position_of(system, timed, claim, cancel)?,
         takes_event_maximum,
-        workload_mean_time: workload_mean_time(claim),
+        workload_mean_time: workload_mean_time(evaluator_claim),
         workload: matches!(
             claim.scheduler,
             fsl_semantics::check::ProbScheduler::Workload(_)
@@ -60,11 +75,16 @@ pub(super) fn certificate_route(
     })? {
         RouteChoice::Digital => Ok(TimedProbabilityRoute::Digital),
         RouteChoice::Region => Ok(TimedProbabilityRoute::Region),
+        RouteChoice::NotBuilt(_) if super::elapsed::symbolic_eligible(system, timed, claim) => {
+            Ok(TimedProbabilityRoute::Region)
+        }
         RouteChoice::NotBuilt(_) => Err(ProbabilityDocumentError::ObjectiveMismatch),
     }
 }
 
-fn delays_of(
+/// Classify this subject's actual declared delay families independently.
+#[implements("FR-921-AC-5")]
+pub(super) fn delays_of(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
 ) -> Result<DelayClass, ProbabilityDocumentError> {
@@ -84,7 +104,7 @@ fn delays_of(
     let (mut given, mut free) = (false, false);
     for (declaring, name, _) in system.operations() {
         let has_delay = declared.iter().any(|delay| {
-            delay.operation().declaring() == declaring && delay.operation().name() == name
+            delay.operation().declaring() == &declaring && delay.operation().name() == name
         });
         given |= has_delay;
         free |= !has_delay;

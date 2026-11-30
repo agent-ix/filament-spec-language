@@ -10,7 +10,7 @@
 //! wrong row is a specification defect. The one exception is
 //! [`workload_mean_time`], read from the claim shape by both sides.
 
-use fsl_semantics::check::{CheckedProbabilisticClaim, ProbForm, ProbScheduler};
+use filament_checked::model::probabilistic::{CheckedProbabilisticClaim, ProbForm, ProbScheduler};
 use ix_trace_rs::implements;
 
 /// Whether `claim` is an expected elapsed time under a workload, the one
@@ -20,8 +20,8 @@ use ix_trace_rs::implements;
 /// every other condition each side still reads for itself.
 #[implements("FR-204-AC-24")]
 pub fn workload_mean_time(claim: &CheckedProbabilisticClaim) -> bool {
-    matches!(claim.form, ProbForm::MeanTime { .. })
-        && matches!(claim.scheduler, ProbScheduler::Workload(_))
+    matches!(claim.form(), ProbForm::MeanTime { .. })
+        && matches!(claim.scheduler(), ProbScheduler::Workload(_))
 }
 
 /// How a subject's delays are given.
@@ -115,6 +115,9 @@ pub struct RouteConditions {
     /// Whether the claim runs under a workload scheduler. Each side reads it
     /// from the claim's own scheduler.
     pub workload: bool,
+    /// This elapsed form is a quantile, rather than a probability event
+    /// comparison. The exact elapsed quotient's capability is claim-specific.
+    pub elapsed_quantile: bool,
 }
 
 /// What a row admits for a `free` subject.
@@ -315,6 +318,7 @@ pub fn en5_admission(conditions: RouteConditions) -> Admission {
 
 /// [`en5_admission`] of the claim read as closed.
 #[implements("FR-204-AC-24")]
+#[implements("FR-877-AC-7", "FR-877-AC-10")]
 fn closed_admission(conditions: RouteConditions) -> Admission {
     let RouteConditions {
         closed: _,
@@ -325,6 +329,7 @@ fn closed_admission(conditions: RouteConditions) -> Admission {
         takes_event_maximum,
         workload_mean_time,
         workload: _,
+        elapsed_quantile: _,
     } = conditions;
     if delays == DelayClass::Mixed && !workload_mean_time {
         return Admission::Region(RegionCause::MixedDelays);
@@ -382,31 +387,41 @@ pub enum RouteChoice {
 }
 
 /// Whether the region process builds the claim `conditions` describes, which
-/// `cause` sends to it. EN-5 and its checker both read this one list. A strict
-/// claim is built for every form it has a route for (the grid walk). A
-/// reachable time-lock is built only for the deadline event, and a single
-/// window not opening at zero only over free delays; neither under a workload
-/// scheduler (QSL-3495 6.4). A later position is named, not built: the oracle
-/// rows of an `on each` activation (QSL-3445) settle a refused certificate on
-/// the deadline product. A window under a given delay or a workload settles a
-/// rejected or refused certificate too. Each stays `incomplete` until the
-/// window monitor of QSL-3324 and the work of QSL-3496 build it.
+/// `cause` sends to it. This declares capabilities; producer and checker
+/// separately construct and validate their products. Free-delay elapsed
+/// quantiles use the symbolic region quotient, including later activation
+/// and source time-locks. Workload and fairness capabilities remain distinct.
+#[implements("FR-877-AC-7", "FR-877-AC-10", "FR-877-AC-15")]
 pub const fn region_built(cause: RegionCause, conditions: RouteConditions) -> bool {
     match cause {
         RegionCause::Strict => true,
         RegionCause::TimeLock => {
-            matches!(conditions.form, ClaimForm::DeadlineEvent) && !conditions.workload
+            (matches!(conditions.form, ClaimForm::DeadlineEvent) && !conditions.workload)
+                || (conditions.elapsed_quantile
+                    && matches!(
+                        conditions.form,
+                        ClaimForm::ElapsedAtMost | ClaimForm::OtherElapsed
+                    )
+                    && matches!(conditions.delays, DelayClass::Free)
+                    && !conditions.fairness)
         }
         RegionCause::SingleWindow => {
             matches!(conditions.delays, DelayClass::Free) && !conditions.workload
         }
+        RegionCause::LaterPosition | RegionCause::OtherElapsed => {
+            conditions.elapsed_quantile
+                && matches!(
+                    conditions.form,
+                    ClaimForm::ElapsedAtMost | ClaimForm::OtherElapsed
+                )
+                && matches!(conditions.delays, DelayClass::Free)
+                && !conditions.fairness
+        }
         RegionCause::MixedDelays
         | RegionCause::Fairness
-        | RegionCause::LaterPosition
         | RegionCause::OtherFormula
         | RegionCause::UnweightedTimeFraction
-        | RegionCause::DelayWeightedFraction
-        | RegionCause::OtherElapsed => false,
+        | RegionCause::DelayWeightedFraction => false,
     }
 }
 
@@ -483,6 +498,7 @@ mod tests {
             takes_event_maximum: false,
             workload_mean_time: false,
             workload: false,
+            elapsed_quantile: false,
         }
     }
 
@@ -814,9 +830,10 @@ mod tests {
 
     /// QSL-3495 6.4: a reachable time-lock is built on regions for the
     /// deadline event, and a single window over free delays; each only under
-    /// no workload. A later position, a window over given delays, mixed
-    /// delays and fairness are named and not built.
-    #[trace("FSpec-FR-421-AC-8", "FR-921-AC-5")]
+    /// no workload. Free elapsed quantiles additionally build later positions
+    /// and source locks. Other later forms and unsupported delay policies
+    /// retain their named capability boundary.
+    #[trace("FR-921-AC-5")]
     #[test]
     fn a_time_lock_and_a_free_single_window_are_built_and_the_rest_are_named() {
         let never = || -> Result<bool, ()> { panic!("no time-lock fact is read") };
@@ -841,6 +858,39 @@ mod tests {
         assert_eq!(
             en5_route(later, never),
             Ok(RouteChoice::NotBuilt(RegionCause::LaterPosition))
+        );
+        let elapsed = RouteConditions {
+            elapsed_quantile: true,
+            ..closed(DelayClass::Free, F::ElapsedAtMost, Later)
+        };
+        assert_eq!(en5_route(elapsed, never), Ok(RouteChoice::Region));
+        assert_eq!(
+            en5_route(
+                RouteConditions {
+                    elapsed_quantile: false,
+                    ..elapsed
+                },
+                never
+            ),
+            Ok(RouteChoice::NotBuilt(RegionCause::LaterPosition))
+        );
+        let elapsed_origin = RouteConditions {
+            elapsed_quantile: true,
+            ..closed(DelayClass::Free, F::ElapsedAtMost, Origin)
+        };
+        assert_eq!(
+            en5_route(elapsed_origin, || Ok::<_, ()>(true)),
+            Ok(RouteChoice::Region)
+        );
+        assert_eq!(
+            en5_route(
+                RouteConditions {
+                    workload: true,
+                    ..elapsed
+                },
+                never
+            ),
+            Ok(RouteChoice::Region)
         );
         let window = closed(DelayClass::Free, F::SingleWindow, Origin);
         assert_eq!(en5_route(window, never), Ok(RouteChoice::Region));

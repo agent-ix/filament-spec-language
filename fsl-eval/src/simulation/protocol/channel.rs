@@ -17,7 +17,7 @@
 
 use filament_exact::{Meter, Value};
 use filament_semantic_value::protocol::{ChannelDelivery, ChannelOverflow, LossSelector};
-use fsl_semantics::check::ProtocolNodeId;
+use fsl_semantics::source::ProtocolNodeId;
 
 use super::identity::{
     DeliveryIdentity, MessageOccurrence, ProtocolTransition, QueueEvent, QueueFlow, Removal,

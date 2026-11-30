@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
-    IeeeValue, IeeeWidth, Integer, ObjectReference, OrderingOperator, Value, ValueType,
+    FieldValue, IeeeValue, IeeeWidth, Integer, ObjectReference, OrderingOperator, Value, ValueType,
 };
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::model::domain_package::OperationEffect;
@@ -24,6 +24,7 @@ use fsl_semantics::model::observation::{
 };
 use fsl_semantics::model::population::{decide_frame, FrameDecision, FrameObject, FrameStop};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject};
+use ix_trace_rs::implements;
 use quire_canonical::Limits as CanonicalLimits;
 
 pub(super) mod judge;
@@ -47,11 +48,32 @@ use crate::simulation::key;
 use crate::value::PostTarget;
 use crate::value::{Provenance, WrittenCollection};
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_semantics::check::CollectionWrite;
+use fsl_semantics::source::CollectionWrite;
 
 /// The most values a result domain may hold and still be put in canonical
 /// order; a larger one stops the expansion.
 const RESULT_ORDER_LIMIT: u128 = 1 << 16;
+
+#[implements("FR-120-AC-29")]
+fn is_scalar_observation_field(value_type: &ValueType) -> bool {
+    matches!(
+        value_type,
+        ValueType::Boolean
+            | ValueType::Integer
+            | ValueType::Int(_)
+            | ValueType::Rational(_)
+            | ValueType::Decimal(_)
+            | ValueType::Float(_)
+            | ValueType::Quantity(_)
+            | ValueType::CarriedQuantity(_)
+            | ValueType::BoundedQuantity(_)
+            | ValueType::Text(_)
+            | ValueType::String
+            | ValueType::Uuid
+            | ValueType::Timestamp
+            | ValueType::Enum(_)
+    )
+}
 
 /// The identity limit every canonical text of a step is written under.
 pub(super) fn text_limits() -> CanonicalLimits {
@@ -814,7 +836,7 @@ struct Run<'w, 's, 'a> {
     transition: &'w ModelTransition,
     transition_bytes: &'w [u8],
     postconditions: &'w [&'w ClauseInfo],
-    operation_postconditions: &'w [&'w fsl_semantics::check::CheckedOperationClause],
+    operation_postconditions: &'w [&'w fsl_semantics::source::CheckedOperationClause],
     /// The footprint the clauses are held to, when the expansion enforces
     /// footprints.
     footprint: Option<&'w Footprint>,
@@ -1976,7 +1998,7 @@ impl Run<'_, '_, '_> {
         }
         let system = self.walk.system;
         if evidence.is_none() {
-            *evidence = Some(self.post_observation(candidate)?);
+            *evidence = Some(self.post_observation(candidate, effect)?);
         }
         let post = evidence.as_ref().ok_or_else(|| stop(BROKEN))?;
         let check = self
@@ -2110,13 +2132,73 @@ impl Run<'_, '_, '_> {
     /// The observation of `candidate` as a post-state, with
     /// the presence of each guarded clock place it holds, which a
     /// postcondition's `present(self.v)` reads (FSpec FR-322 `CW-05`).
-    fn post_observation(&self, candidate: &ModelState) -> Result<Observation, ExpansionStop> {
-        let mut observation = self
-            .walk
-            .system
-            .model
-            .observation(candidate, state_document())
-            .map_err(|_| stop(BROKEN))?;
+    #[implements("FR-120-AC-29")]
+    fn post_observation(
+        &self,
+        candidate: &ModelState,
+        effect: &StepEffect,
+    ) -> Result<Observation, ExpansionStop> {
+        let mut observation = if effect.created.is_empty() && effect.deleted.is_empty() {
+            let mut overrides = Vec::with_capacity(effect.changed.len());
+            let mut derivable = true;
+            for change in &effect.changed {
+                let Some(row) = self
+                    .walk
+                    .rows
+                    .iter()
+                    .find(|row| row.reference == change.object)
+                else {
+                    derivable = false;
+                    break;
+                };
+                let Some(field) = self
+                    .walk
+                    .system
+                    .model
+                    .type_key(row.type_id())
+                    .and_then(|key| self.walk.system.fields.get(key))
+                    .and_then(|fields| fields.iter().find(|field| field.name == change.field))
+                else {
+                    derivable = false;
+                    break;
+                };
+                if !is_scalar_observation_field(&field.value_type) {
+                    derivable = false;
+                    break;
+                }
+                let slot = candidate
+                    .populations
+                    .get(&row.population)
+                    .and_then(|objects| objects.get(&row.key))
+                    .and_then(|object| object.fields.get(&field.key))
+                    .cloned()
+                    .map(FieldValue::Present)
+                    .unwrap_or(FieldValue::Absent);
+                overrides.push((change.object.clone(), change.field.clone(), slot));
+            }
+            if derivable {
+                let mut observation = self.walk.observation.clone();
+                if !overrides.is_empty() {
+                    observation.environment = observation
+                        .environment
+                        .clone()
+                        .with_field_overrides(overrides);
+                }
+                observation
+            } else {
+                self.walk
+                    .system
+                    .model
+                    .observation(candidate, state_document())
+                    .map_err(|_| stop(BROKEN))?
+            }
+        } else {
+            self.walk
+                .system
+                .model
+                .observation(candidate, state_document())
+                .map_err(|_| stop(BROKEN))?
+        };
         if let Some(presence) = self.walk.post_presence {
             observation
                 .environment
@@ -2133,8 +2215,8 @@ impl Run<'_, '_, '_> {
         delta: &Delta,
         info: &ClauseInfo,
     ) -> Result<AdmittedObservations, ExpansionStop> {
-        let post = self.post_observation(candidate)?;
         let effect = self.effect_of(candidate, delta)?;
+        let post = self.post_observation(candidate, &effect)?;
         Ok(AdmittedObservations {
             usage: AdmissionUsage::default(),
             clause: info.identity.clone(),
