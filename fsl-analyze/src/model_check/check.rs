@@ -3292,7 +3292,7 @@ where
                     }
                 }
                 if matches!(self.item, Item::Deadlock) {
-                    let after = self.deadlock_letter(at, &expansion, cut)?;
+                    let after = self.deadlock_letter(at, &state, &expansion, cut)?;
                     self.nodes[at].monitor = vec![after];
                 }
                 if self.chooser.is_none()
@@ -4298,16 +4298,18 @@ where
     /// deadlock. An undefined `terminal when` ends it with an undefined
     /// evaluation, before the monitor steps; a refused one leaves it
     /// undecided.
+    ///
+    /// `state` is node `at`'s state, which the caller still holds: rebuilding
+    /// a just-expanded node would expand its path a second time.
+    #[implements("FR-126-AC-32")]
     fn deadlock_letter(
         &mut self,
         at: usize,
+        state: &S::State,
         expansion: &Expansion<S::TransitionId, S::State, ModelFinding>,
         cut: Cut,
     ) -> Step<StateId> {
-        let class = match self
-            .system
-            .terminal_class(&self.state_at(at)?, expansion, cut)
-        {
+        let class = match self.system.terminal_class(state, expansion, cut) {
             Ok(class) => class,
             Err(stop) => return Err(self.expansion_stop(stop)),
         };
