@@ -22,7 +22,6 @@ use crate::model::key::{
     effective_id_of, EffectiveId, Fact, RULE_INHERIT, RULE_QUALIFY, RULE_REDEFINE, RULE_SUBSET,
 };
 use filament_checked::key::DeclarationKey;
-use ix_trace_rs::implements;
 
 /// One stored derivation fact. Its ordinal is its position among its row's
 /// facts, and its inputs are read back from its handles.
@@ -159,9 +158,6 @@ pub(crate) struct RowStore {
 impl RowStore {
     /// The store of the types segment `types` and `members`, the member
     /// segment of each type in the types segment's order.
-    /// Holding one compact row per effective declaration is what lets the
-    /// view of a 10,000-long `redefines` chain fit in memory.
-    #[implements("FR-083-AC-4")]
     pub(crate) fn new(keys: Arc<[DeclarationKey]>, types: Segment, members: Vec<Segment>) -> Self {
         let mut segments = Vec::with_capacity(members.len() + 1);
         segments.push(types);

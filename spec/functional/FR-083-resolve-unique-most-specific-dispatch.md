@@ -124,7 +124,7 @@ identity that does not copy each inherited member's identity for each type.
 
 ## Status
 
-FR-083-AC-5 and FR-083-AC-6 are implemented and tested in
+FR-083-AC-4, FR-083-AC-5 and FR-083-AC-6 are implemented and tested in
 `fsl-semantics/tests/it/model_dispatch.rs`.
 
 ## Dependencies

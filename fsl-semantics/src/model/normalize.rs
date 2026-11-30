@@ -3086,7 +3086,7 @@ fn build(
         // Handle order is key order, so the merge below compares integers.
         let mut members: Vec<DeclIdx> = members
             .iter()
-            .filter_map(|member| index.position(member))
+            .map(|member| index.interned(member))
             .collect();
         members.sort_unstable();
         direct_members.push(members);
@@ -3350,7 +3350,7 @@ fn build(
     let type_rows = type_segment(
         &type_keys
             .iter()
-            .filter_map(|key| index.position(key))
+            .map(|key| index.interned(key))
             .collect::<Vec<_>>(),
         &parents,
     );

@@ -1021,6 +1021,14 @@ impl RecordIndex {
         self.positions.get(key).copied()
     }
 
+    /// The index of `key`, which a record of this index declares or
+    /// references. Positions in a row store follow these handles, so a key
+    /// with none is a defect here and is never skipped.
+    pub(crate) fn interned(&self, key: &DeclarationKey) -> DeclIdx {
+        self.position(key)
+            .expect("RecordIndex::build interns every declared and referenced key")
+    }
+
     /// A shared handle to the key table every [`DeclIdx`] of this index
     /// names a position of.
     pub(crate) fn shared_keys(&self) -> Arc<[DeclarationKey]> {
