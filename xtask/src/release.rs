@@ -199,6 +199,7 @@ fn failed(code: u8, message: String) -> Outcome {
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+    use std::ffi::OsString;
     use std::path::PathBuf;
 
     const BASE_MANIFEST: &str =
