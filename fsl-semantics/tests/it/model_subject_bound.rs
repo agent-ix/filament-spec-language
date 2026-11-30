@@ -6,7 +6,6 @@
 
 use filament_exact::{Identifier, NodeKey, PathSegment};
 use filament_semantic_value::bound::DomainKey;
-use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::bound::DomainKind;

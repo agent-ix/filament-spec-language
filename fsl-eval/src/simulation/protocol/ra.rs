@@ -59,19 +59,20 @@ use filament_checked::model::protocol::AccessClass;
 use filament_exact::Value;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::protocol::AccessOrdering;
+use ix_trace_rs::implements;
 use quire_canonical::{Encode, Error, Limits, Sink, Writer};
 
 use super::access::location_enc;
 use super::fairness::ProtocolFairness;
 use super::footprint::ProtocolLocation;
-use super::identity::ThreadPath;
+use super::identity::{PathStep, ThreadPath};
 use super::memory::{
     Access, CarriedKey, Chosen, FootprintStep, GatedStep, MemoryBranch, MemoryChoice, MemoryModel,
     MemoryStep, Read, ReadChoice, SharedCell, Written,
 };
 use super::race::{
-    clear_read, clear_write, join_maps, set_read, set_write, AccessRecord, DataRace, RaceMap,
-    RaceSummary,
+    clear_read, clear_write, join_maps, race_map_retained_bytes, set_read, set_write, AccessRecord,
+    DataRace, RaceMap, RaceSummary,
 };
 use super::tso::DEFAULT_MEMORY_BOUND;
 use crate::simulation::footprint::{Footprint, Location};
@@ -1605,8 +1606,113 @@ fn depth_of_slot(len: usize, slot: usize) -> u64 {
     u64::try_from(len.saturating_sub(slot)).unwrap_or(u64::MAX)
 }
 
+fn tree_map_bytes<K, V>(len: usize) -> usize {
+    len.saturating_mul(
+        std::mem::size_of::<(K, V)>().saturating_add(3 * std::mem::size_of::<usize>()),
+    )
+}
+
+fn tree_set_bytes<T>(len: usize) -> usize {
+    len.saturating_mul(std::mem::size_of::<T>().saturating_add(3 * std::mem::size_of::<usize>()))
+}
+
+fn retained_thread_path_bytes(path: &ThreadPath) -> usize {
+    path.steps.iter().fold(
+        std::mem::size_of::<ThreadPath>().saturating_add(
+            path.steps
+                .capacity()
+                .saturating_mul(std::mem::size_of::<PathStep>()),
+        ),
+        |bytes, step| {
+            let capacity = match step {
+                PathStep::Branch { node, branch, .. } => {
+                    node.capacity().saturating_add(branch.capacity())
+                }
+                PathStep::Compensation { template, .. } => template.capacity(),
+            };
+            bytes.saturating_add(capacity)
+        },
+    )
+}
+
+fn retained_view_bytes(view: &View) -> usize {
+    std::mem::size_of::<View>()
+        .saturating_add(tree_map_bytes::<Location, Id>(view.at.len()))
+        .saturating_add(tree_map_bytes::<ThreadPath, Id>(view.frontier.len()))
+        .saturating_add(race_map_retained_bytes(&view.race))
+        .saturating_add(view.frontier.keys().fold(0usize, |bytes, thread| {
+            bytes.saturating_add(retained_thread_path_bytes(thread))
+        }))
+}
+
 impl MemoryModel for Ra {
     type Component = RaComponent;
+
+    #[implements("FR-255-AC-42")]
+    fn retained_component_bytes(&self, component: &RaComponent) -> usize {
+        let encoded = quire_canonical::to_vec(&component.enc(), Limits::new(u64::MAX))
+            .map_or(0, |bytes| bytes.len());
+        let mut bytes = std::mem::size_of::<RaComponent>().saturating_add(encoded);
+        bytes = bytes.saturating_add(tree_map_bytes::<Location, Shared>(component.shared.len()));
+        for shared in component.shared.values() {
+            bytes = bytes
+                .saturating_add(std::mem::size_of::<Shared>())
+                .saturating_add(std::mem::size_of::<Cell>())
+                .saturating_add(shared.cell.key.capacity())
+                .saturating_add(shared.cell.name.capacity())
+                .saturating_add(
+                    shared
+                        .messages
+                        .capacity()
+                        .saturating_mul(std::mem::size_of::<Message>()),
+                );
+            for message in &shared.messages {
+                bytes = bytes
+                    .saturating_add(std::mem::size_of::<Message>())
+                    .saturating_add(message.value.as_ref().map_or(0, Value::retained_bytes))
+                    .saturating_add(retained_view_bytes(&message.view));
+            }
+        }
+        bytes = bytes
+            .saturating_add(tree_map_bytes::<Location, RaceSummary>(
+                component.races.len(),
+            ))
+            .saturating_add(tree_map_bytes::<ThreadPath, Views>(component.threads.len()))
+            .saturating_add(retained_view_bytes(&component.sc))
+            .saturating_add(tree_map_bytes::<Id, ScEvent>(component.events.len()))
+            .saturating_add(tree_set_bytes::<(Id, Id)>(component.order.len()))
+            .saturating_add(tree_map_bytes::<Location, BTreeSet<Id>>(
+                component.fronts.len(),
+            ))
+            .saturating_add(tree_map_bytes::<ThreadPath, BTreeSet<Id>>(
+                component.owed.len(),
+            ));
+        for summary in component.races.values() {
+            bytes = bytes.saturating_add(summary.retained_bytes());
+        }
+        for (thread, views) in &component.threads {
+            bytes = bytes
+                .saturating_add(retained_thread_path_bytes(thread))
+                .saturating_add(retained_view_bytes(&views.cur))
+                .saturating_add(retained_view_bytes(&views.acq));
+            bytes = bytes.saturating_add(tree_map_bytes::<Location, View>(views.rel.len()));
+            for view in views.rel.values() {
+                bytes = bytes.saturating_add(retained_view_bytes(view));
+            }
+        }
+        for event in component.events.values() {
+            bytes = bytes.saturating_add(retained_thread_path_bytes(&event.thread));
+        }
+        for (thread, events) in &component.owed {
+            bytes = bytes
+                .saturating_add(retained_thread_path_bytes(thread))
+                .saturating_add(tree_set_bytes::<Id>(events.len()));
+        }
+        for events in component.fronts.values() {
+            bytes = bytes.saturating_add(tree_set_bytes::<Id>(events.len()));
+        }
+        bytes
+    }
 
     /// The component's typed canonical form, written straight to bytes.
     fn key_bytes(

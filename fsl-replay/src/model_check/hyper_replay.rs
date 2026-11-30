@@ -1410,7 +1410,7 @@ fn closed_undefined(
         });
     }
     let inputs = ClosedInputs {
-        clause,
+        clause: &replay.evaluator_clause,
         instance: replay.instance,
         letters: replay.letters,
         matcher: replay.matcher,
@@ -1536,7 +1536,7 @@ fn first_closed_undefined(
         }
         ClosedVerdict::Holds | ClosedVerdict::Violated { .. } => None,
     };
-    let evaluator_clause = inputs.clause.evaluator_view();
+    let evaluator_clause = inputs.clause;
     let Some(depth) = closed_horizon(evaluator_clause.formula()) else {
         return Err(fault("the-closed-tuple-evaluates"));
     };
@@ -1980,7 +1980,7 @@ fn closed(
         });
     }
     let inputs = ClosedInputs {
-        clause,
+        clause: &replay.evaluator_clause,
         instance: replay.instance,
         letters: replay.letters,
         matcher: replay.matcher,

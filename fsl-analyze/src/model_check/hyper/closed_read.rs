@@ -5,6 +5,7 @@
 //! hyper replay re-derives the finding and the key with its own code
 //! (`fsl_replay::model_check::hyper_replay`), and neither calls the other's.
 
+use filament_checked::model::hyper::CheckedHyperClause;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::hyper::{
     closed_state_key, horizon, judge_closed_tuple, ClosedExecution, ClosedInputs, ClosedLocus,
@@ -12,7 +13,6 @@ use fsl_eval::hyper::{
 };
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::{EncodingRefusal, ExpansionStop, StateKey, TransitionSystem};
-use fsl_semantics::check::CheckedHyperClause;
 use ix_trace_rs::implements;
 
 /// An invariant of the closed reading broke.
@@ -104,7 +104,7 @@ fn read_contracts(
     before: Option<u64>,
 ) -> ClosedRead {
     let clause = inputs.clause;
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let Some(depth) = horizon(evaluator_clause.formula()) else {
         return ClosedRead::Stopped(closed_fault("a-body-has-a-horizon"));
     };

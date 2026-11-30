@@ -1058,8 +1058,18 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
         .world_with_source_objects()
         .expect("the source-object types project under their declaring-unit identities");
     let objects = ObjectEnvironment::new(
-        ObjectClosure::new(bare_world.types(), [(reference.clone(), Vec::new())], &[])
-            .expect("the source-owned receiver admits in the bare world"),
+        ObjectClosure::new(
+            bare_world.types(),
+            [(
+                reference.clone(),
+                vec![(
+                    "versionNumber",
+                    FieldValue::Present(Value::Integer(Integer::from(1_i64))),
+                )],
+            )],
+            &[],
+        )
+        .expect("the source-owned receiver admits in the bare world"),
     );
     let evaluate_bytes = |limits| {
         let mut meter = Meter::new(limits);
