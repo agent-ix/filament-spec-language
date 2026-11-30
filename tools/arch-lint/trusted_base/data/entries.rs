@@ -578,12 +578,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     call(
         "P-6",
         "fsl_replay::refinement::package::PackageRefinement::read",
-        1,
-    ),
-    call(
-        "P-6",
-        "fsl_replay::refinement::package::PackageRefinement::read_with_position_limit",
-        1,
+        2,
     ),
     call(
         "P-6",
@@ -769,27 +764,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "fsl_replay::hybrid_replay::interval::Interval::whole",
         1,
     ),
-    call(
-        "P-12",
-        "fsl_replay::contract_check::ContractClaim::not_step_simulable",
-        1,
-    ),
-    call(
-        "P-12",
-        "fsl_replay::contract_check::ContractClaim::package_simulation",
-        1,
-    ),
-    call(
-        "P-12",
-        "fsl_replay::contract_check::ContractClaim::package_step_relation",
-        1,
-    ),
     call("P-12", "fsl_replay::contract_check::ContractTarget::new", 2),
-    call(
-        "P-12",
-        "fsl_replay::contract_check::ContractTarget::new_simulation",
-        2,
-    ),
     call("P-12", "fsl_replay::contract_check::select_contract", 6),
     call(
         "P-13",

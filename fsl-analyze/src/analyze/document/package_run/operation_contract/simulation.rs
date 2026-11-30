@@ -63,7 +63,9 @@ pub fn simulation_facts(
     for row in view.steps() {
         let source = row.source_node.as_ref().ok_or("protocol step")?;
         let (declaring, name) = operation_of(package, model, source)?;
-        let anchor = package.node_key(source).ok_or("concrete operation anchor")?;
+        let anchor = package
+            .node_key(source)
+            .ok_or("concrete operation anchor")?;
         operations.push(ContractOperationIdentity {
             declaring,
             name,

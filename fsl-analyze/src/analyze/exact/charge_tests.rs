@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::{Cancel, Rational};
+use filament_exact::Cancel;
 use fsl_replay::{
     AccountingLimits, ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
 };
