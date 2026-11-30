@@ -89,54 +89,8 @@ fn assert_vacuous(record: &AnalyzeRecord) -> Value {
     document
 }
 
-/// FR-921-AC-16: the checker accepts the value-free form only after its own
-/// product finds no activation, and rejects both forged alternatives.
-#[trace("FR-921-AC-16")]
-#[test]
-fn timed_vacuous_certificate_is_independent_and_rejects_numeric_forgery() {
-    let source_world = reachable_source();
-    let source = settle(&source_world, "NoActivation");
-    assert!(
-        matches!(
-            source.terminal().map(|terminal| terminal.value()),
-            Some(TerminalValue::Proved { .. })
-        ),
-        "{source:#?}"
-    );
-    let source_document = certificate(&source);
-    assert_eq!(source_document["kind"], "exact");
-    assert!(!source_document["values"].as_array().unwrap().is_empty());
-    let unreachable = unreachable_at_most();
-    let target_claim = unreachable
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("NoActivation")
-        .expect("the target claim checks");
-    let identity = claim_identity(target_claim).expect("identity");
-    let bytes = source
-        .terminal()
-        .and_then(|terminal| terminal.exact_certificate_document())
-        .expect("numeric source certificate");
-    let mut proof = fsl_replay::read_probability_proof_document(
-        bytes,
-        document_limits(),
-        &filament_exact::Cancel::new(),
-    )
-    .expect("reads numeric source certificate");
-    proof.document_mut().identity = identity.clone();
-    for row in &mut proof.document_mut().values {
-        row.value = Rational::from_integer(Integer::from(0_i64));
-    }
-    let numeric = fsl_replay::write_probability_proof_document(
-        &proof,
-        document_limits(),
-        &filament_exact::Cancel::new(),
-    )
-    .expect("writes the forged numeric certificate");
-    let numeric: Value = serde_json::from_slice(&numeric).expect("numeric JSON");
-
-    let emitted_vacuous = certificate(&settle(&unreachable, "NoActivation"));
+fn vacuous_document(world: &World) -> Value {
+    let emitted_vacuous = certificate(&settle(world, "NoActivation"));
     let emitted_vacuous = serde_json::to_vec(&emitted_vacuous).expect("vacuous JSON bytes");
     let vacuous_proof = fsl_replay::read_probability_proof_document(
         &emitted_vacuous,
@@ -153,37 +107,11 @@ fn timed_vacuous_certificate_is_independent_and_rejects_numeric_forgery() {
     let vacuous: Value = serde_json::from_slice(&vacuous).expect("vacuous JSON");
     assert_eq!(vacuous["kind"], "conditional");
     assert_eq!(vacuous["conditional"], json!({"mode": "vacuous"}));
+    vacuous
+}
 
-    let checked = crate::timed_product_certificate::check(&unreachable, "NoActivation", &vacuous);
-    assert!(
-        matches!(
-            &checked,
-            Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(_))
-        ),
-        "{checked:#?}"
-    );
-    assert!(matches!(
-        crate::timed_product_certificate::check(
-            &reachable_activation(),
-            "NoActivation",
-            &vacuous
-        ),
-        Ok(ExactProbabilityCertificateCheck::Rejected(rejection))
-            if rejection.rule == ProbabilityCertificateRule::InequalityFails
-                && matches!(rejection.at, ProbabilityCertificateLocus::ProductState(_))
-    ));
-    let checked = crate::timed_product_certificate::check(&unreachable, "NoActivation", &numeric);
-    assert!(
-        !matches!(
-            checked,
-            Ok(ExactProbabilityCertificateCheck::Accepted(_)
-                | ExactProbabilityCertificateCheck::AcceptedVacuous(_)
-                | ExactProbabilityCertificateCheck::AcceptedInfinite(_))
-        ),
-        "numeric evidence cannot establish an unreachable activation: {checked:#?}"
-    );
-
-    let source = settle(&reachable_source_at_least(), "NoActivation");
+fn forged_numeric_document(source_world: &World, target_world: &World) -> Value {
+    let source = settle(source_world, "NoActivation");
     assert!(matches!(
         source.terminal().map(|terminal| terminal.value()),
         Some(TerminalValue::Proved { .. })
@@ -191,15 +119,14 @@ fn timed_vacuous_certificate_is_independent_and_rejects_numeric_forgery() {
     let bytes = source
         .terminal()
         .and_then(|terminal| terminal.exact_certificate_document())
-        .expect("the reachable >= source has a numeric certificate");
+        .expect("the reachable source has a numeric certificate");
     let mut proof = fsl_replay::read_probability_proof_document(
         bytes,
         document_limits(),
         &filament_exact::Cancel::new(),
     )
-    .expect("reads numeric upper certificate");
-    let at_least = unreachable_activation();
-    let target_claim = at_least
+    .expect("reads the numeric certificate");
+    let target_claim = target_world
         .package
         .graph()
         .probabilistic_model()
@@ -214,14 +141,75 @@ fn timed_vacuous_certificate_is_independent_and_rejects_numeric_forgery() {
         document_limits(),
         &filament_exact::Cancel::new(),
     )
-    .expect("writes forged numeric upper certificate");
-    let numeric: Value = serde_json::from_slice(&numeric).expect("numeric JSON");
-    assert!(matches!(
-        crate::timed_product_certificate::check(&at_least, "NoActivation", &numeric),
-        Ok(ExactProbabilityCertificateCheck::Rejected(rejection))
-            if rejection.rule == ProbabilityCertificateRule::InequalityFails
-                && matches!(rejection.at, ProbabilityCertificateLocus::ProductState(_))
-    ));
+    .expect("writes forged numeric certificate");
+    serde_json::from_slice(&numeric).expect("numeric JSON")
+}
+
+/// FR-921-AC-16: independent enumeration accepts the value-free form only
+/// when no activation is reachable.
+#[trace("FR-921-AC-16")]
+#[test]
+fn elapsed_vacuous_checker_accepts_after_independent_enumeration() {
+    let unreachable = unreachable_activation();
+    let vacuous = vacuous_document(&unreachable);
+    let checked = crate::timed_product_certificate::check(&unreachable, "NoActivation", &vacuous);
+    assert!(
+        matches!(
+            &checked,
+            Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(_))
+        ),
+        "{checked:#?}"
+    );
+}
+
+/// FR-921-AC-17: numeric values cannot stand in for an unreachable activation.
+#[trace("FR-921-AC-17")]
+#[test]
+fn elapsed_vacuous_checker_rejects_numeric_certificate_when_unreachable() {
+    let lower = unreachable_at_most();
+    let lower_numeric = forged_numeric_document(&reachable_source(), &lower);
+    let checked = crate::timed_product_certificate::check(&lower, "NoActivation", &lower_numeric);
+    assert!(
+        !matches!(
+            &checked,
+            Ok(ExactProbabilityCertificateCheck::Accepted(_)
+                | ExactProbabilityCertificateCheck::AcceptedVacuous(_)
+                | ExactProbabilityCertificateCheck::AcceptedInfinite(_))
+        ),
+        "numeric evidence cannot establish an unreachable activation: {checked:#?}"
+    );
+
+    let upper = unreachable_activation();
+    let upper_numeric = forged_numeric_document(&reachable_source_at_least(), &upper);
+    let checked = crate::timed_product_certificate::check(&upper, "NoActivation", &upper_numeric);
+    assert!(
+        matches!(
+            &checked,
+            Ok(ExactProbabilityCertificateCheck::Rejected(rejection))
+                if rejection.rule == ProbabilityCertificateRule::InequalityFails
+                    && matches!(rejection.at, ProbabilityCertificateLocus::ProductState(_))
+        ),
+        "{checked:#?}"
+    );
+}
+
+/// FR-921-AC-18: vacuity is rejected when the checked product has activation.
+#[trace("FR-921-AC-18")]
+#[test]
+fn elapsed_vacuous_checker_rejects_when_activation_is_reachable() {
+    let unreachable = unreachable_at_most();
+    let vacuous = vacuous_document(&unreachable);
+    let reachable = reachable_activation();
+    let checked = crate::timed_product_certificate::check(&reachable, "NoActivation", &vacuous);
+    assert!(
+        matches!(
+            &checked,
+            Ok(ExactProbabilityCertificateCheck::Rejected(rejection))
+                if rejection.rule == ProbabilityCertificateRule::InequalityFails
+                    && matches!(rejection.at, ProbabilityCertificateLocus::ProductState(_))
+        ),
+        "{checked:#?}"
+    );
 }
 
 /// FR-877-AC-6: no reachable activation is an exhaustive conditional proof,
@@ -242,10 +230,10 @@ fn unreachable_elapsed_at_most_quantile_settles_with_value_free_vacuous_certific
     assert_eq!(document["objective"]["timed"]["route"], "region");
 }
 
-/// FR-921-AC-16: a state-limited enumeration cannot certify unreachable activation.
-#[trace("FR-921-AC-16")]
+/// FR-921-AC-19: a state-limited enumeration cannot certify unreachable activation.
+#[trace("FR-921-AC-19")]
 #[test]
-fn incomplete_elapsed_product_enumeration_does_not_accept_vacuity() {
+fn elapsed_vacuous_incomplete_product_enumeration_does_not_accept() {
     let world = unreachable_at_most();
     let claim = world
         .package
@@ -254,7 +242,7 @@ fn incomplete_elapsed_product_enumeration_does_not_accept_vacuity() {
         .claim("NoActivation")
         .expect("the target claim checks");
     let identity = claim_identity(claim).expect("identity");
-    let vacuous = assert_vacuous(&settle(&world, "NoActivation"));
+    let vacuous = vacuous_document(&world);
     let bytes = serde_json::to_vec(&vacuous).expect("vacuous JSON");
     let limited = world.checker().check_document(
         world.package.graph().probabilistic_model().claims(),
@@ -278,4 +266,52 @@ fn incomplete_elapsed_product_enumeration_does_not_accept_vacuity() {
         !matches!(&limited, Err(ProbabilityDocumentError::Malformed)),
         "the test should reach an enumeration limit, not a malformed document"
     );
+}
+
+/// FR-921-AC-20: the checker uses the region product for the admitted
+/// value-free `<=` fallback.
+#[trace("FR-921-AC-20")]
+#[test]
+fn elapsed_vacuous_checker_rebuilds_region_product_for_at_most() {
+    let world = unreachable_at_most();
+    let vacuous = vacuous_document(&world);
+    assert_eq!(vacuous["objective"]["timed"]["route"], "region");
+    let checked = crate::timed_product_certificate::check(&world, "NoActivation", &vacuous);
+    assert!(
+        matches!(
+            checked,
+            Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(_))
+        ),
+        "{checked:#?}"
+    );
+}
+
+/// FR-921-AC-21: nonempty targets keep an empty elapsed document out of the
+/// value-free conditional wire form.
+#[trace("FR-921-AC-21")]
+#[test]
+fn elapsed_vacuous_writer_requires_empty_targets() {
+    let source = settle(&reachable_source(), "NoActivation");
+    let bytes = source
+        .terminal()
+        .and_then(|terminal| terminal.exact_certificate_document())
+        .expect("a reachable source has a numeric certificate");
+    let mut proof = fsl_replay::read_probability_proof_document(
+        bytes,
+        document_limits(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("reads the numeric certificate");
+    assert!(!proof.document().targets.is_empty());
+    proof.document_mut().values.clear();
+    proof.document_mut().ranking.clear();
+    let written = fsl_replay::write_probability_proof_document(
+        &proof,
+        document_limits(),
+        &filament_exact::Cancel::new(),
+    );
+    assert!(matches!(
+        written,
+        Err(ProbabilityDocumentError::MalformedMember("kind"))
+    ));
 }

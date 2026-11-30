@@ -23,7 +23,15 @@ mod tail;
 #[cfg(feature = "test-support")]
 pub use admission::timed_certificate_route;
 
-#[implements("FR-203-AC-30", "FR-204-AC-21", "FR-921-AC-16")]
+#[implements(
+    "FR-203-AC-30",
+    "FR-204-AC-21",
+    "FR-921-AC-16",
+    "FR-921-AC-17",
+    "FR-921-AC-18",
+    "FR-921-AC-19",
+    "FR-921-AC-20"
+)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check(
     system: &ModelSystem<'_>,

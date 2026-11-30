@@ -48,7 +48,13 @@ pub(super) fn threshold(bound: &Bound) -> &Rational {
 }
 
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-921-AC-16")]
+#[implements(
+    "FR-921-AC-16",
+    "FR-921-AC-17",
+    "FR-921-AC-18",
+    "FR-921-AC-19",
+    "FR-921-AC-20"
+)]
 pub(super) fn check(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -182,7 +188,13 @@ pub(super) fn check(
 /// every activated state. `<= c` is enumerated over the digital route and
 /// `>= c` over the region route, whose `M < c` is strict.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-#[implements("FR-921-AC-16")]
+#[implements(
+    "FR-921-AC-16",
+    "FR-921-AC-17",
+    "FR-921-AC-18",
+    "FR-921-AC-19",
+    "FR-921-AC-20"
+)]
 fn enumerate(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,

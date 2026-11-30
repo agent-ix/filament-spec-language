@@ -272,7 +272,7 @@ impl Events<'_> {
 }
 
 impl Encode for Events<'_> {
-    #[implements("FR-877-AC-6", "FR-921-AC-16")]
+    #[implements("FR-877-AC-6", "FR-921-AC-21")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         self.text.poll()?;
         writer.begin_object()?;
@@ -397,6 +397,7 @@ impl Encode for Events<'_> {
         // certified by an `upper` document.
         let vacuous_elapsed_quantile = self.document.values.is_empty()
             && self.document.ranking.is_empty()
+            && self.document.targets.is_empty()
             && self
                 .document
                 .timed

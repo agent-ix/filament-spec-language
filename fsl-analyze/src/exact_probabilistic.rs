@@ -170,6 +170,7 @@ pub(crate) fn timed_region_route(
     digital::region_route(timed, claim)
 }
 
+#[implements("FR-877-AC-6")]
 pub(crate) fn timed_certificate_scale(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
@@ -179,7 +180,6 @@ pub(crate) fn timed_certificate_scale(
     digital::certificate_scale(system, timed, claim, region)
 }
 
-#[implements("FR-877-AC-6")]
 use filament_exact::{CancelCause, Rational, Value};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::automaton::AutomatonError;

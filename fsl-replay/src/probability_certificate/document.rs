@@ -1619,7 +1619,7 @@ fn read_document_profile(
 }
 
 /// Write the single RFC 8785 representation admitted by the profile reader.
-#[implements("FR-877-AC-6", "FR-921-AC-16")]
+#[implements("FR-877-AC-6", "FR-921-AC-21")]
 pub fn write_probability_certificate(
     document: &ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
@@ -3118,6 +3118,31 @@ mod tests {
             policy: None,
         }
     }
+
+    /// FR-921-AC-21: nonempty targets do not select the value-free wire kind.
+    #[trace("FR-921-AC-21")]
+    #[test]
+    fn elapsed_vacuous_kind_requires_empty_targets() {
+        let mut original = document();
+        original.values.clear();
+        original.ranking.clear();
+        original.timed = Some(TimedProbabilityObjective {
+            route: TimedProbabilityRoute::Digital,
+            unit: crate::fixture_node(2),
+            scale: 1,
+            form: TimedProbabilityForm::ElapsedQuantile,
+            chain: None,
+        });
+        let bytes = writer::encode_profile(&original, limits(), &Cancel::new(), false)
+            .expect("encodes the nonempty-target document without vacuity");
+        let wire: Value = serde_json::from_slice(&bytes).expect("wire document");
+        assert_eq!(wire["kind"], "exact");
+        assert!(wire.get("conditional").is_none());
+        assert!(!wire["objective"]["targets"].as_array().unwrap().is_empty());
+        assert!(wire["values"].as_array().unwrap().is_empty());
+        assert!(wire["ranking"].as_array().unwrap().is_empty());
+    }
+
     pub(super) fn model_bytes(index: usize) -> &'static [u8] {
         match index {
             0 => include_bytes!(

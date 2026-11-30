@@ -129,9 +129,9 @@ fn elapsed_quantile_certificate_passes_the_separate_checker() {
     );
 }
 
-/// FR-877-AC-6 and FR-921-AC-16: the separate checker accepts the producer's
+/// FR-877-AC-6 and FR-921-AC-16/20: the separate checker accepts the producer's
 /// value-free certificate when activation is unreachable in a cyclic product.
-#[trace("FR-877-AC-6", "FR-921-AC-16")]
+#[trace("FR-877-AC-6", "FR-921-AC-16", "FR-921-AC-20")]
 #[test]
 fn unreachable_elapsed_quantile_vacuity_passes_the_separate_checker() {
     for comparison in [">= 2 ms", "<= 2 ms"] {
