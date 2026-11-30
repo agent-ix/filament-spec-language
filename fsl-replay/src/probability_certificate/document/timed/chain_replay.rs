@@ -97,6 +97,11 @@ pub(super) fn solve(
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
 ) -> Result<Rational, ProbabilityDocumentError> {
+    // A clock-reading target needs TS-5 observation edges and the original
+    // recurrent continuation; a concrete delay/operation chain has neither.
+    if predicate.clock_parts().is_some() {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
     let size = chain.states.len();
     if size > limits.states {
         return Err(refuse(ChainRefusal::LimitReached));
