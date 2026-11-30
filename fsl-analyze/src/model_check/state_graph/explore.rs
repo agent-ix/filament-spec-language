@@ -702,24 +702,6 @@ fn retained_successor_bytes(key_len: usize) -> u64 {
     widen(key_len).saturating_add(EN1_STATE_OVERHEAD_BYTES)
 }
 
-#[cfg(test)]
-mod tests {
-    use ix_trace_rs::trace;
-
-    use super::retained_successor_bytes;
-    use crate::model_check::check::EN1_STATE_OVERHEAD_BYTES;
-
-    #[test]
-    #[trace("FR-255-AC-44")]
-    fn retained_successor_charge_counts_shared_key_bytes_once() {
-        let key_len = 1024;
-        assert_eq!(
-            retained_successor_bytes(key_len),
-            EN1_STATE_OVERHEAD_BYTES + key_len as u64
-        );
-    }
-}
-
 /// The deadlock-freedom item's event at node `at`, if `at` decides it: an
 /// undefined contract conjunction, then a refused one, then the node's
 /// FR-124 class when it is terminal (ADR-018 DL-7, UE-6, V-6).
@@ -806,5 +788,23 @@ impl ExploredStateGraph {
     /// The initial-state index of `node`'s breadth-first tree root.
     pub(super) fn root_of(&self, node: NodeIndex) -> usize {
         self.root.get(node.0).copied().unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ix_trace_rs::trace;
+
+    use super::retained_successor_bytes;
+    use crate::model_check::check::EN1_STATE_OVERHEAD_BYTES;
+
+    #[test]
+    #[trace("FR-255-AC-44")]
+    fn retained_successor_charge_counts_shared_key_bytes_once() {
+        let key_len = 1024;
+        assert_eq!(
+            retained_successor_bytes(key_len),
+            EN1_STATE_OVERHEAD_BYTES + key_len as u64
+        );
     }
 }

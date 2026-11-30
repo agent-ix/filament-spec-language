@@ -7,6 +7,8 @@ use filament_exact::{Meter, Outcome, ScalarLimits, Value, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
+use filament_semantic_value::identity_limits::IdentityLimits;
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_eval::value::{
     AdmittedEvaluationViewEvaluation, CheckedPackageEvaluation, ProtocolReferenceOccurrence,
     ProtocolSlot, ProtocolSlotEvaluation, ProtocolSuppliedValue, ProtocolSupply, QualifiedName,
@@ -155,7 +157,7 @@ fn package_from_source_with_mode(source: &str, mode: CheckMode) -> CheckedPackag
         declarations.source.clone(),
         "fixture".to_owned(),
         &mut NormalizationMeter::new(ModelNormalizationLimits::default()),
-        fsl_foundation::IdentityLimits::default(),
+        IdentityLimits::default(),
     )
     .expect("the model operation links to a dispatch table");
     let offset = declarations.functions.len();
@@ -346,10 +348,10 @@ fn fr400_ac8_fixture_facts(package: &CheckedPackage) -> String {
         "state-clause|name={}|kind={}|context={}|has-operation={}|parameter-count={}|identity={}|claim-role={}|claim-ordinal={}|body-key={}|slots={}|binds-result={}",
         state.name(),
         match state.kind() {
-            fsl_forms::StateClauseKind::Invariant => "invariant",
-            fsl_forms::StateClauseKind::Constraint => "constraint",
-            fsl_forms::StateClauseKind::Precondition => "precondition",
-            fsl_forms::StateClauseKind::Postcondition => "postcondition",
+            StateClauseKind::Invariant => "invariant",
+            StateClauseKind::Constraint => "constraint",
+            StateClauseKind::Precondition => "precondition",
+            StateClauseKind::Postcondition => "postcondition",
         },
         fr400_ac8_effective_id(&state.context()),
         state.operation().is_some(),

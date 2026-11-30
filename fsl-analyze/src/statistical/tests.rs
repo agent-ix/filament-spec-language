@@ -27,6 +27,21 @@ use ix_trace_rs::trace;
 use super::bounds::{int, normal_quantile_upper, quotient, sqrt};
 use super::*;
 
+/// The one-sample batch of a sampler that draws serially.
+fn serial_sample_batch<S: BehaviourSampler>(
+    sampler: &mut S,
+    test: &TestSubject,
+    seed: u64,
+    traces: &[u64],
+) -> Vec<(u64, Result<Drawn, SampleHalt>)> {
+    traces
+        .first()
+        .copied()
+        .map(|trace| (trace, sampler.sample(test, seed, trace)))
+        .into_iter()
+        .collect()
+}
+
 /// A `tick` with no argument and no post-state.
 fn not_markov() -> NotMarkov {
     let transition = fsl_eval::simulation::model::ScheduledIdentity {
@@ -189,7 +204,7 @@ impl<T: ClaimSampler> BehaviourSampler for T {
         seed: u64,
         traces: &[u64],
     ) -> Vec<(u64, Result<Drawn, SampleHalt>)> {
-        super::serial_sample_batch(self, test, seed, traces)
+        serial_sample_batch(self, test, seed, traces)
     }
 
     fn walk(&mut self, test: &TestSubject, seed: u64, trace: u64) -> T::Walk {
@@ -2040,7 +2055,7 @@ impl BehaviourSampler for ServiceSteps {
         seed: u64,
         traces: &[u64],
     ) -> Vec<(u64, Result<Drawn, SampleHalt>)> {
-        super::serial_sample_batch(self, test, seed, traces)
+        serial_sample_batch(self, test, seed, traces)
     }
 
     fn walk(&mut self, _test: &TestSubject, _seed: u64, _trace: u64) -> NoWalk {

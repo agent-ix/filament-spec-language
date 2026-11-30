@@ -27,6 +27,7 @@ use std::num::NonZeroUsize;
 use fsl_cst::ParserContext;
 use ix_trace_rs::implements;
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter};
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::model_check::{
@@ -42,7 +43,6 @@ use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::statistical::{StatisticalLimits, StatisticalMethod, StatisticalOutcome};
 use fsl_replay::{ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
-use fsl_semantics::check::FormulaNodeId;
 
 type Reads = Result<
     BTreeSet<fsl_semantics::check::footprint::SymbolicLocation>,

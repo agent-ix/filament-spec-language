@@ -1095,6 +1095,80 @@ fn not_markov_box_admission_preserves_payload_and_caller_refusals() {
     }
 }
 
+/// A many-successor `NotMarkov` keeps the first two canonical evidence keys
+/// without paying for insertion sorting every successor.
+#[trace("FR-187-AC-3", "FR-1049-AC-12", "FSpec-FR-406-AC-2")]
+#[test]
+fn weighted_steps_reports_not_markov_with_many_successors_within_key_budget() {
+    use super::super::ModelKeyBudget;
+    use filament_exact::{Cancel, IntegerDecimalBudget, Reservation, ReservationDenied};
+
+    struct Budget {
+        used: u64,
+        limit: u64,
+    }
+    impl Reservation for Budget {
+        fn reserve(&mut self, _: usize) -> Result<(), ReservationDenied> {
+            Ok(())
+        }
+    }
+    impl IntegerDecimalBudget for Budget {
+        fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
+            let used = self.used.checked_add(units).ok_or(ReservationDenied)?;
+            if used > self.limit {
+                return Err(ReservationDenied);
+            }
+            self.used = used;
+            Ok(())
+        }
+    }
+    impl ModelKeyBudget for Budget {
+        fn integer(&mut self, _: &Integer) -> Result<(), ReservationDenied> {
+            Ok(())
+        }
+    }
+
+    let mut model = world::gate("", "true", "");
+    model.integers = vec![("Index", 0, 2047)];
+    model.fields[0].1 = "ix://test/gate/Index".to_owned();
+    model.initial = serde_json::json!({"up": {"integer": "0"}});
+    let world = World::new(&model);
+    let system = world.system();
+    let start = initial(&system);
+    let actions = system.actions(&start).expect("expands").expect("decided");
+    let canonical_examples: Vec<_> = actions[0].draws[0]
+        .successors
+        .iter()
+        .take(2)
+        .map(|(_, post)| system.canonical_state_key(post).expect("canonical key"))
+        .collect();
+    let mut budget = Budget {
+        used: 0,
+        limit: 128_000_000,
+    };
+    let result = system
+        .weighted_steps_with_budget(
+            &start,
+            world.workload("Unit"),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &mut budget,
+            &Cancel::new(),
+        )
+        .unwrap_or_else(|error| {
+            panic!(
+                "the bounded refusal fits its identity budget: {error:?}; used {} of {}",
+                budget.used, budget.limit
+            )
+        });
+    let refusal = not_markov_of(result, "the large draw is not Markov");
+
+    assert_eq!(refusal.post_states, 2048);
+    assert_eq!(refusal.post_state_examples.len(), 2);
+    assert_eq!(refusal.post_state_examples, canonical_examples);
+    assert!(refusal.post_state_examples[0] < refusal.post_state_examples[1]);
+    assert!(budget.used <= budget.limit);
+}
+
 /// The full drawn identity preserves parameter order even when a random
 /// parameter lies between non-random parameters and no successor exists.
 #[trace("TC-622", "FR-187-AC-3")]
@@ -1720,6 +1794,65 @@ fn an_identity_with_no_post_state_for_any_draw_is_not_markov() {
         .expect("expands")
         .expect("decided")
         .is_empty());
+}
+
+/// A zero-successor refusal adds no two-key example reservation.
+#[trace("FR-187-AC-3", "FSpec-FR-406-AC-2")]
+#[test]
+fn zero_successor_not_markov_does_not_reserve_example_storage() {
+    use super::super::ModelKeyBudget;
+    use filament_exact::{Cancel, IntegerDecimalBudget, Reservation, ReservationDenied};
+
+    struct TightBudget {
+        storage_used: usize,
+        storage_limit: usize,
+    }
+    impl Reservation for TightBudget {
+        fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+            let used = self
+                .storage_used
+                .checked_add(bytes)
+                .ok_or(ReservationDenied)?;
+            if used > self.storage_limit {
+                return Err(ReservationDenied);
+            }
+            self.storage_used = used;
+            Ok(())
+        }
+    }
+    impl IntegerDecimalBudget for TightBudget {
+        fn work(&mut self, _: u64) -> Result<(), ReservationDenied> {
+            Ok(())
+        }
+    }
+    impl ModelKeyBudget for TightBudget {
+        fn integer(&mut self, _: &Integer) -> Result<(), ReservationDenied> {
+            Ok(())
+        }
+    }
+
+    let world = World::new(&world::gate("", "self.up = x and self.up = (not x)", ""));
+    let system = world.system();
+    let start = initial(&system);
+    let mut budget = TightBudget {
+        storage_used: 0,
+        storage_limit: 29_749,
+    };
+    let result = system.weighted_steps_with_budget(
+        &start,
+        world.workload("Unit"),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &mut budget,
+        &Cancel::new(),
+    );
+    let not_markov = not_markov_of(
+        result.expect("the zero-successor refusal fits without example storage"),
+        "zero successors",
+    );
+
+    assert_eq!(not_markov.post_states, 0);
+    assert!(not_markov.post_state_examples.is_empty());
+    assert_eq!(budget.storage_used, budget.storage_limit);
 }
 
 /// FR-187 Behavior: the stutter step of a terminal state carries every
