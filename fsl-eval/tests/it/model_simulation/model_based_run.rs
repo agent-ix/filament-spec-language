@@ -3589,6 +3589,39 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
     .unwrap();
     assert_eq!(discarded.result, ModelBasedTestEvidence::Inconclusive);
     assert_eq!(discarded.counts.discarded, 1);
+    assert_eq!(
+        discarded.discarded_by[&ModelBasedTestDiscardReason::DomainRefusal].count,
+        1,
+        "the first partition is a domain refusal: {discarded:#?}"
+    );
+    assert_eq!(
+        discarded
+            .checks
+            .skipped
+            .get(&ModelBasedTestDiscardReason::InvariantFalse)
+            .copied()
+            .unwrap_or(0),
+        0
+    );
+
+    // Include the deterministic partition prefix and real sampled traces.
+    let discarded = run_model_based_test(
+        &system,
+        &disabled,
+        &sampler(),
+        7,
+        100,
+        8,
+        10_000,
+        Limits {
+            max_states: 4,
+            ..Limits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(discarded.result, ModelBasedTestEvidence::Inconclusive);
+    assert_eq!(discarded.counts.generated, 100);
+    assert_eq!(discarded.counts.discarded, 100);
     assert!(
         discarded
             .checks
@@ -3596,7 +3629,8 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
             .get(&ModelBasedTestDiscardReason::InvariantFalse)
             .copied()
             .unwrap_or(0)
-            > 0
+            > 0,
+        "valid traces must exercise the invariant guard after refusal partitions: {discarded:#?}"
     );
 
     let uncertain = build_world_document_checked(serde_json::to_vec(&document).unwrap(),
