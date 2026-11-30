@@ -461,7 +461,7 @@ fn shape(body: &CheckedFormula) -> Option<(FormulaNodeId, Vec<FormulaNodeId>)> {
     while let Some(id) = pending.pop() {
         match nodes.get(id.index())? {
             FormulaNode::Constant(_) => {}
-            FormulaNode::Holds { .. } => {
+            FormulaNode::Holds => {
                 atoms.insert(id.index());
             }
             FormulaNode::Not(only) => pending.push(*only),

@@ -714,7 +714,7 @@ mod tests {
             path,
             ordinal: 0,
         };
-        let mut graph = root.graph().clone();
+        let mut graph = root.resolved_graph().clone();
         let mut equivalence = graph.nodes[local_index].clone();
         equivalence.node_id = id.clone();
         equivalence.semantic_type = id.clone();

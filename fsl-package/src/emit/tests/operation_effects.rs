@@ -689,7 +689,7 @@ fn wire_without_member(package: &CheckedPackageV2) -> Value {
         filament_contract_model::encode_checked_package_v2_with_protocol_correlation_occurrences(
             package.name(),
             package.lock(),
-            package.graph(),
+            package.resolved_graph(),
             filament_contract_model::CheckedPackageSourceCorrespondenceRef {
                 source_map: package.source_map(),
                 refinement_step_rows: package.refinement_step_rows(),

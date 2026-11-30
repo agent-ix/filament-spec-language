@@ -159,46 +159,8 @@ pub enum OperationLookup<'a> {
 pub struct OperationTable(BTreeMap<EffectiveId, Vec<OperationDeclaration>>);
 
 impl OperationTable {
-    /// Project declared operations into the provider's evaluator-only table.
-    pub(crate) fn evaluator_view(&self) -> filament_checked::model::operation::OperationTable {
-        use filament_checked::construct;
-
-        let mut table = construct::operation_table();
-        for (owner, operations) in &self.0 {
-            let operations = operations
-                .iter()
-                .map(|operation| {
-                    let effect = filament_checked::model::domain_package::OperationEffect {
-                        modifies: operation.effect.modifies.clone(),
-                        creates: operation.effect.creates.clone(),
-                        deletes: operation.effect.deletes.clone(),
-                        receiver_modifies: operation.effect.receiver_modifies.clone(),
-                        deletes_receiver: operation.effect.deletes_receiver,
-                        deletes_arguments: operation.effect.deletes_arguments.clone(),
-                    };
-                    let optional = (0..operation.parameters.len())
-                        .map(|index| operation.parameter_is_optional(index))
-                        .collect::<Vec<_>>();
-                    let declaration = construct::operation_declaration(
-                        operation.name().to_owned(),
-                        operation.parameters().to_vec(),
-                        operation.result().cloned(),
-                        effect,
-                    );
-                    let declaration = construct::operation_declaration_with_optional_parameters(
-                        declaration,
-                        &optional,
-                    );
-                    construct::operation_declaration_with_clocks(
-                        declaration,
-                        operation.clock_parameters().to_vec(),
-                        operation.clock_result(),
-                    )
-                })
-                .collect();
-            construct::declare_operations(&mut table, owner.clone(), operations);
-        }
-        table
+    pub(crate) fn evaluator_entries(&self) -> &BTreeMap<EffectiveId, Vec<OperationDeclaration>> {
+        &self.0
     }
 
     /// Declares `operations` as the object type `owner`'s own operations,

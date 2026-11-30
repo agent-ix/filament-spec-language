@@ -16,6 +16,7 @@
 //! unreduced product has the 10 states `crate::hyper` explains rather than the
 //! 14 the criterion halves.
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter, Undefined};
 use fsl_eval::hyper::{HyperLetters, MatchReading, ParameterBinding, StepLabel, StepMatch};
 use fsl_eval::simulation::model::ModelSimState;
@@ -26,7 +27,6 @@ use fsl_replay::{
     HyperReductionCause, ModelCheckLimits, ModelTraceSettlement,
 };
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
-use filament_checked::model::temporal::FormulaNodeId;
 use fsl_semantics::check::HyperForm;
 use ix_trace_rs::trace;
 
