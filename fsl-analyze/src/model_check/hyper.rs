@@ -107,6 +107,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::FairnessGranularity;
@@ -191,6 +192,9 @@ pub struct HyperCheckRequest<'a> {
     /// `forall`s then `exists`s over a safety body (HP-3), or every quantifier
     /// `forall` aligned on a projection over a safety body (HP-6).
     pub clause: &'a CheckedHyperClause,
+    /// The provider projection that owns the evaluator-readable formula and
+    /// operation keys for this source clause.
+    pub evaluator_clause: &'a filament_checked::model::hyper::CheckedHyperClause,
     /// One model subject per distinct alias, in the order of
     /// [`CheckedHyperClause::aliases`]. Two variables of one alias range over
     /// the same subject.
@@ -1653,15 +1657,16 @@ impl<'a> Run<'_, 'a> {
         totals: &Totals,
     ) -> Result<Result<Built<'x, 'a>, HyperOutcome>, ModelCheckRefusal> {
         let clause = self.request.clause;
+        let evaluator_clause = self.request.evaluator_clause;
         let limits = &self.request.limits;
         let systems = self.slots.iter().map(|slot| &self.systems[*slot]).collect();
         let built = if self.projected {
             ProjectedProduct::new(ProjectedInputs {
                 systems,
                 instance,
-                body: clause.body(),
-                profile: clause.profile(),
-                align_skip: clause.align_skip(),
+                body: evaluator_clause.formula(),
+                profile: evaluator_clause.profile(),
+                align_skip: evaluator_clause.align_skip(),
                 letters: self.request.letters,
                 matcher: (!clause.mu_universal().is_empty()).then_some(self.request.matcher),
                 max_automaton_states: limits.max_automaton_states,
@@ -1674,8 +1679,8 @@ impl<'a> Run<'_, 'a> {
                 systems,
                 universal: clause.universals(),
                 instance,
-                body: clause.body(),
-                profile: clause.profile(),
+                body: evaluator_clause.formula(),
+                profile: evaluator_clause.profile(),
                 letters: self.request.letters,
                 universal_match: (!clause.mu_universal().is_empty())
                     .then_some(self.request.matcher),
@@ -1691,8 +1696,8 @@ impl<'a> Run<'_, 'a> {
             HyperProduct::new(HyperInputs {
                 systems,
                 instance,
-                body: clause.body(),
-                profile: clause.profile(),
+                body: evaluator_clause.formula(),
+                profile: evaluator_clause.profile(),
                 sense: BodySense::Negated,
                 letters: self.request.letters,
                 matcher: (!clause.mu_universal().is_empty()).then_some(self.request.matcher),
@@ -1991,7 +1996,7 @@ impl<'a> Run<'_, 'a> {
                     Candidate::Found(
                         id,
                         Found::Atom {
-                            atom: *atom,
+                            atom: FormulaNodeId::from_arena_index(atom.index()),
                             cause: cause.clone(),
                             partner: partner.clone(),
                         },
@@ -2327,9 +2332,10 @@ impl<'a> Run<'_, 'a> {
                 cause,
                 partner: read,
             } => {
+                let evaluator_atom = EvaluatorFormulaNodeId::from_arena_index(atom.index());
                 let atom = match &run.product {
-                    Built::Universal(product) => product.concrete_atom(atom, positions),
-                    Built::Witness(_) | Built::Projected(_) => Some(atom),
+                    Built::Universal(product) => product.concrete_atom(evaluator_atom, positions),
+                    Built::Witness(_) | Built::Projected(_) => Some(evaluator_atom),
                 }
                 .ok_or_else(|| fault("a-copy-permutation-is-an-element-of-the-copy-group"))?;
                 let mut keys = self.state_keys(state)?;
@@ -2341,7 +2347,7 @@ impl<'a> Run<'_, 'a> {
                     stem,
                     keys,
                     variables,
-                    HyperLocus::Atom(atom),
+                    HyperLocus::Atom(FormulaNodeId::from_arena_index(atom.index())),
                     None,
                     cause,
                     None,
@@ -2789,7 +2795,8 @@ impl<'a> Run<'_, 'a> {
             sequence: sequence.to_vec(),
         };
         let mut meter = Meter::new(self.request.meter).with_cancel(self.cancel.clone());
-        let outcome = evaluate_tuple(self.request.clause, &components, &mut letters, &mut meter)
+        let evaluator_clause = self.request.clause.evaluator_view();
+        let outcome = evaluate_tuple(&evaluator_clause, &components, &mut letters, &mut meter)
             .map_err(|_| fault("the-evaluator-reads-the-lasso"))?;
         Ok(match outcome {
             TemporalOutcome::Violated { at } => Ok(at.index()),
@@ -2878,7 +2885,7 @@ impl TupleLetters for Positions<'_> {
         }
         self.letters
             .atom(
-                FormulaNodeId::from_arena_index(atom.index()),
+                EvaluatorFormulaNodeId::from_arena_index(atom.index()),
                 self.instance,
                 &states,
                 meter,

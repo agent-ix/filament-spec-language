@@ -83,8 +83,8 @@ impl Run<'_, '_> {
         instances: &[Vec<ParameterBinding>],
         mut totals: Totals,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
-        let clause = self.request.clause;
-        let depth = horizon(clause.body()).ok_or_else(|| fault("a-body-has-a-horizon"))?;
+        let clause = self.request.evaluator_clause;
+        let depth = horizon(clause.formula()).ok_or_else(|| fault("a-body-has-a-horizon"))?;
         let limits = self.request.limits;
         if !self.witness && !self.projected {
             return self.decide_closed_universal(instances, depth, totals);

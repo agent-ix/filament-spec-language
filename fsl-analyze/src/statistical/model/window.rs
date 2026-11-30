@@ -894,7 +894,8 @@ impl Shared<'_, '_, '_> {
                 Some(PredicateReading::True) => AtomReading::True,
                 Some(PredicateReading::False) => AtomReading::False,
                 Some(PredicateReading::Undefined { cause, .. }) => {
-                    first_undefined.get_or_insert((position, atom));
+                    first_undefined
+                        .get_or_insert((position, FormulaNodeId::from_arena_index(atom.index())));
                     AtomReading::Undefined(cause.clone())
                 }
                 Some(PredicateReading::Refused(outcome)) => {
@@ -907,8 +908,9 @@ impl Shared<'_, '_, '_> {
                 }
             }
         });
+        let evaluator_formula = formula.formula().evaluator_view();
         let outcome = evaluate_timed_formula_at(
-            formula.formula(),
+            &evaluator_formula,
             &timed,
             TemporalPosition::new(0),
             &mut letters,

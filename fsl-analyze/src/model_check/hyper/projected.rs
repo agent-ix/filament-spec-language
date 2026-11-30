@@ -140,8 +140,9 @@ impl<'a> Run<'_, 'a> {
             sequence,
         };
         let mut meter = Meter::new(self.request.meter).with_cancel(self.cancel.clone());
-        let outcome = evaluate_projected_prefix(self.request.clause, len, &mut letters, &mut meter)
-            .map_err(|_| fault("the-evaluator-reads-the-projected-prefix"))?;
+        let outcome =
+            evaluate_projected_prefix(self.request.evaluator_clause, len, &mut letters, &mut meter)
+                .map_err(|_| fault("the-evaluator-reads-the-projected-prefix"))?;
         match outcome {
             TemporalOutcome::Violated { .. } => Ok(Ok(())),
             TemporalOutcome::Incomplete(incomplete) => Ok(Err(exhausted(

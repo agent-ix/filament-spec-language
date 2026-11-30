@@ -531,15 +531,26 @@ fn compile<'c>(
     formula: &'c CheckedTemporalFormula,
     profile: TemporalProfile,
 ) -> Result<Compiled<'c>, SampleHalt> {
-    let automaton = translate_body(formula.formula(), profile, DEFAULT_MAX_AUTOMATON_STATES)
-        .map_err(automaton_halt)?;
+    let evaluator_formula = formula.formula().evaluator_view();
+    let evaluator_profile = fsl_semantics::evaluator::temporal_profile(profile);
+    let automaton = translate_body(
+        &evaluator_formula,
+        evaluator_profile,
+        DEFAULT_MAX_AUTOMATON_STATES,
+    )
+    .map_err(automaton_halt)?;
     let reads = automaton
         .atoms()
         .iter()
         .map(|atom| {
             formula
                 .condition(atom.index())
-                .map(|predicate| (UndefinedLocus::Atom(*atom), predicate))
+                .map(|predicate| {
+                    (
+                        UndefinedLocus::Atom(FormulaNodeId::from_arena_index(atom.index())),
+                        predicate,
+                    )
+                })
                 .ok_or_else(broken)
         })
         .collect::<Result<_, _>>()?;

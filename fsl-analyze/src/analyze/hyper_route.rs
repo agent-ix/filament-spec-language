@@ -137,6 +137,7 @@ pub(super) fn hyper_item<'a>(
                 let outcome = match check_hyper(
                     HyperCheckRequest {
                         clause,
+                        evaluator_clause: &evaluator_clause,
                         subjects: clause
                             .aliases()
                             .iter()

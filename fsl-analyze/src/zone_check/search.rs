@@ -34,6 +34,8 @@ use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroUsize;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::task::ClockOp as EvaluatorClockOp;
+use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_exact::{Cancel, Integer, Meter, Rational};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
@@ -1095,9 +1097,10 @@ fn reads_unreduced_graph<S>(
         ZoneCheckItem::TimeLockFreedom => true,
         ZoneCheckItem::DeadlockFreedom => false,
         ZoneCheckItem::Clause { clause, .. } => {
+            let evaluator_clause = clause.evaluator_view();
             if !clause.fairness().is_empty() {
                 states_non_zeno(clause)
-            } else if fsl_eval::automaton::invariant_atom(clause).is_some() {
+            } else if fsl_eval::automaton::invariant_atom(&evaluator_clause).is_some() {
                 false
             } else {
                 // One derivation of the instances (FR-125); none to read
@@ -1145,10 +1148,13 @@ fn judge_plan<'r, S>(
     let mut live = None;
     let judged = match request.item {
         ZoneCheckItem::Clause { clause, letters } => {
+            let evaluator_clause = clause.evaluator_view();
             // The search reads no fairness: a clause declaring one is
             // decided on the liveness product, whatever its form.
             let fair = !clause.fairness().is_empty();
-            if let Some(atom) = fsl_eval::automaton::invariant_atom(clause).filter(|_| !fair) {
+            if let Some(atom) =
+                fsl_eval::automaton::invariant_atom(&evaluator_clause).filter(|_| !fair)
+            {
                 if !matches!(
                     clause.profile(),
                     TemporalProfile::InfiniteTrace | TemporalProfile::Timed
@@ -1157,7 +1163,7 @@ fn judge_plan<'r, S>(
                 }
                 Judged::Claim(Claim {
                     clause,
-                    atom: Some(atom),
+                    atom: Some(FormulaNodeId::from_arena_index(atom.index())),
                     letters,
                     instances,
                 })
@@ -1191,13 +1197,16 @@ fn judge_plan<'r, S>(
                 // more clocks than the construction builds is no form EN-6
                 // decides: both are `UnsupportedForm`, as the FR-245
                 // checker reads them (`UnsupportedItem`).
-                let automaton = position_automaton(clause, request.limits.max_automaton_states)
-                    .map_err(|error| match error {
-                        AutomatonError::ProfileNotTranslated { .. }
-                        | AutomatonError::RepeatedPunctualInterval
-                        | AutomatonError::ClockLimit { .. } => ZoneCheckRefusal::UnsupportedForm,
-                        other => ZoneCheckRefusal::Automaton(other),
-                    })?;
+                let automaton =
+                    position_automaton(&evaluator_clause, request.limits.max_automaton_states)
+                        .map_err(|error| match error {
+                            AutomatonError::ProfileNotTranslated { .. }
+                            | AutomatonError::RepeatedPunctualInterval
+                            | AutomatonError::ClockLimit { .. } => {
+                                ZoneCheckRefusal::UnsupportedForm
+                            }
+                            other => ZoneCheckRefusal::Automaton(other),
+                        })?;
                 live = Some(automaton);
                 Judged::Liveness(Claim {
                     clause,
@@ -2541,7 +2550,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 return Ok(Some(Ok(Badness::Undefined(
                     Some(instance(undefined.instance)?),
                     undefined.cause.clone(),
-                    UndefinedLocus::Atom(undefined.atom),
+                    UndefinedLocus::Atom(FormulaNodeId::from_arena_index(undefined.atom.index())),
                 ))));
             }
             return match window.violated(q) {
@@ -2550,12 +2559,13 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             };
         }
         let atom = claim.atom.ok_or(ZoneCheckRefusal::Fault("claim-atom"))?;
+        let evaluator_atom = EvaluatorFormulaNodeId::from_arena_index(atom.index());
         let state = &self.nodes[node].state;
         for instance in &claim.instances {
             let mut meter = Meter::new(self.timed.system().meter_limits());
             let reading = claim
                 .letters
-                .atom(atom, instance, state, &mut meter)
+                .atom(evaluator_atom, instance, state, &mut meter)
                 .map_err(|stop| ZoneCheckRefusal::Atom(format!("{stop:?}")))?;
             match reading {
                 AtomReading::True => {}
@@ -2663,7 +2673,14 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 .iter()
                 .find(|(place, _)| *place == bound.place())
             {
-                if !bound.op().holds(value, bound.bound()) {
+                let holds = match bound.op() {
+                    EvaluatorClockOp::Less => value < bound.bound(),
+                    EvaluatorClockOp::LessOrEqual => value <= bound.bound(),
+                    EvaluatorClockOp::Equal => value == bound.bound(),
+                    EvaluatorClockOp::GreaterOrEqual => value >= bound.bound(),
+                    EvaluatorClockOp::Greater => value > bound.bound(),
+                };
+                if !holds {
                     return Ok(Vec::new());
                 }
                 continue;
@@ -3179,14 +3196,14 @@ pub(super) fn constrain_at(
         let clock = constraint.place() + 1;
         let bound = scaled(constraint.bound(), factor);
         match constraint.op() {
-            ClockOp::Less => zone.constrain(clock, 0, Bound::lt(bound))?,
-            ClockOp::LessOrEqual => zone.constrain(clock, 0, Bound::le(bound))?,
-            ClockOp::Equal => {
+            EvaluatorClockOp::Less => zone.constrain(clock, 0, Bound::lt(bound))?,
+            EvaluatorClockOp::LessOrEqual => zone.constrain(clock, 0, Bound::le(bound))?,
+            EvaluatorClockOp::Equal => {
                 zone.constrain(clock, 0, Bound::le(bound.clone()))?;
                 zone.constrain(0, clock, Bound::le(-bound))?;
             }
-            ClockOp::GreaterOrEqual => zone.constrain(0, clock, Bound::le(-bound))?,
-            ClockOp::Greater => zone.constrain(0, clock, Bound::lt(-bound))?,
+            EvaluatorClockOp::GreaterOrEqual => zone.constrain(0, clock, Bound::le(-bound))?,
+            EvaluatorClockOp::Greater => zone.constrain(0, clock, Bound::lt(-bound))?,
         }
     }
     Ok(())
@@ -3456,7 +3473,8 @@ fn flat_window(
     ) {
         return Ok(None);
     }
-    match WindowClaim::new(clause.formula(), instances, period, max_states) {
+    let formula = clause.formula().evaluator_view();
+    match WindowClaim::new(&formula, instances, period, max_states) {
         Ok(claim) => Ok(Some(claim)),
         Err(WindowRefusal::NestedWindow) => Ok(None),
         Err(refusal) => Err(refusal.into()),

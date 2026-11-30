@@ -93,5 +93,6 @@ pub(super) fn alias_system_for_clause<'p>(
     if let Some(provision) = provision {
         request.snapshots = provision;
     }
-    ModelSystem::for_hyper_alias(request, clause, alias)
+    let evaluator_clause = clause.evaluator_view();
+    ModelSystem::for_hyper_alias(request, &evaluator_clause, alias)
 }

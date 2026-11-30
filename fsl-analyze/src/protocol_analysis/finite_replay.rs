@@ -400,7 +400,8 @@ fn read_clause<M: MemoryModel>(
         .model()
         .clause_letters(node)
         .map_err(|_| ReplayFault::Broken)?;
-    match evaluate_protocol_trace(system, payload, node.clause(), &letters, accounting)
+    let evaluator_clause = node.clause().evaluator_view();
+    match evaluate_protocol_trace(system, payload, &evaluator_clause, &letters, accounting)
         .map_err(|_| ReplayFault::Broken)?
     {
         ProtocolTraceEnd::Evaluated(run) => Ok(Reading {
@@ -417,13 +418,10 @@ fn fairness_of<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     node: &TemporalClauseNode,
 ) -> Result<Vec<ProtocolFairness>, ReplayFault> {
-    let clause = node.clause();
-    let protocol_fairness: Vec<_> = clause
-        .protocol_fairness()
-        .map(|(fairness, _)| fairness.clone())
-        .collect();
+    let evaluator_clause = node.clause().evaluator_view();
+    let protocol_fairness = evaluator_clause.protocol_fairness();
     system
-        .fairness_set_with_targets(clause.fairness(), &protocol_fairness)
+        .fairness_set_with_targets(evaluator_clause.fairness(), protocol_fairness)
         .map_err(|_| ReplayFault::Broken)
 }
 

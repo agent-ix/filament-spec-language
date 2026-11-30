@@ -587,8 +587,13 @@ impl<'a> Run<'_, 'a> {
             prefix: widen(entry),
             loop_len: widen(length - entry),
         };
-        let outcome = evaluate_tuple(self.request.clause, &[component], &mut letters, &mut meter)
-            .map_err(|_| fault("the-evaluator-reads-the-candidate"))?;
+        let outcome = evaluate_tuple(
+            self.request.evaluator_clause,
+            &[component],
+            &mut letters,
+            &mut meter,
+        )
+        .map_err(|_| fault("the-evaluator-reads-the-candidate"))?;
         match outcome {
             TemporalOutcome::Holds => {}
             TemporalOutcome::Violated { .. } | TemporalOutcome::Undefined(_) => {
@@ -694,12 +699,12 @@ impl<'a> Run<'_, 'a> {
         shared: &mut Totals,
         mine: &mut Totals,
     ) -> Result<Explored<'x, 'a>, ModelCheckRefusal> {
-        let clause = self.request.clause;
+        let clause = self.request.evaluator_clause;
         let limits = &self.request.limits;
         let built = HyperProduct::new(HyperInputs {
             systems: vec![&self.system],
             instance,
-            body: clause.body(),
+            body: clause.formula(),
             profile: clause.profile(),
             sense: BodySense::Itself,
             letters: self.request.letters,
@@ -1284,9 +1289,13 @@ impl<'a> Decision<'_, '_, 'a> {
             return Err(fault("an-undefined-state-is-retained"));
         };
         let (locus, transition, cause) = match &state.state.property {
-            Property::Undefined { atom, cause, .. } => {
-                (UndefinedLocus::Atom(*atom), None, cause.clone())
-            }
+            Property::Undefined { atom, cause, .. } => (
+                UndefinedLocus::Atom(fsl_semantics::check::FormulaNodeId::from_arena_index(
+                    atom.index(),
+                )),
+                None,
+                cause.clone(),
+            ),
             _ => {
                 let Some(contract) = Self::undefined_contract_of(&state.findings) else {
                     return Err(fault("an-undefined-state-is-undefined"));
@@ -1377,8 +1386,8 @@ fn decide_closed(
     use fsl_eval::hyper::{
         closed_executions, horizon, judge_closed_tuple, ClosedInputs, ClosedStop, ClosedVerdict,
     };
-    let clause = request.clause;
-    let depth = horizon(clause.body()).ok_or_else(|| fault("a-body-has-a-horizon"))?;
+    let clause = request.evaluator_clause;
+    let depth = horizon(clause.formula()).ok_or_else(|| fault("a-body-has-a-horizon"))?;
     let limits = request.limits;
     let mut stats = RunStats::default();
     let executions = match closed_executions(
@@ -1554,7 +1563,11 @@ fn decide_closed(
                                 site: UndefinedSite {
                                     position: found.position,
                                     state_key,
-                                    locus: UndefinedLocus::Atom(atom),
+                                    locus: UndefinedLocus::Atom(
+                                        fsl_semantics::check::FormulaNodeId::from_arena_index(
+                                            atom.index(),
+                                        ),
+                                    ),
                                     transition: None,
                                     time: None,
                                 },

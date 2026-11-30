@@ -182,6 +182,7 @@ impl<'a> PackageHyperSubject<'a> {
         let outcome = match check_hyper(
             HyperCheckRequest {
                 clause: source_clause,
+                evaluator_clause: &evaluator_clause,
                 subjects: subjects
                     .iter()
                     .map(|subject| ModelSubject {

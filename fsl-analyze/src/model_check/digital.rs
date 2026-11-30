@@ -47,6 +47,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Integer, Meter, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::automaton::{
@@ -72,7 +73,8 @@ use fsl_replay::{
     UndefinedLocus, UndefinedSite,
 };
 use fsl_semantics::check::{
-    CaptureSite, CheckedInterval, CheckedTemporalClause, ClockOp, FormulaNode, FormulaNodeId,
+    CaptureSite, CheckedInterval, CheckedTemporalClause, ClockOp, FormulaNode,
+    FormulaNodeId as SourceFormulaNodeId,
 };
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
@@ -183,7 +185,8 @@ pub fn check_digital<L: ModelLetters>(
     {
         return Err(DigitalRefusal::NotDigitisable(declined));
     }
-    let mut automaton = position_automaton(request.clause, request.limits.max_automaton_states)
+    let evaluator_clause = request.clause.evaluator_view();
+    let mut automaton = position_automaton(&evaluator_clause, request.limits.max_automaton_states)
         .map_err(|error| match error {
             AutomatonError::StateLimit { .. } => DigitalRefusal::Fault("automaton-initial"),
             _ => DigitalRefusal::UnsupportedForm,
@@ -638,7 +641,10 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                 }
                 AtomReading::False => {}
                 AtomReading::Undefined(cause) => {
-                    return Ok(Reading::Undefined(UndefinedLocus::Atom(*atom), cause));
+                    return Ok(Reading::Undefined(
+                        UndefinedLocus::Atom(SourceFormulaNodeId::from_arena_index(atom.index())),
+                        cause,
+                    ));
                 }
             }
         }
@@ -1125,8 +1131,9 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         automaton: &mut PositionAutomaton,
         instance: &ModelInstance,
     ) -> Result<Option<TemporalCounterexample>, Halt> {
+        let evaluator_clause = self.request.clause.evaluator_view();
         let property = match translate_position_clause(
-            self.request.clause,
+            &evaluator_clause,
             self.request.limits.max_automaton_states,
         ) {
             Ok(property) => property,
@@ -1248,14 +1255,13 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
     ) -> Result<InstanceVerdict<ModelCheckOutcome>, Halt> {
         // The claim automaton is this instance's own, so a state limit is
         // counted over what this instance's walk touches (arch ruling Q6).
-        let mut automaton = position_automaton(
-            self.request.clause,
-            self.request.limits.max_automaton_states,
-        )
-        .map_err(|error| match error {
-            AutomatonError::StateLimit { .. } => DigitalRefusal::Fault("automaton-initial"),
-            _ => DigitalRefusal::UnsupportedForm,
-        })?;
+        let evaluator_clause = self.request.clause.evaluator_view();
+        let mut automaton =
+            position_automaton(&evaluator_clause, self.request.limits.max_automaton_states)
+                .map_err(|error| match error {
+                    AutomatonError::StateLimit { .. } => DigitalRefusal::Fault("automaton-initial"),
+                    _ => DigitalRefusal::UnsupportedForm,
+                })?;
         let automaton = &mut automaton;
         if let Some(counterexample) = self.initial_bad_prefix(automaton, instance)? {
             return Ok(InstanceVerdict::Refuted(self.violated(counterexample)));
