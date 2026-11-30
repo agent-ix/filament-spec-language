@@ -4191,10 +4191,12 @@ impl TransitionSystem for ModelRunView<'_, '_> {
         self.system.key(state)
     }
 
+    #[implements("FR-101-AC-21")]
     fn packed_state(&self, state: &Self::State) -> Option<crate::simulation::PackedPayload> {
         self.system.packed_state(state)
     }
 
+    #[implements("FR-101-AC-21")]
     fn restore_packed_state(
         &self,
         payload: &crate::simulation::PackedPayload,

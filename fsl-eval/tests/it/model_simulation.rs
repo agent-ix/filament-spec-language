@@ -1045,6 +1045,84 @@ fn unbounded_model_states_retain_and_restore_the_canonical_byte_fallback() {
     assert_eq!(restored.provenance(), state.provenance());
 }
 
+/// FR-101-AC-21 (TC-1417): a state that lies outside a finite layout falls
+/// back to canonical bytes, and exploration coalesces only exact key matches.
+#[trace("TC-1417", "FR-101-AC-21")]
+#[test]
+fn finite_layout_fallback_states_coalesce_by_exact_canonical_identity() {
+    let mut world = build_world_with(Vec::new(), "", false, vec![link_relationship()])
+        .expect("the relationship fixture checks");
+    let objects = [Obj("c1", 0, 0, None), Obj("c2", 0, 0, None)];
+    let anchor = || json!({"kind": "initialization", "name": "start"});
+    let initial = vec![
+        world.snapshot_with(
+            "outside-a",
+            "current",
+            anchor(),
+            &objects,
+            link_between("c1", "c2"),
+        ),
+        world.snapshot_with(
+            "outside-b",
+            "current",
+            anchor(),
+            &objects,
+            link_between("c1", "c2"),
+        ),
+        world.start("inside-layout", &objects),
+    ];
+    let system = self::system(&world, initial, &["c1", "c2"], UNLIMITED);
+    assert!(system.packed_layout().is_some());
+
+    let states = system.initial();
+    assert_eq!(states.len(), 3);
+    let keys: Vec<_> = states
+        .iter()
+        .map(|state| system.state_key(state, Default::default()).expect("key").0)
+        .collect();
+    let outside: Vec<_> = states
+        .iter()
+        .zip(&keys)
+        .filter(|(state, _)| !state.state().extents.is_empty())
+        .map(|(_, key)| key)
+        .collect();
+    let inside: Vec<_> = states
+        .iter()
+        .zip(&keys)
+        .filter(|(state, _)| state.state().extents.is_empty())
+        .map(|(_, key)| key)
+        .collect();
+    assert_eq!(outside.len(), 2, "both linked states lie outside the layout");
+    assert_eq!(inside.len(), 1, "the unlinked state lies inside the layout");
+    assert_eq!(outside[0], outside[1], "duplicate extents have equal keys");
+    assert_ne!(outside[0], inside[0], "extents produce a distinct exact key");
+
+    for state in &states {
+        assert_eq!(
+            system.pack_state(state).is_none(),
+            !state.state().extents.is_empty(),
+            "only states with extents need the canonical-byte fallback"
+        );
+        let retained = system
+            .packed_state(state)
+            .expect("fallback retains every encodable model state");
+        let restored = system
+            .restore_packed_state(&retained)
+            .expect("the system recognizes the fallback snapshot")
+            .expect("canonical bytes restore the state with extents");
+        assert_eq!(
+            system.state_key(&restored, Default::default()).expect("key").0,
+            system.state_key(state, Default::default()).expect("key").0,
+        );
+    }
+
+    assert_eq!(
+        stats(&explore(&system)).0,
+        2,
+        "the explorer merges equal canonical keys and keeps a distinct key"
+    );
+}
+
 fn counter_text() -> String {
     format!(r#"{{"node":"{}","package":"{PACKAGE}"}}"#, ident("Counter"))
 }
