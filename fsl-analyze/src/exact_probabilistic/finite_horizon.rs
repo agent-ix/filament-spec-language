@@ -157,6 +157,38 @@ pub fn decide_bounded_event(
     )
 }
 
+/// Decide a terminal-valued measure on an already-built product: `terminal`
+/// holds each decided state's value (a time-window fraction's `t/T`, or 0 at
+/// a time-lock before its window completes, FR-920), and every other state
+/// takes the expectation of its successors, the minimum for a `>=` bound and
+/// the maximum for a `<=` bound over any choice a workload leaves.
+///
+/// # Errors
+/// As [`decide_bounded_event`].
+pub(crate) fn decide_terminal_values(
+    product: &ProbProduct,
+    terminal: &[Option<Rational>],
+    bound: &Bound,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+) -> Result<FhResult, FhError> {
+    let (objective, threshold) = match bound {
+        Bound::AtLeast(threshold) => (FhObjective::Min, threshold),
+        Bound::AtMost(threshold) => (FhObjective::Max, threshold),
+    };
+    backward_induction_with_policy_limit(
+        product,
+        terminal,
+        objective,
+        threshold,
+        limits.max_rational_bits,
+        limits.precision_bits,
+        limits.max_precision_bits,
+        limits.max_policy_iterations,
+        Dense::new(limits, cancel),
+    )
+}
+
 /// Evaluate a finite-horizon product in exact rationals first, then in
 /// outward-rounded dyadic intervals if the rational-size budget is exceeded.
 ///
@@ -323,11 +355,23 @@ fn collapse_zero_time_components(
     // clock is never reset, an end component that returns to its states cannot
     // cross a boundary of it, and an undecided state is below its cap. So no
     // end component of such a product is progressive, and each is one state
-    // with its exits, whatever the other clocks do.
-    let has_deadline = product
-        .states
-        .iter()
-        .any(|state| matches!(state.monitor, Some(MonitorState::Deadline { .. })));
+    // with its exits, whatever the other clocks do. A time-window measure keeps
+    // its window clock there too, also never reset. An undecided window state
+    // is below its cap, except a weighted fraction at `w = H + 1` awaiting the
+    // step that leaves its last window position: every discrete step from it
+    // completes the fraction and leaves the component, and every delay it
+    // takes raises a model clock or is no move, so the argument holds.
+    let has_deadline = product.states.iter().any(|state| {
+        matches!(state.monitor, Some(MonitorState::Deadline { .. }))
+            || state.certificate_state.is_some()
+                && matches!(
+                    (&state.monitor, &state.accumulator),
+                    (
+                        Some(MonitorState::Fraction { .. }),
+                        Some(super::Accumulator::WeightedFraction { .. })
+                    )
+                )
+    });
     if has_deadline {
         found.extend(
             maximal_end_components_from(&graph, all_states).map_err(|_| FhError::InvalidState)?,
@@ -461,6 +505,7 @@ fn policy_failure(error: UnboundedError) -> FhError {
         UnboundedError::MaxPolicyIterations => FhError::PolicyIterationLimit,
         UnboundedError::MaxWorkingBytes => FhError::MaxWorkingBytes,
         UnboundedError::Cancelled(cause) => FhError::Cancelled(cause),
+        UnboundedError::WorkLimit => FhError::InvalidState,
         UnboundedError::Singular
         | UnboundedError::MissingReward
         | UnboundedError::ZeroWeightComponent => FhError::Cycle,

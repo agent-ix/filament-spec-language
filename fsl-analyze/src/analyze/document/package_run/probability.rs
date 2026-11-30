@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Probabilistic satisfaction dispatched over the package's own claim forms.
 
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedNodeId;
 use fsl_route::request::ExtentClassification;
@@ -159,8 +159,12 @@ pub(super) fn item<'a>(
         crate::exact_probabilistic::manifest::BACKEND_ID,
         move |cancel| {
             let model = input.input();
-            let Some(claim) = model
-                .probabilistic
+            let Some(probabilistic) = model.source_probabilistic else {
+                return super::super::super::EngineReport::Refused(
+                    super::super::super::Refusal::Failed(super::super::super::items::BROKEN),
+                );
+            };
+            let Some(claim) = probabilistic
                 .claims()
                 .iter()
                 .find(|claim| claim.occurrence() == Some(&occurrence))

@@ -138,13 +138,18 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
     }
 }
 
-/// Unsupported timed definitions do not publish partially reconstructed tables.
+/// A derived time unit is a timed definition the direct dense reader does not
+/// reconstruct, so it publishes no partial table; a clock guard over a direct
+/// unit is read, as the package route's timed guards are.
 #[trace("FR-940-AC-6")]
 #[test]
-fn package_direct_dense_reader_refuses_derived_units_and_timed_guards() {
-    for body in [
-        crate::timed_world::DENSE.to_owned(),
-        format!("{DIRECT_DENSE}pre Guard using v on M::Call::send {{ self.x >= 1 ms }}\n"),
+fn package_direct_dense_reader_refuses_derived_units_and_reads_timed_guards() {
+    for (body, direct) in [
+        (crate::timed_world::DENSE.to_owned(), false),
+        (
+            format!("{DIRECT_DENSE}pre Guard using v on M::Call::send {{ self.x >= 1 ms }}\n"),
+            true,
+        ),
     ] {
         let world = crate::timed_world::world(
             &crate::timed_world::document(&["x"], &[("send", &[])]),
@@ -172,13 +177,19 @@ fn package_direct_dense_reader_refuses_derived_units_and_timed_guards() {
             equality,
         };
         let bare = bare(&handoff);
-        assert!(matches!(
-            PackageModelInput::of(&bare, request.packages, ModelNormalizationLimits::default()),
-            Err(fsl_eval::simulation::model::PendingPackageForm::Form {
-                form: fsl_package::UnreadModelForm::TimedModel,
-                ..
-            })
-        ));
+        let read =
+            PackageModelInput::of(&bare, request.packages, ModelNormalizationLimits::default());
+        if direct {
+            assert!(read.is_ok(), "the direct guard is read: {:?}", read.err());
+        } else {
+            assert!(matches!(
+                read,
+                Err(fsl_eval::simulation::model::PendingPackageForm::Form {
+                    form: fsl_package::UnreadModelForm::TimedModel,
+                    ..
+                })
+            ));
+        }
         assert!(
             PackageModelInput::of_timed_trace(
                 &bare,
@@ -289,17 +300,11 @@ fn dense_replay_rejects_incomplete_certificate_coverage() {
         .graph()
         .state_graph_claim("Reach")
         .expect("Reach");
+    let read = input.state_graph_claim(reach.occurrence().expect("occurrence"), 1000);
     assert!(
-        matches!(
-            input.state_graph_claim(reach.occurrence().expect("occurrence"), 1000),
-            Err(fsl_eval::simulation::model::PendingClauseForm::Read(
-                fsl_package::BareClauseRefusal::Pending {
-                    fact: "dense-state-graph-predicate",
-                    ..
-                }
-            ))
-        ),
-        "the bounded package CLI route keeps data-bearing predicates explicitly pending"
+        read.is_ok(),
+        "the package route reads a data-bearing state-graph predicate: {:?}",
+        read.err()
     );
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("timed source");
@@ -317,7 +322,10 @@ fn dense_replay_rejects_incomplete_certificate_coverage() {
         .map(|node| fsl_replay::CertNode {
             state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(
                 system
-                    .state_key(&node.state, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        &node.state,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .expect("state key")
                     .0,
             ),
@@ -370,6 +378,14 @@ fn dense_replay_rejects_incomplete_certificate_coverage() {
         let obligation = fsl_package::ObligationIdentity::new(occurrence.node().clone(), None, 0);
         let envelope = fsl_replay::GraphEvidenceEnvelope::new(
             obligation.clone(),
+            ItemObligation {
+                subject: fsl_replay::SubjectIdentity::of(&fsl_eval::model_subject::ModelSubject {
+                    simulation: request.clone(),
+                    proof_bounds: Vec::new(),
+                }),
+                kind: fsl_route::deadlock::ObligationKind::StateGraphAuthored(occurrence.clone()),
+                reductions: Default::default(),
+            },
             occurrence.clone(),
             occurrence.node().clone(),
             Vec::new(),
@@ -543,7 +559,10 @@ fn initial_keys(system: &ModelSystem<'_>) -> Vec<Vec<u8>> {
         .iter()
         .map(|state| {
             system
-                .state_key(state, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .expect("a state key")
                 .0
         })
@@ -648,7 +667,10 @@ fn terminal_classes(
     let mut classes = Vec::new();
     while let Some(state) = queue.pop_front() {
         let key = system
-            .state_key(&state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("a state key")
             .0;
         if seen.contains(&key) {
@@ -780,7 +802,10 @@ fn a_package_route_input_reads_a_terminal_declaration_as_the_source_does() {
 fn reachable(system: &ModelSystem<'_>) -> Vec<(Vec<u8>, Vec<Vec<u8>>)> {
     let key = |state: &<ModelSystem<'_> as TransitionSystem>::State| {
         system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("a state key")
             .0
     };
@@ -936,9 +961,9 @@ fn the_model_checker_decides_a_package_form_clause_as_its_source_form() {
     let mut verdicts = Vec::new();
     for node in package.graph().temporal_clauses() {
         let key = node.identity();
-        let clause = input
-            .temporal_clause(
-                &fsl_foundation::source::provenance::OccurrenceKey::new(
+        let (package_source_clause, _package_evaluator_clause) = input
+            .temporal_clause_with_source(
+                &filament_semantic_value::provenance::OccurrenceKey::new(
                     key.clone(),
                     node.claim().clone(),
                 ),
@@ -947,7 +972,7 @@ fn the_model_checker_decides_a_package_form_clause_as_its_source_form() {
             .unwrap_or_else(|refusal| panic!("{}: {refusal}", node.clause().name()));
         let source_letters = source_system.clause_letters(node).expect("source letters");
         let package_letters = package_system
-            .package_clause_letters(&clause, &key)
+            .package_clause_letters(&package_source_clause, &key)
             .expect("package letters");
         let from_source = run(
             &source.simulation,
@@ -959,7 +984,7 @@ fn the_model_checker_decides_a_package_form_clause_as_its_source_form() {
         let from_package = run(
             &over_bytes,
             ModelCheckItem::Clause {
-                clause: &clause,
+                clause: &package_source_clause,
                 letters: &package_letters,
             },
         );
@@ -1423,6 +1448,14 @@ fn digital_replay_refuses_always_possible_and_unique_path() {
         let obligation = fsl_package::ObligationIdentity::new(occurrence.node().clone(), None, 0);
         let envelope = fsl_replay::GraphEvidenceEnvelope::new(
             obligation.clone(),
+            fsl_route::deadlock::ItemObligation {
+                subject: fsl_replay::SubjectIdentity::of(&fsl_eval::model_subject::ModelSubject {
+                    simulation: request.clone(),
+                    proof_bounds: Vec::new(),
+                }),
+                kind: fsl_route::deadlock::ObligationKind::StateGraphAuthored(occurrence.clone()),
+                reductions: Default::default(),
+            },
             occurrence.clone(),
             occurrence.node().clone(),
             Vec::new(),

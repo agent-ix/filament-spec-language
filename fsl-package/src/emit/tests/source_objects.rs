@@ -152,7 +152,7 @@ fn fixture_s_m_emits_the_selected_and_source_object_routes() {
     };
     let declarations: Vec<&str> = selected["body"]["members"]
         .as_array()
-        .expect("the correspondence body is an aggregate")
+        .expect("the correspondence body has a compact member table")
         .iter()
         .filter_map(|member| member["value"].as_str())
         .filter(|value| value.starts_with("ix://"))
@@ -173,9 +173,46 @@ fn correspondence_fixture(diamond: bool) -> (Emission, Vec<u8>) {
     )
 }
 
+/// A domain package of one scalar value type has no declaration in its view:
+/// such a view holds no text value, so its table is the integer type alone and
+/// its one member is the zero row count.
+#[trace("FR-400-AC-14", "FSpec-FR-322-AC-553", "FSpec-TC-195")]
+#[test]
+fn a_selected_view_with_no_declaration_emits_a_one_entry_literal_type_table() {
+    let amount = correspondence_fixture::declaration(
+        "Amount",
+        "value_type",
+        json!({"scalar": "integer", "constraints": []}),
+    );
+    let value_types = json!({
+        "kind": {"module": correspondence_fixture::BUSINESS, "name": "value_type"},
+        "moduleVersion": "1.0.0",
+        "construct": {"identity": "none", "shape": "record", "members": {},
+            "meaning": fsl_semantics::model::intake::meaning::VALUE_TYPE},
+    });
+    let (emission, document) = unit_over_types(
+        vec![amount],
+        value_types,
+        "model M = \"test/orders\";\nfunction keep(): Boolean pure { true }\n",
+    );
+    let mut wire = wire(&emission);
+    assert_eq!(correspondence_literal_kinds(&wire), ["integer"]);
+    assert_eq!(
+        *correspondence_members_mut(&mut wire),
+        [json!({"type_ref": 0, "value": "0"})]
+    );
+    assert_eq!(read_correspondence(&emission, &document), []);
+}
+
 /// The unit of `declarations` emitted against the TC-195 domain package, and
 /// that package's document.
 fn correspondence_unit(diamond: bool, declarations: &str) -> (Emission, Vec<u8>) {
+    let (package, document) = checked_correspondence_unit(diamond, declarations);
+    let emission = emit_checked(&package).expect("the package emits");
+    (emission, document)
+}
+
+fn checked_correspondence_unit(diamond: bool, declarations: &str) -> (CheckedPackage, Vec<u8>) {
     use correspondence_fixture::{construct, declaration, domain_document, field, id};
 
     let mut types = vec![
@@ -251,8 +288,50 @@ fn correspondence_unit(diamond: bool, declarations: &str) -> (Emission, Vec<u8>)
         )
         .unwrap_or_else(|refusals| panic!("{:?}", pending.report(refusals)));
     let package = CheckedPackage::link(graph);
+    (package, document)
+}
+
+/// Emit a selected model backed by an arbitrary domain-package view.
+fn unit_over_types(types: Vec<Value>, construct: Value, source: &str) -> (Emission, Vec<u8>) {
+    let document = crate::emit::tests::wire_bytes(&correspondence_fixture::domain_document(
+        types,
+        vec![construct],
+    ))
+    .expect("the domain package encodes");
+    let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
+        .expect("the model package admits");
+    let text = format!("{HEADER}{source}");
+    let mut declarations = assemble_with_models(text.as_bytes(), &packages)
+        .expect("the unit assembles against the model package");
+    let pending = declarations
+        .link_dispatch(Default::default())
+        .unwrap_or_else(|refusals| panic!("{refusals:?}"));
+    let graph = declarations
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("{:?}", pending.report(refusals)));
+    let package = CheckedPackage::link(graph);
     let emission = emit_checked(&package).expect("the package emits");
     (emission, document)
+}
+
+#[trace("FSpec-FR-322-AC-553", "FR-400-AC-14")]
+#[test]
+fn model_correspondence_emission_is_byte_deterministic() {
+    let declarations = "model M = \"test/orders\";\nfunction keep(): Boolean pure { true }\n";
+    let (first_package, _) = checked_correspondence_unit(false, declarations);
+    let (second_package, _) = checked_correspondence_unit(false, declarations);
+    let first = emit_checked(&first_package).expect("the first package emits");
+    let second = emit_checked(&second_package).expect("the second package emits");
+
+    assert_eq!(
+        first.package().bytes(),
+        second.package().bytes(),
+        "repeated model-correspondence emission has identical canonical bytes"
+    );
 }
 
 pub(super) fn read_correspondence(
@@ -305,11 +384,68 @@ fn correspondence_members_mut(wire: &mut Value) -> &mut Vec<Value> {
     node["body"]["members"].as_array_mut().unwrap()
 }
 
-fn literal_text(members: &[Value], at: usize) -> &str {
+fn correspondence_literal_kinds(wire: &Value) -> Vec<String> {
+    let nodes = wire["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("semantic graph nodes");
+    let correspondence = nodes
+        .iter()
+        .find(|node| {
+            node["node_tag"] == "correspondence" && node["semantic_form"] == "model_correspondence"
+        })
+        .expect("the package emits a correspondence node");
+    correspondence["body"]["literal_types"]
+        .as_array()
+        .expect("literal type table")
+        .iter()
+        .map(|type_id| {
+            nodes
+                .iter()
+                .find(|node| node["node_id"] == *type_id)
+                .and_then(|node| node["semantic_form"].as_str())
+                .expect("literal type resolves to a scalar type")
+                .to_owned()
+        })
+        .collect()
+}
+
+fn assert_compact_correspondence_members(wire: &Value) {
+    let nodes = wire["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("semantic graph nodes");
+    for node in nodes.iter().filter(|node| {
+        node["node_tag"] == "correspondence" && node["semantic_form"] == "model_correspondence"
+    }) {
+        let literal_types = node["body"]["literal_types"]
+            .as_array()
+            .expect("literal type table");
+        for member in node["body"]["members"]
+            .as_array()
+            .expect("model correspondence members")
+        {
+            let mut fields = member
+                .as_object()
+                .expect("member object")
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>();
+            fields.sort_unstable();
+            assert_eq!(fields, ["type_ref", "value"]);
+            let type_ref = member["type_ref"].as_u64().expect("type_ref is an integer");
+            assert!((type_ref as usize) < literal_types.len());
+        }
+    }
+}
+
+fn literal_text<'a>(members: &'a [Value], kinds: &[String], at: usize) -> &'a str {
+    let type_ref = members[at]["type_ref"].as_u64().expect("type reference") as usize;
+    assert_eq!(kinds[type_ref], "text", "text row at {at}");
     members[at]["value"].as_str().expect("text literal")
 }
 
-fn literal_usize(members: &[Value], at: usize) -> usize {
+fn literal_usize(members: &[Value], kinds: &[String], at: usize) -> usize {
+    let type_ref = members[at]["type_ref"].as_u64().expect("type reference") as usize;
+    assert_eq!(kinds[type_ref], "integer", "integer row at {at}");
     members[at]["value"]
         .as_str()
         .expect("integer literal uses its decimal spelling")
@@ -317,16 +453,16 @@ fn literal_usize(members: &[Value], at: usize) -> usize {
         .expect("integer literal is a non-negative count")
 }
 
-fn skip_effective_id(members: &[Value], at: &mut usize) {
-    match literal_text(members, *at) {
+fn skip_effective_id(members: &[Value], kinds: &[String], at: &mut usize) {
+    match literal_text(members, kinds, *at) {
         "none" => *at += 1,
         "some" => {
             let mut depth = 0;
-            while literal_text(members, *at) == "some" {
+            while literal_text(members, kinds, *at) == "some" {
                 depth += 1;
                 *at += 1;
             }
-            assert_eq!(literal_text(members, *at), "none");
+            assert_eq!(literal_text(members, kinds, *at), "none");
             *at += 1 + depth * 2;
         }
         marker => panic!("closed effective-id marker: {marker}"),
@@ -337,31 +473,31 @@ fn skip_declaration(at: &mut usize) {
     *at += 2;
 }
 
-fn find_first_derivation_ordinal(members: &[Value]) -> usize {
+fn find_first_derivation_ordinal(members: &[Value], kinds: &[String]) -> usize {
     let mut at = 1;
-    skip_effective_id(members, &mut at);
+    skip_effective_id(members, kinds, &mut at);
     skip_declaration(&mut at);
-    assert!(literal_usize(members, at) > 0);
+    assert!(literal_usize(members, kinds, at) > 0);
     at + 1
 }
 
-fn first_inherit_parent_key(members: &[Value]) -> (usize, usize) {
-    let row_count = literal_usize(members, 0);
+fn first_inherit_parent_key(members: &[Value], kinds: &[String]) -> (usize, usize) {
+    let row_count = literal_usize(members, kinds, 0);
     let mut at = 1;
     for _ in 0..row_count {
-        skip_effective_id(members, &mut at);
+        skip_effective_id(members, kinds, &mut at);
         skip_declaration(&mut at);
-        let fact_count = literal_usize(members, at);
+        let fact_count = literal_usize(members, kinds, at);
         at += 1;
         for _ in 0..fact_count {
             at += 1;
-            let rule = literal_text(members, at);
+            let rule = literal_text(members, kinds, at);
             at += 1;
-            let input_count = literal_usize(members, at);
+            let input_count = literal_usize(members, kinds, at);
             at += 1 + input_count * 2;
             let parent_start = at;
-            let has_parent = literal_text(members, at) == "some";
-            skip_effective_id(members, &mut at);
+            let has_parent = literal_text(members, kinds, at) == "some";
+            skip_effective_id(members, kinds, &mut at);
             if rule == "filament.model.normalize.inherit/v2" && has_parent {
                 let depth = members[parent_start..at]
                     .iter()
@@ -373,6 +509,57 @@ fn first_inherit_parent_key(members: &[Value]) -> (usize, usize) {
         }
     }
     panic!("N01 has an inherited parent link")
+}
+
+/// The member range of each preimage row of a correspondence body, after its
+/// leading row count.
+fn preimage_rows(members: &[Value], kinds: &[String]) -> Vec<std::ops::Range<usize>> {
+    let row_count = literal_usize(members, kinds, 0);
+    let mut at = 1;
+    let mut rows = Vec::with_capacity(row_count);
+    for _ in 0..row_count {
+        let start = at;
+        skip_effective_id(members, kinds, &mut at);
+        skip_declaration(&mut at);
+        let fact_count = literal_usize(members, kinds, at);
+        at += 1;
+        for _ in 0..fact_count {
+            at += 2;
+            let input_count = literal_usize(members, kinds, at);
+            at += 1 + input_count * 2;
+            skip_effective_id(members, kinds, &mut at);
+        }
+        rows.push(start..at);
+    }
+    assert_eq!(at, members.len(), "the rows cover the body");
+    rows
+}
+
+/// The reader's link check does not depend on row order: a body whose rows are
+/// in the reverse of the emitted order, so that every child precedes its
+/// parent, is admitted and reads as the same preimages.
+#[trace("FR-400-AC-14", "FR-081-AC-9", "FSpec-TC-195")]
+#[test]
+fn tc195_reader_admits_correspondence_rows_in_any_order() {
+    let (emission, document) = correspondence_fixture(true);
+    let expected = read_correspondence(&emission, &document);
+    let mut edited = wire(&emission);
+    let kinds = correspondence_literal_kinds(&edited);
+    let members = correspondence_members_mut(&mut edited);
+    let rows = preimage_rows(members, &kinds);
+    assert!(rows.len() > 1, "there is an order to change");
+    let mut permuted = vec![members[0].clone()];
+    for row in rows.iter().rev() {
+        permuted.extend_from_slice(&members[row.clone()]);
+    }
+    assert_ne!(permuted, *members);
+    *members = permuted;
+
+    let Read::Verified { package, .. } = read_mutated_correspondence(&edited, &document, &emission)
+    else {
+        panic!("a correspondence with its rows reordered is admitted");
+    };
+    assert_eq!(package.model_correspondence(), expected);
 }
 
 fn effective_id_json(identity: &filament_exact::EffectiveId) -> Value {
@@ -398,10 +585,11 @@ fn preimages_for_original<'a>(
         .collect()
 }
 
-#[trace("FR-400-AC-14", "FSpec-TC-195")]
+#[trace("FR-400-AC-14", "FSpec-FR-322-AC-553", "FSpec-TC-195")]
 #[test]
 fn tc195_n01_checked_package_reader_exposes_structural_preimages() {
     let (emission, document) = correspondence_fixture(false);
+    assert_compact_correspondence_members(&wire(&emission));
     let rows = read_correspondence(&emission, &document);
     let a_rows = preimages_for_original(&rows, "ix://test/orders/A");
     let [a] = a_rows.as_slice() else {
@@ -668,8 +856,9 @@ fn a_selected_view_without_a_model_root_refuses() {
 fn tc195_reader_refuses_a_malformed_derivation_ordinal() {
     let (emission, document) = correspondence_fixture(false);
     let mut edited = wire(&emission);
+    let kinds = correspondence_literal_kinds(&edited);
     let members = correspondence_members_mut(&mut edited);
-    let ordinal = find_first_derivation_ordinal(members);
+    let ordinal = find_first_derivation_ordinal(members, &kinds);
     members[ordinal]["value"] = json!("7");
 
     assert_eq!(
@@ -684,13 +873,72 @@ fn tc195_reader_refuses_a_malformed_derivation_ordinal() {
     );
 }
 
+#[trace("FR-400-AC-14", "FSpec-FR-322-AC-553", "FSpec-TC-195")]
+#[test]
+fn tc195_reader_refuses_the_legacy_repeated_type_literal_body() {
+    let (emission, document) = correspondence_fixture(false);
+    let mut edited = wire(&emission);
+    let node = edited["semantic_graph"]["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|node| {
+            node["node_tag"] == "correspondence" && node["semantic_form"] == "model_correspondence"
+        })
+        .expect("the package emits a model-correspondence node");
+    let integer_type = node["body"]["literal_types"][0].clone();
+    node["body"] = json!({
+        "term": "aggregate",
+        "members": [{
+            "term": "literal",
+            "type": integer_type,
+            "value": "0",
+            "value_kind": "integer",
+        }],
+    });
+
+    assert!(
+        matches!(
+            read_mutated_correspondence(&edited, &document, &emission),
+            Read::Refused(_)
+        ),
+        "the strict reader rejects the pre-FR-322-AC-553 repeated-type body"
+    );
+}
+
+/// A decimal spelling is a valid Text value too, so IR admits the moved
+/// member: only FSL's preimage grammar, which reads an integer there, refuses.
+#[trace("FR-400-AC-14", "FSpec-FR-322-AC-553", "FSpec-TC-195")]
+#[test]
+fn tc195_reader_refuses_an_integer_member_retyped_as_text() {
+    let (emission, document) = correspondence_fixture(false);
+    let mut edited = wire(&emission);
+    let kinds = correspondence_literal_kinds(&edited);
+    assert_eq!(kinds, ["integer", "text"]);
+    let members = correspondence_members_mut(&mut edited);
+    let ordinal = find_first_derivation_ordinal(members, &kinds);
+    members[ordinal]["type_ref"] = json!(1);
+
+    assert_eq!(
+        read_mutated_correspondence(&edited, &document, &emission),
+        Read::Refused(crate::checked_v2::V2ReadRefusal::Fault(
+            filament_semantic_value::catalog::InternalFault::new(
+                "I2",
+                "admitted-model-correspondence-has-closed-preimage-shape",
+            ),
+        )),
+        "a text member where the preimage grammar reads an integer is refused",
+    );
+}
+
 #[trace("FR-400-AC-14", "FR-081-AC-9", "FSpec-TC-195")]
 #[test]
 fn tc195_reader_refuses_an_inherit_parent_with_the_wrong_original() {
     let (emission, document) = correspondence_fixture(false);
     let mut edited = wire(&emission);
+    let kinds = correspondence_literal_kinds(&edited);
     let members = correspondence_members_mut(&mut edited);
-    let (package, node) = first_inherit_parent_key(members);
+    let (package, node) = first_inherit_parent_key(members, &kinds);
     members[package]["value"] = json!("test/orders");
     members[node]["value"] = json!("ix://test/orders/not-the-parent");
 

@@ -24,8 +24,11 @@ use fsl_semantics::model::intake::PackageInput;
 use fsl_semantics::model::observation::{
     admit_trace_snapshot, AdmissionUsage, DocumentProvision, ModelSelections, ObservationLimits,
 };
+use ix_trace_rs::implements;
 
-use super::super::model_trace::{behaviour_payload, expansion_stop, replay_refusal, universes};
+use super::super::model_trace::{
+    behaviour_payload, claim_instances, expansion_stop, replay_refusal, universes,
+};
 use super::super::trace_refusal::{PackageClauseSite, TraceSite};
 use super::super::{ClauseDisposition, ClauseRunReport, ClauseRunUsage, TemporalVerdict};
 use super::{refused, resolve_over_in, with_counterexample, OverObject, TraceInput};
@@ -130,7 +133,21 @@ fn named_populations(
 ///
 /// [`PackageSelectionNotRead`] for a trace the package route does not read,
 /// and for a violation, whose decisive atom a package cannot report.
+#[implements("FR-267-AC-42")]
 pub fn run_package_snapshots(
+    request: &PackageSnapshotRequest<'_, '_>,
+) -> Result<ClauseRunReport, PackageSelectionNotRead> {
+    let mut report = evaluate_snapshots(request)?;
+    super::bind_admitted(
+        &mut report,
+        request.package.package(),
+        request.name,
+        request.clause.map(|(_, key)| key),
+    )?;
+    Ok(report)
+}
+
+fn evaluate_snapshots(
     request: &PackageSnapshotRequest<'_, '_>,
 ) -> Result<ClauseRunReport, PackageSelectionNotRead> {
     let PackageSnapshotRequest {
@@ -286,9 +303,10 @@ pub fn run_package_snapshots(
         ..
     } = trace
     {
+        let evaluator_clause = clause.evaluator_view();
         fsl_eval::temporal::evaluate_package_timed(
             input.evaluator,
-            clause,
+            &evaluator_clause,
             key,
             positions,
             (
@@ -308,9 +326,10 @@ pub fn run_package_snapshots(
             &mut meter,
         )
     } else {
+        let evaluator_clause = clause.evaluator_view();
         evaluate_package_positions_decisive(
             input.evaluator,
-            clause,
+            &evaluator_clause,
             key,
             positions,
             shape,
@@ -388,6 +407,7 @@ fn finished(
 /// behaviour is re-executed over the model system the package and the
 /// universe snapshots define, and the clause evaluated over the reconstructed
 /// states through the package's evaluator.
+#[implements("FR-330-AC-20")]
 fn run_model(
     request: &PackageSnapshotRequest<'_, '_>,
     clause: &CheckedTemporalClause,
@@ -488,13 +508,16 @@ fn run_model(
         Ok(system) => system,
         Err(failure) => return stopped(ClauseDisposition::Admit(failure), admitted),
     };
-    let instance = match system.instances(&clause.over().1) {
-        Ok(instances) => instances
-            .into_iter()
-            .find(|instance| instance.key == over.key),
-        Err(_) => return fault("model-instances-are-listed"),
+    let instances = match claim_instances(&system, &clause.over().1) {
+        Ok(instances) => instances,
+        Err(disposition) => return stopped(*disposition, admitted),
     };
-    let Some(instance) = instance else {
+    let Some(instance) = instances
+        .as_slice()
+        .iter()
+        .find(|instance| instance.key == over.key)
+        .cloned()
+    else {
         return stopped(
             refused(
                 "wrong-role-mapping",
@@ -514,13 +537,15 @@ fn run_model(
         Err(_) => return fault("model-clause-has-letters"),
     };
     let payload = behaviour_payload(prefix, repeat, *terminal_stutter, instance);
-    let evaluated = match evaluate_model_trace(&system, &payload, clause, &letters, accounting) {
-        Ok(ModelTraceEnd::Evaluated(evaluated)) => *evaluated,
-        Ok(ModelTraceEnd::Stopped(stop)) => {
-            return stopped(expansion_stop(&stop, accounting, *max_candidates), admitted);
-        }
-        Err(refusal) => return stopped(replay_refusal(refusal), admitted),
-    };
+    let evaluator_clause = clause.evaluator_view();
+    let evaluated =
+        match evaluate_model_trace(&system, &payload, &evaluator_clause, &letters, accounting) {
+            Ok(ModelTraceEnd::Evaluated(evaluated)) => *evaluated,
+            Ok(ModelTraceEnd::Stopped(stop)) => {
+                return stopped(expansion_stop(&stop, accounting, *max_candidates), admitted);
+            }
+            Err(refusal) => return stopped(replay_refusal(refusal), admitted),
+        };
     let ModelTraceRun {
         bound_over,
         terminal_state,
@@ -529,6 +554,7 @@ fn run_model(
         decisive,
         mut meter,
         observation,
+        undefined,
         ..
     } = evaluated;
     if let Some(failure) = call_failure {
@@ -539,6 +565,7 @@ fn run_model(
             None,
         ));
     }
+    let undefined = super::super::model_trace::undefined_evaluation(&outcome, undefined);
     let (disposition, _) = super::package_disposition(None, outcome, false);
     let violated = matches!(
         disposition,
@@ -571,12 +598,13 @@ fn run_model(
         },
         &mut meter,
     );
-    let counterexample = super::super::model_trace::model_counterexample(
+    let (disposition, counterexample) = super::super::model_trace::model_counterexample(
         clause,
-        &disposition,
+        disposition,
         payload,
         bound_over,
         terminal_state,
+        undefined,
     );
     let mut report = finished(disposition, (&meter, admitted), None, None);
     report.counterexample = counterexample
@@ -595,6 +623,8 @@ fn decisive_fault(invariant: &'static str) -> Box<ClauseDisposition> {
 /// Re-evaluate the selected false atom with the witness channel, then follow
 /// the actual short-circuit decisions through its admitted expression.
 #[allow(clippy::too_many_arguments)]
+#[deny(clippy::wildcard_enum_match_arm)]
+#[implements("FR-063-AC-7")]
 pub(super) fn decisive_over(
     package: &fsl_package::BarePackage<'_>,
     clause: &CheckedTemporalClause,

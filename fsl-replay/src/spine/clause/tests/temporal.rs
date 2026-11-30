@@ -776,9 +776,9 @@ fn temporal_clock_selections(
             };
             let selected = profiles
                 .iter()
-                .find(|profile| profile.alias == clause.profile.alias)
+                .find(|profile| profile.selection.alias == clause.profile.alias)
                 .expect("the temporal profile is selected");
-            let clock = match selected.identity.as_str() {
+            let clock = match selected.selection.identity.as_str() {
                 "filament.temporal.event-position.false-extension/v1" => {
                     ClockConfiguration::EventPosition {
                         sequence_authority: "counter-event-sequence".into(),
@@ -1141,9 +1141,12 @@ fn observed_temporal_replay_retains_short_incomplete_and_mismatched_values() {
     let insufficient = fsl_eval::temporal::TemporalOutcome::InsufficientData(
         fsl_eval::temporal::InsufficientDataEvaluation {
             at: fsl_eval::temporal::TemporalPosition::new(0),
-            atom: replayed
-                .undefined_locus()
-                .expect("the replay records its checked atom"),
+            atom: filament_checked::model::temporal::FormulaNodeId::from_arena_index(
+                replayed
+                    .undefined_locus()
+                    .expect("the replay records its checked atom")
+                    .index(),
+            ),
             data: fsl_eval::temporal::InsufficientData {
                 count: 1,
                 min_count: 2,
@@ -1377,7 +1380,7 @@ fn observed_replay_request(
         ReplayOverBinding, ReplaySource, ReplayTarget, TracePosition, Witness, WitnessEnvelope,
         WitnessPacket,
     };
-    use fsl_foundation::source::provenance::OccurrenceKey;
+    use filament_semantic_value::provenance::OccurrenceKey;
 
     let (base, packages) = unit_and_packages(OPERATIONS);
     let header = "profile v = \"filament.value.complete/v1\";\n";
@@ -1464,6 +1467,9 @@ fn observed_replay_request(
                 .iter()
                 .position(|node| matches!(node, fsl_semantics::check::FormulaNode::Holds { .. }))
                 .and_then(|index| clause_node.clause().formula().node_id(index))
+                .map(|node| {
+                    filament_checked::model::temporal::FormulaNodeId::from_arena_index(node.index())
+                })
                 .expect("the formula has a holds atom");
             crate::ObservedTemporalKind::UndefinedEvaluation {
                 locus: fsl_eval::temporal::ObservedLocus::Atom(locus),
@@ -1475,6 +1481,9 @@ fn observed_replay_request(
                 .clause()
                 .formula()
                 .node_id(index)
+                .map(|node| {
+                    filament_checked::model::temporal::FormulaNodeId::from_arena_index(node.index())
+                })
                 .expect("the formula node exists");
             crate::ObservedTemporalKind::UndefinedEvaluation {
                 locus: fsl_eval::temporal::ObservedLocus::Atom(locus),
@@ -4373,6 +4382,7 @@ fn indeterminate_and_mixed_clause_runs_rank_by_severity() {
 #[test]
 fn the_undefined_label_is_written_only_for_the_undefined_category() {
     let synthetic = |disposition| ClauseRunReport {
+        binding: None,
         basis: SettlementBasis::Unavailable,
         witness: None,
         state_clause_counterexample: None,
@@ -4419,6 +4429,7 @@ fn the_undefined_label_is_written_only_for_the_undefined_category() {
 
 fn synthetic_report(disposition: ClauseDisposition) -> ClauseRunReport {
     ClauseRunReport {
+        binding: None,
         basis: SettlementBasis::Unavailable,
         witness: None,
         state_clause_counterexample: None,
@@ -5432,7 +5443,7 @@ struct NoLetters;
 impl fsl_eval::model_subject::ModelLetters for NoLetters {
     fn atom(
         &self,
-        _atom: fsl_semantics::check::FormulaNodeId,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
         _instance: &fsl_eval::model_subject::ModelInstance,
         _state: &fsl_eval::simulation::model::ModelSimState,
         _meter: &mut filament_exact::Meter,
@@ -5460,7 +5471,7 @@ impl fsl_eval::model_subject::ModelLetters for NoLetters {
 
     fn reads(
         &self,
-        _atom: fsl_semantics::check::FormulaNodeId,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
     ) -> Result<
         std::collections::BTreeSet<fsl_semantics::check::footprint::SymbolicLocation>,
         fsl_semantics::check::footprint::FootprintRefusal,

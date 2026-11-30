@@ -3,6 +3,7 @@
 //! §15.5's `Retx`, decided by the finite-horizon solver.
 
 use filament_exact::{Cancel, Integer, Rational};
+use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, DispositionKind, Engines, Settlement,
 };
@@ -665,7 +666,10 @@ fn not_markov_evidence_uses_the_actual_filtered_digital_posts() {
         })
         .map(|(_, post)| {
             system
-                .state_key(post, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    post,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .expect("an actual model post-state")
                 .1
         })
@@ -749,7 +753,7 @@ fn free_delays_under_a_workload_are_decided_by_minimum_and_maximum() {
 #[test]
 fn exact_timed_claims_route_to_en5_and_statistical_ones_to_en4() {
     use filament_exact::{Origin, Role};
-    use fsl_foundation::source::provenance::OccurrenceKey;
+    use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_route::request::{items_with_evidence, EvidenceSelection};
     use fsl_semantics::check::{RequirementMap, RequirementRecord};
 
@@ -1630,9 +1634,40 @@ fn long_run_weighting_guards_keep_typed_unsupported_and_deciding_engine() {
             ..
         }
     ));
+    assert_en5_not_yet(&world, &[("DelayLongRun", "FR-186-AC-15 / FSpec FR-407")]);
+}
+
+/// A timed long-run fraction weighted by a reward under every scheduler, whose
+/// walk reaches no undefined read, is a claim form EN-5 does not yet decide:
+/// `unsupported_construct/not-yet-implemented`, never a timed form shape cause.
+#[trace("FR-203-AC-22")]
+#[test]
+fn a_timed_reward_weighted_every_scheduler_long_run_is_not_yet_decided() {
+    let claims = "probabilistic CostLongRun using ev on M over (c: M::Call) under every scheduler on origin \
+         { long_run_fraction holds(c.late) weighted by cost <= 0.5 }\n";
+    let world = retx(GUARD, true, "reward cost on M::Call::send = 1;\n", claims);
+    assert!(matches!(
+        &world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("CostLongRun")
+            .expect("the reward-weighted claim checks")
+            .form,
+        ProbForm::LongRunFraction {
+            weight: Some(Weighting::Reward(_)),
+            ..
+        }
+    ));
+    assert_en5_not_yet(&world, &[("CostLongRun", "FR-203-AC-22")]);
+}
+
+/// Each named claim settles EN-5's `unsupported_construct/not-yet-implemented`
+/// disposition with no terminal, value or witness.
+fn assert_en5_not_yet(world: &World, rows: &[(&str, &str)]) {
+    let model = world.package.graph().probabilistic_model();
     let engines = Engines::fsl().expect("the linked EN-5 engine is admitted");
-    let rows = [("DelayLongRun", "FR-186-AC-15 / FSpec FR-407")];
-    for (name, ownership) in rows {
+    for &(name, ownership) in rows {
         let claim = model.claim(name).expect("the guarded claim checks");
         let item = exact_probabilistic_item(
             fsl_foundation::RequestIndex::new(0),
@@ -1733,7 +1768,7 @@ fn timed_form_shape(
     world: &World,
     claim: &str,
 ) -> (
-    Option<fsl_foundation::source::provenance::OccurrenceKey>,
+    Option<filament_semantic_value::provenance::OccurrenceKey>,
     Option<fsl_semantics::check::ClaimMemberPath>,
 ) {
     match refusal(world, claim) {
@@ -1859,7 +1894,7 @@ fn unsupported_nested_timed_shapes_carry_the_nested_formula_member_path() {
 /// is `9/10`: `>= 0.99` is refuted on it and `>= 0.9` is proved by it.
 #[trace("TC-1288", "FR-498-AC-8", "FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3495: a window form that is not a deadline event reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3324: a window form that is not a deadline event reads the window monitor; incomplete until it is built"]
 fn a_bounded_nested_punctual_claim_settles_an_exact_verdict() {
     let claim = |name: &str, bound: &str| {
         format!(
@@ -1928,7 +1963,7 @@ fn a_bounded_nested_punctual_claim_settles_an_exact_verdict() {
         .expect("a replayed witness");
     assert_eq!(
         witness.evidence().item,
-        fsl_replay::probabilistic_claim_identity(selected).expect("an obligation identity")
+        claim_identity(selected).expect("an obligation identity")
     );
     let reported = refuted.claim.as_ref().expect("the record names its claim");
     let locus = fsl_replay::claim_locus_wire(reported).expect("a wire locus");
@@ -2140,7 +2175,7 @@ fn assert_forged_initial_values_rejected(
         .iter()
         .position(|row| row["value"] == text(&exact))
         .expect("the initial state's value");
-    let identity = fsl_replay::probabilistic_claim_identity(
+    let identity = claim_identity(
         world
             .package
             .graph()
@@ -2152,8 +2187,7 @@ fn assert_forged_initial_values_rejected(
     for value in forged {
         let mut altered = document.clone();
         altered["values"][initial_row]["value"] = text(value);
-        let checked = fsl_replay::check_probability_certificate_document(
-            &world.system(),
+        let checked = world.checker().check_document(
             world.package.graph().probabilistic_model().claims(),
             &identity,
             &serde_json::to_vec(&altered).expect("serializes"),
@@ -2333,6 +2367,83 @@ fn pair_claim(name: &str, bound: &str) -> String {
         "probabilistic {name} using ev on M over (c: M::Call) under Share on origin \
          {{ probability {bound} [ eventually[0 ms, 3 ms] holds(c.late) ] }}\n"
     )
+}
+
+/// FR-204-AC-19's literal population shape: two `Node` objects, each with a
+/// `fire` identity, and `G` enabled only for `n1`.
+fn pair_population(claims: &str) -> World {
+    let document = String::from_utf8(timed_world::scoped_document(
+        &["x"],
+        &[("fire", &["phase", "late"]), ("G", &["phase", "inflight"])],
+    ))
+    .expect("the timed fixture is UTF-8")
+    .replace("Call", "Node")
+    .into_bytes();
+    timed_world::world_armed(
+        &document,
+        PROFILES,
+        &format!(
+            "{}\
+             pre Gfire using v on M::Node::fire {{ self.phase = 0 }}\n\
+             post Pfire using v on M::Node::fire {{ self.phase = 1 and self.late = true }}\n\
+             pre GG using v on M::Node::G {{ self.phase = 0 and self.inflight }}\n\
+             post PG using v on M::Node::G {{ self.phase = 1 and self.inflight = false }}\n\
+             time invariant Wait when {{ self.phase = 0 }} {{ self.x <= 3 ms }}\n\
+             delay M::Node::fire ~ discrete {{ 2 ms: 1 }};\n\
+             delay M::Node::G ~ discrete {{ 2 ms: 1, 3 ms: 1 }};\n\
+             workload Share on M {{ weight Node::fire = 4; weight Node::G = 1; }}\n\
+             {claims}",
+            timed_world::DENSE,
+        ),
+        &["n1", "n2"],
+        &["n1"],
+    )
+}
+
+/// FR-204-AC-19 reads the named population without binding one of its members.
+fn pair_population_claim(name: &str, bound: &str) -> String {
+    format!(
+        "probabilistic {name} using ev on M under Share on origin {{ probability {bound} [ \
+         eventually[0 ms, 3 ms] holds(exists(o in allInstances<M::Node>(M::calls) : o.late)) ] }}\n"
+    )
+}
+
+fn pair_bound_claim(name: &str, bound: &str) -> String {
+    format!(
+        "probabilistic {name} using ev on M over (c: M::Node) under Share on origin {{ \
+         probability {bound} [ eventually[0 ms, 3 ms] holds(c.late) ] }}\n"
+    )
+}
+
+/// FR-204-AC-19's population predicate is available to a probabilistic claim.
+#[trace("TC-3205", "FR-204-AC-19")]
+#[test]
+fn no_over_population_predicate_is_admitted() {
+    let claim = pair_population_claim("AnyFire", ">= 0.9");
+    let world = pair_population(&claim);
+    let record = settle_trio(&world, "AnyFire", None);
+    assert_eq!(exact_value(&record), ratio(1, 1));
+}
+
+/// FR-204-AC-19 binds one of the two live objects without collapsing its
+/// product root into the other object's root.
+#[trace("TC-3205", "FR-204-AC-19")]
+#[test]
+fn over_claim_builds_one_root_per_population_instance() {
+    let claim = pair_bound_claim("OneNode", ">= 0.45");
+    let world = pair_population(&claim);
+    let built = build(&world, "OneNode");
+    let Ok(ProbBuild::Built(product)) = built else {
+        if let Err(ProductRefusal::NotMarkov(cause)) = &built {
+            panic!(
+                "NotMarkov at {:?} draw {:?} random {:?} yielded {} post states",
+                cause.transition, cause.drawn_transition, cause.random, cause.post_states,
+            );
+        }
+        panic!("expected a product, got a refusal");
+    };
+    assert_eq!(product.initial.len(), 2);
+    assert_ne!(product.initial[0].2, product.initial[1].2);
 }
 
 /// FR-204-AC-19 (TC-3205): the weight of an operation is divided among its

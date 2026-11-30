@@ -354,7 +354,11 @@ impl SubjectSystem for ModelSystem<'_> {
         &self,
         state: &ModelSimState,
     ) -> Result<(Vec<u8>, crate::simulation::StateKey), EncodingRefusal> {
-        ModelSystem::state_key(self, state, fsl_foundation::IdentityLimits::default())
+        ModelSystem::state_key(
+            self,
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
     }
 
     fn canonical_state_key(&self, state: &ModelSimState) -> Result<StateKey, EncodingRefusal> {

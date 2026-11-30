@@ -280,7 +280,7 @@ impl ModelCheckItem<'_> {
                 // (FR-940).
                 let occurrence = match subject.simulation.source_package() {
                     Some(package) => invariant_root(package, *clause)?,
-                    None => fsl_foundation::source::provenance::OccurrenceKey::new(
+                    None => filament_semantic_value::provenance::OccurrenceKey::new(
                         clause.node.clone(),
                         clause.claim.clone(),
                     ),
@@ -317,17 +317,16 @@ impl ModelCheckItem<'_> {
                     subject.simulation.source_package(),
                     subject.simulation.admitted_package(),
                 ) {
-                    (Some(package), _) => ClauseIdentity::resolve(
+                    (Some(package), _) => ClauseIdentity::resolve_for_run(
+                        &subject.simulation,
                         package,
-                        subject.simulation.packages,
                         clause,
                         temporal_clock_selections,
                         cancel,
-                        subject.simulation.emit,
                     )?,
                     (None, Some(admitted)) => ClauseIdentity::of_admitted(
                         &fsl_package::BarePackage::new(admitted),
-                        clause,
+                        &clause.evaluator_view(),
                     )?,
                     (None, None) => {
                         return Err(ItemRefusal::Fault(InternalFault::new(
@@ -337,6 +336,7 @@ impl ModelCheckItem<'_> {
                     }
                 };
                 let over = &clause.over().1;
+                let evaluator_clause = clause.evaluator_view();
                 // FR-125: the one derive of the claim's instances. A claim
                 // with none lists none here; the engine settles the typed
                 // empty case (`NoInitialState`, `NoInstance`) itself.
@@ -362,9 +362,12 @@ impl ModelCheckItem<'_> {
                             }
                             _ => Vec::new(),
                         };
-                        let context =
-                            StateContext::clause(clause, identity.occurrence().clone(), binding);
-                        let translation = if closure_shape(clause).is_some() {
+                        let context = StateContext::clause(
+                            &evaluator_clause,
+                            identity.occurrence().clone(),
+                            binding,
+                        );
+                        let translation = if closure_shape(&evaluator_clause).is_some() {
                             // FR-338: a protocol subject's steps do not all
                             // count, so its bounded `on each` has no
                             // canonical translation (the producer refuses it
@@ -374,22 +377,29 @@ impl ModelCheckItem<'_> {
                             {
                                 return Err(TranslationRefusal::NotTranslated(NotTranslated).into());
                             }
-                            Translation::Bounded(BoundedTranslation::clause(clause, &context)?)
+                            Translation::Bounded(BoundedTranslation::clause(
+                                &evaluator_clause,
+                                &context,
+                            )?)
                         } else if let Some(tp4) =
                             tp4.filter(|_| clause.property_form() == Some(PropertyForm::Liveness))
                         {
                             let automaton = match tp4.subject_kind {
                                 SubjectKind::Ordinary => {
-                                    translate(clause, tp4.max_automaton_states)
+                                    translate(&evaluator_clause, tp4.max_automaton_states)
                                 }
                                 SubjectKind::Protocol => {
-                                    translate_counted(clause, tp4.max_automaton_states)
+                                    translate_counted(&evaluator_clause, tp4.max_automaton_states)
                                 }
                             }
                             .map_err(ItemRefusal::Automaton)?;
                             if automaton.kind() == AutomatonKind::Liveness {
-                                let keys = BuchiStates::clause(clause, &context, tp4.subject_kind)
-                                    .map_err(ItemRefusal::Translation)?;
+                                let keys = BuchiStates::clause(
+                                    &evaluator_clause,
+                                    &context,
+                                    tp4.subject_kind,
+                                )
+                                .map_err(ItemRefusal::Translation)?;
                                 Translation::Liveness(Box::new(LivenessTranslation {
                                     automaton,
                                     keys,
@@ -399,21 +409,24 @@ impl ModelCheckItem<'_> {
                                 // liveness-form formula into the safety
                                 // fragment; its replay form is the safety one.
                                 Translation::Safety(SafetyTranslation::reachable_invariant(
-                                    clause, &context,
+                                    &evaluator_clause,
+                                    &context,
                                 )?)
                             }
                         } else if let Some(tp4) = tp4.filter(|_| {
-                            invariant_atom(clause).is_none() && is_safety_translated(clause)
+                            invariant_atom(&evaluator_clause).is_none()
+                                && is_safety_translated(&evaluator_clause)
                         }) {
                             // An infinite-trace TP-3 clause under either
                             // activation, over either subject kind.
                             Translation::Monitored(
-                                SafetyStates::clause(clause, &context, tp4.subject_kind)
+                                SafetyStates::clause(&evaluator_clause, &context, tp4.subject_kind)
                                     .map_err(ItemRefusal::Translation)?,
                             )
                         } else {
                             Translation::Safety(SafetyTranslation::reachable_invariant(
-                                clause, &context,
+                                &evaluator_clause,
+                                &context,
                             )?)
                         };
                         Ok(Instance {
@@ -439,7 +452,7 @@ impl ModelCheckItem<'_> {
 pub fn invariant_root(
     package: &fsl_package::CheckedPackage,
     clause: InvariantClause<'_>,
-) -> Result<fsl_foundation::source::provenance::OccurrenceKey, ClauseRootRefusal> {
+) -> Result<filament_semantic_value::provenance::OccurrenceKey, ClauseRootRefusal> {
     package
         .graph()
         .state_clauses()
@@ -450,7 +463,7 @@ pub fn invariant_root(
                 && candidate.claim() == clause.claim
         })
         .map(|found| {
-            fsl_foundation::source::provenance::OccurrenceKey::new(
+            filament_semantic_value::provenance::OccurrenceKey::new(
                 found.identity(),
                 found.claim().clone(),
             )

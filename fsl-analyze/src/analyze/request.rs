@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use fsl_foundation::source::provenance::{OccurrenceKey, RawSourceRef};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::{Candidate, EvidenceKind};
@@ -382,6 +383,9 @@ pub struct TemporalItem {
     pub max_store_buffer: Option<u64>,
     /// FR-225's `max_messages`; EN-1's default when absent.
     pub max_messages: Option<u64>,
+    /// The most live instances one activation holds (FSpec FR-428); EN-1's
+    /// default when absent.
+    pub max_live_instances: Option<u64>,
 }
 
 /// FSL FR-1033: a protocol subject as a request binds it (FSpec FR-433's
@@ -395,12 +399,28 @@ pub struct ProtocolBinding {
     pub over: Option<(String, String)>,
     /// Each static role's binding.
     pub roles: Vec<fsl_eval::model_subject::RoleBinding>,
+    /// Typed Quire RoleAssignment provenance for roles selected by the caller.
+    /// These records are not authority claims and do not alter FSL semantics.
+    pub quire_assignments: Vec<QuireRoleAssignmentBinding>,
     /// Each symbolic capacity's binding.
     pub capacities: Vec<fsl_eval::model_subject::CapacityBinding>,
     /// The request's `memory` selection (FR-219).
     pub memory: Vec<fsl_eval::simulation::protocol::MemorySelection>,
     /// The effective model of each outermost `parallel`, by scoped path.
-    pub effective: Vec<(String, fsl_foundation::MemoryModelName)>,
+    pub effective: Vec<(String, filament_semantic_value::memory::MemoryModelName)>,
+}
+
+/// One Quire RoleAssignment carried beside its FSL role binding.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct QuireRoleAssignmentBinding {
+    /// The checked FSL role this provenance accompanies.
+    pub role: String,
+    /// The expected RoleSpec supplied independently of the assignment.
+    pub expected_role_spec: super::document::QuireIdentity,
+    /// The selected scope supplied independently of the assignment.
+    pub selected_scope: super::document::QuireIdentity,
+    /// The already-resolved Quire inputs and PLAT-1864 classification.
+    pub assignment: super::document::QuireRoleAssignmentSelection,
 }
 
 impl Default for TemporalItem {
@@ -426,6 +446,7 @@ impl Default for TemporalItem {
             protocol: None,
             max_store_buffer: None,
             max_messages: None,
+            max_live_instances: None,
         }
     }
 }
@@ -442,7 +463,7 @@ pub struct ProbabilisticItem {
     /// Statistical seed; absent for exact evidence.
     pub seed: Option<u64>,
     /// Statistical sampler; absent for exact evidence.
-    pub sampler: Option<fsl_foundation::selection::DefinitionRef>,
+    pub sampler: Option<filament_semantic_value::selection::DefinitionRef>,
     /// Maximum sampled witnesses retained.
     pub max_witnesses: Option<u32>,
     /// Number of workers requested for a statistical run (FR-331), when set.
@@ -482,6 +503,7 @@ impl ProbabilisticLimits {
     /// `statistical.*` for a statistical one. A bound the item also states is
     /// refused before this runs, so no bound is overridden here.
     #[must_use]
+    #[implements("FR-255-AC-49")]
     pub fn under(self, engines: &super::EngineBounds) -> Self {
         use fsl_foundation::Setting as S;
         let narrow = |bound: u64| usize::try_from(bound).unwrap_or(usize::MAX);
@@ -500,6 +522,12 @@ impl ProbabilisticLimits {
                 Self::Statistical(limits)
             }
             Self::Exact(mut limits) => {
+                if let Some(bound) = engines.get(S::CertificateCheckMaxCertificateBytes) {
+                    limits.document.bytes = bound;
+                }
+                if let Some(bound) = engines.get(S::CertificateCheckMaxWorkingBytes) {
+                    limits.document.storage_bytes = bound;
+                }
                 if let Some(bound) = engines.get(S::ExactProbMaxStates) {
                     limits.model.limits.max_states = narrow(bound);
                 }
@@ -568,7 +596,7 @@ pub fn analyze(
     fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
 > {
     analyze_bound(
-        &super::RunInput::source(package),
+        super::RunInput::source(package),
         &request.binding,
         &request.provision,
         &request.items,
@@ -587,7 +615,7 @@ pub fn analyze(
 /// composition) instead of the run's.
 #[implements("FR-281-AC-9", "FR-281-AC-20")]
 pub(crate) fn analyze_bound<'a>(
-    analysis: &super::RunInput<'a>,
+    analysis: super::RunInput<'a>,
     binding: &super::SubjectBinding<'_>,
     provision: &SourceProvision,
     requested: &[NegotiatedItem],
@@ -652,7 +680,9 @@ pub(crate) fn analyze_bound<'a>(
     admission.map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Binding(failure)))?;
     check_provision(package, provision)
         .map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Provision(failure)))?;
-    let shared = read.as_ref().map(crate::provider::Shared::of);
+    let shared = read
+        .as_ref()
+        .map(|read| crate::provider::Shared::of(read, binding.packages, &selections));
     let own = match &read {
         Some(read) => super::DocumentGraphs::of_bytes(read.emission().package().bytes()),
         None => Err(super::GraphUnavailable::of_not_admitted(own_refusal)),
@@ -697,6 +727,10 @@ pub(crate) fn analyze_bound<'a>(
             )));
         }
     }
+    // The run's own items borrow that one read for their root lookups
+    // (FR-940 "A refused read of the compiled package").
+    let mut own_run: super::RunInput<'_> = analysis;
+    own_run.model.source_read = shared.map(|shared| shared.read);
     let component_runs: BTreeMap<RequestIndex, super::RunInput<'_>> = components
         .iter()
         .map(|(index, package)| (*index, super::RunInput::source(package)))
@@ -705,7 +739,7 @@ pub(crate) fn analyze_bound<'a>(
         .iter()
         .map(|item| match component_runs.get(&item.item.request_index) {
             Some(component) => work(component, binding, provision, item, engines, limits, None),
-            None => work(analysis, binding, provision, item, engines, limits, shared),
+            None => work(&own_run, binding, provision, item, engines, limits, shared),
         })
         .collect::<Vec<_>>();
     let requirements = items
@@ -851,7 +885,7 @@ pub(super) fn dependency_wires(
 
 pub(crate) fn simulation<'a>(
     input: &fsl_eval::simulation::model::ModelCheckInput<'a>,
-    binding: &'a super::SubjectBinding<'a>,
+    binding: &super::SubjectBinding<'a>,
     limits: &super::AnalyzeLimits,
 ) -> fsl_eval::simulation::model::ModelSimulationRequest<'a> {
     fsl_eval::simulation::model::ModelSimulationRequest {
@@ -953,7 +987,7 @@ fn probability_work<'a>(
 fn checked_v2_package(
     shared: Option<crate::provider::Shared<'_>>,
 ) -> Option<Box<filament_contract_model::CheckedPackageV2>> {
-    shared.map(|shared| Box::new(shared.admitted.clone()))
+    shared.map(|shared| Box::new(shared.read.admitted().clone()))
 }
 
 /// The role of `protocol` named `name`. Only a role of that protocol
@@ -1134,6 +1168,8 @@ pub(super) fn protocol_analysis_item<'a>(
 
 #[implements("FSpec-FR-348-AC-3")]
 #[implements("FSpec-FR-290-AC-14")]
+#[implements("FR-940-AC-54")]
+#[implements("FR-940-AC-55")]
 #[ix_trace_rs::string_edge]
 fn work<'a>(
     analysis: &'a super::RunInput<'a>,
@@ -1563,7 +1599,7 @@ fn work<'a>(
                     | ItemForm::Hybrid(_)
                     | ItemForm::Composition(_),
                 )
-                | None => TemporalItem::default(),
+                | None => limits.engines.temporal_item(),
             };
             super::invariant_item::invariant_item(
                 analysis,
@@ -1597,11 +1633,27 @@ fn work<'a>(
             .map(|routed| routed.with_options(item.options.backend_options.clone()));
             let selection =
                 fsl_replay::contract_check::select_contract(package, &item.claim).map(|claim| {
+                    let abstract_subject = match (claim.subject(), item.form.as_ref()) {
+                        (
+                            fsl_replay::contract_check::ContractSubject::Simulation { .. },
+                            Some(ItemForm::Temporal(form)),
+                        ) => Some(crate::contract_check::AbstractSubject {
+                            package,
+                            initial: form.abstract_initial.clone().unwrap_or_default(),
+                        }),
+                        _ => None,
+                    };
+                    let contract_input = (claim.refusal()
+                        == Some(
+                            fsl_replay::contract_check::ContractCheckUnsupported::NoContractLevelReading,
+                        ))
+                    .then_some(crate::contract_check::ContractInput::NotStepSimulatable);
                     crate::contract_check::ContractRequest {
-                        package,
+                        package: Some(package),
+                        input: contract_input,
                         claim,
                         subject: simulation(input, binding, limits),
-                        abstract_subject: None,
+                        abstract_subject,
                         max_cases: item.options.max_cases,
                     }
                 });
@@ -1617,14 +1669,30 @@ fn work<'a>(
                 &item.claim,
             )
         }
-        None if item.kind == Capability::OperationContract => {
+        Some(ItemForm::Temporal(_)) | None if item.kind == Capability::OperationContract => {
             let selection =
                 fsl_replay::contract_check::select_contract(package, &item.claim).map(|claim| {
+                    let abstract_subject = match (claim.subject(), item.form.as_ref()) {
+                        (
+                            fsl_replay::contract_check::ContractSubject::Simulation { .. },
+                            Some(ItemForm::Temporal(form)),
+                        ) => Some(crate::contract_check::AbstractSubject {
+                            package,
+                            initial: form.abstract_initial.clone().unwrap_or_default(),
+                        }),
+                        _ => None,
+                    };
+                    let contract_input = (claim.refusal()
+                        == Some(
+                            fsl_replay::contract_check::ContractCheckUnsupported::NoContractLevelReading,
+                        ))
+                    .then_some(crate::contract_check::ContractInput::NotStepSimulatable);
                     crate::contract_check::ContractRequest {
-                        package,
+                        package: Some(package),
+                        input: contract_input,
                         claim,
                         subject: simulation(input, binding, limits),
-                        abstract_subject: None,
+                        abstract_subject,
                         max_cases: item.options.max_cases,
                     }
                 });
@@ -1704,6 +1772,19 @@ fn work<'a>(
         }
         _ if item.kind == Capability::GlobalConformance => {
             Some(crate::protocol_analysis::manifest::BACKEND_ID)
+        }
+        Some(ItemForm::Temporal(_))
+            if item.kind == Capability::OperationContract
+                && fsl_replay::contract_check::select_contract(package, &item.claim)
+                    .is_ok_and(|claim| {
+                        claim.form() == fsl_replay::contract_check::ContractForm::Simulation
+                            || claim.refusal()
+                                == Some(
+                                    fsl_replay::contract_check::ContractCheckUnsupported::NoContractLevelReading,
+                                )
+                    }) =>
+        {
+            Some(crate::contract_check::manifest::BACKEND_ID)
         }
         Some(ItemForm::Temporal(_)) if super::document::is_state_graph(package, &item.claim) => {
             Some(if super::document::timed(package) && !digital {
@@ -1830,10 +1911,7 @@ pub(super) fn contract_checker_bound<'a>(
 /// occurrence none of that node's declarations owns. Structurally equal
 /// declarations share one node, so the whole key (node, `claim`, ordinal)
 /// is matched against every declaration of the node, never the first.
-fn names_other_occurrence(
-    graph: &fsl_semantics::check::CheckedGraph,
-    claim: &OccurrenceKey,
-) -> bool {
+fn names_other_occurrence(graph: &fsl_semantics::CheckedGraph, claim: &OccurrenceKey) -> bool {
     let temporal = || {
         graph
             .temporal_clauses()
@@ -1959,7 +2037,7 @@ mod tests {
                 method: Some(fsl_replay::statistical::StatisticalMethod::Okamoto),
                 seed: Some(7),
                 sampler: Some(
-                    fsl_foundation::selection::DefinitionRef::new(
+                    filament_semantic_value::selection::DefinitionRef::new(
                         "agent-ix",
                         "filament.simulation.sampler/v1",
                     )

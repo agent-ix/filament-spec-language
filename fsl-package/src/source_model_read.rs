@@ -24,7 +24,7 @@ use filament_contract_model::{
 use filament_exact::{EffectiveId, Integer, IntegerInterval, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_semantics::check::{
-    package_of_source_rows, source_identity, source_type_node_key, SourceRowObject,
+    package_of_source_rows, source_identity, source_type_node_key, SourceRowField, SourceRowObject,
     SourceRowOperation, SourceRowParameter,
 };
 use fsl_semantics::model::domain_package::{DomainPackage, OperationEffect, ValueTypeRef};
@@ -275,6 +275,7 @@ impl BarePackage<'_> {
                 name: row.source_identity.to_string(),
                 abstract_type: row.is_abstract,
                 supertypes,
+                fields: Vec::new(),
                 operations: Vec::new(),
             });
             unit.rows.push(index);
@@ -352,54 +353,25 @@ impl BarePackage<'_> {
         for unit in units {
             for ((object, row_index), node) in unit.objects.iter().zip(&unit.rows).zip(&unit.nodes)
             {
-                let row = &rows[*row_index];
-                let facts = &member_facts[*row_index];
-                let mut fields = Vec::new();
-                for (member, fact) in row.members.iter().zip(facts) {
-                    // The effective row also carries inherited members. An
-                    // original identity equal to this object's canonical
-                    // direct field key is the producer's ownership fact.
-                    let direct_identity =
-                        format!("ix://{}/{}/{}", unit.identity, object.name, member.name);
-                    if fact.original_member_identity.as_ref() != direct_identity {
-                        continue;
-                    }
-                    let Some(exact_type) = fact.value_type.as_ref() else {
-                        // Clock entries have no Exact value type.
-                        continue;
-                    };
-                    let Some(type_node) = member.type_node.as_ref() else {
-                        return Err(SourceModelFault::UnreadField {
-                            field: member.name.to_string(),
-                            node: node.clone(),
-                        });
-                    };
-                    let checked_type =
-                        declared_value_type(&types, type_node).map_err(|fault| match fault {
-                            TypeError::Unsupported => SourceModelFault::UnreadField {
-                                field: member.name.to_string(),
-                                node: node.clone(),
-                            },
-                            TypeError::Fault(fault) => SourceModelFault::FieldTypeFault {
-                                node: node.clone(),
-                                fault,
-                            },
-                        })?;
-                    if &checked_type != exact_type {
-                        return Err(SourceModelFault::FieldTypeFault {
-                            node: node.clone(),
-                            fault: InternalFault::new(
-                                "FR-531",
-                                "source-object-member-exact-type-agrees",
-                            ),
-                        });
-                    }
-                    fields.push(filament_semantic_value::declaration::FieldDeclaration::new(
-                        member.name.as_ref(),
-                        exact_type.clone(),
-                        fact.presence,
-                    ));
-                }
+                let fields = direct_fields(
+                    &types,
+                    &unit.identity,
+                    &object.name,
+                    &rows[*row_index],
+                    &member_facts[*row_index],
+                    node,
+                )?
+                .into_iter()
+                // Clock places are carried by the timed model rather than the
+                // value type environment, as S3's declarations carry them.
+                .filter_map(|(name, value_type, presence)| {
+                    Some(filament_semantic_value::declaration::FieldDeclaration::new(
+                        &name,
+                        value_type?,
+                        presence,
+                    ))
+                })
+                .collect();
                 let supertypes = object
                     .supertypes
                     .iter()
@@ -458,11 +430,26 @@ impl BarePackage<'_> {
         };
         let source_type_keys = source_object_declaration_keys(&units);
         let operation_effect_rows = package.operation_effect_rows();
+        let member_facts = supply.identities.source_object_member_facts();
         let mut model = SourceModel::default();
         for mut unit in units {
-            let unit_rows = unit.rows.iter().map(|&index| &rows[index]);
-            for (object, row) in unit.objects.iter_mut().zip(unit_rows) {
+            for (object, &index) in unit.objects.iter_mut().zip(&unit.rows) {
+                let row = &rows[index];
                 let node = &row.structural_node;
+                object.fields = direct_fields(
+                    &types,
+                    &unit.identity,
+                    &object.name,
+                    row,
+                    &member_facts[index],
+                    node,
+                )?
+                .into_iter()
+                .map(|(name, value_type, presence)| match value_type {
+                    Some(value_type) => SourceRowField::declared(name, presence, &value_type),
+                    None => SourceRowField::clock(name, presence),
+                })
+                .collect();
                 for operation in &row.operations {
                     let name = operation
                         .identity
@@ -526,6 +513,60 @@ impl BarePackage<'_> {
         }
         Ok(model)
     }
+}
+
+/// The fields a source-object row's type declares itself, in row order:
+/// each field's name, checked type and presence. A clock entry has no Exact
+/// value type and is given as `None`. The effective row also carries
+/// inherited members; an original identity equal to this object's canonical
+/// direct field key is the producer's ownership fact.
+fn direct_fields(
+    types: &TypeReader<'_>,
+    unit: &str,
+    object: &str,
+    row: &filament_contract_model::SelectedSourceObjectRow,
+    facts: &[crate::SourceObjectMemberFacts],
+    node: &CheckedNodeId,
+) -> Result<Vec<(String, Option<ValueType>, filament_exact::Presence)>, SourceModelFault> {
+    let mut fields = Vec::new();
+    for (member, fact) in row.members.iter().zip(facts) {
+        let direct_identity = format!("ix://{unit}/{object}/{}", member.name);
+        if fact.original_member_identity.as_ref() != direct_identity {
+            continue;
+        }
+        let Some(exact_type) = fact.value_type.as_ref() else {
+            fields.push((member.name.to_string(), None, fact.presence));
+            continue;
+        };
+        let Some(type_node) = member.type_node.as_ref() else {
+            return Err(SourceModelFault::UnreadField {
+                field: member.name.to_string(),
+                node: node.clone(),
+            });
+        };
+        let checked_type = declared_value_type(types, type_node).map_err(|fault| match fault {
+            TypeError::Unsupported => SourceModelFault::UnreadField {
+                field: member.name.to_string(),
+                node: node.clone(),
+            },
+            TypeError::Fault(fault) => SourceModelFault::FieldTypeFault {
+                node: node.clone(),
+                fault,
+            },
+        })?;
+        if &checked_type != exact_type {
+            return Err(SourceModelFault::FieldTypeFault {
+                node: node.clone(),
+                fault: InternalFault::new("FR-531", "source-object-member-exact-type-agrees"),
+            });
+        }
+        fields.push((
+            member.name.to_string(),
+            Some(exact_type.clone()),
+            fact.presence,
+        ));
+    }
+    Ok(fields)
 }
 
 /// The source declarations effect frames can name, keyed by their admitted
@@ -976,6 +1017,7 @@ mod tests {
                 name: "Call".into(),
                 abstract_type: false,
                 supertypes: Vec::new(),
+                fields: Vec::new(),
                 operations: vec![SourceRowOperation {
                     name: "send".into(),
                     parameters: Vec::new(),

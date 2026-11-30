@@ -188,6 +188,8 @@ fn diagnostic(value: &Diagnostic) -> types::Diagnostic<'_> {
 #[implements("FR-026-AC-3")]
 #[implements("FR-026-AC-4")]
 #[implements("FR-267-AC-35")]
+#[implements("FR-267-AC-36")]
+#[implements("FR-267-AC-37")]
 #[ix_trace_rs::string_edge]
 pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_json::Error> {
     let (stage, details) = match &error.cause {
@@ -320,13 +322,20 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         | RunCause::OverrideUnapplied { .. }
         | RunCause::OutputExists { .. }
         | RunCause::ExtractionRequiresRun => (types::Stage::Request, types::Details::Empty {}),
-        RunCause::TransferSelection { stage, details, .. } => (
+        RunCause::TransferSelection {
+            stage,
+            member,
+            details,
+            ..
+        } => (
             types::Stage::SpineRun(stage),
-            if details.is_empty() {
-                types::Details::Empty {}
+            // FR-267: `details` is an object; a refusal with no context of
+            // its own names its locus (FR-1031).
+            types::Details::Object(if details.is_empty() {
+                serde_json::Map::from_iter([("path".to_owned(), Value::String(member.clone()))])
             } else {
-                types::Details::Object(details.clone())
-            },
+                details.clone()
+            }),
         ),
         RunCause::ExtensionCatalog(_) | RunCause::UnknownExtensionCapability(_) => (
             types::Stage::Spine(fsl_replay::spine::SpineStage::Forms),
@@ -443,10 +452,28 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         | RunCause::AnalyzeRefused(_)
         | RunCause::AnalyzeEmission(_)
         | RunCause::MonitorRefused(_)
-        | RunCause::TlCorrespondence { .. }
         | RunCause::IntegerDivisionLaw { .. }
-        | RunCause::TlClause { .. }
         | RunCause::TlSubject(_) => (types::Stage::Request, types::Details::Empty {}),
+        RunCause::TlCorrespondence { value } => (
+            types::Stage::Request,
+            types::Details::Object(serde_json::Map::from_iter([
+                (
+                    "member".to_owned(),
+                    Value::String("tl_lowering.correspondence".to_owned()),
+                ),
+                ("value".to_owned(), Value::String(value.clone())),
+            ])),
+        ),
+        RunCause::TlClause { name } => (
+            types::Stage::Request,
+            types::Details::Object(serde_json::Map::from_iter([
+                (
+                    "member".to_owned(),
+                    Value::String("tl_lowering.clause".to_owned()),
+                ),
+                ("name".to_owned(), Value::String(name.clone())),
+            ])),
+        ),
         RunCause::AnalyzePackage { pointer, .. } => (
             types::Stage::Request,
             pointer
@@ -552,16 +579,22 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             },
         ),
     };
-    let failure = types::Failure {
+    let mut failure = types::Failure {
         format: types::Format::RunResult,
         stage,
         code: error.cause.code().as_str(),
         cause: match &error.cause {
+            // FSpec FR-500 "One edition": every route's edition refusal has
+            // this one cause, whichever layer found it.
+            _ if error.cause.code() == fsl_foundation::Code::UnknownEdition => {
+                Some("unsupported-selection")
+            }
+            RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
             RunCause::AnalyzePackage { cause, .. } => cause.as_deref(),
             RunCause::Spine(failure) => failure.refusal.cause(),
             RunCause::Replay(failure) => {
                 if replay_unknown_edition_details(&failure.refusal).is_some() {
-                    None
+                    Some("unsupported-selection")
                 } else {
                     failure.refusal.cause()
                 }
@@ -621,6 +654,19 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         details,
         basis: "unavailable",
     };
+    // FR-267: the one `null` is an `unsupported_projection`/`unbounded-extent`
+    // refusal at stage `check` with no imported-source context; the `/2` reader
+    // allows that row `null` or the imported-source object, never `{}`.
+    let null_row = failure.code == "unsupported_projection"
+        && failure.cause == Some("unbounded-extent")
+        && matches!(
+            failure.stage,
+            types::Stage::Spine(fsl_replay::spine::SpineStage::Check)
+                | types::Stage::SpineRun("check")
+        );
+    if matches!(failure.details, types::Details::Empty {}) && null_row {
+        failure.details = types::Details::Null;
+    }
     if artifact {
         serde_json::to_value(types::ArtifactFailure {
             failure,
@@ -1458,7 +1504,7 @@ mod tests {
         use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
         use fsl_semantics::model::refusal::OfferedSelection;
 
-        let expected = fsl_semantics::model::domain_package::DomainPackageRef {
+        let expected = filament_checked::model::domain_package::DomainPackageRef {
             identity: "test/orders".to_owned(),
         };
         let model = RunError {
@@ -1688,6 +1734,84 @@ mod tests {
             );
         }
         assert_eq!(Category::most_severe(std::iter::empty()), None);
+    }
+
+    /// FR-267-AC-36: every command error a payload-free or simply built
+    /// `RunCause` writes reads back through the strict `/2` reader as a
+    /// command error whose `details` is an object. The table lists the
+    /// causes that write no context of their own (`{}`) and the three whose
+    /// context this requirement names.
+    #[trace("TC-2602", "FR-267-AC-36")]
+    #[test]
+    fn every_buildable_run_cause_writes_a_readable_command_error() {
+        let causes = [
+            (RunCause::ClocksGivenTwice, serde_json::json!({})),
+            (RunCause::OutputGivenTwice, serde_json::json!({})),
+            (RunCause::ExtractionRequiresRun, serde_json::json!({})),
+            (RunCause::ExtractionPackageConflict, serde_json::json!({})),
+            (RunCause::EmptyCompileProgram, serde_json::json!({})),
+            (RunCause::AnalyzeFault, serde_json::json!({})),
+            (RunCause::MonitorFault, serde_json::json!({})),
+            (RunCause::MonitorCancelled, serde_json::json!({})),
+            (RunCause::ItemsFault, serde_json::json!({})),
+            (
+                RunCause::TlFault("broken".to_owned()),
+                serde_json::json!({}),
+            ),
+            (
+                RunCause::ExtensionCatalog("x".to_owned()),
+                serde_json::json!({}),
+            ),
+            (
+                RunCause::UnknownExtensionCapability("x".to_owned()),
+                serde_json::json!({}),
+            ),
+            (
+                RunCause::OutputExists {
+                    path: std::path::PathBuf::from("out.json"),
+                },
+                serde_json::json!({}),
+            ),
+            (
+                RunCause::IntegerDivisionLaw {
+                    member: "integer_division".to_owned(),
+                    value: "round".to_owned(),
+                },
+                serde_json::json!({}),
+            ),
+            (
+                RunCause::TlCorrespondence {
+                    value: "mltl.closed-trace/v2".to_owned(),
+                },
+                serde_json::json!({
+                    "member": "tl_lowering.correspondence",
+                    "value": "mltl.closed-trace/v2"
+                }),
+            ),
+            (
+                RunCause::TlClause {
+                    name: "Nothing".to_owned(),
+                },
+                serde_json::json!({"member": "tl_lowering.clause", "name": "Nothing"}),
+            ),
+        ];
+        for (cause, details) in causes {
+            let label = cause.to_string();
+            let failure = RunError {
+                cause,
+                sources: crate::Sources::default(),
+            };
+            let document = error(&failure, false).expect("the command error writes");
+            assert_eq!(document["details"], details, "{label}: {document}");
+            let bytes = fsl_foundation::canonical_json::encode(&document).expect("canonical");
+            assert!(
+                matches!(
+                    fsl_replay::spine::read_native_run_result(&bytes),
+                    Ok(fsl_replay::spine::NativeRunResult::CommandError(_))
+                ),
+                "{label}: the /2 reader refuses {document}"
+            );
+        }
     }
 
     #[test]

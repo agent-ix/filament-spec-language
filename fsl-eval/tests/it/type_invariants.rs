@@ -21,7 +21,7 @@ use fsl_eval::value::{
     ValuePathSubject,
 };
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckCause, CheckedGraph, PackageDeclarations, SemanticCheckRefusal};
+use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::normalize::{normalize_with_meter, EffectiveView, NormalizeOutcome};
@@ -32,6 +32,7 @@ use fsl_semantics::model::observation::{
 };
 use fsl_semantics::model::refusal::{MemberPath, MemberRoot};
 use fsl_semantics::model::type_invariant::ClauseRole;
+use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value};
 
 use crate::tc235_business_meaning_runtime::{lifecycle_document_ref, lifecycle_identity};
@@ -194,6 +195,52 @@ fn a_type_level_clause_is_an_invariant_a_guard_or_unevaluated() {
         reversed_roles,
         view_of(&step_one).type_clause_roles(),
         "reordered clause records classify equally"
+    );
+}
+
+/// TC-1050 step 11: a clause an operation names in `pre` or `post` is that
+/// operation's contract, never an invariant.
+#[trace("TC-1050", "FR-366-AC-11")]
+#[test]
+fn a_clause_an_operation_names_is_a_contract_not_an_invariant() {
+    let document = mutate_k2(|document| {
+        let owner = type_named_mut(document, "OrderLifecycle");
+        let clauses = owner["clauses"]
+            .as_array_mut()
+            .expect("K2 OrderLifecycle clauses");
+        for (name, text) in [
+            ("CanPlace", "not self.placed"),
+            ("NowPlaced", "self.placed and not pre(self.placed)"),
+        ] {
+            clauses.push(clause("OrderLifecycle", name, text));
+        }
+        let place = owner["operations"]
+            .as_array_mut()
+            .expect("K2 OrderLifecycle operations")
+            .iter_mut()
+            .find(|operation| operation["name"] == "place")
+            .expect("K2 declares place");
+        place["pre"] = json!(["CanPlace"]);
+        place["post"] = json!(["NowPlaced"]);
+    });
+    let roles = view_of(&document).type_clause_roles();
+    for name in ["CanPlace", "NowPlaced"] {
+        assert_eq!(
+            roles.role(&key(&format!("OrderLifecycle/{name}"))),
+            Some(ClauseRole::Contract),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        roles.role(&key("OrderLifecycle/NotYetPlaced")),
+        Some(ClauseRole::Guard)
+    );
+    assert!(roles
+        .effective_invariants(&key("OrderLifecycle"))
+        .is_empty());
+    assert!(
+        matches!(compile(&document), Compiled::Checked(_)),
+        "the contract clauses compile"
     );
 }
 

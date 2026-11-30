@@ -9,8 +9,8 @@ use std::num::NonZeroU64;
 
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::{StageFailure, Staged};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_package::verification_plan::{
     read_verification_plan, VerificationPlan, VerificationPlanNode, VerificationPlanRefusal,
@@ -187,6 +187,8 @@ pub enum PlanResult {
         cause: &'static str,
         /// The request member at fault.
         member: &'static str,
+        /// Original requires-bound domains, retained for the request writer.
+        details: Option<fsl_eval::simulation::RequiresBound>,
     },
 }
 
@@ -490,7 +492,7 @@ fn status(record: &TerminalRecord) -> PlanStatus {
 /// `max_value_bits` reach it only where the step consumes them (FSpec
 /// FR-824), and a clause over a state model runs from the step's admitted
 /// `initial` binding. The FR-190 record is the step's result.
-#[implements("FR-752-AC-13", "FR-753-AC-7")]
+#[implements("FR-752-AC-12", "FR-753-AC-6", "FR-752-AC-13", "FR-753-AC-7")]
 #[ix_trace_rs::string_edge]
 fn model_based_test(
     package: &CheckedPackage,
@@ -513,6 +515,7 @@ fn model_based_test(
             code,
             cause,
             member,
+            details: None,
         }),
     };
     // FSpec FR-192: a step with no `bound` asks for the method's unbounded
@@ -539,22 +542,6 @@ fn model_based_test(
         .find(|declaration| declaration.function_body().as_ref() == Some(key.node()))
         .map_or_else(|| key.node().clone(), |declaration| declaration.key());
     let state_subject = consumes_initial(package, node);
-    // FSpec FR-824: a step that consumes `initial` and finds none starts from
-    // every state its `domain` admits. The FR-752 entry draws initial states
-    // from admitted snapshots only and cannot enumerate a domain's states, so
-    // such a step settles `unsupported` with a stated cause, never `failed`.
-    if state_subject
-        && inputs
-            .bindings
-            .get(&node.name)
-            .is_some_and(|binding| binding.initial.is_empty())
-    {
-        return Ok(not_run(
-            "unsupported_projection",
-            "unsupported-requested-capability",
-            "initial",
-        ));
-    }
     let consumes = |steps: &[String]| steps.contains(&node.name);
     let subject = if state_subject {
         let binding = inputs
@@ -570,9 +557,11 @@ fn model_based_test(
     } else {
         None
     };
-    let profile =
-        fsl_foundation::selection::DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
-            .map_err(|_| fault("sampler-identity"))?;
+    let profile = filament_semantic_value::selection::DefinitionRef::new(
+        "agent-ix",
+        "filament.simulation.sampler/v1",
+    )
+    .map_err(|_| fault("sampler-identity"))?;
     let request = ModelBasedTestRequest {
         clause: Some(clause),
         profile,
@@ -604,6 +593,9 @@ fn model_based_test(
             // The entry refused the request before any case ran: a refusal
             // as it is outside a plan, never an internal failure.
             let mut settled = not_run(refusal.code, refusal.cause, refusal.member);
+            if let Some(PlanResult::NotRun { details, .. }) = settled.result.as_mut() {
+                *details = refusal.details;
+            }
             // A stop by cancellation or the run's deadline is incomplete.
             settled.status = if refusal.code == "cancelled" {
                 PlanStatus::Incomplete
@@ -686,6 +678,7 @@ impl Execution<'_> {
                 code,
                 cause,
                 member,
+                details: None,
             }),
         };
         let (kind, mut form, evidence) = match node.method.name.as_str() {
@@ -907,7 +900,7 @@ fn probabilistic(
         seed: statistical.then_some(seed.unwrap_or(0)),
         sampler: if statistical {
             Some(
-                fsl_foundation::selection::DefinitionRef::new(
+                filament_semantic_value::selection::DefinitionRef::new(
                     "agent-ix",
                     "filament.simulation.sampler/v1",
                 )
@@ -962,6 +955,7 @@ fn simulate(
                         code: "invalid_runtime_input",
                         cause: "invalid-value",
                         member: "initial",
+                        details: None,
                     }),
                 });
             }
@@ -1120,7 +1114,8 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> &'static s
         }
         crate::analyze::AnalyzeRefusal::HostAllocationFailed(_) => "host-allocation-failed",
         crate::analyze::AnalyzeRefusal::Emission(_) => "resource-exhausted",
-        crate::analyze::AnalyzeRefusal::EngineConflict { .. } => "invalid-value",
+        crate::analyze::AnalyzeRefusal::EngineConflict { .. }
+        | crate::analyze::AnalyzeRefusal::CallerBound { .. } => "invalid-value",
     }
 }
 

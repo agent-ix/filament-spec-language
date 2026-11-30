@@ -2,6 +2,7 @@
 //! A separate process boundary around the qualified source-backed checker.
 #![forbid(unsafe_code)]
 
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 
@@ -283,9 +284,15 @@ struct SourceFailure {
     at: Option<fsl_replay::CertificateLocus>,
 }
 
+#[implements("FR-201-AC-86")]
 fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
+    use fsl_replay::ExactProbabilityGraphError as Graph;
     use ProbabilityDocumentError as Document;
     let status = match &error {
+        // FR-201 "Instancing outcomes": refusals of the entry, not stops.
+        ProbabilitySourceError::Document(Document::Graph(
+            Graph::RequiresBound | Graph::ConflictingIdentity,
+        )) => "refused",
         ProbabilitySourceError::Document(Document::Build(issue))
             if matches!(
                 issue.as_ref(),
@@ -321,7 +328,8 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
             | Document::Noncanonical
             | Document::IdentityMismatch
             | Document::ObjectiveMismatch
-            | Document::OptimizationMismatch,
+            | Document::OptimizationMismatch
+            | Document::Chain(_),
         )
         | ProbabilitySourceError::SourceMismatch
         | ProbabilitySourceError::Source { .. }
@@ -401,9 +409,15 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
         ),
         _ => None,
     };
+    let reason = match &error {
+        ProbabilitySourceError::Document(Document::Graph(Graph::ConflictingIdentity)) => {
+            "invalid_runtime_input/conflicting-identity".to_owned()
+        }
+        _ => error.to_string(),
+    };
     serde_json::to_value(SourceFailure {
         status,
-        reason: error.to_string(),
+        reason,
         limit,
         at,
     })
@@ -505,6 +519,19 @@ mod tests {
         assert_eq!(value["status"], "refused");
         assert!(value["reason"].as_str().unwrap().contains("unexpected"));
         assert!(value["reason"].as_str().unwrap().contains("unknown"));
+        assert!(value["limit"].is_null());
+        assert!(value.get("at").is_none());
+    }
+
+    /// A refuting chain the checker refuses is a refused document, like
+    /// `ObjectiveMismatch`, with no limit and no locus.
+    #[test]
+    fn a_refused_chain_is_a_refused_document() {
+        let value = source_failure(ProbabilitySourceError::Document(
+            ProbabilityDocumentError::Chain(fsl_replay::ChainRefusal::DoesNotRefute),
+        ))
+        .unwrap();
+        assert_eq!(value["status"], "refused");
         assert!(value["limit"].is_null());
         assert!(value.get("at").is_none());
     }

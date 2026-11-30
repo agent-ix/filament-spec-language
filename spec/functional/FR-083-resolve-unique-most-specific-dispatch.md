@@ -120,11 +120,11 @@ catalog has no `family-steps` cause.
 The effective view of a linear redefinition chain grows with the square of its
 length. Linking the 10,000-long chain of AC-4 is a required capability;
 holding it within an achievable memory size depends on a representation of
-identity that does not repeat the inherited members for each type.
+identity that does not copy each inherited member's identity for each type.
 
 ## Status
 
-FR-083-AC-5 and FR-083-AC-6 are implemented and tested in
+FR-083-AC-4, FR-083-AC-5 and FR-083-AC-6 are implemented and tested in
 `fsl-semantics/tests/it/model_dispatch.rs`.
 
 ## Dependencies

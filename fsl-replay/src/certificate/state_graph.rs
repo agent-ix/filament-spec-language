@@ -111,7 +111,7 @@ pub fn check_state_graph(
     }
     let simulation = request.subject.simulation.clone();
     let budgets = Budgets::of(&simulation);
-    let system = admit(simulation)?;
+    let system = admit(simulation, &request.subject.proof_bounds)?;
     if request.claim.over().is_none() && system.initial().is_empty() {
         return Err(ClosureRefusal::NoInitialState);
     }
@@ -322,9 +322,10 @@ impl Check<'_, '_> {
         self.poll()?;
         let mut initial = BTreeMap::new();
         for state in self.system.initial() {
-            let (bytes, _) = self
-                .system
-                .state_key(&state, fsl_foundation::IdentityLimits::default())?;
+            let (bytes, _) = self.system.state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )?;
             let key = StateKey::from_canonical_bytes(bytes);
             initial.entry(key).or_insert(state);
         }
@@ -419,9 +420,10 @@ impl Check<'_, '_> {
                     ));
                 }
                 edges = edges.saturating_add(1);
-                let (bytes, _) = self
-                    .system
-                    .state_key(&next, fsl_foundation::IdentityLimits::default())?;
+                let (bytes, _) = self.system.state_key(
+                    &next,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )?;
                 let key = StateKey::from_canonical_bytes(bytes);
                 successors.push(key.clone());
                 if !self.member(&key) {

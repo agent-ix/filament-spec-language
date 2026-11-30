@@ -13,7 +13,7 @@ relationships:
 Verify `replay_model_graph` on each `GraphEvidence` arm: reproduction,
 disagreement, refusal, a stopped trap replay, and determinism.
 
-Scope: FR-170-AC-1 to FR-170-AC-4, FR-170-AC-6 and FR-170-AC-8 to FR-170-AC-10.
+Scope: FR-170-AC-1 to FR-170-AC-4, FR-170-AC-6 and FR-170-AC-8 to FR-170-AC-11.
 
 ## Test Procedure
 
@@ -40,6 +40,10 @@ units, and the edited envelopes FR-170-AC-3 and AC-4 name.
    certificate.
 8. Replay from source with a `digital-clocks` reading of a timed subject with a
    strict guard, and from package bytes with a `digital-clocks` reading.
+9. Write two state-graph envelopes with equal evidence over a universe and
+   its reverse; replay one over the proved subject, and, from source and from
+   package bytes, over the reversed universe, over no initial state and with
+   a subject part of another kind.
 
 Tag the tests `#[trace("TC-595", "FR-170-AC-n")]`.
 
@@ -57,4 +61,6 @@ Tag the tests `#[trace("TC-595", "FR-170-AC-n")]`.
   settles `refuted`, `closed-scope` with no certificate checked; the second
   settles `inconclusive`, `Verdicts` naming `Won`'s state key as the
   first target node.
+- Step 9: the subject parts differ; the proved subject replays; every other
+  replay refuses naming `obligation_identity`.
 - Steps 7 and 8: each refuses `stale_dependency`/`content-mismatch`.

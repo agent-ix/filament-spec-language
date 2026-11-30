@@ -310,7 +310,7 @@ struct Answering {
         Mutex<
             Vec<(
                 fsl_replay::contract_check::ContractForm,
-                fsl_foundation::source::provenance::OccurrenceKey,
+                filament_semantic_value::provenance::OccurrenceKey,
                 fsl_replay::contract_check::ContractSubject,
             )>,
         >,
@@ -357,7 +357,7 @@ impl fsl_analyze::provider::ExternalProvider for Answering {
 
 type ContractTarget = (
     fsl_replay::contract_check::ContractForm,
-    fsl_foundation::source::provenance::OccurrenceKey,
+    filament_semantic_value::provenance::OccurrenceKey,
     fsl_replay::contract_check::ContractSubject,
 );
 type ContractProvider = (
@@ -498,7 +498,8 @@ fn contract_verdict(row: ContractRow) -> fsl_analyze::provider::ProviderVerdict 
         .expect("the clause Wrong is checked");
     let claim = fsl_replay::OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
     let request = select_contract(&package, &claim).map(|selected| ContractRequest {
-        package: &package,
+        package: Some(&package),
+        input: None,
         claim: selected,
         subject: subject.simulation,
         abstract_subject: None,

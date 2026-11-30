@@ -65,8 +65,9 @@ pub(super) fn replay_evidence(
     let Some(quantifier) = clause.quantifiers().first() else {
         return Err(fault("an-HP-5-clause-has-one-quantifier"));
     };
+    let evaluator_clause = clause.evaluator_view();
     let bindings = hyper_bindings(system, clause, evidence.over())?;
-    let letters = CheckedHyperLetters::for_evaluator(evaluator, clause, vec![system])
+    let letters = CheckedHyperLetters::for_evaluator(evaluator, &evaluator_clause, vec![system])
         .map_err(|_| fault("the-HP-5-letters-match-the-subject"))?;
     match evidence {
         GraphEvidence::Witness { paths, .. } => {
@@ -190,10 +191,11 @@ fn hyper_bindings(
         .iter()
         .zip(over)
         .map(|(parameter, instance)| {
-            let admitted = system
-                .instances(&ValueType::Reference(parameter.object.clone()))
-                .map_err(|_| refused(ModelTraceRefusal::OverBinding))?;
-            if !admitted.iter().any(|candidate| {
+            let admitted = super::replay::claim_instances_for_replay(
+                system,
+                &ValueType::Reference(parameter.object.clone()),
+            )?;
+            if !admitted.as_slice().iter().any(|candidate| {
                 candidate.population == instance.population && candidate.key == instance.key
             }) {
                 return Err(refused(ModelTraceRefusal::OverBinding));
@@ -222,7 +224,7 @@ struct OneTraceLetters<'a> {
 impl TupleLetters for OneTraceLetters<'_> {
     fn atom(
         &mut self,
-        atom: fsl_semantics::check::FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         _joint: TemporalPosition,
         components: &[ComponentPosition],
         meter: &mut Meter,
@@ -343,8 +345,14 @@ fn replay_lasso(
         positions: &positions,
     };
     let mut meter = Meter::new(accounting).with_cancel(cancel.clone());
-    match evaluate_tuple(clause, &[component], &mut tuple_letters, &mut meter)
-        .map_err(|_| fault("the-HP-5-body-evaluates-on-its-lasso"))?
+    let evaluator_clause = clause.evaluator_view();
+    match evaluate_tuple(
+        &evaluator_clause,
+        &[component],
+        &mut tuple_letters,
+        &mut meter,
+    )
+    .map_err(|_| fault("the-HP-5-body-evaluates-on-its-lasso"))?
     {
         TemporalOutcome::Holds => Ok(Some(true)),
         TemporalOutcome::Violated { .. } => Ok(Some(false)),
@@ -445,7 +453,9 @@ fn replay_undefined(
             let Some(location) = atom_location(clause, atom) else {
                 return Err(fault("an-HP-5-holds-node-has-a-condition"));
             };
-            let reading = match letters.atom(atom, bindings, &[state], &mut meter) {
+            let evaluator_atom =
+                filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom.index());
+            let reading = match letters.atom(evaluator_atom, bindings, &[state], &mut meter) {
                 Ok(reading) => reading,
                 Err(AtomStop::Fault(fault)) => return Err(ReplayRefusal::Fault(fault)),
                 Err(AtomStop::Incomplete(_) | AtomStop::Refused(_) | AtomStop::Unobservable(_)) => {
@@ -484,11 +494,12 @@ fn replay_product_trap(
     accounting: ScalarLimits,
     cancel: &Cancel,
 ) -> Result<GraphReplayResult, ReplayRefusal> {
+    let evaluator_clause = clause.evaluator_view();
     let built = HyperProduct::new(HyperInputs {
         systems: vec![system],
         instance: bindings,
-        body: clause.body(),
-        profile: clause.profile(),
+        body: evaluator_clause.formula(),
+        profile: evaluator_clause.profile(),
         sense: BodySense::Itself,
         letters,
         matcher: None,
@@ -525,7 +536,10 @@ fn replay_product_trap(
         }));
     }
     let wanted = system
-        .state_key(&initial, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map_err(|_| fault("HP-5-initial-state-key"))?
         .1;
     let roots: Vec<HyperState> = product
@@ -534,7 +548,10 @@ fn replay_product_trap(
         .filter(|state| {
             state.components.first().is_some_and(|component| {
                 system
-                    .state_key(component, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        component,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .is_ok_and(|(_, state_key)| state_key == wanted)
             })
         })
@@ -697,7 +714,10 @@ fn product_key(
         .first()
         .ok_or_else(|| fault("an-HP-5-product-state-has-one-component"))?;
     let (bytes, _) = system
-        .state_key(component, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            component,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map_err(|_| fault("HP-5-product-model-state-key"))?;
     let key = StateKey::from_canonical_bytes(bytes);
     let property = match &state.property {

@@ -12,8 +12,8 @@
 
 use std::collections::BTreeSet;
 
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelSubject;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{node_occurrence, SubjectIdentity};
 use fsl_route::deadlock::{ModelRefinementItem, ModelTemporalItem};

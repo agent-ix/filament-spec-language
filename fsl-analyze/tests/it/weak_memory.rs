@@ -21,8 +21,12 @@ use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState};
 use ix_trace_rs::trace;
 
+use filament_checked::model::protocol::AccessClass;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::Meter;
 use filament_semantic_value::catalog::CatalogCode;
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::protocol::{
     visible, CarriedComponent, ClaimReads, InstanceAccess, MemoryModel, MemorySelection,
     MemorySelectionRefusal, PositionAnchor, ProtocolLocation, ProtocolRefusal, ProtocolState,
@@ -32,8 +36,6 @@ use fsl_eval::simulation::{
     independent, ExpansionLimit, Location, SubjectSystem, TransitionSystem,
 };
 use fsl_eval::temporal::AtomReading;
-use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_foundation::MemoryModelName;
 use fsl_replay::{
     replay_protocol_trace, IncompleteCause, InconclusiveCause, MemoryBound, MemoryBoundMember,
     MemoryCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
@@ -42,7 +44,6 @@ use fsl_replay::{
     UndecidedCause,
 };
 use fsl_route::model_request::ModelRequest;
-use fsl_semantics::check::{AccessClass, FormulaNodeId};
 use serde_json::{json, Value as Json};
 
 use crate::fill::{reachable, Explored, Reached};
@@ -437,7 +438,7 @@ fn en1_classifies_store_buffering_into_stores_loads_and_registers() {
         let ordering = |node| accesses.attempt(node).expect("weak").ordering;
         assert_eq!(
             ordering("Both/left/L/Sx"),
-            Some(fsl_semantics::check::AccessOrdering::Release)
+            Some(filament_semantic_value::protocol::AccessOrdering::Release)
         );
     }
     // Under `sc` no attempt is classified.

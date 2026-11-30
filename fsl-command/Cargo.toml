@@ -46,9 +46,13 @@ thiserror = "2.0.20"
 # share the same public syntax and evaluator types.
 tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "06cda7776a3566ae90e223c3bc286c254618d39a", features = ["infinite-trace"] }
 tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c868df605cb6e885291db95a948cd08829c", default-features = false, features = ["alloc", "serde"] }
-filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "20b826e76b278fb062dc86d2f1dec97312b3c1ff" }
+filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "6be9052c4b965e9d28889c81a79b4ac251e551bb" }
 
 [dev-dependencies]
+# QSL-3829: the `analyze_heap` target's peak heap per emitted package byte.
+allocation-counter = "0.8.1"
+# FSpec State keys of a counterexample are decoded to read the state.
+base64 = "0.22"
 filament-observation = { workspace = true }
 # QSL-3570's S4 regression reads the feature-gated operand rewrite counter.
 fsl-package = { path = "../fsl-package", features = ["test-support"] }
@@ -69,6 +73,13 @@ required-features = ["test-support"]
 [[test]]
 name = "size_route_matrix"
 path = "tests/size_route_matrix.rs"
+required-features = ["test-support"]
+
+# A target of its own: its counting global allocator must not run the
+# `size_route_matrix` cells.
+[[test]]
+name = "analyze_heap"
+path = "tests/it/analyze_heap.rs"
 required-features = ["test-support"]
 
 [lints.rust]

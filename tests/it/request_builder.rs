@@ -7,9 +7,11 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{Integer, IntegerInterval, NodeKey, ValueType};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_forms::build_unit;
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound};
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::FiniteBound;
 use fsl_foundation::{BackendId, SourceIdentity};
 use fsl_package::CheckedPackage;
 use fsl_route::request::{
@@ -17,8 +19,9 @@ use fsl_route::request::{
 };
 use fsl_route::{BackendDescriptor, Candidate, CandidateOutcome, Mode, ProviderOrigin, Registry};
 use fsl_semantics::check::{
-    ApplicationTerm, BodyTerm, Capability, CheckedGraph, LeafTerm, MemberTerm, PackageDeclarations,
+    ApplicationTerm, BodyTerm, Capability, LeafTerm, MemberTerm, PackageDeclarations,
 };
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 pub(super) const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -533,7 +536,7 @@ fn request_items_keep_integer_division_domains_unbounded() {
 ///
 /// FSpec FR-147-AC-3 coverage (FR-495's trace clause) is the request and
 /// route half only; end-to-end negotiation belongs to codegen's `negotiate_*`.
-#[trace("TC-1284", "FR-495-AC-7")]
+#[trace("TC-1284", "FR-495-AC-7", "FSpec-TC-192")]
 #[test]
 fn requires_bound_division_items_route_to_no_target_in_both_runs() {
     use fsl_route::routing::{route, Disposition};

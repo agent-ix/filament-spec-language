@@ -42,7 +42,7 @@
       ]
     },
     {
-      "name": "a clock at its constant saturates and leaves its class empty",
+      "name": "a clock on its largest constant saturates immediately",
       "caps": [2, 4],
       "steps": [
         {"op": "start", "places": ["i1", "o2.1"]},

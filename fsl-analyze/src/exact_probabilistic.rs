@@ -39,6 +39,7 @@ mod rows;
 mod settle;
 mod tail;
 mod unbounded;
+mod window;
 mod witness;
 
 use ix_trace_rs::implements;
@@ -116,15 +117,18 @@ pub use build::build_product;
 pub(crate) use build::BudgetedProductError;
 pub(crate) use build::{
     admit_in_scope, automaton_refusal, build_retaining_monitor_in_scope,
-    build_retaining_monitor_with_budget_in_scope,
+    build_retaining_monitor_routed, build_retaining_monitor_with_budget_in_scope,
 };
 #[cfg(feature = "test-support")]
 pub use build::{
     build_product_with_key_budget, build_product_with_region_route, build_product_with_work_scope,
     BudgetedProductError,
 };
+pub(crate) use digital::elapsed_region;
 pub(crate) use digital::model_constraints;
+pub(crate) use digital::symbolic_elapsed_claim;
 pub(crate) use digital::ELAPSED_REWARD;
+pub(crate) use digital::{is_window_claim, is_window_mean};
 pub(crate) use fair::bottom_components;
 pub use fair::{
     decide_fair_bounded_event, decide_fair_expected_reward, decide_fair_long_run_mdp,
@@ -133,15 +137,16 @@ pub use fair::{
     FairExpectedRewardResult, FairLongRunResult, FairProductError, FairRandomizedWitness,
     FairUnboundedResult, SchedulerChoice,
 };
+pub(crate) use fair::{decide_fair_long_run_mdp_with_meter, decide_fair_reachability_with_meter};
 pub use fair_interval::decide_fair_reachability_threshold;
 pub(crate) use finite_horizon::round as round_probability;
 pub use finite_horizon::{
     backward_induction, decide_bounded_event, Dyadic, FhError, FhObjective, FhResult,
 };
-pub(crate) use finite_horizon::{decide_measure_exact, QualifiedFhError};
+pub(crate) use finite_horizon::{decide_measure_exact, decide_terminal_values, QualifiedFhError};
 pub use fsl_replay::FreeDelayRow;
 pub use reward_interval::{decide_expected_reward_threshold, ExpectedRewardOutcome};
-pub(crate) use route::{timed_route, TimedRoute};
+pub(crate) use route::{every_delay_given, region_product, timed_route, TimedRoute};
 pub use rows::free_delays_choice;
 pub use settle::settle_product_refusal;
 #[cfg(feature = "test-support")]
@@ -158,8 +163,7 @@ pub use witness::{
     EntryChoice, ProducedPath, ProducedStep, ProducedWitness, WitnessError, WitnessScope,
 };
 pub(crate) use witness::{
-    choice_index, produce_quantile_witness, produce_randomized_witness, produce_witness_stopping,
-    WitnessWork,
+    produce_quantile_witness, produce_randomized_witness, produce_witness_stopping, WitnessWork,
 };
 
 pub(crate) fn timed_region_route(
@@ -169,16 +173,19 @@ pub(crate) fn timed_region_route(
     digital::region_route(timed, claim)
 }
 
+#[implements("FR-877-AC-6")]
 pub(crate) fn timed_certificate_scale(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
+    region: bool,
 ) -> Result<u64, ProductRefusal> {
-    digital::certificate_scale(system, timed, claim)
+    digital::certificate_scale(system, timed, claim, region)
 }
 
 use filament_exact::{CancelCause, Rational, Value};
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::AutomatonError;
 use fsl_eval::model_subject::{ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::{ClauseOutcome, ScheduledIdentity};
@@ -186,7 +193,6 @@ use fsl_eval::simulation::model::{NotMarkov, UndecidedSuccessor};
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{ExpansionStop, NotSimulated};
 use fsl_eval::temporal::UndefinedCause;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::Span;
 pub use fsl_replay::ExactProbLimits;
 use fsl_replay::{ModelCheckLimit, ProbabilityProductKey};
@@ -638,6 +644,9 @@ pub struct PathStep {
     pub draw: Option<Vec<Value>>,
     /// The step's probability.
     pub probability: Rational,
+    /// Exact elapsed time in the subject's declared time unit, zero for an
+    /// untimed step.
+    pub elapsed: Rational,
     /// The complete product key reached after this step and any scheduler
     /// resolution it requires.
     pub target: Box<ProbKey>,
@@ -653,6 +662,8 @@ pub struct PathStep {
 pub struct UndefinedPath {
     /// The index of the initial state in the subject.
     pub initial: u32,
+    /// The complete product key at the selected initial state.
+    pub initial_key: Box<ProbKey>,
     /// The `over` binding for which the undefined read was evaluated.
     pub binding: Option<ModelInstance>,
     /// The model steps from the initial state, in order.
@@ -773,6 +784,16 @@ pub enum ProductRefusal {
         /// The product key of the state.
         state: Box<ProbKey>,
     },
+    /// A time-window fraction whose complete window weighs 0 in total, at a
+    /// reachable state: it has no value (FSpec FR-407-AC-28), and the timed
+    /// route has no undefined path yet, so the item stops `unsupported`,
+    /// `not-yet-implemented` (FSpec FR-421 "Time-window measures", pending
+    /// QSL-3683).
+    #[error("a time-window fraction weighs 0 in total")]
+    ZeroWeightWindow {
+        /// The product key of the state.
+        state: Box<ProbKey>,
+    },
     /// A tie at a race's least delay under every scheduler on the region
     /// route, whose tie decision states (FR-204 "Ties under every scheduler")
     /// the region product does not build yet.
@@ -785,6 +806,11 @@ pub enum ProductRefusal {
     /// SD-1 and SD-3 give different verdicts (FR-204 "remaining scope").
     #[error("workload free delay race: {0:?}")]
     WorkloadFreeDelays(fsl_replay::WorkloadFreeDelayRefusal),
+    /// A nested dual timed window: the grid walk reads its monitor inside
+    /// delays, which are no predicate position (FR-196), so no product is
+    /// built until the window monitor is (QSL-3324, QSL-3820).
+    #[error("the window monitor of a nested timed window is not built")]
+    NestedWindowNotBuilt,
     /// A budget or a cancellation ended the build.
     #[error("the build stopped: {0:?}")]
     Stopped(ProductStop),

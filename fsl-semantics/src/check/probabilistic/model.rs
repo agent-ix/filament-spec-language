@@ -312,6 +312,11 @@ impl Reward {
         self.body.root()
     }
 
+    /// Source-free checked body used by evaluator model projections.
+    pub fn evaluator_body(&self) -> &filament_checked::CheckedBody {
+        self.body.evaluator_view()
+    }
+
     /// The evaluation slot count.
     pub fn slots(&self) -> usize {
         self.slots
@@ -753,7 +758,7 @@ pub(crate) struct ProbabilisticInput<'a> {
     /// Every read of an operation parameter by a checked precondition.
     pub(crate) preconditions: &'a [PreconditionRead],
     /// Every header profile selection of the unit.
-    pub(crate) profiles: &'a [fsl_foundation::selection::ProfileSelection],
+    pub(crate) profiles: &'a [fsl_foundation::selection::AuthoredProfileSelection],
     pub(crate) limits: CheckingLimits,
     /// The source unit each declaration of the unit was written in, by its
     /// position: a source object type is visible only in the unit that declares
@@ -1033,6 +1038,13 @@ impl<'a> ProbabilisticInput<'a> {
         )
         .with_cancel(Some(self.cancel))
         .with_context(cx.reborrow(self.scope))
+    }
+}
+
+impl<'a> Seen<'a> {
+    /// The source unit in which this probabilistic declaration was written.
+    pub(crate) fn source(self) -> Option<&'a fsl_foundation::source::provenance::RawSourceRef> {
+        self.0
     }
 }
 

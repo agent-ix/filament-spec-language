@@ -388,6 +388,7 @@ impl<'a> ClauseState<'a> {
     /// violation, its decisive record.
     pub(super) fn snapshot_finite_report(&self, meter: &mut Meter) -> ClauseRunReport {
         let finish = |disposition: ClauseDisposition, meter: &Meter| ClauseRunReport {
+            binding: None,
             basis: match &disposition {
                 ClauseDisposition::Temporal(verdict) => verdict.basis(),
                 _ => SettlementBasis::Unavailable,
@@ -549,8 +550,9 @@ impl ClauseState<'_> {
             }
         }
         if self.stream.is_some() && self.exhausted.is_none() {
-            let mut stream = ClauseStream::from_state(self.node.clause(), carried, meter)
-                .ok_or_else(mismatch)?;
+            let mut stream =
+                ClauseStream::from_state(&self.node.clause().evaluator_view(), carried, meter)
+                    .ok_or_else(mismatch)?;
             if let (Some(at), Some(Ok(over))) = (stop, self.objects.over.as_ref()) {
                 if let Some(TapeEntry::Object(environment)) = self.tape.entry(at) {
                     let read =

@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 fn report() -> ClauseRunReport {
     ClauseRunReport {
+        binding: None,
         disposition: ClauseDisposition::MissingName {
             name: "Absent".to_owned(),
         },
@@ -31,7 +32,7 @@ fn report() -> ClauseRunReport {
 fn command_error() -> Value {
     json!({
         "format": "native-run-result/2", "stage": "profile",
-        "code": "unknown_edition", "message": "unknown edition in program.native",
+        "code": "unknown_edition", "cause": "unsupported-selection", "message": "unknown edition in program.native",
         "details": {"phase": "profile", "code": "unknown_edition", "path": "program.native"},
         "basis": "unavailable"
     })

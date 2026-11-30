@@ -1142,12 +1142,11 @@ fn select_invariant(
     node.claim.occurrence.ordinal = clause.claim().ordinal();
 }
 
-/// FSpec FR-824: a step that consumes `initial` and gets none starts from
-/// the states its domain admits; the FR-752 entry cannot enumerate them, so
-/// the step settles `unsupported`, never `failed`.
-#[trace("FR-753-AC-4", "TC-2103")]
+/// A state step with no snapshot ranges the finite domain; the counter
+/// starts in a violating state and the native replay retains its refutation.
+#[trace("FR-752-AC-12", "TC-3018")]
 #[test]
-fn a_model_based_test_step_with_no_initial_settles_unsupported_not_failed() {
+fn a_model_based_test_step_with_no_initial_runs_the_domain() {
     let world = world();
     let plan = plan(&world, &[("tested", "model_based_test")], &[]);
     let mut inputs = inputs(&world, &plan);
@@ -1167,15 +1166,15 @@ fn a_model_based_test_step_with_no_initial_settles_unsupported_not_failed() {
     .expect("the plan runs")
     .into_value();
     let (_, step) = &outcome.dispositions[0];
-    assert_eq!(step.status, PlanStatus::Unsupported);
-    assert!(matches!(
-        step.result,
-        Some(PlanResult::NotRun {
-            code: "unsupported_projection",
-            cause: "unsupported-requested-capability",
-            member: "initial",
-        })
-    ));
+    assert_eq!(step.status, PlanStatus::Refuted);
+    let Some(PlanResult::ModelBasedTest(record)) = &step.result else {
+        panic!("the step ran: {step:?}");
+    };
+    assert_eq!(
+        record.result,
+        fsl_eval::simulation::model::ModelBasedTestEvidence::Refuted
+    );
+    assert!(record.counterexample.is_some(), "the refutation replays");
 }
 
 /// FSpec FR-824: a step that runs no engine settles by itself; a method

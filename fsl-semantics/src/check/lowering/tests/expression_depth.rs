@@ -26,7 +26,7 @@ pub(super) fn check_on_small_stack(
     form: Form,
     levels: usize,
     limits: CheckingLimits,
-) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
     std::thread::Builder::new()
         .stack_size(STACK)
         .spawn(move || {
@@ -43,7 +43,7 @@ pub(super) fn check_on_small_stack(
 
 /// What a check gives: checked, or the distinct causes it refused on.
 fn outcome(
-    checked: Result<CheckedGraph, Vec<SemanticCheckRefusal>>,
+    checked: Result<FslCheckedGraph, Vec<SemanticCheckRefusal>>,
 ) -> Result<(), Vec<CheckCause>> {
     checked.map(|_| ()).map_err(|refusals| {
         let mut causes: Vec<CheckCause> = Vec::new();
@@ -93,7 +93,7 @@ fn a_postcondition_pre_over_1000_levels_refuses_on_a_small_stack() {
     let mut declarations = PackageDeclarations::new(
         fixture_source(),
         "fixture",
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
         [

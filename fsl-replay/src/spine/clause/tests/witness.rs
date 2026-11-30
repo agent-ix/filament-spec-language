@@ -26,8 +26,8 @@ use crate::{
 use filament_checked::node::{Connective, ConnectiveOrigin, NodeKind};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::value::ClauseEvaluation;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_semantics::check::{ApplicationTerm, BodyTerm, Operator};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
@@ -978,7 +978,7 @@ fn item_run_result_category_follows_the_catalog_code() {
             cause: cause.to_owned(),
             fields: std::collections::BTreeMap::new(),
         };
-        let value = crate::spine::item_run_result_value(&outcome, &usage).unwrap();
+        let value = crate::spine::item_run_result_value(&outcome, &usage, None).unwrap();
         assert_eq!(value["disposition"]["category"], expected, "{code}");
         let bytes = fsl_foundation::canonical_json::encode(&value).unwrap();
         let crate::spine::NativeRunResult::Clause(read) =
@@ -994,7 +994,7 @@ fn item_run_result_category_follows_the_catalog_code() {
         fields: std::collections::BTreeMap::new(),
     };
     assert!(matches!(
-        crate::spine::item_run_result_value(&unknown, &usage),
+        crate::spine::item_run_result_value(&unknown, &usage, None),
         Err(crate::spine::NativeRunResultError::UnknownCatalogCode(code)) if code == "not_a_catalog_code"
     ));
 }
@@ -4060,7 +4060,7 @@ fn metre_package() -> (fsl_package::CheckedPackage, filament_exact::UnitId) {
     let mut declarations = fsl_semantics::check::PackageDeclarations::new(
         fsl_semantics::check::fixture_source(),
         "fixture",
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     declarations.types =
         filament_semantic_value::declaration::TypeEnvironment::default().with_units(units);

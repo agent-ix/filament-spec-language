@@ -3,8 +3,8 @@
 
 use crate::world::{Model, Operation, World, WorldError};
 use filament_exact::Cancel;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::statistical::{check_statistical, StatisticalRequest};
-use fsl_foundation::selection::DefinitionRef;
 use fsl_replay::statistical::{StatisticalLimits, StatisticalMethod, StatisticalOutcome};
 
 /// Builds adjacent always windows with exactly `pieces / 2` distinct bounds.

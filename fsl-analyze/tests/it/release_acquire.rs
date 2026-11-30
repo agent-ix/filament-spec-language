@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::Value;
+use filament_semantic_value::memory::MemoryModelName;
 use fsl_eval::model_subject::ModelLetters;
 use fsl_eval::simulation::model::Cell;
 use fsl_eval::simulation::protocol::{
@@ -17,7 +18,6 @@ use fsl_eval::simulation::protocol::{
     ProtocolSystem, ProtocolTransition, Ra, RestKind, StepKind,
 };
 use fsl_eval::simulation::{independent, TransitionSystem};
-use fsl_foundation::MemoryModelName;
 use fsl_replay::{
     MemoryBound, MemoryBoundMember, ModelCheckOutcome, ModelTraceRefusal, ModelTraceSettlement,
     ReplayRefusal, ResultLabel, StatedMemoryBound, TemporalCounterexample,

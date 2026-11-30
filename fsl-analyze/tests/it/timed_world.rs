@@ -509,7 +509,7 @@ fn check_unit(
     mode: CheckMode,
     source_identity: &str,
     checked_package: &str,
-) -> Result<fsl_semantics::check::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
@@ -540,9 +540,9 @@ fn check_unit(
     )
     .expect("the unit assembles");
     if !select_protocol_profile {
-        declarations
-            .profile_selections
-            .retain(|selection| selection.identity != "filament.protocol.finite-global/v1");
+        declarations.profile_selections.retain(|selection| {
+            selection.selection.identity != "filament.protocol.finite-global/v1"
+        });
         declarations.protocol_profile = None;
     }
     declarations.with_unwritten_timed_members().check(
@@ -640,6 +640,33 @@ impl World {
     /// The model system over the world's universe.
     pub(crate) fn system(&self) -> ModelSystem<'_> {
         ModelSystem::new(self.request()).expect("the system admits")
+    }
+
+    /// The checker subject's input matching [`Self::request`].
+    pub(crate) fn subject_input(&self) -> fsl_replay::ProbabilitySubjectInput<'_> {
+        let request = self.request();
+        fsl_replay::ProbabilitySubjectInput {
+            packages: request.packages,
+            normalization: request.normalization,
+            snapshots: request.snapshots,
+            initial: request.initial,
+            universes: request.universes,
+            observation: request.observation,
+            expansion: request.expansion,
+            meter: request.meter,
+            emit: request.emit,
+        }
+    }
+
+    /// The checker subject of the world's checked package (the source
+    /// route), built as [`Self::system`] is.
+    pub(crate) fn checker(&self) -> fsl_replay::ProbabilityCheckSubject<'_> {
+        fsl_replay::ProbabilityCheckSubject::from_checked(
+            &self.package,
+            self.subject_input(),
+            &filament_exact::Cancel::new(),
+        )
+        .expect("the subject admits")
     }
 
     /// FR-120's request of [`Self::system`].

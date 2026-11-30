@@ -119,20 +119,15 @@ impl<'a> Run<'_, 'a> {
         totals: &Totals,
     ) -> Result<Result<(), HyperOutcome>, ModelCheckRefusal> {
         let (root, path) = tree_path(&run.graph, at);
-        let state = |id: ProductStateId| {
-            run.graph
-                .state(id)
-                .map(|state| &state.state)
-                .ok_or_else(|| fault("a-path-state-is-retained"))
-        };
+        let mut retained = vec![run.state_at(root)?];
         // Projected position 0 is the initial state; each later one is the
         // state a visible move entered (PA-2).
-        let mut sequence = vec![state(root)?];
         for edge in &path {
             if !Self::is_skip_move(run, &edge.transition) {
-                sequence.push(state(edge.target)?);
+                retained.push(run.state_at(edge.target)?);
             }
         }
+        let sequence: Vec<_> = retained.iter().collect();
         let len = widen(sequence.len());
         let mut letters = Positions {
             letters: self.request.letters,
@@ -140,8 +135,9 @@ impl<'a> Run<'_, 'a> {
             sequence,
         };
         let mut meter = Meter::new(self.request.meter).with_cancel(self.cancel.clone());
-        let outcome = evaluate_projected_prefix(self.request.clause, len, &mut letters, &mut meter)
-            .map_err(|_| fault("the-evaluator-reads-the-projected-prefix"))?;
+        let outcome =
+            evaluate_projected_prefix(self.request.evaluator_clause, len, &mut letters, &mut meter)
+                .map_err(|_| fault("the-evaluator-reads-the-projected-prefix"))?;
         match outcome {
             TemporalOutcome::Violated { .. } => Ok(Ok(())),
             TemporalOutcome::Incomplete(incomplete) => Ok(Err(exhausted(

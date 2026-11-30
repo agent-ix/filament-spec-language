@@ -249,7 +249,7 @@ pub fn resolve_terminals(
             (Some(node), TerminalDeclaration::When(predicate))
                 if node.mode == TerminalMode::When =>
             {
-                PackageTerminalDeclaration::When(predicate)
+                PackageTerminalDeclaration::When(&predicate)
             }
             _ => return Err(disagrees(checked.model())),
         };

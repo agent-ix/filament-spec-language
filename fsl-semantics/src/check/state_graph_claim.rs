@@ -16,7 +16,7 @@
 //! - records the claim's form ([`StateGraphForm`]) beside its requirement
 //!   record ([`StateGraphClaim::requirements`]).
 //!
-//! The checked claim is retained on the [`CheckedGraph`](super::CheckedGraph)
+//! The checked claim is retained on the [`FslCheckedGraph`](super::FslCheckedGraph)
 //! with its `claim` occurrence (FR-410): S4 writes it as one
 //! `claim`/`state_graph` node (`lowering::state_graph`), and its requirement
 //! record is keyed by that node.
@@ -24,22 +24,24 @@
 use std::collections::BTreeMap;
 
 use filament_exact::{EffectiveId, NodeKey, ValueType};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use filament_semantic_value::provenance::OccurrenceKey;
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_forms::{
-    ExprNode, Expression, ExpressionBuilder, ExpressionForm, StateClauseKind, StateGraphClaimForm,
+    ExprNode, Expression, ExpressionBuilder, ExpressionForm, StateGraphClaimForm,
     StateGraphClaimKind, StateGraphPredicateForm,
 };
-use fsl_foundation::bound::{DomainKey, DomainKind};
+use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::{StageFailure, Staged};
-use fsl_foundation::selection::ProfileSelection;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::Span;
 
 use super::ir::{CheckedBody, CheckedNode};
 use super::refusal::{CheckCause, PredicateRole, SemanticCheckRefusal, StateGraphCause};
-use super::state_clause::{check_clause, ClauseDeclarations, ClauseView, PopulationDomain};
+use super::state_clause::{check_clause, ClauseDeclarations, ClauseView};
 use super::Capability;
 use crate::family::{CheckContext, CheckOutcome, ClaimExtent, FamilyContract, Requirements};
 use crate::value::layer::HeaderLayer;
@@ -55,12 +57,10 @@ pub struct StateGraphDeclaration {
     /// The claim as S2 built it.
     pub form: StateGraphClaimForm,
     /// The profile selection the claim's `using` alias resolved to.
-    pub selection: ProfileSelection,
+    pub selection: AuthoredProfileSelection,
     /// The object type the `over` parameter ranges over; `None` for a claim
     /// with no `over` binding.
     pub context: Option<EffectiveId>,
-    /// The population the `over` type is a member of, when exactly one is.
-    pub context_population: Option<PopulationDomain>,
 }
 
 /// The `StateGraph` family's claim production (ADR-012 §15.2, FR-165).
@@ -603,7 +603,9 @@ fn view_of<'v>(declaration: &'v StateGraphDeclaration, body: &'v Expression) -> 
             .map(|(over, context)| (over.name.name.as_str(), ValueType::Reference(context))),
         operation: None,
         authored_operation: None,
-        context_population: declaration.context_population.clone(),
+        // The claim names no population domain: FR-125 instantiates it over
+        // every population that overlaps the `over` type.
+        context_population: None,
         frame_population: None,
         binders: &[],
         presence_places: &[],
@@ -791,10 +793,10 @@ fn check_claim<'a>(
     // FR-165-AC-7: the alias precedes every predicate and constraint, so an
     // identity outside the state-bearing header layers is the claim's first
     // refusal.
-    if HeaderLayer::from_identity(&declaration.selection.identity).is_none() {
+    if HeaderLayer::from_identity(&declaration.selection.selection.identity).is_none() {
         return Err(refuse(StateGraphCause::NotStateLayer {
             alias: form.profile.alias.clone(),
-            identity: declaration.selection.identity.clone(),
+            identity: declaration.selection.selection.identity.clone(),
             span: form.profile.span,
         }));
     }

@@ -4,12 +4,12 @@
 //! replay gate.
 
 use filament_exact::Cancel;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::hyper::CheckedStepMatch;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     CheckedHyperLetters, ExpansionLimits, ModelSimulationRequest, ModelSystem,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
     replay_hyper_trace_tuple, settle_hyper_check, BoundCovers, HyperOutcome, HyperReplay,
@@ -19,7 +19,7 @@ use fsl_route::Mode;
 use fsl_semantics::check::{Capability, DeclarationFamily};
 use ix_trace_rs::implements;
 
-use super::instance_records::{decisive, undecided};
+use super::instance_records::{single_existential_item, undecided};
 use super::items::{admission, model_refusal, BROKEN};
 use super::{AnalyzeItem, AnalyzeLimits, EngineReport, Refusal, SubjectBinding, TemporalItem};
 use crate::model_check::{
@@ -57,6 +57,7 @@ pub(super) fn hyper_item<'a>(
             Mode::Bounded,
             manifest::BACKEND_ID,
             move |cancel: &Cancel| {
+                let evaluator_clause = clause.evaluator_view();
                 let simulation = ModelSimulationRequest {
                     input: input.clone(),
                     packages: binding.packages,
@@ -96,11 +97,15 @@ pub(super) fn hyper_item<'a>(
                         None => return EngineReport::Refused(Refusal::Failed(BROKEN)),
                     }
                 }
-                let letters = match CheckedHyperLetters::new(package, clause, systems.clone()) {
+                let letters = match CheckedHyperLetters::for_evaluator(
+                    input.evaluator,
+                    &evaluator_clause,
+                    systems.clone(),
+                ) {
                     Ok(letters) => letters,
                     Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
                 };
-                let matcher = CheckedStepMatch::new(package, clause);
+                let matcher = CheckedStepMatch::for_evaluator(input.evaluator, &evaluator_clause);
                 // An HP-5 clause is decided by its own engine: lasso-and-product
                 // closure, or closed finite executions under the event-position
                 // profile (FR-173).
@@ -118,6 +123,7 @@ pub(super) fn hyper_item<'a>(
                     return single(
                         package,
                         clause,
+                        &evaluator_clause,
                         alone,
                         system,
                         &letters,
@@ -132,6 +138,7 @@ pub(super) fn hyper_item<'a>(
                 let outcome = match check_hyper(
                     HyperCheckRequest {
                         clause,
+                        evaluator_clause: &evaluator_clause,
                         subjects: clause
                             .aliases()
                             .iter()
@@ -193,6 +200,7 @@ pub(super) fn hyper_item<'a>(
                         replay_hyper_trace_tuple(
                             &HyperReplay {
                                 clause,
+                                evaluator_clause: evaluator_clause.clone(),
                                 systems: systems.clone(),
                                 instance: &instance,
                                 letters: &letters,
@@ -229,6 +237,7 @@ struct SingleControl<'a> {
 fn single(
     package: &fsl_package::CheckedPackage,
     clause: &fsl_semantics::check::CheckedHyperClause,
+    evaluator_clause: &filament_checked::model::hyper::CheckedHyperClause,
     simulation: ModelSimulationRequest<'_>,
     system: &ModelSystem<'_>,
     letters: &CheckedHyperLetters<'_, '_>,
@@ -240,11 +249,6 @@ fn single(
         limits,
         cancel,
     } = control;
-    // FSpec FR-393's evidence instance names one parameter, so a clause with
-    // more has no way to write what its instances settle from.
-    if clause.parameters().len() > 1 {
-        return EngineReport::Refused(Refusal::Unsupported(super::items::NOT_YET));
-    }
     let mut budgets = form.limits;
     if let Some(samples) = form.witness_samples {
         budgets.witness_samples = samples;
@@ -256,6 +260,7 @@ fn single(
     let run = match crate::model_check::check_single_existential(
         crate::model_check::SingleExistentialRequest {
             clause,
+            evaluator_clause,
             subject,
             letters,
             limits: budgets,
@@ -295,24 +300,30 @@ fn single(
         };
         let mut wire = None;
         if let Some(evidence) = settled.evidence.as_ref() {
-            let reference = match (clause.parameter_object_type(0), evidence.over().first()) {
-                (Some(declared), Some(instance)) => {
-                    match system.written_reference(declared.clone(), instance) {
-                        Ok(reference) => Some(reference),
-                        Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
-                    }
-                }
-                (None, None) => None,
-                _ => return EngineReport::Refused(Refusal::Failed(BROKEN)),
-            };
-            wire = match fsl_replay::graph_evidence_wire(
+            if evidence.over().len() != clause.parameters().len() {
+                return EngineReport::Refused(Refusal::Failed(BROKEN));
+            }
+            let mut references = Vec::with_capacity(clause.parameters().len());
+            for (index, (parameter, instance)) in
+                clause.parameters().iter().zip(evidence.over()).enumerate()
+            {
+                let Some(declared) = clause.parameter_object_type(index) else {
+                    return EngineReport::Refused(Refusal::Failed(BROKEN));
+                };
+                let reference = match system.written_reference(declared.clone(), instance) {
+                    Ok(reference) => reference,
+                    Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+                };
+                references.push((parameter.name.as_str(), reference));
+            }
+            let bindings: Vec<_> = references
+                .iter()
+                .map(|(parameter, reference)| (*parameter, reference))
+                .collect();
+            wire = match fsl_replay::graph_evidence_wire_for_parameters(
                 evidence,
                 StateGraphPropertyForm::Possible,
-                clause
-                    .parameters()
-                    .first()
-                    .map(|parameter| parameter.name.as_str()),
-                reference.as_ref(),
+                &bindings,
                 &[],
                 clause.assembled_occurrence(),
             ) {
@@ -324,16 +335,13 @@ fn single(
         let proved = matches!(settled.record.value, TerminalValue::Proved { .. });
         // FSpec FR-390: a non-proved record names its instance,
         // in the one typed form of the state-graph items (FR-621-AC-24).
-        let named = if proved {
+        let named = if proved || clause.parameters().len() != 1 {
             None
         } else {
-            clause
-                .parameters()
-                .first()
-                .zip(instance.instance.first())
-                .map(|(parameter, (_, key))| {
-                    fsl_replay::StateGraphInstance::new(parameter.name.as_str(), key.as_str())
-                })
+            match item_binding(clause, system, instance) {
+                Some(named) => named,
+                None => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+            }
         };
         let report = super::GraphReport {
             record: settled.record,
@@ -359,11 +367,36 @@ fn single(
         };
         return undecided(cause, &method, budgets.witness_samples);
     }
-    let records: Vec<_> = reports.iter().map(|report| report.record.clone()).collect();
-    match reports.into_iter().nth(decisive(&records)) {
-        Some(report) => EngineReport::StateGraph(Box::new(report)),
-        None => EngineReport::Refused(Refusal::Failed(BROKEN)),
-    }
+    single_existential_item(reports)
+}
+
+/// The item-level binding of `instance`: the clause's object parameter bound
+/// to the reference its evidence writes. `Some(None)` for a clause with no
+/// object parameter, `None` when the key names no instance of `system`.
+#[implements("FR-621-AC-24", "FR-628-AC-4")]
+fn item_binding(
+    clause: &fsl_semantics::check::CheckedHyperClause,
+    system: &ModelSystem<'_>,
+    instance: &fsl_replay::ExistentialInstanceOutcome,
+) -> Option<Option<fsl_replay::StateGraphInstance>> {
+    let (Some(parameter), Some(declared), Some((_, key))) = (
+        clause.parameters().first(),
+        clause.parameter_object_type(0),
+        instance.instance.first(),
+    ) else {
+        return Some(None);
+    };
+    let instances = system
+        .claim_instances(&filament_exact::ValueType::Reference(declared.clone()))
+        .ok()?;
+    let bound = instances
+        .as_slice()
+        .iter()
+        .find(|found| &found.key == key)?;
+    let reference = system.written_reference(declared.clone(), bound).ok()?;
+    fsl_replay::StateGraphInstance::new(Some(parameter.name.as_str()), Some(&reference))
+        .ok()
+        .map(Some)
 }
 
 /// The item that runs the checked step relation `key` names (FR-179): the
@@ -388,7 +421,7 @@ pub(super) fn relation_item<'a>(
     let relation = match shared {
         Some(shared) => (|| {
             use fsl_package::AnalysisView;
-            let view = fsl_package::BarePackage::new(shared.admitted);
+            let view = fsl_package::BarePackage::new(shared.read.admitted());
             let row = view.claim_names().iter().find(|row| {
                 view.node_key(&row.declaration).as_ref() == Some(key.node())
                     && row.occurrence.ordinal == key.origin().ordinal()
@@ -629,7 +662,7 @@ impl<'a> PackageRelationSubject<'a> {
 }
 
 /// The instance a counterexample names: the tuple of FR-125 "Instancing" over
-/// the clause's parameters (the one derivation of `claim_instance_tuples`)
+/// the clause's parameters (the producer's one derivation, `claim_instance_tuples`)
 /// whose keys are the counterexample's. `None` when no tuple matches or the
 /// clause has no instance.
 pub(super) fn counterexample_instance(
@@ -640,14 +673,14 @@ pub(super) fn counterexample_instance(
 ) -> Option<Vec<fsl_eval::hyper::ParameterBinding>> {
     let mut requests = Vec::with_capacity(clause.parameters().len());
     for parameter in clause.parameters() {
-        requests.push(fsl_eval::hyper::ParameterRequest {
+        requests.push(crate::model_check::ParameterRequest {
             name: parameter.name.as_str(),
             object: &parameter.object,
             system: owned.get(slot_of(parameter.alias.as_str())?)?,
         });
     }
     let subjects: Vec<_> = owned.iter().collect();
-    fsl_eval::hyper::claim_instance_tuples(&subjects, &requests)
+    crate::model_check::claim_instance_tuples(&subjects, &requests)
         .ok()?
         .into_iter()
         .find(|tuple| {

@@ -24,14 +24,14 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    BindingValue, BodyTerm, Bound, BoundedMeasure, CheckCause, CheckedGraph, CheckingLimitKind,
-    Confidence, Event, GroupMember, LeafTerm, MemberTerm, Owner, PackageDeclarations,
-    PreconditionSite, ProbForm, ProbScheduler, ProbabilisticCause, ReachTarget, Reward,
-    RewardEvaluationFailure, RewardEvaluator, SemanticCheckRefusal, SemanticNode, WeightOwner,
-    Weighting,
+    BindingValue, BodyTerm, Bound, BoundedMeasure, CheckCause, CheckingLimitKind, Confidence,
+    Event, GroupMember, LeafTerm, MemberTerm, Owner, PackageDeclarations, PreconditionSite,
+    ProbForm, ProbScheduler, ProbabilisticCause, ReachTarget, Reward, RewardEvaluationFailure,
+    RewardEvaluator, SemanticCheckRefusal, SemanticNode, WeightOwner, Weighting,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::cell::RefCell;

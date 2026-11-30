@@ -24,9 +24,10 @@ use fsl_eval::simulation::model::{
     TerminalClass,
 };
 use fsl_eval::simulation::protocol::{
-    MemoryModel, ProtocolState, ProtocolSystem, Ra, Reachable, ReachedState, ResolvedMemory, Sc,
-    StepKind, Tso,
+    MemoryModel, ProtocolState, ProtocolSystem, ProtocolTransition, Ra, Reachable, ResolvedMemory,
+    Sc, StepKind, Tso,
 };
+use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::SubjectSystem;
 use fsl_foundation::SourceIdentity;
 use fsl_package::{CheckedPackage, ClockConfiguration, TemporalClockSelection};
@@ -577,7 +578,7 @@ pub(crate) fn package_without_protocol_profile_selection(body: &str) -> CheckedP
     .expect("the unit assembles");
     declarations
         .profile_selections
-        .retain(|selection| selection.alias != "pp");
+        .retain(|selection| selection.selection.alias != "pp");
     declarations.protocol_profile = None;
     let graph = declarations
         .with_unwritten_refinements()
@@ -822,9 +823,12 @@ pub(crate) fn compiled_with(
     )
 }
 
-/// One reachable state of a protocol system: the state, its canonical state
-/// key, and each successor's transition and index.
-pub(crate) type Reached<M = Sc> = ReachedState<M>;
+/// One materialized reachable state for tests that inspect protocol payloads.
+pub(crate) struct Reached<M: MemoryModel = Sc> {
+    pub state: ProtocolState<M>,
+    pub key: StateKey,
+    pub steps: Vec<(ProtocolTransition, usize)>,
+}
 
 /// The terminal class of `state` (FR-124, ADR-027 PD-1, PD-2, AE-4), read
 /// from its bounded expansion.
@@ -878,7 +882,19 @@ pub(crate) fn reachable_with_workers<M: Explored>(
     worker_limit: NonZeroUsize,
 ) -> (Vec<Reached<M>>, usize) {
     let reached = M::reach(system, worker_limit);
-    (reached.states, reached.workers)
+    let states = reached
+        .states
+        .iter()
+        .enumerate()
+        .map(|(index, node)| Reached {
+            state: reached
+                .state_at(system, index)
+                .expect("the retained protocol path replays"),
+            key: node.key.clone(),
+            steps: node.steps.clone(),
+        })
+        .collect();
+    (states, reached.workers)
 }
 
 /// Every maximal behaviour's projection onto its event steps (ADR-027

@@ -21,14 +21,14 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_eval::FamilyOutcome;
 use filament_exact::{EffectiveId, Meter, NodeKey, ObjectReference, Outcome, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
-use fsl_semantics::check::{
-    CheckedNode, CheckedTemporalClause, FormulaNodeId, StatePredicate, TemporalClauseNode,
-};
 use fsl_semantics::model::observation::Observation;
+use fsl_semantics::source::footprint::{FootprintRefusal, SymbolicLocation};
+use fsl_semantics::source::{CheckedNode, TemporalClauseNode};
+use fsl_semantics::source::{CheckedTemporalClause, StatePredicate};
 use ix_trace_rs::implements;
 
 use super::contracts::{verdict, Verdict};
@@ -293,7 +293,8 @@ impl<'a> ModelSystem<'a> {
             (ClauseSource::Package { clause, key }, _) => self
                 .reference_bindings
                 .with_literals(
-                    self.evaluator().temporal_reference_literals(clause, key),
+                    self.evaluator()
+                        .temporal_reference_literals(&clause.evaluator_view(), key),
                     &self.model,
                     self.types,
                     &self.populations,
@@ -396,8 +397,7 @@ impl ClauseLetters<'_, '_> {
                 );
             }
         };
-        let (body, slots) = node
-            .condition(atom)
+        let (body, slots) = fsl_semantics::source::temporal_condition(node, atom.index())
             .ok_or_else(|| fault("engine-reads-only-holds-atoms"))?;
         let observed = self.observe(state)?;
         let condition = Condition { body, slots };
@@ -451,6 +451,7 @@ impl ClauseLetters<'_, '_> {
 
     /// Evaluate a clause's captures at an activation and return their typed
     /// values for the following `holds` reads.
+    #[implements("FR-1000-AC-5")]
     pub(super) fn captures_with_values(
         &self,
         instance: &ModelInstance,
@@ -482,17 +483,26 @@ impl ClauseLetters<'_, '_> {
             let absent = bound
                 .is_none()
                 .then(|| ((0..binders).collect(), instance.population.node.clone()));
-            let evaluation = self
-                .system
-                .evaluator()
-                .evaluate_capture(
+            let evaluation = if let Some(package) = self.system.source_package() {
+                crate::value::evaluate_capture_with_reference_bindings(
+                    package,
+                    &capture,
+                    &observed.observation.environment,
+                    arguments,
+                    absent,
+                    Some(&self.reference_bindings),
+                    meter,
+                )
+            } else {
+                self.system.evaluator().evaluate_capture(
                     &capture,
                     &observed.observation.environment,
                     arguments,
                     absent,
                     meter,
                 )
-                .map_err(AtomStop::Fault)?;
+            }
+            .map_err(AtomStop::Fault)?;
             if let FamilyOutcome::Evaluated(Outcome::Completed(value)) = &evaluation.outcome {
                 values.push(value.clone());
                 continue;
@@ -711,6 +721,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
     ///
     /// As [`Self::atom`]; [`AtomStop::Fault`] also when the clause has no
     /// guard.
+    #[implements("FR-1000-AC-5")]
     fn activation(
         &self,
         instance: &ModelInstance,
@@ -750,22 +761,49 @@ impl ModelLetters for ClauseLetters<'_, '_> {
         let observed = self.observe(state)?;
         let condition = Condition { body, slots };
         let evaluation = match self.bound(&observed.rows, instance) {
-            Some(bound) => self.system.evaluator().evaluate_activation_guard(
-                &condition,
-                &observed.observation.environment,
-                bound,
-                meter,
-            ),
-            None => self
-                .system
-                .evaluator()
-                .evaluate_activation_guard_at_absent_key(
-                    &condition,
-                    &observed.observation.environment,
-                    self.key_reference(instance)?,
-                    instance.population.node.clone(),
-                    meter,
-                ),
+            Some(bound) => {
+                if let Some(package) = self.system.source_package() {
+                    crate::value::evaluate_activation_guard_with_reference_bindings(
+                        package,
+                        &condition,
+                        &observed.observation.environment,
+                        bound,
+                        Some(&self.reference_bindings),
+                        meter,
+                    )
+                } else {
+                    self.system.evaluator().evaluate_activation_guard(
+                        &condition,
+                        &observed.observation.environment,
+                        bound,
+                        meter,
+                    )
+                }
+            }
+            None => {
+                let key = self.key_reference(instance)?;
+                if let Some(package) = self.system.source_package() {
+                    crate::value::evaluate_activation_guard_at_absent_key_with_reference_bindings(
+                        package,
+                        &condition,
+                        &observed.observation.environment,
+                        key,
+                        instance.population.node.clone(),
+                        Some(&self.reference_bindings),
+                        meter,
+                    )
+                } else {
+                    self.system
+                        .evaluator()
+                        .evaluate_activation_guard_at_absent_key(
+                            &condition,
+                            &observed.observation.environment,
+                            key,
+                            instance.population.node.clone(),
+                            meter,
+                        )
+                }
+            }
         }
         .map_err(AtomStop::Fault)?;
         reading(&evaluation.outcome)
@@ -837,8 +875,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                 return self.system.holds_reads(key, atom.index());
             }
         };
-        let (condition, _) = node
-            .condition(atom)
+        let (condition, _) = fsl_semantics::source::temporal_condition(node, atom.index())
             .ok_or(FootprintRefusal::Unresolved { what: "holds atom" })?;
         let mut reads = self.system.atom_reads(node.clause().over(), condition)?;
         self.add_reference_literal_reads(condition, &mut reads);

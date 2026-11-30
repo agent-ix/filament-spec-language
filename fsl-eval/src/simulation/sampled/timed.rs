@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-253/FR-254: exact conditioning of timed delay laws over enabled windows.
 
+use filament_checked::model::probabilistic::DelayDistribution;
 use filament_exact::{Integer, NonZeroInteger, Rational};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_semantics::check::DelayDistribution;
 use ix_trace_rs::implements;
 
 use super::super::bounds::{exp_neg, ln, significant_floor};
@@ -97,10 +97,10 @@ pub fn draw_timed_delay(
             draw_listed(&delays, &weights, at)
         }
         DelayDistribution::Uniform => draw_uniform(&ranges(windows, None)?, at, q),
-        DelayDistribution::UniformRange { a, b } => {
-            let ranges = ranges(windows, Some((a, b)))?;
+        DelayDistribution::UniformRange { lower, upper } => {
+            let ranges = ranges(windows, Some((lower, upper)))?;
             // A law over `[a, b]` with `a < b` has no mass on points alone.
-            if a < b && !ranges.iter().any(DelayInterval::has_length) {
+            if lower < upper && !ranges.iter().any(DelayInterval::has_length) {
                 return Err(TimedDelayRefusal::NoMass);
             }
             draw_uniform(&ranges, at, q)
@@ -470,8 +470,8 @@ mod tests {
     #[test]
     fn a_law_with_no_mass_in_the_window_draws_nothing() {
         let two_to_six = DelayDistribution::UniformRange {
-            a: exact(2, 1),
-            b: exact(6, 1),
+            lower: exact(2, 1),
+            upper: exact(6, 1),
         };
         // [0, 2) excludes 2; [0, 2] meets [2, 6] in one point of no mass.
         for window in [range((0, true), (2, false)), closed(0, 2)] {
@@ -481,8 +481,8 @@ mod tests {
             );
         }
         let at_two = DelayDistribution::UniformRange {
-            a: exact(2, 1),
-            b: exact(2, 1),
+            lower: exact(2, 1),
+            upper: exact(2, 1),
         };
         assert_eq!(draw_at_zero(&at_two, closed(0, 2)), Ok(exact(2, 1)));
         assert_eq!(
@@ -512,8 +512,8 @@ mod tests {
         let two_points = [closed(1, 1), closed(3, 3)];
         let three_points = [closed(1, 1), closed(3, 3), closed(5, 5)];
         let at_two = DelayDistribution::UniformRange {
-            a: exact(2, 1),
-            b: exact(2, 1),
+            lower: exact(2, 1),
+            upper: exact(2, 1),
         };
         let rate = DelayDistribution::Exponential { rate: exact(1, 1) };
         for q in [0, 8] {

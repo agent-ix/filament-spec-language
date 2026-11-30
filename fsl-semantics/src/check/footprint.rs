@@ -14,12 +14,13 @@ use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::location::ExpressionLocation as Location;
 
 use crate::check::observation::Observations;
-use crate::check::{CheckedGraph, CheckedNode, CheckedStateClause};
+use crate::check::{CheckedNode, CheckedStateClause, FslCheckedGraph};
 use crate::model::clause_observation::Observation;
 use crate::model::operation::OperationDeclaration;
 use crate::model::state::StateModel;
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::NodeKind;
+use ix_trace_rs::implements;
 
 mod read_node;
 
@@ -136,7 +137,7 @@ pub enum FootprintRefusal {
 /// [`FootprintRefusal::Unresolved`] when the model does not declare a type
 /// the derivation needs.
 pub fn derive_footprint(
-    graph: &CheckedGraph,
+    graph: &FslCheckedGraph,
     model: &StateModel,
     receiver_type: EffectiveId,
     declaring: EffectiveId,
@@ -163,7 +164,7 @@ pub fn derive_footprint(
 ///
 /// As [`derive_footprint`].
 pub fn derive_selected_footprint(
-    graph: &CheckedGraph,
+    graph: &FslCheckedGraph,
     model: &StateModel,
     receiver_type: EffectiveId,
     declaring: EffectiveId,
@@ -191,7 +192,7 @@ pub fn derive_selected_footprint(
     reason = "the plain variant's arguments plus the subject-bound literals and the population selector"
 )]
 pub fn derive_selected_footprint_with_reference_literals(
-    graph: &CheckedGraph,
+    graph: &FslCheckedGraph,
     model: &StateModel,
     receiver_type: EffectiveId,
     declaring: EffectiveId,
@@ -222,7 +223,7 @@ pub fn derive_selected_footprint_with_reference_literals(
 /// back to the call's receiver or arguments. Reads in call arguments remain in
 /// the caller's checked body.
 pub fn derive_attempt_footprint_fallback(
-    graph: &CheckedGraph,
+    graph: &FslCheckedGraph,
     model: &StateModel,
     receiver_type: EffectiveId,
     declaring: EffectiveId,
@@ -249,7 +250,7 @@ pub fn derive_attempt_footprint_fallback(
     reason = "the plain variant's arguments plus the subject-bound literals and the population selector"
 )]
 pub fn derive_attempt_footprint_fallback_with_reference_literals(
-    graph: &CheckedGraph,
+    graph: &FslCheckedGraph,
     model: &StateModel,
     receiver_type: EffectiveId,
     declaring: EffectiveId,
@@ -301,7 +302,7 @@ pub(crate) fn derive_from(
     types: &TypeEnvironment,
     clauses: &[CheckedStateClause],
     model: &StateModel,
-    graph: Option<&CheckedGraph>,
+    graph: Option<&FslCheckedGraph>,
     reference_literals: Option<&ReferenceLiterals>,
     operation: Operation<'_>,
     select: &dyn Fn(NodeKey) -> bool,
@@ -411,13 +412,27 @@ pub(crate) fn parameter_target(value_type: &ValueType) -> Option<EffectiveId> {
 /// [`FootprintRefusal::UnsupportedForm`] when the condition reads through a
 /// form FSpec FR-383 gives no rule for, and [`FootprintRefusal::Unresolved`]
 /// when the model does not declare a type the derivation needs.
+#[implements("FR-156-AC-6")]
 pub fn derive_atom_reads(
-    graph: &CheckedGraph,
+    graph: &FslCheckedGraph,
     model: &StateModel,
-    _over: &(String, ValueType),
+    over: &(String, ValueType),
     condition: CheckedNode<'_>,
 ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-    derive_atom_reads_over(graph.scope().types(), model, &[0], condition)
+    let reader = Reader::for_graph(graph, model)?;
+    let scope = BodyScope {
+        name: "holds",
+        receivers: &[0],
+        binds_result: false,
+        parameters: std::slice::from_ref(over),
+        observed: Observed::None,
+        observation: Observation::Current,
+    };
+    Ok(reader
+        .body_reads(&scope, condition)?
+        .into_iter()
+        .map(|(location, _)| location)
+        .collect())
 }
 
 /// FR-125-AC-18, FR-156: the locations the `when` guard of an `on each`
@@ -429,7 +444,7 @@ pub fn derive_atom_reads(
 ///
 /// As [`derive_atom_reads`].
 pub fn derive_guard_reads(
-    graph: &CheckedGraph,
+    graph: &FslCheckedGraph,
     model: &StateModel,
     parameters: &[(String, ValueType)],
     condition: CheckedNode<'_>,
@@ -474,7 +489,7 @@ pub fn derive_guard_reads(
 ///
 /// As [`derive_atom_reads`].
 pub fn derive_slot_reads(
-    graph: &CheckedGraph,
+    graph: &FslCheckedGraph,
     model: &StateModel,
     name: &str,
     parameters: &[(String, ValueType)],
@@ -511,7 +526,7 @@ pub fn derive_slot_reads(
 ///
 /// As [`derive_atom_reads`].
 pub fn derive_node_reads(
-    graph: &CheckedGraph,
+    graph: &FslCheckedGraph,
     model: &StateModel,
     name: &str,
     parameters: &[(String, ValueType)],
@@ -548,7 +563,7 @@ pub fn derive_node_reads(
 ///
 /// As [`derive_atom_reads`].
 pub fn derive_constraint_reads(
-    graph: &CheckedGraph,
+    graph: &FslCheckedGraph,
     model: &StateModel,
     clause: &CheckedStateClause,
 ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
@@ -648,7 +663,7 @@ struct Reader<'a> {
     types: &'a TypeEnvironment,
     model: &'a StateModel,
     populations: Vec<PopulationTypes>,
-    graph: Option<&'a CheckedGraph>,
+    graph: Option<&'a FslCheckedGraph>,
     reference_literals: Option<&'a ReferenceLiterals>,
 }
 
@@ -666,7 +681,7 @@ impl<'a> Reader<'a> {
     fn over(
         types: &'a TypeEnvironment,
         model: &'a StateModel,
-        graph: Option<&'a CheckedGraph>,
+        graph: Option<&'a FslCheckedGraph>,
         reference_literals: Option<&'a ReferenceLiterals>,
     ) -> Result<Self, FootprintRefusal> {
         Ok(Self {
@@ -678,7 +693,10 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn for_graph(graph: &'a CheckedGraph, model: &'a StateModel) -> Result<Self, FootprintRefusal> {
+    fn for_graph(
+        graph: &'a FslCheckedGraph,
+        model: &'a StateModel,
+    ) -> Result<Self, FootprintRefusal> {
         Ok(Self {
             types: graph.scope().types(),
             model,
@@ -689,7 +707,7 @@ impl<'a> Reader<'a> {
     }
 
     fn for_graph_with_reference_literals(
-        graph: &'a CheckedGraph,
+        graph: &'a FslCheckedGraph,
         model: &'a StateModel,
         reference_literals: &'a ReferenceLiterals,
     ) -> Result<Self, FootprintRefusal> {
@@ -741,11 +759,14 @@ impl<'a> Reader<'a> {
         safe
     }
 
+    #[implements("FR-156-AC-6")]
     fn function_body_reads<N: ReadNode<'a>>(
         &self,
         scope: &BodyScope<'_>,
         call: N,
         index: usize,
+        call_bindings: Vec<Holder>,
+        visiting: &mut BTreeSet<(usize, Vec<Holder>)>,
         reads: &mut Vec<(SymbolicLocation, Observation)>,
     ) -> Result<(), FootprintRefusal> {
         let unsupported = || FootprintRefusal::UnsupportedForm {
@@ -755,40 +776,50 @@ impl<'a> Reader<'a> {
         let Some(body) = call.callee(self.graph, index) else {
             return Err(unsupported());
         };
-        let NodeKind::Call { arguments, .. } = call.kind() else {
-            return Err(unsupported());
-        };
-        for node in std::iter::once(body).chain(descendants(body)) {
+        self.walk_reads(scope, body, &call_bindings, visiting, reads)
+    }
+
+    #[implements("FR-155-AC-2", "FR-156-AC-6")]
+    fn walk_reads<N: ReadNode<'a>>(
+        &self,
+        scope: &BodyScope<'_>,
+        root: N,
+        bindings: &[Holder],
+        visiting: &mut BTreeSet<(usize, Vec<Holder>)>,
+        reads: &mut Vec<(SymbolicLocation, Observation)>,
+    ) -> Result<(), FootprintRefusal> {
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            let observation = scope.observation_of(node.location());
+            let unsupported = |form| FootprintRefusal::UnsupportedForm {
+                clause: scope.name.to_owned(),
+                form,
+            };
             match node.kind() {
                 NodeKind::Attribute {
                     reference, field, ..
                 } => {
                     let field = self.field_key(field.owner.clone(), &field.name)?;
-                    let location = match self.local_slot(node.at(*reference)) {
-                        Some(slot) => arguments
-                            .get(slot)
-                            .map(|argument| self.holder(scope, call.at(*argument)))
-                            .unwrap_or(Holder::Other),
-                        None => Holder::Other,
-                    };
-                    let location = match location {
-                        Holder::Receiver => SymbolicLocation::Field {
-                            object: FootprintObject::Receiver,
-                            field,
+                    reads.push((
+                        match self.holder(scope, node.at(*reference), bindings) {
+                            Holder::Receiver => SymbolicLocation::Field {
+                                object: FootprintObject::Receiver,
+                                field,
+                            },
+                            Holder::Parameter(name) => SymbolicLocation::Field {
+                                object: FootprintObject::Param(name),
+                                field,
+                            },
+                            Holder::Other => SymbolicLocation::AnyField { field },
                         },
-                        Holder::Parameter(name) => SymbolicLocation::Field {
-                            object: FootprintObject::Param(name),
-                            field,
-                        },
-                        Holder::Other => SymbolicLocation::AnyField { field },
-                    };
-                    reads.push((location, scope.observation));
+                        observation,
+                    ));
                 }
                 NodeKind::Reaches { edge, .. } => reads.push((
                     SymbolicLocation::AnyField {
                         field: self.field_key(edge.owner.clone(), &edge.name)?,
                     },
-                    scope.observation,
+                    observation,
                 )),
                 NodeKind::ReferenceLiteral {
                     object_type,
@@ -803,35 +834,143 @@ impl<'a> Reader<'a> {
                                 SymbolicLocation::AnyMembership {
                                     population: population.clone(),
                                 },
-                                scope.observation,
+                                observation,
                             )
                         }));
                     }
                 }
-                NodeKind::Call { .. }
-                | NodeKind::ImportedCall { .. }
-                | NodeKind::Dispatch { .. }
-                | NodeKind::AllInstances { .. }
-                | NodeKind::Lookup { .. }
-                | NodeKind::Navigate { .. }
-                | NodeKind::ReachesEnd { .. }
-                | NodeKind::ProtocolReference { .. } => return Err(unsupported()),
+                NodeKind::Navigate { relationship, .. } => {
+                    reads.push((
+                        SymbolicLocation::AnyField {
+                            field: relationship.clone(),
+                        },
+                        observation,
+                    ));
+                    let mut targets = Vec::new();
+                    referenced_types(node.value_type(), &mut targets);
+                    for target in targets {
+                        reads.extend(self.populations_relating(target).map(|population| {
+                            (
+                                SymbolicLocation::AnyMembership {
+                                    population: population.clone(),
+                                },
+                                observation,
+                            )
+                        }));
+                    }
+                }
+                NodeKind::Call { function, .. } => {
+                    if self.call_reads_no_model_state(node, *function, &mut BTreeSet::new()) {
+                        pending.extend(node.children());
+                        continue;
+                    }
+                    let NodeKind::Call { arguments, .. } = node.kind() else {
+                        unreachable!()
+                    };
+                    let call_bindings = arguments
+                        .iter()
+                        .map(|argument| self.holder(scope, node.at(*argument), bindings))
+                        .collect::<Vec<_>>();
+                    pending.extend(arguments.iter().map(|argument| node.at(*argument)));
+                    let key = (*function, call_bindings.clone());
+                    if visiting.insert(key.clone()) {
+                        let result = self.function_body_reads(
+                            scope,
+                            node,
+                            *function,
+                            call_bindings,
+                            visiting,
+                            reads,
+                        );
+                        visiting.remove(&key);
+                        result?;
+                    }
+                }
+                NodeKind::Dispatch {
+                    receiver,
+                    arguments,
+                    ..
+                } => {
+                    let mut actuals = Vec::with_capacity(arguments.len() + 1);
+                    actuals.push(*receiver);
+                    actuals.extend(arguments.iter().copied());
+                    pending.extend(actuals.iter().map(|actual| node.at(*actual)));
+                    let Some(functions) = node.dispatch_functions(self.graph) else {
+                        return Err(unsupported("dispatched call"));
+                    };
+                    for function in functions {
+                        let call_bindings = actuals
+                            .iter()
+                            .map(|argument| self.holder(scope, node.at(*argument), bindings))
+                            .collect::<Vec<_>>();
+                        let key = (function, call_bindings.clone());
+                        if visiting.insert(key.clone()) {
+                            let result = self.function_body_reads(
+                                scope,
+                                node,
+                                function,
+                                call_bindings,
+                                visiting,
+                                reads,
+                            );
+                            visiting.remove(&key);
+                            result?;
+                        }
+                    }
+                }
+                NodeKind::AllInstances { population } | NodeKind::Lookup { population, .. }
+                    if let NodeKind::NamedPopulation { population, .. } =
+                        node.at(*population).kind() =>
+                {
+                    reads.push((
+                        SymbolicLocation::AnyMembership {
+                            population: population.clone(),
+                        },
+                        observation,
+                    ));
+                }
+                NodeKind::AllInstances { .. } | NodeKind::Lookup { .. } => {
+                    let mut targets = Vec::new();
+                    referenced_types(node.value_type(), &mut targets);
+                    for target in targets {
+                        reads.extend(self.populations_relating(target).map(|population| {
+                            (
+                                SymbolicLocation::AnyMembership {
+                                    population: population.clone(),
+                                },
+                                observation,
+                            )
+                        }));
+                    }
+                }
+                NodeKind::Local(slot)
+                    if bindings.is_empty() && scope.binds_result && *slot == 1 =>
+                {
+                    let mut targets = Vec::new();
+                    referenced_types(node.value_type(), &mut targets);
+                    for target in targets {
+                        reads.extend(self.populations_relating(target).map(|population| {
+                            (
+                                SymbolicLocation::AnyMembership {
+                                    population: population.clone(),
+                                },
+                                Observation::Post,
+                            )
+                        }));
+                    }
+                }
+                NodeKind::ImportedCall { .. } => return Err(unsupported("function call")),
+                NodeKind::ReachesEnd { .. } => {
+                    return Err(unsupported("relationship reachability"))
+                }
+                NodeKind::ProtocolReference { .. } => {
+                    return Err(unsupported("protocol reference"))
+                }
                 _ => {}
             }
+            pending.extend(node.children());
         }
         Ok(())
-    }
-
-    fn local_slot<N: ReadNode<'a>>(&self, mut node: N) -> Option<usize> {
-        loop {
-            match node.kind() {
-                NodeKind::Value(operand) | NodeKind::Coerce(operand, _) => {
-                    node = node.at(*operand);
-                }
-                NodeKind::Local(slot) => return Some(*slot),
-                _ => return None,
-            }
-        }
     }
 
     /// The populations that can hold an object of `target` or of a subtype
@@ -867,140 +1006,31 @@ impl<'a> Reader<'a> {
 
     /// Every location the body at `root` reads, with the instant it reads
     /// it at.
+    #[implements("FR-155-AC-2", "FR-156-AC-6")]
     fn body_reads<N: ReadNode<'a>>(
         &self,
         scope: &BodyScope<'_>,
         root: N,
     ) -> Result<Vec<(SymbolicLocation, Observation)>, FootprintRefusal> {
         let mut reads = Vec::new();
-        let mut pending = vec![root];
-        while let Some(node) = pending.pop() {
-            self.node_reads(scope, node, &mut reads)?;
-            pending.extend(node.children());
-        }
+        self.walk_reads(scope, root, &[], &mut BTreeSet::new(), &mut reads)?;
         Ok(reads)
     }
 
-    fn node_reads<N: ReadNode<'a>>(
+    /// Which object a field read is taken from.
+    fn holder<N: ReadNode<'a>>(
         &self,
         scope: &BodyScope<'_>,
-        node: N,
-        reads: &mut Vec<(SymbolicLocation, Observation)>,
-    ) -> Result<(), FootprintRefusal> {
-        let observation = scope.observation_of(node.location());
-        let unsupported = |form| FootprintRefusal::UnsupportedForm {
-            clause: scope.name.to_owned(),
-            form,
-        };
-        match node.kind() {
-            NodeKind::ReferenceLiteral {
-                object_type,
-                identity,
-            } => {
-                if let Some(populations) = self
-                    .reference_literals
-                    .and_then(|literals| literals.get(&(object_type.clone(), identity.clone())))
-                {
-                    reads.extend(populations.iter().map(|population| {
-                        (
-                            SymbolicLocation::AnyMembership {
-                                population: population.clone(),
-                            },
-                            observation,
-                        )
-                    }));
-                }
-            }
-            NodeKind::Attribute {
-                reference, field, ..
-            } => {
-                let field = self.field_key(field.owner.clone(), &field.name)?;
-                let location = match self.holder(scope, node.at(*reference)) {
-                    Holder::Receiver => SymbolicLocation::Field {
-                        object: FootprintObject::Receiver,
-                        field,
-                    },
-                    Holder::Parameter(name) => SymbolicLocation::Field {
-                        object: FootprintObject::Param(name),
-                        field,
-                    },
-                    Holder::Other => SymbolicLocation::AnyField { field },
-                };
-                reads.push((location, observation));
-            }
-            NodeKind::Reaches { edge, .. } => {
-                reads.push((
-                    SymbolicLocation::AnyField {
-                        field: self.field_key(edge.owner.clone(), &edge.name)?,
-                    },
-                    observation,
-                ));
-            }
-            // A clause that names one population (`M::P`, FR-391) reads that
-            // population's membership alone.
-            NodeKind::AllInstances { population } | NodeKind::Lookup { population, .. }
-                if let NodeKind::NamedPopulation { population, .. } =
-                    node.at(*population).kind() =>
-            {
-                reads.push((
-                    SymbolicLocation::AnyMembership {
-                        population: population.clone(),
-                    },
-                    observation,
-                ));
-            }
-            // The population operand is a population-typed parameter, which
-            // names no population, so every population related to the result
-            // type is read.
-            NodeKind::AllInstances { .. } | NodeKind::Lookup { .. } => {
-                let mut targets = Vec::new();
-                referenced_types(node.value_type(), &mut targets);
-                for target in targets {
-                    for population in self.populations_relating(target) {
-                        reads.push((
-                            SymbolicLocation::AnyMembership {
-                                population: population.clone(),
-                            },
-                            observation,
-                        ));
-                    }
-                }
-            }
-            NodeKind::Local(slot) if scope.binds_result && *slot == 1 => {
-                let mut targets = Vec::new();
-                referenced_types(node.value_type(), &mut targets);
-                for target in targets {
-                    for population in self.populations_relating(target) {
-                        reads.push((
-                            SymbolicLocation::AnyMembership {
-                                population: population.clone(),
-                            },
-                            Observation::Post,
-                        ));
-                    }
-                }
-            }
-            NodeKind::Navigate { .. } => return Err(unsupported("relationship navigation")),
-            NodeKind::ReachesEnd { .. } => return Err(unsupported("relationship reachability")),
-            NodeKind::Call { function, .. }
-                if self.call_reads_no_model_state(node, *function, &mut BTreeSet::new()) => {}
-            NodeKind::Call { function, .. } => {
-                self.function_body_reads(scope, node, *function, reads)?;
-            }
-            NodeKind::ImportedCall { .. } => return Err(unsupported("function call")),
-            NodeKind::Dispatch { .. } => return Err(unsupported("dispatched call")),
-            NodeKind::ProtocolReference { .. } => return Err(unsupported("protocol reference")),
-            _ => {}
-        }
-        Ok(())
-    }
-
-    /// Which object a field read is taken from.
-    fn holder<N: ReadNode<'a>>(&self, scope: &BodyScope<'_>, mut node: N) -> Holder {
+        mut node: N,
+        bindings: &[Holder],
+    ) -> Holder {
         loop {
             match node.kind() {
                 NodeKind::Value(operand) | NodeKind::Coerce(operand, _) => {
                     node = node.at(*operand);
+                }
+                NodeKind::Local(slot) if !bindings.is_empty() => {
+                    return bindings.get(*slot).cloned().unwrap_or(Holder::Other);
                 }
                 NodeKind::Local(slot) if scope.receivers.contains(slot) => return Holder::Receiver,
                 NodeKind::Local(slot) => {
@@ -1281,6 +1311,7 @@ impl<'a, N: ReadNode<'a>> Derivation<'a, N> {
 }
 
 /// The object a field read is taken from.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Holder {
     Receiver,
     Parameter(String),
@@ -1351,83 +1382,34 @@ impl<'a> AtomNode<'a> for CheckedNode<'a> {
     }
 }
 
-/// FR-156 "Atom footprints" over any [`AtomNode`] tree: [`derive_atom_reads`]
+/// FR-156 "Atom footprints" over any [`ReadNode`] tree: [`derive_atom_reads`]
 /// and the package route's derivation for a state-graph predicate's reader
 /// projection are this one function.
 ///
 /// # Errors
 ///
 /// As [`derive_atom_reads`].
-pub fn derive_atom_reads_over<'a, N: AtomNode<'a>>(
-    types: &TypeEnvironment,
-    model: &StateModel,
+#[implements("FR-156-AC-6")]
+pub fn derive_atom_reads_over<'a, N: ReadNode<'a>>(
+    types: &'a TypeEnvironment,
+    model: &'a StateModel,
     receivers: &[usize],
     root: N,
 ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
     let reader = Reader::new(types, model)?;
-    let mut reads = BTreeSet::new();
-    let mut pending = vec![root];
-    while let Some(node) = pending.pop() {
-        let unsupported = |form| FootprintRefusal::UnsupportedForm {
-            clause: "holds".to_owned(),
-            form,
-        };
-        match node.form() {
-            AtomForm::Attribute {
-                reference,
-                owner,
-                name,
-            } => {
-                let field = reader.field_key(owner.clone(), name)?;
-                let mut holder = reference;
-                let location = loop {
-                    match holder.form() {
-                        AtomForm::Wrap(operand) => holder = operand,
-                        // The `over` parameter is slot 0, the receiver.
-                        AtomForm::Local(slot) if receivers.contains(&slot) => {
-                            break SymbolicLocation::Field {
-                                object: FootprintObject::Receiver,
-                                field,
-                            };
-                        }
-                        _ => break SymbolicLocation::AnyField { field },
-                    }
-                };
-                reads.insert(location);
-            }
-            AtomForm::Reaches { owner, name } => {
-                reads.insert(SymbolicLocation::AnyField {
-                    field: reader.field_key(owner.clone(), name)?,
-                });
-            }
-            AtomForm::Population {
-                named: Some(population),
-                ..
-            } => {
-                reads.insert(SymbolicLocation::AnyMembership {
-                    population: population.clone(),
-                });
-            }
-            AtomForm::Population {
-                named: None,
-                value_type,
-            } => {
-                let mut targets = Vec::new();
-                referenced_types(value_type, &mut targets);
-                for target in targets {
-                    for population in reader.populations_relating(target) {
-                        reads.insert(SymbolicLocation::AnyMembership {
-                            population: population.clone(),
-                        });
-                    }
-                }
-            }
-            AtomForm::Unsupported(form) => return Err(unsupported(form)),
-            AtomForm::Local(_) | AtomForm::Wrap(_) | AtomForm::Other => {}
-        }
-        pending.extend(node.children());
-    }
-    Ok(reads)
+    let scope = BodyScope {
+        name: "holds",
+        receivers,
+        binds_result: false,
+        parameters: &[],
+        observed: Observed::None,
+        observation: Observation::Current,
+    };
+    Ok(reader
+        .body_reads(&scope, root)?
+        .into_iter()
+        .map(|(location, _)| location)
+        .collect())
 }
 
 /// What a node of kind `kind` reads, for any tree whose children are `Child`

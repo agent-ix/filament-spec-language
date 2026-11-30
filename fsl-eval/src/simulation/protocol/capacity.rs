@@ -5,8 +5,9 @@
 
 use std::collections::BTreeMap;
 
+use filament_semantic_value::protocol::ChannelCapacity;
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics::check::{ChannelCapacity, CheckedProtocol};
+use fsl_semantics::source::CheckedProtocol;
 
 use super::ProtocolRefusal;
 use crate::model_subject::CapacityBinding;
@@ -97,9 +98,10 @@ impl Capacities {
     ) -> Result<Self, CapacityRefusal> {
         let mut names: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for channel in &protocol.channels {
-            if let ChannelCapacity::Symbolic(name) = &channel.capacity {
+            let capacity = fsl_semantics::evaluator::channel_capacity(&channel.capacity);
+            if let ChannelCapacity::Symbolic(name) = capacity {
                 names
-                    .entry(name.clone())
+                    .entry(name)
                     .or_default()
                     .push(format!("{}::{}", protocol.name, channel.name));
             }

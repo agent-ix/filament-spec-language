@@ -505,7 +505,7 @@ mod tests {
     use filament_semantic_value::fairness::{
         FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
     };
-    use fsl_foundation::source::provenance::OccurrenceKey;
+    use filament_semantic_value::provenance::OccurrenceKey;
 
     fn assumption() -> NodeKey {
         let child = NodeKey::new("child", vec![PathSegment::Text("μ".into())], 0).expect("child");

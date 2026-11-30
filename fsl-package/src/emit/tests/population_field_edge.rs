@@ -7,8 +7,8 @@
 //! value is the TC row's, over TC-1046's fixture R with the added fields.
 
 use filament_semantic_value::checking::CheckMode;
-use fsl_semantics::check::CheckedGraph;
 use fsl_semantics::family::ClaimExtent;
+use fsl_semantics::CheckedGraph;
 
 use super::population_bound::{self, assert_population_node, population_nodes, type_occurrences};
 use super::reachability::{applications, lower_over, model_node, Lowered};

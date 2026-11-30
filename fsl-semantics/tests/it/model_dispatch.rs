@@ -12,6 +12,7 @@
 //! the exact ground-truth digests; this file only needs G's structure).
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::ValueType;
 use fsl_forms::Expression;
 use fsl_foundation::diagnostic::Code;
@@ -25,9 +26,10 @@ use fsl_semantics::model::dispatch::{
     link_dispatch, DispatchLinkOutcome, GeneralizationClosure, LinkCheckOutcome,
 };
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, Multiplicity, ObjectTypeRecord,
-    OperationEffect, OperationMemberRecord, OperationResult, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, Multiplicity, ObjectTypeRecord, OperationEffect,
+    OperationMemberRecord, OperationResult, ValueTypeRef,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::normalize::{normalize, ModelRefusalCause, NormalizeOutcome};
 use ix_trace_rs::trace;
 
@@ -741,7 +743,7 @@ fn a_dispatch_family_with_more_than_128_redefinition_steps_passes_the_checked_br
         ),
         crate::TEST_PACKAGE_NAME.to_owned(),
         &mut NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED),
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .unwrap_or_else(|refusal| panic!("expected a checked dispatch family, got {refusal:?}"));
     assert_eq!(declarations.dispatch_tables.len(), 1);
@@ -777,11 +779,9 @@ fn a_thousand_long_redefines_chain_links_on_a_small_stack() {
 
 /// A 10,000-long `redefines` chain links on a thread with a 512 KiB stack
 /// once `family_steps` fits its edges: the walks are iterative and the limit
-/// counts edges, so no chain depth refuses it. Not run: normalizing the chain
-/// takes memory that grows with the square of its length.
-#[trace("TC-225")]
+/// counts edges, so no chain depth refuses it.
+#[trace("TC-225", "FR-083-AC-4")]
 #[test]
-#[ignore = "QSL-3305: normalizing a 10,000-type redefinition chain needs far more than 12 GB"]
 fn a_ten_thousand_long_redefines_chain_links_on_a_small_stack() {
     const EDGES: u64 = 10_000;
     std::thread::Builder::new()
@@ -848,7 +848,7 @@ fn the_checked_bridge_counts_every_walk_against_one_family_steps() {
                 family_steps,
                 ..ModelNormalizationLimits::UNLIMITED
             }),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
     };
     assert!(
@@ -1053,4 +1053,40 @@ fn a_thousand_link_chain_refuses_typed_one_edge_short_of_family_steps() {
     let denial = stop.denial();
     assert_eq!(denial.setting(), fsl_foundation::Setting::ModelFamilySteps);
     assert_eq!(denial.actual(), u128::from(EDGES));
+}
+
+/// The heap one normalization of the chain of `edges` links takes: what the
+/// view keeps and the most held at once, in bytes.
+fn normalization_heap(edges: u64) -> (u64, u64) {
+    let domain_package = chain_package(edges);
+    let mut view = None;
+    let heap = allocation_counter::measure(|| view = Some(effective_view(&domain_package)));
+    // Types, then type `t`'s `t + 1` operations.
+    let types = edges + 1;
+    let declarations = types + types * (types + 1) / 2;
+    assert_eq!(
+        view.expect("measured").declarations().len() as u64,
+        declarations
+    );
+    (
+        u64::try_from(heap.bytes_current).expect("the view holds memory"),
+        heap.bytes_max,
+    )
+}
+
+/// A long `redefines` chain's view grows with its effective declarations at a
+/// small constant each: one compact row per declaration, with no per-type copy
+/// of an identity and no per-pair table in normalization. Without that, the
+/// 10,000-type chain does not fit in 12 GB.
+#[trace("TC-225")]
+#[test]
+fn a_redefinition_chain_view_takes_a_constant_few_bytes_per_declaration() {
+    // 20,502 and 81,002 declarations.
+    const ADDED: u64 = 81_002 - 20_502;
+    let (small_kept, small_peak) = normalization_heap(200);
+    let (large_kept, large_peak) = normalization_heap(400);
+    let kept = (large_kept - small_kept) / ADDED;
+    let peak = (large_peak - small_peak) / ADDED;
+    assert!(kept <= 120, "{kept} bytes kept per added declaration");
+    assert!(peak <= 160, "{peak} bytes at peak per added declaration");
 }

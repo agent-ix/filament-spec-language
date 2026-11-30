@@ -144,7 +144,9 @@ fn exhaustion(limit: &LimitExceeded) -> Option<SourceInventoryIncompleteReason> 
     ))
 }
 
-fn requirement(key: &fsl_foundation::source::provenance::OccurrenceKey) -> SourceInventoryIdentity {
+fn requirement(
+    key: &filament_semantic_value::provenance::OccurrenceKey,
+) -> SourceInventoryIdentity {
     SourceInventoryIdentity::RequirementRecord(SourceRequirementOccurrenceId {
         node: structural_id(key.node()),
         role: key.origin().role().as_str().into(),

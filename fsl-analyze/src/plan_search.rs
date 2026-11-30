@@ -9,7 +9,7 @@
 //! canonical state key, the policy monitor states and the step count, and
 //! hands the caller-evaluated goal, objective and policy rules to the
 //! [`PlanRules`] it is given. Every reported plan is replayed natively
-//! ([`replay`]) and every certificate is checked by [`certificate::check`],
+//! ([`replay`]) and every certificate is checked by `certificate::check`,
 //! a function separate from the search, before a result claims `optimal`
 //! or `infeasible`.
 
@@ -1117,7 +1117,10 @@ impl<R: PlanRules> Search<'_, '_, R> {
     fn state_key(&self, state: &ModelSimState) -> Result<Vec<u8>, Stop> {
         let (key, _) = self
             .system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| Stop::Error(PlanSearchError::StateKey))?;
         let bound = self.request.limits.get(PlanLimit::MaxStateKeyBytes);
         if u64::try_from(key.len()).map_or(true, |length| length > bound) {

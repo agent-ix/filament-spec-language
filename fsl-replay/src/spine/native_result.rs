@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-267: canonical clause-run result production from the FR-109 report.
 
+use filament_semantic_value::provenance::OccurrenceKey;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -277,9 +278,25 @@ pub struct ClauseRunRecord(
     Option<Vec<u8>>,
     Option<FrameWitness>,
     Option<TemporalRecord>,
+    Option<OccurrenceKey>,
 );
 
 impl ClauseRunRecord {
+    /// The compiled package's `{name, lock}` identity, when the run compiled
+    /// its unit (FR-267 "Run identity wire").
+    #[implements("FR-267-AC-38")]
+    pub fn package_id(&self) -> Option<&filament_contract_model::ContractSourceV1> {
+        self.0.package_id.as_ref()
+    }
+
+    /// The claim occurrence the run drove, when its selection named a state
+    /// or temporal clause. A document with a claim also has a
+    /// [`Self::package_id`].
+    #[implements("FR-267-AC-38")]
+    pub fn claim(&self) -> Option<&OccurrenceKey> {
+        self.4.as_ref()
+    }
+
     /// The Quire-backed source extraction record, when this run consumed a
     /// Markdown source through extraction.
     #[implements("FR-267-AC-17")]
@@ -574,6 +591,39 @@ fn read_typed<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, NativeR
             source: error.into_inner(),
         }
     })
+}
+
+/// FR-267 "Run identity wire": the claim `document` binds, refusing a claim
+/// of another role, a claim without its package and either member beside a
+/// compile-stage disposition.
+#[implements("FR-267-AC-40")]
+fn validate_run_identity(
+    document: &ClauseRunDocument,
+) -> Result<Option<OccurrenceKey>, NativeRunReadError> {
+    let invalid = |member, reason| NativeRunReadError::Invalid { member, reason };
+    if matches!(document.disposition.stage, Stage::Compile) {
+        let member = match (&document.package_id, &document.claim) {
+            (Some(_), _) => Some("package_id"),
+            (None, Some(_)) => Some("claim"),
+            (None, None) => None,
+        };
+        if let Some(member) = member {
+            return Err(invalid(
+                member,
+                "a compile-stage document names no package or claim",
+            ));
+        }
+    }
+    let Some(claim) = &document.claim else {
+        return Ok(None);
+    };
+    if document.package_id.is_none() {
+        return Err(invalid("claim", "a claim requires its package_id"));
+    }
+    claim
+        .claim_key()
+        .map(Some)
+        .ok_or_else(|| invalid("claim", "the occurrence role is `claim`"))
 }
 
 /// FR-096's kernel rows always carry a located record and these catalog
@@ -1486,8 +1536,44 @@ mod refusal_locus_tests {
     }
 }
 
+/// Whether `details` holds the `message`, `source`, `span` and `upstream`
+/// members a run's edition diagnostic carries beside `phase`, `code` and
+/// `path`.
+#[implements("FR-267-AC-37")]
+fn is_edition_literal_diagnostic(details: &NodeRef<'_>) -> bool {
+    let is_string =
+        |node: Option<NodeRef<'_>>| node.is_some_and(|node| matches!(node.node(), Node::String(_)));
+    let is_closed_object = |node: &NodeRef<'_>, len: usize| matches!(node.node(), Node::Object(members) if members.len() == len);
+    let is_position = |node: Option<NodeRef<'_>>| {
+        node.is_some_and(|position| {
+            is_closed_object(&position, 3)
+                && ["byte", "line", "column"].into_iter().all(|name| {
+                    matches!(
+                        position.get(name).map(|node| node.node()),
+                        Some(Node::Number(number)) if number.text().parse::<u64>().is_ok()
+                    )
+                })
+        })
+    };
+    is_string(details.get("message"))
+        && details.get("source").is_some_and(|source| {
+            is_closed_object(&source, 2)
+                && is_string(source.get("authority"))
+                && is_string(source.get("identity"))
+        })
+        && details.get("span").is_some_and(|span| {
+            is_closed_object(&span, 2)
+                && is_position(span.get("start"))
+                && is_position(span.get("end"))
+        })
+        && details
+            .get("upstream")
+            .is_some_and(|upstream| matches!(upstream.node(), Node::Null))
+}
+
 /// FR-100's command refusal table fixes these rows' cause and detail shapes.
 #[implements("FR-267-AC-35")]
+#[implements("FR-267-AC-37")]
 #[ix_trace_rs::string_edge]
 fn validate_command_details(
     document: &CommandErrorRead,
@@ -1531,10 +1617,17 @@ fn validate_command_details(
     };
     match code {
         Code::UnknownEdition => {
-            if document.stage != "profile" || document.cause.is_some() {
-                return Err(invalid("cause", "unknown_edition has no cause at profile"));
+            if document.stage != "profile"
+                || document.cause.as_deref() != Some("unsupported-selection")
+            {
+                return Err(invalid(
+                    "cause",
+                    "unknown_edition is unsupported-selection at profile",
+                ));
             }
-            if len != 3
+            // Two closed forms: a replay recompile writes `phase`, `code` and
+            // `path`; a run writes the whole diagnostic at the edition literal.
+            if !(len == 3 || (len == 7 && is_edition_literal_diagnostic(&details)))
                 || string("phase") != Some("profile")
                 || string("code") != Some("unknown_edition")
                 || string("path").is_none()
@@ -2114,8 +2207,8 @@ pub fn read_native_run_result_bounded(
         if let Some(value) = &document.disposition.temporal {
             let record = temporal::decode(value)?;
             let counterexample = match &record {
-                TemporalRecord::Violated { counterexample, .. } => Some(counterexample),
-                TemporalRecord::Undefined { counterexample, .. } => counterexample.as_ref(),
+                TemporalRecord::Violated { counterexample, .. }
+                | TemporalRecord::Undefined { counterexample, .. } => Some(counterexample),
                 _ => None,
             };
             if counterexample.is_some_and(|counterexample| {
@@ -2132,11 +2225,13 @@ pub fn read_native_run_result_bounded(
                 &document.basis,
                 document.witness.is_some(),
             )?;
+            let claim = validate_run_identity(&document)?;
             return Ok(NativeRunResult::Clause(Box::new(ClauseRunRecord(
                 document,
                 deciding_element,
                 None,
                 Some(record),
+                claim,
             ))));
         }
         if document.basis.is_decisive() != document.witness.is_some() {
@@ -2193,11 +2288,13 @@ pub fn read_native_run_result_bounded(
                 reason: "basis disagrees with disposition",
             });
         }
+        let claim = validate_run_identity(&document)?;
         Ok(NativeRunResult::Clause(Box::new(ClauseRunRecord(
             document,
             deciding_element,
             frame_witness,
             None,
+            claim,
         ))))
     } else {
         let shallow = budget.canonical(&DetailSplice(&tree)).map_err(|_| {
@@ -2365,6 +2462,7 @@ impl Disposition {
                     super::RunRefusal::Argument { defect, .. } => Some(defect.cause),
                     super::RunRefusal::UnsupportedParameter { .. } => Some("unsupported-feature"),
                     super::RunRefusal::MissingDeclaration { .. }
+                    | super::RunRefusal::RunTokenExhausted
                     | super::RunRefusal::UnsupportedResult { .. }
                     | super::RunRefusal::UnknownParameter { .. }
                     | super::RunRefusal::DuplicateArgument { .. }
@@ -2587,6 +2685,7 @@ impl Disposition {
                         ]));
                     }
                     super::RunRefusal::Fault(_)
+                    | super::RunRefusal::RunTokenExhausted
                     | super::RunRefusal::Cancelled(_)
                     | super::RunRefusal::Supplied(_)
                     | super::RunRefusal::UnsupportedHelper(_) => {}
@@ -2758,7 +2857,7 @@ fn format_declaration_key(key: &filament_checked::key::DeclarationKey) -> String
 }
 
 fn format_model_selection(
-    selection: &fsl_semantics::model::domain_package::DomainPackageRef,
+    selection: &filament_checked::model::domain_package::DomainPackageRef,
 ) -> String {
     selection.identity.clone()
 }
@@ -2922,20 +3021,18 @@ pub fn temporal_disposition_json(
                         }),
                     )
                 }
-                TemporalVerdict::Undefined { cause, .. }
+                TemporalVerdict::Undefined { at, cause }
                     if !matches!(cause, TemporalUndefinedCause::InsufficientData { .. }) =>
                 {
-                    let (wire, _) = temporal::verdict_wire(&verdict, None)?;
-                    let mut temporal = serde_json::to_value(wire)?;
-                    if let Some(found) = counterexample {
-                        temporal["counterexample"] = found;
-                    }
+                    let found = counterexample.ok_or(NativeRunResultError::Counterexample)?;
                     (
                         category,
                         basis,
                         Some(false),
                         Some(Outcome::undefined(cause.reason())),
-                        temporal,
+                        serde_json::json!({
+                            "kind": "undefined", "position": at, "counterexample": found,
+                        }),
                     )
                 }
                 _ => {
@@ -3000,9 +3097,11 @@ pub enum ItemRunOutcome {
 /// # Errors
 ///
 /// [`NativeRunResultError`] when the declared document does not encode.
+#[implements("FR-267-AC-41")]
 pub fn item_run_result_value(
     outcome: &ItemRunOutcome,
     usage: &fsl_semantics::model::observation::AdmissionUsage,
+    package_id: Option<&filament_contract_model::ContractSourceV1>,
 ) -> Result<serde_json::Value, NativeRunResultError> {
     use crate::{ActivationAxis, ExecutionAxis, OutcomeAxes, TruthAxis};
     let (disposition, basis, axes) = match outcome {
@@ -3075,6 +3174,8 @@ pub fn item_run_result_value(
             evaluation_consumed: Vec::new(),
         },
         basis,
+        package_id: package_id.cloned(),
+        claim: None,
         witness: None,
         extraction: None,
         ledger: None,
@@ -3177,7 +3278,7 @@ fn verdict_basis(report: &ClauseRunReport) -> bool {
     }
 }
 
-#[implements("FR-267-AC-1")]
+#[implements("FR-267-AC-1", "FR-267-AC-38", "FR-267-AC-39")]
 fn write_document(
     report: &ClauseRunReport,
     selection: Option<&super::ClauseRunSelection>,
@@ -3197,6 +3298,12 @@ fn write_document(
         None => window.and_then(|window| window.correction.clone()),
     };
     let correction = correction.as_ref();
+    // FR-267 "Run identity wire": a compile-stage disposition names neither
+    // a package nor a claim.
+    let binding = report
+        .binding
+        .as_deref()
+        .filter(|_| !matches!(report.disposition.stage(), super::ClauseRunStage::Compile));
     let document = ClauseRunDocument {
         format: RunResultFormat::new(),
         disposition: Disposition::of(
@@ -3222,6 +3329,10 @@ fn write_document(
                 .collect(),
         },
         basis: report.basis,
+        package_id: binding.map(|binding| binding.package_id.clone()),
+        claim: binding
+            .and_then(|binding| binding.claim.as_ref())
+            .map(crate::outcome::WireLocus::of),
         witness,
         extraction,
         ledger,

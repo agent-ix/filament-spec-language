@@ -19,9 +19,11 @@ pub use fsl_replay::{
 use std::collections::BTreeMap;
 
 use filament_exact::NodeKey;
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{EmitLimits, EmittedPackage};
 use fsl_replay::planner::{interface_mismatch, InterfaceMismatch};
@@ -80,7 +82,7 @@ pub fn run(
 ) -> ProviderResults {
     let run = crate::analyze::RunInput::source(package);
     match analyze_bound(
-        &run,
+        run,
         binding,
         provision,
         items,
@@ -1327,17 +1329,23 @@ pub(crate) fn read_package_with_temporal_selections<'p>(
 /// needs the admitted package or its bytes.
 #[derive(Clone, Copy)]
 pub(crate) struct Shared<'r> {
-    /// The package as the strict reader admitted it.
-    pub(crate) admitted: &'r filament_contract_model::CheckedPackageV2,
+    /// The package as the strict reader admitted it, with what it was read
+    /// from and under.
+    pub(crate) read: fsl_package::SourceRead<'r>,
     /// The bytes that were read.
     pub(crate) emitted: &'r EmittedPackage,
 }
 
 impl<'r> Shared<'r> {
-    /// The borrow of `read`.
-    pub(crate) fn of(read: &'r fsl_package::AdmittedPackageRead<'_>) -> Self {
+    /// The borrow of `read`, which was read against `domain_packages` and
+    /// whose bytes were emitted under `selections`.
+    pub(crate) fn of(
+        read: &'r fsl_package::AdmittedPackageRead<'_>,
+        domain_packages: &'r PackageInput,
+        selections: &'r [fsl_package::TemporalClockSelection],
+    ) -> Self {
         Self {
-            admitted: read.admitted(),
+            read: fsl_package::SourceRead::new(read, domain_packages, selections),
             emitted: read.emission().package(),
         }
     }

@@ -8,8 +8,8 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::Identifier;
 use filament_semantic_value::checking::CheckMode;
 use fsl_semantics::check::{
-    AbstractionNodeRefusal, AbstractionRefusal, AuthoredBinding, CheckCause, FrameBinding,
-    OperationKey, PopulationBinding, RustPath, RustReceiver,
+    AbstractionRefusal, AuthoredBinding, CheckCause, FrameBinding, OperationKey, PopulationBinding,
+    RustPath, RustReceiver,
 };
 use std::collections::BTreeMap;
 
@@ -28,7 +28,7 @@ fn relation_unit() -> String {
     )
 }
 
-pub(super) fn checked_graph() -> fsl_semantics::check::CheckedGraph {
+pub(super) fn checked_graph() -> fsl_semantics::CheckedGraph {
     let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
     assemble_with_models(relation_unit().as_bytes(), &packages)
         .expect("the unit assembles")
@@ -40,7 +40,7 @@ pub(super) fn checked_graph() -> fsl_semantics::check::CheckedGraph {
         .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"))
 }
 
-fn checked_bound_graph() -> fsl_semantics::check::CheckedGraph {
+fn checked_bound_graph() -> fsl_semantics::CheckedGraph {
     let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
     let unit = format!(
         "{}\
@@ -60,7 +60,7 @@ fn checked_bound_graph() -> fsl_semantics::check::CheckedGraph {
         .unwrap_or_else(|refusals| panic!("the bound unit checks: {refusals:?}"))
 }
 
-fn checked_bound_graph_with_state_clauses() -> fsl_semantics::check::CheckedGraph {
+fn checked_bound_graph_with_state_clauses() -> fsl_semantics::CheckedGraph {
     let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
     let unit = format!(
         "{}\
@@ -852,14 +852,14 @@ fn a_step_relation_satisfies_fr180_ac1() {
 }
 
 /// The relation unit with `bindings` declared as its abstraction relation.
-fn checked_graph_declaring(bindings: &str) -> fsl_semantics::check::CheckedGraph {
+fn checked_graph_declaring(bindings: &str) -> fsl_semantics::CheckedGraph {
     check_declaring(bindings).unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"))
 }
 
 /// The check of the unit declaring `bindings`.
 fn check_declaring(
     bindings: &str,
-) -> Result<fsl_semantics::check::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
     let unit = format!(
         "{}abstraction A using v {{\n{bindings}}}\n",
@@ -910,7 +910,7 @@ fn update_binding() -> AuthoredBinding {
 }
 
 /// The step relation's claim key and whether it has the code claim's record.
-fn step_claim(graph: &fsl_semantics::check::CheckedGraph) -> (filament_exact::NodeKey, bool) {
+fn step_claim(graph: &fsl_semantics::CheckedGraph) -> (filament_exact::NodeKey, bool) {
     use fsl_semantics::check::Capability;
 
     let [relation] = graph.step_relations() else {
@@ -1078,22 +1078,23 @@ fn unsegmented_update_binding() -> AuthoredBinding {
     AuthoredBinding::Frame { key, value }
 }
 
-/// The refusal both routes give for [`unsegmented_update_binding`].
-fn assert_empty_segment(refusal: &AbstractionRefusal) {
-    assert_eq!(
-        refusal,
-        &AbstractionRefusal::RelationNodes(Box::new(AbstractionNodeRefusal::EmptyRustSegment {
-            spelling: "store::".to_owned(),
-        }))
-    );
+/// The refusal both routes give for [`unsegmented_update_binding`]: its empty
+/// segment, at `at` where the path was authored.
+fn assert_empty_segment(refusal: &AbstractionRefusal, at: Option<(usize, usize)>) {
+    let AbstractionRefusal::InvalidRustSpelling { key, segment, span } = refusal else {
+        panic!("a Rust spelling refusal: {refusal:?}");
+    };
+    assert_eq!(key, &update_binding().key());
+    assert_eq!(segment, "");
+    assert_eq!(span.map(|span| (span.start, span.end)), at);
     assert_eq!(refusal.code(), fsl_foundation::Code::InvalidModelBinding);
     assert_eq!(refusal.cause(), "malformed-declaration");
 }
 
-/// FR-306-AC-6: a bound Rust path the step relation cannot be derived with
+/// FR-304-AC-6 and FR-306-AC-6: a bound Rust path with an empty segment
 /// refuses the binding with that cause, not as an internal fault, and leaves
 /// the package unchanged.
-#[trace("TC-804", "FR-306-AC-6")]
+#[trace("TC-801", "FR-304-AC-6", "TC-804", "FR-306-AC-6")]
 #[test]
 fn a_binding_a_step_relation_cannot_read_refuses_with_its_cause() {
     let mut package = CheckedPackage::link(checked_graph_declaring(&format!("{HISTORY}{UPDATE}")));
@@ -1104,29 +1105,37 @@ fn a_binding_a_step_relation_cannot_read_refuses_with_its_cause() {
     let [refusal] = &refusals[..] else {
         panic!("one refusal: {refusals:?}");
     };
-    assert_empty_segment(refusal);
+    // A synthetic binding has no source, so no span.
+    assert_empty_segment(refusal, None);
     assert_eq!(package.graph().requirements(), &requirements);
     assert!(step_claim(package.graph()).1);
 }
 
-/// FR-306-AC-6: checking a unit that declares that path refuses with the same
-/// cause as the binding does.
-#[trace("TC-804", "FR-306-AC-6")]
+/// FR-304-AC-6 and FR-306-AC-6: checking a unit that declares that path
+/// refuses with the same cause as the binding does, naming its span.
+#[trace("TC-801", "FR-304-AC-6", "TC-804", "FR-306-AC-6")]
 #[test]
 fn checking_a_path_a_step_relation_cannot_read_refuses_with_its_cause() {
-    let refusals =
-        check_declaring(&UPDATE.replace("store::update", "store::")).expect_err("the unit refuses");
+    let declared = UPDATE.replace("store::update", "store::");
+    let refusals = check_declaring(&declared).expect_err("the unit refuses");
     let [refusal] = &refusals[..] else {
         panic!("one refusal: {refusals:?}");
     };
     let CheckCause::Abstraction(cause) = refusal.cause.as_ref() else {
         panic!("an abstraction refusal: {refusal:?}");
     };
-    assert_empty_segment(cause);
+    // `check_declaring` writes the bindings after the relation unit and the
+    // `abstraction` line; the empty segment follows `store::`.
+    let source = format!(
+        "{}abstraction A using v {{\n{declared}}}\n",
+        relation_unit()
+    );
+    let empty = source.find("\"store::\"").expect("the authored path") + 1 + "store::".len();
+    assert_empty_segment(cause, Some((empty, empty)));
 }
 
 /// The claim node's occurrences: role, ordinal and location.
-fn claim_occurrences(graph: &fsl_semantics::check::CheckedGraph) -> Vec<(String, u64, String)> {
+fn claim_occurrences(graph: &fsl_semantics::CheckedGraph) -> Vec<(String, u64, String)> {
     let (claim, _) = step_claim(graph);
     graph
         .occurrences()

@@ -18,11 +18,13 @@ use serde_json::{json, Value as JsonValue};
 
 /// The places a region key names: the model clocks in
 /// [`TimedSystem::places`] order, then the deadline clock when the key has
-/// one; `caps` gives each clock's cap in the same order.
+/// one; `caps` gives each clock's cap in the same order. Places and caps count
+/// in ticks of the key's `scale`, `scale` ticks to the model's base unit.
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct KeyPlaces {
     pub(super) places: Vec<ClockPlace>,
     pub(super) caps: Vec<u64>,
+    pub(super) scale: u64,
 }
 
 fn number(value: &JsonValue) -> Option<u64> {
@@ -44,6 +46,13 @@ fn place(integer: u64, cap: u64, class: u64) -> Option<ClockPlace> {
     }
 }
 
+/// Whether a product key's timed model component carries the region tag
+/// `RegionKey` writes.
+#[ix_trace_rs::string_edge]
+fn is_region_model(model: &JsonValue) -> bool {
+    model.get(0).and_then(JsonValue::as_str) == Some("region")
+}
+
 /// Whether `key` is a region key.
 pub(super) fn is_region_key(key: &fsl_replay::ProbabilityProductKey) -> bool {
     serde_json::from_slice::<JsonValue>(key.as_bytes())
@@ -51,9 +60,7 @@ pub(super) fn is_region_key(key: &fsl_replay::ProbabilityProductKey) -> bool {
         .is_some_and(|root| {
             root.get(4)
                 .and_then(|state| state.get(1))
-                .and_then(|model| model.get(0))
-                .and_then(JsonValue::as_str)
-                == Some("region")
+                .is_some_and(is_region_model)
         })
 }
 
@@ -66,9 +73,10 @@ pub(super) fn region_key_places(
 ) -> Option<KeyPlaces> {
     let root: JsonValue = serde_json::from_slice(key.as_bytes()).ok()?;
     let keyed = root.get(4)?.get(1)?;
-    if keyed.get(0)?.as_str()? != "region" {
+    if !is_region_model(keyed) {
         return None;
     }
+    let scale = number(keyed.get(3)?)?;
     let listed = keyed.get(4)?.as_array()?;
     let timed = TimedSystem::new(system, &claim.subject.alias).ok()?;
     if listed.len() != timed.places().len() {
@@ -103,7 +111,11 @@ pub(super) fn region_key_places(
         places.push(place(number(clock.get(1)?)?, cap, number(clock.get(3)?)?)?);
         caps.push(cap);
     }
-    if let Some(deadline) = keyed.get(5).filter(|value| !value.is_null()) {
+    // An elapsed measure's clock is `null` before activation and has no place.
+    let claim_clock = keyed
+        .get(5)
+        .filter(|value| value.get(2).is_some_and(|integer| !integer.is_null()));
+    if let Some(deadline) = claim_clock {
         let limit = number(deadline.get(1)?)?;
         let cap = limit.checked_add(1)?;
         places.push(place(
@@ -113,21 +125,38 @@ pub(super) fn region_key_places(
         )?);
         caps.push(cap);
     }
-    Some(KeyPlaces { places, caps })
+    Some(KeyPlaces {
+        places,
+        caps,
+        scale,
+    })
 }
 
 /// The concrete valuation threaded through a region path (D-001): the model
-/// clocks and the never-reset deadline clock, recomputed from the delays the
-/// path states, never read from a key.
+/// clocks and the claim clock, recomputed from the delays the path states,
+/// never read from a key. The claim clock is the never-reset deadline clock, or
+/// an elapsed measure's clock, `None` before activation; a key says only
+/// whether it runs.
 pub(super) struct Walk {
     pub(super) clocks: ClockValuation,
-    z: Rational,
+    z: Option<Rational>,
 }
 
-/// The walk at the subject's one initial state.
+/// Whether `key` holds a claim clock after its model clocks.
+fn holds_claim_clock(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    key: &fsl_replay::ProbabilityProductKey,
+) -> Option<bool> {
+    let timed = TimedSystem::new(system, &claim.subject.alias).ok()?;
+    Some(region_key_places(system, claim, key)?.places.len() > timed.places().len())
+}
+
+/// The walk at the subject's one initial state, whose key is `key`.
 pub(super) fn initial_walk(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
+    key: &fsl_replay::ProbabilityProductKey,
 ) -> Option<Walk> {
     let timed = TimedSystem::new(system, &claim.subject.alias).ok()?;
     let mut initial = timed.initial().into_iter();
@@ -137,14 +166,15 @@ pub(super) fn initial_walk(
     }
     Some(Walk {
         clocks: first.clocks().clone(),
-        z: whole(0),
+        z: holds_claim_clock(system, claim, key)?.then(|| whole(0)),
     })
 }
 
 impl Walk {
-    /// The exact elapsed time of a product step: a region delay edge takes
-    /// the realised delay into the target region, entering the idle tail takes
-    /// none, any other step keeps the delay the product states.
+    /// The exact elapsed time of a product step: a region delay edge, running
+    /// or idle, takes the realised delay into the target region, entering the
+    /// idle tail takes none, any other step keeps the delay the product
+    /// states.
     pub(super) fn elapsed_of(
         &self,
         system: &ModelSystem<'_>,
@@ -155,26 +185,43 @@ impl Walk {
     ) -> Option<Rational> {
         match action {
             ProductAction::EnterIdleTail => Some(whole(0)),
-            ProductAction::UnitDelay => {
+            ProductAction::UnitDelay | ProductAction::EnterIdleDelay | ProductAction::IdleDelay => {
                 let target = region_key_places(system, claim, post)?;
                 let mut values = self.clocks.values().to_vec();
                 if target.places.len() == values.len() + 1 {
-                    values.push(self.z.clone());
+                    values.push(self.z.clone()?);
                 }
                 if target.places.len() != values.len() {
                     return None;
                 }
-                realise_delay(&values, &target.caps, &target.places)
+                // The key counts in ticks; the valuation and the stated delay
+                // are in the model's base unit.
+                let scale = whole(target.scale);
+                let ticks: Vec<Rational> = values.iter().map(|value| value.mul(&scale)).collect();
+                realise_delay(&ticks, &target.caps, &target.places)?.div(&scale)
             }
             _ => Some(stated.clone()),
         }
     }
 
-    /// The walk after a step of `elapsed`: the valuation the timed step
-    /// produced, or the delayed one for a step that takes no model step.
-    pub(super) fn advance(&mut self, elapsed: &Rational, stepped: Option<ClockValuation>) {
-        self.z = self.z.add(elapsed);
+    /// The walk after a step of `elapsed` into `post`: the valuation the
+    /// timed step produced, or the delayed one for a step that takes no model
+    /// step. A claim clock `post` first holds starts at zero.
+    pub(super) fn advance(
+        &mut self,
+        system: &ModelSystem<'_>,
+        claim: &CheckedProbabilisticClaim,
+        elapsed: &Rational,
+        stepped: Option<ClockValuation>,
+        post: &fsl_replay::ProbabilityProductKey,
+    ) -> Option<()> {
+        self.z = holds_claim_clock(system, claim, post)?.then(|| {
+            self.z
+                .as_ref()
+                .map_or_else(|| whole(0), |clock| clock.add(elapsed))
+        });
         self.clocks = stepped.unwrap_or_else(|| self.clocks.delayed(elapsed));
+        Some(())
     }
 }
 
@@ -230,8 +277,8 @@ pub(super) fn places_of(values: &[Rational], caps: &[u64]) -> Option<Vec<ClockPl
 /// design says: the midpoint of the interval of such delays, or its single
 /// point when it is degenerate. The region of `values + d` changes only at
 /// the delays that bring a clock to an integer, so the candidates are those
-/// delays and the midpoints between them; an unbounded target takes one
-/// base unit past the last.
+/// delays and the midpoints between them; an unbounded target takes one tick
+/// (`1/scale`) past the last, `values` and `caps` counting in ticks.
 pub(super) fn realise_delay(
     values: &[Rational],
     caps: &[u64],
@@ -311,10 +358,10 @@ mod tests {
         assert_eq!(delay, rational(2, 5));
     }
 
-    /// An all-saturated target is its own successor: one base unit.
+    /// An all-saturated target is its own successor: one tick.
     #[trace("FR-922-AC-1")]
     #[test]
-    fn an_unbounded_region_waits_one_base_unit() {
+    fn an_unbounded_region_waits_one_tick() {
         let values = [rational(5, 1)];
         let caps = [3];
         let delay = realise_delay(&values, &caps, &[ClockPlace::Saturated]).expect("a delay");

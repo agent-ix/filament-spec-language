@@ -19,12 +19,13 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2, ClaimNameRow, TemporalClauseName};
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::model::domain_package::DomainPackageRef;
 
 use crate::checked_views::{self, TemporalSubjectView, ViewRefusal};
 use crate::{AdmittedPackageRead, BarePackage};
+use ix_trace_rs::implements;
 
 /// The packages a view's package depends on, each once, nearest first, in
 /// lock-selection order. The root package is not listed.
@@ -64,6 +65,14 @@ pub trait AnalysisView: sealed::Sealed {
     /// The admitted package every other accessor reads.
     fn package(&self) -> &CheckedPackageV2;
 
+    /// The package's admitted abstraction rows, keyed by their typed model identities.
+    #[implements("FR-940-AC-53")]
+    fn abstraction_bindings(
+        &self,
+    ) -> Result<crate::PackageAbstractionBindings, crate::AbstractionBindingRefusal> {
+        crate::PackageAbstractionBindings::read(self.package())
+    }
+
     /// Borrow the original admitted model-refinement rows of this selected node.
     ///
     /// # Errors
@@ -73,6 +82,17 @@ pub trait AnalysisView: sealed::Sealed {
         node: &CheckedNodeId,
     ) -> Result<crate::RefinementView<'p>, crate::RefinementViewRefusal> {
         crate::refinement_view::refinement_view(self.package(), node)
+    }
+
+    /// Read the admitted refinement facts required by operation-contract
+    /// simulation. Fairness rows are intentionally outside this obligation's
+    /// input; other unsupported refinement forms remain refused.
+    #[implements("FR-940-AC-54")]
+    fn operation_contract_refinement_view<'p>(
+        &'p self,
+        node: &CheckedNodeId,
+    ) -> Result<crate::RefinementView<'p>, crate::RefinementViewRefusal> {
+        crate::refinement_view::operation_contract_refinement_view(self.package(), node)
     }
 
     /// The package's identity: its admitted `name()`, which the strict
@@ -160,7 +180,7 @@ pub trait AnalysisView: sealed::Sealed {
     ///
     /// # Errors
     ///
-    /// [`protocol_view::ViewRefusal`] when the clause or one of its controls
+    /// `protocol_view::ViewRefusal` when the clause or one of its controls
     /// lacks a readable package form.
     fn protocol_execution(
         &self,

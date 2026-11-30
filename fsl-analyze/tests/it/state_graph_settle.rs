@@ -27,12 +27,13 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
     settle_state_graph, AppliedReduction, CertificateLocus, CertificateRule, Certification,
-    DisagreementCause, Execution, GraphEvidence, GraphReplayResult, GraphReplaySettlement,
-    GraphWitness, HyperIdentity, IncompleteCause, InconclusiveCause, ModelCheckLimit,
-    ModelCheckLimits, ModelPath, OpenCause, ProofBasis, ReachedLimit, ResultLabel, RunEnd,
-    SettlementBasis, StateGraphCertificate, StateGraphIdentity, StateGraphInstanceOutcome,
-    StateGraphMethod, StateGraphOutcome, StateGraphRecord, TerminalValue, Truth, Verdict,
-    WitnessPath, WitnessSource, DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
+    ClauseIdentity, ClauseRootRefusal, DisagreementCause, Execution, GraphEvidence,
+    GraphReplayResult, GraphReplaySettlement, GraphWitness, HyperIdentity, IncompleteCause,
+    InconclusiveCause, ModelCheckLimit, ModelCheckLimits, ModelPath, OpenCause, ProofBasis,
+    ReachedLimit, ResultLabel, RunEnd, SettlementBasis, StateGraphCertificate, StateGraphIdentity,
+    StateGraphInstanceOutcome, StateGraphMethod, StateGraphOutcome, StateGraphPropertyForm,
+    StateGraphRecord, TerminalValue, Truth, Verdict, WitnessPath, WitnessSource,
+    DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
@@ -350,6 +351,110 @@ fn state_graph_identity_readback_uses_the_explicit_temporal_selection() {
         hyper_readback.is_ok(),
         "an explicit selection resolves the hyper whole-package read-back: {hyper_readback:?}"
     );
+}
+
+/// The identity a lookup finds on a held strict read of the package's own
+/// emission is the one the lookup finds on its own read-back, for a temporal
+/// clause, a state-graph claim and a hyper clause. Tagged for the temporal
+/// clause's resolution only: it does not assert the triples FR-410-AC-3 and
+/// FR-488-AC-14 state. A run lends its read only
+/// for the same package, clock selections and limits: otherwise the lookup
+/// reads back and a caller `i2.*` bound still refuses, and a cancelled handle
+/// stops either path.
+#[trace("TC-1079", "FR-337-AC-5")]
+#[test]
+fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
+    let world = crate::graph_world::temporal_config_world();
+    let claim = world.claim("ReachesTwo");
+    let package = &world.package;
+    let temporal = package.graph().temporal_clauses()[0].clause();
+    let hyper = &package.graph().hyper_clauses()[0];
+    let mut selections = crate::fill::tcb_01_event_position_selection(package);
+    for quantifier in hyper.quantifiers() {
+        let mut selection = fsl_package::TemporalClockSelection::new(
+            package.graph().source().clone(),
+            hyper.span(),
+            fsl_package::ClockConfiguration::EventPosition {
+                sequence_authority: "test-hyper-events".into(),
+            },
+        );
+        selection.trace = Some(quantifier.variable.as_str().into());
+        selections.push(selection);
+    }
+    let emit = EmitLimits::fixture();
+    let emission = fsl_package::emit_checked_with_temporal_selections(package, &selections, emit)
+        .expect("the package emits");
+    let read = fsl_package::read_evaluation_emission(
+        package,
+        &emission,
+        fsl_semantics::library::LibraryName::new(package.graph().package_name())
+            .expect("the package name is a library name"),
+        world.packages(),
+        emit.read_limits(),
+        emit,
+        fsl_package::SourceWitnessSupplier::new(&emission),
+    )
+    .expect("the emission reads back");
+    let cancel = Cancel::new();
+
+    let clause_read_back = ClauseIdentity::resolve(
+        package,
+        world.packages(),
+        temporal,
+        &selections,
+        &cancel,
+        emit,
+    )
+    .expect("the temporal clause resolves");
+    assert_eq!(
+        ClauseIdentity::resolve_in(package, read.admitted(), temporal),
+        Ok(clause_read_back.clone())
+    );
+    assert_eq!(
+        StateGraphIdentity::resolve_in(read.admitted(), claim),
+        StateGraphIdentity::resolve(package, world.packages(), claim, &selections, &cancel, emit,)
+    );
+    assert_eq!(
+        HyperIdentity::resolve_in(package, read.admitted(), hyper),
+        HyperIdentity::resolve(package, world.packages(), hyper, &selections, &cancel, emit,)
+    );
+
+    let packages = world.packages();
+    let held = fsl_package::SourceRead::new(&read, packages, &selections);
+    assert!(held
+        .admitted_for(package, packages, &selections, emit)
+        .is_some());
+    assert!(held.admitted_for(package, packages, &[], emit).is_none());
+    let size = emission.package().bytes().len();
+    let under = EmitLimits::fixture().with_read(fsl_package::V2ReadLimits {
+        artifact_bytes: size - 1,
+        ..emit.read_limits()
+    });
+    assert!(held
+        .admitted_for(package, packages, &selections, under)
+        .is_none());
+
+    let mut subject = world.subject(&["a"], UNLIMITED);
+    subject.simulation.input.source_read = Some(held);
+    let resolve = |simulation: &_, cancel: &Cancel| {
+        ClauseIdentity::resolve_for_run(simulation, package, temporal, &selections, cancel)
+    };
+    subject.simulation.emit = emit;
+    let reads = fsl_package::test_support::strict_read_count();
+    assert_eq!(resolve(&subject.simulation, &cancel), Ok(clause_read_back));
+    assert_eq!(fsl_package::test_support::strict_read_count(), reads);
+    let cancelled = Cancel::new();
+    cancelled.cancel(CancelCause::Requested);
+    assert!(matches!(
+        resolve(&subject.simulation, &cancelled),
+        Err(ClauseRootRefusal::Cancelled(_))
+    ));
+    subject.simulation.emit = under;
+    assert!(matches!(
+        resolve(&subject.simulation, &cancel),
+        Err(ClauseRootRefusal::Limit(limit))
+            if limit.setting() == fsl_foundation::Setting::I2InputBytes
+    ));
 }
 
 /// FR-169-AC-17 (TC-594 step 7): the state-graph engine's reduced outcomes
@@ -1217,10 +1322,19 @@ fn a_replayed_trap_and_path_pair_refute() {
 /// `inconclusive`, `BoundReached{depth: 3}`, execution `completed`, truth
 /// `pending`, the record stating horizon 3 as a method parameter and no
 /// limit reached. A run `max_states` stopped settles `incomplete`,
-/// `LimitReached`, naming `max_states`; a node whose guard has no value,
-/// with no decisive evidence, settles `inconclusive`, `UndecidedSuccessor`;
-/// a subject with no initial state settles `inconclusive`,
-/// `NoInitialState`.
+/// `LimitReached`, naming `max_states`; an undecided node with no decisive
+/// evidence settles `inconclusive`, `UndecidedSuccessor`; a subject with no
+/// initial state settles `inconclusive`, `NoInitialState`.
+///
+/// The undecided node is a refused guard: §7.1's `Advance` steps
+/// `versionNumber` through 0, 1 and 2, and `Guard` calls `narrow`, whose
+/// result type `Int[0, 2]` refuses `narrow(3)`. At `versionNumber = 2` the
+/// guard is refused, no conjunction is false and none has no value, so that
+/// node's successor stays unknown (FR-187-AC-8, ADR-018 V-6): `ReachesThree`
+/// has no witness and no trap, and the run ends `NoDecision` with
+/// `UndecidedSuccessor`. A guard with no value
+/// instead refutes the item (FR-187-AC-7, ADR-018 UE-6), which `ue6_routes`
+/// asserts.
 #[trace("TC-594", "FR-169-AC-1", "FR-169-AC-4")]
 #[test]
 fn horizon_limit_undecided_and_empty_runs_settle_their_rows() {
@@ -1302,8 +1416,9 @@ fn horizon_limit_undecided_and_empty_runs_settle_their_rows() {
     );
 
     let guarded = config_kernel_world_over(
-        "post Guard using v on Config::ConfigVersion::attemptUpdate { \
-         quotient(2 - self.versionNumber) >= 1 }\n",
+        "function narrow using v(n: Integer): Int[0, 2] pure { n }\n\
+         pre Guard using v on Config::ConfigVersion::attemptUpdate { \
+         narrow(self.versionNumber + 1) >= 0 }\n",
         REACHES_THREE,
         &["a"],
         &[vec![0]],
@@ -2038,7 +2153,7 @@ fn alter_b(evidence: &mut GraphEvidence) {
 /// starts at 0 and refuted of one that starts at 3. With one instance's
 /// evidence altered, a refutation of the other decides the item in either
 /// order, and beside a proof the disagreeing replay does.
-#[trace("TC-3219", "FR-621-AC-24")]
+#[trace("TC-3219", "FR-621-AC-24", "FR-628-AC-4")]
 #[test]
 fn a_confirmed_refutation_decides_over_a_disagreeing_replay_in_either_order() {
     let item = |starts: (i64, i64), altered: AlterEvidence| {
@@ -2074,6 +2189,11 @@ fn a_confirmed_refutation_decides_over_a_disagreeing_replay_in_either_order() {
         .expect("one record");
         let report = record.state_graph.as_ref().expect("a state-graph record");
         let decided = report.counterexample.as_ref().map(|counterexample| {
+            // The item-level binding is the evidence's, typed key and all.
+            assert_eq!(
+                serde_json::to_value(&report.instance).expect("serializes"),
+                counterexample["instance"]
+            );
             counterexample["instance"]["key"]["identity"]
                 .as_str()
                 .expect("a key")
@@ -2081,7 +2201,7 @@ fn a_confirmed_refutation_decides_over_a_disagreeing_replay_in_either_order() {
         });
         (report.record.value.clone(), decided)
     };
-    for (altered, other) in [(alter_a as AlterEvidence, "b"), (alter_b, "a")] {
+    for (altered, other) in [(alter_a as AlterEvidence, "62"), (alter_b, "61")] {
         assert_eq!(
             item((3, 3), altered),
             (TerminalValue::Refuted, Some(other.to_owned()))
@@ -2167,4 +2287,65 @@ fn a_state_graph_claim_root_read_one_under_i2_input_bytes_names_the_setting() {
         })
     );
     assert_eq!(ModelCheckLimit::I2InputBytes.setting(), "i2.input_bytes");
+}
+
+/// FSpec FR-393 and FR-181: the evidence of a bound instance, over a path
+/// with transitions, is one `ItemEvidence` entry of the pinned schema. Every
+/// object reference in it, the instance key and each receiver, spells its
+/// identity as the lowercase hex of its UTF-8 bytes, and the item-level
+/// binding writes the same value.
+#[trace("TC-3219", "FR-628-AC-4", "FR-621-AC-24")]
+#[test]
+fn graph_evidence_over_an_object_reference_validates() {
+    let world = config_world(REACHES_TWO, &[(0, 0)]);
+    let result = run(world.request(AB, vec![world.item("ReachesTwo")], no_samples()));
+    let instance = &result.items[0][0];
+    let StateGraphOutcome::Witnessed { paths, .. } = &instance.outcome else {
+        panic!("witnessed: {:?}", instance.outcome);
+    };
+    let bound = instance.over.as_ref().expect("an object parameter");
+    let evidence = GraphEvidence::Witness {
+        paths: paths
+            .iter()
+            .map(|found| (WitnessPath::Path(found.path.clone()), found.source.clone()))
+            .collect(),
+        over: Vec::new(),
+    };
+    let claim = world.claim("ReachesTwo").occurrence();
+    let one = fsl_replay::graph_evidence_wire(
+        &evidence,
+        StateGraphPropertyForm::Possible,
+        Some("c"),
+        Some(bound),
+        &[],
+        claim,
+    )
+    .expect("the evidence spells");
+    let two = fsl_replay::graph_evidence_wire_for_parameters(
+        &evidence,
+        StateGraphPropertyForm::Possible,
+        &[("c", bound), ("d", bound)],
+        &[],
+        claim,
+    )
+    .expect("the evidence spells");
+    assert_eq!(one["instance"]["key"]["identity"], "61", "{one}");
+    assert_eq!(
+        one["paths"][0]["path"]["steps"][0]["transition"]["receiver"]["identity"], "61",
+        "{one}"
+    );
+    assert_eq!(two["instance"][1]["key"], one["instance"]["key"], "{two}");
+    let item = fsl_replay::StateGraphInstance::new(Some("c"), Some(bound)).expect("the key spells");
+    assert_eq!(
+        serde_json::to_value(item).expect("serializes"),
+        one["instance"]
+    );
+    let compiled = crate::provider_schema_support::provider_definition("ItemEvidence");
+    for evidence in [one, two] {
+        crate::provider_schema_support::assert_valid(
+            &compiled,
+            &serde_json::json!([evidence]),
+            "the evidence",
+        );
+    }
 }

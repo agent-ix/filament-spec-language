@@ -2,7 +2,7 @@
 //! FR-1051's classes, trusted base, exception rows and routes, and the
 //! item-level lists the requirement leaves to this check.
 
-use super::{BaseRow, Classes, ExceptionRow, Extent, Policy, Rule};
+use super::{BaseRow, Classes, ExceptionRow, Extent, NamedFrom, Policy, Rule, Subject};
 
 mod entries;
 mod lists;
@@ -186,6 +186,7 @@ const CLASSES: Classes = Classes {
         "spine/protocol_proof.rs",
         "spine/protocol_structure.rs",
         "spine/query_proof.rs",
+        "spine/quire_fences.rs",
         "spine/refinement.rs",
         "spine/relationships.rs",
         "spine/request.rs",
@@ -239,6 +240,7 @@ const CLASSES: Classes = Classes {
         "fuzz",
         "fsl-certificate-mutation",
         "fsl-definitional-reference",
+        "tools/qsl3300-drop-profile",
     ],
 };
 
@@ -549,14 +551,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         &[("timed.rs", &["fsl-replay/src/timed.rs"])],
     ),
     row(
-        "P-1",
-        Rule::ProducerCall,
-        &[(
-            "probability_certificate/document/measure.rs",
-            &["fsl-replay/src/probability_certificate/document/measure.rs"],
-        )],
-    ),
-    row(
         "P-2",
         Rule::ProducerCall,
         &[
@@ -571,59 +565,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
             (
                 "probability_certificate/document/timed.rs",
                 &["fsl-replay/src/probability_certificate/document/timed.rs"],
-            ),
-        ],
-    ),
-    row(
-        "P-3",
-        Rule::ProducerCall,
-        &[
-            (
-                "probability_certificate/document.rs",
-                &["fsl-replay/src/probability_certificate/document.rs"],
-            ),
-            (
-                "probability_certificate/document/{measure,mdp,partial,long_run}.rs",
-                &[
-                    "fsl-replay/src/probability_certificate/document/measure.rs",
-                    "fsl-replay/src/probability_certificate/document/mdp.rs",
-                    "fsl-replay/src/probability_certificate/document/partial.rs",
-                    "fsl-replay/src/probability_certificate/document/long_run.rs",
-                ],
-            ),
-            (
-                "probability_certificate/witness.rs",
-                &["fsl-replay/src/probability_certificate/witness.rs"],
-            ),
-        ],
-    ),
-    row(
-        "P-4",
-        Rule::ProducerCall,
-        &[(
-            "probability_certificate/document/instances.rs",
-            &["fsl-replay/src/probability_certificate/document/instances.rs"],
-        )],
-    ),
-    row(
-        "P-5",
-        Rule::ProducerCall,
-        &[
-            (
-                "probability_certificate/bounded.rs",
-                &["fsl-replay/src/probability_certificate/bounded.rs"],
-            ),
-            (
-                "probability_certificate/cyclic.rs",
-                &["fsl-replay/src/probability_certificate/cyclic.rs"],
-            ),
-            (
-                "probability_certificate/document.rs",
-                &["fsl-replay/src/probability_certificate/document.rs"],
-            ),
-            (
-                "probability_certificate.rs",
-                &["fsl-replay/src/probability_certificate.rs"],
             ),
         ],
     ),
@@ -700,20 +641,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         )],
     ),
     row(
-        "O-1",
-        Rule::ProducerObject,
-        &[
-            (
-                "probability_certificate.rs",
-                &["fsl-replay/src/probability_certificate.rs"],
-            ),
-            (
-                "probability_certificate/**",
-                &["fsl-replay/src/probability_certificate/**"],
-            ),
-        ],
-    ),
-    row(
         "O-2",
         Rule::ProducerObject,
         &[
@@ -770,28 +697,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         "O-6",
         Rule::ProducerObject,
         &[("contract_check.rs", &["fsl-replay/src/contract_check.rs"])],
-    ),
-    row(
-        "O-7",
-        Rule::ProducerObject,
-        &[
-            (
-                "probability_certificate/document.rs",
-                &["fsl-replay/src/probability_certificate/document.rs"],
-            ),
-            (
-                "probability_certificate/document/mdp.rs",
-                &["fsl-replay/src/probability_certificate/document/mdp.rs"],
-            ),
-            (
-                "probability_certificate/document/long_run.rs",
-                &["fsl-replay/src/probability_certificate/document/long_run.rs"],
-            ),
-            (
-                "probability_certificate/witness.rs",
-                &["fsl-replay/src/probability_certificate/witness.rs"],
-            ),
-        ],
     ),
     row(
         "O-8",
@@ -876,4 +781,39 @@ pub(crate) const FSL: Policy = Policy {
     codec: lists::CODEC,
     codec_classes: &["C-1", "C-2", "C-3", "C-4"],
     entries: entries::ENTRIES,
+    subjects: &[Subject {
+        item: "fsl_replay::probability_certificate::subject::ProbabilityCheckSubject",
+        constructors: &[
+            (
+                "fsl_replay::probability_certificate::subject::ProbabilityCheckSubject::from_checked",
+                lists::SUBJECT_ROUTES,
+            ),
+            (
+                "fsl_replay::probability_certificate::subject::ProbabilityCheckSubject::from_package",
+                lists::SUBJECT_ROUTES,
+            ),
+        ],
+    }],
+    named_from: &[NamedFrom {
+        row: "S-1",
+        files: &["probability_certificate.rs", "probability_certificate/**"],
+        allowed: &[
+            (
+                "fsl_eval::automaton::key::ContextBinding::instance",
+                "QSL-3654",
+            ),
+            (
+                "fsl_eval::automaton::qualified_bounded::QualifiedBoundedMonitor::for_observations",
+                "QSL-3654",
+            ),
+            (
+                "fsl_eval::automaton::qualified_bounded::QualifiedBoundedMonitor::new",
+                "QSL-3654",
+            ),
+            (
+                "fsl_eval::automaton::qualified_bounded::QualifiedBoundedMonitor::supports",
+                "QSL-3654",
+            ),
+        ],
+    }],
 };

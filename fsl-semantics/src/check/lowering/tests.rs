@@ -19,7 +19,7 @@ use serde_json::{json, Value as Json};
 use super::*;
 use crate::check::depth_forms::{binary, boolean, function, int_form, integer_expr, name_expr};
 use crate::check::family::fixtures::{admitted_source, empty_scope, fixture_source, scope_with};
-use crate::check::{CheckedBody, CheckedGraph, PackageDeclarations};
+use crate::check::{CheckedBody, FslCheckedGraph, PackageDeclarations};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
     CompositeDeclaration, FieldDeclaration, TypeEnvironment,
@@ -200,7 +200,7 @@ fn deep_option_keys(stack: usize) -> Vec<KeyShape> {
                 ..PackageDeclarations::new(
                     fixture_source(),
                     "fixture",
-                    fsl_foundation::IdentityLimits::default(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
                 )
             }
             .check(
@@ -312,7 +312,7 @@ fn equality_and_contains_over_a_recursive_record_without_text_have_no_leaves() {
         ..PackageDeclarations::new(
             fixture_source(),
             "fixture",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
     }
     .check(
@@ -437,7 +437,7 @@ fn keying_a_recursion_group_is_charged_to_the_work_budget() {
             ..PackageDeclarations::new(
                 fixture_source(),
                 "fixture",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         }
         .check(
@@ -552,10 +552,14 @@ fn the_type_and_lowering_matches_have_no_catch_all_arm() {
 fn check_under(
     source: RawSourceRef,
     functions: Vec<FunctionDeclaration>,
-) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
     PackageDeclarations {
         functions,
-        ..PackageDeclarations::new(source, "fixture", fsl_foundation::IdentityLimits::default())
+        ..PackageDeclarations::new(
+            source,
+            "fixture",
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
     }
     .check(
         CheckMode::Linked,
@@ -564,7 +568,9 @@ fn check_under(
     )
 }
 
-fn check(functions: Vec<FunctionDeclaration>) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+fn check(
+    functions: Vec<FunctionDeclaration>,
+) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
     check_under(fixture_source(), functions)
 }
 
@@ -754,7 +760,7 @@ fn a_text_equality_carries_the_text_profile_law() {
         ..PackageDeclarations::new(
             fixture_source(),
             "fixture",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
     }
     .check(
@@ -1491,7 +1497,7 @@ fn parameter_type(form: TypeForm, aliases: Vec<(String, ValueType)>) -> NodeKey 
         ..PackageDeclarations::new(
             fixture_source(),
             "fixture",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
     }
     .check(
@@ -1581,7 +1587,7 @@ fn an_alias_introduces_no_type_node() {
         ..PackageDeclarations::new(
             fixture_source(),
             "fixture",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
     }
     .check(
@@ -2020,7 +2026,7 @@ fn record_projection_and_record_values_name_their_record_node() {
         ..PackageDeclarations::new(
             fixture_source(),
             "fixture",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
     }
     .check(

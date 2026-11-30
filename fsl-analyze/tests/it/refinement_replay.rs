@@ -615,14 +615,20 @@ fn drifting_lasso(world: &AuxWorld<'_>) -> TemporalCounterexample {
             .into_iter()
             .find(|(_, next)| {
                 system
-                    .state_key(next, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        next,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .is_ok_and(|(key, _)| key == one)
             })
             .expect("write(r, 1)");
         prefix.push(ModelStep {
             transition,
             post_state: system
-                .state_key(&next, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &next,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .expect("a key")
                 .0
                 .into(),
@@ -1067,7 +1073,10 @@ fn walk(system: &ModelSystem<'_>, operations: &[String]) -> Vec<ModelStep> {
         steps.push(ModelStep {
             transition,
             post_state: system
-                .state_key(&next, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &next,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .expect("a key")
                 .0
                 .into(),
@@ -1498,7 +1507,7 @@ fn ue6_world(contracts: &str) -> World {
 /// `UndefinedContract` with the clause (the concrete model's state conjunction
 /// and the abstract model's guard are the two replay arms), and the item
 /// settles `refuted`.
-#[trace("FR-142-AC-9")]
+#[trace("TC-554", "FR-142-AC-9")]
 #[test]
 fn an_undefined_contract_replays_and_settles_refuted() {
     for (contracts, clause) in [
@@ -1546,7 +1555,7 @@ fn an_undefined_contract_replays_and_settles_refuted() {
 /// candidates itself (`decide_step`), and an abstract guard with no value at
 /// a candidate refutes there. The failure replays and the item settles
 /// `refuted`.
-#[trace("FR-142-AC-9")]
+#[trace("TC-554", "FR-142-AC-9")]
 #[test]
 fn an_undefined_abstract_guard_under_an_any_row_replays_and_settles_refuted() {
     let contracts = "pre AbsGuard using v on Spec::Counter::inc { q(1 - self.value) >= 0 }\n\

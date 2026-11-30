@@ -42,7 +42,7 @@ fn universal_parity(bound: u64, expected: &str) {
         )
         .expect("supply joins");
     let selected = bare.claim_name("Equal").expect("named hyper claim");
-    let occurrence = fsl_foundation::source::provenance::OccurrenceKey::new(
+    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
         bare.node_key(&selected.declaration)
             .expect("structural claim key"),
         filament_exact::Origin::new(
@@ -157,6 +157,38 @@ fn a_hyper_subject_that_intends_every_terminal_state_adds_no_deadlock_item() {
     }
 }
 
+/// FSpec FR-396-AC-12: a single-existential clause with no object parameter
+/// has one instance, so a proved item's `evidence` is an array of that one
+/// `witness` arm, whose instance binds no key, on both routes.
+#[trace("TC-3127", "FSpec-FR-396-AC-12")]
+#[test]
+fn a_proved_single_existential_claim_with_no_parameter_writes_a_one_arm_array() {
+    let body = "hyper CanStay using t0 over behaviours \
+        exists trace b of M { always holds(true) }";
+    let (source, package) = on_both_routes(
+        "package-hyper-single-existential-no-parameter",
+        body,
+        json!([{"claim": "CanStay"}]),
+    );
+    for run in [source, package] {
+        let item = run.item(0);
+        assert_eq!(item["record"]["result"], "proved", "{}", run.document());
+        let arms = item["record"]["evidence"].as_array();
+        assert_eq!(arms.map(Vec::len), Some(1), "{}", run.document());
+        assert_eq!(
+            item["record"]["evidence"][0]["arm"],
+            "witness",
+            "{}",
+            run.document()
+        );
+        assert!(
+            item["record"]["evidence"][0]["instance"]["key"].is_null(),
+            "{}",
+            run.document()
+        );
+    }
+}
+
 /// FR-940-AC-17 and FR-181-AC-10: a package-selected HP-5 claim with an
 /// object parameter is unsupported, while the source route retains its result.
 #[trace("TC-3219", "FR-940-AC-17", "FR-181-AC-10")]
@@ -226,6 +258,8 @@ fn check_universal_atoms_and_certificate<'a>(
         .expect("source oracle compiles before source deletion");
     let source = compiled.checked();
     let source_clause = &source.graph().hyper_clauses()[0];
+    let evaluator_clause = clause.evaluator_view();
+    let source_evaluator_clause = source_clause.evaluator_view();
     let snapshot = std::fs::read(ws.path("start.json")).expect("snapshot");
     let snapshots = [(
         fsl_semantics::model::observation::document_reference(&snapshot)
@@ -256,12 +290,18 @@ fn check_universal_atoms_and_certificate<'a>(
     let mut source_simulation = simulation.clone();
     source_simulation.input = ModelCheckInput::source(source);
     let source_system = ModelSystem::new(source_simulation).expect("source system");
-    let package_letters =
-        CheckedHyperLetters::for_evaluator(bare, clause, vec![&package_system, &package_system])
-            .expect("package letters");
-    let source_letters =
-        CheckedHyperLetters::new(source, source_clause, vec![&source_system, &source_system])
-            .expect("source letters");
+    let package_letters = CheckedHyperLetters::for_evaluator(
+        bare,
+        &evaluator_clause,
+        vec![&package_system, &package_system],
+    )
+    .expect("package letters");
+    let source_letters = CheckedHyperLetters::new(
+        source,
+        &source_evaluator_clause,
+        vec![&source_system, &source_system],
+    )
+    .expect("source letters");
     let parameter = &clause.parameters()[0];
     let instance = package_system
         .instances(&ValueType::Reference(parameter.object.clone()))
@@ -308,14 +348,20 @@ fn check_universal_atoms_and_certificate<'a>(
                 if !matches!(formula, fsl_semantics::check::FormulaNode::Holds { .. }) {
                     continue;
                 }
-                let atom = fsl_semantics::check::FormulaNodeId::from_arena_index(index);
+                let evaluator_atom =
+                    filament_checked::model::temporal::FormulaNodeId::from_arena_index(index);
                 let mut source_meter = Meter::new(UNLIMITED);
                 let mut package_meter = Meter::new(UNLIMITED);
                 let expected = source_letters
-                    .atom(atom, &instance, &[left, right], &mut source_meter)
+                    .atom(evaluator_atom, &instance, &[left, right], &mut source_meter)
                     .expect("source atom");
                 let actual = package_letters
-                    .atom(atom, &instance, &[left, right], &mut package_meter)
+                    .atom(
+                        evaluator_atom,
+                        &instance,
+                        &[left, right],
+                        &mut package_meter,
+                    )
                     .expect("package atom");
                 assert_eq!(actual, expected);
                 assert!(!source_meter.charge_log_truncated());
@@ -345,10 +391,11 @@ fn check_universal_atoms_and_certificate<'a>(
         10_000,
     )
     .expect("checker independently rebuilds package clause");
-    let matcher = CheckedStepMatch::for_evaluator(bare, clause);
+    let matcher = CheckedStepMatch::for_evaluator(bare, &evaluator_clause);
     let outcome = check_hyper(
         HyperCheckRequest {
             clause,
+            evaluator_clause: &evaluator_clause,
             subjects: subjects
                 .iter()
                 .map(|subject| ModelSubject {

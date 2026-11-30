@@ -1477,7 +1477,7 @@ impl<'a> References<'a> {
                     .with("reason", "missing-route-neutral-place-identity"),
             );
         };
-        let limits = fsl_foundation::IdentityLimits::default();
+        let limits = filament_semantic_value::identity_limits::IdentityLimits::default();
         let identity = super::decode_clock_identity(&reference.key, limits)?;
         let (Some(node), Some(declaration)) = (
             self.population_nodes.get(&reference.population),
@@ -5729,11 +5729,12 @@ pub fn unit_id_named(
 mod tests {
     use super::*;
     use crate::model::domain_package::{
-        DomainPackageRecord, DomainPackageRef, EnumRecord, OperationEffect, TuplePositionRecord,
+        DomainPackageRecord, EnumRecord, OperationEffect, TuplePositionRecord,
         TupleValueTypeRecord, ValueTypeRef, VariantRecord,
     };
     use crate::model::observation::{normalize_view, ModelNormalizationLimits};
     use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use filament_exact::ValueType;
     use filament_semantic_value::declaration::{
         CompositeDeclaration, CompositeShape, UnionMemberDeclaration,

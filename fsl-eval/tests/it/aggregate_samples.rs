@@ -5,6 +5,7 @@
 //! window, `min_count` and comparison are the checked term's, and the
 //! values of FR-516-AC-47 and AC-48 give the same results.
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Integer, Meter, Rational};
 use filament_semantic_value::checking::CheckMode;
 use fsl_eval::temporal::evidence::ClauseFacts;
@@ -15,7 +16,6 @@ use fsl_eval::temporal::{
     TemporalTrace, TimestampedObservation, TimestampedTrace, UndefinedCause, Valuation, Watermark,
     WindowClock, WindowProgress, WindowTrace, DEFAULT_MAX_WINDOW_VALUES,
 };
-use fsl_semantics::check::FormulaNodeId;
 use ix_trace_rs::trace;
 
 use crate::temporal_trace::{fixture, EVENT};
@@ -39,7 +39,7 @@ fn read(
         &format!("always[0,3] ({term})"),
     );
     let (_, checked) = fx
-        .clause
+        .source_clause
         .aggregates()
         .iter()
         .next()
@@ -242,7 +242,12 @@ fn a_sample_of_another_kind_is_not_taken_by_the_term() {
             "on origin",
             &format!("always[0,3] ({term})"),
         );
-        let (_, checked) = fx.clause.aggregates().iter().next().expect("an aggregate");
+        let (_, checked) = fx
+            .source_clause
+            .aggregates()
+            .iter()
+            .next()
+            .expect("an aggregate");
         let atom = AggregateAtom::of_checked(checked, ratio(1, 1)).expect("well formed");
         [
             AggregateSample::Counted,
@@ -310,7 +315,12 @@ fn the_evaluator_asks_the_letter_for_the_aggregate_node() {
     )
     .expect("the trace is readable");
     assert_eq!(outcome, TemporalOutcome::Holds);
-    let aggregate = *fx.clause.aggregates().keys().next().expect("an aggregate");
+    let aggregate = *fx
+        .source_clause
+        .aggregates()
+        .keys()
+        .next()
+        .expect("an aggregate");
     assert_eq!(asked.0.len(), 2);
     assert!(asked.0.iter().all(|id| id.index() == aggregate));
 }
@@ -399,7 +409,12 @@ fn an_unsupplied_position_and_a_sample_of_another_kind_are_faults() {
             "on origin",
             &format!("always[0,3] ({term})"),
         );
-        let (_, checked) = fx.clause.aggregates().iter().next().expect("an aggregate");
+        let (_, checked) = fx
+            .source_clause
+            .aggregates()
+            .iter()
+            .next()
+            .expect("an aggregate");
         let atom = AggregateAtom::of_checked(checked, ratio(0, 1)).expect("well formed");
         atom.evaluate(
             &WindowTrace::positions(len),
@@ -497,7 +512,7 @@ fn a_finite_window_run_never_reads_an_aggregate_atom_as_a_valuation() {
     let refused = evaluate_finite_window(
         &timestamped(
             "always[0,2] (count over past[0 ms, 1 ms] min_count 5 >= 1)",
-            ClauseFacts::of_checked,
+            |clause| ClauseFacts::of_checked(&clause.evaluator_view()),
         ),
         &trace,
         &mut Never,
@@ -587,9 +602,11 @@ fn read_clause(
 #[trace("TC-629", "FR-194-AC-11")]
 #[test]
 fn a_package_unit_aggregate_reads_its_values_and_converted_threshold() {
+    use filament_checked::model::domain_package::DomainPackageRef;
     use fsl_semantics::model::domain_package::{
-        DomainPackage, DomainPackageRef, PackageDimensionRecord, PackageUnitRecord,
+        DomainPackage, PackageDimensionRecord, PackageUnitRecord,
     };
+    use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
     let time = filament_checked::key::DeclarationKey::fixture("dimension/PTime");
     let (ps, pms) = (
         filament_checked::key::DeclarationKey::fixture("unit/ps"),

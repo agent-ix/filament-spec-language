@@ -186,7 +186,10 @@ fn canonicalise_is_permutation_invariant_on_each_fairness_quotient() {
             .expect("state canonicalises")
             .0;
         let canonical_key = system
-            .state_key(&canonical, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &canonical,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("canonical key")
             .0;
         for shuffle in shuffles {
@@ -209,7 +212,7 @@ fn canonicalise_is_permutation_invariant_on_each_fairness_quotient() {
                 system
                     .state_key(
                         &canonical_permuted,
-                        fsl_foundation::IdentityLimits::default()
+                        filament_semantic_value::identity_limits::IdentityLimits::default()
                     )
                     .expect("permuted canonical key")
                     .0,
@@ -252,11 +255,17 @@ fn canonicalise_is_idempotent_on_each_fairness_quotient() {
             .0;
         assert_eq!(
             system
-                .state_key(&once, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &once,
+                    filament_semantic_value::identity_limits::IdentityLimits::default()
+                )
                 .expect("canonical key")
                 .0,
             system
-                .state_key(&twice, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &twice,
+                    filament_semantic_value::identity_limits::IdentityLimits::default()
+                )
                 .expect("twice canonical key")
                 .0,
         );
@@ -666,6 +675,74 @@ fn every_binding_concretises_within_the_one_max_transitions_budget() {
             assert_eq!(counterexample.len(), steps);
         }
         other => panic!("exactly the two lassos' steps refute: {other:?}"),
+    }
+}
+
+/// FR-126-AC-28: a later binding's ordinary run limit preserves an already
+/// found reduced liveness refutation. The first quotient binding refutes;
+/// `max_states` then stops the second binding before the full reduced run is
+/// explored.
+#[trace("FR-126-AC-28")]
+#[test]
+fn a_liveness_run_limit_preserves_a_reduced_refutation() {
+    const FOUR: [&str; 4] = ["a", "b", "c", "d"];
+    let world = World::new(
+        Shape {
+            symmetric: true,
+            max: 2,
+            link: false,
+        },
+        CYCLE,
+        &[Clause {
+            profile: INFINITE,
+            formula: REFUTATION,
+        }],
+        &[FOUR.into_iter().map(|key| (key, counter(0))).collect()],
+        &FOUR,
+    );
+    let pairs = Reductions {
+        symmetry: vec![SymmetryDeclaration {
+            population: counters(),
+            classes: vec![keys(&["a", "b"]), keys(&["c", "d"])],
+        }],
+        ..Reductions::default()
+    };
+    let run_with = |max_states: usize| {
+        let mut limits = ModelCheckLimits::default();
+        limits.limits.max_states = max_states;
+        world.run(
+            Some(0),
+            vec![atom(|v| Some(v != 2))],
+            pairs.clone(),
+            None,
+            limits,
+        )
+    };
+    let total_states = match run_with(usize::MAX) {
+        Ok(ModelCheckOutcome::Violated { stats, .. }) => {
+            usize::try_from(stats.product_states).expect("small")
+        }
+        other => panic!("the reduced run refutes: {other:?}"),
+    };
+    let max_states = total_states.checked_sub(1).expect("both bindings explore");
+    match run_with(max_states) {
+        Ok(ModelCheckOutcome::Violated {
+            counterexample,
+            stats,
+        }) => {
+            assert_eq!(
+                counterexample
+                    .over_binding
+                    .as_ref()
+                    .map(|binding| binding.key.as_str()),
+                Some("a")
+            );
+            assert_eq!(
+                stats.product_states,
+                u64::try_from(max_states).expect("small")
+            );
+        }
+        other => panic!("a later run limit preserves the first refutation: {other:?}"),
     }
 }
 

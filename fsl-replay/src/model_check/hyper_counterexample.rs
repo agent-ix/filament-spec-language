@@ -111,7 +111,9 @@ pub struct HyperUndefined {
 impl From<fsl_eval::hyper::ClosedLocus> for HyperLocus {
     fn from(locus: fsl_eval::hyper::ClosedLocus) -> Self {
         match locus {
-            fsl_eval::hyper::ClosedLocus::Atom(atom) => Self::Atom(atom),
+            fsl_eval::hyper::ClosedLocus::Atom(atom) => {
+                Self::Atom(FormulaNodeId::from_arena_index(atom.index()))
+            }
             fsl_eval::hyper::ClosedLocus::Match { conjunct } => Self::Match { conjunct },
             fsl_eval::hyper::ClosedLocus::ExistentialMatch { conjunct } => {
                 Self::ExistentialMatch { conjunct }

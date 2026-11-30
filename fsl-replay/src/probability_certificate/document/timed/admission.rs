@@ -4,20 +4,20 @@
 //! The checker establishes every condition of the route admission table with
 //! its own code, and its own time-lock search over the region graph of the
 //! model, then looks the row up in the one declared table
-//! ([`fsl_eval::simulation::model::en5_admission`]). The producer's reading
+//! ([`fsl_eval::simulation::model::en5_route`]). The producer's reading
 //! and its zone search are not read, and the document's route member is
 //! never authoritative.
 
 use std::collections::{BTreeMap, VecDeque};
 
+use filament_checked::model::probabilistic::DelayDistribution;
 use fsl_eval::simulation::model::{
-    en5_admission, workload_mean_time, Admission, ClaimForm, DelayClass, PredicateReading,
-    ReadFrom, RegionCause, RouteConditions,
+    en5_route, workload_mean_time, ClaimForm, DelayClass, PredicateReading, ReadFrom, RouteChoice,
+    RouteConditions,
 };
 use fsl_semantics::check::{
     BinaryTemporal, BoundedMeasure, CheckedInterval, CheckedTemporalFormula, ClaimActivation,
-    DelayDistribution, Event, FormulaNode, FractionMeasure, ProbForm, ReachTarget, UnaryTemporal,
-    Weighting,
+    Event, FormulaNode, FractionMeasure, ProbForm, ReachTarget, UnaryTemporal, Weighting,
 };
 
 use super::region::CheckerRegion;
@@ -34,6 +34,7 @@ use crate::ClockPlace;
 /// `Unsupported` for a continuous delay, and the time-lock search's limit,
 /// cancellation or reading failure.
 #[implements("FR-921-AC-5", "FSpec-FR-421-AC-8")]
+#[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-10", "FR-877-AC-15")]
 pub(super) fn certificate_route(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -42,28 +43,48 @@ pub(super) fn certificate_route(
     cancel: &Cancel,
 ) -> Result<TimedProbabilityRoute, ProbabilityDocumentError> {
     let (form, takes_event_maximum) = claimed_form(claim);
+    let evaluator_claim = system
+        .input()
+        .probabilistic
+        .claims()
+        .iter()
+        .find(|candidate| candidate.name() == claim.name)
+        .ok_or(ProbabilityDocumentError::Unsupported)?;
     let conditions = RouteConditions {
         closed: !super::region_route(timed, claim),
         delays: delays_of(system, claim)?,
         fairness: !claim.fairness.is_empty(),
         form,
+        elapsed_quantile: matches!(
+            claim.form,
+            ProbForm::Quantile {
+                measure: BoundedMeasure::Elapsed { .. },
+                ..
+            }
+        ),
         read_from: position_of(system, timed, claim, cancel)?,
         takes_event_maximum,
-        workload_mean_time: workload_mean_time(claim),
+        workload_mean_time: workload_mean_time(evaluator_claim),
+        workload: matches!(
+            claim.scheduler,
+            fsl_semantics::check::ProbScheduler::Workload(_)
+        ),
     };
-    match en5_admission(conditions) {
-        Admission::Digital => Ok(TimedProbabilityRoute::Digital),
-        Admission::Region(RegionCause::Strict) => Ok(TimedProbabilityRoute::Region),
-        Admission::DigitalIfNoTimeLock if !time_lock_reachable(system, timed, limits, cancel)? => {
-            Ok(TimedProbabilityRoute::Digital)
+    match en5_route(conditions, || {
+        time_lock_reachable(system, timed, limits, cancel)
+    })? {
+        RouteChoice::Digital => Ok(TimedProbabilityRoute::Digital),
+        RouteChoice::Region => Ok(TimedProbabilityRoute::Region),
+        RouteChoice::NotBuilt(_) if super::elapsed::symbolic_eligible(system, timed, claim) => {
+            Ok(TimedProbabilityRoute::Region)
         }
-        Admission::DigitalIfNoTimeLock | Admission::Region(_) => {
-            Err(ProbabilityDocumentError::ObjectiveMismatch)
-        }
+        RouteChoice::NotBuilt(_) => Err(ProbabilityDocumentError::ObjectiveMismatch),
     }
 }
 
-fn delays_of(
+/// Classify this subject's actual declared delay families independently.
+#[implements("FR-921-AC-5")]
+pub(super) fn delays_of(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
 ) -> Result<DelayClass, ProbabilityDocumentError> {
@@ -83,7 +104,7 @@ fn delays_of(
     let (mut given, mut free) = (false, false);
     for (declaring, name, _) in system.operations() {
         let has_delay = declared.iter().any(|delay| {
-            delay.operation().declaring() == declaring && delay.operation().name() == name
+            delay.operation().declaring() == &declaring && delay.operation().name() == name
         });
         given |= has_delay;
         free |= !has_delay;
@@ -250,10 +271,12 @@ fn single_event(formula: &CheckedTemporalFormula) -> Option<(ClaimForm, SingleEv
         None => ClaimForm::Reachability,
         Some(CheckedInterval::Timed(window)) => {
             let from_zero = window.lower() == &Rational::from_integer(Integer::from(0_i64));
-            if !from_zero || window.upper().is_none() {
-                return None;
+            window.upper()?;
+            if from_zero {
+                ClaimForm::DeadlineEvent
+            } else {
+                ClaimForm::SingleWindow
             }
-            ClaimForm::DeadlineEvent
         }
         Some(CheckedInterval::Steps(_)) => return None,
     };
@@ -503,7 +526,10 @@ fn time_lock_reachable(
                      states: &mut Vec<(ModelSimState, CheckerRegion)>|
      -> Result<usize, ProbabilityDocumentError> {
         let key = system
-            .state_key(discrete, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                discrete,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(ProbabilityDocumentError::KeyEncoding)?
             .0;
         let node = (key.to_vec(), format!("{:?}", region.places()));
@@ -626,6 +652,7 @@ fn time_lock_reachable(
 /// `Unsupported` for a subject with no timed reading or a continuous delay,
 /// and the time-lock search's limit, cancellation or reading failure.
 #[implements("FR-921-AC-5")]
+#[cfg(feature = "test-support")]
 pub fn timed_certificate_route(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,

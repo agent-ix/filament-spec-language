@@ -20,6 +20,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fsl_replay::ClockPlace;
+use ix_trace_rs::implements;
 
 /// One clock region.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -104,27 +105,36 @@ impl Region {
     }
 
     /// The region first reached by any positive delay.
+    #[implements("FR-922-AC-1")]
+    #[implements("FR-877-AC-7", "FR-877-AC-10")]
     pub(super) fn successor(&self) -> Self {
         let mut next = self.clone();
         if !self.zero.is_empty() {
-            // Every clock at an integer leaves it into a new lowest class;
-            // one at its constant leaves it for good.
+            // A clock leaving its last compared integer saturates. Other
+            // zero clocks enter the first open fraction class together.
             let mut lowest = BTreeSet::new();
             for clock in &self.zero {
-                if self.integer[*clock] + 1 == self.caps[*clock] {
-                    next.saturated.insert(*clock);
+                if self.integer[*clock] + 1 >= self.caps[*clock] {
                     next.integer[*clock] = self.caps[*clock];
+                    next.saturated.insert(*clock);
                 } else {
                     lowest.insert(*clock);
                 }
             }
             next.zero.clear();
-            next.open.insert(0, lowest);
+            if !lowest.is_empty() {
+                next.open.insert(0, lowest);
+            }
         } else if let Some(top) = self.open.last() {
             // The clocks of the top class reach the next integer together.
             for clock in top {
-                next.integer[*clock] += 1;
-                next.zero.insert(*clock);
+                if self.integer[*clock] + 1 == self.caps[*clock] {
+                    next.saturated.insert(*clock);
+                    next.integer[*clock] = self.caps[*clock];
+                } else {
+                    next.integer[*clock] += 1;
+                    next.zero.insert(*clock);
+                }
             }
             next.open.pop();
         }
@@ -162,6 +172,34 @@ impl Region {
             .map(|(place, integer)| match place {
                 ClockPlace::Open { class, .. } => (integer * classes + u64::from(class), classes),
                 ClockPlace::Integer(_) | ClockPlace::Saturated => (*integer, 1),
+            })
+            .collect()
+    }
+
+    /// The integer vertices of the closure of this region, in clock order.
+    /// Open fraction classes form an ordered simplex: each closure vertex
+    /// places a prefix of classes at its lower integer and the suffix at its
+    /// upper integer. A saturated clock records its closure's lower boundary;
+    /// its value above that boundary is forgotten by the region.
+    #[implements("FR-922-AC-5")]
+    pub(super) fn corners(&self) -> Vec<Vec<u64>> {
+        (0..=self.open.len())
+            .map(|split| {
+                (0..self.caps.len())
+                    .map(|clock| {
+                        if self.saturated.contains(&clock) {
+                            self.caps[clock].saturating_sub(1)
+                        } else if let Some(class) = self
+                            .open
+                            .iter()
+                            .position(|members| members.contains(&clock))
+                        {
+                            self.integer[clock] + u64::from(class >= split)
+                        } else {
+                            self.integer[clock]
+                        }
+                    })
+                    .collect()
             })
             .collect()
     }
@@ -256,6 +294,33 @@ mod tests {
         }
     }
 
+    #[trace("FR-922-AC-5")]
+    #[test]
+    fn region_closure_corners_follow_fraction_class_order() {
+        let region = Region::of(
+            &[3, 3, 3, 3],
+            &[
+                ClockPlace::Integer(0),
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1,
+                },
+                ClockPlace::Open {
+                    integer: 1,
+                    class: 2,
+                },
+                ClockPlace::Saturated,
+            ],
+        )
+        .expect("ordered open classes form a region");
+
+        assert_eq!(
+            region.corners(),
+            vec![vec![0, 1, 2, 2], vec![0, 0, 2, 2], vec![0, 0, 1, 2]],
+            "each vertex switches the ordered open classes from upper to lower",
+        );
+    }
+
     /// A successor that jumps every clock to its next integer skips the
     /// regions between two integer crossings: the fixture catches it.
     #[trace("FR-922-AC-1")]
@@ -277,6 +342,19 @@ mod tests {
             .expect("valid places");
         assert!(region.is_unbounded());
         assert_eq!(region.successor(), region);
+    }
+
+    #[trace("FR-922-AC-1")]
+    #[test]
+    fn a_clock_at_its_largest_constant_saturates_on_positive_delay() {
+        let at_cap_minus_one = Region::of(&[2], &[ClockPlace::Integer(1)])
+            .expect("an integer below the cap is a region");
+        let above = at_cap_minus_one.successor();
+        assert_eq!(
+            above.places(),
+            vec![ClockPlace::Saturated],
+            "every value above the largest compared constant is saturated",
+        );
     }
 
     #[trace("FR-922-AC-1")]

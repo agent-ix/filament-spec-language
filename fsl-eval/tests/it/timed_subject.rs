@@ -573,7 +573,9 @@ fn stochastic_rpc_exposes_checked_delay_windows() {
         .expect("reply window");
     assert!(matches!(
         reply.distribution,
-        Some(fsl_semantics::check::DelayDistribution::Discrete(_))
+        Some(filament_checked::model::probabilistic::DelayDistribution::Discrete(
+            _
+        ))
     ));
     assert_eq!(reply.intervals.len(), 1);
     assert_eq!(reply.intervals[0].lower(), (&exact(1, 1), true));
@@ -585,7 +587,7 @@ fn stochastic_rpc_exposes_checked_delay_windows() {
         .expect("timeout window");
     assert!(matches!(
         timeout.distribution,
-        Some(fsl_semantics::check::DelayDistribution::Uniform)
+        Some(filament_checked::model::probabilistic::DelayDistribution::Uniform)
     ));
     assert_eq!(timeout.intervals.len(), 1);
     assert_eq!(timeout.intervals[0].lower(), (&exact(3, 1), true));
@@ -594,7 +596,7 @@ fn stochastic_rpc_exposes_checked_delay_windows() {
     let workload = world
         .package
         .graph()
-        .probabilistic_model()
+        .evaluator_probabilistic_model()
         .workload("Even")
         .expect("Even workload");
     let mut seen = BTreeMap::new();
@@ -679,7 +681,7 @@ fn stochastic_rpc_exposes_checked_delay_windows() {
         .into_iter()
         .find(|window| window.transition.operation().contains("Call/reset"))
         .expect("reset is enabled");
-    let exponential = fsl_semantics::check::DelayDistribution::Exponential {
+    let exponential = filament_checked::model::probabilistic::DelayDistribution::Exponential {
         rate: exact(1, 1000),
     };
     let first = fsl_eval::simulation::draw_timed_delay(
@@ -728,7 +730,7 @@ fn timed_sample_stops_at_its_transition_budget() {
     let workload = world
         .package
         .graph()
-        .probabilistic_model()
+        .evaluator_probabilistic_model()
         .workload("Even")
         .expect("Even workload");
     assert!(matches!(
@@ -774,7 +776,7 @@ fn timed_sampling_refuses_a_free_delay_race() {
     let workload = world
         .package
         .graph()
-        .probabilistic_model()
+        .evaluator_probabilistic_model()
         .workload("Even")
         .expect("Even workload");
     let scheduler_choice = (0..512)
@@ -1398,7 +1400,7 @@ fn clock_reference_enumeration_on_the_source_route() {
                 panic!("one clock-reference site: {:?}", required.clock_references);
             };
             assert_eq!(site.slot, vec![1]);
-            let fsl_foundation::bound::DomainKey::Node { path, .. } = &site.member else {
+            let filament_semantic_value::bound::DomainKey::Node { path, .. } = &site.member else {
                 panic!("a node member: {:?}", site.member);
             };
             assert_eq!(path, &vec![0, 4, 0]);
@@ -1570,8 +1572,9 @@ fn source_clock_reference_admission_retains_values_per_owner() {
 #[trace("FR-215-AC-4")]
 #[test]
 fn protocol_preflight_retains_generic_domains_beside_native_clock_places() {
+    use filament_semantic_value::bound::DomainKey;
     use fsl_eval::simulation::protocol::{check_protocol_bounds, Capacities};
-    use fsl_foundation::bound::{DomainKey, DomainKind};
+    use fsl_foundation::bound::DomainKind;
     let world = world_with(
         "profile p = \"filament.protocol.finite-global/v1\";\n",
         &only(
@@ -1731,6 +1734,7 @@ fn a_quiescent_end_reads_as_an_idle_tail() {
 
     // The clause's own profile chooses the idle tail.
     let node = &world.package.graph().temporal_clauses()[0];
+    let clause = node.clause().evaluator_view();
     let BehaviourReading::Timed(trace) = behaviour
         .clause_reading(&timed, node.clause().profile())
         .expect("a timed lasso")
@@ -1755,7 +1759,7 @@ fn a_quiescent_end_reads_as_an_idle_tail() {
     let at = |position: u64| {
         let mut letters = BehaviourLetters::new(&letters, &instance, &behaviour);
         evaluate_timed_at(
-            node.clause(),
+            &clause,
             &trace,
             TemporalPosition::new(position),
             &mut letters,
@@ -1827,7 +1831,10 @@ fn under_event_position_the_execution_closes_at_its_last_position() {
     );
     assert_eq!(
         behaviour
-            .clause_reading(&timed, fsl_semantics::check::TemporalProfile::InfiniteTrace)
+            .clause_reading(
+                &timed,
+                fsl_semantics::check::TemporalProfile::InfiniteTrace,
+            )
             .expect("an idle tail"),
         BehaviourReading::Untimed(TemporalTrace::Lasso {
             prefix: 2,
@@ -1836,13 +1843,14 @@ fn under_event_position_the_execution_closes_at_its_last_position() {
     );
     let at = |clause: usize, position: u64| {
         let node = &world.package.graph().temporal_clauses()[clause];
+        let evaluator_clause = node.clause().evaluator_view();
         let letters = system.clause_letters(node).expect("the clause has letters");
         let mut letters = BehaviourLetters::new(&letters, &instance, &behaviour);
         let BehaviourReading::Untimed(trace) = reading(clause) else {
             panic!("an untimed reading");
         };
         evaluate_at(
-            node.clause(),
+            &evaluator_clause,
             trace,
             TemporalPosition::new(position),
             &mut letters,
@@ -1996,6 +2004,7 @@ fn a_claim_reads_alike_with_and_without_time_stamps() {
             .advance(&timed, &exact(5, 2), &reply)
             .expect("reply");
         let node = &world.package.graph().temporal_clauses()[0];
+        let evaluator_clause = node.clause().evaluator_view();
         let letters = system.clause_letters(node).expect("letters");
         let stamped = behaviour.timed_trace(&timed, true).expect("a timed lasso");
         (0..3)
@@ -2008,9 +2017,21 @@ fn a_claim_reads_alike_with_and_without_time_stamps() {
                         prefix: 2,
                         loop_len: 1,
                     };
-                    evaluate_at(node.clause(), untimed, position, &mut letters, &mut meter)
+                    evaluate_at(
+                        &evaluator_clause,
+                        untimed,
+                        position,
+                        &mut letters,
+                        &mut meter,
+                    )
                 } else {
-                    evaluate_timed_at(node.clause(), &stamped, position, &mut letters, &mut meter)
+                    evaluate_timed_at(
+                        &evaluator_clause,
+                        &stamped,
+                        position,
+                        &mut letters,
+                        &mut meter,
+                    )
                 }
                 .expect("evaluated")
             })
@@ -3751,7 +3772,8 @@ fn a_granted_field_ranges_over_its_finite_domain_or_stops() {
         else {
             panic!("h, ds and count require a bound");
         };
-        use fsl_foundation::bound::{DomainKey, DomainKind};
+        use filament_semantic_value::bound::DomainKey;
+        use fsl_foundation::bound::DomainKind;
         let node = fsl_semantics::model::key::object_type_node_key(&clock_fixture_key("Call"))
             .expect("the actual model owner");
         let domains = bound
@@ -4144,7 +4166,7 @@ fn a_record_with_an_unbounded_component_requires_a_bound() {
             "{granted}: {:?}",
             bound.domains
         );
-        let sampler = fsl_foundation::selection::DefinitionRef::new(
+        let sampler = filament_semantic_value::selection::DefinitionRef::new(
             "agent-ix",
             "filament.simulation.sampler/v1",
         )
@@ -6319,7 +6341,7 @@ fn a_sequence_of_option_clocks_holds_one_bit_per_element() {
     let (mixed, _) = held
         .state_key(
             initial[5].discrete(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .expect("a key");
     let text = String::from_utf8(mixed).expect("UTF-8");
@@ -6637,16 +6659,19 @@ fn a_bare_clock_collection_ranges_its_initial_count() {
     let keys: std::collections::BTreeSet<Vec<u8>> = initial
         .iter()
         .map(|state| {
-            held.state_key(state.discrete(), fsl_foundation::IdentityLimits::default())
-                .expect("a key")
-                .0
+            held.state_key(
+                state.discrete(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .expect("a key")
+            .0
         })
         .collect();
     assert_eq!(keys.len(), 4);
     let (two, _) = held
         .state_key(
             initial[2].discrete(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .expect("a key");
     let text = String::from_utf8(two).expect("UTF-8");
@@ -7149,9 +7174,12 @@ fn absent_drops_an_option_clock() {
         assert!(!timed.live(&timed.places()[v], next.discrete()));
         assert_eq!(timed.live_clocks(next.discrete()), 1);
         let key = String::from_utf8(
-            held.state_key(next.discrete(), fsl_foundation::IdentityLimits::default())
-                .expect("a key")
-                .0,
+            held.state_key(
+                next.discrete(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .expect("a key")
+            .0,
         )
         .expect("UTF-8");
         assert!(key.contains(r#"{"name":"v","value":{"type":"option","value":null}}"#));
@@ -7971,7 +7999,7 @@ fn a_model_based_parameter_holding_a_clock_reference_is_refused() {
         .expect("value clause");
     let request = ModelBasedTestRequest {
         clause: Some(identity),
-        profile: fsl_foundation::selection::DefinitionRef::new(
+        profile: filament_semantic_value::selection::DefinitionRef::new(
             "agent-ix",
             "filament.simulation.sampler/v1",
         )
@@ -8005,6 +8033,7 @@ fn a_model_based_parameter_holding_a_clock_reference_is_refused() {
             member: "clause",
             code: "invalid_model_binding",
             cause: "malformed-declaration",
+            details: None,
         }
     );
 }

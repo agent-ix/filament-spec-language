@@ -19,6 +19,7 @@ pub fn probabilistic_formula_monitor_context(
     let profile = fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
         // The checker refuses a non-temporal profile (`not-temporal-profile`,
         // probabilistic/claim.rs), so a checked claim always has one.
+        .map(fsl_semantics::evaluator::temporal_profile)
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
     let occurrence = claim
         .occurrence()
@@ -177,10 +178,11 @@ fn enumerate_controlled(
     if limits.states == 0 {
         return Err(state_limit(0, 1));
     }
+    let evaluator_formula = formula.formula().evaluator_view();
     let mut monitor = QualifiedBoundedMonitor::new(
         // The document ceiling counts product states, not internal NFA
         // states. Each newly queued product is checked against it below.
-        formula.formula(),
+        &evaluator_formula,
         context,
         u64::MAX,
     )
@@ -229,7 +231,7 @@ fn enumerate_controlled(
         if let Some((meter, storage)) = scope.borrow_mut().as_mut() {
             let mut admission =
                 ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
-            let identity = fsl_foundation::IdentityLimits::default();
+            let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
             let encoded = (|| {
                 let bytes =
                     system.state_key_bytes_with_budget(model, identity, &mut admission, cancel)?;
@@ -250,7 +252,10 @@ fn enumerate_controlled(
             return encoded.map_err(|error| admission.refusal(error));
         }
         let (bytes, _) = system
-            .state_key(model, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                model,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
         ProbabilityProductKey::for_formula_state(
             binding,
@@ -308,7 +313,7 @@ fn enumerate_controlled(
                 system,
                 &model,
                 workload,
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut admission,
                 cancel,
             )?

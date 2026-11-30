@@ -274,9 +274,10 @@ pub(super) fn advance(
             field: row.field.clone(),
             operation: update.operation.clone(),
         };
+        let evaluator_expression = update.expression.evaluator_view();
         let reading = system
             .read_history_update(
-                &update.expression,
+                &evaluator_expression,
                 (&observed_pre, &observed_post),
                 bindings.clone(),
             )

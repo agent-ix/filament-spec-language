@@ -6,6 +6,7 @@
 //! (`population::decide_frame`) over a state's own objects.
 
 use filament_semantic_value::checking::CheckMode;
+use ix_trace_rs::trace;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
@@ -57,7 +58,7 @@ fn field(name: &str) -> DeclarationKey {
 
 struct Fixture {
     model: StateModel,
-    graph: fsl_semantics::check::CheckedGraph,
+    graph: fsl_semantics::CheckedGraph,
     packages: fsl_semantics::model::intake::PackageInput,
     header: serde_json::Value,
 }
@@ -414,6 +415,7 @@ fn a_states_observation_matches_the_environment_fr106_admits_from_the_same_docum
 }
 
 #[test]
+#[trace("FR-120-AC-29")]
 fn a_changed_state_observes_its_changed_field() {
     let fixture = fixture();
     let (mut state, _) =
@@ -610,6 +612,7 @@ fn only_a_declared_population_has_a_model_index() {
 /// A state's observation keeps the relationship extents its snapshot listed,
 /// as `admit_current_snapshot` does for the same document.
 #[test]
+#[trace("FR-120-AC-29")]
 fn a_states_observation_navigates_the_relationships_its_snapshot_listed() {
     let fixture = fixture_with(json!([supersedes_relationship()]));
     let relationship = DeclarationKey {
@@ -690,5 +693,70 @@ fn a_states_observation_navigates_the_relationships_its_snapshot_listed() {
         theirs
             .targets(&relationship, &find(&admitted, "b"))
             .collect::<Vec<_>>()
+    );
+    let a = find(&observation.environment, "a");
+    let b = find(&observation.environment, "b");
+    let slots_a = slots(&fixture, &observation.environment, &a);
+    assert!(slots_a
+        .iter()
+        .find(|(name, _)| name == "parent")
+        .expect("optional parent field")
+        .1
+        .is_none());
+    let slots_b = slots(&fixture, &observation.environment, &b);
+    assert!(same(
+        slots_b
+            .iter()
+            .find(|(name, _)| name == "parent")
+            .expect("parent reference field")
+            .1
+            .as_ref(),
+        Some(&Value::Reference(a.clone()))
+    ));
+    let candidate = observation.environment.clone().with_field_overrides([(
+        a,
+        "versionNumber".to_owned(),
+        FieldValue::Present(integer(9)),
+    )]);
+    let a = find(&candidate, "a");
+    let types = fixture.graph.scope().types();
+    let version = types
+        .attributes(a.object_type().clone())
+        .expect("object attributes")
+        .iter()
+        .find(|attribute| attribute.field().name() == "versionNumber")
+        .expect("version field");
+    let Some(FieldValue::Present(overridden)) = candidate.attribute(types, &a, &version.identity())
+    else {
+        panic!("candidate field override is present")
+    };
+    assert_integer(overridden, 9);
+    assert_eq!(
+        candidate
+            .extents()
+            .expect("candidate keeps extents")
+            .state(&relationship),
+        ExtentState::Complete
+    );
+    assert_eq!(
+        candidate.population_completeness(),
+        &BTreeMap::from([(POPULATION.to_owned(), true)])
+    );
+    let empty_state = ModelState {
+        populations: BTreeMap::new(),
+        extents: Vec::new(),
+    };
+    let next = fixture
+        .model
+        .observation(&empty_state, label("next-state"))
+        .expect("the same model observes another state");
+    assert!(next.populations.is_empty());
+    assert!(next.environment.population_completeness().is_empty());
+    assert_eq!(
+        next.environment
+            .extents()
+            .expect("extents")
+            .state(&relationship),
+        ExtentState::Unlisted
     );
 }

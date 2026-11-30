@@ -43,7 +43,7 @@ struct Condition {
 impl ModelLetters for Condition {
     fn atom(
         &self,
-        atom: fsl_semantics::check::FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
         meter: &mut Meter,
@@ -66,7 +66,7 @@ impl ModelLetters for Condition {
         })
     }
 
-    fn reads(&self, atom: fsl_semantics::check::FormulaNodeId) -> crate::units::Reads {
+    fn reads(&self, atom: filament_checked::model::temporal::FormulaNodeId) -> crate::units::Reads {
         self.atoms.reads(atom)
     }
 
@@ -198,9 +198,9 @@ impl Bounded {
             identity.over().expect("an over node"),
             "c",
         )];
-        let context =
-            StateContext::clause(&fixture.clauses[0], identity.occurrence().clone(), binding);
-        BoundedTranslation::clause(&fixture.clauses[0], &context).expect("translates")
+        let evaluator_clause = fixture.clauses[0].evaluator_view();
+        let context = StateContext::clause(&evaluator_clause, identity.occurrence().clone(), binding);
+        BoundedTranslation::clause(&evaluator_clause, &context).expect("translates")
     }
 
     /// The state key of the model state `c = v`.
@@ -228,7 +228,10 @@ impl Bounded {
         }
         {
             let (bytes, _) = system
-                .state_key(&state, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .expect("encodes");
             fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
         }

@@ -5,8 +5,9 @@
 
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::explore::TransitionSystem;
-use crate::simulation::key::{canonical_bytes, canonical_state_key, EncodingRefusal, StateKey};
-use fsl_foundation::IdentityLimits;
+use crate::simulation::key::{EncodingRefusal, StateKey};
+use filament_semantic_value::identity_limits::IdentityLimits;
+use ix_trace_rs::implements;
 
 /// One initial state, keyed before admission.
 pub(crate) struct InitialState<S> {
@@ -28,6 +29,7 @@ pub(crate) fn sorted_initial<S: TransitionSystem<InitialError = std::convert::In
     sort_initial(system, identity, system.initial())
 }
 
+#[implements("FR-101-AC-9", "FR-101-AC-2")]
 pub(crate) fn sort_initial<S: TransitionSystem>(
     system: &S,
     identity: IdentityLimits,
@@ -36,7 +38,7 @@ pub(crate) fn sort_initial<S: TransitionSystem>(
     let mut items: Vec<InitialState<S::State>> = states
         .into_iter()
         .map(|state| -> Result<InitialState<S::State>, EncodingRefusal> {
-            let key = canonical_state_key(&system.key(&state), identity)?;
+            let key = system.encoded_state_key(&state, identity)?;
             Ok(InitialState { state, key })
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -83,6 +85,7 @@ type ExpandResult<T, S, F> = Result<Expanded<T, S, F>, EncodingRefusal>;
 ///
 /// [`EncodingRefusal`] when any successor's transition identity or
 /// `TransitionSystem::Key` has no RFC 8785 encoding.
+#[implements("FR-101-AC-1", "FR-101-AC-2")]
 pub(crate) fn expand<S: TransitionSystem>(
     system: &S,
     state: &S::State,
@@ -96,8 +99,8 @@ pub(crate) fn expand<S: TransitionSystem>(
         .successors
         .into_iter()
         .map(|(transition, next)| -> Result<_, EncodingRefusal> {
-            let transition_bytes = canonical_bytes(&transition, identity)?;
-            let key = canonical_state_key(&system.key(&next), identity)?;
+            let transition_bytes = system.encoded_transition_key(&transition, identity)?;
+            let key = system.encoded_state_key(&next, identity)?;
             Ok((
                 transition_bytes,
                 OrderedSuccessor {

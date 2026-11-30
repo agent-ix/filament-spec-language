@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checked-package reader probes for the QSL-3457 route-by-size matrix.
+#![cfg(feature = "std")]
 
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package::{CheckedPackage, EmitLimits, V2ReadLimits};
@@ -7,6 +8,8 @@ use fsl_semantics::check::PackageDeclarations;
 use ix_trace_rs::trace;
 
 const NESTED: usize = 1_000;
+/// The object types of a TC-3242 link source: a root and 1,000 links.
+const LINK_TYPES: usize = 1_001;
 const FLAT_TERMS: usize = 10_000;
 const SEQUENCE_VALUES: usize = 100_000;
 
@@ -50,7 +53,6 @@ fn link_source(redefines: bool) -> String {
 fn enum_source() -> String {
     let mut source = String::from(
         "language \"ix:native\" edition \"1-draft\";\n\
-         domain \"test/qsl-3570-enums\";\n\
          profile v = \"filament.value.complete/v1\";\n",
     );
     for index in 0..1_000 {
@@ -211,9 +213,16 @@ fn i2_reads_one_thousand_enum_declarations_at_its_counted_boundaries() {
         .as_array()
         .expect("semantic graph nodes")
         .iter()
-        .filter(|node| node["node_tag"] == "model" && node["semantic_form"] == "variant_type")
+        .filter(|node| node["node_tag"] == "scalar_type" && node["semantic_form"] == "enum")
         .count();
     assert_eq!(enum_count, 1_000);
+    let variant_count = wire["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("semantic graph nodes")
+        .iter()
+        .filter(|node| node["node_tag"] == "value" && node["semantic_form"] == "enum_value")
+        .count();
+    assert_eq!(variant_count, 2_000);
 
     let domain = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
         .expect("the empty model closure admits");
@@ -277,7 +286,7 @@ fn i2_reads_the_ten_thousand_term_package_at_its_counted_node_bound() {
         .expect("the empty model closure admits");
     let identity =
         fsl_semantics::library::LibraryName::new("qsl-3570").expect("a library identity");
-    let mut limits = V2ReadLimits::bounded(1 << 24);
+    let mut limits = V2ReadLimits::bounded(1 << 24).with_work(1 << 24);
     limits.artifact_bytes = package_bytes.len();
     limits.nodes = node_count as u64;
     let read =
@@ -301,8 +310,47 @@ fn i2_reads_the_ten_thousand_term_package_at_its_counted_node_bound() {
     assert_eq!(limit.actual(), node_count as u128);
 }
 
+/// The identity rows of a link package, joined to its admitted package, after
+/// asserting that they hold the `extends` chain of all 1,001 types: the root
+/// lists no supertype and each other type lists exactly its parent.
+fn extends_chain_rows(
+    read: &fsl_package::AdmittedPackageRead<'_>,
+) -> fsl_package::ReadIdentityRows {
+    let identity_rows = read
+        .emission()
+        .identity_rows(
+            read.admitted(),
+            &mut filament_contract_model::NativeJoinBudget::unlimited(),
+        )
+        .expect("the identity rows join the admitted package");
+    identity_rows
+        .selected_source_objects(read.admitted())
+        .expect("the source-object rows match the admitted nodes");
+    assert_eq!(identity_rows.source_objects().len(), LINK_TYPES);
+    let objects: std::collections::BTreeMap<&str, _> = identity_rows
+        .source_objects()
+        .iter()
+        .map(|row| (row.source_identity.as_ref(), row))
+        .collect();
+    assert_eq!(objects.len(), LINK_TYPES);
+    assert!(objects["Link0000"].supertypes.is_empty());
+    for index in 1..LINK_TYPES {
+        let child = objects[format!("Link{index:04}").as_str()];
+        let parent = objects[format!("Link{:04}", index - 1).as_str()];
+        assert_eq!(
+            child.supertypes,
+            std::slice::from_ref(&parent.structural_node),
+            "{} extends exactly its parent",
+            child.source_identity
+        );
+    }
+    identity_rows
+}
+
 /// I2 reads both 1,000-link checked packages without changing their canonical
-/// package identity or bytes, and retains independent edge/node boundaries.
+/// package identity or bytes, and each refuses one node below its count. The
+/// `extends` chains and own operations are read from the source-object identity
+/// rows.
 #[trace("TC-3242", "FR-264-AC-13")]
 #[test]
 fn i2_reads_both_thousand_link_packages_at_their_counted_boundaries() {
@@ -318,22 +366,17 @@ fn i2_reads_both_thousand_link_packages_at_their_counted_boundaries() {
     let inheritance_bytes = inheritance_emission.package().bytes();
     let inheritance_wire: serde_json::Value =
         serde_json::from_slice(inheritance_bytes).expect("inheritance package JSON");
-    let inheritance_types = inheritance_wire["semantic_graph"]["nodes"]
+    let inheritance_nodes = inheritance_wire["semantic_graph"]["nodes"]
         .as_array()
-        .expect("semantic graph nodes")
+        .expect("semantic graph nodes");
+    // One node for each of the 1,001 fieldless object types, and no other.
+    assert_eq!(inheritance_nodes.len(), LINK_TYPES);
+    assert!(inheritance_nodes
         .iter()
-        .filter(|node| node["node_tag"] == "model" && node["semantic_form"] == "object_type")
-        .count();
-    assert_eq!(inheritance_types, 1_001);
-    let inheritance_edges = inheritance_wire["semantic_graph"]["operand_rows"]
-        .as_array()
-        .expect("operand rows")
-        .iter()
-        .map(|row| row.as_array().expect("operand row").len())
-        .sum::<usize>();
+        .all(|node| node["node_tag"] == "model" && node["semantic_form"] == "object_type"));
     let mut inheritance_limits = V2ReadLimits::bounded(1 << 24);
     inheritance_limits.artifact_bytes = inheritance_bytes.len();
-    inheritance_limits.edges = inheritance_edges as u64;
+    inheritance_limits.nodes = LINK_TYPES as u64;
     let inheritance_read = fsl_package::read_evaluation_package(
         &inheritance,
         identity.clone(),
@@ -341,10 +384,13 @@ fn i2_reads_both_thousand_link_packages_at_their_counted_boundaries() {
         inheritance_limits,
         emit,
     )
-    .expect("I2 reads the inheritance package at exact byte and edge counts");
+    .expect("I2 reads the inheritance package at exact byte and node counts");
     assert_eq!(inheritance_read.admitted().name(), "qsl-3570");
     assert_eq!(inheritance_read.canonical_bytes(), inheritance_bytes);
-    inheritance_limits.edges = (inheritance_edges - 1) as u64;
+
+    extends_chain_rows(&inheritance_read);
+
+    inheritance_limits.nodes = (LINK_TYPES - 1) as u64;
     let refusal = fsl_package::read_evaluation_package(
         &inheritance,
         identity.clone(),
@@ -353,16 +399,16 @@ fn i2_reads_both_thousand_link_packages_at_their_counted_boundaries() {
         emit,
     )
     .err()
-    .expect("I2 refuses one edge below the inheritance package count");
+    .expect("I2 refuses one node below the inheritance package count");
     let fsl_package::ImportViewRefusal::Read { refusal, .. } = refusal else {
-        panic!("expected the typed I2 edge limit, got {refusal:?}");
+        panic!("expected the typed I2 node limit, got {refusal:?}");
     };
     let fsl_foundation::diagnostic::StageFailure::Limit(limit) = *refusal else {
         panic!("expected StageFailure::Limit, got {refusal:?}");
     };
-    assert_eq!(limit.setting(), fsl_foundation::Setting::I2Edges);
-    assert_eq!(limit.configured_bound(), (inheritance_edges - 1) as u64);
-    assert_eq!(limit.actual(), inheritance_edges as u128);
+    assert_eq!(limit.setting(), fsl_foundation::Setting::I2Nodes);
+    assert_eq!(limit.configured_bound(), (LINK_TYPES - 1) as u64);
+    assert_eq!(limit.actual(), LINK_TYPES as u128);
 
     let redefinition = checked_package(&link_source(true));
     let redefinition_emission =
@@ -394,6 +440,19 @@ fn i2_reads_both_thousand_link_packages_at_their_counted_boundaries() {
     .expect("I2 reads the redefinition package at exact byte and node counts");
     assert_eq!(redefinition_read.admitted().name(), "qsl-3570");
     assert_eq!(redefinition_read.canonical_bytes(), redefinition_bytes);
+    let identity_rows = extends_chain_rows(&redefinition_read);
+    for row in identity_rows.source_objects() {
+        let [operation] = row.operations.as_slice() else {
+            panic!("{} declares one operation of its own", row.source_identity);
+        };
+        assert_eq!(
+            operation.identity.as_ref(),
+            format!("{}::query", row.source_identity)
+        );
+        assert!(operation.query, "{} is a query", operation.identity);
+        assert!(operation.parameters.is_empty());
+        assert!(operation.clock_parameters.is_empty());
+    }
     redefinition_limits.nodes = (redefinition_nodes - 1) as u64;
     let refusal = fsl_package::read_evaluation_package(
         &redefinition,

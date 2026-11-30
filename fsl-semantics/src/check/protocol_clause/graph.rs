@@ -13,9 +13,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fsl_forms::{
-    AnchorSite, JoinPolicy, ParallelForm, ProtocolDeclarationForm, ProtocolNodeKind, RepeatForm,
-};
+use filament_semantic_value::protocol::ProtocolNodeKind;
+use fsl_forms::{AnchorSite, JoinPolicy, ParallelForm, ProtocolDeclarationForm, RepeatForm};
 use fsl_foundation::Span;
 
 use super::refusal;

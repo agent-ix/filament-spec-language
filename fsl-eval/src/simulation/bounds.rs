@@ -154,7 +154,7 @@ pub(crate) fn significant_floor(value: &Rational, bits: u64) -> Result<Rational,
 /// Bounds on `e^-x` for a rational `x >= 0`, within `2^-480`: the
 /// alternating series of `e^-y` at `y = x / 2^n <= 1/2`, squared `n` times
 /// with each end rounded outward. At `x >= 512`, `e^-x < 2^-512`.
-#[implements("FSpec-FR-420-AC-2")]
+#[implements("FSpec-FR-420-AC-2", "FSpec-FR-408-AC-21")]
 pub(crate) fn exp_neg(x: &Rational) -> Result<Bounds, InternalFault> {
     let zero = int(0);
     if *x < zero {
@@ -266,24 +266,65 @@ mod tests {
     #[trace("FSpec-FR-420-AC-2", "FSpec-FR-408-AC-21")]
     #[test]
     fn exp_neg_brackets_its_true_value() {
-        // Each computed bracket is far narrower than the 39-digit bracket of
-        // the value, so it lies inside it.
-        let inside = |x: i64, lower: Rational, upper: Rational| {
+        // Each computed bracket contains a 180-digit bracket of the true
+        // value, is at most 2^-480 wide, and lies inside the 39-digit bracket
+        // the criterion states. The 180-digit brackets were computed
+        // independently (Python `decimal`, 220 digits) and checked with `bc`.
+        let check = |x: i64, truth: (&str, &str, u64), stated: (&str, &str, u64)| {
             let bounds = exp_neg(&int(x)).expect("a bracket");
-            assert!(bounds.lower >= lower && bounds.upper <= upper, "e^-{x}");
-            assert!(bounds.lower <= bounds.upper, "e^-{x} is inverted");
+            let (truth_lower, truth_upper) = (decimal(truth.0, truth.2), decimal(truth.1, truth.2));
+            assert!(
+                bounds.lower <= truth_lower,
+                "e^-{x} lower bound above the value"
+            );
+            assert!(
+                bounds.upper >= truth_upper,
+                "e^-{x} upper bound below the value"
+            );
+            assert!(
+                bounds.upper.sub(&bounds.lower) <= epsilon(480),
+                "e^-{x} wider than 2^-480"
+            );
+            assert!(
+                bounds.lower >= decimal(stated.0, stated.2)
+                    && bounds.upper <= decimal(stated.1, stated.2),
+                "e^-{x} outside the stated bracket"
+            );
         };
+        let exact = |x: i64, lower: Rational, upper: Rational| {
+            let bounds = exp_neg(&int(x)).expect("a bracket");
+            assert_eq!((bounds.lower, bounds.upper), (lower, upper), "e^-{x}");
+        };
+        exact(0, int(1), int(1));
+        exact(512, int(0), epsilon(512));
+        exact(600, int(0), epsilon(512));
         // e^-1 = 0.36787944117144232159552377016146086744581113103176…
-        inside(
+        check(
             1,
-            decimal("367879441171442321595523770161460867445", 39),
-            decimal("367879441171442321595523770161460867446", 39),
+            (
+                "367879441171442321595523770161460867445811131031767834507836801697461495744899803357147274345919643746627325276843995208246975792790129008626653589494098783092194367377338115048638",
+                "367879441171442321595523770161460867445811131031767834507836801697461495744899803357147274345919643746627325276843995208246975792790129008626653589494098783092194367377338115048639",
+                180,
+            ),
+            (
+                "367879441171442321595523770161460867445",
+                "367879441171442321595523770161460867446",
+                39,
+            ),
         );
         // e^-10 = 0.0000453999297624848515355915155605506102379180888…
-        inside(
+        check(
             10,
-            decimal("453999297624848515355915155605506102379", 43),
-            decimal("453999297624848515355915155605506102380", 43),
+            (
+                "453999297624848515355915155605506102379180888665649692590713056509994216143022816525250045459477823217080550896860284929451991172445203888371833477094145675609909092170073639701810",
+                "453999297624848515355915155605506102379180888665649692590713056509994216143022816525250045459477823217080550896860284929451991172445203888371833477094145675609909092170073639701811",
+                184,
+            ),
+            (
+                "453999297624848515355915155605506102379",
+                "453999297624848515355915155605506102380",
+                43,
+            ),
         );
     }
 }

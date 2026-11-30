@@ -66,7 +66,7 @@ pub(super) fn replay(
     }
     let context = probabilistic_formula_monitor_context(claim, reference)?;
     let mut monitor = QualifiedBoundedMonitor::new(
-        formula.formula(),
+        &formula.formula().evaluator_view(),
         &context,
         limits.model.max_automaton_states,
     )
@@ -93,7 +93,10 @@ pub(super) fn replay(
         .map_err(monitor_error)?;
     let key_of = |state: &ModelSimState, control: StateId, monitor: &QualifiedBoundedMonitor| {
         let (bytes, _) = system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
         let monitor_key = monitor.key(control).map_err(monitor_error)?;
         ProbabilityProductKey::for_formula_state(
@@ -245,7 +248,11 @@ pub(super) fn replay(
         let rows = super::deterministic_scheduler_rows(&witness.scheduler)?;
         if !super::super::document::fair_scheduler_is_fair(
             system,
-            system.input().probabilistic.claims(),
+            system
+                .input()
+                .source_probabilistic
+                .ok_or(ProbabilityWitnessError::Refused)?
+                .claims(),
             &witness.item,
             &rows,
             ProbabilityDocumentLimits::for_exact(limits, system.meter_limits()),

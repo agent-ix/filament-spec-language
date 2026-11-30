@@ -2,16 +2,20 @@
 //! FR-203's map from FR-196 product-build refusals.
 
 use filament_semantic_value::catalog::CatalogCode;
+use fsl_eval::simulation::model::RegionCause;
 use fsl_eval::simulation::NotSimulated;
 use fsl_replay::statistical::SubjectLimits;
 use fsl_replay::{
     settle_exact_prob_build_issue, ExactProbBuildIssue, ExactProbBuildRecord, UnavailabilityCause,
 };
+use ix_trace_rs::implements;
 
 use super::{ProductRefusal, ProductStop};
+use crate::extent_failure::{classify_extent_failure, ExtentFailureDisposition};
 
 /// Settle a product build refusal. A request refusal has no terminal record;
 /// every run stop or settled build failure has an FR-331 result.
+#[implements("FR-203-AC-2")]
 pub fn settle_product_refusal(
     refusal: ProductRefusal,
     subject: SubjectLimits<'_>,
@@ -48,13 +52,23 @@ pub fn settle_product_refusal(
             claim,
             member,
         }),
-        request @ (ProductRefusal::NotStochastic { .. } | ProductRefusal::RegionTie { .. }) => {
-            return Err(request)
+        ProductRefusal::NestedWindowNotBuilt => {
+            ExactProbBuildIssue::RegionNotBuilt(RegionCause::OtherFormula)
         }
+        request @ (ProductRefusal::NotStochastic { .. }
+        | ProductRefusal::RegionTie { .. }
+        | ProductRefusal::ZeroWeightWindow { .. }) => return Err(request),
         request @ ProductRefusal::WorkloadFreeDelays(_) => return Err(request),
+        ProductRefusal::NotSimulated(NotSimulated::Extent(failure)) => {
+            match classify_extent_failure(&failure) {
+                ExtentFailureDisposition::ResourceExhausted => {
+                    ExactProbBuildIssue::ResourceExhausted
+                }
+                ExtentFailureDisposition::Failed(code) => ExactProbBuildIssue::Failed(code),
+            }
+        }
         ProductRefusal::NotSimulated(
-            refusal @ (NotSimulated::Extent(_)
-            | NotSimulated::GeneratorMismatch { .. }
+            refusal @ (NotSimulated::GeneratorMismatch { .. }
             | NotSimulated::EmptyInitial
             | NotSimulated::KeyEncoding(_)),
         ) => ExactProbBuildIssue::Failed(refusal.catalog_code().unwrap_or(CatalogCode::new(
@@ -139,6 +153,46 @@ mod tests {
                 required: None,
             })
         );
+    }
+
+    #[trace("TC-638", "FR-203-AC-2")]
+    #[test]
+    fn product_extent_limit_settles_as_resource_exhausted() {
+        let meter = ScalarLimits {
+            integer_bits: 64,
+            decimal_digits: 64,
+            scale_expansion: 64,
+            text_input_bytes: 64,
+            text_scalars: 64,
+            normalized_scalars: 64,
+            unit_edges: 64,
+            value_occurrences: 64,
+            work_units: 4_096,
+            result_units: 64,
+        };
+        let subject = SubjectLimits {
+            expansion: ExpansionLimits { max_candidates: 2 },
+            meter: &meter,
+        };
+        let record = settle_product_refusal(
+            ProductRefusal::NotSimulated(NotSimulated::Extent(
+                fsl_semantics::family::ClassifyFailure::Limit(
+                    fsl_foundation::diagnostic::LimitExceeded::new(
+                        fsl_foundation::setting::Setting::S3Nodes,
+                        1,
+                        2,
+                    ),
+                ),
+            )),
+            subject,
+        )
+        .expect("an extent limit settles as a terminal record");
+
+        assert_eq!(
+            record.value(),
+            &TerminalValue::Incomplete(IncompleteCause::ResourceExhausted)
+        );
+        assert_eq!(record.diagnostic(), None);
     }
 
     #[trace("TC-639", "FR-204-AC-2", "FR-204-AC-4")]

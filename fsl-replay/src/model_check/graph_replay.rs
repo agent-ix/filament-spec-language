@@ -3,7 +3,7 @@
 
 use fsl_semantics::check::ClockOp;
 use ix_trace_rs::implements;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::ObjectReference;
 use filament_semantic_value::catalog::Category;
@@ -13,6 +13,7 @@ use fsl_eval::simulation::model::{
     TimedSystem,
 };
 use fsl_eval::simulation::{StateKey, TransitionSystem};
+use fsl_route::deadlock::ObligationKind;
 use fsl_semantics::check::{
     CheckedStateGraphClaim, CheckedStatePredicate, PredicateRole, StateGraphForm,
 };
@@ -31,7 +32,9 @@ use crate::model_check::replay::{
     fault, handoff_identities_refusal, handoff_join_refusal, refused, ModelTraceRefusal,
 };
 use crate::model_check::replay::{ModelTraceSubject, TimedReplay};
-use crate::model_check::state_graph::{GraphEvidence, ModelPath, TrapClosure, WitnessPath};
+use crate::model_check::state_graph::{
+    GraphEvidence, GraphEvidenceEnvelope, ModelPath, TrapClosure, WitnessPath,
+};
 use crate::request::{ReplayRequest, ReplayRequestWire};
 use crate::result::{DisagreementCause, Verdict};
 use crate::witness::ReplaySource;
@@ -96,7 +99,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
         return Err(ReplayRefusal::WrongModelGraphSource);
     };
     let envelope = envelope.as_ref();
-    if request.obligation_identity() != envelope.obligation_identity() {
+    if request.obligation_identity() != envelope.claim_triple() {
         return Err(ReplayRefusal::ModelGraphMismatch {
             member: "obligation_identity",
         });
@@ -197,6 +200,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
     };
     let system = ModelSystem::new(simulation.clone()).map_err(ReplayRefusal::Admission)?;
     if claim.is_some() {
+        admit_subject_part(envelope, &simulation)?;
         admit_graph_reading(
             !simulation.input.time_sources.is_empty(),
             subject.timed.as_ref(),
@@ -343,7 +347,7 @@ pub fn replay_model_graph_from_package(
         return Err(ReplayRefusal::WrongModelGraphSource);
     };
     let envelope = envelope.as_ref();
-    if request.obligation_identity() != envelope.obligation_identity() {
+    if request.obligation_identity() != envelope.claim_triple() {
         return Err(ReplayRefusal::ModelGraphMismatch {
             member: "obligation_identity",
         });
@@ -435,6 +439,7 @@ pub fn replay_model_graph_from_package(
         emit: caller.spine.package.emit().with_read(caller.spine.imports),
     };
     let system = ModelSystem::new(simulation.clone()).map_err(ReplayRefusal::Admission)?;
+    admit_subject_part(envelope, &simulation)?;
     admit_graph_reading(
         !input.input().time_sources.is_empty(),
         subject.timed.as_ref(),
@@ -511,6 +516,47 @@ pub fn replay_model_graph_from_package(
 }
 
 pub(super) type Position = (ModelSimState, StateKey);
+
+/// A state-graph envelope's subject part names the claim's occurrence and the
+/// subject the replay rebuilds, so evidence over one subject is never read as
+/// evidence over another. The initial states, universes and packages are
+/// derived here from the replay's own input, apart from the producer's
+/// derivation (FR-1051); proof bounds are no replay input.
+#[implements("FR-170-AC-11")]
+fn admit_subject_part(
+    envelope: &GraphEvidenceEnvelope,
+    simulation: &ModelSimulationRequest<'_>,
+) -> Result<(), ReplayRefusal> {
+    let part = envelope.subject_obligation();
+    let initial: BTreeSet<_> = simulation
+        .initial
+        .iter()
+        .map(|document| (document.authority.clone(), document.identity.clone()))
+        .collect();
+    let mut universes = BTreeMap::new();
+    for universe in &simulation.universes {
+        universes
+            .entry(universe.population.clone())
+            .or_insert_with(Vec::new)
+            .extend(universe.keys.iter().cloned());
+    }
+    let packages: BTreeSet<_> = simulation
+        .input
+        .model_selections
+        .iter()
+        .map(|selection| selection.identity.clone())
+        .collect();
+    if part.kind != ObligationKind::StateGraphAuthored(envelope.occurrence_key().clone())
+        || *part.subject.initial_labels() != initial
+        || *part.subject.universes() != universes
+        || *part.subject.packages() != packages
+    {
+        return Err(ReplayRefusal::ModelGraphMismatch {
+            member: "obligation_identity",
+        });
+    }
+    Ok(())
+}
 
 /// FR-170 "Timed subject": the reading a state-graph claim is replayed with,
 /// from source and from package bytes. A timed subject is read with its
@@ -924,18 +970,19 @@ fn graph_over(
     match (claim.over(), evidence.over()) {
         (None, []) => Ok(None),
         (Some(parameter), [instance]) => {
-            let model_instance = system
-                .instances(&filament_exact::ValueType::Reference(
-                    parameter.object.clone(),
-                ))
-                .map_err(|_| refused(ModelTraceRefusal::OverBinding))?
-                .into_iter()
+            let admitted = super::replay::claim_instances_for_replay(
+                system,
+                &filament_exact::ValueType::Reference(parameter.object.clone()),
+            )?;
+            let model_instance = admitted
+                .as_slice()
+                .iter()
                 .find(|candidate| {
                     candidate.population == instance.population && candidate.key == instance.key
                 })
                 .ok_or_else(|| refused(ModelTraceRefusal::OverBinding))?;
             system
-                .written_reference(parameter.object.clone(), &model_instance)
+                .written_reference(parameter.object.clone(), model_instance)
                 .map(Some)
                 .map_err(|_| fault("state-graph-over-reference"))
         }
@@ -1254,7 +1301,10 @@ fn replay_steps(
     steps: &[ModelStep],
 ) -> Result<Vec<Position>, ReplayRefusal> {
     let (bytes, _) = system
-        .state_key(&start, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &start,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map_err(|_| fault("state-graph-state-key"))?;
     let key = StateKey::from_canonical_bytes(bytes);
     let mut positions = vec![(start, key)];
@@ -1278,7 +1328,10 @@ fn replay_steps(
             }
             enabled = true;
             let (bytes, _) = system
-                .state_key(&next, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &next,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map_err(|_| fault("state-graph-state-key"))?;
             let key = StateKey::from_canonical_bytes(bytes);
             reached.push(key.clone());
@@ -1354,7 +1407,10 @@ fn explore_closure(
     evaluated: &mut Vec<(PredicateRole, bool)>,
 ) -> Result<(u64, Option<StateKey>, Option<ReachedLimit>), ReplayRefusal> {
     let (bytes, _) = system
-        .state_key(initial, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map_err(|_| fault("state-graph-state-key"))?;
     let key = StateKey::from_canonical_bytes(bytes);
     let mut seen = BTreeMap::from([(key.clone(), initial.clone())]);
@@ -1390,7 +1446,10 @@ fn explore_closure(
                 ));
             }
             let (bytes, _) = system
-                .state_key(&next, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &next,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map_err(|_| fault("state-graph-state-key"))?;
             let key = StateKey::from_canonical_bytes(bytes);
             let transition_key = system
@@ -1469,7 +1528,9 @@ impl Loci<'_> {
                 .iter()
                 .find(|clause| {
                     clause.body().location() == locus
-                        && (!constraint || clause.kind() == fsl_forms::StateClauseKind::Constraint)
+                        && (!constraint
+                            || clause.kind()
+                                == filament_semantic_value::temporal::StateClauseKind::Constraint)
                 })
                 .map(|clause| clause.name().to_owned()),
             Self::Package(input) => input.state_clauses().iter().find_map(|entry| {

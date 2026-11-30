@@ -15,7 +15,7 @@
 //! and the interpreter runs it; the JIT never runs it and `execute` never
 //! falls back (FR-296).
 //!
-//! Generated code reaches the kernel only through the shims of [`exec`].
+//! Generated code reaches the kernel only through the shims of `exec`.
 //! The kernel shims are adapted from the historical QSL backend. Their parity
 //! behavior remains subject to the current FR-563 gate. The crate denies
 //! unsafe code outside the isolated executable-memory module.

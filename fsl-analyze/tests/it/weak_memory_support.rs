@@ -19,15 +19,17 @@ use fsl_analyze::model_check::{check_protocol, ProtocolCheckRequest, SubjectCont
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ProtocolSubject};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 
+use filament_checked::model::protocol::AccessClass;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter};
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::protocol::{
     classify_accesses, InstanceAccess, MemoryModel, MemorySelection, ProtocolRefusal,
     ProtocolSystem, ProtocolTransition, RestKind, ThreadPath, WeakAccesses,
 };
 use fsl_eval::simulation::Location;
 use fsl_eval::temporal::AtomReading;
-use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_foundation::MemoryModelName;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     replay_protocol_trace, settle_protocol_check, ModelCheckItem, ModelCheckLimits,
@@ -36,7 +38,6 @@ use fsl_replay::{
     TemporalCounterexample,
 };
 use fsl_route::model_request::ModelRequest;
-use fsl_semantics::check::{AccessClass, FormulaNodeId};
 
 use crate::fill::Reached;
 use crate::litmus::{
