@@ -113,7 +113,8 @@ key from another run is refused.
   Each settles the item `failed` through `PluginReplayRefusal::record`, with
   its diagnostic in the outcome document (FR-290).
 - The entry's refusal type is `RunRefusal` (FR-100), which this requirement
-  extends by no variant.
+  extends with the unit variant `RunTokenExhausted`. It has stage `call`,
+  code `run-token-exhausted`, category `refusal`, and no payload.
 
 ## Behavior
 
@@ -130,7 +131,7 @@ key from another run is refused.
   execution, including after its context is dropped, so a retained replay
   pairing key from an earlier run cannot match a later run. If the entry
   cannot assign a token that has never been issued in this process, it SHALL
-  return an existing `RunRefusal` before starting the compile, with no
+  return `RunRefusal::RunTokenExhausted` before starting the compile, with no
   context or `CallRequirements`.
 - **Limits mapping.** The entry's `SpineLimits` are the `CallerLimits`'
   `spine` field. With them the entry SHALL run `parse` (`source`), `select`
@@ -240,6 +241,7 @@ of the item that `items_from_requirements` writes for the member.
 | FR-404-AC-8 | Over R, the function `nope` refuses `MissingDeclaration`, `q` with a Boolean `x` refuses `WrongValueKind` at position 0, a source that does not parse refuses `Compile`, and a cancelled handle refuses `Cancelled`; each refusal equals `run_with_requirements`' for the same inputs with `CallerLimits::default().spine`, and returns no context and no members. | Test (TC-1173) |
 | FR-404-AC-9 | A consumer test runs AC-1's call, builds AC-2's request and settles AC-4's refusal naming only `fsl_replay` root paths and `fsl_route::items_from_requirements`, and no path through `fsl_replay::spine`, `fsl_foundation` or `fsl_semantics`; FR-060's T12-A rule reports no call site outside its allowed callers for it. Each of these does not compile: a `CallReplayContext` struct literal; `CallReplayContext::new()`; `CallReplayContext::default()`; `serde_json::from_str::<CallReplayContext>("{}")`; a `ReplayRunToken` struct literal; `ReplayRunToken::new()`; `ReplayRunToken::default()`; `serde_json::from_str::<ReplayRunToken>("{}")`; `let _: &PluginReplayContext = &*context;`; `let _: &PluginReplayContext = context.as_ref();`. | Test (TC-1173) |
 | FR-404-AC-10 | A replay pairing key retained from a run remains foreign after that run's context is dropped: a later run with identical inputs, package identity, checked-package value and request index has a different run token, and its context refuses the retained key as `ForeignRun`, retaining both tokens and building no request. | Test (TC-1173) |
+| FR-404-AC-11 | With a test-controlled token allocator whose bounded token domain has been exhausted, `run_with_replay_context` returns `RunRefusal::RunTokenExhausted` (stage `call`, code `run-token-exhausted`, category `refusal`) before parse or compile, with no context and no `CallRequirements`; the production allocator never issues a token value a second time during one execution. | Test (TC-1173) |
 
 ## Dependencies
 

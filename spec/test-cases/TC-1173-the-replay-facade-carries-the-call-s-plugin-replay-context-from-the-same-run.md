@@ -15,7 +15,7 @@ of `run_with_requirements`, a replay context built from the same compile and
 limits, that the context builds requests only for the call's own items and
 only with the run's opaque token while carrying the package's identity and
 version separately, and that a consumer obtains it through the `fsl_replay`
-root alone. Scope: FR-404-AC-1 to FR-404-AC-10.
+root alone. Scope: FR-404-AC-1 to FR-404-AC-11.
 
 ## Test Procedure
 
@@ -74,6 +74,11 @@ member's request index unless a step says otherwise; the request's
 10. Retain R's `q` replay pairing key from step 1, then drop that run's
     `CallReplayContext`. Start another run with identical inputs and submit
     the retained key to its context.
+11. Through a test-only allocator injection seam, configure a bounded token
+    domain containing one token. Run `q` over R once to consume it, then call
+    `run_with_replay_context` again with valid inputs. The test allocator
+    SHALL use the same non-reuse behavior as production and report exhaustion
+    without issuing a previously used token.
 
 Tag the tests `#[trace("TC-1173", "<AC id>")]`.
 
@@ -114,3 +119,7 @@ Tag the tests `#[trace("TC-1173", "<AC id>")]`.
     package identity, checked-package value and request index. Its context
     returns `ForeignRun`, retains the old and current tokens, and builds no
     request for the retained key.
+11. The second call returns `RunRefusal::RunTokenExhausted` with stage `call`,
+    code `run-token-exhausted` and category `refusal`, before parsing or
+    compiling; it returns no context or `CallRequirements`. The bounded
+    allocator issues no duplicate token.
