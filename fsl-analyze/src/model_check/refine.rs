@@ -2672,6 +2672,7 @@ impl Run<'_, '_> {
 
     /// The index of the product state of `node`: the one with its key if it
     /// exists, else the new one.
+    #[implements("FR-101-AC-2")]
     fn create(&mut self, key: Vec<u8>, mut node: Node) -> Result<usize, End> {
         let history = Self::encoding(node.position.history.key(self.concrete))?;
         let mut candidates = if let Some(protocol) = self.abstract_protocol {
@@ -2710,6 +2711,7 @@ impl Run<'_, '_> {
     /// FR-149's certificate of the finished run: every stored product state
     /// as the state keys of its states, each initial state's position and each
     /// state's edges.
+    #[implements("FR-149-AC-1")]
     fn certificate(&self) -> Result<SimulationCertificate, InternalFault> {
         let encodes = |_| InternalFault::new("refinement-check", "state-encodes");
         let mut positions = Vec::with_capacity(self.nodes.len());
@@ -2852,6 +2854,7 @@ impl Run<'_, '_> {
 
     /// The transition identities the abstract subject enables from each
     /// product state's mapped state (CO-2), in the order of `nodes`.
+    #[implements("FR-143-AC-1")]
     fn abstract_enabled(&mut self) -> Result<AbstractEnabledRows, End> {
         let mut enabled = Vec::with_capacity(self.nodes.len());
         let mut candidates_enabled = Vec::with_capacity(self.nodes.len());

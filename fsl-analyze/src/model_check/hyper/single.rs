@@ -545,6 +545,7 @@ impl<'a> Run<'_, 'a> {
     /// Whether `candidate` is a witness for `initial` (FR-181 Phase 0): its
     /// loop is fair under the clause's fairness set and the evaluator reads
     /// the body true on it. `Err` is a stop of the evaluation.
+    #[implements("FR-181-AC-15")]
     fn witness(
         &self,
         instance: &[ParameterBinding],

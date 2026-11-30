@@ -8,6 +8,7 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_foundation::diagnostic::exit_category_of;
+use ix_trace_rs::implements;
 use quire_canonical::Encode;
 
 use crate::simulation::expansion::{Expansion, ExpansionStop, StateFindings};
@@ -80,6 +81,7 @@ pub trait TransitionSystem {
     ///
     /// # Errors
     /// An identity with no canonical encoding or beyond the caller's byte bound.
+    #[implements("FR-101-AC-2")]
     fn encoded_state_key(
         &self,
         state: &Self::State,
@@ -92,6 +94,7 @@ pub trait TransitionSystem {
     ///
     /// # Errors
     /// An identity with no canonical encoding or beyond the caller's byte bound.
+    #[implements("FR-101-AC-1")]
     fn encoded_transition_key(
         &self,
         transition: &Self::TransitionId,

@@ -80,6 +80,7 @@ pub(super) struct Initial {
 impl Initial {
     /// Admit before sampling or checking symmetry closure. Keep the concrete
     /// starts only when one of those steps needs them.
+    #[implements("FR-101-AC-9")]
     pub(super) fn admit(
         system: &ModelSystem<'_>,
         symmetry: &SymmetryGroup,
@@ -338,6 +339,7 @@ impl Exploration<'_, '_, '_> {
 
     /// Label and expand node `at`.
     #[implements(
+        "FR-101-AC-1",
         "FR-167-AC-7",
         "FR-168-AC-11",
         "FR-168-AC-12",

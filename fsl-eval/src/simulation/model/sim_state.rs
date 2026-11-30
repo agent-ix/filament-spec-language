@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_semantics::model::observation::SelectedAnchor;
 use fsl_semantics::model::state::ModelState;
+use ix_trace_rs::implements;
 
 use super::{walk, ModelStateProvenance, StepEffect};
 use crate::simulation::expansion::ExpansionStop;
@@ -114,6 +115,7 @@ impl ModelSimState {
     /// # Errors
     ///
     /// The refusal of `encode`; nothing is memoized then.
+    #[implements("FR-101-AC-2")]
     pub(super) fn memoized_key<E>(
         &self,
         encode: impl FnOnce(&ModelState) -> Result<StateKey, E>,

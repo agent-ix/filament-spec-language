@@ -7,6 +7,7 @@ use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::{EncodingRefusal, StateKey};
 use fsl_foundation::IdentityLimits;
+use ix_trace_rs::implements;
 
 /// One initial state, keyed before admission.
 pub(crate) struct InitialState<S> {
@@ -28,6 +29,7 @@ pub(crate) fn sorted_initial<S: TransitionSystem<InitialError = std::convert::In
     sort_initial(system, identity, system.initial())
 }
 
+#[implements("FR-101-AC-9", "FR-101-AC-2")]
 pub(crate) fn sort_initial<S: TransitionSystem>(
     system: &S,
     identity: IdentityLimits,
@@ -83,6 +85,7 @@ type ExpandResult<T, S, F> = Result<Expanded<T, S, F>, EncodingRefusal>;
 ///
 /// [`EncodingRefusal`] when any successor's transition identity or
 /// `TransitionSystem::Key` has no RFC 8785 encoding.
+#[implements("FR-101-AC-1", "FR-101-AC-2")]
 pub(crate) fn expand<S: TransitionSystem>(
     system: &S,
     state: &S::State,

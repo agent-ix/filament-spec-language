@@ -2081,6 +2081,7 @@ impl<'a> ModelSystem<'a> {
     /// encoding under the supplied bound.
     #[implements("FR-262-AC-2")]
     #[implements("FR-259-AC-3")]
+    #[implements("FR-101-AC-2")]
     pub fn state_key(
         &self,
         state: &ModelSimState,
@@ -2094,6 +2095,7 @@ impl<'a> ModelSystem<'a> {
             .map(|key| (key.as_bytes().to_vec(), key))
     }
 
+    #[implements("FR-101-AC-2")]
     fn encode_state_key(
         &self,
         state: &fsl_semantics::model::state::ModelState,
@@ -2164,6 +2166,7 @@ impl<'a> ModelSystem<'a> {
         self.canonical_state_key_ref(state).cloned()
     }
 
+    #[implements("FR-101-AC-2")]
     pub(crate) fn canonical_state_key_ref<'s>(
         &self,
         state: &'s ModelSimState,
@@ -2199,6 +2202,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// [`crate::simulation::EncodingRefusal`] when the identity has no RFC
     /// 8785 encoding under exploration's identity limits.
+    #[implements("FR-101-AC-1")]
     pub fn transition_key(
         &self,
         transition: &ModelTransition,
@@ -2212,6 +2216,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     /// The same identity refusal as [`Self::transition_key`].
+    #[implements("FR-101-AC-1")]
     pub fn shared_transition_key(
         &self,
         transition: &ModelTransition,
@@ -3564,6 +3569,7 @@ impl TransitionSystem for ModelSystem<'_> {
         encode::model_key(&self.model, state.state(), self.typing())
     }
 
+    #[implements("FR-101-AC-2")]
     fn encoded_state_key(
         &self,
         state: &Self::State,
@@ -3576,6 +3582,7 @@ impl TransitionSystem for ModelSystem<'_> {
         }
     }
 
+    #[implements("FR-101-AC-1")]
     fn encoded_transition_key(
         &self,
         transition: &Self::TransitionId,
@@ -3690,6 +3697,7 @@ impl TransitionSystem for ModelRunView<'_, '_> {
         self.system.key(state)
     }
 
+    #[implements("FR-101-AC-2")]
     fn encoded_state_key(
         &self,
         state: &Self::State,
@@ -3698,6 +3706,7 @@ impl TransitionSystem for ModelRunView<'_, '_> {
         self.system.encoded_state_key(state, identity)
     }
 
+    #[implements("FR-101-AC-1")]
     fn encoded_transition_key(
         &self,
         transition: &Self::TransitionId,
@@ -4415,6 +4424,7 @@ impl WalkMemo {
     /// # Errors
     ///
     /// [`ExpansionStop`] as `system` returns it; a stop is not kept.
+    #[implements("FR-101-AC-2")]
     pub fn successors(
         &self,
         system: &ModelSystem<'_>,
@@ -4443,6 +4453,7 @@ impl WalkMemo {
         Ok(expanded)
     }
 
+    #[implements("FR-166-AC-1")]
     fn ordered_expansion(
         &self,
         system: &ModelSystem<'_>,
@@ -4648,6 +4659,7 @@ impl TransitionSystem for OneInitial<'_, '_> {
         self.system.key(state)
     }
 
+    #[implements("FR-101-AC-2")]
     fn encoded_state_key(
         &self,
         state: &Self::State,
@@ -4656,6 +4668,7 @@ impl TransitionSystem for OneInitial<'_, '_> {
         self.system.encoded_state_key(state, identity)
     }
 
+    #[implements("FR-101-AC-1")]
     fn encoded_transition_key(
         &self,
         transition: &Self::TransitionId,
@@ -4687,6 +4700,7 @@ impl TransitionSystem for OneInitial<'_, '_> {
     clippy::too_many_arguments,
     reason = "FR-101's sample request members plus the walk's initial state and end condition"
 )]
+#[implements("FR-166-AC-1")]
 pub fn sample_model_walk(
     system: &ModelSystem<'_>,
     initial: usize,

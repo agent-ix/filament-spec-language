@@ -2043,6 +2043,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
 
     /// The initial product states: each initial model state paired with each
     /// property state its letter reads into.
+    #[implements("FR-101-AC-9")]
     fn start_states(
         &mut self,
         group: &SymmetryGroup,

@@ -18,6 +18,7 @@ use filament_exact::{
 };
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::model::state::{ModelState, StateObject};
+use ix_trace_rs::implements;
 use quire_canonical::Limits;
 
 use super::encode::{self, declaration_text, Enc};
@@ -40,6 +41,7 @@ struct PreparedClass {
 }
 
 impl ModelSystem<'_> {
+    #[implements("FR-152-AC-2")]
     fn prepared_group(
         &self,
         group: &SymmetryGroup,
@@ -401,6 +403,7 @@ impl ModelSystem<'_> {
     ///
     /// `runtime_invariant`/`established-invariant-broken` when an object's
     /// encoding has no canonical bytes.
+    #[implements("FR-152-AC-2")]
     pub fn canonicalise(
         &self,
         state: &ModelSimState,
