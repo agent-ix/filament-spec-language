@@ -122,6 +122,25 @@ value, ADR-038 RL-7):
    rejects the document;
 8. FR-201's targets, decided states, `Prob0`, `Prob1` and tight actions.
 
+For an elapsed-quantile objective:
+
+- the checker SHALL accept a value-free `conditional` document with
+  `conditional: {"mode": "vacuous"}` only after independent product
+  enumeration finds no reachable activated state (FR-921-AC-16);
+- the checker SHALL reject numeric evidence when activation is unreachable
+  (FR-921-AC-17);
+- the checker SHALL reject a `vacuous` document when activation is reachable
+  as `InequalityFails` at the initial product key (FR-921-AC-18);
+- an incomplete or limit-stopped enumeration SHALL NOT establish vacuity
+  (FR-921-AC-19);
+- when an elapsed `<=` claim's ordinary route does not admit a digital
+  product, the checker SHALL independently rebuild the region product before
+  accepting a `region` vacuous certificate, and the document's route SHALL
+  match that product (FR-921-AC-20); and
+- the writer SHALL serialize an elapsed-quantile document as `conditional`
+  with `mode: "vacuous"` only when `targets`, `values`, and `ranking` are all
+  empty (FR-921-AC-21).
+
 ### Infinite expected time
 
 For an `expected-elapsed` document the checker SHALL compute, on its own
@@ -188,7 +207,13 @@ threshold; the first failure or instancing outcome is the result.
 | FR-921-AC-13 | FR-204-AC-30's (`r = 1`) `<= 0.78` refutation whose witness picks `reply` first at the tie decision state, inducing the value `3/4`, which is not past `0.78`, and FR-204-AC-34's (with `retry`) `>= 0.5` refutation whose witness takes `retry` at a member of the self-loop, inducing a chain that is not absorbing, each settle `inconclusive`, `replay-parity`; the honest `<= 0.78` subsystem certificate stated `upper` is rejected `Malformed` at `kind`. | Test (TC-2490) |
 | FR-921-AC-14 | Item 5's stopping check on hand-built products: a chain and a leaky self-loop pass it; a state whose only choice, or one of whose choices, is a positive-time self-loop is named outside it (the state item 5 refuses as unsupported); a zero-delay end component with an exit passes once taken as one state whose choices are its exits, and is named outside it on the raw graph; a component with no exit is named outside it. | Test (TC-2490) |
 | FR-921-AC-15 | Item 5's best-exit value on a hand-built component `{0}` with an internal loop, the exits to a target (value 1) and a non-target (value 0), and the leaky exit `{0: 1/2, target: 1/2}` (exit value `(1/2 · 1)/(1 - 1/2) = 1`) is 1 for the maximum and 0 for the minimum, and a member choice of mass `1/2` rejects `InequalityFails` at that member. | Test (TC-2490) |
-| FR-921-AC-16 | For a `time-window-measure` document, a rebuilt graph in which some state does not reach a terminal state with probability 1 under every choice after the lock pre-pass is refused unsupported, never accepted; a member of a zero-time end component with no exit whose time-lock value the checker did not derive is refused unsupported; a graph whose states all reach a terminal state, a cyclic one included, passes. | Test (TC-2490) |
+| FR-921-AC-16 | The checker accepts a value-free `conditional` `vacuous` document with empty `targets`, `values`, and `ranking` only after independent enumeration finds no reachable activated state. | Test |
+| FR-921-AC-17 | The checker rejects numeric evidence when elapsed-quantile activation is unreachable. | Test |
+| FR-921-AC-18 | The checker rejects a `vacuous` document when elapsed-quantile activation is reachable as `InequalityFails` at the initial product key. | Test |
+| FR-921-AC-19 | An incomplete or limit-stopped elapsed-product enumeration does not establish vacuity. | Test |
+| FR-921-AC-20 | For an elapsed `<=` claim whose ordinary route does not admit a digital product, the checker independently rebuilds the region product before accepting the `region` vacuous certificate and requires the document route to match the checked product. | Test |
+| FR-921-AC-21 | The writer serializes an elapsed-quantile document as `conditional` with `mode: "vacuous"` only when `targets`, `values`, and `ranking` are all empty. | Test |
+| FR-921-AC-22 | For a `time-window-measure` document, a rebuilt graph in which some state does not reach a terminal state with probability 1 under every choice after the lock pre-pass is refused unsupported, never accepted; a member of a zero-time end component with no exit whose time-lock value the checker did not derive is refused unsupported; a graph whose states all reach a terminal state, a cyclic one included, passes. | Test (TC-2490) |
 
 ## Dependencies
 

@@ -1778,11 +1778,11 @@ mod tests {
         filament_exact::Meter::new(crate::AccountingLimits::default().0)
     }
 
-    /// FR-921-AC-16: a two-state class with no terminal is not absorbing and
+    /// FR-921-AC-22: a two-state class with no terminal is not absorbing and
     /// the window check refuses it; a leaky self-loop that exits to a
     /// terminal, and a chain, are absorbing.
     #[test]
-    #[trace("TC-2490", "FR-921-AC-16")]
+    #[trace("TC-2490", "FR-921-AC-22")]
     fn checker_refuses_a_graph_that_is_not_absorbing() {
         let key = |byte: u8| ProbabilityProductKey::from_canonical_bytes(vec![byte]);
         let closed = graph_of(vec![
@@ -1813,11 +1813,11 @@ mod tests {
         assert_eq!(absorbing(&partly, &mut meter(), &Cancel::new()), Ok(false));
     }
 
-    /// FR-921-AC-16: a member of a zero-time end component with no exit is
+    /// FR-921-AC-22: a member of a zero-time end component with no exit is
     /// made terminal with its recorded time-lock value; with no value the
     /// checker derived, the lock pre-pass refuses.
     #[test]
-    #[trace("TC-2490", "FR-921-AC-16")]
+    #[trace("TC-2490", "FR-921-AC-22")]
     fn checker_lock_pre_pass_needs_a_derived_value() {
         let locked = crate::digital_probability_product_key(crate::DigitalProductKeyInput {
             binding: None,

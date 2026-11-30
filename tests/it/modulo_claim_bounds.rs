@@ -476,7 +476,7 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
         let wire = run
             .context()
             .request(
-                run.package_id(),
+                run.context().run_token(),
                 member.request_index(),
                 item.proof_bounds(),
                 &plugin,

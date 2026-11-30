@@ -12,7 +12,7 @@ relationships:
 
 The timed checker trusts no stated timed fact.
 
-Scope: FR-921-AC-1, FR-921-AC-2, FR-921-AC-3, FR-921-AC-5 to FR-921-AC-16.
+Scope: FR-921-AC-1, FR-921-AC-2, FR-921-AC-3, FR-921-AC-5 to FR-921-AC-15 and FR-921-AC-22.
 
 ## Test Procedure
 
@@ -26,7 +26,7 @@ For FR-921-AC-5, give each row of the route admission table and each entry of th
 
 For FR-921-AC-9 to FR-921-AC-13, alter the every-scheduler documents and witnesses of FR-204-AC-30, AC-33, AC-34 and AC-35 as those criteria state and check each directly; for FR-921-AC-14 and FR-921-AC-15, check the stopping rule and the best-exit value on hand-built products.
 
-For FR-921-AC-8, alter the `time-window-measure` documents of FR-204-AC-27 as that criterion states and check each; for FR-921-AC-16, check the absorption rule and the lock pre-pass of the window check on hand-built graphs.
+For FR-921-AC-8, alter the `time-window-measure` documents of FR-204-AC-27 as that criterion states and check each; for FR-921-AC-22, check the absorption rule and the lock pre-pass of the window check on hand-built graphs.
 
 Tag each test with `#[trace("TC-2490", ...)]` and the FR-921 criterion it asserts.
 
