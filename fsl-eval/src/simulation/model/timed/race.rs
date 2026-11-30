@@ -325,27 +325,9 @@ pub fn sample_timed_from(
             advanced = true;
         }
         if !advanced {
-            let remaining = window_end.as_ref().map(|end| end.sub(&stamp));
-            if let Some((locked, delay)) =
-                admit_timed_operation(system, || time_locked(system, &state, remaining.as_ref()))??
-            {
-                break SampleEnd::TimeLock {
-                    state: system
-                        .state_key(&locked)
-                        .map_err(|_| TimedRaceStop::StateKey)?,
-                    stamp: stamp.add(&delay),
-                };
-            }
-            let open = window_end.as_ref().is_some_and(|end| stamp < *end);
-            if open {
-                let quiescent =
-                    admit_timed_operation(system, || system.is_quiescent(state.discrete()))?
-                        .map_err(TimedRaceStop::Timed)?;
-                if quiescent {
-                    break SampleEnd::DenseIdleTail;
-                }
-            }
-            break SampleEnd::Complete;
+            // `quiescent_end` admits its own reads: `opens` admits its
+            // readings itself, and a turn does not nest.
+            break quiescent_end(system, &state, &stamp, window_end.as_ref(), opens)?;
         }
     };
     Ok(TimedSample {
@@ -363,10 +345,19 @@ fn admit_timed_operation<T>(
     system: &TimedSystem<'_, '_>,
     operation: impl FnOnce() -> T,
 ) -> Result<T, TimedSampleStop> {
+    admitted(system, operation).map_err(Into::into)
+}
+
+/// `operation` under one probability admission turn, which does not nest.
+#[implements("FR-191-AC-8")]
+fn admitted<T>(
+    system: &TimedSystem<'_, '_>,
+    operation: impl FnOnce() -> T,
+) -> Result<T, TimedRaceStop> {
     system
         .model_system()
         .with_probability_admission(operation)
-        .map_err(|stop| TimedRaceStop::Timed(TimedStop::from(stop)).into())
+        .map_err(|stop| TimedRaceStop::Timed(TimedStop::from(stop)))
 }
 
 /// The end of a dense-time run whose last race at `state`, stamped `stamp`,
@@ -382,6 +373,7 @@ fn admit_timed_operation<T>(
 ///
 /// [`TimedRaceStop`] when the time-lock or quiescence of `state` cannot be
 /// read.
+#[implements("FR-191-AC-8")]
 pub(crate) fn quiescent_end(
     system: &TimedSystem<'_, '_>,
     state: &TimedState,
@@ -390,7 +382,9 @@ pub(crate) fn quiescent_end(
     opens: &mut dyn WindowStart,
 ) -> Result<SampleEnd, TimedRaceStop> {
     let remaining = window_end.map(|end| end.sub(stamp));
-    if let Some((locked, delay)) = time_locked(system, state, remaining.as_ref())? {
+    if let Some((locked, delay)) =
+        admitted(system, || time_locked(system, state, remaining.as_ref()))??
+    {
         return Ok(SampleEnd::TimeLock {
             state: system
                 .state_key(&locked)
@@ -403,8 +397,7 @@ pub(crate) fn quiescent_end(
         None => opens.can_start_on_idle_tail(state),
     };
     if tail
-        && system
-            .is_quiescent(state.discrete())
+        && admitted(system, || system.is_quiescent(state.discrete()))?
             .map_err(TimedRaceStop::Timed)?
     {
         return Ok(SampleEnd::DenseIdleTail);
