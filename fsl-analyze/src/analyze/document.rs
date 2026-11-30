@@ -4602,6 +4602,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
         .engines
         .admit_source_items(package, &binding, selections, &items)
         .map_err(AnalyzeDocumentError::Refused)?;
+    refuse_clock_claim_items(package, &items)?;
     let source_input = fsl_eval::simulation::model::ModelCheckInput::source(package);
     let Negotiation {
         components,
@@ -5573,6 +5574,36 @@ const fn has_activation_scope(kind: Capability) -> bool {
             | Capability::Schedulability
             | Capability::ProbabilisticSatisfaction
     )
+}
+
+/// A result writes each item's claim key against the package's graph, and
+/// the package holds no node of a clock-reading claim's source key, so a run
+/// naming one is refused before any item runs
+/// ([`fsl_package::clock_claim_unnamed`]).
+#[implements("FR-254-AC-17")]
+fn refuse_clock_claim_items(
+    package: &CheckedPackage,
+    items: &[ResolvedItem],
+) -> Result<(), AnalyzeDocumentError> {
+    fn named(item: &ResolvedItem) -> Option<&str> {
+        match item {
+            ResolvedItem::Claim(claim) => Some(claim.claim_name.as_str()),
+            ResolvedItem::Settled { claim_name, .. } => claim_name.as_deref(),
+            ResolvedItem::Simulation(_) | ResolvedItem::Composition(_) => None,
+        }
+    }
+    let claims = package.graph().probabilistic_model();
+    if items.iter().filter_map(named).any(|name| {
+        claims
+            .claim(name)
+            .is_some_and(fsl_semantics::check::CheckedProbabilisticClaim::reads_clock)
+    }) {
+        return Err(held_identity::HeldIdentityError::NoGraph(
+            super::GraphUnavailable::EmitRefused(Box::new(fsl_package::clock_claim_unnamed())),
+        )
+        .into());
+    }
+    Ok(())
 }
 
 /// FSpec FR-322, FR-412, FSL FR-621: write every node id of `item` in the
