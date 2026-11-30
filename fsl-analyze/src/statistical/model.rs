@@ -312,16 +312,17 @@ fn check_statistical_inner(
         check_sampled_with_meter(request, &mut model, cancel, clause_meter)?
     } else {
         std::thread::scope(|thread_scope| {
-            let (result_sender, worker_results) = std::sync::mpsc::channel();
             let mut worker_senders = Vec::new();
+            let mut worker_results = Vec::new();
             let worker_count = workers.min(model_worker_ceiling());
             let initial = shared.initial.clone();
             let bindings = shared.bindings.clone();
             let sample_truths = Arc::clone(&shared.sample_truths);
             for _ in 0..worker_count {
                 let (worker_sender, worker_receiver) = std::sync::mpsc::sync_channel(1);
+                let (result_sender, result_receiver) = std::sync::mpsc::channel();
                 worker_senders.push(worker_sender);
-                let result_sender = result_sender.clone();
+                worker_results.push(result_receiver);
                 let simulation = worker_factory.simulation.clone();
                 let scope = worker_factory.scope.clone();
                 let claim = worker_factory.claim;
@@ -334,72 +335,76 @@ fn check_statistical_inner(
                 let bindings = bindings.clone();
                 let sample_truths = Arc::clone(&sample_truths);
                 thread_scope.spawn(move || {
-                    let system =
-                        ModelSystem::new_probability_worker(simulation, scope, &worker_cancel).ok();
-                    let mut shared = system.as_ref().and_then(|system| {
-                        open_worker(
-                            system,
-                            claim,
-                            reading.into_reading(),
-                            &sampler,
-                            timed_sampling,
-                            &worker_cancel,
-                            initial,
-                            bindings,
-                            sample_truths,
-                        )
-                        .ok()
-                    });
-                    while let Ok(command) = worker_receiver.recv() {
-                        let WorkerCommand::Sample {
-                            index,
-                            test,
-                            seed,
-                            trace,
-                            admission,
-                        } = command;
-                        if let Some(system) = &system {
-                            system.set_probability_admission(Some(admission));
-                        }
-                        if let Some(observer) = &observer {
-                            observer(trace, WorkerSampleEvent::Started);
-                        }
-                        let mut evaluating = || {
-                            if let Some(observer) = &observer {
-                                observer(trace, WorkerSampleEvent::Evaluating);
-                            }
-                        };
-                        let result = match shared.as_mut() {
-                            Some(shared) => shared.sample(&test, seed, trace, &mut evaluating),
-                            None => Err(broken()),
-                        };
-                        let result = match (result, worker_cancel.cause()) {
-                            (Err(_), Some(cause)) => Err(SampleHalt::Cancelled(cause)),
-                            (result, _) => result,
-                        };
-                        if let Some(observer) = &observer {
-                            observer(trace, WorkerSampleEvent::Finished);
-                        }
-                        let (acknowledge, acknowledged) = std::sync::mpsc::channel();
-                        if result_sender
-                            .send(WorkerResponse {
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let system =
+                            ModelSystem::new_probability_worker(simulation, scope, &worker_cancel)
+                                .ok();
+                        let mut shared = system.as_ref().and_then(|system| {
+                            open_worker(
+                                system,
+                                claim,
+                                reading.into_reading(),
+                                &sampler,
+                                timed_sampling,
+                                &worker_cancel,
+                                initial,
+                                bindings,
+                                sample_truths,
+                            )
+                            .ok()
+                        });
+                        while let Ok(command) = worker_receiver.recv() {
+                            let WorkerCommand::Sample {
                                 index,
+                                test,
+                                seed,
                                 trace,
-                                result,
-                                acknowledge,
-                            })
-                            .is_err()
-                        {
-                            break;
+                                admission,
+                            } = command;
+                            if let Some(system) = &system {
+                                system.set_probability_admission(Some(admission));
+                            }
+                            if let Some(observer) = &observer {
+                                observer(trace, WorkerSampleEvent::Started);
+                            }
+                            let mut evaluating = || {
+                                if let Some(observer) = &observer {
+                                    observer(trace, WorkerSampleEvent::Evaluating);
+                                }
+                            };
+                            let result = match shared.as_mut() {
+                                Some(shared) => shared.sample(&test, seed, trace, &mut evaluating),
+                                None => Err(broken()),
+                            };
+                            let result = match (result, worker_cancel.cause()) {
+                                (Err(_), Some(cause)) => Err(SampleHalt::Cancelled(cause)),
+                                (result, _) => result,
+                            };
+                            if let Some(observer) = &observer {
+                                observer(trace, WorkerSampleEvent::Finished);
+                            }
+                            let (acknowledge, acknowledged) = std::sync::mpsc::channel();
+                            if result_sender
+                                .send(WorkerResponse {
+                                    index,
+                                    trace,
+                                    result,
+                                    acknowledge,
+                                })
+                                .is_err()
+                            {
+                                break;
+                            }
+                            if !acknowledged.recv().unwrap_or(false) {
+                                break;
+                            }
+                            if let Some(system) = &system {
+                                system.set_probability_admission(None);
+                            }
                         }
-                        let _ = acknowledged.recv();
-                        if let Some(system) = &system {
-                            system.set_probability_admission(None);
-                        }
-                    }
+                    }));
                 });
             }
-            drop(result_sender);
             let mut model = ModelSampler {
                 shared: Rc::new(RefCell::new(shared)),
                 worker_observer,
@@ -499,6 +504,7 @@ fn open<'s, 'a, 'c>(
 /// Open a private worker sampler using the request's already admitted test
 /// metadata. Initial states and bindings are shared logical inputs; rebuilding
 /// them for each worker would charge the same setup work once per worker.
+#[implements("FR-191-AC-8")]
 fn open_worker<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
     claim: &'c CheckedProbabilisticClaim,
@@ -1140,7 +1146,7 @@ struct ModelSampler<'s, 'a, 'c> {
 
 struct WorkerPool {
     senders: Vec<std::sync::mpsc::SyncSender<WorkerCommand>>,
-    results: std::sync::mpsc::Receiver<WorkerResponse>,
+    results: Vec<std::sync::mpsc::Receiver<WorkerResponse>>,
 }
 
 enum WorkerCommand {
@@ -1871,81 +1877,55 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                 sent[local] = true;
             }
             let sent_count = sent.iter().take_while(|sent| **sent).count();
-            let mut responses = BTreeMap::<usize, WorkerResponse>::new();
-            let mut received = 0;
             for local in 0..sent_count {
                 let index = first + local;
-                let response = loop {
-                    if let Some(response) = responses.remove(&index) {
-                        break response;
-                    }
-                    let Ok(response) = pool.results.recv() else {
+                let response = match pool.results[local].recv() {
+                    Ok(response) => response,
+                    Err(_) => {
                         ordered.cancel();
-                        for ticket in &mut tickets {
+                        for ticket in &mut tickets[local..] {
                             ticket.take();
                         }
+                        let _ = receive(traces[local], Err(broken()));
+                        for worker in local + 1..sent_count {
+                            if let Ok(response) = pool.results[worker].recv() {
+                                let _ = response.acknowledge.send(false);
+                            }
+                        }
                         return;
-                    };
-                    received += 1;
-                    if response.index == index {
-                        break response;
                     }
-                    if response.index > index
-                        && response.index < first + sent_count
-                        && !responses.contains_key(&response.index)
-                    {
-                        responses.insert(response.index, response);
-                        continue;
-                    }
-                    let _ = response.acknowledge.send(false);
-                    ordered.cancel();
-                    for (_, response) in std::mem::take(&mut responses) {
-                        let _ = response.acknowledge.send(false);
-                    }
-                    for ticket in &mut tickets[local..] {
-                        ticket.take();
-                    }
-                    for _ in received..sent_count {
-                        let Ok(response) = pool.results.recv() else {
-                            break;
-                        };
-                        let _ = response.acknowledge.send(false);
-                    }
-                    return;
                 };
-                if traces.get(index) != Some(&response.trace) {
+                if response.index != index || traces.get(index) != Some(&response.trace) {
                     let _ = response.acknowledge.send(false);
                     ordered.cancel();
-                    for (_, response) in std::mem::take(&mut responses) {
-                        let _ = response.acknowledge.send(false);
-                    }
                     for ticket in &mut tickets[local..] {
                         ticket.take();
                     }
-                    for _ in received..sent_count {
-                        let Ok(response) = pool.results.recv() else {
-                            break;
-                        };
-                        let _ = response.acknowledge.send(false);
+                    let _ = receive(traces[local], Err(broken()));
+                    for worker in local + 1..sent_count {
+                        if let Ok(response) = pool.results[worker].recv() {
+                            let _ = response.acknowledge.send(false);
+                        }
                     }
                     return;
                 }
                 let keep_going = receive(response.trace, response.result);
-                let _ = response.acknowledge.send(keep_going);
+                let acknowledged = response.acknowledge.send(keep_going).is_ok();
                 tickets[local].take();
-                if !keep_going {
+                if !keep_going || !acknowledged {
                     ordered.cancel();
-                    for (_, response) in std::mem::take(&mut responses) {
-                        let _ = response.acknowledge.send(false);
-                    }
                     for ticket in &mut tickets[local + 1..] {
                         ticket.take();
                     }
-                    for _ in received..sent_count {
-                        let Ok(response) = pool.results.recv() else {
-                            break;
-                        };
-                        let _ = response.acknowledge.send(false);
+                    for worker in local + 1..sent_count {
+                        if let Ok(response) = pool.results[worker].recv() {
+                            let _ = response.acknowledge.send(false);
+                        }
+                    }
+                    if keep_going && !acknowledged {
+                        if let Some(trace) = chunk.get(local + 1) {
+                            let _ = receive(*trace, Err(broken()));
+                        }
                     }
                     return;
                 }

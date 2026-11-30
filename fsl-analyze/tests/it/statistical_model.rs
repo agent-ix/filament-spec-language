@@ -1100,6 +1100,51 @@ fn parallel_model_workers_are_reused_across_sample_batches() {
     );
 }
 
+/// FR-191-AC-8: a worker panic disconnects only that worker and ends the
+/// ordered batch instead of waiting for the remaining workers' senders.
+#[trace("FR-191-AC-8", "TC-1417")]
+#[test]
+fn model_worker_panic_terminates_the_ordered_batch() {
+    let (finished, result) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let world = service();
+        let outcome = fsl_analyze::statistical::check_statistical_with_worker_observer(
+            StatisticalRequest {
+                subject: world.subject(),
+                claim: world.claim("P95"),
+                method: StatisticalMethod::Sprt,
+                seed: 7,
+                workers: 4,
+                sampler: sampler(),
+                limits: StatisticalLimits {
+                    max_samples: 16,
+                    ..StatisticalLimits::default()
+                },
+                max_witnesses: 0,
+                symmetry: Vec::new(),
+                timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            },
+            &Cancel::new(),
+            |trace, event| {
+                if trace == 0
+                    && matches!(event, fsl_analyze::statistical::ModelSampleEvent::Started)
+                {
+                    panic!("injected model worker panic before result delivery");
+                }
+            },
+        );
+        let _ = finished.send(outcome);
+    });
+
+    let outcome = result
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("a panicked worker must not block ordered result collection");
+    assert!(
+        matches!(outcome, Ok(StatisticalOutcome::Stopped { .. })),
+        "worker loss stops sampling with a result: {outcome:?}"
+    );
+}
+
 /// FR-191-AC-8: model-worker cancellation returns exactly the acknowledged
 /// logical prefix, independent of the number of started workers.
 #[trace("FR-191-AC-8", "TC-1417")]
