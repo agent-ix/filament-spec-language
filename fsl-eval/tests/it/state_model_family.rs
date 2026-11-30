@@ -372,11 +372,11 @@ fn five_source_model_forms_have_the_declared_nodes_and_types() {
     assert_eq!(dispatch.function_state(candidate.body).unwrap().name, READY);
 }
 
-#[trace("TC-790", "FR-300-AC-2")]
+#[trace("TC-790", "FR-300-AC-2", "FR-363-AC-9")]
 #[test]
 fn five_negative_source_units_refuse_at_s3_with_owned_raw_catalog_pairs_and_loci() {
     for (body, raw_code, raw_cause, authored) in [
-        ("function F using v(r: M::A): Boolean pure { deref(r).missing }", "ill_typed", "type-mismatch", "missing"),
+        ("function F using v(r: M::A): Boolean pure { deref(r).missing }", "missing_declaration", "missing-name", "missing"),
         // The undeclared target remains covered by
         // `tc790_all_instances_missing_target_type_refuses_during_assembly` at S2;
         // this row is TC-790's distinct admitted non-population S3 control.
