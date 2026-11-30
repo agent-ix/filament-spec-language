@@ -118,6 +118,7 @@ impl ComponentScope<'_> {
 /// # Errors
 ///
 /// [`HeldIdentityError::NotInGraph`] for an id that has no held form.
+#[implements("FR-621-AC-16", "FR-621-AC-17")]
 pub(super) fn hold(
     value: &Value,
     graph: &WireGraph,
@@ -135,6 +136,7 @@ pub(super) fn hold(
 }
 
 /// Fill certificate owner names independently of document-held operand ids.
+#[implements("FR-621-AC-16", "FR-621-AC-31")]
 pub(super) fn complete_identity_models(value: &mut Value, model: Option<&str>) {
     if let Some(model) = model {
         let mut pending = vec![value];

@@ -2352,6 +2352,7 @@ impl TerminalRecord {
     /// Settle an item whose output needs an unavailable package graph.
     /// The original stop code determines its category; the diagnostic keeps
     /// the stop's typed cause and detail without retaining unavailable ids.
+    #[implements("FR-621-AC-30")]
     pub fn disposition_unavailable_graph(
         request_index: RequestIndex,
         code: Code,

@@ -5412,6 +5412,7 @@ struct SettledParts {
 /// settled without running, each item's entry, the aggregate, the registry
 /// and the exit code. The source route and the package route (FR-850)
 /// write their documents through this one function.
+#[implements("FR-621-AC-30", "FR-621-AC-31")]
 fn write_run(
     outcome: SettledParts,
     settled: &BTreeMap<RequestIndex, (Option<String>, TerminalRecord)>,
@@ -5588,6 +5589,7 @@ fn write_run(
 }
 
 /// Keep the emitter's typed stop on the item whose ids need its graph.
+#[implements("FR-621-AC-30")]
 fn unavailable_graph_record(
     index: RequestIndex,
     cause: &super::GraphUnavailable,
@@ -5604,6 +5606,7 @@ fn unavailable_graph_record(
 }
 
 /// A graph stop carries no request locus or evidence requiring that graph.
+#[implements("FR-621-AC-30")]
 fn unavailable_graph_item(
     record: &TerminalRecord,
     claim_name: Value,
@@ -5676,6 +5679,7 @@ fn refuse_clock_claim_items(
 /// (a composition's component-guarantee premise) names that dependency in
 /// its `package` member and indexes the dependency's graph.
 #[ix_trace_rs::string_edge]
+#[implements("FR-621-AC-17", "FR-621-AC-30", "FR-621-AC-31")]
 fn hold_item(
     item: &mut Value,
     graphs: &super::DocumentGraphs,
