@@ -744,6 +744,8 @@ fn a_region_delay_instant_is_not_a_predicate_position() {
 /// The region route reads it with the FR-196 window monitor, which reads
 /// positions only, so the grid tick at 2 ms inside the delay is no position:
 /// `>= 0.99` is refuted and `<= 0.01` proved with value 0, both certified.
+/// A certificate stating the value 1 (the reading of a position at the 2 ms
+/// instant) at every state is rejected by the checker's own window monitor.
 #[trace("FR-921-AC-5", "FR-204-AC-21")]
 #[trace("FSpec-FR-331-AC-74")]
 #[test]
@@ -760,6 +762,17 @@ fn a_strict_nested_window_reads_no_position_inside_a_delay() {
     for record in [&low, &high] {
         assert_eq!(record.region_cause, None, "{record:#?}");
     }
+    let mut forged = document(&high);
+    for row in forged["values"].as_array_mut().expect("certificate values") {
+        row["value"] = json!({ "numerator": "1", "denominator": "1" });
+    }
+    assert!(
+        !matches!(
+            check(&world, "High", &forged),
+            Ok(ExactProbabilityCertificateCheck::Accepted(_))
+        ),
+        "a strict nested window's stated value 1 is not accepted"
+    );
 }
 
 /// A step at exactly a window's closed end is a position inside it.
