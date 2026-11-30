@@ -1990,22 +1990,18 @@ fn measured_and_proved_items_validate_against_the_backend_provider_schema() {
     );
     let item = &measured["items"][0];
     assert_eq!(label(item), "measured", "{item}");
-    // The `over` binding is written in the engine's reference spelling,
-    // whose `object_type` and `identity` members the schema's `TypedValue`
-    // `reference` arm spells differently (`NodeId`, hex identity): an open
-    // spelling gap shared with the counterexample's references, so it is
-    // checked as a `reference` here and validated as `null`.
-    let mut verdict = item["verdict"].clone();
+    // The schema sees every actual admitted reference, including its type,
+    // universe and canonical UTF-8 identity; no binding is replaced by null.
+    let verdict = &item["verdict"];
     for test in verdict["provenance"]["tests"]
-        .as_array_mut()
+        .as_array()
         .expect("provenance tests")
     {
         assert_eq!(test["binding"]["type"], "reference", "{test}");
-        test["binding"] = Value::Null;
     }
     assert_valid(
         &provider_definition("StatisticalVerdict"),
-        &verdict,
+        verdict,
         "the measured verdict",
     );
     let ws = Workspace::new("schema-proved");

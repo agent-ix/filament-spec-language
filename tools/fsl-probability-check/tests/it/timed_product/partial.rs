@@ -66,10 +66,31 @@ fn a_partial_mean_time_lower_has_an_infinite_upper_without_a_counterpart() {
     assert_eq!(doc["kind"], "lower");
     assert_eq!(doc["objective"]["optimization"], "minimum");
     let value = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(&record)).unwrap();
+    // FR-741 adds native per-initial entries to FR-331's provider-core basis.
+    // Preserve and check the real entry separately; only that native extension
+    // is absent from the provider component, as in the untimed AC-11 controls.
+    let mut basis = value["basis"].as_object().unwrap().clone();
+    let entries = basis.remove("entries").expect("the native initial entry");
+    let [entry] = entries.as_array().unwrap().as_slice() else {
+        panic!("one native value entry for the actual bound clock object: {entries}");
+    };
+    assert_eq!(entry["initial"], 0);
+    assert_eq!(entry["extremum"], "min");
+    assert_eq!(entry["binding"]["identity"], "6d");
+    assert!(entry["instance"].is_null());
+    assert_eq!(
+        entry["value"],
+        json!({"type":"bounds", "lower":{"numerator":"1", "denominator":"1"}, "upper":"infinity"})
+    );
+    crate::provider_schema_support::assert_valid(
+        &crate::provider_schema_support::provider_definition("TypedValue"),
+        &entry["binding"],
+        "the actual native entry's bound clock object",
+    );
     crate::provider_schema_support::assert_valid(
         &crate::provider_schema_support::provider_definition("ProofBasis"),
-        &value["basis"],
-        "partial MeanTime value bounds",
+        &Value::Object(basis),
+        "the partial MeanTime provider-core basis",
     );
     crate::provider_schema_support::assert_valid(
         &crate::provider_schema_support::provider_definition("ProbabilityCertificate"),
