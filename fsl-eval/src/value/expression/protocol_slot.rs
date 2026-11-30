@@ -7,7 +7,7 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::location::ExpressionLocation as Location;
 
 use filament_semantic_value::admission::{ObservationAdmission, PathStep};
-use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
+use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
 use fsl_package::AdmittedProtocolObservation;
 use ix_trace_rs::implements;
 
