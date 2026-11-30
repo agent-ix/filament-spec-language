@@ -19,6 +19,7 @@ fn no_operation_domain() -> Vec<u8> {
 /// hence a clock cap of 2. No invariant forces an observation or a delay.
 fn no_operation_source() -> &'static str {
     "language \"ix:native\" edition \"1-draft\";\n\
+     profile v = \"filament.temporal.complete/v1\";\n\
      profile inf = \"filament.temporal.infinite-trace/v1\";\n\
      model M = \"test/link\";\n\
      dimension Time;\n\
