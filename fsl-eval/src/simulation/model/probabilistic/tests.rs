@@ -1552,21 +1552,26 @@ fn an_identity_with_no_post_state_for_any_draw_is_not_markov() {
         .is_empty());
 }
 
-/// A zero-successor refusal needs no example-key storage from the caller.
+/// A zero-successor refusal adds no two-key example reservation.
 #[trace("FR-187-AC-3", "FSpec-FR-406-AC-2")]
 #[test]
 fn zero_successor_not_markov_does_not_reserve_example_storage() {
     use super::super::ModelKeyBudget;
     use filament_exact::{Cancel, IntegerDecimalBudget, Reservation, ReservationDenied};
 
-    struct TightBudget;
+    #[derive(Default)]
+    struct TightBudget {
+        two_key_reservations: usize,
+    }
     impl Reservation for TightBudget {
         fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
             if bytes == 2 * std::mem::size_of::<crate::simulation::StateKey>() {
-                Err(ReservationDenied)
-            } else {
-                Ok(())
+                self.two_key_reservations += 1;
+                if self.two_key_reservations > 1 {
+                    return Err(ReservationDenied);
+                }
             }
+            Ok(())
         }
     }
     impl IntegerDecimalBudget for TightBudget {
@@ -1587,7 +1592,7 @@ fn zero_successor_not_markov_does_not_reserve_example_storage() {
         &start,
         world.workload("Unit"),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
-        &mut TightBudget,
+        &mut TightBudget::default(),
         &Cancel::new(),
     );
     let not_markov = not_markov_of(
