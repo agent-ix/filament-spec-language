@@ -170,9 +170,13 @@ fn enumeration_references_are_checked_against_the_bundle() {
         "enumeration_reference",
         "self.verified implies Accounts::tier::Gold = Accounts::tier::Gold",
     ));
+    source_clauses.push((
+        "unsupported_sequence_query",
+        "count<Integer>(x in sequence[1]: true) = 1",
+    ));
     let entries = inventory(account(&source_clauses, false), Some(tier()));
     let report = run(&entries, CheckLimits::default(), &Cancel::new()).expect("inventory intake");
-    assert_eq!(report.fences.len(), 3);
+    assert_eq!(report.fences.len(), 4);
     assert!(
         report.fences[..2]
             .iter()
@@ -180,15 +184,18 @@ fn enumeration_references_are_checked_against_the_bundle() {
         "valid account fences had unexpected diagnostics: {:#?}",
         &report.fences[..2]
     );
-    let Some(diagnostic) = report.fences[2].diagnostics.first() else {
+    assert_eq!(report.fences[2].category, Category::Success);
+    assert!(report.fences[2].diagnostics.is_empty());
+
+    let Some(diagnostic) = report.fences[3].diagnostics.first() else {
         panic!(
-            "expected a refused enumeration reference: {:#?}",
-            report.fences[2]
+            "expected an unsupported sequence query: {:#?}",
+            report.fences[3]
         );
     };
     let diagnostic = &diagnostic.diagnostic;
     assert_eq!(diagnostic.code(), "unsupported_construct");
-    assert_eq!(diagnostic.cause(), Some("declaration-form"));
+    assert_eq!(diagnostic.cause(), Some("expression-form"));
 }
 
 #[test]
