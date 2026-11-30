@@ -84,7 +84,7 @@ pub fn assert_route_refusals<T: Labelled>(
     // A `/2` command error is the other arm.
     let command_error = json!({
         "format": "native-run-result/2", "stage": "profile",
-        "code": "unknown_edition", "message": "unknown edition in program.native",
+        "code": "unknown_edition", "cause": "unsupported-selection", "message": "unknown edition in program.native",
         "details": {"phase": "profile", "code": "unknown_edition", "path": "program.native"},
         "basis": "unavailable"
     });

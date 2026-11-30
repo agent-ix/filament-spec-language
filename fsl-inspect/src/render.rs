@@ -1406,7 +1406,7 @@ where
             .enumerate()
             .map(|(index, state)| SimulationStateJson {
                 index,
-                key_hex: hex_bytes(&state.key),
+                key_hex: hex_bytes(state.key),
                 depth: state.depth,
                 expanded: state.expanded,
                 findings: state.findings.len(),

@@ -184,7 +184,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         Self::build(owner.input(), input, cancel).map(|system| Self { system })
     }
 
-    /// [`super::check_probability_certificate_document`] over this subject.
+    /// `check_probability_certificate_document` over this subject.
     ///
     /// # Errors
     /// The checker's document refusals.
@@ -206,7 +206,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         )
     }
 
-    /// [`super::check_probability_certificate_document_as`] over this subject.
+    /// `check_probability_certificate_document_as` over this subject.
     ///
     /// # Errors
     /// The checker's document refusals.
@@ -257,7 +257,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         )
     }
 
-    /// [`super::check_claim_exact_reachability`] over this subject;
+    /// `check_claim_exact_reachability` over this subject;
     /// `claims` must be the list this subject's system was built from.
     ///
     /// # Errors
@@ -282,11 +282,11 @@ impl<'p> ProbabilityCheckSubject<'p> {
         )
     }
 
-    /// [`super::check_timed_chain_refutation`] over this subject: the
+    /// `check_timed_chain_refutation` over this subject: the
     /// refuting chain of an expected-elapsed claim (FR-922 "Behavior").
     ///
     /// # Errors
-    /// As [`super::check_timed_chain_refutation`].
+    /// As `check_timed_chain_refutation`.
     #[allow(clippy::too_many_arguments)]
     pub fn check_timed_chain_refutation(
         &self,
@@ -300,12 +300,12 @@ impl<'p> ProbabilityCheckSubject<'p> {
         super::check_timed_chain_refutation(&self.system, claims, item, bytes, limits, cancel, work)
     }
 
-    /// [`super::reproduce_timed_chain_refutation`] over this subject: the
+    /// `reproduce_timed_chain_refutation` over this subject: the
     /// checker's acceptance of the chain as the token a `refuted` record is
     /// built from.
     ///
     /// # Errors
-    /// As [`super::check_timed_chain_refutation`].
+    /// As `check_timed_chain_refutation`.
     pub fn reproduce_timed_chain_refutation(
         &self,
         claims: Claims<'_>,
@@ -331,7 +331,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
     /// alone (ADR-038 RL-7).
     ///
     /// # Errors
-    /// As [`super::document::timed_certificate_route`].
+    /// As `timed_certificate_route`.
     #[cfg(feature = "test-support")]
     pub fn timed_certificate_route(
         &self,
@@ -492,7 +492,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         )
     }
 
-    /// [`super::replay_on_each_witness`] over this subject.
+    /// `replay_on_each_witness` over this subject.
     ///
     /// # Errors
     /// The checker's document refusals.

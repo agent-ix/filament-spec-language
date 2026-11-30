@@ -19,6 +19,7 @@ mod chain;
 mod chain_replay;
 mod elapsed;
 mod region;
+mod run;
 mod tail;
 mod window;
 #[cfg(feature = "test-support")]
@@ -6919,6 +6920,19 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
     else {
         return Ok(Replay::Parity);
     };
+    // The graph prices the keys; the stated delays have to run them.
+    let subject = run::RunSubject {
+        system,
+        timed: &timed,
+        claim,
+        binding: binding.as_ref(),
+        route,
+        grid,
+        bound: clock_bound,
+    };
+    if !run::paths_run(&subject, witness, &kept, cancel, &mut meter).map_err(from_document)? {
+        return Ok(Replay::Parity);
+    }
     let mut validated = witness.clone();
     validated.paths = kept
         .into_iter()

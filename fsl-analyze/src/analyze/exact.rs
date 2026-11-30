@@ -5114,7 +5114,7 @@ fn replay_timed_paths(
         let mut previous_key = initial_key.clone();
         let mut state = first.clone();
         let mut walk = if region {
-            match initial_walk(system, claim) {
+            match initial_walk(system, claim, &initial_key) {
                 Some(walk) => Some(walk),
                 None => return not_yet(),
             }
@@ -5252,7 +5252,12 @@ fn replay_timed_paths(
                 _ => (None, None, None, state.clone(), state.clone()),
             };
             if let Some(walk) = walk.as_mut() {
-                walk.advance(&step.elapsed, stepped);
+                if walk
+                    .advance(system, claim, &step.elapsed, stepped, &post_key)
+                    .is_none()
+                {
+                    return not_yet();
+                }
             }
             let next_key = post_key.clone();
             steps.push(ProbabilityWitnessStep {
@@ -5371,10 +5376,10 @@ fn timed_key_discrete(key: &ProbabilityProductKey) -> Option<serde_json::Value> 
 /// carry its resets.
 /// A region key names a region, not a valuation (D-001): the caller threads the
 /// valuation itself through `threaded`, recomputed from the stated delays. A
-/// previous digital key is read as before. A chain still open after `CHAIN`
-/// operations is [`TimedStepFailure::Unbuilt`]; a step expansion or key
-/// encoding that stops names its stop; only a search that exhausted every
-/// chain without reaching the wanted state is a fault.
+/// previous digital key is read as before. A search that found no chain and
+/// left one that would repeat a transition is [`TimedStepFailure::Unbuilt`];
+/// a step expansion or key encoding that stops names its stop; only a search
+/// that exhausted every chain without reaching the wanted state is a fault.
 #[implements("FR-204-AC-21")]
 #[allow(clippy::too_many_arguments)]
 fn timed_step_for(
@@ -5403,10 +5408,6 @@ fn timed_step_for(
     };
     let timed = TimedSystem::new(system, claim.subject.alias.as_str())
         .map_err(TimedStepFailure::Subject)?;
-    // A tie among the zero-time operations of one instant: the product never
-    // resolves more of them in one step than a small model has operations, and
-    // each level multiplies the frontier, so the search stays short.
-    const CHAIN: usize = 4;
     type First = Option<(
         filament_semantic_value::model_transition::ModelTransition,
         fsl_eval::simulation::model::ModelSimState,
@@ -5417,12 +5418,30 @@ fn timed_step_for(
         fsl_eval::simulation::model::ModelSimState,
         fsl_eval::simulation::model::ClockValuation,
     );
-    // The chain found, or whether the search stopped with chains still open.
+    // One chain part way: its state, first transition and all transitions.
+    struct Chain {
+        at: TimedState,
+        key: Vec<u8>,
+        first: First,
+        taken: Vec<filament_semantic_value::model_transition::ModelTransition>,
+    }
+    // The chain found, or whether the search left a chain it did not follow.
+    // A tie takes each tied identity once, so no chain repeats a transition;
+    // chains reaching one state by the same transitions are followed once.
     let reaches = |from: TimedState| -> Result<Result<Found, bool>, TimedStepFailure> {
-        let mut frontier: Vec<(TimedState, First)> = vec![(from, None)];
-        for level in 0..CHAIN {
-            let mut next = Vec::new();
-            for (at, first) in frontier {
+        let mut frontier = vec![Chain {
+            at: from,
+            key: Vec::new(),
+            first: None,
+            taken: Vec::new(),
+        }];
+        let mut left = false;
+        while !frontier.is_empty() {
+            let mut next: Vec<Chain> = Vec::new();
+            for Chain {
+                at, first, taken, ..
+            } in frontier
+            {
                 // A delay product edge may advance only the clocks. Its
                 // discrete model state is unchanged, even when an operation
                 // happens to be enabled at the resulting time. An edge that
@@ -5447,7 +5466,11 @@ fn timed_step_for(
                 }
                 let steps = timed.steps(&at).map_err(TimedStepFailure::Stopped)?;
                 for (step, post) in steps {
-                    let first = if level == 0 {
+                    if taken.contains(step.transition()) {
+                        left = true;
+                        continue;
+                    }
+                    let first = if taken.is_empty() {
                         if runs.is_some_and(|runs| !runs.contains(step.transition())) {
                             continue;
                         }
@@ -5475,12 +5498,29 @@ fn timed_step_for(
                             post.clocks().clone(),
                         )));
                     }
-                    next.push((post, first));
+                    let mut taken = taken.clone();
+                    taken.push(step.transition().clone());
+                    let known = next.iter().any(|other| {
+                        other.key == key
+                            && other.at.clocks() == post.clocks()
+                            && other.first.as_ref().map(|first| &first.0)
+                                == first.as_ref().map(|first| &first.0)
+                            && other.taken.len() == taken.len()
+                            && other.taken.iter().all(|one| taken.contains(one))
+                    });
+                    if !known {
+                        next.push(Chain {
+                            at: post,
+                            key,
+                            first,
+                            taken,
+                        });
+                    }
                 }
             }
             frontier = next;
         }
-        Ok(Err(!frontier.is_empty()))
+        Ok(Err(left))
     };
     let mut open = false;
     for clocks in [valuation.delayed(elapsed), valuation] {
@@ -5498,7 +5538,7 @@ fn timed_step_for(
 
 /// Why a timed witness step could not be realized in the model.
 enum TimedStepFailure {
-    /// A region key, or a zero-time chain longer than the search follows: a
+    /// A region key, or a zero-time chain that repeats a transition: a
     /// generality of the replay that is not built.
     Unbuilt,
     /// The timed subject could not be built again.

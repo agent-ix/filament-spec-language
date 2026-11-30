@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-255 "Lifecycle caller-limit coverage": the engine settings `analyze`
 //! accepts reach the items that read them.
 

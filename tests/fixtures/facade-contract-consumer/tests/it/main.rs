@@ -660,7 +660,7 @@ mod driver {
     fn cf_dr_03_01_native_run_result_exposes_command_error_fields() {
         let value = serde_json::json!({
             "format": "native-run-result/2", "stage": "profile",
-            "code": "unknown_edition", "message": "bad edition",
+            "code": "unknown_edition", "cause": "unsupported-selection", "message": "bad edition",
             "details": {"phase": "profile", "code": "unknown_edition", "path": "unit.native"},
             "basis": "unavailable",
         });
