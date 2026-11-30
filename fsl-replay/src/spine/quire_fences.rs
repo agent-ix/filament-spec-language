@@ -5,10 +5,12 @@ use std::path::{Path, PathBuf};
 
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
+use fsl_foundation::diagnostic::Diagnostic;
 use fsl_foundation::diagnostic::{StageFailure, StageWork, Staged};
 use fsl_foundation::{Code, Source, SourceIdentity, Span};
 use fsl_semantics::model::intake::{ArtifactInput, InventoryPackageFailure};
 use ix_trace_rs::implements;
+use serde::Serializer;
 
 use super::{CheckLimits, DependencyInput, ParseRequest};
 use crate::{OutcomeDiagnostic, OutcomeLocus};
@@ -57,6 +59,7 @@ pub struct FenceResult {
     /// First body line in the original artifact.
     pub first_line: usize,
     /// Most severe outcome reached by this fence.
+    #[serde(serialize_with = "serialize_category")]
     pub category: Category,
     /// Body check diagnostics; empty means the invariant passed.
     pub diagnostics: Vec<FenceDiagnostic>,
@@ -75,6 +78,9 @@ pub enum QuireFenceCheckCause {
     /// FCD or FR-056 refused the complete inventory.
     #[error("inventory intake failed: {0}")]
     Intake(#[from] InventoryPackageFailure),
+    /// A caller-supplied artifact identity or source was refused.
+    #[error("artifact source refused: {0}")]
+    Source(#[source] Box<Diagnostic>),
     /// Quire extraction or verified source-map construction failed.
     #[error("Quire fence extraction failed: {0}")]
     Extraction(#[source] Box<fsl_source::Error>),
@@ -88,9 +94,11 @@ pub enum QuireFenceCheckCause {
 
 impl QuireFenceCheckCause {
     /// Stable catalog code of a whole-inventory refusal.
+    #[implements("FR-355-AC-7")]
     pub fn code(&self) -> Code {
         match self {
             Self::Intake(_) | Self::MissingPackage | Self::Context(_) => Code::InvalidModelBinding,
+            Self::Source(diagnostic) => diagnostic.code(),
             Self::Extraction(error) => error.code(),
         }
     }
@@ -117,7 +125,11 @@ pub fn check_fences(
     if let Some(cause) = cancel.cause() {
         return Err(StageFailure::Cancelled(cause));
     }
-    let artifacts: Vec<_> = request.inventory.iter().map(|item| &item.input).collect();
+    let artifacts: Vec<ArtifactInput<'_>> = request
+        .inventory
+        .iter()
+        .map(|item| item.input.clone())
+        .collect();
     let admitted = fsl_semantics::model::intake::package_input_from_inventory(
         request.root,
         &artifacts,
@@ -139,12 +151,7 @@ pub fn check_fences(
             artifact.input.bytes,
             artifact.input.bytes.len(),
         )
-        .map_err(|diagnostic| {
-            StageFailure::Fault(fsl_foundation::diagnostic::InternalFault::new(
-                "S0",
-                diagnostic.to_string(),
-            ))
-        })?;
+        .map_err(|diagnostic| StageFailure::Refused(QuireFenceCheckCause::Source(diagnostic)))?;
         let context =
             fsl_source::clause_context(&package_identity, &original).map_err(|failures| {
                 StageFailure::Refused(QuireFenceCheckCause::Context(format!("{failures:?}")))
@@ -271,6 +278,14 @@ pub fn check_fences(
     Ok(Staged::new(report).with_work(work))
 }
 
+#[implements("FR-355-AC-2")]
+fn serialize_category<S>(category: &Category, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    serializer.serialize_str(category.as_str())
+}
+
 #[implements("FR-355-AC-1", "FR-355-AC-2", "FR-355-AC-3", "FR-355-AC-4")]
 fn synthetic_invariant(
     alias: &str,
@@ -302,7 +317,7 @@ fn missing_object_result(
 ) -> FenceResult {
     let body = map.body();
     let span = Span { start: 0, end: 0 };
-    let original_regions = map
+    let original_regions: Vec<OutcomeLocus> = map
         .map_regions(body, span)
         .unwrap_or_default()
         .into_iter()
@@ -360,14 +375,14 @@ fn result_for_failure(
         .diagnostics()
         .iter()
         .map(|diagnostic| {
-            let original_regions = match diagnostic.locus() {
+            let original_regions: Vec<OutcomeLocus> = match diagnostic.locus() {
                 Some(OutcomeLocus::Region { start, end, .. }) => usize::try_from(*start)
                     .ok()
                     .zip(usize::try_from(*end).ok())
                     .and_then(|(start, end)| {
                         let start = start.checked_sub(body_offset)?;
                         let end = end.checked_sub(body_offset)?;
-                        map.map_regions(map.body(), Span { start, end }).ok()
+                        map.map_regions(map.body(), Span { start, end })
                     })
                     .unwrap_or_default()
                     .into_iter()
