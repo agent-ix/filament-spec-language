@@ -55,7 +55,8 @@ use super::items::{admission, instance_stop, InstanceStop, BROKEN, NOT_YET};
 use super::timed_item::subject_refusal;
 use super::{AnalyzeItem, EngineReport, Refusal};
 use crate::exact_probabilistic::{
-    admit_in_scope, build_retaining_monitor_in_scope, decide_always, decide_bounded_event,
+    admit_in_scope, build_retaining_monitor_in_scope,
+    build_retaining_monitor_with_region_route_in_scope, decide_always, decide_bounded_event,
     decide_expected_reward, decide_reachability, decide_until, manifest as en5,
     settle_product_refusal, timed_route, ExtRational, FhError, FhResult, ProbBuild, ProbProduct,
     ProductRefusal, ProductRequest, ProductStop, TimedRoute, UnboundedError, UnboundedObjective,
@@ -1404,13 +1405,22 @@ fn run_timed_mean(
     "FSpec-FR-421-AC-10",
     "FSpec-FR-421-AC-12",
     "FSpec-FR-421-AC-13",
+    "FR-877-AC-6",
     "FR-940-AC-39"
 )]
 fn region_not_built(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<EngineReport> {
     // A long-run fraction keeps its own typed outcome (FR-186-AC-15: the
     // delay-weighted guard stays `unsupported` from `long_run`), so the
     // region route does not override it.
-    if matches!(request.claim.form, ProbForm::LongRunFraction { .. }) {
+    if matches!(request.claim.form, ProbForm::LongRunFraction { .. })
+        || matches!(
+            request.claim.form,
+            ProbForm::Quantile {
+                measure: fsl_semantics::check::BoundedMeasure::Elapsed { .. },
+                ..
+            }
+        )
+    {
         return None;
     }
     let simulation = request.subject.simulation.clone();

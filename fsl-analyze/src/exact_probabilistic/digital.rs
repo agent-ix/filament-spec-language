@@ -674,6 +674,20 @@ pub(super) fn certificate_scale(
         .ok_or_else(|| fault("region-scale-fits-u64"))
 }
 
+/// The canonical scale when an elapsed nonactivation check requires a region
+/// product outside the route table's numeric admission.
+#[implements("FR-877-AC-6")]
+pub(super) fn certificate_scale_with_region_route(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+) -> Result<u64, ProductRefusal> {
+    let form = Form::of(claim)?;
+    let (base, subdivisions) = scale_of(system, timed, claim, &form, true)?;
+    base.checked_mul(subdivisions)
+        .ok_or_else(|| fault("region-scale-fits-u64"))
+}
+
 /// Whether the form is a plain deadline monitor: one `eventually`, `until` or
 /// `always` over a window opening at zero (FR-196 "Idle tail of a plain
 /// deadline monitor"). A window not opening at zero keeps the grid walk.

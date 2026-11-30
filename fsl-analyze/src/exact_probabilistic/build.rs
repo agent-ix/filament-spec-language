@@ -122,6 +122,23 @@ pub(crate) fn build_retaining_monitor_in_scope(
     }
 }
 
+/// Build a timed product through the region construction when the admitted
+/// digital route cannot establish whether an elapsed measure activates.
+#[implements("FR-877-AC-6")]
+pub(crate) fn build_retaining_monitor_with_region_route_in_scope(
+    request: ProductRequest<'_>,
+    work: WorkScope,
+    cancel: &Cancel,
+) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), ProductRefusal> {
+    match build_configured(request, work, cancel, None, true) {
+        Ok(result) => Ok(result),
+        Err(BudgetedProductError::Product(error)) => Err(error),
+        Err(BudgetedProductError::Key(_) | BudgetedProductError::Undefined(_)) => {
+            Err(fault("legacy-builder-does-not-use-key-admission"))
+        }
+    }
+}
+
 /// One qualified build's original product failure or identity-owner stop.
 #[derive(Debug, thiserror::Error)]
 pub enum BudgetedProductError {

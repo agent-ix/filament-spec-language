@@ -117,6 +117,7 @@ pub(crate) use build::BudgetedProductError;
 pub(crate) use build::{
     admit_in_scope, automaton_refusal, build_retaining_monitor_in_scope,
     build_retaining_monitor_with_budget_in_scope,
+    build_retaining_monitor_with_region_route_in_scope,
 };
 #[cfg(feature = "test-support")]
 pub use build::{
@@ -175,6 +176,15 @@ pub(crate) fn timed_certificate_scale(
     claim: &CheckedProbabilisticClaim,
 ) -> Result<u64, ProductRefusal> {
     digital::certificate_scale(system, timed, claim)
+}
+
+#[implements("FR-877-AC-6")]
+pub(crate) fn timed_certificate_scale_with_region_route(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+) -> Result<u64, ProductRefusal> {
+    digital::certificate_scale_with_region_route(system, timed, claim)
 }
 
 use filament_exact::{CancelCause, Rational, Value};

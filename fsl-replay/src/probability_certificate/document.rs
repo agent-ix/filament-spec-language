@@ -1122,7 +1122,7 @@ impl quire_canonical::Reservation for CancellableReadReservation<'_> {
 
 #[allow(clippy::too_many_arguments)]
 #[ix_trace_rs::string_edge]
-#[implements("FR-921-AC-16")]
+#[implements("FR-877-AC-6", "FR-921-AC-16")]
 fn read_document_profile(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -1181,7 +1181,35 @@ fn read_document_profile(
                 .map(|node| node.node()),
             Some(quire_canonical::Node::String("expected-elapsed"))
         );
-    let outside_profile = matches!(root.get("kind").map(|node| node.node()), Some(quire_canonical::Node::String(kind)) if kind != "exact" && kind != "upper")
+    let empty_array = |name: &str| match root.get(name).map(|node| node.node()) {
+        Some(quire_canonical::Node::Array(mut values)) => values.next().is_none(),
+        _ => false,
+    };
+    let vacuous_elapsed = matches!(
+        root.get("kind").map(|node| node.node()),
+        Some(quire_canonical::Node::String("conditional"))
+    ) && matches!(
+        root.get("conditional")
+            .and_then(|node| node.get("mode"))
+            .map(|node| node.node()),
+        Some(quire_canonical::Node::String("vacuous"))
+    ) && empty_array("values")
+        && empty_array("ranking")
+        && match objective
+            .and_then(|node| node.get("targets"))
+            .map(|node| node.node())
+        {
+            Some(quire_canonical::Node::Array(mut targets)) => targets.next().is_none(),
+            _ => false,
+        }
+        && matches!(
+            objective
+                .and_then(|node| node.get("timed"))
+                .and_then(|node| node.get("form"))
+                .map(|node| node.node()),
+            Some(quire_canonical::Node::String("elapsed-quantile"))
+        );
+    let outside_profile = matches!(root.get("kind").map(|node| node.node()), Some(quire_canonical::Node::String(kind)) if kind != "exact" && kind != "upper" && !(kind == "conditional" && vacuous_elapsed))
         || matches!(objective.and_then(|node| node.get("profile")).map(|node| node.node()), Some(quire_canonical::Node::String(profile)) if if cyclic_mdp { !matches!(profile, CYCLIC_MDP_PROFILE | CYCLIC_MDP_REWARD_PROFILE | CYCLIC_MDP_STATE_PROFILE) } else { !(allow_fair && matches!(profile, BOUNDED_FAIR_PROFILE | FAIR_MDP_PROFILE)) && profile != PROFILE && profile != STATE_PROFILE && profile != REWARD_PROFILE && profile != CYCLIC_PROFILE && profile != CYCLIC_REWARD_PROFILE && profile != CYCLIC_STATE_PROFILE && profile != TIMED_PROFILE })
         || matches!(objective.and_then(|node| node.get("event")).map(|node| node.node()), Some(quire_canonical::Node::String(event)) if !matches!(event, "until" | "always"))
         || matches!(objective.and_then(|node| node.get("optimization")).map(|node| node.node()), Some(quire_canonical::Node::String(operator)) if !matches!(operator, "minimum" | "maximum" | "workload" | "workload-minimum" | "workload-maximum"))

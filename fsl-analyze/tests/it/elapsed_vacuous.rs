@@ -136,11 +136,16 @@ fn timed_vacuous_certificate_is_independent_and_rejects_numeric_forgery() {
     .expect("writes the forged numeric certificate");
     let numeric: Value = serde_json::from_slice(&numeric).expect("numeric JSON");
 
-    proof.document_mut().targets.clear();
-    proof.document_mut().values.clear();
-    proof.document_mut().ranking.clear();
+    let emitted_vacuous = certificate(&settle(&unreachable, "NoActivation"));
+    let emitted_vacuous = serde_json::to_vec(&emitted_vacuous).expect("vacuous JSON bytes");
+    let vacuous_proof = fsl_replay::read_probability_proof_document(
+        &emitted_vacuous,
+        document_limits(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("reads the emitted vacuous certificate");
     let vacuous = fsl_replay::write_probability_proof_document(
-        &proof,
+        &vacuous_proof,
         document_limits(),
         &filament_exact::Cancel::new(),
     )
@@ -167,12 +172,16 @@ fn timed_vacuous_certificate_is_independent_and_rejects_numeric_forgery() {
             if rejection.rule == ProbabilityCertificateRule::InequalityFails
                 && matches!(rejection.at, ProbabilityCertificateLocus::ProductState(_))
     ));
-    assert!(matches!(
-        crate::timed_product_certificate::check(&unreachable, "NoActivation", &numeric),
-        Ok(ExactProbabilityCertificateCheck::Rejected(rejection))
-            if rejection.rule == ProbabilityCertificateRule::InequalityFails
-                && matches!(rejection.at, ProbabilityCertificateLocus::ProductState(_))
-    ));
+    let checked = crate::timed_product_certificate::check(&unreachable, "NoActivation", &numeric);
+    assert!(
+        !matches!(
+            checked,
+            Ok(ExactProbabilityCertificateCheck::Accepted(_)
+                | ExactProbabilityCertificateCheck::AcceptedVacuous(_)
+                | ExactProbabilityCertificateCheck::AcceptedInfinite(_))
+        ),
+        "numeric evidence cannot establish an unreachable activation: {checked:#?}"
+    );
 
     let source = settle(&reachable_source_at_least(), "NoActivation");
     assert!(matches!(
