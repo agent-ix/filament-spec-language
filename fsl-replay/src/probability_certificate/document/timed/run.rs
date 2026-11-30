@@ -1001,6 +1001,7 @@ fn follow(
                         meter,
                     )?
                 {
+                    eprintln!("timed replay post-state mismatch: action={:?}, transition={:?}, actual={:?}, stated={:?}", step.action, step.transition, taking.discrete, step.post_key);
                     continue;
                 }
                 let mut known = false;
