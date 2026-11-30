@@ -145,8 +145,9 @@ fn undefined_and_refused_source_findings_are_recomputed() {
             true,
         ),
         (
-            "function narrow using v(x: Integer): Int[0, 2] pure { x }",
-            "narrow(self.phase + 3) >= 0",
+            "function narrow using v(q: Rational[0, 2; 1, 3]): Decimal[0, 100; 2, 2; exact] pure \
+             { convert<Decimal[0, 100; 2, 2; exact]>(q) }",
+            "narrow(rational(2, 3)) >= decimal(0, 0)",
             false,
         ),
     ] {
