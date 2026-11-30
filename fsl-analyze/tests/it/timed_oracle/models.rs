@@ -189,6 +189,28 @@ pub(super) fn two_clocks(bounded: bool, claims: &str) -> World {
     )
 }
 
+/// QSL-3444, FR-922-AC-4 subjects B and C: `first` runs after 0 ms and resets
+/// `x`; `third` needs `third_guard` and `y > 1 ms`. Time is bounded below 1 ms
+/// by `y` before `first` and by `phase_one` after it, so time diverges only
+/// through `third`.
+pub(super) fn forced_third(third_guard: &str, phase_one: &str, claims: &str) -> World {
+    model(
+        &timed_world::document(
+            &["x", "y"],
+            &[("first", &["phase", "x"]), ("third", &["phase", "late"])],
+        ),
+        &format!(
+            "pre First using v on M::Call::first {{ self.phase = 0 and self.x > 0 ms }}\n\
+             post FirstDone using v on M::Call::first {{ self.phase = 1 and self.x = 0 ms }}\n\
+             pre Third using v on M::Call::third {{ self.phase = 1 and {third_guard} and self.y > 1 ms }}\n\
+             post ThirdDone using v on M::Call::third {{ self.phase = 2 and self.late = true }}\n\
+             time invariant Zeroth when {{ self.phase = 0 }} {{ self.y < 1 ms }}\n\
+             time invariant Oneth when {{ self.phase = 1 }} {{ {phase_one} }}\n\
+             {claims}"
+        ),
+    )
+}
+
 /// QSL-3445: `first` runs at a time `t` in [0, 1] ms, resets `x` and draws
 /// `lost`. When lost, `inflight` holds from `t` and `late` from 2 ms; when
 /// not, `inflight` holds from 1 ms and `late` from `t + 2` ms.
@@ -326,6 +348,27 @@ pub(super) fn lock_after_a_step(claims: &str) -> World {
              delay M::Call::go ~ discrete {{ rational(1, 2) ms: 1 }};\n\
              time invariant Stop when {{ self.phase = 1 }} {{ self.x <= 1 ms }}\n\
              workload One on M {{ weight Call::go = 1; }}\n\
+             {claims}"
+        ),
+    )
+}
+
+/// QSL-3469's H4 retry loop (FR-922-AC-6): `attempt` needs `x > 1 ms`, resets
+/// `x`, loses half the time and must run before `x = 2 ms` until delivery
+/// (`late`). One expected attempt delay `t` in (1, 2) ms gives `2t` ms to
+/// delivery: infimum 2 ms, supremum 4 ms, neither attained.
+pub(super) fn retry_loop(claims: &str) -> World {
+    let document = with_lost(
+        &timed_world::document(&["x"], &[("attempt", &["late", "x"])]),
+        "attempt",
+    );
+    model(
+        &document,
+        &format!(
+            "pre Attempt using v on M::Call::attempt {{ not self.late and self.x > 1 ms }}\n\
+             post Attempted using v on M::Call::attempt {{ self.late = not lost and self.x = 0 ms }}\n\
+             random M::Call::attempt(lost) ~ {{ true: 1, false: 1 }};\n\
+             time invariant Wait when {{ not self.late }} {{ self.x < 2 ms }}\n\
              {claims}"
         ),
     )

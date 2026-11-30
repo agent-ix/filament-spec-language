@@ -27,6 +27,12 @@ use crate::{
 };
 use ix_trace_rs::implements;
 
+/// Whether a checked parameter's declared name is the receiver, `self`.
+#[ix_trace_rs::string_edge]
+fn is_self_name(name: &str) -> bool {
+    name == "self"
+}
+
 /// Why one admitted dense timed model cannot be reconstructed.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum BareTimedModelFailure {
@@ -560,7 +566,7 @@ impl BarePackage<'_> {
                             .iter()
                             .find(|node| node.node_id == id)?;
                         let name = group_member(&node.body, "name").and_then(text)?;
-                        if name != "self" {
+                        if !is_self_name(name) {
                             return None;
                         }
                         let parameter_type = self.protocol_parameter_type(&id).ok()?;

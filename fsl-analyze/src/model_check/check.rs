@@ -203,13 +203,15 @@ impl<'a> ModelCheckRequest<'a> {
 /// The model system `request` runs over. The derived deadlock-freedom item
 /// classifies the terminal states of the identities its subject reads alone
 /// (FR-124-AC-12); every other item reads every selection.
+#[implements("FR-281-AC-22")]
 fn read_system<'a>(request: &ModelCheckRequest<'a>) -> Result<ModelSystem<'a>, AdmissionFailure> {
     let simulation = request.subject.simulation.clone();
-    if matches!(request.item, ModelCheckItem::DeadlockFreedom) {
+    let system = if matches!(request.item, ModelCheckItem::DeadlockFreedom) {
         ModelSystem::new_over_read_identities(simulation)
     } else {
         ModelSystem::new(simulation)
-    }
+    }?;
+    Ok(system.with_proof_bounds(&request.subject.proof_bounds))
 }
 /// Why [`check_model`] explored nothing (FR-126).
 #[derive(Debug, thiserror::Error)]
@@ -220,10 +222,11 @@ pub enum ModelCheckRefusal {
     /// FR-106's admission of the subject's `ModelSystem` failed.
     #[error("the subject's model system did not admit: {0:?}")]
     Admission(Box<AdmissionFailure>),
-    /// FR-336: a root of the subject is unbounded under its universes. The
-    /// refusal names each unbounded root's `NodeKey` (as the key of
+    /// FR-336: a root of the subject remains unbounded after EN-1 applies any
+    /// matching state-field integer-range proof bounds. The refusal names
+    /// each unbounded root's `NodeKey` (as the key of
     /// [`RequiresBound::domains`]) and is returned before any state is
-    /// explored. A `ProofBound` never makes a root finite here.
+    /// explored.
     #[error("the subject has an unbounded root and requires a bound")]
     RequiresBound(RequiresBound),
     /// FSpec FR-785: the protocol subject's capacity binding leaves these
@@ -1680,6 +1683,10 @@ struct Plan {
 
 /// The counts of `left` and `right` together.
 #[implements("FR-126-AC-26")]
+#[allow(
+    clippy::needless_update,
+    reason = "fsl-replay may be built with its test-support counts while this crate is not"
+)]
 fn sum(left: RunStats, right: RunStats) -> RunStats {
     RunStats {
         #[cfg(feature = "test-support")]
@@ -1700,6 +1707,7 @@ fn sum(left: RunStats, right: RunStats) -> RunStats {
             .message_bound_limited
             .saturating_add(right.message_bound_limited),
         instance_limited: left.instance_limited.saturating_add(right.instance_limited),
+        ..RunStats::default()
     }
 }
 
@@ -2734,6 +2742,10 @@ where
     }
 
     #[implements("FR-126-AC-26")]
+    #[allow(
+        clippy::needless_update,
+        reason = "fsl-replay may be built with its test-support counts while this crate is not"
+    )]
     fn stats(&self) -> RunStats {
         RunStats {
             #[cfg(feature = "test-support")]
@@ -2748,6 +2760,7 @@ where
             bound_limited: widen(self.bound_limited.len()),
             message_bound_limited: widen(self.message_bound_limited.len()),
             instance_limited: widen(self.instance_limited.len()),
+            ..RunStats::default()
         }
     }
 

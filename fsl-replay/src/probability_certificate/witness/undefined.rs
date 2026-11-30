@@ -17,29 +17,13 @@ pub struct ProbabilityUndefinedWitness {
     pub product_state: ProbabilityProductKey,
 }
 
-/// Re-execute an undefined path against its checked package and admitted subject.
-/// The threshold has no role: only the first undefined observation of an
-/// undecided claim can issue a reproduced-witness token. This entry admits
-/// untimed product forms whose checked predicates are replayed here.
-#[implements("FR-202-AC-47")]
-pub fn replay_probabilistic_undefined(
-    package: &CheckedPackage,
-    system: &ModelSystem<'_>,
-    item: &ObligationIdentity,
-    witness: &ProbabilityUndefinedWitness,
-    limits: &ExactProbLimits,
-    cancel: &Cancel,
-) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
-    replay_probabilistic_undefined_with_work_scope(
-        package, system, item, witness, limits, cancel, None,
-    )
-}
-
-/// Replay an undefined path under the item's shared work allowance.
-#[implements("FR-203-AC-33")]
+/// The undefined replay of a system the checker itself built (a subject): the
+/// package-identity guard of the free entry is redundant there. The witness
+/// and item pairing guard stays: a witness for another item is a real mixup.
+#[implements("FR-202-AC-47", "FR-203-AC-33")]
 #[allow(clippy::too_many_arguments)]
-pub fn replay_probabilistic_undefined_with_work_scope(
-    package: &CheckedPackage,
+pub(in crate::probability_certificate) fn replay_undefined_owned(
+    claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
     system: &ModelSystem<'_>,
     item: &ObligationIdentity,
     witness: &ProbabilityUndefinedWitness,
@@ -52,14 +36,10 @@ pub fn replay_probabilistic_undefined_with_work_scope(
     if evidence.subsystem.is_some() || evidence.instance.is_some() {
         return Err(ProbabilityWitnessError::Refused);
     }
-    if !system
-        .source_package()
-        .is_some_and(|own| std::ptr::eq(package, own))
-        || item != &evidence.item
-    {
+    if item != &evidence.item {
         return Err(ProbabilityWitnessError::Refused);
     }
-    let claim = bind_claim(package.graph().probabilistic_model().claims(), item, cancel)?;
+    let claim = bind_claim(claims, item, cancel)?;
     if claim.bounded_measure() {
         return super::measure::replay_undefined(system, claim, witness, limits, cancel, work);
     }

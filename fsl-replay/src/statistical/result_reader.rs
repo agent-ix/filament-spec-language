@@ -4,9 +4,10 @@
 use std::sync::OnceLock;
 
 use ix_trace_rs::implements;
+use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{Decision, VerdictBound};
+use super::{Decision, UndecidedCause, VerdictBound};
 use crate::shared_wire::ProbabilisticBound;
 
 /// Why a statistical result's claim bound could not be trusted.
@@ -117,23 +118,23 @@ pub fn read_statistical_verdict(
     Ok(StatisticalVerdictRead { decision, bound })
 }
 
+/// The FR-410 `decision` member; an undecided one carries its `cause`.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum DecisionWire {
+    Accepted,
+    Rejected,
+    Undecided { cause: UndecidedCause },
+}
+
 #[implements("FR-192-AC-9")]
 fn read_decision(value: &Value) -> Option<Decision> {
-    let decision = value.as_object()?.get("decision")?.as_object()?;
-    match decision.get("type")?.as_str()? {
-        "accepted" => Some(Decision::Accepted),
-        "rejected" => Some(Decision::Rejected),
-        "undecided" => match decision.get("cause")?.as_object()?.get("type")?.as_str()? {
-            "indifference-region" => Some(Decision::Undecided(
-                super::UndecidedCause::IndifferenceRegion,
-            )),
-            "undecided-successor" => Some(Decision::Undecided(
-                super::UndecidedCause::UndecidedSuccessor,
-            )),
-            _ => None,
-        },
-        _ => None,
-    }
+    let decision = DecisionWire::deserialize(value.as_object()?.get("decision")?).ok()?;
+    Some(match decision {
+        DecisionWire::Accepted => Decision::Accepted,
+        DecisionWire::Rejected => Decision::Rejected,
+        DecisionWire::Undecided { cause } => Decision::Undecided(cause),
+    })
 }
 
 #[implements("FR-192-AC-9")]

@@ -63,6 +63,42 @@ fn inconclusive(cause: &str) -> Option<&'static str> {
 /// EN-5, the exact probabilistic route (digital clocks or regions, as the
 /// engine selects), with its certificate check.
 pub(super) fn exact(world: &World, claim: &str) -> Answer {
+    exact_item(
+        world,
+        claim,
+        ExactProbLimits::default(),
+        exact_probabilistic_item,
+    )
+}
+
+/// [`exact`] with the refuting chain altered between the producer and the
+/// checker.
+pub(super) fn exact_chain_tampered(
+    world: &World,
+    claim: &str,
+    tamper: impl Fn(&mut fsl_replay::TimedChain) + 'static,
+) -> Answer {
+    exact_chain_tampered_under(world, claim, ExactProbLimits::default(), tamper)
+}
+
+/// [`exact_chain_tampered`] under `limits`.
+pub(super) fn exact_chain_tampered_under(
+    world: &World,
+    claim: &str,
+    limits: ExactProbLimits,
+    tamper: impl Fn(&mut fsl_replay::TimedChain) + 'static,
+) -> Answer {
+    exact_item(world, claim, limits, move |index, request| {
+        fsl_analyze::analyze::exact_probabilistic_item_chain_tampered(index, request, tamper)
+    })
+}
+
+fn exact_item<'a>(
+    world: &'a World,
+    claim: &str,
+    limits: ExactProbLimits,
+    make: impl FnOnce(RequestIndex, ProductRequest<'a>) -> fsl_analyze::analyze::AnalyzeItem<'a>,
+) -> Answer {
     let engines = Engines::fsl().expect("the linked engines are admitted");
     let request = ProductRequest {
         subject: ModelSubject {
@@ -75,9 +111,9 @@ pub(super) fn exact(world: &World, claim: &str) -> Answer {
             .probabilistic_model()
             .claim(claim)
             .unwrap_or_else(|| panic!("the claim {claim} checks")),
-        limits: ExactProbLimits::default(),
+        limits,
     };
-    let item = exact_probabilistic_item(RequestIndex::new(0), request);
+    let item = make(RequestIndex::new(0), request);
     let record = analyze_items(
         &engines,
         vec![item],

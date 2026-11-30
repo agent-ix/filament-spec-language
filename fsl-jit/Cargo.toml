@@ -15,6 +15,7 @@ fsl-eval = { path = "../fsl-eval" }
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-package = { path = "../fsl-package" }
 fsl-semantics = { path = "../fsl-semantics" }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
 filament-checked = { workspace = true }
 filament-eval = { workspace = true }
 filament-exact = { workspace = true }
@@ -33,7 +34,6 @@ test-support = []
 fsl-jit = { path = ".", features = ["test-support"] }
 fsl-conformance = { path = "../fsl-conformance", features = ["test-support"] }
 tempfile = "3.27.0"
-ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
 fsl-cst = { path = "../fsl-cst" }
 fsl-forms = { path = "../fsl-forms" }
 fsl-package = { path = "../fsl-package", features = ["test-support"] }

@@ -96,6 +96,7 @@ use filament_exact::{
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::selection::DefinitionRef;
 use fsl_foundation::IdentityLimits;
@@ -244,19 +245,21 @@ pub use task_product::{
 };
 pub use terminal::{TerminalClass, TerminalModel};
 pub use timed::admission::{
-    en5_admission, workload_mean_time, Admission, AdmissionRow, ClaimForm, DelayClass, FreeSubject,
-    ReadFrom, RegionCause, RouteConditions, SearchItem, EN1_DIGITAL, EN5_DIGITAL, STRICT_GRID_WALK,
+    en5_admission, en5_route, region_built, workload_mean_time, Admission, AdmissionRow, ClaimForm,
+    DelayClass, FreeSubject, ReadFrom, RegionCause, RouteChoice, RouteConditions, SearchItem,
+    EN1_DIGITAL, EN5_DIGITAL, STRICT_GRID_WALK,
 };
 pub use timed::{
-    advance_timed, sample_timed, sample_timed_from, sample_timed_race, step_rewards,
-    BehaviourLetters, BehaviourReading, ClockPlace, ClockValuation, DelayInterval, GuardedStep,
-    GuardedSteps, MoveRefusal, PlaceConstraint, ScheduledWindow, TaskArrivalKind,
-    TaskReleaseBinding, TaskTimingRow, TimeLock, TimedAdvance, TimedBehaviour, TimedPosition,
-    TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop, TimedSample, TimedSampleStop,
-    TimedSchedulerChoice, TimedSite, TimedState, TimedStop, TimedSubjectRefusal, TimedSystem,
-    TimedTerminalClass, UndecidedReading, DEFAULT_MAX_CLOCKS,
+    advance_timed, sample_timed, sample_timed_from, sample_timed_race, step_rewards, AtOrigin,
+    BehaviourLetters, BehaviourReading, ClockPlace, ClockValuation, DelayInterval, DelaySet,
+    DelaySpan, GuardedStep, GuardedSteps, MoveRefusal, PlaceConstraint, ScheduledWindow,
+    TaskArrivalKind, TaskReleaseBinding, TaskTimingRow, TimeLock, TimedAdvance, TimedBehaviour,
+    TimedPosition, TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop, TimedReading,
+    TimedSample, TimedSampleStop, TimedSchedulerChoice, TimedSite, TimedState, TimedStop,
+    TimedSubjectRefusal, TimedSystem, TimedTerminalClass, UndecidedReading, WindowStart,
+    DEFAULT_MAX_CLOCKS,
 };
-pub(crate) use timed::{tick_actions, time_locked, workload_weight};
+pub(crate) use timed::{quiescent_end, tick_actions, workload_weight};
 pub(crate) use walk::{Applied, CandidateCount};
 
 /// A non-empty, canonically ordered set of admitted claim instances.
@@ -959,6 +962,9 @@ pub struct ModelSystem<'a> {
     /// The active FR-190 size bound, zero when no size-bounded roots are
     /// admitted for this system call.
     max_value_bits: std::sync::atomic::AtomicU8,
+    /// EN-1's explicit integer-range proof bounds, keyed by the same root
+    /// identity FR-331 uses for the subject's unbounded extent.
+    proof_integer_ranges: BTreeMap<DomainKey, IntegerInterval>,
     /// FR-752: value-bound cuts observed while building this run's successors.
     value_bound_cuts: std::sync::Mutex<Vec<ModelBasedValueBoundCut>>,
     /// The transitions whose application was cut, in the order met, while a
@@ -1262,6 +1268,32 @@ impl<'a> ModelSystem<'a> {
         &self.model
     }
 
+    /// Apply integer-range proof bounds to matching unbounded state-field
+    /// roots in an EN-1 model check. The ordinary FR-120 simulation API
+    /// remains unbounded unless a caller explicitly opts into this behavior.
+    #[implements("FR-281-AC-22")]
+    pub fn with_proof_bounds(mut self, proof_bounds: &[ProofBound]) -> Self {
+        self.proof_integer_ranges = proof_bounds
+            .iter()
+            .filter_map(|proof| {
+                if proof.kind() != Some(DomainKind::Integer) {
+                    return None;
+                }
+                let DomainKey::Node { path, .. } = proof.domain() else {
+                    return None;
+                };
+                if path.len() != 2 || path.first() != Some(&0) {
+                    return None;
+                }
+                let FiniteBound::IntegerRange(range) = proof.bound() else {
+                    return None;
+                };
+                Some((proof.domain().clone(), range.clone()))
+            })
+            .collect();
+        self
+    }
+
     /// What this system reads of its package (FR-531, FR-940).
     pub fn input(&self) -> &ModelCheckInput<'a> {
         &self.input
@@ -1339,6 +1371,7 @@ impl<'a> ModelSystem<'a> {
         self.field_domain_with_clock_selectors(type_key, field, references, None)
     }
 
+    #[implements("FR-281-AC-22")]
     fn field_domain_with_clock_selectors(
         &self,
         type_key: &DeclarationKey,
@@ -1351,6 +1384,41 @@ impl<'a> ModelSystem<'a> {
         });
         if infeasible {
             return Some(domain::Domain::Listed(Vec::new()));
+        }
+        if !field.optional && matches!(&field.value_type, ValueType::Integer) {
+            let effective_type = self
+                .types
+                .object_types()
+                .map(|declaration| declaration.key())
+                .find(|owner| self.model.type_key(owner.clone()) == Some(type_key))?;
+            let attributes = self.types.attributes(effective_type)?;
+            let attribute = attributes
+                .into_iter()
+                .find(|attribute| attribute.field().name() == field.name)?;
+            let owner = attribute.owner();
+            let original = owner.original();
+            let node = fsl_semantics::model::key::model_node_key(
+                original.package(),
+                "model",
+                "object_type",
+                original.node(),
+            )
+            .ok()?;
+            let ordinal = self
+                .evaluator()
+                .own_field_ordinal(&owner, &field.name)
+                .and_then(|ordinal| u32::try_from(ordinal).ok())?;
+            let key = DomainKey::Node {
+                node,
+                path: vec![0, ordinal],
+            };
+            if let Some(range) = self.proof_integer_ranges.get(&key) {
+                return self.value_domain_with_clock_selectors(
+                    &ValueType::Int(range.clone()),
+                    references,
+                    selectors,
+                );
+            }
         }
         self.value_domain_with_clock_selectors(&field.value_type, references, selectors)
     }
@@ -1983,6 +2051,7 @@ impl<'a> ModelSystem<'a> {
             applied: application::AppliedMemo::default(),
             key_names: encode::KeyNames::default(),
             max_value_bits: std::sync::atomic::AtomicU8::new(0),
+            proof_integer_ranges: BTreeMap::new(),
             value_bound_cuts: std::sync::Mutex::new(Vec::new()),
             cut_capture: std::sync::Mutex::new(None),
             canonical: encode::Canonicalizer::default(),
@@ -2574,6 +2643,7 @@ impl<'a> ModelSystem<'a> {
         self.member_domains(true)
     }
 
+    #[implements("FR-281-AC-22")]
     fn member_domains(&self, preserve_types: bool) -> Vec<(NodeKey, Vec<u32>, ValueType)> {
         let mut roots = Vec::new();
         let mut root = |node: Option<NodeKey>, base: Vec<u32>, value_type: &ValueType| {
@@ -2584,7 +2654,18 @@ impl<'a> ModelSystem<'a> {
                 roots.push((node, base, value_type.clone()));
                 return;
             }
-            let value_type = root_classification_type(value_type);
+            let value_type = match value_type {
+                ValueType::Integer => self
+                    .proof_integer_ranges
+                    .get(&DomainKey::Node {
+                        node: node.clone(),
+                        path: base.clone(),
+                    })
+                    .map(|range| ValueType::Int(range.clone()))
+                    .unwrap_or_else(|| value_type.clone()),
+                _ => value_type.clone(),
+            };
+            let value_type = root_classification_type(&value_type);
             let size_bits = self
                 .max_value_bits
                 .load(std::sync::atomic::Ordering::Relaxed);
@@ -2918,18 +2999,24 @@ impl<'a> ModelSystem<'a> {
     /// The first of FR-125's outcomes a parameter of object type `object`
     /// raises before any initial state is read: `RequiresBound` when an
     /// overlapping population has no universe.
-    pub(crate) fn check_parameter_bound(&self, object: &EffectiveId) -> Result<(), NotSimulated> {
+    ///
+    /// # Errors
+    ///
+    /// [`NotSimulated`] naming that outcome.
+    pub fn check_parameter_bound(&self, object: &EffectiveId) -> Result<(), NotSimulated> {
         self.universe_members(object).map(|_| ())
     }
 
     /// Whether some initial state of the subject exists.
-    pub(crate) fn has_initial_state(&self) -> bool {
+    #[must_use]
+    pub fn has_initial_state(&self) -> bool {
         !self.initial_base.is_empty()
     }
 
     /// The conflicting identity two initial member records of the subject
     /// make, when they do.
-    pub(crate) fn identity_conflict(&self) -> Option<&crate::simulation::ConflictingIdentity> {
+    #[must_use]
+    pub fn identity_conflict(&self) -> Option<&crate::simulation::ConflictingIdentity> {
         self.conflicting_identity.as_ref()
     }
 

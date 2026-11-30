@@ -56,7 +56,8 @@ fn clause(world: &World, name: &str) -> OccurrenceKey {
 
 fn run(world: &World, claim: &OccurrenceKey, max_cases: Option<u64>) -> AnalyzeRecord {
     let request = select_contract(&world.package, claim).map(|selected| ContractRequest {
-        package: &world.package,
+        package: Some(&world.package),
+        input: None,
         claim: selected,
         subject: world.subject(&["a"], UNLIMITED).simulation,
         abstract_subject: None,
@@ -103,7 +104,8 @@ fn an_inapplicable_request_does_not_change_the_state_clause_record() {
     let baseline = run(&world, &claim, None);
 
     let request = select_contract(&world.package, &claim).map(|selected| ContractRequest {
-        package: &world.package,
+        package: Some(&world.package),
+        input: None,
         claim: selected,
         subject: world.subject(&["a"], UNLIMITED).simulation,
         abstract_subject: None,
@@ -554,7 +556,8 @@ mod simulation {
 
     fn run(world: &Cas, claim: &OccurrenceKey) -> AnalyzeRecord {
         let request = select_contract(world.package(), claim).map(|selected| ContractRequest {
-            package: world.package(),
+            package: Some(world.package()),
+            input: None,
             claim: selected,
             subject: world.concrete_request(UNLIMITED),
             abstract_subject: Some(AbstractSubject {
@@ -842,7 +845,8 @@ fn assert_no_per_step_reading(
     for ordinal in [0, 1] {
         let claim = OccurrenceKey::new(node.clone(), Origin::new(Role::new("generated"), ordinal));
         let request = select_contract(package, &claim).map(|selected| ContractRequest {
-            package,
+            package: Some(package),
+            input: None,
             claim: selected,
             subject: subject.clone(),
             abstract_subject: Some(AbstractSubject {
@@ -882,8 +886,9 @@ fn assert_no_per_step_reading(
 }
 
 /// FSpec FR-485-AC-14 (OC-23, OC-24): FR-141-AC-4's `Coin` with `side`
-/// hidden. (A refinement with a history field has no V2 refinement node, so
-/// no claim can name one of its rules.)
+/// hidden. A refinement with a history field has a V2 node, but is ineligible
+/// and exposes only its declaration occurrence, with no generated history
+/// occurrence for an individual rule.
 #[trace("FSpec-TC-974", "FSpec-FR-485-AC-14")]
 #[test]
 fn a_rule_of_a_refinement_with_a_hidden_field_has_no_contract_level_reading() {
@@ -1057,7 +1062,8 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_source_operation_counterex
         keys: vec!["l".to_owned()],
     });
     let request = select_contract(&world.package, &claim).map(|selected| ContractRequest {
-        package: &world.package,
+        package: Some(&world.package),
+        input: None,
         claim: selected,
         subject: ModelSimulationRequest {
             snapshots: &snapshots,

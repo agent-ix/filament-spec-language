@@ -192,8 +192,9 @@ pub(crate) fn lifecycle_part(replacement: Option<&[MatrixCell]>) -> PartReport {
 ///
 /// # Errors
 ///
-/// [`crate::error::Error::QualificationRefusal`] for a refusal before any
-/// verdict.
+/// [`crate::error::Error::QualificationRefusal`] for other preflight refusals
+/// and [`crate::error::Error::QualificationScopeRefusal`] for an empty resolved
+/// scope, with its typed cause and locus.
 pub fn run(inputs: &QualifyInputs<'_>) -> Result<Outcome> {
     execute(inputs).map(|execution| execution.outcome)
 }

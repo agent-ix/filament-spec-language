@@ -142,11 +142,22 @@ accepts both, so the reported interval is certified at both ends.
   SHALL reject `InequalityFails` at that state, even if another action
   would satisfy the bound. Duplicate, extraneous or structurally malformed
   rows SHALL retain FR-201's `Malformed` rejection and member locus.
-- Targets and accepting decided states SHALL carry 1, non-target terminals
-  and rejecting decided states 0, the states of FR-1041's `U` 0, and a
-  measure base's decided states their payoff (FR-1043), and a reward base's
-  target states 0. Every value of a probability base SHALL lie in [0,1];
-  a reward base's values are nonnegative rationals in its comparison unit.
+- At a decided state, the exact value SHALL equal its payoff: 1 for targets
+  and accepting decided states, 0 for non-target terminals, rejecting decided
+  states and states of FR-1041's `U`, the payoff computed from the key for a
+  measure base (FR-1043), and 0 for a reward base's target states. A bound
+  document SHALL contain that payoff directionally: a `lower` value SHALL be
+  at most the decided payoff and an `upper` value SHALL be at least the
+  decided payoff. In particular, a measure bound document need not equal the
+  decided payoff when outward rounding extends beyond it.
+- Exact values of a probability base SHALL lie in [0,1]; exact values of a
+  measure base with payoff `shifted` SHALL lie in `[−level, 1 − level]`.
+  These exact-value ranges do not constrain entries in `lower` or `upper`
+  documents: an outward-rounded entry MAY extend beyond the exact range only
+  when it satisfies the applicable Bellman inequalities and other certificate
+  conditions, the decided-state containment above, and, for the claim-side
+  document, the threshold condition below. A reward base's values are
+  nonnegative rationals in its comparison unit.
 
 ### Conditions
 
@@ -216,7 +227,10 @@ successor of strictly smaller rank whose value is positive (FSpec FR-412
 
 ### Pairing, side and results
 
-- The document on the claim's side SHALL meet the threshold inclusively at
+- For a `finite-horizon-measure/v1` base, a `lower` or `upper` document is a
+  bound on the exact values, not an exact-value document; its entries MAY be
+  outside the payoff's exact range only under the conditions above. The
+  document on the claim's side SHALL meet the threshold inclusively at
   the initial key: `lower` for `AtLeast` (and for the `<= c` quantile's
   shifted payoff, at least 0), `upper` for `AtMost` (and for the `>= c`
   quantile's shifted payoff, below 0, or 0 with FR-201's tight-action
@@ -295,6 +309,7 @@ successor of strictly smaller rank whose value is positive (FSpec FR-412
 | FR-1042-AC-27 | Over a `finite-horizon-measure/v1` base, a claim-side document of the wrong kind is rejected `Malformed` at `kind`, whether it covers the whole stopped graph or part of it: a `lower` for `probability <= θ [C]` or for a `>= c` quantile, and an `upper` for `probability >= θ [C]` or for a `<= c` quantile. | Test (TC-3151) |
 | FR-1042-AC-31 | With `max_rational_bits` 1, an every-scheduler `mean of fraction` claim with `<=` that holds, over a `finite-horizon-measure/v1` base, is settled by interval documents with `upper` as the claim-side document: it settles `proved`, `ValueBounds` whose interval encloses the exact mean and whose upper end meets the threshold. | Test (TC-3212) |
 | FR-1042-AC-32 | Over FR-1043-AC-6's cyclic `link` model under every scheduler, with `max_rational_bits` 1 and `max_precision_bits` 16, a `quantile 0.9 of (steps from holds(true) until holds(m.delivered) within 4) >= 2` claim that holds, over a `finite-horizon-measure/v1` base with the `shifted` payoff, is settled by interval documents with `upper` as the claim-side document: it settles `proved`, `ValueBounds` whose interval encloses the exact shifted value `-17/30` and whose upper end is below 0, and fresh `fsl-probability-check` invocations accept the claim-side `upper` and the counterpart `lower`. | Test (TC-3212) |
+| FR-1042-AC-33 | Over AC-25's acyclic chain without a workload, `probability >= rational(2,5) [eventually holds(m.delivered)]` under every scheduler uses the unbounded `reachability/v1` minimum base, and `probability <= rational(3,5) [eventually holds(m.delivered)]` uses its maximum base. The exact value is `1/2` for each. `fsl-probability-check` accepts the minimum claim-side `lower` and its `upper` counterpart, and accepts the maximum claim-side `upper` and its `lower` counterpart. | Test |
 
 ## Dependencies
 

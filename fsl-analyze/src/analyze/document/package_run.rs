@@ -53,6 +53,8 @@ use super::super::{
     ItemOptions, NegotiatedItem, PackageClauseSubject, PackageDeadlockSubject,
     PackageInvariantSubject, PackageItemInputs, PackageStateGraphSubject, SubjectBinding,
 };
+use operation_contract::PackageOperationContractInput;
+mod operation_contract;
 mod probability;
 mod schedule;
 
@@ -331,6 +333,13 @@ enum Named<'s> {
         declaration: CheckedNodeId,
         selection: &'s ItemSelection,
     },
+    RefinementOperationContract {
+        index: RequestIndex,
+        name: &'s str,
+        declaration: CheckedNodeId,
+        occurrence: OccurrenceKey,
+        selection: &'s ItemSelection,
+    },
     Relation {
         index: RequestIndex,
         name: &'s str,
@@ -423,8 +432,14 @@ enum Route<'a> {
     StateGraph(Box<PackageStateGraphSubject<'a>>),
     Hyper(Box<PackageHyperSubject<'a>>),
     Relation(Box<PackageRelationSubject<'a>>),
+    OperationContract(PackageOperationContractInput<'a>),
     Value(Box<PackageValue<'a>>),
     Schedule(Box<schedule::ScheduleRoute>),
+}
+
+enum RelationRoute<'a> {
+    Temporal(Box<PackageRelationSubject<'a>>),
+    OperationContract(PackageOperationContractInput<'a>),
 }
 
 /// A Boolean value clause's target over the package and the semantic type of
@@ -476,6 +491,9 @@ pub fn settle_package_call(
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-940-AC-39")]
+#[implements("FR-940-AC-53")]
+#[implements("FR-940-AC-54")]
+#[implements("FR-940-AC-57")]
 fn settle_package_run_inner(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
@@ -695,6 +713,26 @@ fn settle_package_run_inner(
                     resolved.push(ResolvedItem::Claim(claim));
                 }
             },
+            Named::RefinementOperationContract {
+                index,
+                name,
+                declaration,
+                occurrence,
+                selection,
+            } => match reads.refinement_operation_contract(
+                index,
+                name,
+                &declaration,
+                occurrence,
+                selection,
+            )? {
+                Resolution::Settled(settled) => resolved.push(settled),
+                Resolution::Claim(claim, input) => {
+                    relation_claims.push(claim.item.claim.clone());
+                    routes.insert(index, Route::OperationContract(input));
+                    resolved.push(ResolvedItem::Claim(claim));
+                }
+            },
             Named::Relation {
                 index,
                 name,
@@ -703,9 +741,14 @@ fn settle_package_run_inner(
                 selection,
             } => match reads.model_relation(index, name, &declaration, ordinal, selection)? {
                 Resolution::Settled(settled) => resolved.push(settled),
-                Resolution::Claim(claim, subject) => {
+                Resolution::Claim(claim, RelationRoute::Temporal(subject)) => {
                     relation_claims.push(claim.item.claim.clone());
                     routes.insert(index, Route::Relation(subject));
+                    resolved.push(ResolvedItem::Claim(claim));
+                }
+                Resolution::Claim(claim, RelationRoute::OperationContract(input)) => {
+                    relation_claims.push(claim.item.claim.clone());
+                    routes.insert(index, Route::OperationContract(input));
                     resolved.push(ResolvedItem::Claim(claim));
                 }
             },
@@ -893,6 +936,15 @@ fn settle_package_run_inner(
     routes.extend(premise_routes);
     clause_claims.extend(premise_claims);
     let model_input = input.as_ref().map(PackageModelInput::input);
+    // As the source route, before any item runs; the package route's one
+    // model input says whether its claims read a timed model.
+    let timed = model_input
+        .as_ref()
+        .is_some_and(|model| !model.time_sources.is_empty());
+    limits
+        .engines
+        .admit_items(items, &resolved, |_| timed)
+        .map_err(AnalyzeDocumentError::Refused)?;
     let admit = |item: &mut ClaimItem| match &model_input {
         Some(model) => super::admit_reductions(model, &binding, &limits, item),
         None => Ok(()),
@@ -942,6 +994,7 @@ fn settle_package_run_inner(
             admit: &admit,
             owner: &owner,
             family: &family,
+            engines: limits.engines,
         },
     )?;
     // QSL-2934: the contract check reads no package yet, so a clause held
@@ -1262,8 +1315,10 @@ fn unresolved_reason(refusal: &PendingPackageForm) -> Option<String> {
 /// name could be that claim's or composition's. A default item selecting a
 /// composition (`defaults`) resolves to it (FR-1044-AC-10).
 #[ix_trace_rs::string_edge]
+#[implements("FR-940-AC-54")]
+#[implements("FR-940-AC-57")]
 fn resolve_names<'s>(
-    view: &dyn AnalysisView,
+    view: &BarePackage<'_>,
     selections: &'s [ItemSelection],
     defaults: bool,
 ) -> Result<Vec<Named<'s>>, PackageRunError> {
@@ -1283,10 +1338,10 @@ fn resolve_names<'s>(
         .into_iter()
         .map(|selection| selection.identity)
         .collect();
-    selections
-        .iter()
-        .enumerate()
-        .map(|(position, selection)| {
+    let mut named = Vec::with_capacity(selections.len());
+    for selection in selections {
+        let position = named.len();
+        let resolved = (|| {
             let index = RequestIndex::new(position);
             let pending = |family| pending(Some(index), family);
             let item_kind = selection
@@ -1576,8 +1631,32 @@ fn resolve_names<'s>(
                 return Err(pending(PendingFamily::UnnamedClaim));
             }
             Ok(Named::Settled(unknown_claim(index, name)))
-        })
-        .collect()
+        })()?;
+        match resolved {
+            Named::Refinement {
+                name,
+                declaration,
+                selection,
+                ..
+            } if selection.kind.as_deref() == Some(Capability::OperationContract.to_wire()) => {
+                let occurrences =
+                    super::package_operation_contract_simulation_occurrences(view, &declaration)
+                        .ok_or(PackageRunError::Document(AnalyzeDocumentError::Fault))?;
+                for occurrence in occurrences {
+                    let index = RequestIndex::new(named.len());
+                    named.push(Named::RefinementOperationContract {
+                        index,
+                        name,
+                        declaration: declaration.clone(),
+                        occurrence,
+                        selection,
+                    });
+                }
+            }
+            other => named.push(other),
+        }
+    }
+    Ok(named)
 }
 
 /// Refine only the pending diagnostic of an already resolved declaration.
@@ -1769,6 +1848,128 @@ struct ClaimReads<'r, 'a> {
 }
 
 impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
+    #[implements("FR-940-AC-54")]
+    #[implements("FR-940-AC-55")]
+    #[implements("FR-940-AC-57")]
+    fn refinement_operation_contract(
+        &self,
+        index: RequestIndex,
+        name: &str,
+        declaration: &CheckedNodeId,
+        occurrence: OccurrenceKey,
+        selection: &ItemSelection,
+    ) -> Result<Resolution<PackageOperationContractInput<'r>>, PackageRunError> {
+        let fault = || PackageRunError::Document(AnalyzeDocumentError::Fault);
+        if self.package.node_key(declaration).as_ref() != Some(occurrence.node())
+            || !matches!(
+                self.package.package().term(declaration),
+                Some(filament_contract_model::CheckedTerm::Refinement { .. })
+            )
+        {
+            return Err(fault());
+        }
+        let role = fsl_package::occurrence_role(occurrence.origin().role().as_str());
+        let input = match role {
+            Some(filament_contract_model::CheckedOccurrenceRole::Declaration)
+                if occurrence.origin().ordinal() == 0 =>
+            {
+                PackageOperationContractInput::not_step_simulatable(occurrence.clone())
+            }
+            Some(filament_contract_model::CheckedOccurrenceRole::Generated) => {
+                let input = self.input.ok_or_else(fault)?;
+                let abstract_initial = selection
+                    .temporal
+                    .as_ref()
+                    .and_then(|temporal| temporal.abstract_subject.as_ref())
+                    .map(|subject| {
+                        subject
+                            .initial_states
+                            .iter()
+                            .map(super::DocumentSelection::reference)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                PackageOperationContractInput::simulation(
+                    self.package,
+                    input,
+                    declaration,
+                    occurrence.clone(),
+                    abstract_initial,
+                    self.limits.position_limit,
+                )
+                .map_err(|_| fault())?
+            }
+            _ => return Err(fault()),
+        };
+        let extent = input.extent().unwrap_or(ExtentClassification::Bounded);
+        let (claim, simulation) = input.into_parts();
+        let claim = claim.map_err(|_| fault())?;
+        if role == Some(filament_contract_model::CheckedOccurrenceRole::Declaration)
+            && claim.refusal().is_none()
+        {
+            return Err(fault());
+        }
+        let input = match simulation {
+            Some(simulation) => PackageOperationContractInput::Simulation {
+                claim: Ok(claim),
+                simulation,
+                extent,
+            },
+            None => PackageOperationContractInput::NotStepSimulatable(claim),
+        };
+        let kind = match selection.kind.as_deref() {
+            Some(label) => Capability::from_wire(label).map_err(|_| fault())?,
+            None => Capability::OperationContract,
+        };
+        if kind != Capability::OperationContract {
+            return Err(fault());
+        }
+        let named = selection.backend.as_deref().map(BackendId::new);
+        let backend_options = selection.options.clone().unwrap_or_default();
+        if let Some(refused) = unknown_option(
+            index,
+            Some(name),
+            self.registry,
+            named.as_ref(),
+            &backend_options,
+        ) {
+            return Ok(Resolution::Settled(refused));
+        }
+        let candidates = tie(
+            self.registry.candidates(kind, named.as_ref()),
+            kind,
+            named.as_ref(),
+        );
+        let own_subject = self.own_subject(index, selection)?;
+        let mut routing_selection = selection.clone();
+        if let Some(temporal) = routing_selection.temporal.as_mut() {
+            temporal.abstract_subject = None;
+        }
+        let item = ClaimItem {
+            request_index: index,
+            claim: occurrence,
+            kind,
+            extent,
+            backend: named,
+            candidates: candidate_list(&candidates),
+            options: options(selection, backend_options),
+            form: Some(ItemForm::Temporal(temporal_settings(
+                &selection.temporal.clone().unwrap_or_default(),
+            ))),
+        };
+        let unrouted = routing_selection.unrouted_beyond_sampling()
+            || reads_no_clocks(&routing_selection)
+            || !own_subject.same_model(self.subject);
+        let resolved = ResolvedClaim {
+            item,
+            claim_name: name.to_owned(),
+            candidates,
+            subject: own_subject,
+            unrouted,
+        };
+        Ok(Resolution::Claim(Box::new(resolved), input))
+    }
+
     fn refinement(
         &self,
         index: RequestIndex,
@@ -2884,6 +3085,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         ))
     }
 
+    #[implements("FR-940-AC-53")]
     fn model_relation(
         &self,
         index: RequestIndex,
@@ -2891,7 +3093,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         declaration: &CheckedNodeId,
         ordinal: u64,
         selection: &ItemSelection,
-    ) -> Result<Resolution<Box<PackageRelationSubject<'r>>>, PackageRunError> {
+    ) -> Result<Resolution<RelationRoute<'r>>, PackageRunError> {
         use filament_contract_model::{
             CapabilityKind, DomainKey as WireDomain, DomainKind as WireKind, RequirementExtent,
         };
@@ -3023,6 +3225,51 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         ) {
             return Ok(Resolution::Settled(refused));
         }
+        if kind == Capability::OperationContract {
+            let operation_contract = PackageOperationContractInput::relation(
+                package,
+                &form,
+                relation.clone(),
+                claim.clone(),
+                input,
+                self.limits.position_limit,
+            )
+            .map_err(|fact| {
+                PackageRunError::Pending(PendingPackageFamily {
+                    request_index: Some(index),
+                    family: PendingFamily::OperationContractRequirementRecord,
+                    node: Some(declaration.clone()),
+                    note: Some(fact.to_owned()),
+                })
+            })?;
+            let extent = operation_contract.extent().ok_or_else(fault)?;
+            let candidates = tie(
+                self.registry.candidates(kind, named.as_ref()),
+                kind,
+                named.as_ref(),
+            );
+            let item = ClaimItem {
+                request_index: index,
+                claim,
+                kind,
+                extent,
+                backend: named,
+                candidates: candidate_list(&candidates),
+                options: options(selection, backend_options),
+                form: None,
+            };
+            let unrouted = selection.unrouted_beyond_sampling();
+            return Ok(Resolution::Claim(
+                Box::new(ResolvedClaim {
+                    item,
+                    claim_name: name.to_owned(),
+                    candidates,
+                    subject: own_subject,
+                    unrouted,
+                }),
+                RelationRoute::OperationContract(operation_contract),
+            ));
+        }
         let candidates = self.registry.restrict_to_timing(
             if kind == Capability::TemporalSatisfaction {
                 fsl_route::request::requirement_candidates(
@@ -3062,12 +3309,12 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 subject: own_subject,
                 unrouted,
             }),
-            Box::new(PackageRelationSubject::new(
+            RelationRoute::Temporal(Box::new(PackageRelationSubject::new(
                 input,
                 relation,
                 self.binding.clone(),
                 self.limits,
-            )),
+            ))),
         ))
     }
 
@@ -3717,8 +3964,12 @@ impl<'a> WorkInputs<'_, 'a> {
     /// over its package form, a derived deadlock-freedom item over the
     /// package route's input, and any other kind its unadapted item.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-940-AC-53")]
+    #[implements("FR-940-AC-54")]
+    #[implements("FR-940-AC-55")]
     fn item(&self, route: Option<Route<'a>>, negotiated: &NegotiatedItem) -> AnalyzeItem<'a> {
         let item = &negotiated.item;
+        let operation_contract_route = matches!(route.as_ref(), Some(Route::OperationContract(_)));
         let temporal_kind = match &item.form {
             Some(ItemForm::Temporal(form)) => form.item_kind,
             Some(
@@ -3877,6 +4128,36 @@ impl<'a> WorkInputs<'_, 'a> {
             {
                 subject.configured(form.clone()).item(item.request_index)
             }
+            (_, Some(Route::OperationContract(input)))
+                if item.kind == Capability::OperationContract
+                    && negotiated.disposition.target().is_some_and(|backend| {
+                        backend.id().as_str() == crate::contract_check::manifest::BACKEND_ID
+                    }) =>
+            {
+                let (selection, simulation) = input.into_parts();
+                match simulation {
+                    Some(simulation) => {
+                        let binding = (*self.binding).clone();
+                        crate::contract_check::package_simulation_item(
+                            item.request_index,
+                            item.claim.clone(),
+                            selection,
+                            simulation,
+                            super::super::request::simulation(
+                                &self.input.input(),
+                                &binding,
+                                &self.limits,
+                            ),
+                            item.options.max_cases,
+                        )
+                    }
+                    None => crate::contract_check::package_step_relation_item(
+                        item.request_index,
+                        item.claim.clone(),
+                        selection,
+                    ),
+                }
+            }
             // FR-489's tie routed the invariant over the model subject to
             // EN-1 (FR-625, FR-951), as on the source route.
             (_, Some(Route::StateClause(_)))
@@ -3893,7 +4174,7 @@ impl<'a> WorkInputs<'_, 'a> {
                         | ItemForm::Hybrid(_)
                         | ItemForm::Composition(_),
                     )
-                    | None => super::super::TemporalItem::default(),
+                    | None => self.limits.engines.temporal_item(),
                 };
                 PackageInvariantSubject::new(
                     PackageItemInputs {
@@ -3976,6 +4257,7 @@ impl<'a> WorkInputs<'_, 'a> {
             _ => AnalyzeItem::unadapted(item.request_index, item.kind, family),
         };
         let expected = match &item.form {
+            _ if operation_contract_route => Some(crate::contract_check::manifest::BACKEND_ID),
             _ if matches!(
                 item.kind,
                 Capability::GlobalConformance

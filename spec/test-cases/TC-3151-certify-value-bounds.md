@@ -19,7 +19,7 @@ alike, that settlement checks the pairing, and that the long-run form, which
 has no dyadic method, settles a typed incomplete result.
 
 Scope: FR-1042-AC-2 to FR-1042-AC-5, FR-1042-AC-7 to FR-1042-AC-14, FR-1042-AC-25 to
-FR-1042-AC-30 and FR-203-AC-9.
+FR-1042-AC-30, FR-1042-AC-33 and FR-203-AC-9.
 
 ## Test Procedure
 
@@ -63,6 +63,10 @@ FR-1042-AC-30 and FR-203-AC-9.
 17. Offer numeric quantile bound documents, in each role, where activation is
     unreachable (FR-1043 "Forms and documents"), and settle measure bounds
     over two initial states.
+18. Over AC-25's acyclic chain without a workload, offer the `lower` claim-side
+    and `upper` counterpart for the every-scheduler minimum `>= rational(2,5)`
+    claim; then offer the `upper` claim-side and `lower` counterpart for the
+    every-scheduler maximum `<= rational(3,5)` claim.
 
 Tag the tests `#[trace("TC-3151", "FR-1042-AC-n")]`.
 
@@ -108,6 +112,8 @@ Tag the tests `#[trace("TC-3151", "FR-1042-AC-n")]`.
 - Step 15: every one rejected `Malformed` at `kind`.
 - Step 16: `InequalityFails` at the initial key, the first activated state the
   tight actions reach; accepted.
+- Step 18: all four documents are accepted for their stated claim-side or
+  counterpart role.
 - Step 17: `InequalityFails` at the initial key. Over two initial states each
   `<= c` quantile settles `unsupported` from the dyadic interval and from exact
   values, and no claim settles `proved`.

@@ -2613,6 +2613,9 @@ pub(crate) struct Typer<'a> {
     scope: &'a Scope,
     source_owner: Option<fsl_foundation::source::provenance::RawSourceRef>,
     complete_value: bool,
+    /// Protocol captures still check divisor definedness before a profile
+    /// refusal, as required by FR-381's total-initializer rule.
+    protocol_capture_definedness: bool,
     /// The derived StateModel family of a helper function body.
     model_family: bool,
     signatures: &'a Signatures,
@@ -3360,6 +3363,7 @@ impl<'a> Typer<'a> {
             scope,
             source_owner: None,
             complete_value: scope.complete_value,
+            protocol_capture_definedness: false,
             model_family: false,
             signatures,
             context: None,
@@ -3523,6 +3527,11 @@ impl<'a> Typer<'a> {
 
     pub(crate) fn with_complete_value(mut self, complete_value: bool) -> Self {
         self.complete_value = complete_value;
+        self
+    }
+
+    pub(crate) fn with_protocol_capture_definedness(mut self) -> Self {
+        self.protocol_capture_definedness = true;
         self
     }
 
