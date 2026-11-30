@@ -1538,6 +1538,7 @@ impl RunError {
     }
 
     #[ix_trace_rs::string_edge]
+    #[implements("FR-621-AC-17", "FR-254-AC-17")]
     fn refusal_document(&self, operation: fsl_replay::Operation) -> fsl_replay::OutcomeDocument {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
 
