@@ -711,38 +711,39 @@ fn implicit_reference_upcast_keeps_its_target_and_argument_through_the_strict_re
         body["result_type"]
     );
     assert_eq!(body["arguments"].as_array().unwrap().len(), 1);
-    let function = graph_nodes(&package)
-        .iter()
-        .find(|node| node["declaration"]["qualified_name"] == serde_json::json!(["invoke"]))
-        .expect("the source function is declared");
-    let parameters = function["body"]["members"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|member| member["name"] == "parameters")
-        .expect("function parameter bindings")["value"]["members"]
-        .as_array()
-        .unwrap();
-    assert_eq!(parameters.len(), 2);
-    assert_eq!(body["arguments"][0], parameters[1]);
-    let supertype_parameter = graph_nodes(&package)
-        .iter()
-        .find(|node| node["node_id"] == parameters[0]["target"])
-        .unwrap();
-    assert_eq!(body["result_type"], supertype_parameter["semantic_type"]);
+    let parameter = |name: &str| {
+        graph_nodes(&package)
+            .iter()
+            .find(|node| {
+                node["node_tag"] == "value"
+                    && node["semantic_form"] == "parameter"
+                    && node["body"]["members"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|member| member["name"] == "name" && member["value"]["value"] == name)
+            })
+            .unwrap_or_else(|| panic!("the emitted {name} parameter"))
+    };
+    let argument = parameter("a");
+    let receiver = parameter("self");
+    assert_eq!(body["arguments"][0]["target"], argument["node_id"]);
+    assert_ne!(argument["semantic_type"], body["result_type"]);
+    assert_eq!(body["result_type"], receiver["semantic_type"]);
     let dispatch = graph_nodes(&package)
         .iter()
         .find(|node| node["body"]["operation"]["identity"] == "filament.op.model.dispatch_call")
         .expect("the source dispatch is emitted");
-    assert_eq!(dispatch["body"]["arguments"][0], parameters[0]);
+    assert_eq!(
+        dispatch["body"]["arguments"][0]["target"],
+        receiver["node_id"]
+    );
     assert_eq!(
         dispatch["body"]["arguments"][1]["target"],
         upcasts[0]["node_id"]
     );
 
-    let identity_source = case
-        .source
-        .replace("Reference<M::Gadget>", "Reference<M::Widget>");
+    let identity_source = case.source.replace("self.child", "self.same");
     let inputs = pool_with(case.documents);
     let identity = try_compile_and_read("identity-upcast", &identity_source, &inputs).unwrap();
     assert!(!emitted_operations(&identity).contains("filament.op.reference.upcast"));
@@ -750,16 +751,16 @@ fn implicit_reference_upcast_keeps_its_target_and_argument_through_the_strict_re
     for (name, source) in [
         (
             "downcast",
-            identity_source.replace("r.accept(a)", "r.acceptChild(a)"),
+            identity_source.replace("self.accept(a)", "self.acceptChild(a)"),
         ),
-        (
-            "unrelated",
-            case.source
-                .replace("Reference<M::Gadget>", "Reference<M::Rock>"),
-        ),
+        ("unrelated", case.source.replace("self.child", "self.other")),
     ] {
         let refusal = try_compile_and_read(name, &source, &inputs).unwrap_err();
         assert_eq!(refusal.stage, "check", "{name}: {refusal:?}");
+        assert!(
+            refusal.detail.contains("IllTyped(TypeMismatch)"),
+            "{name}: {refusal:?}"
+        );
     }
 }
 

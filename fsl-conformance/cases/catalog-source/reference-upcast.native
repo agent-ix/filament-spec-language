@@ -3,6 +3,6 @@ profile v = "filament.model.complete/v1";
 model M = "catalog/reference-upcast";
 body Accept using v on M::Widget::accept(x) { true }
 body AcceptChild using v on M::Widget::acceptChild(x) { true }
-function invoke using v(r: Reference<M::Widget>, a: Reference<M::Gadget>): Boolean pure {
-  r.accept(a)
+invariant Invoke using v on M::Widget at current {
+  let a = self.child in self.accept(a)
 }
