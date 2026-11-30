@@ -18,7 +18,7 @@
 //! - every type of `filament-contract-model`: any type path rooted at that
 //!   crate, bar its `ADDRESSING_TYPES`.
 //!
-//! A fieldless enum (closed vocabulary such as `StateClauseKind`) is outside
+//! A fieldless enum (closed vocabulary such as `QuantifierKind`) is outside
 //! the set, and so is configuration: a type a `pub` free function of those
 //! crates (a pre-check stage) takes as a parameter and no such function's
 //! return type names, even when a stage output holds it (`fsl_cst::Limits`,
@@ -1346,7 +1346,7 @@ mod tests {
     #[test]
     #[trace("TC-745", "FR-270-AC-2")]
     fn tc_745_planted_reconstruction_fails_the_gate() {
-        let parse = "fn plant(graph: &fsl_semantics::check::CheckedGraph) {\n    \
+        let parse = "fn plant(graph: &fsl_semantics::CheckedGraph) {\n    \
                      let _ = fsl_cst::parse_source(&qsl3309_parser_context, source, limits);\n}\n";
         assert_eq!(
             scan_planted(&[(EVAL_PLANT, parse)]),
@@ -1570,7 +1570,7 @@ mod tests {
         let look_alikes = [
             (
                 EVAL_PLANT,
-                "use fsl_forms::StateClauseKind;\npub fn plant(k: StateClauseKind) {}\n",
+                "use fsl_forms::QuantifierKind;\npub fn plant(k: QuantifierKind) {}\n",
             ),
             (
                 REPLAY_PLANT,

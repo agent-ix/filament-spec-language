@@ -12,7 +12,7 @@ use crate::analyze::document::{ActivatedRoleMember, ActivatedRolePopulation};
 use filament_eval::FamilyOutcome;
 use filament_exact::{FieldValue, Integer, Meter, Outcome, ScalarLimits, Value, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_forms::ChannelDelivery;
+use filament_semantic_value::protocol::ChannelDelivery;
 use fsl_semantics::check::ProtocolNodeId;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
@@ -984,7 +984,9 @@ fn validate_population(
         .controls
         .controls
         .iter()
-        .filter(|control| control.kind == fsl_forms::ProtocolNodeKind::Branch)
+        .filter(|control| {
+            control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Branch
+        })
         .flat_map(|control| {
             let node = format!("{}::{}", protocol.name, control.path.join("::"));
             protocol.owners.iter().filter_map(move |owner| {
@@ -1119,7 +1121,8 @@ fn has_fanout_scope(protocol: &CheckedProtocol) -> bool {
     protocol.controls.controls.iter().any(|control| {
         matches!(
             control.kind,
-            fsl_forms::ProtocolNodeKind::Case | fsl_forms::ProtocolNodeKind::Branch
+            filament_semantic_value::protocol::ProtocolNodeKind::Case
+                | filament_semantic_value::protocol::ProtocolNodeKind::Branch
         ) && !fanout_roles_under(
             protocol,
             &format!("{}::{}", protocol.name, control.path.join("::")),
@@ -1183,7 +1186,8 @@ fn validate_closure_premises(
         for control in &protocol.controls.controls {
             if !matches!(
                 control.kind,
-                fsl_forms::ProtocolNodeKind::Case | fsl_forms::ProtocolNodeKind::Branch
+                filament_semantic_value::protocol::ProtocolNodeKind::Case
+                    | filament_semantic_value::protocol::ProtocolNodeKind::Branch
             ) {
                 continue;
             }
@@ -2749,22 +2753,22 @@ fn assess_obligations(
             for position in order {
                 if sends.contains(&position) {
                     let capacity = match channel.capacity {
-                        fsl_semantics::check::ChannelCapacity::Literal(value) => {
+                        filament_semantic_value::protocol::ChannelCapacity::Literal(value) => {
                             usize::try_from(value).ok()
                         }
-                        fsl_semantics::check::ChannelCapacity::Symbolic(_) => None,
+                        filament_semantic_value::protocol::ChannelCapacity::Symbolic(_) => None,
                     };
                     if let Some(capacity) = capacity {
                         if queue.len() >= capacity {
                             match channel.overflow {
-                                fsl_semantics::check::ChannelOverflow::Reject
-                                | fsl_semantics::check::ChannelOverflow::Block => {
+                                filament_semantic_value::protocol::ChannelOverflow::Reject
+                                | filament_semantic_value::protocol::ChannelOverflow::Block => {
                                     violated = Some(RecordingCause::Unexpected);
                                     witness.push(position);
                                     break;
                                 }
-                                fsl_semantics::check::ChannelOverflow::Loss(
-                                    fsl_semantics::check::LossSelector::Head,
+                                filament_semantic_value::protocol::ChannelOverflow::Loss(
+                                    filament_semantic_value::protocol::LossSelector::Head,
                                 ) => {
                                     if let Some(oldest) = queue.first().copied() {
                                         dropped.insert(oldest);
@@ -2774,15 +2778,15 @@ fn assess_obligations(
                                         continue;
                                     }
                                 }
-                                fsl_semantics::check::ChannelOverflow::Loss(
-                                    fsl_semantics::check::LossSelector::Tail,
+                                filament_semantic_value::protocol::ChannelOverflow::Loss(
+                                    filament_semantic_value::protocol::LossSelector::Tail,
                                 ) => {
                                     if let Some(newest) = queue.pop() {
                                         dropped.insert(newest);
                                     }
                                 }
-                                fsl_semantics::check::ChannelOverflow::Loss(
-                                    fsl_semantics::check::LossSelector::New,
+                                filament_semantic_value::protocol::ChannelOverflow::Loss(
+                                    filament_semantic_value::protocol::LossSelector::New,
                                 ) => {
                                     dropped.insert(position);
                                     continue;
@@ -2814,7 +2818,7 @@ fn assess_obligations(
             if violated.is_none()
                 && matches!(
                     channel.capacity,
-                    fsl_semantics::check::ChannelCapacity::Symbolic(_)
+                    filament_semantic_value::protocol::ChannelCapacity::Symbolic(_)
                 )
                 && max_occupancy > 0
             {
@@ -2879,7 +2883,7 @@ fn assess_obligations(
             || channel.delivery == ChannelDelivery::Unknown
             || matches!(
                 channel.capacity,
-                fsl_semantics::check::ChannelCapacity::Symbolic(_)
+                filament_semantic_value::protocol::ChannelCapacity::Symbolic(_)
             )
         {
             (RecordingVerdict::Pending, None)
@@ -3022,7 +3026,7 @@ fn add_fanout_control_obligations(
     let on_each = protocol.on_each;
     let instances = recording_instances(document);
     for control in &protocol.controls.controls {
-        if control.kind != fsl_forms::ProtocolNodeKind::Branch {
+        if control.kind != filament_semantic_value::protocol::ProtocolNodeKind::Branch {
             continue;
         }
         let node = format!("{}::{}", protocol.name, control.path.join("::"));

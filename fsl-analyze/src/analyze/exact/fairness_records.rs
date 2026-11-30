@@ -63,7 +63,10 @@ pub fn admit_fair_profile(
             ..
         } => {
             fair && profile.is_some_and(|profile| {
-                fsl_eval::automaton::QualifiedBoundedMonitor::supports(formula.formula(), profile)
+                fsl_eval::automaton::QualifiedBoundedMonitor::supports(
+                    &formula.formula().evaluator_view(),
+                    fsl_semantics::evaluator::temporal_profile(profile),
+                )
             }) && matches!(
                 formula
                     .formula()
@@ -87,7 +90,7 @@ pub fn admit_fair_profile(
 /// The claim's fairness set as canonical record octets, strictly ascending.
 ///
 /// # Errors
-/// As [`fair_records`].
+/// As `fair_records`.
 #[cfg(feature = "test-support")]
 #[implements("FR-201-AC-48")]
 pub fn fairness_records(

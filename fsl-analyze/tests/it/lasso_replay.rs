@@ -13,12 +13,12 @@
 
 use crate::lasso_support::bounded_fixture;
 use filament_exact::{Cancel, NodeKey};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::model_subject::ModelLetters;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSystem};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_replay::{
     replay_model_trace_with_temporal_selections, settle_model_check, CertificateRequest,
     DisagreementCause, InconclusiveCause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,

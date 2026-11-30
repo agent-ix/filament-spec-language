@@ -184,7 +184,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         Self::build(owner.input(), input, cancel).map(|system| Self { system })
     }
 
-    /// [`super::check_probability_certificate_document`] over this subject.
+    /// `check_probability_certificate_document` over this subject.
     ///
     /// # Errors
     /// The checker's document refusals.
@@ -206,7 +206,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         )
     }
 
-    /// [`super::check_probability_certificate_document_as`] over this subject.
+    /// `check_probability_certificate_document_as` over this subject.
     ///
     /// # Errors
     /// The checker's document refusals.
@@ -257,7 +257,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         )
     }
 
-    /// [`super::check_claim_exact_reachability`] over this subject;
+    /// `check_claim_exact_reachability` over this subject;
     /// `claims` must be the list this subject's system was built from.
     ///
     /// # Errors
@@ -282,11 +282,11 @@ impl<'p> ProbabilityCheckSubject<'p> {
         )
     }
 
-    /// [`super::check_timed_chain_refutation`] over this subject: the
+    /// `check_timed_chain_refutation` over this subject: the
     /// refuting chain of an expected-elapsed claim (FR-922 "Behavior").
     ///
     /// # Errors
-    /// As [`super::check_timed_chain_refutation`].
+    /// As `check_timed_chain_refutation`.
     #[allow(clippy::too_many_arguments)]
     pub fn check_timed_chain_refutation(
         &self,
@@ -300,12 +300,12 @@ impl<'p> ProbabilityCheckSubject<'p> {
         super::check_timed_chain_refutation(&self.system, claims, item, bytes, limits, cancel, work)
     }
 
-    /// [`super::reproduce_timed_chain_refutation`] over this subject: the
+    /// `reproduce_timed_chain_refutation` over this subject: the
     /// checker's acceptance of the chain as the token a `refuted` record is
     /// built from.
     ///
     /// # Errors
-    /// As [`super::check_timed_chain_refutation`].
+    /// As `check_timed_chain_refutation`.
     pub fn reproduce_timed_chain_refutation(
         &self,
         claims: Claims<'_>,
@@ -331,7 +331,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
     /// alone (ADR-038 RL-7).
     ///
     /// # Errors
-    /// As [`super::document::timed_certificate_route`].
+    /// As `timed_certificate_route`.
     #[cfg(feature = "test-support")]
     pub fn timed_certificate_route(
         &self,
@@ -428,7 +428,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         item: &ObligationIdentity,
         bytes: &[u8],
         limits: ProbabilityDocumentLimits,
-        identity: fsl_foundation::IdentityLimits,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
         cancel: &Cancel,
     ) -> Check {
         super::check_long_run_probability_certificate_with_identity(
@@ -479,7 +479,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         bytes: &[u8],
         limits: ProbabilityDocumentLimits,
         cancel: &Cancel,
-        identity: fsl_foundation::IdentityLimits,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Check {
         super::check_cyclic_mdp_probability_certificate_with_identity(
             &self.system,
@@ -492,7 +492,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         )
     }
 
-    /// [`super::replay_on_each_witness`] over this subject.
+    /// `replay_on_each_witness` over this subject.
     ///
     /// # Errors
     /// The checker's document refusals.
@@ -634,7 +634,11 @@ impl<'p> ProbabilityCheckSubject<'p> {
         work: Option<&WorkScope>,
     ) -> Replay {
         super::witness::replay_undefined_owned(
-            self.system.input().probabilistic.claims(),
+            self.system
+                .input()
+                .source_probabilistic
+                .ok_or(ProbabilityWitnessError::Refused)?
+                .claims(),
             &self.system,
             item,
             witness,
@@ -657,7 +661,13 @@ impl<'p> ProbabilityCheckSubject<'p> {
         item: &ObligationIdentity,
         cancel: &Cancel,
     ) -> Result<Option<ExactProbabilityCertificateCheck>, ProbabilityDocumentError> {
-        if !std::ptr::eq(self.system.input().probabilistic.claims(), claims) {
+        let source_claims = self
+            .system
+            .input()
+            .source_probabilistic
+            .ok_or(ProbabilityDocumentError::IdentityMismatch)?
+            .claims();
+        if !std::ptr::eq(source_claims, claims) {
             return Err(ProbabilityDocumentError::IdentityMismatch);
         }
         let claim = bind_claim(claims, item, cancel).map_err(ProbabilityDocumentError::from)?;

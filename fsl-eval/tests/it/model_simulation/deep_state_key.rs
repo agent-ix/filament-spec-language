@@ -147,7 +147,8 @@ fn state_key_bytes(through_public_api: bool) -> Vec<u8> {
             system
                 .state_key(
                     state,
-                    fsl_foundation::IdentityLimits::default().with_input_bytes(1 << 30),
+                    filament_semantic_value::identity_limits::IdentityLimits::default()
+                        .with_input_bytes(1 << 30),
                 )
                 .expect("the key encodes")
                 .0
@@ -200,7 +201,7 @@ fn encode_state(
 ) -> Result<Vec<u8>, fsl_eval::simulation::model::ModelKeyError> {
     system.state_key_bytes_with_budget(
         state,
-        fsl_foundation::IdentityLimits::default().with_input_bytes(bound),
+        filament_semantic_value::identity_limits::IdentityLimits::default().with_input_bytes(bound),
         &mut RawKeyBudget::unlimited(),
         &Cancel::new(),
     )
@@ -253,7 +254,11 @@ fn identity_input_bytes_accepts_the_full_u64_range_and_uses_the_exact_bound() {
     on_stack(512 * 1024, || {
         with_deep_state(|system, state, world| {
             let expected = expected_state_key(world);
-            assert!(expected.len() > fsl_foundation::DEFAULT_IDENTITY_INPUT_BYTES as usize);
+            assert!(
+                expected.len()
+                    > filament_semantic_value::identity_limits::DEFAULT_IDENTITY_INPUT_BYTES
+                        as usize
+            );
             let key = encode_state(system, state, u64::MAX).expect("u64::MAX admits the key");
             assert_eq!(key, expected);
 

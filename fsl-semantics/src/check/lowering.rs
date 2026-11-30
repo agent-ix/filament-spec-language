@@ -8401,8 +8401,8 @@ fn carried_quantity_operands(aggregate: &AggregateTerm) -> Vec<filament_exact::P
 /// An integer interval in canonical text (FSpec FR-322 "Formula intervals"):
 /// `steps:<lo>..<hi>`, `steps:<lo>..inf` for an open end. An unbounded
 /// operator has no interval operand.
-fn interval_spelling(interval: fsl_foundation::bound::TemporalInterval) -> String {
-    use fsl_foundation::bound::TemporalUpper;
+fn interval_spelling(interval: filament_semantic_value::bound::TemporalInterval) -> String {
+    use filament_semantic_value::bound::TemporalUpper;
     match interval.upper() {
         TemporalUpper::Finite(upper) => format!("steps:{}..{upper}", interval.lower()),
         TemporalUpper::Open => format!("steps:{}..inf", interval.lower()),

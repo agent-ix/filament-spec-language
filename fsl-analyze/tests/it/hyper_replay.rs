@@ -71,7 +71,10 @@ fn take(world: &World, state: &ModelSimState, input: i64) -> (ModelStep, ModelSi
         })
         .expect("step(i) is enabled");
     let post_state = system
-        .state_key(&next, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &next,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .expect("a key")
         .0
         .into();
@@ -151,7 +154,7 @@ fn a_counterexample_that_breaks_a_replay_rule_is_refused() {
     step.post_state = system
         .state_key(
             &system.initial()[1],
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .expect("a key")
         .0
@@ -844,7 +847,10 @@ fn a_witness_replay_follows_the_post_state_a_nondeterministic_step_took() {
         .filter(|(transition, _)| *transition == first.transition)
         .map(|(_, state)| {
             system
-                .state_key(&state, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .expect("a key")
                 .1
         })
@@ -1308,7 +1314,10 @@ fn a_projected_prefix_that_is_bad_early_reproduces_at_the_position_that_fixes_it
                 .find(|(transition, _)| transition.operation().contains("/Vault/mix\""))
                 .expect("mix is enabled");
             let post_state = system
-                .state_key(&next, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &next,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .expect("a key")
                 .0
                 .into();

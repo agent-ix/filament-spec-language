@@ -8,6 +8,7 @@ use filament_exact::{
     Cancel, CancelCause, Integer, IntegerDecimalBudget, LimitKind, Meter, Reservation,
     ReservationDenied,
 };
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_analyze::analyze::{
     admit_expected_reward_subject, admit_expected_reward_subject_with_identity, claim_binding,
     claim_identity,
@@ -17,7 +18,7 @@ use fsl_analyze::exact_probabilistic::{
 };
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
-use fsl_foundation::{BackendId, IdentityLimits, RequestIndex, Setting};
+use fsl_foundation::{BackendId, RequestIndex, Setting};
 use fsl_replay::{
     IncompleteCause, ModelCheckLimit, OutcomeItem, ProbabilityDocumentError,
     ProbabilityKeyAdmission, TerminalRecord,
@@ -132,7 +133,10 @@ fn producer_bounds_larger_candidate_keys_after_a_small_initial_key() {
         let system = ModelSystem::new(world.subject().simulation).unwrap();
         let initial = system.initial().pop().unwrap();
         let initial_bytes = system
-            .state_key(&initial, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &initial,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .unwrap()
             .0
             .len() as u64;
@@ -402,7 +406,10 @@ fn full_product_parse_staging_and_output_share_the_raw_key_storage_scope() {
     let key = encode(limits().storage_bytes, &mut measured).unwrap();
     assert!(measured > 0);
     let raw = system
-        .state_key(&initial, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .unwrap()
         .0;
     let expected = fsl_replay::ProbabilityProductKey::for_model_state(reference, &raw).unwrap();
@@ -462,7 +469,10 @@ fn full_product_reservation_phase_polls_actual_requested_and_deadline_causes() {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let initial = system.initial().pop().unwrap();
     let raw = system
-        .state_key(&initial, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .unwrap()
         .0;
     let binding = claim_binding(&system, world.claim("Lower")).unwrap();

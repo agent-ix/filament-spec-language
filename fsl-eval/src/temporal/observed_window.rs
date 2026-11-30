@@ -14,8 +14,8 @@ use filament_eval::{Evaluation, FamilyOutcome, FamilyResult};
 use filament_exact::{Meter, ObjectReference, Outcome, Rational, Value};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::CheckedExpression;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::source::CheckedExpression;
 
 use super::observed::HoldsStop;
 use super::window::{WindowRead, WindowSource};

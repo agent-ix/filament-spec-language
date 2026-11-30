@@ -19,7 +19,7 @@ no stored measurements or past results are comparison inputs.
 | Direct assignments: `mc/frame_candidates/assignments` (swap and step, solved and enumerated) | `make bench-frame_candidates` | `benches/frame_candidates.rs` | `src/mc/frame_candidates.rs` |
 | Protocol reach `reach/workers` at 1, 2, 4 and all workers | `make bench-reach` | `benches/reach.rs` | `src/mc.rs`, `src/world.rs` |
 | Canonical state-key encoding `key/encode` | `make bench-key` | `benches/key.rs` | `src/mc.rs`, `src/world.rs` |
-| EN-4 Okamoto sampling `en4/sample` | `make bench-en4` | `benches/en4.rs` | `src/mc.rs`, `src/world.rs` |
+| EN-4 Okamoto sampling `en4/sample` at 1, 2, 4 and all available workers | `make bench-en4` | `benches/en4.rs` | `src/mc.rs`, `src/world.rs` |
 | Package emit/read and end-to-end replay request | `make bench-package` | `benches/package.rs` | `src/package.rs`, `src/world.rs` |
 | Counts, refusal boundaries, one-shot large inputs and peak RSS | `make bench-probe` | `src/bin/fsl-bench-probe.rs` | all of the above |
 
@@ -247,13 +247,21 @@ and under `make bench-probe` (`fsl-bench-probe mc <axis> <sizes>`).
 | `mc/observation` (`observation`) | `observation(R)`: a two-state model beside `R` unrelated object types and populations in the same domain package | seconds per call |
 | `reach/workers` (`reach_1`, `reach_2`, `reach_4`, `reach_all`) | `protocol(b)`: `b` parallel attempts of one operation, reached under `Sc` with 1, 2, 4 and all available workers | seconds per call; states and edges per second |
 | `key/encode` (`encode`) | `keys(n, f)`: a state of `n` objects of `f` integer fields | seconds per call; key bytes |
-| `en4/sample` (`sample`) | `service(eps)`: the `Service` model, `P95` by Okamoto, indifference `eps` in ten-thousandths; 400, 120 and 48 draw about 10^3, 10^4 and 10^5 samples | seconds per call; samples per second |
+| `en4/sample` (`sample`) | `service(eps)`: the `Service` model, `P95` by Okamoto, indifference `eps` in ten-thousandths; each 400, 120 and 48 case runs with 1, 2, 4 and all available workers, drawing about 10^3, 10^4 and 10^5 samples | seconds per call; samples per second |
 
 The probe reports, per run, states, edges and samples with their rates over
 the timed run (building the input is excluded) and peak RSS. `fsl-bench-probe
 mc-marginal <axis> <small sizes> -- <large sizes>` runs the small input and
 then the large one in one process and prints the peak RSS the large run added
 per state it added; peak RSS is monotone, so the pair must ascend.
+
+The QSL-1911 engine probe is a separate, untimed diagnostic. Run
+`cargo run --locked -j 4 -p fsl-bench --features engine-probe --bin
+fsl-bench-probe -- mc-engine-probe <safety|liveness> <objects> <values>` to
+report engine-observed atom evaluations per admitted product state and raw
+liveness expansions per distinct model key. It uses two atoms and reports the
+raw counts and denominators alongside those ratios; `n/a` means the
+denominator was zero.
 
 Peak RSS prints a number on Linux (`VmHWM`) and macOS (`getrusage(RUSAGE_SELF)`
 through nix's safe API). Darwin reports `ru_maxrss` in bytes; the probe converts
@@ -292,3 +300,25 @@ instance and quotients by the subgroup that fixes it. For `n` interchangeable
 rings of `k` values that is `k * C(k + n - 2, n - 1)` states (18 at 3x3), not
 the 10 orbits of the full group, and two objects reduce nothing. A
 `symmetric` size therefore measures this reduced graph.
+
+### Canonical identity diagnostics
+
+With the default-off `engine-probe` feature, `fsl-bench-probe
+mc-identity-probe <state_graph|state_graph_symmetric|liveness|encode> <n> <k>`
+runs the existing axis once with the caller-owned `ModelCheckProbe`.
+For `encode`, `k` is the field count and the probe reads the same initial
+identity twice. Ordinary Criterion builds omit the feature and the model
+input contains no observer field.
+
+The snapshot separates whole raw-state writes by the unmetered provider,
+caller-budgeted provider and tree-based `ModelKey` encoder. These count writer
+attempts, including refusals, rather than individual JSON events or identity
+leaf-cache writes. Transition counts are transition-order memo misses;
+symmetry counts are object sort-key writes, not whole-state identities.
+The raw counters include renamed states produced by nontrivial symmetry.
+Object sort-key counts are reported separately. Product framing counts are writes in liveness's `encoded_key` method on
+product-key cache misses; they are not raw-state writes. Completed raw model
+expansions and their emitted successor counts include revisits before
+explorer deduplication. The returned `Work` reports the engine's stored graph
+or product states and edges separately. Existing generator fingerprints are
+not engine encode counts.

@@ -16,6 +16,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, CancelCause, Meter, ScalarLimits};
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
@@ -31,7 +32,7 @@ use fsl_replay::{
     ProofCertificate, ResultLabel, RunStats, SettlementBasis, SmtEncodingLimits,
     TemporalCertificateCheck, TerminalValue,
 };
-use fsl_semantics::check::{FormulaNodeId, TemporalClauseNode};
+use fsl_semantics::check::TemporalClauseNode;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -776,7 +777,10 @@ fn state_key_of(fixture: &Fixture, phase: u8) -> fsl_eval::simulation::StateKey 
     }
     {
         let (bytes, _) = system
-            .state_key(&state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("encodes");
         fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
     }
@@ -1101,7 +1105,10 @@ fn a_guarded_each_activation_has_its_own_acceptance_set_in_the_certificate() {
         .1;
     let one_zero = {
         let (bytes, _) = system
-            .state_key(&updated, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &updated,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("encodes");
         fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
     };
@@ -1120,7 +1127,10 @@ fn a_guarded_each_activation_has_its_own_acceptance_set_in_the_certificate() {
 
     let initial = {
         let (bytes, _) = system
-            .state_key(&start, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &start,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("encodes");
         fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
     };

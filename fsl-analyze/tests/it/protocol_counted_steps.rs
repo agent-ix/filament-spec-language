@@ -9,7 +9,9 @@
 //! same claim forms on the product with the claim's counted monitor.
 
 use crate::protocol_counted_support::tp3;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::ProtocolItem;
 use fsl_analyze::model_check::{
     check_model, check_protocol, ModelCheckRequest, ProtocolCheckRequest,
@@ -24,7 +26,6 @@ use fsl_eval::temporal::{
     evaluate_at, AtomReading, LetterStop, TemporalLetters, TemporalOutcome, TemporalPosition,
     TemporalTrace,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     check_protocol_closure, replay_protocol_trace_with_temporal_selections, settle_protocol_check,
@@ -34,7 +35,7 @@ use fsl_replay::{
     ProofCertificate, ProtocolCertificateRequest, ProtocolTraceSubject, ReplayLimits, ResultLabel,
     TemporalCertificateCheck, TemporalCounterexample, TerminalValue,
 };
-use fsl_semantics::check::{CheckedTemporalClause, FormulaNodeId};
+use fsl_semantics::check::CheckedTemporalClause;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 
@@ -430,7 +431,7 @@ impl Behaviour {
     fn at(&self, clause: &CheckedTemporalClause, position: u64) -> TemporalOutcome {
         let len = u64::try_from(self.states.len()).expect("a small trace");
         evaluate_at(
-            clause,
+            &clause.evaluator_view(),
             TemporalTrace::Finite { len },
             TemporalPosition::new(position),
             &mut self.letters(),
@@ -1198,7 +1199,8 @@ pub(crate) struct CellAtoms {
 
 impl CellAtoms {
     pub(crate) fn of(clause: &CheckedTemporalClause, reads: &[fn(i64) -> bool]) -> Self {
-        let automaton = fsl_eval::automaton::translate(clause, 256).expect("the clause translates");
+        let automaton = fsl_eval::automaton::translate(&clause.evaluator_view(), 256)
+            .expect("the clause translates");
         assert_eq!(automaton.atoms().len(), reads.len(), "one reading per atom");
         Self {
             atoms: automaton.atoms().to_vec(),
@@ -1325,10 +1327,16 @@ fn walked_before_violation(
         identity.over().expect("an over node"),
         "c",
     )];
-    let context = StateContext::clause(clause, identity.occurrence().clone(), binding);
-    let keys = SafetyStates::clause(clause, &context, SubjectKind::Protocol).expect("translates");
-    let mut monitor = Monitor::bad_prefix(translate_counted(clause, 256).expect("translates"), 256)
-        .expect("a safety automaton");
+    let evaluator_clause = clause.evaluator_view();
+    let context = StateContext::clause(&evaluator_clause, identity.occurrence().clone(), binding);
+    let keys = SafetyStates::clause(&evaluator_clause, &context, SubjectKind::Protocol)
+        .expect("translates");
+    let evaluator_clause = clause.evaluator_view();
+    let mut monitor = Monitor::bad_prefix(
+        translate_counted(&evaluator_clause, 256).expect("translates"),
+        256,
+    )
+    .expect("a safety automaton");
     let uncounted = monitor.automaton().uncounted();
     let letter = |state: &ProtocolState<Sc>, counted: bool| {
         let model = system.atom_state(state).into_owned();

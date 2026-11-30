@@ -11,8 +11,8 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use filament_exact::Integer;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{ClockRole, TaskAutomaton, TaskProductSystem};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_replay::{
     CertEdge, CertNode, DivergenceWitness, DivergentTarget, TaskClockCeiling,
     TaskDiagonalConstraint, TaskDiagonalOperator, TaskProductCertificate, TaskQueueBound,
@@ -91,7 +91,7 @@ pub fn no_release_task_product_certificate(
             }
         }
     }
-    let rows = TaskQueueBound::from_checked_task_set(product.plan().task_set)
+    let rows = TaskQueueBound::from_evaluator_task_set(product.plan().task_set)
         .ok_or(super::ZoneCheckRefusal::Fault("source-closure-queues"))?;
     let mut certificate = proof.proving(obligation);
     certificate.task_product = TaskProductCertificate::closed_no_release_product(rows);
@@ -180,7 +180,7 @@ fn member(
     automaton: &TaskAutomaton<'_, '_, '_>,
     graph: &SymbolicGraph,
 ) -> Option<TaskProductCertificate> {
-    let rows = TaskQueueBound::from_checked_task_set(automaton.product().plan().task_set)?;
+    let rows = TaskQueueBound::from_evaluator_task_set(automaton.product().plan().task_set)?;
     let clocks = automaton.clocks();
     let mut ceilings = Vec::new();
     for (index, clock) in clocks.iter().enumerate() {

@@ -6,13 +6,13 @@
 use std::collections::BTreeSet;
 
 use filament_exact::Meter;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::smt::{
     encode_hyper_script, HyperScriptRequest, Refusal, SmtEncodingLimits, SmtEncodingRefusal,
     SmtQueryKind,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_semantics::check::{CheckedHyperClause, HyperForm};
 use ix_trace_rs::implements;
 
@@ -283,8 +283,9 @@ pub fn encode_hyper_query(
         meter,
         encoding,
     } = request;
+    let evaluator_clause = clause.evaluator_view();
     let script = encode_hyper_script(HyperScriptRequest {
-        clause,
+        clause: &evaluator_clause,
         subjects,
         instance,
         meter,

@@ -52,7 +52,10 @@ fn system(fixture: &Fixture) -> ModelSystem<'_> {
 fn key_of(system: &ModelSystem<'_>, state: &ModelSimState) -> StateKey {
     StateKey::from_canonical_bytes(
         system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("the state encodes")
             .0,
     )
@@ -270,7 +273,7 @@ fn the_native_admit_entry_refuses_a_closure_lasso_at_its_alphabet() {
     let Err(ReplayRefusal::ModelTrace(refusal)) = fsl_replay::evaluate_model_trace(
         &system,
         &payload,
-        &fixture.clauses[0],
+        &fixture.clauses[0].evaluator_view(),
         &letters,
         UNLIMITED,
     ) else {

@@ -702,7 +702,7 @@ pub enum UnavailabilityCause {
         /// The selected claim's checked-package `{declaration, occurrence}`
         /// (FR-498); `None` for a claim checked outside an assembled
         /// package, which keeps the span as its locus.
-        claim: Option<fsl_foundation::source::provenance::OccurrenceKey>,
+        claim: Option<filament_semantic_value::provenance::OccurrenceKey>,
         /// The member path of the unsupported part of the claim (FSL FR-498):
         /// FSL's own; the FSpec FR-331 wire locus stays `{node, occurrence}`.
         member: Option<fsl_semantics::check::ClaimMemberPath>,
@@ -3098,6 +3098,141 @@ mod tests {
         }
     }
 
+    /// A completed verdict with no test and no witness.
+    fn verdict_of(decision: crate::statistical::Decision) -> StatisticalVerdict {
+        use crate::statistical::{
+            Confidence, Coverage, StatisticalBasis, StatisticalMethod, StatisticalProvenance,
+        };
+        use filament_exact::{Integer, Rational};
+        use filament_semantic_value::selection::DefinitionRef;
+
+        let half = Rational::new(Integer::one(), Integer::from(2_u64)).unwrap();
+        StatisticalVerdict {
+            decision,
+            bound: crate::statistical::VerdictBound {
+                form: crate::statistical::ClaimForm::Probability,
+                comparison: crate::statistical::BoundComparison::GreaterOrEqual,
+                threshold: half.clone(),
+                level: None,
+            },
+            estimate: None,
+            interval: None,
+            quantile: None,
+            basis: StatisticalBasis {
+                method: StatisticalMethod::Okamoto,
+                delay_grid_bits: None,
+                confidence: Confidence::new(half.clone(), half.clone(), half.clone()).unwrap(),
+                samples: 0,
+                draws: 0,
+                tests: 0,
+                alpha_per_test: half.clone(),
+                beta_per_test: half,
+                coverage: Coverage::FiniteSample,
+            },
+            provenance: StatisticalProvenance {
+                seed: 0,
+                sampler: DefinitionRef::new("test", "sampler").unwrap(),
+                timed_horizon: None,
+                delay_grid_bits: None,
+                max_sample_steps: None,
+                tests: Vec::new(),
+            },
+            tests: Vec::new(),
+            witnesses: Vec::new(),
+        }
+    }
+
+    /// The spelled JSON a verdict holds per witness counts toward the
+    /// reader bound: a bound that admits the verdict without it refuses the
+    /// same verdict with it, naming exactly its bytes.
+    #[trace("TC-178", "FR-069-AC-4")]
+    #[test]
+    fn a_spelled_witness_counts_toward_the_reader_bound() {
+        use crate::statistical::{Decision, SampledWitness, WitnessValue};
+
+        let witness = |wire: Option<serde_json::Value>| SampledWitness {
+            test: 0,
+            trace: 0,
+            steps: Vec::new(),
+            path_probability: filament_exact::Rational::new(
+                filament_exact::Integer::one(),
+                filament_exact::Integer::one(),
+            )
+            .expect("one"),
+            value: WitnessValue::Event(false),
+            end: None,
+            wire: wire.map(Ok),
+        };
+        let provider = |wire: Option<serde_json::Value>| {
+            let mut verdict = verdict_of(Decision::Rejected);
+            verdict.witnesses = vec![witness(wire)];
+            source(vec![TerminalRecord::from_value(
+                RequestIndex::new(0),
+                TerminalValue::Measured(Box::new(verdict)),
+            )])
+        };
+        // `{"text":"` and `"}` are 11 bytes around 4096 more.
+        let spelled = serde_json::json!({"text": "x".repeat(4096)});
+        let bare = provider(None);
+        let limits = ReplayLimits::default().with_input_bytes(
+            u64::try_from(measured_encoded_bytes(&bare)).expect("a small record"),
+        );
+
+        assert!(read_backend_provider_envelope(&bare, limits).is_ok());
+        assert_eq!(
+            read_backend_provider_envelope(&provider(Some(spelled)), limits),
+            Err(ProofResultRefusal::BoundExceeded(BoundExceeded {
+                bound: limits.input_bytes,
+                actual: u128::from(limits.input_bytes) + 4107,
+            }))
+        );
+    }
+
+    /// The spelled `over` binding a verdict holds per test counts toward the
+    /// reader bound as well.
+    #[trace("TC-178", "FR-069-AC-4")]
+    #[test]
+    fn a_spelled_test_binding_counts_toward_the_reader_bound() {
+        use crate::statistical::{Decision, TestProvenance, TraceRange};
+
+        let provider = |binding_wire: Option<serde_json::Value>| {
+            let mut verdict = verdict_of(Decision::Rejected);
+            verdict.provenance.tests = (0..2)
+                .map(|index| TestProvenance {
+                    index,
+                    initial: 0,
+                    binding: None,
+                    reference: None,
+                    binding_wire: binding_wire.clone(),
+                    traces: TraceRange {
+                        first: 0,
+                        step: 2,
+                        count: 0,
+                    },
+                })
+                .collect();
+            source(vec![TerminalRecord::from_value(
+                RequestIndex::new(0),
+                TerminalValue::Measured(Box::new(verdict)),
+            )])
+        };
+        // `{"text":"` and `"}` are 11 bytes around 4096 more, once per test.
+        let spelled = serde_json::json!({"text": "x".repeat(4096)});
+        let bare = provider(None);
+        let limits = ReplayLimits::default().with_input_bytes(
+            u64::try_from(measured_encoded_bytes(&bare)).expect("a small record"),
+        );
+
+        assert!(read_backend_provider_envelope(&bare, limits).is_ok());
+        assert_eq!(
+            read_backend_provider_envelope(&provider(Some(spelled)), limits),
+            Err(ProofResultRefusal::BoundExceeded(BoundExceeded {
+                bound: limits.input_bytes,
+                actual: u128::from(limits.input_bytes) + 2 * 4107,
+            }))
+        );
+    }
+
     fn function_claim(assignments: Vec<CanonicalAssignment>) -> ScalarClaim {
         ScalarClaim::Function(Box::new(crate::ValueIdentity {
             obligation: crate::ObligationIdentity::new(crate::fixture_node(1), None, 0),
@@ -3396,47 +3531,7 @@ mod tests {
                     .expect("FR-331 ResultValue entry is a string")
             })
             .collect();
-        let measured = |decision| {
-            use crate::statistical::{
-                Confidence, Coverage, StatisticalBasis, StatisticalMethod, StatisticalProvenance,
-            };
-            use fsl_foundation::selection::DefinitionRef;
-
-            let half = Rational::new(Integer::one(), Integer::from(2_u64)).unwrap();
-            TerminalValue::Measured(Box::new(StatisticalVerdict {
-                decision,
-                bound: crate::statistical::VerdictBound {
-                    form: crate::statistical::ClaimForm::Probability,
-                    comparison: crate::statistical::BoundComparison::GreaterOrEqual,
-                    threshold: half.clone(),
-                    level: None,
-                },
-                estimate: None,
-                interval: None,
-                quantile: None,
-                basis: StatisticalBasis {
-                    method: StatisticalMethod::Okamoto,
-                    delay_grid_bits: None,
-                    confidence: Confidence::new(half.clone(), half.clone(), half.clone()).unwrap(),
-                    samples: 0,
-                    draws: 0,
-                    tests: 0,
-                    alpha_per_test: half.clone(),
-                    beta_per_test: half,
-                    coverage: Coverage::FiniteSample,
-                },
-                provenance: StatisticalProvenance {
-                    seed: 0,
-                    sampler: DefinitionRef::new("test", "sampler").unwrap(),
-                    timed_horizon: None,
-                    delay_grid_bits: None,
-                    max_sample_steps: None,
-                    tests: Vec::new(),
-                },
-                tests: Vec::new(),
-                witnesses: Vec::new(),
-            }))
-        };
+        let measured = |decision| TerminalValue::Measured(Box::new(verdict_of(decision)));
         let cases = [
             (
                 "proved",
@@ -3766,7 +3861,7 @@ mod tests {
     #[test]
     fn retained_witness_path_cannot_bypass_envelope_bound() {
         use filament_exact::{Origin, Role, Value};
-        use fsl_foundation::source::provenance::OccurrenceKey;
+        use filament_semantic_value::provenance::OccurrenceKey;
         use fsl_foundation::witness::{RuntimeValuePath, ValuePathStep, ValuePathSubject};
 
         let occurrence = OccurrenceKey::new(
@@ -3872,7 +3967,7 @@ mod tests {
     #[test]
     fn retained_field_growth_increases_measured_size() {
         use filament_exact::{Integer, Origin, Role, Value};
-        use fsl_foundation::source::provenance::OccurrenceKey;
+        use filament_semantic_value::provenance::OccurrenceKey;
         use fsl_foundation::witness::{RuntimeValuePath, ValuePathStep, ValuePathSubject};
 
         fn replay_source(replay: ReplayResult) -> BackendProviderSource {

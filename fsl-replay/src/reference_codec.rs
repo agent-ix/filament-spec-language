@@ -1758,7 +1758,7 @@ impl<'a> Admission<'a> {
             quire_canonical::Error::ReservationDenied { .. } => ModelKeyError::Denied,
             error => ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::of(
                 &error,
-                fsl_foundation::IdentityLimits {
+                filament_semantic_value::identity_limits::IdentityLimits {
                     input_bytes: limits.max_bytes(),
                 },
             )),

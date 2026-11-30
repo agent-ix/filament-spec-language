@@ -8,6 +8,7 @@
 //! rows a recipe package carries, built from their wire form.
 
 use filament_exact::{ChargePoint, LimitKind, Meter, ScalarLimits};
+use filament_checked::model::temporal::FormulaNodeId;
 use fsl_eval::temporal::evidence::{
     CallMeter, ClauseSelection, ClauseStop, ClauseWork, EvidenceCounter, EvidenceStop,
     EvidenceUsage, IdentityBuilder, IdentityMember, MemberEncoder, MismatchedDimension, NodeReach,
@@ -18,7 +19,7 @@ use fsl_eval::temporal::{
     TemporalTrace,
 };
 use fsl_package::{CheckedNodeId, CheckedSelection, ClockConfiguration, TemporalBinding};
-use fsl_semantics::check::{FormulaNodeId, SCALAR_LIMITS_UNLIMITED};
+use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 

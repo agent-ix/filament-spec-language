@@ -550,7 +550,7 @@ pub struct PackageDeclarations {
     /// FR-091-AC-22: the profile selection each source function's `using`
     /// alias resolved to, by index into [`Self::functions`]. A function
     /// with no `using` alias, or built by hand, has no entry.
-    pub function_selections: BTreeMap<usize, fsl_foundation::selection::ProfileSelection>,
+    pub function_selections: BTreeMap<usize, fsl_foundation::selection::AuthoredProfileSelection>,
     /// FR-104: the unit's state clauses in declaration order, each header
     /// name resolved by the FR-091 assembler. Clauses and functions share
     /// one selection namespace (FR-109).
@@ -571,13 +571,13 @@ pub struct PackageDeclarations {
     /// each as S2 built it, for the `TemporalTrace` family's `check`.
     pub temporal_clauses: Vec<super::temporal_clause::TemporalDeclaration>,
     /// FR-304: the unit's `abstraction` declarations in declaration order,
-    /// each as S2 built it, for `CheckedGraph::abstraction`.
+    /// each as S2 built it, for `FslCheckedGraph::abstraction`.
     pub abstractions: Vec<fsl_forms::AbstractionDeclarationForm>,
     /// FSpec FR-490: the unit's `guarantee` declarations in declaration
-    /// order, each as S2 built it, for `CheckedGraph::implementation_guarantees`.
+    /// order, each as S2 built it, for `FslCheckedGraph::implementation_guarantees`.
     pub guarantees: Vec<fsl_forms::GuaranteeDeclarationForm>,
     /// FSpec FR-491: the unit's `compose` declarations in declaration order,
-    /// each as S2 built it, for `CheckedGraph::compositions`.
+    /// each as S2 built it, for `FslCheckedGraph::compositions`.
     pub compositions: Vec<fsl_forms::CompositionDeclarationForm>,
     /// FR-311, FR-392: the unit's `random`, `reward`, `workload` and
     /// `probabilistic` declarations in declaration order, each as S2 built
@@ -617,7 +617,7 @@ pub struct PackageDeclarations {
     pub time_sources: Vec<super::temporal_clause::ModelTimeSource>,
     /// FR-110, FR-186: every header profile selection of the unit, in source
     /// order, for a `probabilistic` claim's `using` alias to resolve against.
-    pub profile_selections: Vec<fsl_foundation::selection::ProfileSelection>,
+    pub profile_selections: Vec<fsl_foundation::selection::AuthoredProfileSelection>,
     /// FR-171, FR-172: the unit's `hyper` clauses and `relation`s in
     /// declaration order, each as S2 built it, for the `TemporalTrace`
     /// family's `check`.
@@ -684,13 +684,13 @@ pub struct PackageDeclarations {
     pub selected_views: BTreeMap<String, crate::model::normalize::EffectiveView>,
     /// The byte limit every node identity of this package encodes under
     /// (`identity.input_bytes`), carried from the assembly that built it.
-    pub identity: fsl_foundation::IdentityLimits,
+    pub identity: filament_semantic_value::identity_limits::IdentityLimits,
 }
 
 impl PackageDeclarations {
     /// These declarations, to be checked without refusing a timed model's
     /// clocks, time invariants or urgency as not emitted, so the S3 value
-    /// (`CheckedGraph::timed_models`) stays testable until S4 writes it
+    /// (`FslCheckedGraph::timed_models`) stays testable until S4 writes it
     /// (FR-230).
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
@@ -701,7 +701,7 @@ impl PackageDeclarations {
 
     /// These declarations, to be checked without refusing a `refinement`
     /// declaration as not emitted, so the S3 value
-    /// (`CheckedGraph::refinements`) stays testable until S4 writes it
+    /// (`FslCheckedGraph::refinements`) stays testable until S4 writes it
     /// (FR-135).
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
@@ -791,7 +791,7 @@ impl PackageDeclarations {
     pub fn fixture_with_selected_models(
         source: fsl_foundation::source::provenance::RawSourceRef,
         package_name: impl Into<String>,
-        identity: fsl_foundation::IdentityLimits,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
         selected: crate::model::intake::SelectedModels,
     ) -> Self {
         let crate::model::intake::SelectedModelsParts {
@@ -819,7 +819,7 @@ impl PackageDeclarations {
     pub fn new(
         source: fsl_foundation::source::provenance::RawSourceRef,
         package_name: impl Into<String>,
-        identity: fsl_foundation::IdentityLimits,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Self {
         Self {
             model_inputs: None,
@@ -1234,7 +1234,7 @@ impl<'a> SourceScope<'a> {
     pub(crate) fn model_selection(
         &self,
         alias: &str,
-    ) -> Option<&'a crate::model::domain_package::DomainPackageRef> {
+    ) -> Option<&'a filament_checked::model::domain_package::DomainPackageRef> {
         self.scope.model_spellings.selection(self.source, alias)
     }
 
@@ -1253,7 +1253,7 @@ impl<'a> SourceScope<'a> {
 
 impl Drop for Scope {
     fn drop(&mut self) {
-        let mut pending: Vec<Arc<super::CheckedGraph>> = std::mem::take(&mut self.imports)
+        let mut pending: Vec<Arc<super::FslCheckedGraph>> = std::mem::take(&mut self.imports)
             .into_values()
             .map(|import| import.graph)
             .collect();
@@ -1337,6 +1337,16 @@ impl FormedUnits {
         for unit in &self.0 {
             scope.form(unit.clone());
         }
+    }
+
+    /// Copy the identified units into the source-free form used by evaluators.
+    #[implements("FR-400-AC-2")]
+    pub fn evaluator_view(&self) -> filament_checked::model::function::FormedUnits {
+        filament_checked::construct::formed_units(self.0.clone())
+    }
+
+    pub(crate) fn as_slice(&self) -> &[IdentifiedUnit] {
+        &self.0
     }
 }
 
@@ -2084,7 +2094,10 @@ impl Scope {
 
     /// The checked graph of the admitted import exporting `callee`, where an
     /// imported call to that structural function identity is evaluated.
-    pub fn imported_graph(&self, callee: &filament_exact::NodeKey) -> Option<&super::CheckedGraph> {
+    pub fn imported_graph(
+        &self,
+        callee: &filament_exact::NodeKey,
+    ) -> Option<&super::FslCheckedGraph> {
         self.imports
             .values()
             .find(|import| import.view.exports().any(|(_, node)| node == callee))
@@ -2482,6 +2495,100 @@ impl Scope {
     pub fn dispatch_operations(&self) -> &[DispatchOperation] {
         &self.dispatch_operations
     }
+
+    /// Build the bounded, source-free scope view consumed by evaluators.
+    #[implements("FR-400-AC-2")]
+    pub fn evaluator_view(&self) -> filament_checked::model::scope::CheckedScopeView {
+        use filament_checked::construct;
+        use filament_checked::model::dispatch::DispatchOperation as EvaluatorDispatchOperation;
+
+        let enums = self
+            .enums
+            .iter()
+            .map(|binding| {
+                construct::checked_enum_binding(
+                    binding.name.clone(),
+                    binding.declaration.declaration().key(),
+                    binding.declaration.declaration().is_ordered(),
+                    binding.members.clone(),
+                )
+            })
+            .collect();
+        let variant_types = self
+            .variant_types
+            .iter()
+            .map(|variant| {
+                let cases = variant
+                    .cases()
+                    .iter()
+                    .map(|case| {
+                        construct::checked_variant_case(
+                            case.key(),
+                            case.name().to_owned(),
+                            case.variant(),
+                        )
+                    })
+                    .collect();
+                construct::checked_variant_type(
+                    variant.key(),
+                    variant.name().to_owned(),
+                    variant.declaration().clone(),
+                    variant.node(),
+                    cases,
+                )
+            })
+            .collect();
+
+        let composites = self.types.composites().collect::<Vec<_>>();
+        let mut record_slots = BTreeMap::new();
+        for value_type in &composites {
+            let declaration = value_type.key();
+            for read_type in &composites {
+                let read_declaration = read_type.key();
+                if !self
+                    .types
+                    .composite_conforms(declaration.clone(), read_declaration.clone())
+                {
+                    continue;
+                }
+                let filament_semantic_value::declaration::CompositeShape::Record(fields) =
+                    read_type.shape()
+                else {
+                    continue;
+                };
+                for field in fields {
+                    let field = RecordField::new(read_declaration.clone(), field.name());
+                    if let Some(slot) = self.record_slot(declaration.clone(), &field) {
+                        record_slots.insert((declaration.clone(), field), slot);
+                    }
+                }
+            }
+        }
+        let dispatch_operations = self
+            .dispatch_operations
+            .iter()
+            .map(|operation| EvaluatorDispatchOperation {
+                receiver_type: operation.receiver_type.clone(),
+                member: operation.member.clone(),
+                parameters: operation.parameters.clone(),
+                required_arity: operation.required_arity,
+                result: operation.result.clone(),
+                selected_operation_owner: operation.selected_operation_owner.clone(),
+                selected_operation: operation.selected_operation.clone(),
+                table: operation.table,
+            })
+            .collect();
+        construct::checked_scope_view(
+            self.types.clone(),
+            variant_types,
+            enums,
+            self.operations.evaluator_view(),
+            record_slots,
+            self.ieee_profile.is_some(),
+            self.enum_member_index().clone(),
+            dispatch_operations,
+        )
+    }
 }
 
 pub(crate) fn source_import_key(
@@ -2872,7 +2979,7 @@ pub(crate) struct StateContext {
     pub(crate) parent_projections:
         BTreeMap<filament_semantic_value::declaration::FieldRef, (ValueType, Presence)>,
     /// The clause kind.
-    pub(crate) kind: fsl_forms::StateClauseKind,
+    pub(crate) kind: filament_semantic_value::temporal::StateClauseKind,
     /// The operation's name, for a `pre` or `post` clause.
     pub(crate) operation: Option<String>,
     /// The operation designator exactly as written in the state clause
@@ -3016,6 +3123,7 @@ fn mismatch(location: &Location) -> SemanticCheckRefusal {
     SemanticCheckRefusal::ill_typed(location, IllTypedCause::TypeMismatch)
 }
 
+#[implements("FR-495-AC-6", "FR-495-AC-9")]
 fn operand_mismatch(
     location: &Location,
     operator: fsl_forms::BinaryOperator,
@@ -4935,6 +5043,7 @@ impl<'a> Typer<'a> {
     #[implements("FR-104-AC-13")]
     #[implements("FR-104-AC-16")]
     #[implements("FSpec-FR-140-AC-7")]
+    #[implements("FR-495-AC-6", "FR-495-AC-9")]
     fn arithmetic(
         &mut self,
         operator: ArithmeticOperator,
@@ -5006,8 +5115,14 @@ impl<'a> Typer<'a> {
                         CheckCause::ProfileProhibitedOperator(BinaryOperator::Divide),
                     ));
                 }
-                Some(_) => return Err(mismatch(location)),
-                None => return Err(mismatch(location)),
+                Some(_) | None => {
+                    return Err(operand_mismatch(
+                        location,
+                        BinaryOperator::Divide,
+                        left_type,
+                        right_type,
+                    ));
+                }
             },
             (l, r, _) if is_integer(l) && is_integer(r) => {
                 // `Divide` is taken by the preceding arm; naming it here keeps
@@ -7355,7 +7470,7 @@ mod source_scope_tests {
     use ix_trace_rs::trace;
 
     use super::*;
-    use crate::model::domain_package::DomainPackageRef;
+    use filament_checked::model::domain_package::DomainPackageRef;
 
     fn source(identity: &str) -> RawSourceRef {
         RawSourceRef::new("repo".to_owned(), identity.to_owned()).expect("a source reference")

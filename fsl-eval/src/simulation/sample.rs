@@ -7,7 +7,7 @@
 use filament_exact::NodeKey;
 use filament_exact::ValueType;
 use filament_semantic_value::declaration::TypeEnvironment;
-use fsl_foundation::selection::DefinitionRef;
+use filament_semantic_value::selection::DefinitionRef;
 
 use crate::simulation::choice::{choose, ChoicePoint, Weights};
 use crate::simulation::expansion::{ExpansionStop, StateFindings};
@@ -16,7 +16,7 @@ use crate::simulation::key::{EncodingRefusal, StateKey};
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
 use crate::simulation::order::{expand, sorted_initial, Expanded, OrderedSuccessor};
 use crate::simulation::trace::{SampleProvenance, Step, StopReason, Trace};
-use fsl_foundation::IdentityLimits;
+use filament_semantic_value::identity_limits::IdentityLimits;
 
 /// The one generator `sample_request` runs (FR-101).
 const SAMPLER_IDENTITY: &str = "filament.simulation.sampler/v1";

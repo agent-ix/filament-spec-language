@@ -189,6 +189,7 @@ fn diagnostic(value: &Diagnostic) -> types::Diagnostic<'_> {
 #[implements("FR-026-AC-4")]
 #[implements("FR-267-AC-35")]
 #[implements("FR-267-AC-36")]
+#[implements("FR-267-AC-37")]
 #[ix_trace_rs::string_edge]
 pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_json::Error> {
     let (stage, details) = match &error.cause {
@@ -583,11 +584,17 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         stage,
         code: error.cause.code().as_str(),
         cause: match &error.cause {
+            // FSpec FR-500 "One edition": every route's edition refusal has
+            // this one cause, whichever layer found it.
+            _ if error.cause.code() == fsl_foundation::Code::UnknownEdition => {
+                Some("unsupported-selection")
+            }
+            RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
             RunCause::AnalyzePackage { cause, .. } => cause.as_deref(),
             RunCause::Spine(failure) => failure.refusal.cause(),
             RunCause::Replay(failure) => {
                 if replay_unknown_edition_details(&failure.refusal).is_some() {
-                    None
+                    Some("unsupported-selection")
                 } else {
                     failure.refusal.cause()
                 }
@@ -1497,7 +1504,7 @@ mod tests {
         use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
         use fsl_semantics::model::refusal::OfferedSelection;
 
-        let expected = fsl_semantics::model::domain_package::DomainPackageRef {
+        let expected = filament_checked::model::domain_package::DomainPackageRef {
             identity: "test/orders".to_owned(),
         };
         let model = RunError {

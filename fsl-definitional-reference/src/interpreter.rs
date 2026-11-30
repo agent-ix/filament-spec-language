@@ -6,9 +6,9 @@ use std::collections::BTreeMap;
 use filament_checked::node::{Arithmetic, Connective, NodeKind, OrderedKind};
 use filament_contract_model::{CheckedFieldScope, CheckedFrameModification};
 use filament_exact::{Rational, Value};
-use fsl_semantics::check::{
-    CheckedGraph, CheckedNode, StateClauseKind, StatePredicate, TimedModel,
-};
+use filament_semantic_value::temporal::StateClauseKind;
+use fsl_semantics::check::{CheckedNode, StatePredicate, TimedModel};
+use fsl_semantics::CheckedGraph;
 
 use crate::{ReferenceRefusal, TinyMdp};
 

@@ -10,12 +10,12 @@
 //! settlement and its replay.
 
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem,
 };
 use fsl_eval::simulation::protocol::{classify_accesses, ProtocolTransition, ResolvedMemory};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{

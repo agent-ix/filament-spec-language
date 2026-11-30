@@ -141,6 +141,7 @@ fn model_test_error(error: fsl_eval::simulation::model::ModelBasedTestRefusal) -
     }
 }
 
+#[implements("FSpec-FR-190-AC-38", "FSpec-FR-190-AC-41")]
 fn partition_record(
     partition: &fsl_eval::simulation::model::ModelBoundaryPartition,
 ) -> wire::model_based_test_result::Partition {
@@ -208,6 +209,23 @@ fn partition_record(
     }
 }
 
+/// The `{node, occurrence}` locus of the occurrence of `node` at `origin`.
+/// The document type is shared with the contract checker; the members are
+/// derived here, not with the checker's own builder (FR-1051).
+fn document_locus(
+    node: &filament_exact::NodeKey,
+    origin: &filament_exact::Origin,
+) -> fsl_replay::contract_check::DocumentLocus {
+    use fsl_replay::contract_check::{DocumentLocus, DocumentOccurrence};
+    DocumentLocus {
+        node: wire::model_based_test_result::NodeId(node.clone()),
+        occurrence: DocumentOccurrence {
+            role: origin.role().to_string(),
+            ordinal: origin.ordinal(),
+        },
+    }
+}
+
 /// FSpec FR-485 "Counterexample": the `contract-counterexample` of a refuted
 /// operation contract clause with no implementation binding, so its
 /// obligation is `definedness` and `bound` is false.
@@ -217,7 +235,7 @@ fn contract_counterexample_record(
 ) -> Result<wire::model_based_test_result::Counterexample> {
     use fsl_replay::contract_check::{
         ContractCounterexampleDocument, ContractCounterexampleTag, ContractExecutionDocument,
-        ContractObligation, DocumentArgument, DocumentLocus,
+        ContractObligation, DocumentArgument,
     };
     use wire::model_based_test_result::{Counterexample, NodeId};
     let clause = result
@@ -235,7 +253,7 @@ fn contract_counterexample_record(
     Ok(Counterexample::Contract(ContractCounterexampleDocument {
         kind: ContractCounterexampleTag::ContractCounterexample,
         obligation: ContractObligation::Definedness,
-        violated: DocumentLocus::new(clause, claim),
+        violated: document_locus(clause, claim),
         bound: false,
         executions: vec![ContractExecutionDocument {
             operation: Some(NodeId(anchor.clone())),
@@ -342,10 +360,9 @@ fn retained_record(
 fn undefined_cause_record(
     undefined: &fsl_eval::simulation::model::ModelBasedUndefined,
 ) -> wire::model_based_test_result::Cause {
-    use fsl_replay::contract_check::DocumentLocus;
     wire::model_based_test_result::Cause::UndefinedEvaluation {
         at: wire::model_based_test_result::UndefinedWhere {
-            locus: DocumentLocus::new(undefined.locus.node(), undefined.locus.origin()),
+            locus: document_locus(undefined.locus.node(), undefined.locus.origin()),
         },
         cause: fsl_replay::undefined_reason(&undefined.cause).to_owned(),
     }
@@ -353,6 +370,7 @@ fn undefined_cause_record(
 
 /// The FR-331 cause of a record, `None` for a cause FR-190 states as a
 /// diagnostic instead.
+#[implements("FSpec-FR-190-AC-35")]
 fn cause_record(
     cause: &fsl_eval::simulation::model::ModelBasedTestCause,
 ) -> Option<wire::model_based_test_result::Cause> {
@@ -394,7 +412,12 @@ fn cause_record(
     "FSpec-FR-190-AC-23",
     "FSpec-FR-190-AC-27",
     "FSpec-FR-190-AC-28",
-    "FSpec-FR-190-AC-31"
+    "FSpec-FR-190-AC-29",
+    "FSpec-FR-190-AC-31",
+    "FSpec-FR-190-AC-33",
+    "FSpec-FR-190-AC-37",
+    "FSpec-FR-190-AC-39",
+    "FSpec-FR-190-AC-40"
 )]
 pub(super) fn result_record(
     result: &fsl_eval::simulation::model::ModelBasedTestResult,
@@ -690,8 +713,12 @@ pub(super) fn prepare(
             return Err(refuse("clause", "invalid-value"));
         }
         if callable.parameters.iter().any(|(_, value_type)| {
-            value_type != &filament_exact::ValueType::Integer
-                && !matches!(value_type, filament_exact::ValueType::Int(_))
+            !matches!(
+                value_type,
+                filament_exact::ValueType::Integer
+                    | filament_exact::ValueType::Int(_)
+                    | filament_exact::ValueType::Text(_)
+            )
         }) {
             return Err(refuse("clause", "invalid-value"));
         }
@@ -753,9 +780,11 @@ pub(super) fn prepare(
     } else {
         None
     };
-    let sampler =
-        fsl_foundation::selection::DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
-            .map_err(|error| invalid("model_based_test", format!("{error:?}")))?;
+    let sampler = filament_semantic_value::selection::DefinitionRef::new(
+        "agent-ix",
+        "filament.simulation.sampler/v1",
+    )
+    .map_err(|error| invalid("model_based_test", format!("{error:?}")))?;
     let request = fsl_eval::simulation::model::ModelBasedTestRequest {
         clause: Some(clause_identity),
         profile: sampler,
@@ -803,13 +832,273 @@ pub(super) fn prepare(
 
 #[cfg(test)]
 mod tests {
-    use super::undefined_cause_record;
-    use filament_exact::{NodeKey, Origin, PathSegment, Role, Undefined};
-    use fsl_eval::simulation::model::ModelBasedUndefined;
+    use super::{result_record, undefined_cause_record, wire};
+    use filament_exact::{Cancel, NodeKey, Origin, PathSegment, Role, Undefined, Value, ValueType};
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_eval::simulation::model::{
+        run_model_based_test, ExpansionLimits, ModelBasedTestRequest, ModelBasedTestResult,
+        ModelBasedTestSubject, ModelBasedUndefined, NativeAdmission, PopulationUniverse,
+        RootAdmission,
+    };
     use fsl_eval::temporal::UndefinedCause;
-    use fsl_foundation::source::provenance::OccurrenceKey;
+    use fsl_foundation::source::SourceIdentity;
+    use fsl_replay::spine::{DependencyInput, SpineLimits, SuppliedLibrary};
+    use fsl_semantics::model::intake::PackageInput;
     use ix_trace_rs::trace;
     use serde_json::json;
+
+    const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n";
+
+    /// The checked unit, its package named `app`, of `unit` over `packages`.
+    fn checked(
+        unit: &str,
+        packages: &PackageInput,
+        dependencies: &DependencyInput,
+    ) -> fsl_replay::spine::CheckedUnit {
+        let cancel = Cancel::new();
+        let identity = SourceIdentity::new("agent-ix", "app");
+        let limits = SpineLimits::default();
+        let parsed = fsl_replay::spine::parse(
+            &fsl_replay::spine::ParseRequest {
+                source: &identity,
+                path: "app.native",
+                bytes: unit.as_bytes(),
+            },
+            limits.source,
+            &cancel,
+        )
+        .expect("the unit parses")
+        .into_value();
+        let admitted = fsl_replay::spine::select(&parsed, packages, limits.model, &cancel)
+            .expect("the models admit")
+            .into_value();
+        fsl_replay::spine::check(
+            &parsed,
+            "app".to_owned(),
+            &admitted,
+            dependencies,
+            limits,
+            &cancel,
+        )
+        .expect("the unit checks")
+        .into_value()
+    }
+
+    /// The library entry's run of `clause` over `package`, seed 7.
+    fn run(
+        package: &fsl_package::CheckedPackage,
+        clause: NodeKey,
+        subject: Option<ModelBasedTestSubject<'_>>,
+        admission: &dyn RootAdmission,
+    ) -> ModelBasedTestResult {
+        let max_trace_length = subject.is_some().then_some(8);
+        run_model_based_test(
+            package,
+            &ModelBasedTestRequest {
+                clause: Some(clause),
+                profile: filament_semantic_value::selection::DefinitionRef::new(
+                    "agent-ix",
+                    "filament.simulation.sampler/v1",
+                )
+                .expect("the sampler"),
+                seed: 7,
+                max_cases: 10,
+                max_trace_length,
+                max_steps: u64::MAX,
+                max_value_bits: None,
+                subject,
+                expansion: ExpansionLimits {
+                    max_candidates: 1_000_000,
+                },
+                accounting: fsl_replay::spine::default_accounting(1_000_000),
+                normalization: Default::default(),
+                observation: Default::default(),
+                emit: fsl_package::EmitLimits::fixture(),
+                exploration: Default::default(),
+                position_limit: 10_000,
+            },
+            admission,
+            &Cancel::new(),
+        )
+        .expect("the run settles in a result record")
+    }
+
+    /// The record written for `result`, after the strict reader accepts it.
+    fn written(result: &ModelBasedTestResult) -> serde_json::Value {
+        let record = result_record(result, "app").expect("a record");
+        let record = serde_json::to_value(record).expect("a record is JSON");
+        let document = json!({"format": "native-model-based-test-result/1",
+            "model_based_test": record});
+        let bytes = fsl_foundation::canonical_json::encode(&document).expect("canonical");
+        wire::read_model_based_test_result(&bytes, fsl_replay::spine::NativeRunLimits::UNBOUNDED)
+            .expect("the strict reader accepts the written record");
+        record
+    }
+
+    /// FSpec FR-190-AC-29: a value clause of an imported library runs, with
+    /// `package` the checked package and `clause.package` the library.
+    #[trace("FSpec-TC-1600", "FSpec-FR-190-AC-29")]
+    #[test]
+    fn an_imported_value_clause_names_the_library_in_its_clause() {
+        let profile = "profile v = \"filament.value.complete/v1\";\n";
+        let dependencies = DependencyInput::new([SuppliedLibrary {
+            identity: "lib".to_owned(),
+            source: SourceIdentity::new("agent-ix", "lib"),
+            path: "lib.native".to_owned(),
+            bytes: format!(
+                "{HEADER}{profile}predicate Nonneg using v (q: Int[0, 3]): Boolean {{ q >= 0 }}\n"
+            )
+            .into_bytes(),
+        }])
+        .expect("dependency input");
+        let unit = checked(
+            &format!(
+                "{HEADER}{profile}import \"lib\" as l;\n\
+                 predicate Uses using v (q: Int[0, 3]): Boolean {{ l::Nonneg(q) }}\n"
+            ),
+            &fsl_semantics::model::intake::package_input([]).expect("no models"),
+            &dependencies,
+        );
+        let package = unit.package();
+        let clause = package
+            .dependencies()
+            .values()
+            .find_map(|library| {
+                let found = library.graph().callable("Nonneg")?;
+                Some(found.identity.clone())
+            })
+            .expect("the library declares Nonneg");
+        let result = run(package, clause, None, &NativeAdmission);
+        let record = written(&result);
+        assert_eq!(record["package"], "app", "{record}");
+        assert_eq!(record["clause"]["package"], "lib", "{record}");
+        assert_eq!(record["result"], "tested", "{record}");
+    }
+
+    /// An admission that accepts every value, so also the out-of-bound ones.
+    struct AcceptAll;
+
+    impl RootAdmission for AcceptAll {
+        fn parameter(&self, _: &ValueType, _: &Value) -> bool {
+            true
+        }
+
+        fn value(&self, _: &ValueType, _: &Value) -> bool {
+            true
+        }
+    }
+
+    /// The library entry's run over the spine model, from one `ConfigVersion`
+    /// at `versionNumber` 0, of the node `select` names in the unit whose one
+    /// clause is `post Step` on `attemptUpdate`.
+    fn spine_run(
+        select: impl FnOnce(&fsl_package::CheckedPackage) -> NodeKey,
+        admission: &dyn RootAdmission,
+    ) -> serde_json::Value {
+        let model: &[u8] =
+            include_bytes!("../../../examples/config-version/model.semantic-ir.json");
+        let packages =
+            fsl_semantics::model::intake::package_input([model]).expect("the spine model");
+        let unit = checked(
+            &format!(
+                "{HEADER}profile v = \"filament.model.complete/v1\";\n\
+                 model Config = \"example/config-version\";\n\
+                 post Step using v on Config::ConfigVersion::attemptUpdate {{ true }}\n"
+            ),
+            &packages,
+            &DependencyInput::default(),
+        );
+        let package = unit.package();
+        let snapshot = serde_json::to_vec(&json!({
+            "format": "filament.state.snapshot/v1",
+            "identity": {"authority": "agent-ix", "identity": "mbt-initial"},
+            "observation": "current",
+            "anchor": {"kind": "initialization", "name": "start"},
+            "model": {"identity": "example/config-version"},
+            "populations": [{"population": "ix://example/config-version/config_history",
+                "complete": true, "objects": [{"key": "c1",
+                    "type": "ix://example/config-version/ConfigVersion",
+                    "fields": {"versionNumber": {"integer": "0"},
+                        "parent": {"absent": {}}}}]}]
+        }))
+        .expect("a snapshot");
+        let initial =
+            fsl_replay::spine::SuppliedObservation::from_document("initial", snapshot.clone())
+                .expect("a snapshot document")
+                .reference;
+        let snapshots = fsl_semantics::model::observation::DocumentProvision::from([(
+            initial.clone(),
+            snapshot,
+        )]);
+        let subject = ModelBasedTestSubject {
+            packages: &packages,
+            snapshots: &snapshots,
+            initial: vec![initial],
+            universes: vec![PopulationUniverse {
+                population: filament_checked::key::DeclarationKey {
+                    package: "example/config-version".to_owned(),
+                    node: "ix://example/config-version/config_history".to_owned(),
+                },
+                keys: vec!["c1".to_owned()],
+            }],
+        };
+        written(&run(package, select(package), Some(subject), admission))
+    }
+
+    /// FSpec FR-190-AC-35: an admission that accepts an out-of-bound value of a
+    /// state model is written as the `tool-failure` cause.
+    #[trace("FSpec-TC-1600", "FSpec-FR-190-AC-35")]
+    #[test]
+    fn an_accepting_admission_is_written_as_a_tool_failure_cause() {
+        let record = spine_run(
+            |package| {
+                package
+                    .graph()
+                    .state_clause("Step")
+                    .expect("the Step clause")
+                    .identity()
+            },
+            &AcceptAll,
+        );
+        assert_eq!(record["result"], "failed", "{record}");
+        assert_eq!(
+            record["cause"],
+            json!({"type": "tool-failure", "defect": "oracle-disagreement"}),
+            "{record}"
+        );
+    }
+
+    /// FSpec FR-190-AC-37: the `frame` clause of an operation with no
+    /// implementation binding is written `unsupported`, with no `cause` and
+    /// the FSpec FR-485 "Frame" diagnostic.
+    #[trace("FSpec-TC-1600", "FSpec-FR-190-AC-37")]
+    #[test]
+    fn an_unbound_frame_clause_is_unsupported_with_the_frame_diagnostic() {
+        let record = spine_run(
+            |package| {
+                let graph = package.graph();
+                let declaring = graph
+                    .state_clause("Step")
+                    .and_then(|clause| clause.operation())
+                    .expect("Step names an operation")
+                    .declaring
+                    .clone();
+                graph
+                    .operation_anchor_of(declaring, "attemptUpdate")
+                    .expect("the operation anchor")
+            },
+            &NativeAdmission,
+        );
+        assert_eq!(record["result"], "unsupported", "{record}");
+        assert!(record.get("cause").is_none(), "{record}");
+        assert_eq!(record["cases"]["generated"], 0, "{record}");
+        let expected = br#"{"cause":"unsupported-requested-capability","code":"unsupported_projection","detail":{"form":"frame","kind":"operation-contract","reason":"no-contract-level-reading"}}"#;
+        assert_eq!(
+            fsl_foundation::canonical_json::encode(&record["diagnostic"]).expect("canonical"),
+            expected,
+            "{record}"
+        );
+    }
 
     /// FSpec FR-190-AC-31 (the writer's half): the cause of an undefined
     /// value clause is `where.locus`, the undefined expression's occurrence,

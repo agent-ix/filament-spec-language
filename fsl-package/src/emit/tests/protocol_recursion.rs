@@ -64,14 +64,14 @@ fn protocol_declarations_with_predicate(cyclic: bool, predicate: &str) -> String
     )
 }
 
-fn checked(text: &str) -> (fsl_semantics::check::CheckedGraph, String) {
+fn checked(text: &str) -> (fsl_semantics::CheckedGraph, String) {
     checked_with_limits(text, CheckingLimits::default())
 }
 
 fn checked_with_limits(
     text: &str,
     limits: CheckingLimits,
-) -> (fsl_semantics::check::CheckedGraph, String) {
+) -> (fsl_semantics::CheckedGraph, String) {
     let (graph, digest) =
         check_result(text, limits).unwrap_or_else(|refusals| panic!("unit checks: {refusals:?}"));
     (graph, digest)
@@ -80,10 +80,8 @@ fn checked_with_limits(
 fn check_result(
     text: &str,
     limits: CheckingLimits,
-) -> Result<
-    (fsl_semantics::check::CheckedGraph, String),
-    Vec<fsl_semantics::check::SemanticCheckRefusal>,
-> {
+) -> Result<(fsl_semantics::CheckedGraph, String), Vec<fsl_semantics::check::SemanticCheckRefusal>>
+{
     let packages = fsl_semantics::model::intake::package_input([SPINE_MODEL_DOCUMENT])
         .expect("the spine model document admits");
     let identity = package_identity(SPINE_MODEL_DOCUMENT);
@@ -516,10 +514,7 @@ fn mixed_cycle_text(checks: usize, protocol_first: bool) -> String {
     }
 }
 
-fn checked_large_text(
-    text: &str,
-    limits: CheckingLimits,
-) -> (fsl_semantics::check::CheckedGraph, String) {
+fn checked_large_text(text: &str, limits: CheckingLimits) -> (fsl_semantics::CheckedGraph, String) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let packages = fsl_semantics::model::intake::package_input([SPINE_MODEL_DOCUMENT])
         .expect("the spine model document admits");
@@ -561,7 +556,7 @@ fn checked_large_text(
 }
 
 fn recursion_group(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
 ) -> Vec<&fsl_semantics::check::SemanticNode> {
     graph
         .semantic_graph()
@@ -613,7 +608,7 @@ fn mixed_protocol_cycle_work_is_linear_and_uses_the_exact_budget() {
 
     let (function_first, _) = checked(&mixed_cycle_text(128, false));
     let (protocol_first, _) = checked(&mixed_cycle_text(128, true));
-    let identity = |graph: &fsl_semantics::check::CheckedGraph| {
+    let identity = |graph: &fsl_semantics::CheckedGraph| {
         recursion_group(graph)
             .iter()
             .map(|node| node.recursion().unwrap().anchor().clone())

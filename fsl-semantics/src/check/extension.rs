@@ -19,12 +19,12 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_forms::{
     BuiltinType, ClauseKind, ExprNode, ExpressionForm, ExtensionClauseForm, ExtensionForm,
     TypeFormHead,
 };
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::selection::DefinitionRef;
 use fsl_foundation::Span;
 use ix_trace_rs::string_edge;
 

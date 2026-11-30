@@ -3,6 +3,7 @@
 //! core. The bounded graph adapter below enumerates a checker-owned model
 //! graph through `fsl-eval::ModelSystem`; it does not consume analyzer output.
 
+use filament_checked::model::task::Workload;
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use fsl_semantics::check::Bound;
 use std::collections::VecDeque;
@@ -13,12 +14,29 @@ use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_semantics::check::{
-    CheckedProbabilisticClaim, ProbForm, ProbScheduler, ReachTarget, StatePredicate, Workload,
+    CheckedProbabilisticClaim, ProbForm, ProbScheduler, ReachTarget, StatePredicate,
 };
 use serde_json::{json, Value};
 
 use fsl_package::ObligationIdentity;
 use ix_trace_rs::implements;
+
+/// Whether the source claim slice names exactly the evaluator claims admitted
+/// by `system`, compared through the field-for-field projection used at
+/// checker assembly.
+pub(crate) fn claims_match_evaluator(
+    system: &ModelSystem<'_>,
+    claims: &[CheckedProbabilisticClaim],
+) -> bool {
+    let evaluator_claims = system.input().probabilistic.claims();
+    evaluator_claims.len() == claims.len()
+        && evaluator_claims
+            .iter()
+            .zip(claims)
+            .all(|(evaluator, source)| {
+                *evaluator == fsl_semantics::evaluator::probabilistic_claim(source)
+            })
+}
 
 mod bounded;
 mod key_admission;
@@ -128,7 +146,7 @@ impl ProbabilityProductKey {
     pub fn for_model_state_with_budget(
         binding: Option<&ObjectReference>,
         model_bytes: &[u8],
-        identity: fsl_foundation::IdentityLimits,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
         budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
         cancel: &Cancel,
     ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
@@ -162,7 +180,7 @@ impl ProbabilityProductKey {
         binding: Option<&ObjectReference>,
         model_bytes: &[u8],
         monitor: &fsl_eval::automaton::AutomatonStateKey,
-        identity: fsl_foundation::IdentityLimits,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
         budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
         cancel: &Cancel,
     ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
@@ -691,6 +709,16 @@ pub enum ExactProbabilityGraphError {
     InvalidDigitalKey,
     /// The model has no single initial state; this slice checks exactly one.
     UnsupportedInitial,
+    /// [`claim_binding`] over a subject with an empty `initial` list: the
+    /// instancing outcome, not an unsupported binding (FR-201 "Instancing
+    /// outcomes").
+    NoInitialState,
+    /// [`claim_binding`] over a subject with an initial state and no admitted
+    /// instance: the instancing outcome, not an unsupported binding.
+    NoInstance,
+    /// Records of the subject type one key as two object types:
+    /// `invalid_runtime_input/conflicting-identity`, a refusal.
+    ConflictingIdentity,
     /// The subject's `over` universe is unbounded: the claim requires a bound.
     RequiresBound,
     /// Classifying the subject's extent reached its node-count stage limit.
@@ -735,7 +763,10 @@ fn enumerate_model_graph<P: StatePredicate>(
 ) -> Result<CheckerGraph, ExactProbabilityGraphError> {
     let key_of = |state: &ModelSimState| {
         let (model_bytes, _) = system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
         product_key(binding, &model_bytes)
     };
@@ -893,6 +924,7 @@ enum ModelVisitPhase {
 /// nothing here, since the caller bounds `expand` by it, and `max_edges` still
 /// bounds the successors kept.
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-201-AC-67")]
 fn enumerate_model_graph_visiting<P: StatePredicate>(
     system: &ModelSystem<'_>,
     target: Option<&P>,
@@ -1168,7 +1200,7 @@ fn model_distributions_with_budget(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     workload: Option<&Workload>,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     admission: &mut ProbabilityKeyAdmission<'_>,
     cancel: &Cancel,
 ) -> Result<Vec<ModelDistribution>, ProbabilityDocumentError> {
@@ -1329,10 +1361,14 @@ pub(crate) fn check_claim_exact_reachability(
     max_edges: usize,
     cancel: &Cancel,
 ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
-    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+    if !claims_match_evaluator(system, claims) {
         return Err(ExactProbabilityGraphError::ClaimNotBound);
     }
     let claim = bind_claim(claims, item, cancel)?;
+    // The instancing outcomes come before the claim form is admitted.
+    if let Some(outcome) = instancing_outcome(system, claim)? {
+        return Ok(outcome);
+    }
     let ProbForm::Reach {
         bound,
         target: ReachTarget::Eventually(predicate),
@@ -1421,13 +1457,16 @@ pub struct ClaimBinding {
 ///
 /// # Errors
 ///
+/// [`ExactProbabilityGraphError::NoInitialState`] or
+/// [`ExactProbabilityGraphError::NoInstance`] for the instancing outcomes;
 /// [`ExactProbabilityGraphError::UnsupportedBinding`] when the parameter is
-/// not an object reference or has no instance or several (this slice checks
-/// one); [`ExactProbabilityGraphError::RequiresBound`] and
+/// not an object reference or has several instances (this slice checks one);
+/// [`ExactProbabilityGraphError::ConflictingIdentity`],
+/// [`ExactProbabilityGraphError::RequiresBound`] and
 /// [`ExactProbabilityGraphError::ExtentLimit`] when the universe is unbounded or
 /// its classification reached its limit; [`ExactProbabilityGraphError::ExpansionRefused`]
 /// when the subject cannot otherwise enumerate or reference them.
-#[implements("FR-125-AC-9")]
+#[implements("FR-125-AC-9", "FR-203-AC-35")]
 pub fn claim_binding(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -1444,9 +1483,11 @@ pub fn claim_binding(
             fsl_eval::simulation::model::NoClaimInstances::NotSimulated(error) => {
                 instance_graph_error(error)
             }
-            fsl_eval::simulation::model::NoClaimInstances::NoInitialState
-            | fsl_eval::simulation::model::NoClaimInstances::NoInstance => {
-                ExactProbabilityGraphError::UnsupportedBinding
+            fsl_eval::simulation::model::NoClaimInstances::NoInitialState => {
+                ExactProbabilityGraphError::NoInitialState
+            }
+            fsl_eval::simulation::model::NoClaimInstances::NoInstance => {
+                ExactProbabilityGraphError::NoInstance
             }
         })?;
     let [instance] = instances.as_slice() else {
@@ -1472,6 +1513,9 @@ pub(crate) fn instance_graph_error(
         fsl_eval::simulation::NotSimulated::Extent(
             fsl_semantics::family::ClassifyFailure::Limit(_),
         ) => ExactProbabilityGraphError::ExtentLimit,
+        fsl_eval::simulation::NotSimulated::ConflictingIdentity(_) => {
+            ExactProbabilityGraphError::ConflictingIdentity
+        }
         _ => ExactProbabilityGraphError::ExpansionRefused,
     }
 }
@@ -1488,7 +1532,7 @@ pub(crate) fn instance_graph_error(
 /// [`ExactProbabilityGraphError::ExtentLimit`] or
 /// [`ExactProbabilityGraphError::ExpansionRefused`] when a claim's object
 /// type has no listable instance set.
-#[implements("FR-201-AC-85")]
+#[implements("FR-201-AC-85", "FR-201-AC-86", "FR-203-AC-35")]
 pub(crate) fn instancing_outcome(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -1501,6 +1545,15 @@ pub(crate) fn instancing_outcome(
     let mut no_initial = false;
     let mut no_instance = false;
     let mut typed = false;
+    // A required bound of any of the claim's types precedes every other
+    // outcome of any of them.
+    for value_type in claim.over.iter().map(|over| &over.value_type).chain(each) {
+        if let filament_exact::ValueType::Reference(object) = value_type {
+            system
+                .check_parameter_bound(object)
+                .map_err(instance_graph_error)?;
+        }
+    }
     for value_type in claim.over.iter().map(|over| &over.value_type).chain(each) {
         typed = true;
         match system.claim_instances(value_type) {
@@ -2340,6 +2393,7 @@ fn check_exact_terminal_rewards(
 /// The expectation of each choice of a nonterminal state under `values` and
 /// the best of them; `None` for a state with no choice or a choice whose
 /// probabilities are negative or do not sum to one.
+#[implements("FR-203-AC-32")]
 fn choice_values(
     state: &CheckerState,
     values: &BTreeMap<ProbabilityProductKey, Rational>,
@@ -2378,9 +2432,11 @@ fn choice_values(
     let best = match objective {
         ProbabilityObjective::Minimum => each.iter().min(),
         ProbabilityObjective::Maximum => each.iter().max(),
-        ProbabilityObjective::Workload
-        | ProbabilityObjective::WorkloadMinimum
-        | ProbabilityObjective::WorkloadMaximum => {
+        ProbabilityObjective::Workload if each.len() == 1 => each.first(),
+        ProbabilityObjective::Workload => {
+            return Err(ExactProbabilityGraphError::UnsupportedClaimForm);
+        }
+        ProbabilityObjective::WorkloadMinimum | ProbabilityObjective::WorkloadMaximum => {
             return Err(ExactProbabilityGraphError::UnsupportedClaimForm);
         }
     };

@@ -45,7 +45,10 @@ pub fn replay<R: PlanRules>(
     };
     let key = |state: &ModelSimState| {
         system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map(|(key, _)| key)
             .map_err(|_| PlanSearchError::StateKey)
     };

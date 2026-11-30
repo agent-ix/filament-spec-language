@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 
+use filament_checked::model::probabilistic::DelayDistribution;
 use filament_exact::{Cancel, CancelCause, ValueType};
 use fsl_eval::simulation::model::{
     en5_route, workload_mean_time, ClaimForm, DelayClass, ModelSystem, PredicateReading, ReadFrom,
@@ -16,8 +17,8 @@ use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::{ObligationReductions, Reductions};
 use fsl_semantics::check::{
     BinaryTemporal, Bound, BoundedMeasure, CheckedInterval, CheckedPredicate,
-    CheckedProbabilisticClaim, CheckedTemporalFormula, ClaimActivation, DelayDistribution, Event,
-    FormulaNode, FractionMeasure, ProbForm, ProbScheduler, ReachTarget, UnaryTemporal, Weighting,
+    CheckedProbabilisticClaim, CheckedTemporalFormula, ClaimActivation, Event, FormulaNode,
+    FractionMeasure, ProbForm, ProbScheduler, ReachTarget, UnaryTemporal, Weighting,
 };
 use ix_trace_rs::implements;
 use num_traits::Zero;
@@ -121,16 +122,23 @@ fn conditions(
         },
         _ => ReadFrom::Later,
     };
+    let evaluator_claim = system
+        .input()
+        .probabilistic
+        .claims()
+        .iter()
+        .find(|candidate| candidate.name() == claim.name)?;
     Some(RouteConditions {
-        // FR-204 "Strict constraints" and FR-877 (`M < c`): the one reading
-        // the product's own scale and certificate use.
-        closed: !digital::region_route(timed, claim),
+        // FR-204 "Strict constraints" and FR-877 (`M < c`): strictness only,
+        // as the certificate checker reads it. A closed formula the region
+        // process alone reads is named by `form`.
+        closed: !digital::strict_reading(timed, claim),
         delays,
         fairness: !claim.fairness.is_empty(),
         form,
         read_from,
         takes_event_maximum,
-        workload_mean_time: workload_mean_time(claim),
+        workload_mean_time: workload_mean_time(evaluator_claim),
         workload: matches!(claim.scheduler, ProbScheduler::Workload(_)),
     })
 }
@@ -157,7 +165,7 @@ fn delay_class(system: &ModelSystem<'_>, claim: &CheckedProbabilisticClaim) -> O
         if !matches!(delay.distribution(), DelayDistribution::Discrete(_)) {
             return None;
         }
-        if let Some(text) = system.operation_text(operation.declaring(), operation.name()) {
+        if let Some(text) = system.operation_text(operation.declaring().clone(), operation.name()) {
             given.insert(text);
         }
     }

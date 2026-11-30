@@ -8,18 +8,21 @@
 use std::collections::BTreeSet;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::node::{NodeKind, Visit};
 use filament_exact::{CardinalityBound, CollectionKind, CollectionType, NodeKey, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    ApplicationTerm, Binding, BindingValue, BodyTerm, CheckedGraph, LeafTerm, LiteralValue,
-    MemberTerm, NodeRef, NodeTag, Owner, SemanticCheckRefusal, SemanticGraph,
+    ApplicationTerm, Binding, BindingValue, BodyTerm, LeafTerm, LiteralValue, MemberTerm, NodeRef,
+    NodeTag, Owner, SemanticCheckRefusal, SemanticGraph,
 };
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, Multiplicity, RelationshipDirection,
-    RelationshipEnd, RelationshipRecord,
+    DomainPackage, DomainPackageRecord, Multiplicity, RelationshipDirection, RelationshipEnd,
+    RelationshipRecord,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use crate::relationship_navigation::{

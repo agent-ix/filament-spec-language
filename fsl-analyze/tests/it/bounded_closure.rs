@@ -228,7 +228,10 @@ impl Bounded {
         }
         {
             let (bytes, _) = system
-                .state_key(&state, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .expect("encodes");
             fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
         }

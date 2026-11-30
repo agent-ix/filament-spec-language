@@ -1735,13 +1735,14 @@ mod tests {
         assert_eq!(query.advance(&window, 1).w, 4);
     }
 
-    fn graph_of(
-        states: Vec<(
-            ProbabilityProductKey,
-            Option<bool>,
-            Vec<Vec<(ProbabilityProductKey, Rational)>>,
-        )>,
-    ) -> CheckerGraph {
+    /// One fixture state: its key, terminal verdict and probabilistic choices.
+    type FixtureState = (
+        ProbabilityProductKey,
+        Option<bool>,
+        Vec<Vec<(ProbabilityProductKey, Rational)>>,
+    );
+
+    fn graph_of(states: Vec<FixtureState>) -> CheckerGraph {
         let initial = states[0].0.clone();
         CheckerGraph {
             initial,

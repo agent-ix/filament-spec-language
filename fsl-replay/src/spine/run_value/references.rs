@@ -104,7 +104,7 @@ pub(crate) fn write_run_value(
             enums,
             variants,
             enum_members,
-            fsl_foundation::IdentityLimits {
+            filament_semantic_value::identity_limits::IdentityLimits {
                 input_bytes: u64::MAX,
             },
         ),

@@ -25,6 +25,8 @@ mod initial;
 pub(crate) mod instance_end;
 mod liveness;
 pub mod manifest;
+#[cfg(feature = "engine-probe")]
+mod probe;
 mod product;
 mod quotient;
 mod reduce;
@@ -38,6 +40,8 @@ pub mod smt;
 mod state_graph;
 
 pub use ample::{Atoms, Por};
+#[cfg(feature = "engine-probe")]
+pub use check::check_model_with_probe_counters;
 pub use check::{
     check_model, check_protocol, check_protocol_constrained, ModelCheckRefusal, ModelCheckRequest,
     ModelCheckRequestIdentity, ProtocolCheckRequest,
@@ -52,12 +56,14 @@ pub use hyper::{
     alias_provisions, alias_system, check_hyper, check_single_existential, HyperCheckRequest,
     HyperRefusal, SingleExistentialRequest, SingleExistentialRun,
 };
-pub(crate) use hyper::{claim_instance_tuples, ParameterRequest};
+pub(crate) use hyper::{claim_instance_tuples, parameter_instances, ParameterRequest};
 #[cfg(feature = "test-support")]
 pub use hyper::{read_closed_undefined, ClosedRead};
 #[cfg(feature = "test-support")]
 pub use initial::keyed_initial_states;
 pub use liveness::LivenessRefusal;
+#[cfg(feature = "engine-probe")]
+pub use probe::{ModelCheckProbe, ModelCheckProbeSnapshot};
 pub use product::{
     Product, ProductFinding, ProductKey, ProductState, ProductTransition, PropertyComponent,
 };

@@ -721,8 +721,10 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
 mod tp4 {
     use std::collections::{BTreeMap, BTreeSet};
 
+    use filament_checked::model::temporal::FormulaNodeId;
     use filament_exact::ValueType;
     use filament_exact::{Cancel, Meter, Origin, Role};
+    use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_eval::automaton::{
         translate, BuchiState, BuchiStates, ContextBinding, Letter, StateContext, SubjectKind,
     };
@@ -731,7 +733,6 @@ mod tp4 {
     use fsl_eval::simulation::model::ModelSystem;
     use fsl_eval::smt::{encode_smt_query, SmtItem, SmtQueryKind};
     use fsl_eval::temporal::AtomReading;
-    use fsl_foundation::source::provenance::OccurrenceKey;
     use fsl_replay::ClauseIdentity;
     use fsl_replay::{
         check_components, check_smt_proof, settle_smt_proof, settle_smt_proof_with_evidence,
@@ -743,7 +744,7 @@ mod tp4 {
         TerminalRecord, TerminalValue, WitnessArmResult,
     };
     use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
-    use fsl_semantics::check::{CheckedTemporalClause, FormulaNodeId, TemporalProfile};
+    use fsl_semantics::check::{CheckedTemporalClause, TemporalProfile};
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -2132,8 +2133,9 @@ mod tp4 {
             let reference = system
                 .bound_reference(object_type.clone(), &instance)
                 .expect("the instance has a reference");
+            let evaluator_clause = self.clause().evaluator_view();
             StateContext::clause(
-                self.clause(),
+                &evaluator_clause,
                 identity.occurrence().clone(),
                 vec![ContextBinding::instance(
                     identity.over().expect("the clause has an over node"),
@@ -2143,7 +2145,8 @@ mod tp4 {
         }
 
         pub fn keys(&self) -> BuchiStates {
-            BuchiStates::clause(self.clause(), &self.context(), SubjectKind::Ordinary)
+            let evaluator_clause = self.clause().evaluator_view();
+            BuchiStates::clause(&evaluator_clause, &self.context(), SubjectKind::Ordinary)
                 .expect("the TP-4 key context translates")
         }
 
@@ -2151,8 +2154,9 @@ mod tp4 {
         /// state under the all-true letter, by replaying the engine alone.
         pub fn expected_keys(&self) -> BTreeMap<Vec<u8>, BuchiState> {
             let keys = self.keys();
+            let evaluator_clause = self.clause().evaluator_view();
             let mut automaton = translate(
-                self.clause(),
+                &evaluator_clause,
                 ModelCheckLimits::default().max_automaton_states,
             )
             .expect("the clause translates");
@@ -2183,8 +2187,9 @@ mod tp4 {
                 super::fixture_node(0x53),
                 Origin::new(Role::new("temporal"), 1),
             );
-            let context = StateContext::clause(self.clause(), identity, Vec::new());
-            BuchiStates::clause(self.clause(), &context, SubjectKind::Ordinary)
+            let evaluator_clause = self.clause().evaluator_view();
+            let context = StateContext::clause(&evaluator_clause, identity, Vec::new());
+            BuchiStates::clause(&evaluator_clause, &context, SubjectKind::Ordinary)
                 .expect("the foreign TP-4 key context builds")
         }
     }
@@ -2317,6 +2322,7 @@ mod tp4 {
 mod en1_closure_certificate {
     use std::collections::BTreeSet;
 
+    use filament_checked::model::temporal::FormulaNodeId;
     use filament_exact::{Cancel, Meter};
     use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
     use fsl_eval::simulation::model::ModelSimState;
@@ -2326,7 +2332,6 @@ mod en1_closure_certificate {
         ModelCheckItem, ModelCheckLimits, ProductStateRef, TemporalCertificateCheck,
     };
     use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
-    use fsl_semantics::check::FormulaNodeId;
     use ix_trace_rs::trace;
 
     use super::{World, FORALL_EXISTS};

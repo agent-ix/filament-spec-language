@@ -1184,7 +1184,7 @@ fn profile_aware_spine_check_admits_registered_finite_global_protocol() {
 #[trace("FR-036-AC-8", "TC-114")]
 #[test]
 fn profile_aware_spine_check_refuses_an_omitted_protocol_definition() {
-    use fsl_foundation::selection::DefinitionRef;
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::bundle::{
         Definition, DefinitionCatalog, DefinitionRole, PackageError, PackageLimits, ReaderAuthority,
     };

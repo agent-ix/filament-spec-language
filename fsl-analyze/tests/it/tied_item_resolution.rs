@@ -310,7 +310,7 @@ struct Answering {
         Mutex<
             Vec<(
                 fsl_replay::contract_check::ContractForm,
-                fsl_foundation::source::provenance::OccurrenceKey,
+                filament_semantic_value::provenance::OccurrenceKey,
                 fsl_replay::contract_check::ContractSubject,
             )>,
         >,
@@ -357,7 +357,7 @@ impl fsl_analyze::provider::ExternalProvider for Answering {
 
 type ContractTarget = (
     fsl_replay::contract_check::ContractForm,
-    fsl_foundation::source::provenance::OccurrenceKey,
+    filament_semantic_value::provenance::OccurrenceKey,
     fsl_replay::contract_check::ContractSubject,
 );
 type ContractProvider = (

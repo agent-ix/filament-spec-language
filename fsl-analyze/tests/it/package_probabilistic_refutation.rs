@@ -480,7 +480,10 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
         .expect("an eventuality has a claim bound");
     let state_key = |state: &fsl_eval::simulation::model::ModelSimState| {
         system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .ok()
             .map(|(_, key)| key)
     };
@@ -549,12 +552,18 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
         source_item["counterexample"]["evidence"]["type"],
         "path-set"
     );
-    assert!(
-        source_item["counterexample"]["evidence"]["paths"]
-            .as_array()
-            .is_some_and(|paths| !paths.is_empty()),
-        "{source_item}"
-    );
+    let paths = source_item["counterexample"]["evidence"]["paths"]
+        .as_array()
+        .expect("a path set");
+    assert!(!paths.is_empty(), "{source_item}");
+    let steps: Vec<&serde_json::Value> = paths
+        .iter()
+        .flat_map(|path| path.as_array().expect("a path of steps"))
+        .collect();
+    assert!(!steps.is_empty(), "{source_item}");
+    for step in steps {
+        crate::analyze_cli_support::decoded_state(&step["post_state"]);
+    }
     assert_eq!(source_item["replay"]["reproduced"], true, "{source_item}");
     assert!(
         source_item
@@ -595,7 +604,7 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
         .expect("the handoff supply joins");
     let selected = fsl_package::AnalysisView::claim_name(&bare, "TooLikely")
         .expect("the package names its probabilistic claim");
-    let occurrence = fsl_foundation::source::provenance::OccurrenceKey::new(
+    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
         bare.node_key(&selected.declaration)
             .expect("the claim has a structural key"),
         filament_exact::Origin::new(

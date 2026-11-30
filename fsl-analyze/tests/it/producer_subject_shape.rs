@@ -4,9 +4,9 @@
 use crate::prob_world::{self, World};
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::checking::CheckMode;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_analyze::analyze::{acyclic_model_graph, acyclic_model_graph_with_identity};
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_foundation::IdentityLimits;
 use fsl_replay::{
     ExactProbBuildIssue, ExactProbLimits, ProbabilityDocumentError, ProbabilityDocumentLimit,
 };

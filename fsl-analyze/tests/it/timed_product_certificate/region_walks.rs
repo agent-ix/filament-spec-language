@@ -127,11 +127,12 @@ fn expected_elapsed_over_two_clock_regions() {
     );
 }
 
-/// On every strict two-clock behavior `late` is reached in (1, 2) ms and
-/// remains true; the nested region minimum is therefore exactly one.
-#[trace("TC-2491", "FR-922-AC-4")]
+/// A strict nested dual timed window stays off the grid walk until the window
+/// monitor of QSL-3324 (FR-922 interim): it settles `incomplete` with no
+/// verdict, although the dense minimum here is one.
+#[trace("FR-921-AC-5", "FSpec-FR-331-AC-74")]
 #[test]
-fn nested_formula_over_two_clock_regions() {
+fn a_strict_nested_window_over_two_clocks_settles_incomplete() {
     let claims = "probabilistic Min using ev on M over (c: M::Call) under every scheduler \
                   on origin { probability >= 0.001 [ eventually[0 ms, 4 ms] \
                   always[0 ms, 0 ms] holds(c.late) ] }\n\
@@ -141,8 +142,7 @@ fn nested_formula_over_two_clock_regions() {
     let world = strict_two_clock_subject(claims);
     let observed = ["Min", "Max"].map(|claim| outcome(&settle(&world, claim)));
     assert_eq!(
-        observed,
-        ["proved 1/1".to_owned(), "refuted".to_owned()],
-        "the nested minimum and complementary maximum have their expected settlements",
+        observed, ["Incomplete(RouteUnavailableRegionMdp)"; 2],
+        "no verdict is read from the grid walk for a nested window",
     );
 }

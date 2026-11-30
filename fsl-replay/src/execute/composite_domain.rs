@@ -16,9 +16,10 @@ use std::num::NonZeroU64;
 use std::rc::Rc;
 
 use filament_exact::{IntegerInterval, NodeKey, ValueType};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::CompositeShape;
-use fsl_foundation::bound::{DomainKey, FiniteBound, FiniteBoundKind, ProofBound};
+use fsl_foundation::bound::{FiniteBound, FiniteBoundKind, ProofBound};
 use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
 

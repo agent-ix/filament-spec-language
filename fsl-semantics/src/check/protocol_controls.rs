@@ -25,10 +25,11 @@ use filament_exact::ValueType;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use filament_semantic_value::protocol::{ChannelCapacity, ChannelDelivery, ChannelOverflow};
 use fsl_forms::{
-    BinaryOperator, BinderKind, ChannelCapacity, ChannelDelivery, ChannelForm, ChannelOrdering,
-    ChannelOverflow, Expression, ExpressionForm, JoinPolicy, ParallelForm, ParameterForm,
-    ProtocolDeclarationForm, ProtocolMemberForm, TypeFormHead,
+    BinaryOperator, BinderKind, ChannelForm, ChannelOrdering, Expression, ExpressionForm,
+    JoinPolicy, ParallelForm, ParameterForm, ProtocolDeclarationForm, ProtocolMemberForm,
+    TypeFormHead,
 };
 use fsl_foundation::Span;
 
@@ -902,13 +903,16 @@ mod control_region_tests;
 mod tests {
     use filament_semantic_value::checking::CheckMode;
     use filament_semantic_value::checking::CheckingLimits;
-    use fsl_forms::{build_unit, ChannelCapacity, ChannelDelivery, ChannelOverflow, LossSelector};
+    use filament_semantic_value::protocol::{
+        ChannelCapacity, ChannelDelivery, ChannelOverflow, LossSelector,
+    };
+    use fsl_forms::build_unit;
     use fsl_foundation::SourceIdentity;
     use ix_trace_rs::trace;
 
     use super::super::{
-        ChannelEnd, CheckCause, CheckedGraph, JoinFault, PackageDeclarations, ProtocolAnchorCause,
-        SemanticCheckRefusal,
+        ChannelEnd, CheckCause, FslCheckedGraph, JoinFault, PackageDeclarations,
+        ProtocolAnchorCause, SemanticCheckRefusal,
     };
     use super::CheckedChannel;
 
@@ -1004,7 +1008,7 @@ mod tests {
         }
     }
 
-    fn checks(declarations: &str) -> CheckedGraph {
+    fn checks(declarations: &str) -> FslCheckedGraph {
         let (_, assembled) = assemble(declarations);
         assembled
             .check(
@@ -1124,7 +1128,7 @@ mod tests {
         }
     }
 
-    fn recorded(graph: &CheckedGraph) -> &[CheckedChannel] {
+    fn recorded(graph: &FslCheckedGraph) -> &[CheckedChannel] {
         &graph
             .protocol("Pipeline")
             .expect("the checked protocol")

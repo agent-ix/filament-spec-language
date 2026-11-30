@@ -18,8 +18,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::{Cancel, Meter, ObjectReference, Rational, WorkScope};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, PredicateReading};
-use fsl_foundation::IdentityLimits;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
     assemble_probability_proof_document, ExactProbBuildIssue, ExactProbabilityCertificate,
@@ -626,6 +626,7 @@ pub(super) fn violated_values(
 
 /// The subject graph of `claim`'s acyclic (`chain` false) or cyclic chain
 /// profile, over the named states alone where `expand` is given.
+#[implements("FR-1042-AC-11", "FR-1042-AC-25")]
 pub(super) fn subject(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -650,7 +651,10 @@ pub(super) fn subject(
     if !claim.fairness.is_empty() || !untimed(system, claim) {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    if expand.is_some() && super::partial_document::chain_of(claim) != Some(chain) {
+    if expand.is_some()
+        && !matches!(claim.form, ProbForm::ExpectedReward { .. })
+        && super::partial_document::chain_of(claim) != Some(chain)
+    {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let binding = super::claim_subject::claim_binding(system, claim)?;

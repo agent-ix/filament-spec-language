@@ -213,6 +213,8 @@ pub enum TimedProbabilityForm {
     ExpectedElapsed,
     /// An elapsed-time quantile transform.
     ElapsedQuantile,
+    /// A bounded Steps or Elapsed event comparison.
+    BoundedMeasure,
     /// A `steps` or `accumulate` measure within a time horizon, or a
     /// weighted fraction over `[0, h]`, read `on origin` (FR-920).
     TimeWindowMeasure,
@@ -615,6 +617,7 @@ fn read_chain(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-203-AC-32", "FR-204-AC-21")]
 fn read_timed_objective(
     wire: WireTimedObjective,
     bits: u64,
@@ -645,6 +648,7 @@ fn read_timed_objective(
         "bounded-window" => TimedProbabilityForm::BoundedWindow,
         "expected-elapsed" => TimedProbabilityForm::ExpectedElapsed,
         "elapsed-quantile" => TimedProbabilityForm::ElapsedQuantile,
+        "bounded-measure" => TimedProbabilityForm::BoundedMeasure,
         "time-window-measure" => TimedProbabilityForm::TimeWindowMeasure,
         _ => return Err(ProbabilityDocumentError::MalformedMember("objective")),
     };
@@ -1669,7 +1673,8 @@ type SubjectGraph = (
 /// The graph the checker rebuilds for `item`'s base. With `expand`, it is the
 /// explored part of a partial product, those states and their successors,
 /// which only a base `partial` admits.
-#[implements("FR-203-AC-30")]
+#[implements("FR-203-AC-30", "FR-201-AC-66", "FR-201-AC-68")]
+#[implements("FR-1042-AC-11", "FSpec-FR-412-AC-5")]
 #[allow(clippy::too_many_arguments)]
 fn subject_graph_with_identity(
     system: &ModelSystem<'_>,
@@ -1677,7 +1682,7 @@ fn subject_graph_with_identity(
     item: &ObligationIdentity,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     cyclic_dtmc: bool,
     allow_fair: bool,
     expand: Option<&BTreeSet<ProbabilityProductKey>>,
@@ -1686,7 +1691,7 @@ fn subject_graph_with_identity(
     control: &super::reward::RewardControl<'_>,
 ) -> Result<SubjectGraph, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
-    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+    if !super::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
     let claim = bind_claim(claims, item, cancel)?;
@@ -1712,7 +1717,7 @@ fn subject_graph_with_identity(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    if expand.is_some() && (allow_fair || partial::cyclic_dtmc(claim) != Some(cyclic_dtmc)) {
+    if expand.is_some() && (allow_fair || !partial::admits(claim)) {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     if allow_fair {
@@ -1859,7 +1864,7 @@ fn subject_graph_with_identity(
                 captured = Some(states);
                 Ok((graph, None))
             } else {
-                super::cyclic::enumerate_graph(
+                super::cyclic::enumerate_graph_expanding(
                     system,
                     Some(predicate),
                     reference,
@@ -1871,6 +1876,8 @@ fn subject_graph_with_identity(
                     storage,
                     true,
                     true,
+                    None,
+                    expand,
                 )
                 .map(|graph| (graph, None))
             }
@@ -2233,12 +2240,16 @@ impl Offer<'_> {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-1042-AC-11", "FSpec-FR-412-AC-5")]
 #[implements(
     "FR-203-AC-30",
     "FR-1042-AC-19",
     "FR-1042-AC-25",
     "FR-1042-AC-26",
-    "FR-1042-AC-33"
+    "FR-1042-AC-33",
+    "FR-201-AC-66",
+    "FR-201-AC-67",
+    "FR-201-AC-68"
 )]
 fn check_document_bytes(
     system: &ModelSystem<'_>,
@@ -2384,51 +2395,45 @@ fn check_document_bytes(
         }
     }
     fair_control.phase(fairness::BoundedFairProbabilityPhase::Graph)?;
-    // The whole graph first; its subject, or the reason it could not be built.
-    let whole = subject_graph_with_identity(
-        system,
-        claims,
-        item,
-        limits,
-        cancel,
-        fsl_foundation::IdentityLimits::default(),
-        document.cyclic_dtmc,
-        !fairness_records.is_empty(),
-        None,
-        &mut meter,
-        &mut storage,
-        control,
-    );
-    // FSpec FR-411 "Evidence on a partial product": where `max_states` stops
-    // the whole graph, a claim-side `lower` document is checked over the
-    // states it names and their successors.
-    let (subject, explored) = match whole {
-        Err(
-            exhausted @ ProbabilityDocumentError::Limit {
-                limit: ProbabilityDocumentLimit::States,
-                ..
-            },
-        ) if bound_side == Some(SubsystemBoundKind::Lower)
-            && offer.role == CertificateRole::Claim
-            && fairness_records.is_empty() =>
-        {
-            let subject = partial::explored_subject(
-                system,
-                claims,
-                item,
-                limits,
-                cancel,
-                document.cyclic_dtmc,
-                &document.values,
-                &document.targets,
-                exhausted,
-                &mut meter,
-                &mut storage,
-                control,
-            )?;
-            (subject, true)
-        }
-        whole => (whole?, false),
+    let explored = bound_side == Some(SubsystemBoundKind::Lower)
+        && offer.role == CertificateRole::Claim
+        && fairness_records.is_empty()
+        && partial::admits(claim);
+    let subject = if explored {
+        let bound = u64::try_from(limits.states).unwrap_or(u64::MAX);
+        partial::explored_subject(
+            system,
+            claims,
+            item,
+            limits,
+            cancel,
+            document.cyclic_dtmc,
+            &document.values,
+            &document.targets,
+            exceeded(
+                ProbabilityDocumentLimit::States,
+                bound,
+                bound.saturating_add(1),
+            ),
+            &mut meter,
+            &mut storage,
+            control,
+        )?
+    } else {
+        subject_graph_with_identity(
+            system,
+            claims,
+            item,
+            limits,
+            cancel,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            document.cyclic_dtmc,
+            !fairness_records.is_empty(),
+            None,
+            &mut meter,
+            &mut storage,
+            control,
+        )?
     };
     let (graph, objective, bound, bounded_ranks, event, failures, reward, _captured) = subject;
     if objective != document.optimization

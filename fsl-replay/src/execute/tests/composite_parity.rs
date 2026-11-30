@@ -3,8 +3,10 @@
 //! `Agrees` or refused when falsified, and by rows V-1 to V-5 when verified.
 
 use filament_exact::{Integer, LimitKind, ScalarLimits};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::declaration::EqualityOperator;
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, FiniteBoundKind, ProofBound};
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::{FiniteBound, FiniteBoundKind, ProofBound};
 use ix_trace_rs::trace;
 
 use super::*;
@@ -21,8 +23,8 @@ use crate::execute::ParityBoundRefusal;
 use crate::identity::DeclaredDomain;
 use crate::scalar::{OperandIdentity, ScalarClaim};
 use crate::witness::{WitnessField, WitnessSlot};
+use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::{SuppliedLimitKind, SuppliedLimits};
-use fsl_foundation::source::provenance::OccurrenceKey;
 
 const UNIT: &str = "record Q { x: Int[0, 9]; s: Sequence<Int[0, 9]>[0, 3]; }\n\
      function f using v(a: Q, b: Q): Boolean pure { a = b }\n\

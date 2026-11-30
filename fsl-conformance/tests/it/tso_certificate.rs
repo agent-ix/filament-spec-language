@@ -8,6 +8,7 @@ use filament_exact::{Cancel, Meter, ScalarLimits, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use filament_semantic_value::memory::MemoryModelName;
 use fsl_analyze::model_check::{check_protocol, ProtocolCheckRequest};
 use fsl_eval::model_subject::{
     AtomStop, ModelInstance, ModelLetters, ModelSubject, ProtocolSubject, RoleBinding,
@@ -19,7 +20,7 @@ use fsl_eval::simulation::protocol::{
     FairnessOrigin, MemorySelection, ProtocolFairness, ProtocolSystem, ProtocolTarget, Tso,
 };
 use fsl_eval::temporal::AtomReading;
-use fsl_foundation::{MemoryModelName, SourceIdentity};
+use fsl_foundation::SourceIdentity;
 use fsl_package::{CheckedPackage, EmitLimits};
 use fsl_replay::{
     check_protocol_components, settle_protocol_check, CertificateRule, ComponentWitness,
@@ -70,7 +71,7 @@ struct ZeroReward;
 impl RewardEvaluator for ZeroReward {
     fn evaluate(
         &self,
-        _graph: &fsl_semantics::check::CheckedGraph,
+        _graph: &fsl_semantics::CheckedGraph,
         _reward: &Reward,
         _arguments: Vec<Value>,
         _meter: &mut Meter,

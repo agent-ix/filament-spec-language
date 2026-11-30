@@ -10,10 +10,10 @@ use crate::counter::{
 };
 use filament_exact::{Cancel, Identifier, NodeKey, Origin, Role};
 use filament_semantic_value::checking::CheckMode;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::simulation::model::ExpansionLimits;
 use fsl_eval::simulation::SubjectTransition;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     replay_model_trace, CertificateRequest, EnvelopeSource, ModelCheckItem, ModelCheckLimits,

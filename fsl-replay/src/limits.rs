@@ -831,7 +831,8 @@ mod tests {
                     .with_work_budget(34)
                     .with_rational_bits(37),
                 assembly: fsl_semantics::check::AssemblyLimits {
-                    identity: fsl_foundation::IdentityLimits::default().with_input_bytes(27),
+                    identity: filament_semantic_value::identity_limits::IdentityLimits::default()
+                        .with_input_bytes(27),
                     ..fsl_semantics::check::AssemblyLimits::default()
                 },
                 imports: fsl_package::V2ReadLimits::fixture()

@@ -4,11 +4,13 @@
 //! FR-188's behaviours drawn from the subject, each read by the layer-5
 //! evaluator.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Condvar, Mutex};
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Cancel, Integer, Rational, Value};
 use filament_semantic_value::catalog::UndefinedReason;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::statistical::{
     check_sampled, check_statistical, witness_reader, witness_reader_with_timed_sampling,
     BehaviourSampler, Drawn, QuantileComparison, RegenerationWalk, Sample, SampleHalt,
@@ -21,7 +23,6 @@ use fsl_eval::simulation::model::{ExpansionLimits, TimedSystem};
 use fsl_eval::simulation::{Draw, DrawValue, SampleEnd, SampledDisagreement};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::selection::DefinitionRef;
 use fsl_replay::statistical::{
     replay_sampled_witness, Confidence, Decision, MeasureValue, SampledParity,
     SampledWitnessReplay, StatisticalLimit, StatisticalLimits, StatisticalMethod,
@@ -343,12 +344,11 @@ fn sampled_request<'a>(
     }
 }
 
-/// Two real binding tests execute serially with the same per-test
-/// confidence. The minimum allowance that completes either alone cannot be
-/// replenished when the second test starts.
-#[trace("FR-120-AC-35", "FR-192-AC-8")]
+/// Two real binding tests share one cumulative allowance in ascending logical
+/// order, regardless of the requested worker count.
+#[trace("FR-120-AC-35", "FR-191-AC-8", "FR-192-AC-8")]
 #[test]
-fn serial_binding_tests_share_the_probability_work_allowance() {
+fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
     let claims = "probabilistic One using ev on M over (n: M::Node) under Steady on origin with alpha 0.2, beta 0.2, indifference 0.4 { probability >= 0.5 [ always[0,0] holds(n.healthy) ] }\nprobabilistic Two using ev on M over (n: M::Node) under Steady on origin with alpha 0.4, beta 0.4, indifference 0.4 { probability >= 0.5 [ always[0,0] holds(n.healthy) ] }";
     let model = prob_world::health(
         "self.healthy = pre(self.healthy)",
@@ -695,12 +695,11 @@ fn sampled_seven_reproduces_a_stopped_prefix_and_seed_eight_changes_it() {
     // no obligation-identity field exists at this seam to compare by seed.
 }
 
-/// FR-191-AC-6: native model requests preserve the serial model-work order
-/// for every requested worker count, while a real concurrent sampler
-/// completes high trace indices first and is merged in trace order.
-#[trace("TC-1417", "FR-191-AC-6")]
+/// FR-191-AC-6 and AC-8: native model requests return the same results for
+/// every supported worker count and preserve ordered cumulative model work.
+#[trace("TC-1417", "FR-191-AC-6", "FR-191-AC-8")]
 #[test]
-fn worker_counts_preserve_model_results_and_merge_concurrent_samples_by_trace() {
+fn worker_counts_preserve_model_results_and_cumulative_order() {
     let service = service();
     let limited = StatisticalLimits {
         max_samples: 100,
@@ -836,6 +835,272 @@ fn worker_counts_preserve_model_results_and_merge_concurrent_samples_by_trace() 
         .completed
         .chunks(4)
         .all(|batch| batch[0] == *batch.iter().max().expect("nonempty batch")));
+}
+
+/// FR-191-AC-8: timed model samples use the same ordered work prefix at every
+/// supported worker count.
+#[trace("FR-191-AC-8", "TC-1417")]
+#[test]
+fn timed_model_worker_counts_preserve_the_ordered_work_prefix() {
+    let world = timed_late_world(
+        "delay M::Call::finish ~ discrete { 1 ms: 1 };",
+        "probability >= 0.5",
+        3,
+    );
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("RareLate")
+        .expect("the timed probability claim checks");
+    let limits = StatisticalLimits {
+        max_samples: 8,
+        max_draws: 8,
+        ..StatisticalLimits::default()
+    };
+    let run_with = |workers| {
+        check_statistical(
+            StatisticalRequest {
+                workers,
+                subject: ModelSubject {
+                    simulation: world.request(),
+                    proof_bounds: Vec::new(),
+                },
+                claim,
+                method: StatisticalMethod::Sprt,
+                seed: 7,
+                sampler: sampler(),
+                limits,
+                max_witnesses: 0,
+                symmetry: Vec::new(),
+                timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            },
+            &Cancel::new(),
+        )
+    };
+    let baseline = run_with(1).expect("the one-worker timed model route runs");
+    for workers in [2, 4, 64] {
+        assert_eq!(run_with(workers), Ok(baseline.clone()), "workers={workers}");
+    }
+}
+
+/// A tight timed work-unit budget has the same first unpaid charge for every
+/// requested worker count, including a request above the host worker ceiling.
+#[trace("FR-191-AC-8", "TC-1417")]
+#[test]
+fn timed_workers_keep_the_first_unpaid_work_unit_in_order() {
+    let world = timed_late_world(
+        "delay M::Call::finish ~ discrete { 1 ms: 1 };",
+        "probability >= 0.5",
+        3,
+    );
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("RareLate")
+        .expect("the timed probability claim checks");
+    let run_with = |workers| {
+        let mut simulation = world.request();
+        simulation.meter.work_units = 1;
+        check_statistical(
+            StatisticalRequest {
+                workers,
+                subject: ModelSubject {
+                    simulation,
+                    proof_bounds: Vec::new(),
+                },
+                claim,
+                method: StatisticalMethod::Sprt,
+                seed: 7,
+                sampler: sampler(),
+                limits: StatisticalLimits {
+                    max_samples: 8,
+                    max_draws: 8,
+                    ..StatisticalLimits::default()
+                },
+                max_witnesses: 0,
+                symmetry: Vec::new(),
+                timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            },
+            &Cancel::new(),
+        )
+    };
+    let one = run_with(1).expect("one-worker timed check returns its bounded outcome");
+    assert!(matches!(
+        &one,
+        StatisticalOutcome::Stopped {
+            stop: StatisticalStop::Expansion(fsl_eval::simulation::ExpansionStop {
+                limit: Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
+                    filament_exact::LimitKind::WorkUnits
+                )),
+                ..
+            }),
+            ..
+        }
+    ));
+    for workers in [2, 4, 64, usize::MAX] {
+        assert_eq!(run_with(workers), Ok(one.clone()), "workers={workers}");
+    }
+}
+
+/// The requested worker count is a ceiling, not a request to create an
+/// unbounded number of OS threads.
+#[trace("FR-191-AC-8", "TC-1417")]
+#[test]
+fn model_worker_request_is_capped_to_available_parallelism() {
+    let world = service();
+    let active_workers = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let peak_workers = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let observed_active = Arc::clone(&active_workers);
+    let observed_peak = Arc::clone(&peak_workers);
+    let outcome = fsl_analyze::statistical::check_statistical_with_worker_observer(
+        StatisticalRequest {
+            subject: world.subject(),
+            claim: world.claim("P95"),
+            method: StatisticalMethod::Sprt,
+            seed: 7,
+            workers: usize::MAX,
+            sampler: sampler(),
+            limits: StatisticalLimits {
+                max_samples: 128,
+                max_draws: 128,
+                ..StatisticalLimits::default()
+            },
+            max_witnesses: 0,
+            symmetry: Vec::new(),
+            timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+        },
+        &Cancel::new(),
+        move |_, event| match event {
+            fsl_analyze::statistical::ModelSampleEvent::Started => {
+                let active = observed_active.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+                observed_peak.fetch_max(active, std::sync::atomic::Ordering::AcqRel);
+            }
+            fsl_analyze::statistical::ModelSampleEvent::Finished => {
+                observed_active.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+            }
+            fsl_analyze::statistical::ModelSampleEvent::Evaluating => {}
+        },
+    )
+    .expect("a huge worker ceiling is safely capped");
+    assert!(matches!(
+        outcome,
+        StatisticalOutcome::Completed(_) | StatisticalOutcome::Stopped { .. }
+    ));
+    let available = std::thread::available_parallelism().map_or(1, |count| count.get());
+    assert_eq!(active_workers.load(std::sync::atomic::Ordering::Acquire), 0);
+    let peak = peak_workers.load(std::sync::atomic::Ordering::Acquire);
+    assert!(peak > 0);
+    assert!(
+        peak <= available,
+        "ran {peak} concurrent workers, ceiling {available}"
+    );
+}
+
+/// FR-191-AC-8: all four owned model workers enter sample evaluation before
+/// ordered candidate admission lets the first trace proceed.
+#[trace("FR-191-AC-8", "TC-1417")]
+#[test]
+fn model_route_overlaps_four_owned_sample_evaluators() {
+    let world = service();
+    let active = Arc::new(AtomicUsize::new(0));
+    let maximum = Arc::new(AtomicUsize::new(0));
+    let evaluating = Arc::new(Barrier::new(4));
+    let observed_active = Arc::clone(&active);
+    let observed_maximum = Arc::clone(&maximum);
+    let observed_evaluating = Arc::clone(&evaluating);
+    let outcome = fsl_analyze::statistical::check_statistical_with_worker_observer(
+        StatisticalRequest {
+            subject: world.subject(),
+            claim: world.claim("P95"),
+            method: StatisticalMethod::Sprt,
+            seed: 7,
+            workers: 4,
+            sampler: sampler(),
+            limits: StatisticalLimits {
+                max_samples: 4,
+                max_draws: 4,
+                ..StatisticalLimits::default()
+            },
+            max_witnesses: 0,
+            symmetry: Vec::new(),
+            timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+        },
+        &Cancel::new(),
+        move |_, event| match event {
+            fsl_analyze::statistical::ModelSampleEvent::Started => {
+                let now = observed_active.fetch_add(1, Ordering::SeqCst) + 1;
+                observed_maximum.fetch_max(now, Ordering::SeqCst);
+            }
+            fsl_analyze::statistical::ModelSampleEvent::Evaluating => {
+                observed_evaluating.wait();
+            }
+            fsl_analyze::statistical::ModelSampleEvent::Finished => {
+                observed_active.fetch_sub(1, Ordering::SeqCst);
+            }
+        },
+    )
+    .expect("the four-worker model run is admitted");
+
+    assert!(matches!(
+        outcome,
+        StatisticalOutcome::Completed(_) | StatisticalOutcome::Stopped { .. }
+    ));
+    assert_eq!(
+        maximum.load(Ordering::SeqCst),
+        4,
+        "all requested model workers overlap"
+    );
+}
+
+/// FR-191-AC-8: model-worker cancellation returns exactly the acknowledged
+/// logical prefix, independent of the number of started workers.
+#[trace("FR-191-AC-8", "TC-1417")]
+#[test]
+fn model_worker_cancellation_keeps_the_one_worker_prefix() {
+    let world = service();
+    let run = |workers| {
+        let cancel = Cancel::new();
+        let observed_cancel = cancel.clone();
+        fsl_analyze::statistical::check_statistical_with_worker_observer(
+            StatisticalRequest {
+                subject: world.subject(),
+                claim: world.claim("P95"),
+                method: StatisticalMethod::Sprt,
+                seed: 7,
+                workers,
+                sampler: sampler(),
+                limits: StatisticalLimits {
+                    max_samples: 20,
+                    max_draws: 20,
+                    ..StatisticalLimits::default()
+                },
+                max_witnesses: 0,
+                symmetry: Vec::new(),
+                timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            },
+            &cancel,
+            move |trace, event| {
+                if trace == 0 && event == fsl_analyze::statistical::ModelSampleEvent::Finished {
+                    observed_cancel.cancel(filament_exact::CancelCause::Requested);
+                }
+            },
+        )
+        .expect("the model run retains its cancellation prefix")
+    };
+
+    let one = run(1);
+    let four = run(4);
+    assert_eq!(four, one);
+    assert!(matches!(
+        four,
+        StatisticalOutcome::Stopped {
+            stop: StatisticalStop::Cancelled(filament_exact::CancelCause::Requested),
+            partial,
+            ..
+        } if partial.samples == 1 && partial.draws == 1
+    ));
 }
 
 /// FR-191-AC-7: a zero-worker request is refused before the sampler is called.
@@ -1078,7 +1343,9 @@ fn source_two_test_p95_provenance_keeps_identity_across_methods() {
             .as_array()
             .expect("the source verdict records test provenance");
         assert_eq!(tests.len(), 2, "{result}");
-        for (index, key) in ["a", "b"].into_iter().enumerate() {
+        // FSpec FR-181 writes a reference's identity as the lowercase hex of
+        // its bytes: `a` is `61`, `b` is `62`.
+        for (index, key) in ["61", "62"].into_iter().enumerate() {
             let test = &tests[index];
             assert_eq!(
                 test["index"],
@@ -3568,6 +3835,50 @@ fn accumulate_and_steps_within_a_time_horizon_read_the_window_positions() {
     }
 }
 
+/// FSpec FR-410 "Sampled witness": a timed run's witness carries `end`, each
+/// step its delay, the draw of the racing identity and its reward. `send`
+/// lands at 2 ms; the `reply` drawn there lands at 12 ms, past the window, so
+/// the run ends `crossing` with that step.
+#[trace("FSpec-TC-431", "FSpec-FR-410-AC-14")]
+#[test]
+fn a_timed_witness_is_spelled_with_its_delays_and_run_end() {
+    let claim = "probability >= 0.5 [eventually[0 ms, 5 ms] holds(c.phase = 2)]";
+    let world = window_world(2, Some(10), COSTS, claim);
+    let outcome = run_timed_method(
+        &world,
+        "Probe",
+        StatisticalMethod::Okamoto,
+        7,
+        fsl_replay::statistical::TimedSampling::default(),
+        1,
+    );
+    let verdict = completed(outcome);
+    assert_eq!(verdict.witnesses.len(), 1);
+    let witness = verdict.witnesses[0]
+        .wire
+        .as_ref()
+        .expect("the run spells its witness")
+        .as_ref()
+        .expect("every member has a spelling");
+    crate::statistical_witness_wire::assert_schema_admits(witness);
+    let milliseconds = |value: i64| json!({"numerator": value.to_string(), "denominator": "1"});
+    let steps = witness["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 1, "{witness}");
+    assert_eq!(witness["end"]["type"], "crossing", "{witness}");
+    for (step, delay, cost) in [(&steps[0], 2, "1"), (&witness["end"]["step"], 10, "3")] {
+        assert_eq!(step["delay"], milliseconds(delay), "{step}");
+        assert_eq!(step["scheduled"], step["transition"], "no random argument");
+        assert_eq!(step["random"], json!([]), "{step}");
+        assert_eq!(
+            step["draws"][0]["delay"],
+            json!({"identity": step["scheduled"], "delay": milliseconds(delay)}),
+            "{step}"
+        );
+        assert_eq!(step["rewards"][0]["name"], "cost", "{step}");
+        assert_eq!(step["rewards"][0]["value"]["value"], cost, "{step}");
+    }
+}
+
 /// FR-254-AC-6: the positions are stamped 0, 0, 2 and 4 ms.
 #[trace("TC-709", "FR-254-AC-6")]
 #[test]
@@ -5076,14 +5387,18 @@ mod time_window_exact {
     };
     use serde_json::{json, Value as Json};
 
-    const W1: &str = "mean of (fraction holds(c.phase = 1) over [0, 5 ms] weighted by cost) <= 0.25";
+    const W1: &str =
+        "mean of (fraction holds(c.phase = 1) over [0, 5 ms] weighted by cost) <= 0.25";
     const STEPS_5: &str =
         "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2]";
 
     fn request(
         world: &crate::timed_world::World,
     ) -> fsl_analyze::exact_probabilistic::ProductRequest<'_> {
-        request_with(world, fsl_analyze::exact_probabilistic::ExactProbLimits::default())
+        request_with(
+            world,
+            fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+        )
     }
 
     fn request_with(
@@ -5137,7 +5452,9 @@ mod time_window_exact {
             .iter()
             .find(|row| row["state"] == initial)?;
         let part = |name: &str| -> Option<Integer> {
-            Some(Integer::from(row["value"][name].as_str()?.parse::<i64>().ok()?))
+            Some(Integer::from(
+                row["value"][name].as_str()?.parse::<i64>().ok()?,
+            ))
         };
         Rational::new(part("numerator")?, part("denominator")?).ok()
     }
@@ -5162,7 +5479,10 @@ mod time_window_exact {
         };
         let outcome = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(terminal))
             .expect("the outcome serializes");
-        let word = outcome["result"].as_str().expect("a result word").to_owned();
+        let word = outcome["result"]
+            .as_str()
+            .expect("a result word")
+            .to_owned();
         let value = if let Some(evidence) = record.exact_probabilistic.as_ref() {
             Some(evidence.value.clone())
         } else if let Some(value) = subsystem_value(&record) {
@@ -5192,7 +5512,11 @@ mod time_window_exact {
     /// given `0 ms` at cost `retry_cost`, `reply` given `reply`.
     fn retried(reply: &str, retry_cost: u32, claim: &str) -> crate::timed_world::World {
         timed_world_with(
-            &[("send", &["phase"]), ("reply", &["phase"]), ("retry", &["phase"])],
+            &[
+                ("send", &["phase"]),
+                ("reply", &["phase"]),
+                ("retry", &["phase"]),
+            ],
             &format!(
                 "pre Send using v on M::Call::send {{ self.phase = 0 }}\n\
                  post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
@@ -5266,9 +5590,8 @@ mod time_window_exact {
     #[trace("TC-709", "FR-204-AC-36")]
     #[test]
     fn exact_window_at_its_cap_keeps_the_admissible_delays() {
-        let rewards = format!(
-            "{COSTS}time invariant Early when {{ self.phase = 0 }} {{ self.x <= 9 ms }}\n"
-        );
+        let rewards =
+            format!("{COSTS}time invariant Early when {{ self.phase = 0 }} {{ self.x <= 9 ms }}\n");
         assert_eq!(exact_settled(&send(3, &rewards, W1)), refuted(ratio(3, 4)));
     }
 
@@ -5302,9 +5625,18 @@ mod time_window_exact {
     #[trace("TC-709", "FR-204-AC-28")]
     #[test]
     fn exact_tied_rows_read_each_step() {
-        assert_eq!(exact_settled(&retried("0 ms: 1", 0, W1)), refuted(ratio(3, 4)));
-        assert_eq!(exact_settled(&retried("0 ms: 1", 0, STEPS_5)), proved(ratio(1, 2)));
-        assert_eq!(exact_settled(&retried("0 ms: 1", 1, W1)), refuted(ratio(31, 40)));
+        assert_eq!(
+            exact_settled(&retried("0 ms: 1", 0, W1)),
+            refuted(ratio(3, 4))
+        );
+        assert_eq!(
+            exact_settled(&retried("0 ms: 1", 0, STEPS_5)),
+            proved(ratio(1, 2))
+        );
+        assert_eq!(
+            exact_settled(&retried("0 ms: 1", 1, W1)),
+            refuted(ratio(31, 40))
+        );
     }
 
     /// A leaky zero-delay cycle under `Even`: `reply` draws 0 or 1 ms, and on
@@ -5525,7 +5857,10 @@ mod time_window_exact {
                 .to_vec(),
         };
         let document: Json = serde_json::from_slice(&bytes).expect("a JSON document");
-        assert_eq!(document["objective"]["timed"]["form"], "time-window-measure");
+        assert_eq!(
+            document["objective"]["timed"]["form"],
+            "time-window-measure"
+        );
         document
     }
 
@@ -5590,7 +5925,10 @@ mod time_window_exact {
             slot[2] = json!((w + 1).to_string());
             true
         });
-        assert_eq!(rejected(&world, &raised), ProbabilityCertificateRule::Malformed);
+        assert_eq!(
+            rejected(&world, &raised),
+            ProbabilityCertificateRule::Malformed
+        );
         let steps_world = send(
             10,
             COSTS,
@@ -5604,12 +5942,18 @@ mod time_window_exact {
             key[5][2] = json!("censored");
             true
         });
-        assert_eq!(rejected(&steps_world, &censored), ProbabilityCertificateRule::Malformed);
+        assert_eq!(
+            rejected(&steps_world, &censored),
+            ProbabilityCertificateRule::Malformed
+        );
         for form in ["deadline", "elapsed-quantile"] {
             let mut renamed = mean.clone();
             renamed["objective"]["timed"]["form"] = json!(form);
             assert!(
-                matches!(check(&world, &renamed), Err(ProbabilityDocumentError::ObjectiveMismatch)),
+                matches!(
+                    check(&world, &renamed),
+                    Err(ProbabilityDocumentError::ObjectiveMismatch)
+                ),
                 "{form}"
             );
         }

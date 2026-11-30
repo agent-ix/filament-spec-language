@@ -55,6 +55,7 @@ use filament_contract_model::{
     CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRef, CheckedTerm, LiteralKind,
     TemporalBinding,
 };
+use filament_semantic_value::protocol::LossSelector;
 
 use crate::wire_form::{has_form, has_tag, WireForm, WireTag};
 
@@ -263,7 +264,7 @@ pub struct ProtocolControlView<'p> {
     /// trace identity.
     pub path: Vec<String>,
     /// The source memory default of a `parallel`, if it was authored.
-    pub memory: Option<fsl_foundation::MemoryModelName>,
+    pub memory: Option<filament_semantic_value::memory::MemoryModelName>,
     /// The operation-specific structural body.
     pub body: ControlBody<'p>,
 }
@@ -884,15 +885,15 @@ pub(crate) fn control_site_path(
 #[ix_trace_rs::string_edge]
 fn control_memory(
     node: &CheckedSemanticNodeV2,
-) -> Result<Option<fsl_foundation::MemoryModelName>, ViewRefusal> {
+) -> Result<Option<filament_semantic_value::memory::MemoryModelName>, ViewRefusal> {
     if control_operation(node)? != ControlOperation::Parallel {
         return Ok(None);
     }
     optional_text(node, "memory")?
         .map(|word| match word {
-            "sc" => Ok(fsl_foundation::MemoryModelName::Sc),
-            "tso" => Ok(fsl_foundation::MemoryModelName::Tso),
-            "ra" => Ok(fsl_foundation::MemoryModelName::Ra),
+            "sc" => Ok(filament_semantic_value::memory::MemoryModelName::Sc),
+            "tso" => Ok(filament_semantic_value::memory::MemoryModelName::Tso),
+            "ra" => Ok(filament_semantic_value::memory::MemoryModelName::Ra),
             _ => Err(malformed(&node.node_id, "memory")),
         })
         .transpose()
@@ -1452,27 +1453,14 @@ pub fn fifo_key(channel: &CheckedSemanticNodeV2) -> Result<FifoKey<'_>, ViewRefu
     })
 }
 
-/// Which message a lossy queue drops when full (FSpec FR-465 "Queue").
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LossSelector {
-    /// `head`: the oldest queued message.
-    Head,
-    /// `tail`: the newest queued message.
-    Tail,
-    /// `new`: the arriving message.
-    New,
-}
-
-impl LossSelector {
-    /// The selector a wire word names, `None` for any other word.
-    #[ix_trace_rs::string_edge]
-    fn from_wire(word: &str) -> Option<Self> {
-        match word {
-            "head" => Some(Self::Head),
-            "tail" => Some(Self::Tail),
-            "new" => Some(Self::New),
-            _ => None,
-        }
+/// The selector a wire word names, `None` for any other word.
+#[ix_trace_rs::string_edge]
+fn loss_selector_from_wire(word: &str) -> Option<LossSelector> {
+    match word {
+        "head" => Some(LossSelector::Head),
+        "tail" => Some(LossSelector::Tail),
+        "new" => Some(LossSelector::New),
+        _ => None,
     }
 }
 
@@ -1503,7 +1491,7 @@ pub fn queue_overflow(queue: &CheckedSemanticNodeV2) -> Result<Overflow, ViewRef
         [] => None,
         [one] => Some(
             text(one)
-                .and_then(LossSelector::from_wire)
+                .and_then(loss_selector_from_wire)
                 .ok_or_else(|| malformed(&queue.node_id, "loss"))?,
         ),
         _ => return Err(malformed(&queue.node_id, "loss")),
@@ -1704,7 +1692,7 @@ pub enum ControlBody<'n> {
         /// The operation anchor selected by the attempt.
         operation: &'n CheckedNodeId,
         /// The explicit memory ordering, or `None` when omitted.
-        ordering: Option<fsl_semantics::check::AccessOrdering>,
+        ordering: Option<filament_semantic_value::protocol::AccessOrdering>,
         /// The state clauses the attempt contracts, in authored order.
         contracts: Vec<&'n CheckedNodeId>,
         /// The attempt result binder.
@@ -1740,7 +1728,7 @@ pub enum ControlBody<'n> {
     /// A `fence` memory ordering.
     Fence {
         /// The fence ordering.
-        ordering: fsl_semantics::check::AccessOrdering,
+        ordering: filament_semantic_value::protocol::AccessOrdering,
     },
     /// Any other control: the operation names it.
     Other(ControlOperation),
@@ -1837,7 +1825,7 @@ pub fn control_body(node: &CheckedSemanticNodeV2) -> Result<ControlBody<'_>, Vie
 fn optional_ordering(
     node: &Node,
     member: &'static str,
-) -> Result<Option<fsl_semantics::check::AccessOrdering>, ViewRefusal> {
+) -> Result<Option<filament_semantic_value::protocol::AccessOrdering>, ViewRefusal> {
     optional_text(node, member)?
         .map(|word| ordering_word(node, member, word))
         .transpose()
@@ -1848,13 +1836,13 @@ fn ordering_word(
     node: &Node,
     member: &'static str,
     word: &str,
-) -> Result<fsl_semantics::check::AccessOrdering, ViewRefusal> {
+) -> Result<filament_semantic_value::protocol::AccessOrdering, ViewRefusal> {
     match word {
-        "relaxed" => Ok(fsl_semantics::check::AccessOrdering::Relaxed),
-        "acquire" => Ok(fsl_semantics::check::AccessOrdering::Acquire),
-        "release" => Ok(fsl_semantics::check::AccessOrdering::Release),
-        "acq_rel" => Ok(fsl_semantics::check::AccessOrdering::AcqRel),
-        "seq_cst" => Ok(fsl_semantics::check::AccessOrdering::SeqCst),
+        "relaxed" => Ok(filament_semantic_value::protocol::AccessOrdering::Relaxed),
+        "acquire" => Ok(filament_semantic_value::protocol::AccessOrdering::Acquire),
+        "release" => Ok(filament_semantic_value::protocol::AccessOrdering::Release),
+        "acq_rel" => Ok(filament_semantic_value::protocol::AccessOrdering::AcqRel),
+        "seq_cst" => Ok(filament_semantic_value::protocol::AccessOrdering::SeqCst),
         _ => Err(malformed(&node.node_id, member)),
     }
 }

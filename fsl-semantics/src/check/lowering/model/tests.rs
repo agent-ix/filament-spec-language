@@ -21,18 +21,19 @@ use super::*;
 use crate::check::checked_dispatch::{checked_dispatch_operation, DispatchRoot, OperationClauses};
 use crate::check::family::fixtures::{empty_scope, fixture_source};
 use crate::check::family::{OccurrenceMap, OccurrenceRole};
-use crate::check::{CheckCause, CheckedGraph, PackageDeclarations, Scope};
+use crate::check::{CheckCause, FslCheckedGraph, PackageDeclarations, Scope};
 use crate::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
 use crate::model::dispatch::GeneralizationClosure;
 use crate::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, EnumRecord, FieldMemberRecord,
-    Multiplicity, NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord,
+    DomainPackage, DomainPackageRecord, EnumRecord, FieldMemberRecord, Multiplicity,
+    NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord,
     OperationParameterRecord, OperationResult, PersistenceInterfaceRecord, RecordValueTypeRecord,
     RelationshipDirection, RelationshipEnd, RelationshipRecord, SequenceTypeRecord,
     StateMachineRecord, StateMachineStateRecord, StateMachineTransitionRecord, ValueTypeRef,
     VariantRecord,
 };
 use crate::model::normalize::{normalize, NormalizeOutcome};
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
     CompositeDeclaration, CompositeShape, FieldDeclaration, ObjectTypeDeclaration, TypeEnvironment,
@@ -333,7 +334,7 @@ fn function(
     )
 }
 
-fn check(acme: &Acme, functions: Vec<FunctionDeclaration>) -> CheckedGraph {
+fn check(acme: &Acme, functions: Vec<FunctionDeclaration>) -> FslCheckedGraph {
     PackageDeclarations {
         types: types(acme),
         models: vec![acme.model.clone()],
@@ -341,7 +342,7 @@ fn check(acme: &Acme, functions: Vec<FunctionDeclaration>) -> CheckedGraph {
         ..PackageDeclarations::new(
             fixture_source(),
             "fixture",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
     }
     .check(
@@ -442,14 +443,14 @@ fn dispatch_with(acme: &Acme, root: &str, clauses: &OperationClauses) -> Package
         fixture_source(),
         "fixture".to_owned(),
         &mut meter,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .unwrap_or_else(|refusal| panic!("{root} links and checks: {refusal:?}"));
     declarations.types = types(acme);
     declarations
 }
 
-fn check_declarations(declarations: PackageDeclarations) -> CheckedGraph {
+fn check_declarations(declarations: PackageDeclarations) -> FslCheckedGraph {
     declarations
         .check(
             CheckMode::Linked,
@@ -1446,7 +1447,7 @@ mod quantities {
             ..PackageDeclarations::new(
                 fixture_source(),
                 "fixture",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         };
         let plain = check_declarations(package(Expression::boolean(true)));
@@ -1618,7 +1619,7 @@ mod quantities {
             ..PackageDeclarations::new(
                 fixture_source(),
                 "fixture",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         });
         let lowered = checked.semantic_graph();
@@ -1660,7 +1661,7 @@ mod quantities {
             ..PackageDeclarations::new(
                 fixture_source(),
                 "fixture",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         });
         let graph = checked.semantic_graph();
@@ -1741,7 +1742,7 @@ mod quantities {
             ..PackageDeclarations::new(
                 fixture_source(),
                 "fixture",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         });
         let convert = applications(checked.semantic_graph(), "filament.op.quantity.convert");
@@ -1791,7 +1792,7 @@ mod quantities {
             ..PackageDeclarations::new(
                 fixture_source(),
                 "fixture",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         });
         let convert = applications(checked.semantic_graph(), "filament.op.quantity.convert");
@@ -1857,7 +1858,7 @@ mod quantities {
                 ..PackageDeclarations::new(
                     fixture_source(),
                     "fixture",
-                    fsl_foundation::IdentityLimits::default(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
                 )
             });
             let convert = applications(checked.semantic_graph(), "filament.op.quantity.convert");
@@ -2081,7 +2082,7 @@ mod quantities {
             ..PackageDeclarations::new(
                 fixture_source(),
                 "fixture",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         });
         let convert = applications(checked.semantic_graph(), "filament.op.quantity.convert");

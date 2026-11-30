@@ -295,7 +295,7 @@ impl<'a> ReferenceModel<'a> {
             &std::collections::BTreeMap::new();
         Self {
             selections: fsl_semantics::model::observation::ModelSelections::from(
-                &[] as &[fsl_semantics::model::domain_package::DomainPackageRef]
+                &[] as &[filament_checked::model::domain_package::DomainPackageRef]
             ),
             packages: NONE,
             limits: crate::spine::SpineLimits::default().model,

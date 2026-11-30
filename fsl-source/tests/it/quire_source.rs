@@ -7,8 +7,8 @@
 
 use fsl_foundation::{Code, Source, SourceIdentity, Span};
 use fsl_source::{
-    extract, Cause, Limits, PreflightFailure, Selection, SemanticContext, CONTRACT_VERSION,
-    MAX_LINES, MAX_SOURCE_BYTES,
+    extract, extract_quire_fences, Cause, Limits, PreflightFailure, Selection, SemanticContext,
+    CONTRACT_VERSION, MAX_LINES, MAX_SOURCE_BYTES,
 };
 use ix_trace_rs::trace;
 use quire_rs::semantic::{extract_clauses, read_semantic_block, BundleIndex};
@@ -26,6 +26,27 @@ fn identity() -> SourceIdentity {
 
 fn source(text: &str) -> Source {
     Source::read(identity(), "rules.md", text.as_bytes(), text.len()).unwrap()
+}
+
+#[test]
+#[trace("TC-901", "FR-355-AC-5")]
+fn non_quire_only_artifact_has_an_empty_quire_fence_list() {
+    let original = source("# Spec\n\n## Notes\n\n```text\nplain text\n```\n");
+    let fences = extract_quire_fences(&original, &context(), PACKAGE, Limits::default())
+        .expect("a text-only fence is a valid empty Quire extraction");
+    assert!(fences.is_empty());
+}
+
+#[test]
+#[trace("TC-901", "FR-355-AC-7")]
+fn unavailable_quire_extraction_is_not_a_successful_empty_list() {
+    let original = source(
+        "# Spec\n\n## Invariants\n\n### duplicate\n\n```quire\nx\n```\n\n### duplicate\n\n```quire\ny\n```\n",
+    );
+    let error = extract_quire_fences(&original, &context(), PACKAGE, Limits::default())
+        .expect_err("an unavailable Quire extraction must fail as whole-input intake");
+    assert_eq!(error.code(), Code::InvalidModelBinding);
+    assert!(error.extraction().is_some());
 }
 
 fn context() -> SemanticContext {

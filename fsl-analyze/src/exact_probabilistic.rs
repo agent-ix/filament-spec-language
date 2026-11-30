@@ -184,6 +184,7 @@ pub(crate) fn timed_certificate_scale(
 
 use filament_exact::{CancelCause, Rational, Value};
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::AutomatonError;
 use fsl_eval::model_subject::{ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::{ClauseOutcome, ScheduledIdentity};
@@ -191,7 +192,6 @@ use fsl_eval::simulation::model::{NotMarkov, UndecidedSuccessor};
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{ExpansionStop, NotSimulated};
 use fsl_eval::temporal::UndefinedCause;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::Span;
 pub use fsl_replay::ExactProbLimits;
 use fsl_replay::{ModelCheckLimit, ProbabilityProductKey};
@@ -643,6 +643,9 @@ pub struct PathStep {
     pub draw: Option<Vec<Value>>,
     /// The step's probability.
     pub probability: Rational,
+    /// Exact elapsed time in the subject's declared time unit, zero for an
+    /// untimed step.
+    pub elapsed: Rational,
     /// The complete product key reached after this step and any scheduler
     /// resolution it requires.
     pub target: Box<ProbKey>,
@@ -658,6 +661,8 @@ pub struct PathStep {
 pub struct UndefinedPath {
     /// The index of the initial state in the subject.
     pub initial: u32,
+    /// The complete product key at the selected initial state.
+    pub initial_key: Box<ProbKey>,
     /// The `over` binding for which the undefined read was evaluated.
     pub binding: Option<ModelInstance>,
     /// The model steps from the initial state, in order.
@@ -800,6 +805,11 @@ pub enum ProductRefusal {
     /// SD-1 and SD-3 give different verdicts (FR-204 "remaining scope").
     #[error("workload free delay race: {0:?}")]
     WorkloadFreeDelays(fsl_replay::WorkloadFreeDelayRefusal),
+    /// A nested dual timed window: the grid walk reads its monitor inside
+    /// delays, which are no predicate position (FR-196), so no product is
+    /// built until the window monitor is (QSL-3324, QSL-3820).
+    #[error("the window monitor of a nested timed window is not built")]
+    NestedWindowNotBuilt,
     /// A budget or a cancellation ended the build.
     #[error("the build stopped: {0:?}")]
     Stopped(ProductStop),

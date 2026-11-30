@@ -1202,7 +1202,7 @@ fn hp1_package_ambiguous_model_read_fails_only_its_item() {
 #[trace("FR-940-AC-23")]
 #[test]
 fn relation_emission_retains_exact_execution_clause_joins() {
-    use fsl_forms::StateClauseKind;
+    use filament_semantic_value::temporal::StateClauseKind;
     use fsl_semantics::check::{
         AggregateTerm, BindingValue, BodyTerm, GroupMember, LeafTerm, MemberTerm,
     };
