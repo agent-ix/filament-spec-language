@@ -289,6 +289,16 @@ fn try_world_of(
     unit_body: &str,
     objects: Json,
 ) -> Result<World, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+    try_world_of_mode(document, profiles, unit_body, objects, CheckMode::Linked)
+}
+
+fn try_world_of_mode(
+    document: Vec<u8>,
+    profiles: &str,
+    unit_body: &str,
+    objects: Json,
+    mode: CheckMode,
+) -> Result<World, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let packages = package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -330,7 +340,7 @@ fn try_world_of(
     .expect("the unit assembles")
     .with_unwritten_timed_members()
     .check(
-        CheckMode::Linked,
+        mode,
         CheckingLimits::default(),
         &fsl_eval::value::S6aRewardEvaluator,
     )?;

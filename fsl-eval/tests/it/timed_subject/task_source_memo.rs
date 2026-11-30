@@ -150,9 +150,19 @@ fn undefined_and_refused_source_findings_are_recomputed() {
             false,
         ),
     ] {
-        let world = task_world(&format!(
-            "{function}\npre ZGuard using v on M::Call::send {{ {guard} }}"
-        ));
+        // Kernel checking leaves partial value evaluation to this runtime
+        // boundary; Linked checking correctly rejects the zero divisor.
+        let world = try_world_of_mode(
+            rpc_document(true),
+            "",
+            &rpc_unit(
+                4,
+                &format!("{TASK}\n{function}\npre ZGuard using v on M::Call::send {{ {guard} }}"),
+            ),
+            json!([{"key": "c", "type": ident("Call"), "fields": initial_fields(json!({}))}]),
+            CheckMode::Kernel,
+        )
+        .expect("the runtime-finding fixture checks in Kernel mode");
         let system = system(&world);
         let product = product(&system);
         let timed = product.source();
@@ -304,7 +314,10 @@ fn retention_uses_existing_byte_allowance_and_never_changes_fresh_output() {
 #[trace("FR-277-AC-1")]
 #[test]
 fn shared_request_accounting_bypasses_source_reuse() {
-    let world = task_world("");
+    let world = task_world(
+        "function work using v(x: Integer): Integer pure { x + 1 }\n\
+         pre ZGuard using v on M::Call::send { work(self.phase) >= 0 }",
+    );
     let system = system(&world);
     let product = product(&system);
     let timed = product.source();
