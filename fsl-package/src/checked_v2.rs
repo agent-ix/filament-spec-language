@@ -30,6 +30,7 @@ use fsl_foundation::source::provenance::{
 use fsl_foundation::{Setting, SettingLimits};
 use fsl_semantics::check::wire_id::{WireGraph, WireIdError};
 use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage, LibraryRefusal};
+use fsl_semantics::model::intake::PackageInput;
 
 use crate::checked::{CheckedPackage, EmitLimits};
 use crate::emit::{emit_checked, Emission, EmitRefusal, TemporalClockSelection};
@@ -1304,26 +1305,31 @@ pub fn read_evaluation_emission<'package>(
 /// A run's strict read of a source package's own emission, borrowed by a later
 /// lookup in place of emitting and reading that package a second time. Only
 /// [`Self::new`] makes one, from the read itself, so the admitted package is
-/// always paired with the package that emitted it.
+/// always paired with the package that emitted it; the caller states the
+/// domain packages and clock selections it was read with.
 #[derive(Clone, Copy)]
 pub struct SourceRead<'a> {
     source: &'a CheckedPackage,
     admitted: &'a CheckedPackageV2,
     emitted_bytes: usize,
+    domain_packages: &'a PackageInput,
     selections: &'a [TemporalClockSelection],
     limits: V2ReadLimits,
 }
 
 impl<'a> SourceRead<'a> {
-    /// The borrow of `read`, whose bytes were emitted under `selections`.
+    /// The borrow of `read`, which was read against `domain_packages` and
+    /// whose bytes were emitted under `selections`.
     pub fn new(
         read: &'a AdmittedPackageRead<'_>,
+        domain_packages: &'a PackageInput,
         selections: &'a [TemporalClockSelection],
     ) -> Self {
         Self {
             source: read.source(),
             admitted: read.admitted(),
             emitted_bytes: read.canonical_bytes().len(),
+            domain_packages,
             selections,
             limits: read.effective_limits(),
         }
@@ -1336,13 +1342,15 @@ impl<'a> SourceRead<'a> {
 
     /// The admitted package, when emitting `package` under `selections` and
     /// `emit` and reading those bytes back would repeat this read: the same
-    /// package and clock selections, bytes within `emit.output_bytes` and the
-    /// same `i2.*` limits. The native-join storage ceiling is not compared,
+    /// package, domain packages (by identity of the borrowed input) and clock
+    /// selections, bytes within `emit.output_bytes` and the same `i2.*`
+    /// limits. The native-join storage ceiling is not compared,
     /// since a node lookup performs no native join. `None` otherwise, and the
     /// caller reads its own, so each of its limits still applies.
     pub fn admitted_for(
         &self,
         package: &CheckedPackage,
+        domain_packages: &PackageInput,
         selections: &[TemporalClockSelection],
         emit: EmitLimits,
     ) -> Option<&'a CheckedPackageV2> {
@@ -1352,6 +1360,7 @@ impl<'a> SourceRead<'a> {
         };
         let fits = u64::try_from(self.emitted_bytes).is_ok_and(|bytes| bytes <= emit.output_bytes);
         (std::ptr::eq(self.source, package)
+            && std::ptr::eq(self.domain_packages, domain_packages)
             && self.selections == selections
             && self.limits == asked
             && fits)

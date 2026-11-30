@@ -740,6 +740,73 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
     );
 }
 
+/// A held strict read is lent only for the package that emitted it, the
+/// domain packages it was read against and an `emit.output_bytes` its bytes
+/// fit; a lookup it is not lent for reads its own, so that bound still
+/// refuses. Untagged: no acceptance criterion states when a read is lent.
+#[test]
+fn a_held_strict_read_is_lent_only_where_it_repeats_the_lookup() {
+    use filament_exact::Cancel;
+    use fsl_replay::{ClauseIdentity, ClauseRootRefusal};
+
+    let temporal = format!(
+        "temporal Live using inf over (v: V::Vault) clock \"model-steps\" on origin {{ {} }}",
+        "always holds(true)"
+    );
+    let declaration = format!("{FORALL_EXISTS}\n{temporal}");
+    let world = World::build(&["v"], false, &declaration, &SECURE);
+    // Equal content, another package and another domain-package input.
+    let twin = World::build(&["v"], false, &declaration, &SECURE);
+    let emit = fsl_package::EmitLimits::fixture();
+    let emission = fsl_package::emit_checked_with_temporal_selections(world.package(), &[], emit)
+        .expect("the package emits");
+    let read = fsl_package::read_evaluation_package(
+        world.package(),
+        fsl_semantics::library::LibraryName::new(world.package().graph().package_name())
+            .expect("the package name is a library name"),
+        &world.packages,
+        emit.read_limits(),
+        emit,
+    )
+    .expect("the package reads back");
+    let held = fsl_package::SourceRead::new(&read, &world.packages, &[]);
+    let size = u64::try_from(emission.package().bytes().len()).expect("the size fits u64");
+    let fitting = emit.with_output_bytes(size);
+    let under = emit.with_output_bytes(size - 1);
+
+    assert!(held
+        .admitted_for(world.package(), &world.packages, &[], fitting)
+        .is_some());
+    assert!(held
+        .admitted_for(twin.package(), &world.packages, &[], fitting)
+        .is_none());
+    assert!(held
+        .admitted_for(world.package(), &twin.packages, &[], fitting)
+        .is_none());
+    assert!(held
+        .admitted_for(world.package(), &world.packages, &[], under)
+        .is_none());
+
+    let clause = world
+        .temporal_clause
+        .as_ref()
+        .expect("the temporal clause checks");
+    let mut subject = world.subject();
+    subject.simulation.input.source_read = Some(held);
+    subject.simulation.emit = under;
+    let refusal = ClauseIdentity::resolve_for_run(
+        &subject.simulation,
+        world.package(),
+        clause,
+        &[],
+        &Cancel::new(),
+    );
+    assert!(
+        matches!(refusal, Err(ClauseRootRefusal::Package(_))),
+        "{refusal:?}"
+    );
+}
+
 /// The TP-4 closure replay fixtures (FR-338-AC-24, FR-338-AC-25).
 mod tp4 {
     use std::collections::{BTreeMap, BTreeSet};

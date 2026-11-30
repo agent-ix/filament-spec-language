@@ -82,7 +82,7 @@ pub fn run(
 ) -> ProviderResults {
     let run = crate::analyze::RunInput::source(package);
     match analyze_bound(
-        &run,
+        run,
         binding,
         provision,
         items,
@@ -1337,13 +1337,15 @@ pub(crate) struct Shared<'r> {
 }
 
 impl<'r> Shared<'r> {
-    /// The borrow of `read`, whose bytes were emitted under `selections`.
+    /// The borrow of `read`, which was read against `domain_packages` and
+    /// whose bytes were emitted under `selections`.
     pub(crate) fn of(
         read: &'r fsl_package::AdmittedPackageRead<'_>,
+        domain_packages: &'r PackageInput,
         selections: &'r [fsl_package::TemporalClockSelection],
     ) -> Self {
         Self {
-            read: fsl_package::SourceRead::new(read, selections),
+            read: fsl_package::SourceRead::new(read, domain_packages, selections),
             emitted: read.emission().package(),
         }
     }

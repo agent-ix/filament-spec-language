@@ -355,11 +355,13 @@ fn state_graph_identity_readback_uses_the_explicit_temporal_selection() {
 
 /// The identity a lookup finds on a held strict read of the package's own
 /// emission is the one the lookup finds on its own read-back, for a temporal
-/// clause, a state-graph claim and a hyper clause. A run lends its read only
+/// clause, a state-graph claim and a hyper clause. Tagged for the temporal
+/// clause's resolution only: it does not assert the triples FR-410-AC-3 and
+/// FR-488-AC-14 state. A run lends its read only
 /// for the same package, clock selections and limits: otherwise the lookup
 /// reads back and a caller `i2.*` bound still refuses, and a cancelled handle
 /// stops either path.
-#[trace("TC-1079", "FR-337-AC-5", "FR-410-AC-3", "FR-488-AC-14")]
+#[trace("TC-1079", "FR-337-AC-5")]
 #[test]
 fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
     let world = crate::graph_world::temporal_config_world();
@@ -417,15 +419,20 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
         HyperIdentity::resolve(package, world.packages(), hyper, &selections, &cancel, emit,)
     );
 
-    let held = fsl_package::SourceRead::new(&read, &selections);
-    assert!(held.admitted_for(package, &selections, emit).is_some());
-    assert!(held.admitted_for(package, &[], emit).is_none());
+    let packages = world.packages();
+    let held = fsl_package::SourceRead::new(&read, packages, &selections);
+    assert!(held
+        .admitted_for(package, packages, &selections, emit)
+        .is_some());
+    assert!(held.admitted_for(package, packages, &[], emit).is_none());
     let size = emission.package().bytes().len();
     let under = EmitLimits::fixture().with_read(fsl_package::V2ReadLimits {
         artifact_bytes: size - 1,
         ..emit.read_limits()
     });
-    assert!(held.admitted_for(package, &selections, under).is_none());
+    assert!(held
+        .admitted_for(package, packages, &selections, under)
+        .is_none());
 
     let mut subject = world.subject(&["a"], UNLIMITED);
     subject.simulation.input.source_read = Some(held);

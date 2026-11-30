@@ -596,7 +596,7 @@ pub fn analyze(
     fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
 > {
     analyze_bound(
-        &super::RunInput::source(package),
+        super::RunInput::source(package),
         &request.binding,
         &request.provision,
         &request.items,
@@ -615,7 +615,7 @@ pub fn analyze(
 /// composition) instead of the run's.
 #[implements("FR-281-AC-9", "FR-281-AC-20")]
 pub(crate) fn analyze_bound<'a>(
-    analysis: &super::RunInput<'a>,
+    analysis: super::RunInput<'a>,
     binding: &super::SubjectBinding<'_>,
     provision: &SourceProvision,
     requested: &[NegotiatedItem],
@@ -682,7 +682,7 @@ pub(crate) fn analyze_bound<'a>(
         .map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Provision(failure)))?;
     let shared = read
         .as_ref()
-        .map(|read| crate::provider::Shared::of(read, &selections));
+        .map(|read| crate::provider::Shared::of(read, binding.packages, &selections));
     let own = match &read {
         Some(read) => super::DocumentGraphs::of_bytes(read.emission().package().bytes()),
         None => Err(super::GraphUnavailable::of_not_admitted(own_refusal)),
@@ -729,10 +729,7 @@ pub(crate) fn analyze_bound<'a>(
     }
     // The run's own items borrow that one read for their root lookups
     // (FR-940 "A refused read of the compiled package").
-    let mut own_run = super::RunInput {
-        package,
-        model: analysis.model.clone(),
-    };
+    let mut own_run: super::RunInput<'_> = analysis;
     own_run.model.source_read = shared.map(|shared| shared.read);
     let component_runs: BTreeMap<RequestIndex, super::RunInput<'_>> = components
         .iter()

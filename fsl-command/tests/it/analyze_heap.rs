@@ -6,7 +6,6 @@
 
 use fsl_command::command::{self, RequestOverrides, RunLimits};
 use fsl_foundation::Setting;
-use ix_trace_rs::trace;
 
 #[path = "analyze_support.rs"]
 mod analyze_support;
@@ -64,8 +63,8 @@ fn redefinition_analyze_heap(links: u64) -> (u64, u64) {
 /// An analyze run holds one strict read of its emitted package, so each
 /// added package byte costs a bounded number of peak heap bytes. A second
 /// strict read (about 9.7 more) fails this bound. It is the 1,000-link cell's
-/// memory shape at a size that fits a shared host.
-#[trace("TC-3242", "FR-620-AC-15")]
+/// memory shape at a size that fits a shared host. Untagged: no acceptance
+/// criterion states a memory bound.
 #[test]
 fn analyze_peak_heap_per_added_package_byte_holds_one_strict_read() {
     let (small_peak, small_package) = redefinition_analyze_heap(100);

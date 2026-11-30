@@ -230,10 +230,14 @@ fn read_for_run<'a>(
     temporal_clock_selections: &[TemporalClockSelection],
     cancel: &Cancel,
 ) -> Result<StrictRead<'a>, ClauseRootRefusal> {
-    let held = simulation
-        .input
-        .source_read
-        .and_then(|read| read.admitted_for(package, temporal_clock_selections, simulation.emit));
+    let held = simulation.input.source_read.and_then(|read| {
+        read.admitted_for(
+            package,
+            simulation.packages,
+            temporal_clock_selections,
+            simulation.emit,
+        )
+    });
     let Some(held) = held else {
         return read_back(
             package,
