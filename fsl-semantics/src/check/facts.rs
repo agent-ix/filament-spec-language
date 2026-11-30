@@ -43,6 +43,7 @@ use filament_exact::{
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::declaration::{EqualityOperator, FieldRef};
 use filament_semantic_value::location::ExpressionLocation as Location;
+use ix_trace_rs::implements;
 
 /// One step of a stable path.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -338,6 +339,7 @@ fn declared(value_type: &ValueType) -> Interval {
     }
 }
 
+#[implements("FR-046-AC-5")]
 fn rational_sum_prefixes(
     summand: &RationalDomain,
     result: &RationalDomain,
@@ -363,38 +365,102 @@ fn rational_sum_prefixes(
         return (empty_prefix_is_admitted && result.contains_domain(summand))
             .then(|| Interval::of_domain(summand.numerator()));
     }
-    let summand_denominator = summand.denominator().upper();
-    let scale = if summand_denominator <= &Integer::one() {
+    // A prefix of k fractions whose denominators are at most D has an
+    // unreduced common denominator at most D^k. Its numerator over that
+    // denominator is at most k * A * D^(k-1), where A bounds the absolute
+    // summand numerator. Reducing the rational can only shrink both bounds.
+    let denominator = summand.denominator().upper();
+    if denominator < &Integer::one() || result.denominator().lower() > &Integer::one() {
+        return None;
+    }
+    let empty_prefix_is_admitted =
+        minimum > &Integer::zero() || result.contains(&Rational::from_integer(Integer::zero()));
+    let numerator_magnitude = summand
+        .numerator()
+        .lower()
+        .abs()
+        .max(summand.numerator().upper().abs());
+    let numerator_factor = numerator_magnitude.mul(maximum);
+    let numerator_power = if numerator_factor.is_zero() {
         Integer::one()
-    } else if summand_denominator <= &Integer::from(2_u64) {
-        Integer::from(2_u64)
     } else {
-        return None;
+        let allowed_magnitude = if summand.numerator().lower() >= &Integer::zero() {
+            result.numerator().upper().clone()
+        } else if summand.numerator().upper() <= &Integer::zero() {
+            result.numerator().lower().abs()
+        } else {
+            result
+                .numerator()
+                .lower()
+                .abs()
+                .min(result.numerator().upper().abs())
+        };
+        let denominator_power_limit = allowed_magnitude
+            .div_rem_truncating(NonZeroInteger::try_from(&numerator_factor).ok()?)
+            .0;
+        bounded_power(
+            denominator,
+            &maximum.sub(&Integer::one()),
+            &denominator_power_limit,
+        )?
     };
-    if result.denominator().lower() > &Integer::one() || result.denominator().upper() < &scale {
-        return None;
-    }
-
-    // At common denominator 1 or 2, adding any number of summands cannot
-    // introduce a new denominator. Scale each numerator endpoint exactly,
-    // then use the existing all-prefix interval calculation.
-    let mut magnitude = Integer::zero();
-    for numerator in [summand.numerator().lower(), summand.numerator().upper()] {
-        for denominator in [summand.denominator().lower(), summand.denominator().upper()] {
-            let denominator = NonZeroInteger::try_from(denominator).ok()?;
-            let scaled = numerator.mul(&scale).div_rem_truncating(denominator).0;
-            magnitude = magnitude.max(scaled.abs());
+    let denominator_power = bounded_power(denominator, maximum, result.denominator().upper())?;
+    let maximum_numerator = numerator_factor.mul(&numerator_power);
+    let possible = if summand.numerator().lower() >= &Integer::zero() {
+        Interval {
+            lower: End::Finite(Integer::zero()),
+            upper: End::Finite(maximum_numerator),
         }
-    }
-    let maximum_numerator = magnitude.mul(maximum);
-    let possible = Interval {
-        lower: End::Finite(maximum_numerator.neg()),
-        upper: End::Finite(maximum_numerator),
+    } else if summand.numerator().upper() <= &Integer::zero() {
+        Interval {
+            lower: End::Finite(maximum_numerator.neg()),
+            upper: End::Finite(Integer::zero()),
+        }
+    } else {
+        Interval {
+            lower: End::Finite(maximum_numerator.neg()),
+            upper: End::Finite(maximum_numerator),
+        }
     };
     let required_numerator = Interval::of_domain(result.numerator());
-    possible.within(&required_numerator).then_some(possible)
+    (empty_prefix_is_admitted
+        && denominator_power >= Integer::one()
+        && possible.within(&required_numerator))
+    .then_some(possible)
 }
 
+/// Compute `base^exponent` only while it stays within `limit`. Exponentiation
+/// by squaring keeps large authored cardinalities from turning into linear
+/// work during a proof.
+fn bounded_power(base: &Integer, exponent: &Integer, limit: &Integer) -> Option<Integer> {
+    let two = Integer::from(2_u64);
+    let divisor = NonZeroInteger::try_from(&two).ok()?;
+    let mut exponent = exponent.clone();
+    let mut base = base.clone();
+    let mut result = Integer::one();
+    if &result > limit || &base > limit {
+        return None;
+    }
+    while !exponent.is_zero() {
+        let (half, remainder) = exponent.div_rem_truncating(divisor);
+        if !remainder.is_zero() {
+            result = result.mul(&base);
+            if &result > limit {
+                return None;
+            }
+        }
+        exponent = half;
+        if !exponent.is_zero() {
+            base = base.mul(&base);
+            if &base > limit {
+                return None;
+            }
+        }
+    }
+    Some(result)
+}
+
+#[implements("FR-046-AC-5")]
 fn decimal_sum_prefixes(
     summand: &DecimalType,
     result: &DecimalType,
@@ -408,38 +474,58 @@ fn decimal_sum_prefixes(
         End::Finite(minimum) => minimum,
         End::PositiveInfinity | End::NegativeInfinity => return None,
     };
-    if maximum <= &Integer::one() && same_decimal_type(summand, result) {
-        let zero = filament_exact::Decimal::new(Integer::zero(), result.min_scale());
-        let empty_prefix_is_admitted = minimum > &Integer::zero() || result.contains(&zero);
-        return empty_prefix_is_admitted.then(|| Interval {
-            lower: End::Finite(summand.lower().clone()),
-            upper: End::Finite(summand.upper().clone()),
-        });
-    }
-    if summand.min_scale() != summand.max_scale()
-        || result.min_scale() != result.max_scale()
-        || summand.max_scale() != result.max_scale()
-    {
+    let scale = summand.max_scale().max(result.min_scale());
+    if scale > result.max_scale() {
         return None;
     }
+    // Put each possible summand representation on one exact decimal grid.
+    // The selected grid is at least the summand's maximum scale, so every
+    // lift is integral and addition stays exact.
+    let mut coefficient_lower: Option<Integer> = None;
+    let mut coefficient_upper: Option<Integer> = None;
+    for coefficient in [summand.lower(), summand.upper()] {
+        for source_scale in [summand.min_scale(), summand.max_scale()] {
+            let lifted = coefficient.mul(&Integer::power_of_ten(u64::from(scale - source_scale)));
+            coefficient_lower = Some(
+                coefficient_lower
+                    .map_or_else(|| lifted.clone(), |current| current.min(lifted.clone())),
+            );
+            coefficient_upper = Some(
+                coefficient_upper.map_or_else(|| lifted.clone(), |current| current.max(lifted)),
+            );
+        }
+    }
     let coefficients = Interval {
-        lower: End::Finite(summand.lower().clone()),
-        upper: End::Finite(summand.upper().clone()),
+        lower: End::Finite(coefficient_lower?),
+        upper: End::Finite(coefficient_upper?),
     };
     let possible = prefix_sums(&coefficients, size);
+    // Normalization may remove trailing zeroes before the target's minimum
+    // scale is applied. Every normalized coefficient is still between one
+    // (or negative one) and the original grid coefficient's magnitude.
     let required = Interval {
+        lower: End::Finite(match &possible.lower {
+            End::Finite(value) if value < &Integer::zero() => {
+                value.min(&Integer::from(-1_i64)).clone()
+            }
+            End::Finite(value) if value.is_zero() => Integer::zero(),
+            End::Finite(_) => Integer::one(),
+            _ => return None,
+        }),
+        upper: End::Finite(match &possible.upper {
+            End::Finite(value) if value > &Integer::zero() => value.max(&Integer::one()).clone(),
+            End::Finite(value) if value.is_zero() => Integer::zero(),
+            End::Finite(_) => Integer::from(-1_i64),
+            _ => return None,
+        }),
+    };
+    let target_coefficients = Interval {
         lower: End::Finite(result.lower().clone()),
         upper: End::Finite(result.upper().clone()),
     };
-    possible.within(&required).then_some(possible)
-}
-
-fn same_decimal_type(left: &DecimalType, right: &DecimalType) -> bool {
-    left.lower() == right.lower()
-        && left.upper() == right.upper()
-        && left.min_scale() == right.min_scale()
-        && left.max_scale() == right.max_scale()
-        && left.rounding() == right.rounding()
+    let zero_value = filament_exact::Decimal::new(Integer::zero(), scale);
+    let empty_prefix_is_admitted = minimum > &Integer::zero() || result.contains(&zero_value);
+    (empty_prefix_is_admitted && required.within(&target_coefficients)).then_some(possible)
 }
 
 fn cardinality(collection: &CollectionType) -> Interval {
@@ -2683,3 +2769,5 @@ fn conjoin(into: &mut Facts, other: &Facts) -> bool {
 
 #[cfg(test)]
 mod kernel_mode_tests;
+#[cfg(test)]
+mod sum_domain_tests;
