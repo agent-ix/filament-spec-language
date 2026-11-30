@@ -220,7 +220,6 @@ impl CheckedPredicate {
         match &self.body {
             PredicateBody::Source(body) => Some(body.evaluator_view()),
             PredicateBody::Package { .. } => None,
-            #[cfg(feature = "test-support")]
             PredicateBody::Clocked => None,
         }
     }
