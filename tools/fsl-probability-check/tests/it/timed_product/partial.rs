@@ -147,6 +147,49 @@ fn an_initially_holding_clock_goal_has_zero_elapsed_lower() {
     assert_eq!(output["rule"], "inequality-fails");
 }
 
+#[trace("FR-201-AC-89")]
+#[test]
+fn clock_reading_exact_and_upper_documents_stay_outside_the_lower_profile() {
+    let source = no_operation_source().replace("<= 3 ms", ">= 1 ms");
+    let request = assert_partial_mean_time_lower(&source, 1, 1);
+    let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
+        &ExactProbLimits::default(),
+        fsl_replay::AccountingLimits::default().0,
+    );
+    let cancel = filament_exact::Cancel::new();
+    let base = fsl_replay::read_value_bounds_probability_certificate(
+        request["certificate"].as_str().unwrap().as_bytes(),
+        limits,
+        &cancel,
+    )
+    .unwrap()
+    .document;
+    let exact = fsl_replay::write_probability_certificate(&base, limits, &cancel).unwrap();
+    let upper = fsl_replay::write_value_bounds_certificate(
+        &base,
+        fsl_replay::SubsystemBoundKind::Upper,
+        fsl_replay::BoundMembers {
+            ranking: true,
+            policy: false,
+        },
+        limits,
+        &cancel,
+    )
+    .unwrap();
+    for (bytes, claim_side) in [(exact, true), (upper, false)] {
+        let mut request = request.clone();
+        request["certificate"] = json!(String::from_utf8(bytes).unwrap());
+        request["claim_side"] = json!(claim_side);
+        let (code, output) = run(&request);
+        assert_eq!(
+            code, 2,
+            "the observation-aware lower admission is explicit: {output}"
+        );
+        assert_eq!(output["status"], "unsupported");
+        assert!(output.get("value").is_none());
+    }
+}
+
 #[trace("FR-1042-AC-11", "FR-201-AC-88")]
 #[test]
 fn a_no_op_observation_hits_the_goal_without_changing_its_physical_key() {
