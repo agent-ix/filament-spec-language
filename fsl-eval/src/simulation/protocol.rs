@@ -2104,7 +2104,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         };
         if let Some(target) = authored_targets.first() {
             return Err(ProtocolFairnessError::UnknownProtocolTarget {
-                name: target.protocol.clone(),
+                name: target.protocol().to_owned(),
             });
         }
 
