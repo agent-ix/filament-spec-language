@@ -1097,7 +1097,7 @@ fn not_markov_box_admission_preserves_payload_and_caller_refusals() {
 
 /// A many-successor `NotMarkov` is decided before the key budget is spent
 /// ordering every successor; only the two canonical evidence keys are kept.
-#[trace("FR-187-AC-3", "FR-1049-AC-12")]
+#[trace("FR-187-AC-3", "FR-1049-AC-12", "FSpec-FR-406-AC-2")]
 #[test]
 fn weighted_steps_reports_not_markov_with_many_successors_within_key_budget() {
     use super::super::ModelKeyBudget;

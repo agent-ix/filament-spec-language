@@ -877,7 +877,12 @@ impl ModelSystem<'_> {
         )
     }
 
-    #[implements("FR-187-AC-3", "FR-187-AC-7", "FR-187-AC-8")]
+    #[implements(
+        "FR-187-AC-3",
+        "FR-187-AC-7",
+        "FR-187-AC-8",
+        "FSpec-FR-406-AC-2"
+    )]
     fn enabled_actions_impl(
         &self,
         state: &ModelSimState,
@@ -1043,7 +1048,12 @@ impl ModelSystem<'_> {
     /// [`Self::actions`]; `runtime_invariant`/`established-invariant-broken`
     /// when `workload` gives no weight to an enabled operation, which a
     /// workload of another model's subject does.
-    #[implements("FR-187-AC-1", "FR-187-AC-2", "FR-187-AC-3")]
+    #[implements(
+        "FR-187-AC-1",
+        "FR-187-AC-2",
+        "FR-187-AC-3",
+        "FSpec-FR-406-AC-2"
+    )]
     pub fn weighted_steps(
         &self,
         state: &ModelSimState,
@@ -1087,7 +1097,7 @@ impl ModelSystem<'_> {
         scope.finish(self.weighted_steps_impl(state, workload, Some(cancel), Some(&scope)))
     }
 
-    #[implements("FR-187-AC-3")]
+    #[implements("FR-187-AC-3", "FSpec-FR-406-AC-2")]
     fn weighted_steps_impl(
         &self,
         state: &ModelSimState,
@@ -1204,7 +1214,7 @@ impl ModelSystem<'_> {
         self.not_markov_post_keys_impl(draw, None, None)
     }
 
-    #[implements("FR-187-AC-3")]
+    #[implements("FR-187-AC-3", "FSpec-FR-406-AC-2")]
     fn not_markov_post_keys_impl(
         &self,
         draw: &Draw,
