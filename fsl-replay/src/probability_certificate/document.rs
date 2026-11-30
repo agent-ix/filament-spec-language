@@ -57,7 +57,9 @@ pub(crate) use crate::timed::clock_constraints;
 pub use timed::digital_key_clocks;
 #[cfg(feature = "test-support")]
 pub use timed::timed_certificate_route;
-pub(super) use timed::{is_timed_witness_claim, replay_timed_witness};
+pub(super) use timed::{
+    is_timed_witness_claim, is_window_claim, replay_timed_witness, replay_window_subsystem,
+};
 mod unit;
 mod value_bounds;
 pub use value_bounds::{
@@ -211,6 +213,9 @@ pub enum TimedProbabilityForm {
     ExpectedElapsed,
     /// An elapsed-time quantile transform.
     ElapsedQuantile,
+    /// A `steps` or `accumulate` measure within a time horizon, or a
+    /// weighted fraction over `[0, h]`, read `on origin` (FR-920).
+    TimeWindowMeasure,
 }
 
 /// FR-920's checker-compared timed objective metadata.
@@ -640,6 +645,7 @@ fn read_timed_objective(
         "bounded-window" => TimedProbabilityForm::BoundedWindow,
         "expected-elapsed" => TimedProbabilityForm::ExpectedElapsed,
         "elapsed-quantile" => TimedProbabilityForm::ElapsedQuantile,
+        "time-window-measure" => TimedProbabilityForm::TimeWindowMeasure,
         _ => return Err(ProbabilityDocumentError::MalformedMember("objective")),
     };
     let unit: Value = serde_json::from_str(wire.unit.get())

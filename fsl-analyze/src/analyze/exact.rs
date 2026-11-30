@@ -806,6 +806,8 @@ fn run_timed(
         expansion: simulation.expansion,
         meter: &meter,
     };
+    let window = crate::exact_probabilistic::is_window_claim(claim);
+    let mean = crate::exact_probabilistic::is_window_mean(claim);
     let bound = match &claim.form {
         ProbForm::Probability {
             bound,
@@ -816,6 +818,9 @@ fn run_timed(
                     ..
                 },
         } if timed_horizon.is_some() || is_nested_timed_profile(formula) => bound,
+        ProbForm::Probability { bound, .. } | ProbForm::MeanOfFraction { bound, .. } if window => {
+            bound
+        }
         _ => return not_yet(),
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits, meter);
@@ -846,6 +851,15 @@ fn run_timed(
         Ok(region) => region,
         Err(stop) => return settled(&stop_issue(stop), subject),
     };
+    // FR-204 "Time-window measures", pending QSL-3683: only the digital
+    // product under a workload with every delay given is decided here.
+    if window
+        && (region
+            || !matches!(claim.scheduler, ProbScheduler::Workload(_))
+            || !crate::exact_probabilistic::every_delay_given(&system, claim))
+    {
+        return not_yet();
+    }
     let route = if region {
         TimedProbabilityRoute::Region
     } else {
@@ -875,7 +889,39 @@ fn run_timed(
         return not_yet();
     };
     let mut interval: Option<Interval> = None;
-    let (values, policy) = match decide_bounded_event(&product, bound, &limits, cancel) {
+    let decided = if mean {
+        // A window fraction's decided states pay their sums' `t/T`, kept in
+        // the key; a time-lock before the window completes pays 0.
+        let mut terminal = vec![None; product.states.len()];
+        for (state, verdict) in &product.decided {
+            let value = match verdict {
+                crate::exact_probabilistic::MonitorVerdict::Reject => {
+                    Rational::from_integer(0_i64.into())
+                }
+                crate::exact_probabilistic::MonitorVerdict::Accept => {
+                    match &product.states[state.index()].accumulator {
+                        Some(crate::exact_probabilistic::Accumulator::WeightedFraction {
+                            true_sum,
+                            total_sum,
+                        }) => match true_sum.div(total_sum) {
+                            Some(value) => value,
+                            // A zero-weight window has no value; the timed
+                            // route has no undefined path yet (QSL-3683).
+                            None => return not_yet(),
+                        },
+                        _ => return broken(),
+                    }
+                }
+            };
+            terminal[state.index()] = Some(value);
+        }
+        crate::exact_probabilistic::decide_terminal_values(
+            &product, &terminal, bound, &limits, cancel,
+        )
+    } else {
+        decide_bounded_event(&product, bound, &limits, cancel)
+    };
+    let (values, policy) = match decided {
         Ok(FhResult::Exact { values, policy }) => (values, policy),
         Ok(FhResult::Bounds {
             lower,
@@ -931,6 +977,50 @@ fn run_timed(
         if interval.is_some() {
             return rational_bits_limit(&limits, subject);
         }
+        // A mean, and an event over a product with a zero-delay cycle (whose
+        // path set has no finite price), refute by their subsystem document.
+        if mean || (window && has_cycle(&product)) {
+            let mut targets = if mean {
+                Vec::new()
+            } else {
+                product
+                    .decided
+                    .iter()
+                    .filter(|(_, verdict)| {
+                        *verdict == crate::exact_probabilistic::MonitorVerdict::Accept
+                    })
+                    .filter_map(|(state, _)| {
+                        product.states[state.index()].certificate_state.clone()
+                    })
+                    .collect::<Vec<_>>()
+            };
+            targets.sort();
+            targets.dedup();
+            return refute_window_subsystem(
+                &system,
+                &checker,
+                claim,
+                &identity,
+                &product,
+                *start,
+                bound,
+                targets,
+                binding.as_ref().map(|binding| &binding.reference),
+                &values,
+                TimedProbabilityObjective {
+                    route,
+                    unit: timed.source().unit_node.clone(),
+                    scale: certificate_scale,
+                    form: TimedProbabilityForm::TimeWindowMeasure,
+                    chain: None,
+                },
+                &limits,
+                cancel,
+                subject,
+                tamper_witness,
+                &work,
+            );
+        }
         return replay_timed_refutation(
             &system,
             &checker,
@@ -953,6 +1043,10 @@ fn run_timed(
         .filter(|(_, verdict)| *verdict == crate::exact_probabilistic::MonitorVerdict::Accept)
         .filter_map(|(state, _)| product.states[state.index()].certificate_state.clone())
         .collect::<Vec<_>>();
+    if mean {
+        // A mean's terminals are values, not an event's targets.
+        targets.clear();
+    }
     targets.sort();
     targets.dedup();
     // A workload leaves the scheduler no choice when the product is a chain
@@ -997,7 +1091,11 @@ fn run_timed(
                     route,
                     unit: timed.source().unit_node.clone(),
                     scale: certificate_scale,
-                    form: TimedProbabilityForm::Deadline,
+                    form: if window {
+                        TimedProbabilityForm::TimeWindowMeasure
+                    } else {
+                        TimedProbabilityForm::Deadline
+                    },
                     chain: None,
                 }),
                 values: certificate.values.clone(),
@@ -1126,6 +1224,159 @@ fn run_timed(
         extremum_of(optimization),
         subject,
     )
+}
+
+/// Whether `product` has a cycle of positive-probability edges.
+fn has_cycle(product: &ProbProduct) -> bool {
+    let ids: Vec<_> = product.ids().collect();
+    let count = ids.len();
+    let mut colour = vec![0_u8; count];
+    for root in 0..count {
+        if colour[root] != 0 {
+            continue;
+        }
+        let mut stack = vec![(root, false)];
+        while let Some((state, done)) = stack.pop() {
+            if done {
+                colour[state] = 2;
+                continue;
+            }
+            if colour[state] != 0 {
+                continue;
+            }
+            colour[state] = 1;
+            stack.push((state, true));
+            for edge in product.outgoing(ids[state]) {
+                if edge.probability.is_zero() {
+                    continue;
+                }
+                match colour[edge.to.index()] {
+                    1 => return true,
+                    0 => stack.push((edge.to.index(), false)),
+                    _ => {}
+                }
+            }
+        }
+    }
+    false
+}
+
+/// FSpec FR-413 "Subsystem certificate": refute a time-window measure (a
+/// `mean of (fraction ...)`, or an event whose product has a zero-delay
+/// cycle) by its `time-window-measure` document, whose initial value is past
+/// the bound, under the objective the checker's rebuild names
+/// (a chain, or the workload's residual choices optimised for the bound).
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-204-AC-27")]
+fn refute_window_subsystem(
+    system: &ModelSystem<'_>,
+    checker: &ProbabilityCheckSubject<'_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    identity: &fsl_package::ObligationIdentity,
+    product: &ProbProduct,
+    start: crate::exact_probabilistic::ProbStateId,
+    bound: &Bound,
+    targets: Vec<fsl_replay::ProbabilityProductKey>,
+    binding: Option<&ObjectReference>,
+    values: &[ExtRational],
+    objective: TimedProbabilityObjective,
+    limits: &crate::exact_probabilistic::ExactProbLimits,
+    cancel: &Cancel,
+    subject: SubjectLimits<'_>,
+    tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    work: &WorkScope,
+) -> EngineReport {
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
+    let certificate = match certificate_of(
+        product,
+        None,
+        values,
+        fsl_replay::ProbabilityDocumentIoLimits {
+            bytes: document_limits.bytes,
+            storage_bytes: document_limits.storage_bytes,
+        },
+        cancel,
+    ) {
+        Ok(certificate) => certificate,
+        Err(error) => return document_failure(error, subject),
+    };
+    let initials = system.initial();
+    let [first] = initials.as_slice() else {
+        return not_yet();
+    };
+    let Some(initial_key) = product
+        .states
+        .get(start.index())
+        .and_then(|state| state.certificate_state.clone())
+    else {
+        return broken();
+    };
+    let residual = match bound {
+        Bound::AtLeast(_) => ProbabilityObjective::WorkloadMinimum,
+        Bound::AtMost(_) => ProbabilityObjective::WorkloadMaximum,
+    };
+    let candidates = if product.kind == crate::exact_probabilistic::ProductKind::Dtmc {
+        [ProbabilityObjective::Workload, residual]
+    } else {
+        [residual, ProbabilityObjective::Workload]
+    };
+    let mut replayed = Err(ProbabilityWitnessError::Refused);
+    let mut witness = None;
+    for optimization in candidates {
+        let document = ProbabilityCertificateDocument {
+            cyclic_dtmc: false,
+            identity: identity.clone(),
+            targets: targets.clone(),
+            event: None,
+            failures: Vec::new(),
+            reward: None,
+            optimization,
+            timed: Some(objective.clone()),
+            values: certificate.values.clone(),
+            ranking: Vec::new(),
+            policy: None,
+        };
+        let subsystem = match write_probability_certificate(&document, document_limits, cancel)
+            .and_then(|bytes| {
+                fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
+                    &bytes,
+                    document_limits,
+                    cancel,
+                )
+            }) {
+            Ok(subsystem) => subsystem,
+            Err(error) => return document_failure(error, subject),
+        };
+        let mut candidate = ProbabilisticCounterexample {
+            item: identity.clone(),
+            binding: binding.cloned(),
+            instance: None,
+            initial: first.clone(),
+            initial_key: initial_key.clone(),
+            scheduler: Vec::new(),
+            paths: Vec::new(),
+            subsystem: Some(Box::new(subsystem)),
+        };
+        if let Some(tamper) = tamper {
+            tamper(&mut candidate);
+        }
+        replayed = checker.replay_witness_with_work_scope(
+            identity,
+            &candidate,
+            limits,
+            cancel,
+            Some(work),
+        );
+        witness = Some(candidate);
+        // A refused replay is the document naming the other objective.
+        if !matches!(replayed, Err(ProbabilityWitnessError::Refused)) {
+            break;
+        }
+    }
+    let Some(witness) = witness else {
+        return broken();
+    };
+    finish_replay(replayed, claim, system, &witness, &[], limits, subject)
 }
 
 fn mean_time_ranking(
@@ -1711,6 +1962,11 @@ fn run(
         }
     ) {
         return elapsed::run(request, cancel, tamper, tamper_witness);
+    }
+    // FR-204 "Time-window measures": decided over the digital timed product
+    // with the window clock, certified as `time-window-measure`.
+    if crate::exact_probabilistic::is_window_claim(request.claim) {
+        return run_timed(request, cancel, region, tamper, tamper_witness);
     }
     if request.claim.bounded_measure() {
         return measure::run(request, cancel, tamper, tamper_witness);
@@ -3493,7 +3749,11 @@ fn build_refusal(refusal: ProductRefusal, subject: SubjectLimits<'_>) -> EngineR
         Err(ProductRefusal::NotSimulated(fsl_eval::simulation::NotSimulated::RequiresBound(_))) => {
             EngineReport::Refused(Refusal::RequiresBound)
         }
-        Err(ProductRefusal::NotStochastic { .. } | ProductRefusal::RegionTie { .. }) => not_yet(),
+        Err(
+            ProductRefusal::NotStochastic { .. }
+            | ProductRefusal::RegionTie { .. }
+            | ProductRefusal::ZeroWeightWindow { .. },
+        ) => not_yet(),
         Err(ProductRefusal::WorkloadFreeDelays(refusal)) => {
             EngineReport::Refused(Refusal::Unsupported(refusal.code()))
         }

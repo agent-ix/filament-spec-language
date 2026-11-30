@@ -20,6 +20,7 @@ mod chain_replay;
 mod elapsed;
 mod region;
 mod tail;
+mod window;
 #[cfg(feature = "test-support")]
 pub use admission::timed_certificate_route;
 
@@ -135,6 +136,25 @@ pub(super) fn check(
     if !fairness_records.is_empty() || !claim.fairness.is_empty() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
+    if objective.form == TimedProbabilityForm::TimeWindowMeasure {
+        let mut checked = window::check_with(
+            system,
+            claim,
+            document,
+            &timed,
+            route,
+            scale,
+            None,
+            limits,
+            cancel,
+            &mut meter,
+            &mut storage,
+        )?;
+        if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut checked {
+            accepted.document = Some(bytes.into());
+        }
+        return Ok(checked);
+    }
     if objective.form == TimedProbabilityForm::ElapsedQuantile {
         return elapsed::check(
             system,
@@ -155,6 +175,10 @@ pub(super) fn check(
     }
     let grid = grid_scale(&timed, claim, route, objective.scale)?;
     let Some((bound, watch)) = bounded_event(claim, grid) else {
+        // A deadline document for a time-window measure names the wrong form.
+        if window::claim_measure(claim).is_some() {
+            return Err(ProbabilityDocumentError::ObjectiveMismatch);
+        }
         return Err(ProbabilityDocumentError::Unsupported);
     };
     let optimization = match (&claim.scheduler, &bound) {
@@ -1533,6 +1557,7 @@ fn mean_region_key(
                 .collect(),
             deadline: None,
             elapsed: None,
+            window: None,
             tail: crate::DigitalTail::Running,
             monitor: None,
             accumulator: None,
@@ -2185,6 +2210,8 @@ enum Phase {
         fsl_eval::probabilistic::TimedOperatorState,
         fsl_eval::probabilistic::TimedOperatorState,
     ),
+    /// A time-window measure's window clock and monitor (FR-920).
+    Window(Box<window::Keyed>),
 }
 
 impl Phase {
@@ -2195,6 +2222,7 @@ impl Phase {
             Self::Bounded(operator) | Self::NestedBounded(operator, _) => {
                 operator.phase != fsl_eval::probabilistic::DeadlinePhase::Pending
             }
+            Self::Window(keyed) => !keyed.window.open(),
             _ => true,
         }
     }
@@ -2317,6 +2345,9 @@ enum Watch<'a> {
     Elapsed(ElapsedWatch<'a>),
     /// An unbounded `until`, read at every position and never closed.
     Until(&'a fsl_semantics::check::CheckedPredicate),
+    /// A time-window measure (FR-204 "Time-window measures"), read only on
+    /// the digital route under a workload.
+    Window(&'a window::WindowWatch<'a>),
 }
 
 impl Watch<'_> {
@@ -2334,6 +2365,8 @@ impl Watch<'_> {
             }
             Self::Elapsed(_) => Phase::Inactive,
             Self::Until(_) => Phase::Unmeasured,
+            // A window measure starts from its own first reading.
+            Self::Window(_) => Phase::Pending,
         }
     }
 
@@ -2341,6 +2374,7 @@ impl Watch<'_> {
     fn horizon(&self) -> u64 {
         match self {
             Self::Bounded { horizon, .. } | Self::Nested { horizon, .. } => *horizon,
+            Self::Window(watch) => watch.query.horizon,
             _ => 0,
         }
     }
@@ -2377,6 +2411,10 @@ impl Watch<'_> {
             )),
             // A delay changes no discrete state, so no reading changes.
             Self::Until(_) => Ok((previous, 0)),
+            Self::Window(watch) => match &previous {
+                Phase::Window(keyed) => Ok(watch.delay(keyed)),
+                _ => Err(ProbabilityDocumentError::Malformed),
+            },
             Self::Nested { .. } | Self::Elapsed(_) => {
                 self.observe(system, binding, state, previous, elapsed, deadline, cancel)
             }
@@ -2400,6 +2438,8 @@ impl Watch<'_> {
     ) -> Result<(Phase, u64), ProbabilityDocumentError> {
         match self {
             Self::Nested { .. } => Ok((previous, elapsed)),
+            // Entering the idle tail decides every admitted window measure.
+            Self::Window(_) => Err(ProbabilityDocumentError::Unsupported),
             Self::Deadline(_) | Self::Bounded { .. } | Self::Elapsed(_) | Self::Until(_) => {
                 self.observe(system, binding, state, previous, elapsed, deadline, cancel)
             }
@@ -2485,6 +2525,9 @@ impl Watch<'_> {
                 return Ok((phase, 0));
             }
             Self::Elapsed(watch) => watch,
+            // A window measure reads a discrete step with its reward
+            // (`fire`); no other reading of it is admitted.
+            Self::Window(_) => return Err(ProbabilityDocumentError::Unsupported),
         };
         let holds = |predicate| -> Result<bool, ProbabilityDocumentError> {
             let readings = system
@@ -2517,6 +2560,30 @@ impl Watch<'_> {
             }
             other => (other, elapsed),
         })
+    }
+
+    /// The phase and the clock after a discrete step to `state` whose draw
+    /// has `rewards`: a window measure weighs the step by its reward; every
+    /// other watch reads the position as [`Self::observe`] does.
+    #[allow(clippy::too_many_arguments)]
+    fn fire(
+        &self,
+        system: &ModelSystem<'_>,
+        binding: Option<&filament_exact::ObjectReference>,
+        state: &ModelSimState,
+        previous: Phase,
+        elapsed: u64,
+        deadline: u64,
+        rewards: &[(filament_exact::Identifier, filament_exact::Value)],
+        cancel: &Cancel,
+    ) -> Result<(Phase, u64), ProbabilityDocumentError> {
+        match (self, &previous) {
+            (Self::Window(watch), Phase::Window(keyed)) => {
+                watch.fire(system, binding, keyed, state, rewards, cancel)
+            }
+            (Self::Window(_), _) => Err(ProbabilityDocumentError::Malformed),
+            _ => self.observe(system, binding, state, previous, elapsed, deadline, cancel),
+        }
     }
 
     /// FR-877's terminal reward `[M <= c] - q` (`[M < c] - q` when strict) of
@@ -2663,15 +2730,18 @@ fn enumerate_digital_deadline(
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let state = initial.pop().ok_or(ProbabilityDocumentError::Unsupported)?;
-    let (phase, elapsed) = watch.observe(
-        system,
-        binding,
-        state.discrete(),
-        watch.start(),
-        0,
-        deadline,
-        cancel,
-    )?;
+    let (phase, elapsed) = match watch {
+        Watch::Window(window) => window.first(system, binding, state.discrete(), cancel)?,
+        _ => watch.observe(
+            system,
+            binding,
+            state.discrete(),
+            watch.start(),
+            0,
+            deadline,
+            cancel,
+        )?,
+    };
     let first = RegionState {
         timed: state,
         elapsed,
@@ -2702,6 +2772,29 @@ fn enumerate_digital_deadline(
             .get(&key)
             .cloned()
             .ok_or(ProbabilityDocumentError::Malformed)?;
+        if let (Watch::Window(window), Phase::Window(keyed)) = (watch, &current.phase) {
+            // FR-920: a decided window state is terminal with its payoff; an
+            // open one keeps its time-lock value for the lock pre-pass.
+            if let Some((value, accepting)) = window::settled(keyed)? {
+                terminals.insert(key.clone(), (value, accepting));
+                insert_checker_state(
+                    key,
+                    CheckerState {
+                        terminal: Some(accepting),
+                        choices: Vec::new(),
+                    },
+                    &mut states,
+                    storage,
+                    limits,
+                )?;
+                continue;
+            }
+            let (value, _) = window::locked_value(keyed)?;
+            window
+                .open
+                .borrow_mut()
+                .insert(key.clone(), window::Payoff::Value(value));
+        }
         if matches!(
             current.phase,
             Phase::Active | Phase::Complete | Phase::Censored
@@ -2771,7 +2864,8 @@ fn enumerate_digital_deadline(
             | Phase::Inactive
             | Phase::Active
             | Phase::Bounded(_)
-            | Phase::NestedBounded(_, _) => {}
+            | Phase::NestedBounded(_, _)
+            | Phase::Window(_) => {}
         }
         if !current.tied.is_empty() {
             let (choices, admitted_edges) = digital_tie_choices(
@@ -2916,6 +3010,23 @@ fn enumerate_digital_deadline(
             }
             if choices.is_empty() && current.phase == Phase::Active {
                 return Err(ProbabilityDocumentError::Unsupported);
+            }
+            if let (true, Phase::Window(keyed)) = (choices.is_empty(), &current.phase) {
+                // A time-lock: no step and no delay. FR-920 reads it from the
+                // state's own window clock and monitor.
+                let (value, accepting) = window::locked_value(keyed)?;
+                terminals.insert(key.clone(), (value, accepting));
+                insert_checker_state(
+                    key,
+                    CheckerState {
+                        terminal: Some(accepting),
+                        choices,
+                    },
+                    &mut states,
+                    storage,
+                    limits,
+                )?;
+                continue;
             }
             insert_checker_state(
                 key,
@@ -3345,6 +3456,8 @@ fn enumerate_region_deadline(
                 )?;
                 continue;
             }
+            // A time-window measure is decided on the digital route only.
+            Phase::Window(_) => return Err(ProbabilityDocumentError::Unsupported),
             Phase::Pending
             | Phase::Unmeasured
             | Phase::Reached
@@ -4100,6 +4213,26 @@ fn digital_key(
             cap: *cap,
         });
     }
+    if let Phase::Window(keyed) = &state.phase {
+        // FR-920: a time-window measure keys its window clock in the claim
+        // clock slot, with its own monitor and accumulator members.
+        return digital_probability_product_key(DigitalProductKeyInput {
+            binding,
+            discrete,
+            unit,
+            scale,
+            clocks,
+            deadline: None,
+            tail: state.tail,
+            monitor: Some(keyed.monitor_json()),
+            accumulator: Some(keyed.accumulator_json()?),
+            pending: tied_pending_member(system, &state.tied)
+                .map_err(ProbabilityDocumentError::Graph)?,
+            elapsed: None,
+            window: Some((deadline, keyed.window.w)),
+        })
+        .map_err(ProbabilityDocumentError::Graph);
+    }
     let measure = match state.phase.clone() {
         Phase::Inactive => Some(("inactive", None)),
         Phase::Active => Some(("active", Some(state.elapsed))),
@@ -4136,6 +4269,7 @@ fn digital_key(
         pending: tied_pending_member(system, &state.tied)
             .map_err(ProbabilityDocumentError::Graph)?,
         elapsed: measure.map(|(_, value)| (deadline, value)),
+        window: None,
     })
     .map_err(ProbabilityDocumentError::Graph)
 }
@@ -4199,7 +4333,11 @@ fn next_digital_delay(
     let current_key = digital_key(system, timed, binding, current, caps, scale, deadline)?;
     let delta = rational_units(1, scale)?;
     let mut state = current.clone();
-    while state.elapsed <= deadline {
+    // An undecided window measure stays open at its cap `w = H + 1` (a
+    // weighted fraction awaiting the step that leaves its last position), and
+    // the delays a model clock still takes there are admissible (FR-204).
+    let open_window = |phase: &Phase| matches!(phase, Phase::Window(keyed) if keyed.window.open());
+    while state.elapsed <= deadline || open_window(&state.phase) {
         if let Some(cause) = cancel.tripped() {
             return Err(ProbabilityDocumentError::Cancelled(cause));
         }
@@ -4239,6 +4377,11 @@ fn next_digital_delay(
         // time, so a key one delay leaves unchanged stays unchanged: no later
         // delay differs, and the elapsed bound would never end the loop.
         if matches!(reached.phase, Phase::Inactive | Phase::Unmeasured) {
+            return Ok(None);
+        }
+        // A window clock at its cap with every model clock unchanged: no
+        // later delay changes the key either.
+        if matches!(reached.phase, Phase::Window(_)) && reached.elapsed > deadline {
             return Ok(None);
         }
         state = reached;
@@ -4297,7 +4440,7 @@ fn idle_delayed_state(
         delayed.discrete().clone(),
         ClockValuation::new(quantized_clocks(&delayed, caps, scale)?),
     );
-    let (phase, elapsed) = watch.delay(
+    let (mut phase, elapsed) = watch.delay(
         system,
         binding,
         delayed.discrete(),
@@ -4306,6 +4449,12 @@ fn idle_delayed_state(
         deadline,
         cancel,
     )?;
+    if let (Watch::Window(window), Phase::Window(keyed), DigitalTail::Running) =
+        (watch, &phase, current.tail)
+    {
+        // FR-920: entering the idle tail decides a window measure.
+        phase = window.tail(keyed);
+    }
     Ok(Some(RegionState {
         timed: delayed,
         elapsed,
@@ -4925,13 +5074,14 @@ fn digital_fire_chain(
                     timed_post.discrete().clone(),
                     ClockValuation::new(quantized_clocks(timed_post, caps, scale)?),
                 );
-                let (phase, elapsed) = watch.observe(
+                let (phase, elapsed) = watch.fire(
                     system,
                     binding,
                     post.discrete(),
                     state.phase.clone(),
                     state.elapsed,
                     deadline,
+                    &draw.rewards,
                     cancel,
                 )?;
                 next.push((
@@ -6305,6 +6455,10 @@ fn certificate_scale(
     {
         denominators.push(horizon.denominator().as_big().clone());
     }
+    // FR-204 "Time-window measures": the horizon `h` is a time constant.
+    if let Some((horizon, ..)) = window::claim_measure(claim) {
+        denominators.push(horizon.denominator().as_big().clone());
+    }
     if let Some(query) = elapsed::query(claim) {
         denominators.push(query.within.denominator().as_big().clone());
         denominators.push(
@@ -6361,6 +6515,26 @@ fn certificate_scale(
         .ok_or(ProbabilityDocumentError::Unsupported)
 }
 
+/// Whether `claim` is a time-window measure (FR-204 "Time-window measures").
+pub(in crate::probability_certificate) fn is_window_claim(
+    claim: &CheckedProbabilisticClaim,
+) -> bool {
+    window::claim_measure(claim).is_some()
+}
+
+/// FSpec FR-413's subsystem replay of a refuted time-window measure (FR-204
+/// "Time-window measures").
+pub(in crate::probability_certificate) fn replay_window_subsystem(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    witness: &super::super::ProbabilisticCounterexample,
+    limits: &crate::ExactProbLimits,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+) -> Result<super::super::ProbabilityWitnessReplay, super::super::ProbabilityWitnessError> {
+    window::replay_subsystem(system, claim, witness, limits, cancel, work)
+}
+
 /// FR-923: replay a path-set refutation of a timed deadline claim, or of an
 /// elapsed-quantile claim (FR-877) through [`elapsed::replay`].
 ///
@@ -6402,6 +6576,9 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
     if let Some(query) = elapsed::query(claim) {
         return elapsed::replay(system, claim, &query, witness, limits, cancel, work);
     }
+    if window::claim_measure(claim).is_some() {
+        return window::replay(system, claim, witness, limits, cancel, work);
+    }
     if !claim.fairness.is_empty() {
         return Err(unsupported());
     }
@@ -6432,7 +6609,7 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
     // check does: a nested window ends past its root operator's upper bound.
     let clock_bound = match &watch {
         Watch::Bounded { .. } | Watch::Nested { .. } => watch.horizon(),
-        Watch::Deadline(_) | Watch::Elapsed(_) | Watch::Until(_) => {
+        Watch::Deadline(_) | Watch::Elapsed(_) | Watch::Until(_) | Watch::Window(_) => {
             time_bound(claim, grid).map_err(from_document)?
         }
     };
@@ -6950,7 +7127,7 @@ pub(in crate::probability_certificate) fn is_timed_witness_claim(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
 ) -> bool {
-    if elapsed::query(claim).is_some() {
+    if elapsed::query(claim).is_some() || window::claim_measure(claim).is_some() {
         return TimedSystem::new(system, &claim.subject.alias).is_ok();
     }
     TimedSystem::new(system, &claim.subject.alias)

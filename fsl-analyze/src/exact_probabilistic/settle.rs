@@ -51,9 +51,9 @@ pub fn settle_product_refusal(
             claim,
             member,
         }),
-        request @ (ProductRefusal::NotStochastic { .. } | ProductRefusal::RegionTie { .. }) => {
-            return Err(request)
-        }
+        request @ (ProductRefusal::NotStochastic { .. }
+        | ProductRefusal::RegionTie { .. }
+        | ProductRefusal::ZeroWeightWindow { .. }) => return Err(request),
         request @ ProductRefusal::WorkloadFreeDelays(_) => return Err(request),
         ProductRefusal::NotSimulated(NotSimulated::Extent(failure)) => {
             match classify_extent_failure(&failure) {

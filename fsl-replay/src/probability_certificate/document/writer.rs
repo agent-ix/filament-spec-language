@@ -385,6 +385,7 @@ impl Encode for Events<'_> {
                 TimedProbabilityForm::BoundedWindow => "bounded-window",
                 TimedProbabilityForm::ExpectedElapsed => "expected-elapsed",
                 TimedProbabilityForm::ElapsedQuantile => "elapsed-quantile",
+                TimedProbabilityForm::TimeWindowMeasure => "time-window-measure",
             })?;
             if let Some(chain) = &timed.chain {
                 self.chain(chain, writer)?;
