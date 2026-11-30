@@ -498,6 +498,8 @@ pub(crate) fn order_clock_predicates(
             for (member, id) in rest.iter_mut().zip(constraints) {
                 *member = CheckedTerm::reference(id.clone());
             }
+            // Sorting the parts can move a part with another number of
+            // constraints into this position.
             if rest.len() != constraints.len() {
                 members.truncate(1);
                 members.extend(constraints.iter().cloned().map(CheckedTerm::reference));

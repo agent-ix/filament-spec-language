@@ -20,7 +20,9 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::{
     replay_timed_record, ChoicePoint, SampleEnd, SampledDisagreement, TimedRecord, TimedReplay,
 };
-use fsl_package::{AnalysisView, BareClauseRefusal, BarePackage, EmitLimits, V2ReadLimits};
+use fsl_package::{
+    AnalysisView, BareClauseRefusal, BarePackage, CheckedPackageV2, EmitLimits, V2ReadLimits,
+};
 use fsl_replay::statistical::{
     Decision, IdleTailReason, StatisticalOutcome, StatisticalStop, StatisticalUnsupported,
 };
@@ -33,7 +35,7 @@ use ix_trace_rs::trace;
 
 use super::clock_readers::{after_go, settle, verdict};
 use super::models::{formula, sampled, PROFILES};
-use crate::analyze_cli_support::{analyze, request_over, Workspace};
+use crate::analyze_cli_support::{analyze, package_selection, request_over, Workspace};
 use crate::timed_world::{self, DENSE};
 
 /// The hand model of QSL-3678: `go` takes `phase` 0 to 1 after exactly
@@ -211,31 +213,22 @@ fn a_source_clock_claim_with_one_reading_is_decided() {
 /// its part and constraint order, and that the `timed_model` root lists each
 /// constraint it names.
 fn clock_predicates(world: &crate::timed_world::World) -> Vec<NodeKey> {
-    let emission = fsl_package::emit_checked(&world.package, EmitLimits::fixture())
-        .expect("the package emits");
-    let domain = fsl_semantics::model::intake::package_input([document().as_slice()])
-        .expect("the domain package admits");
-    let admitted = fsl_package::admit_checked_package(
-        emission.package().bytes(),
-        &domain,
-        V2ReadLimits::fixture(),
-    )
-    .expect("the strict reader admits the written bytes");
-    // A written id names its operands by their position in this package, so
-    // ids of two packages compare by the structural key each rebuilds.
-    let bare = BarePackage::new(&admitted);
-    let mut ids: Vec<NodeKey> = admitted
-        .resolved_graph()
-        .nodes
-        .iter()
-        .filter(|node| node.semantic_form.as_ref() == "clock_predicate")
-        .map(|node| {
-            bare.node_key(&node.node_id)
-                .expect("the node has a structural key")
-        })
-        .collect();
-    ids.sort();
-    ids
+    with_bare_package(world, |admitted, bare| {
+        // A written id names its operands by their position in this package,
+        // so ids of two packages compare by the structural key each rebuilds.
+        let mut ids: Vec<NodeKey> = admitted
+            .resolved_graph()
+            .nodes
+            .iter()
+            .filter(|node| node.semantic_form.as_ref() == "clock_predicate")
+            .map(|node| {
+                bare.node_key(&node.node_id)
+                    .expect("the node has a structural key")
+            })
+            .collect();
+        ids.sort();
+        ids
+    })
 }
 
 /// FSpec FR-322 "Clock-reading predicate expression": the claims of AC-11
@@ -247,9 +240,37 @@ fn a_clock_reading_claim_is_written_as_one_clock_predicate_per_predicate() {
     assert_eq!(clock_predicates(&admitted()).len(), 2);
 }
 
+/// The structural key of the claim `name` in the package of `world`.
+fn claim_key(world: &crate::timed_world::World, name: &str) -> NodeKey {
+    with_bare_package(world, |_, bare| {
+        let selected = AnalysisView::claim_name(bare, name).expect("the package names the claim");
+        bare.node_key(&selected.declaration)
+            .expect("the claim has a structural key")
+    })
+}
+
+/// `read` over the package of `world`, emitted and admitted by the strict
+/// reader.
+fn with_bare_package<T>(
+    world: &crate::timed_world::World,
+    read: impl FnOnce(&CheckedPackageV2, &BarePackage<'_>) -> T,
+) -> T {
+    let emission = fsl_package::emit_checked(&world.package, EmitLimits::fixture())
+        .expect("the package emits");
+    let domain = fsl_semantics::model::intake::package_input([document().as_slice()])
+        .expect("the domain package admits");
+    let admitted = fsl_package::admit_checked_package(
+        emission.package().bytes(),
+        &domain,
+        V2ReadLimits::fixture(),
+    )
+    .expect("the strict reader admits the written bytes");
+    read(&admitted, &BarePackage::new(&admitted))
+}
+
 /// FSpec TC-353 PF-30: the written order of parts and of constraints, and
-/// `1000 ms` for `1 s`, are no part of a `clock_predicate`'s identity; the
-/// comparison is.
+/// `1000 ms` for `1 s`, are no part of a `clock_predicate`'s identity or of
+/// its claim's; the comparison and the bound are.
 #[trace("TC-709", "FR-254-AC-14", "FSpec-TC-353")]
 #[test]
 fn a_clock_predicate_id_reads_neither_source_order_nor_unit_spelling() {
@@ -258,19 +279,25 @@ fn a_clock_predicate_id_reads_neither_source_order_nor_unit_spelling() {
             "P",
             &format!("mean of (fraction holds({predicate}) over [0, 4 ms]) <= 0.25"),
         );
-        let ids = clock_predicates(&timed_world::world(&document(), PROFILES, &body(&claim)));
+        let world = timed_world::world(&document(), PROFILES, &body(&claim));
+        let ids = clock_predicates(&world);
         assert_eq!(ids.len(), 1, "{predicate}: {ids:?}");
-        ids
+        (ids, claim_key(&world, "P"))
     };
     let written = ids("c.phase = 1 and c.x >= 1 s or c.x >= 2 ms and c.x <= 3 ms or c.x = 5 ms");
     assert_eq!(
         written,
         ids("c.x = 5 ms or c.x <= 3 ms and c.x >= 2 ms or c.x >= 1000 ms and c.phase = 1")
     );
-    assert_ne!(
-        written,
-        ids("c.phase = 1 and c.x > 1 s or c.x >= 2 ms and c.x <= 3 ms or c.x = 5 ms")
-    );
+    for other in [
+        // Another comparison, then another bound.
+        "c.phase = 1 and c.x > 1 s or c.x >= 2 ms and c.x <= 3 ms or c.x = 5 ms",
+        "c.phase = 1 and c.x >= 1 s or c.x >= 2 ms and c.x <= 4 ms or c.x = 5 ms",
+    ] {
+        let (predicates, claim) = ids(other);
+        assert_ne!(written.0, predicates, "{other}");
+        assert_ne!(written.1, claim, "{other}");
+    }
 }
 
 /// FR-254-AC-15: a disjunct that constrains no clock has no part, and a
@@ -300,27 +327,110 @@ fn a_clock_read_with_no_package_form_is_refused() {
     let elapsed = "probability >= 0.5 [elapsed from holds(c.phase = 0) until holds(c.phase = 1) \
                    within 2 ms <= 1 ms]";
     let claims = [
-        claim_on(
-            "on origin",
-            "probability >= 0.5 [eventually[0 ms, 1 ms] holds(c.x >= 2 ms)]",
+        (
+            claim_on(
+                "on origin",
+                "probability >= 0.5 [eventually[0 ms, 1 ms] holds(c.x >= 2 ms)]",
+            ),
+            "c.x",
         ),
-        claim_on("on each (q: M::Call) when (q.x >= 2 ms)", elapsed),
-        claim_on("on each (q: M::Call) when (c.x >= 2 ms)", elapsed),
-        claim_free(
-            "probability >= 0.5 [elapsed from holds(exists(d in M::calls: d.x >= 2 ms)) \
-             until holds(exists(d in M::calls: d.phase = 1)) within 2 ms <= 1 ms]",
+        (
+            claim_on("on each (q: M::Call) when (q.x >= 2 ms)", elapsed),
+            "q.x",
         ),
-        claim_free(
-            "mean of (fraction holds(forall(d in M::calls: d.x >= 2 ms)) over [0, 4 ms]) <= 0.25",
+        (
+            claim_on("on each (q: M::Call) when (c.x >= 2 ms)", elapsed),
+            "c.x",
+        ),
+        (
+            claim_free(
+                "probability >= 0.5 [elapsed from holds(exists(d in M::calls: d.x >= 2 ms)) \
+                 until holds(exists(d in M::calls: d.phase = 1)) within 2 ms <= 1 ms]",
+            ),
+            "d.x",
+        ),
+        (
+            claim_free(
+                "mean of (fraction holds(forall(d in M::calls: d.x >= 2 ms)) over [0, 4 ms]) \
+                 <= 0.25",
+            ),
+            "d.x",
         ),
     ];
-    for claim in claims {
-        let refusals = timed_world::try_refusals(&document(), PROFILES, &body(&claim))
-            .expect_err("the clock-reading claim must be refused, not checked");
-        assert!(
-            refusals.iter().any(is_clock_predicate_refusal),
-            "{claim}: {refusals:?}"
-        );
+    for (claim, read) in claims {
+        refused_at(&document(), &body(&claim), read);
+    }
+}
+
+/// The unit `body` over `document` emits no package and is refused
+/// `unsupported_construct`/`not-yet-implemented` at the clock read `read`.
+fn refused_at(document: &[u8], body: &str, read: &str) {
+    let refusals = timed_world::try_refusals(document, PROFILES, body)
+        .expect_err("the clock-reading claim must be refused, not checked");
+    let refusal = refusals
+        .iter()
+        .find(|refusal| is_clock_predicate_refusal(refusal))
+        .unwrap_or_else(|| panic!("{body}: {refusals:?}"));
+    assert_eq!(
+        (refusal.cause.code(), refusal.cause.cause()),
+        (
+            fsl_foundation::diagnostic::Code::UnsupportedConstruct,
+            Some("not-yet-implemented")
+        ),
+        "{refusal:?}"
+    );
+    let CheckCause::TimedNotChecked { span, .. } = refusal.cause.as_ref() else {
+        panic!("{refusal:?}");
+    };
+    let unit = timed_world::unit_text(timed_world::PACKAGE, PROFILES, body);
+    assert_eq!(&unit[span.start..span.end], read, "{body}");
+}
+
+/// `Wake`'s document whose `Call` also holds `ts: Timer [0, 2]` (`Timer {
+/// x: Clock; n: Phase }`), `other: Call` and `v: Option<Clock>`.
+fn linked_document() -> Vec<u8> {
+    let timers = timed_world::timers_document(2, &[("go", &["phase"])]);
+    let mut document: serde_json::Value = serde_json::from_slice(&timers).expect("JSON");
+    let other = timed_world::wire_field("other", &timed_world::ident("Call"));
+    let x = timed_world::wire_field("x", "ix://filament/native/Clock");
+    let mut v = timed_world::wire_field("v", "ix://filament/native/Clock");
+    v["presence"] = serde_json::json!("optional");
+    document["types"][1]["fields"]
+        .as_array_mut()
+        .expect("Call fields")
+        .extend([x, other, v]);
+    document.to_string().into_bytes()
+}
+
+/// FR-254-AC-18: a clock-reading predicate of an `over` claim that reads a
+/// clock other than through the `over` object's own clock fields has no
+/// part, and neither has one that writes `self`; each is refused at the
+/// read and the unit emits no package.
+#[trace("TC-709", "FR-254-AC-18")]
+#[test]
+fn an_over_claim_reading_a_clock_other_than_its_own_is_refused() {
+    let mean = |predicate: &str| {
+        claim_on(
+            "on origin",
+            &format!("mean of (fraction holds({predicate}) over [0, 4 ms]) <= 0.25"),
+        )
+    };
+    for (predicate, read) in [
+        // A population binder, beside and without a read of `c`.
+        ("exists(d in M::calls: d.x >= 2 ms)", "d.x"),
+        ("c.phase = 0 and forall(d in M::calls: d.x >= 2 ms)", "d.x"),
+        ("c.x >= 1 ms and exists(d in M::calls: d.x >= 2 ms)", "c.x"),
+        // A reference.
+        ("c.other.x >= 2 ms", "c.other.x"),
+        // A collection.
+        ("exists(t in c.ts: t.x >= 2 ms)", "t.x"),
+        // A presence, of the object's own and of another object's place.
+        ("present(c.v) and value(c.v) >= 1 ms", "present(c.v)"),
+        ("present(c.other.v) and c.x >= 1 ms", "present(c.other.v)"),
+        // An authored `self`.
+        ("c.x >= 2 ms and self.phase = 0", "c.x"),
+    ] {
+        refused_at(&linked_document(), &body(&mean(predicate)), read);
     }
 }
 
@@ -356,6 +466,34 @@ fn a_package_clock_reading_claim_stays_typed_pending() {
         }
         other => panic!("typed pending, got {other:?}"),
     }
+
+    // The same package analyzed over the claim settles no item.
+    let workspace = Workspace::new("clock-claim-package-route");
+    let unit = String::from_utf8(world.unit.clone()).expect("a UTF-8 unit");
+    let snapshots: Vec<Vec<u8>> = world.snapshots.values().cloned().collect();
+    let items = serde_json::json!({"items": [{"claim": "E"}]});
+    let request = request_over(&workspace, &unit, &world.document, &snapshots, items);
+    let written = std::fs::read(&request).expect("the request reads");
+    let written: serde_json::Value = serde_json::from_slice(&written).expect("JSON");
+    let (members, _) = package_selection(&workspace, &written["request"]);
+    let package = serde_json::json!({"format": "native-analyze/1", "request": members});
+    let run = analyze(&workspace.write("analyze-package.json", package.to_string().as_bytes()));
+    let result = run.document();
+    assert_eq!(
+        (
+            run.exit,
+            &result["diagnostics"][0]["code"],
+            &result["diagnostics"][0]["cause"],
+            &result["items"],
+        ),
+        (
+            21,
+            &serde_json::json!("unsupported_construct"),
+            &serde_json::json!("not-yet-implemented"),
+            &serde_json::json!([]),
+        ),
+        "{result}"
+    );
 }
 
 /// FR-230 "Clock constraints and guards": a clock in a measure's threshold

@@ -8749,9 +8749,7 @@ fn literal_operand_text(value: &LiteralValue) -> String {
             text.strip_suffix("/1")
                 .map_or_else(|| text.clone(), str::to_owned)
         }
-        LiteralValue::ClockBound(value) => {
-            format!("{}/{}", value.numerator(), value.denominator())
-        }
+        LiteralValue::ClockBound(value) => super::node_key::quantity_spelling(value),
         LiteralValue::Decimal(text) => text.clone(),
         LiteralValue::Float32Bits(bits) => format!("{bits:08x}"),
         LiteralValue::Float64Bits(bits) => format!("{bits:016x}"),
