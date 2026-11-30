@@ -923,6 +923,7 @@ pub(super) fn rebuild(
         meter,
         storage,
         &mut terminals,
+        &mut BTreeSet::new(),
     )?;
     lock_closed_zero_time_classes(&mut graph, &measure.watch, &mut terminals, cancel)?;
     Ok((graph, terminals))
