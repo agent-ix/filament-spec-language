@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use filament_exact::NodeKey;
 use fsl_semantics::check::wire_id::WireGraph;
+use ix_trace_rs::implements;
 
 use crate::{Emission, EmitRefusal};
 
@@ -38,16 +39,19 @@ pub struct EmissionGraph {
 
 impl EmissionGraph {
     /// The original full node-index graph, after canonical rekeying.
+    #[implements("FR-621-AC-31")]
     pub fn graph(&self) -> &WireGraph {
         &self.graph
     }
 
     /// Each unavailable declaration and its original typed emission cause.
+    #[implements("FR-621-AC-31")]
     pub fn unavailable(&self) -> &BTreeMap<NodeKey, EmitRefusal> {
         &self.unavailable
     }
 
     /// Move the full graph and unavailable declarations into their consumer.
+    #[implements("FR-621-AC-31")]
     pub fn into_parts(self) -> (WireGraph, BTreeMap<NodeKey, EmitRefusal>) {
         (self.graph, self.unavailable)
     }

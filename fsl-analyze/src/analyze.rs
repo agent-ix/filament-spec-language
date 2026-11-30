@@ -1428,6 +1428,7 @@ impl DocumentGraphs {
     /// strict reader refuses the package, as the analyze route reports it;
     /// [`AnalyzeRefusal::Emission`] when no complete canonical graph is
     /// available or the emitted bytes hold no readable graph.
+    #[implements("FR-621-AC-31", "FR-960-AC-5")]
     pub fn of_package(
         package: &CheckedPackage,
         packages: &fsl_semantics::model::intake::PackageInput,

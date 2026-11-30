@@ -613,7 +613,7 @@ pub fn analyze(
 /// [`analyze`] over `analysis`, where an item of `components` is analyzed
 /// over its own checked package (FR-1044: a clause of a component of a
 /// composition) instead of the run's.
-#[implements("FR-281-AC-9", "FR-281-AC-20")]
+#[implements("FR-281-AC-9", "FR-281-AC-20", "FR-621-AC-31")]
 pub(crate) fn analyze_bound<'a>(
     analysis: super::RunInput<'a>,
     binding: &super::SubjectBinding<'_>,

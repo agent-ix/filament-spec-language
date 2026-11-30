@@ -1274,7 +1274,7 @@ pub(crate) fn read_package<'p>(
 }
 
 /// Read the source package under its checked acquisition's clock selections.
-#[implements("FR-940-AC-21")]
+#[implements("FR-940-AC-21", "FR-621-AC-31")]
 pub(crate) fn read_package_with_temporal_selections<'p>(
     package: &'p CheckedPackage,
     packages: &PackageInput,
@@ -1287,6 +1287,7 @@ pub(crate) fn read_package_with_temporal_selections<'p>(
 
 /// Read the source acquisition once, retaining its canonical graph if only
 /// configured temporal clock selections prevent emission from completing.
+#[implements("FR-940-AC-21", "FR-621-AC-31")]
 pub(crate) fn read_package_with_graph<'p>(
     package: &'p CheckedPackage,
     packages: &PackageInput,

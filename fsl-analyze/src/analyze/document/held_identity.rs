@@ -78,6 +78,7 @@ pub(super) fn needs_hold(value: &Value) -> bool {
 }
 
 /// Refuse only ids that depend on an unavailable declaration of their graph.
+#[implements("FR-621-AC-31")]
 pub(super) fn ensure_available(
     value: &Value,
     unavailable: &BTreeMap<filament_exact::NodeKey, GraphUnavailable>,
@@ -107,6 +108,7 @@ pub(super) fn ensure_available(
     Ok(())
 }
 
+#[implements("FR-621-AC-31")]
 fn ensure_key_available(
     key: filament_exact::NodeKey,
     unavailable: &BTreeMap<filament_exact::NodeKey, GraphUnavailable>,
@@ -171,7 +173,7 @@ impl ComponentScope<'_> {
 /// # Errors
 ///
 /// [`HeldIdentityError::NotInGraph`] for an id that has no held form.
-#[implements("FR-621-AC-16", "FR-621-AC-17")]
+#[implements("FR-621-AC-16", "FR-621-AC-17", "FR-621-AC-31")]
 pub(super) fn hold(
     value: &Value,
     graph: &WireGraph,
@@ -267,7 +269,7 @@ fn component_slots(
 
 /// [`hold`] for a composition item: the ids of a component slot are held in
 /// the component's graph, every other id in `graph`.
-#[implements("FR-621-AC-17")]
+#[implements("FR-621-AC-17", "FR-621-AC-31")]
 fn hold_composition(
     value: &Value,
     graph: &WireGraph,

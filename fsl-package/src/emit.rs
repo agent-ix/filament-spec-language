@@ -6048,6 +6048,7 @@ pub fn emit_checked_with_temporal_selections_and_cancel(
 /// Emit an analysis request while retaining a complete canonical node graph
 /// when only configured temporal clock selections are missing (FR-621).
 /// The retained graph supports identity conversion and supplies no byte facts.
+#[implements("FR-621-AC-31")]
 pub fn emit_checked_for_analysis(
     package: &CheckedPackage,
     selections: &[TemporalClockSelection],
@@ -8208,7 +8209,7 @@ pub(crate) fn emitted_document_nodes(
 /// `#[string_edge]`: the admitted timed nominal form selects the unit-node
 /// emission branch.
 #[string_edge]
-#[implements("FSpec-FR-322-AC-137", "FSpec-FR-322-AC-553")]
+#[implements("FSpec-FR-322-AC-137", "FSpec-FR-322-AC-553", "FR-621-AC-31")]
 #[allow(clippy::too_many_arguments)]
 fn emit_package_nodes(
     package: &CheckedPackage,
@@ -11041,7 +11042,7 @@ struct WrittenTemporalRows {
     refs: Vec<TemporalClauseRef>,
 }
 
-#[implements("FR-640-AC-15")]
+#[implements("FR-640-AC-15", "FR-621-AC-31")]
 fn temporal_binding_rows(
     graph: &CheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
