@@ -5,9 +5,8 @@ use std::path::PathBuf;
 
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::catalog::Category;
-use fsl_foundation::diagnostic::Setting;
 use fsl_foundation::source_map::{Layout, Segment, SourceMap};
-use fsl_foundation::{Source, SourceIdentity, Span};
+use fsl_foundation::{Setting, Source, SourceIdentity, Span};
 use ix_trace_rs::trace;
 
 use super::{check_fences, CheckLimits, FenceArtifact, FenceCheckRequest, QuireFenceCheckCause};
@@ -412,7 +411,7 @@ fn cancellation_during_inventory_preflight_and_intake_is_a_typed_failure() {
 
     // Poll 1 is the first per-artifact preflight charge; poll 3 follows Bundle intake.
     for cancel_poll in [1, 3] {
-        let handle = Arc::new(OnceLock::new());
+        let handle = Arc::new(OnceLock::<Cancel>::new());
         let observed_polls = Arc::new(AtomicUsize::new(0));
         let callback_handle = Arc::clone(&handle);
         let callback_polls = Arc::clone(&observed_polls);
