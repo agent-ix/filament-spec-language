@@ -16,6 +16,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, CancelCause, Meter, ScalarLimits};
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
@@ -31,7 +32,7 @@ use fsl_replay::{
     ProofCertificate, ResultLabel, RunStats, SettlementBasis, SmtEncodingLimits,
     TemporalCertificateCheck, TerminalValue,
 };
-use fsl_semantics::check::{FormulaNodeId, TemporalClauseNode};
+use fsl_semantics::check::TemporalClauseNode;
 use ix_trace_rs::trace;
 use serde_json::json;
 

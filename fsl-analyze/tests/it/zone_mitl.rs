@@ -614,7 +614,7 @@ temporal Projection using inf over (c: M::Call) clock \"model-steps\" on origin 
                 let replayed = evaluate_model_trace(
                     &system,
                     &counterexample,
-                    node.clause(),
+                    &node.clause().evaluator_view(),
                     &letters,
                     system.meter_limits(),
                 )

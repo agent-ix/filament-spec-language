@@ -5,6 +5,7 @@
 use crate::zone_support::exact;
 use std::collections::BTreeSet;
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter, Rational, Undefined};
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::zone_check::{
@@ -26,7 +27,7 @@ use fsl_replay::{
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::Reductions;
 use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
-use fsl_semantics::check::{FormulaNode, FormulaNodeId};
+use fsl_semantics::check::FormulaNode;
 use ix_trace_rs::trace;
 
 use crate::timed_world::{document, world, World, DENSE, PACKAGE};
@@ -1560,11 +1561,12 @@ fn a_window_short_of_data_is_insufficient_data_not_holds() {
         q: vec![false, true],
         odd: vec![Some(short_of_data()), None],
     };
-    let clause = world.package.graph().temporal_clauses()[0].clause();
+    let node = &world.package.graph().temporal_clauses()[0];
+    let clause = node.clause().evaluator_view();
     let trace = TimedTrace::new(unrolled.stamps.clone()).expect("a timed trace");
     let mut meter = Meter::new(world.system().meter_limits());
     let reference = evaluate_timed_at(
-        clause,
+        &clause,
         &trace,
         TemporalPosition::new(0),
         &mut Lasso {
@@ -1916,20 +1918,18 @@ fn the_window_automaton_agrees_with_the_evaluator_on_random_lassos() {
     let mut stream = Stream(0x5eed_1234_abcd_ef01);
     for formula in formulas {
         let world = windowed(&[], &[("go", &["phase"])], "", formula);
-        let clause = world.package.graph().temporal_clauses()[0].clause();
+        let node = &world.package.graph().temporal_clauses()[0];
+        let clause = node.clause();
+        let evaluator_clause = clause.evaluator_view();
         let mut atoms: Vec<(usize, FormulaNodeId)> = clause
             .formula()
             .nodes()
             .iter()
             .enumerate()
             .filter_map(|(index, node)| match node {
-                FormulaNode::Holds { span } => Some((
-                    span.start,
-                    clause
-                        .formula()
-                        .node_id(index)
-                        .expect("a node of the formula"),
-                )),
+                FormulaNode::Holds { span } => {
+                    Some((span.start, FormulaNodeId::from_arena_index(index)))
+                }
                 _ => None,
             })
             .collect();
@@ -1943,7 +1943,7 @@ fn the_window_automaton_agrees_with_the_evaluator_on_random_lassos() {
                 p,
             };
             let verdict = fsl_eval::automaton::bounded_window_verdict(
-                clause,
+                node,
                 &unrolled.stamps,
                 &mut |atom, at| letters.reading(atom, at),
             )
@@ -1951,7 +1951,7 @@ fn the_window_automaton_agrees_with_the_evaluator_on_random_lassos() {
             let trace = TimedTrace::new(unrolled.stamps.clone()).expect("a timed trace");
             let mut meter = Meter::new(world.system().meter_limits());
             let reference = evaluate_timed_at(
-                clause,
+                &evaluator_clause,
                 &trace,
                 TemporalPosition::new(0),
                 &mut letters,

@@ -13,6 +13,7 @@ use filament_semantic_value::checking::CheckMode;
 use fsl_package::EmitLimits;
 use std::collections::BTreeSet;
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
@@ -37,11 +38,11 @@ use fsl_replay::{
     ModelTraceSettlement, ModelTraceSubject, ProofCertificate, ProtocolCertificateRequest,
     ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel, TemporalCounterexample,
 };
+use fsl_semantics::check::CheckedTemporalClause;
 use fsl_semantics::check::{
     CheckCause, CheckedProtocolTarget, PackageDeclarations, ProtocolAnchorCause,
     SemanticCheckRefusal, TemporalCause,
 };
-use fsl_semantics::check::{CheckedTemporalClause, FormulaNodeId};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, package_input};
 use fsl_semantics::model::observation::DocumentRef;
@@ -197,10 +198,11 @@ impl Chatter {
 
     /// The clause's fairness set over the subject (FR-212).
     fn fairness(&self) -> Vec<ProtocolFairness> {
-        let targets: Vec<_> = self
-            .clause()
+        let evaluator_clause = self.clause().evaluator_view();
+        let targets: Vec<_> = evaluator_clause
             .protocol_fairness()
-            .map(|(constraint, _)| constraint.clone())
+            .iter()
+            .cloned()
             .collect();
         sc_system(&self.subject())
             .fairness_set_with_targets(self.clause().fairness(), &targets)

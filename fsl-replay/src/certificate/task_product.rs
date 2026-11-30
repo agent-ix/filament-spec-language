@@ -132,8 +132,8 @@ impl TaskQueueBound {
             .collect()
     }
 
-    /// Builds rows from the source checker record where certificate identity
-    /// still needs its source-side task-set selection.
+    /// Builds rows from the source checker record for source-facing checks
+    /// that need authored task-set selection.
     pub fn from_checked_task_set(task_set: &fsl_semantics::check::TaskSet) -> Option<Vec<Self>> {
         task_set
             .tasks

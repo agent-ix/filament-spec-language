@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use filament_exact::{LimitKind, Meter, ScalarLimits, Value};
 use fsl_eval::value::{CheckedPackageEvaluation, HoldsAtom, HoldsBinders, ObservationIdentity};
 use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
-use fsl_semantics::check::{FormulaNode, FormulaNodeId, TemporalClauseNode};
+use fsl_semantics::check::{FormulaNode, TemporalClauseNode};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{admit_trace_snapshot, DocumentRef, ObservationLimits};
@@ -266,8 +266,11 @@ fn holds_atoms(clause: &TemporalClauseNode) -> Vec<HoldsAtom> {
         .enumerate()
         .filter(|(_, node)| matches!(node, FormulaNode::Holds { .. }))
         .map(|(index, _)| {
-            HoldsAtom::of_source(clause, FormulaNodeId::from_arena_index(index))
-                .expect("a holds atom is a formula use")
+            HoldsAtom::of_source(
+                clause,
+                filament_checked::model::temporal::FormulaNodeId::from_arena_index(index),
+            )
+            .expect("a holds atom is a formula use")
         })
         .collect()
 }
@@ -1575,10 +1578,15 @@ fn the_port_derives_the_package_footprints_the_source_derives() {
             .iter()
             .enumerate()
             .filter(|(_, node)| matches!(node, FormulaNode::Holds { .. }))
-            .map(|(index, _)| FormulaNodeId::from_arena_index(index));
+            .map(|(index, _)| {
+                filament_checked::model::temporal::FormulaNodeId::from_arena_index(index)
+            });
         for id in holds {
             let atom = HoldsAtom::of_source(clause, id).expect("a holds atom is a formula use");
-            let (condition, _) = clause.condition(id).expect("a holds atom has a condition");
+            let source_id = fsl_semantics::check::FormulaNodeId::from_arena_index(id.index());
+            let (condition, _) = clause
+                .condition(source_id)
+                .expect("a holds atom has a condition");
             let expected = derive_atom_reads(graph, &model, clause.clause().over(), condition)
                 .expect("the source atom reads");
             let read = package

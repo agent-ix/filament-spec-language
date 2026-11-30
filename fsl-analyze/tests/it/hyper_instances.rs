@@ -212,8 +212,9 @@ fn the_single_existential_instances_are_the_admitted_keys() {
         };
         let both = || universes(&[("pets", &["l", "m"])]);
         let system = ModelSystem::new(held.subject(&package, both()).simulation).expect("admitted");
-        let letters = CheckedHyperLetters::new(&package, clause, vec![&system]).expect("letters");
         let evaluator_clause = clause.evaluator_view();
+        let letters =
+            CheckedHyperLetters::new(&package, &evaluator_clause, vec![&system]).expect("letters");
         let run = check_single_existential(
             SingleExistentialRequest {
                 clause,
@@ -806,12 +807,14 @@ fn run_universal(
     let subject = || held.subject(package, universes(listed));
     let system = ModelSystem::new(subject().simulation)
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
-    let letters =
-        CheckedHyperLetters::new(package, clause, vec![&system, &system]).expect("letters");
-    let matcher = CheckedStepMatch::new(package, clause);
+    let evaluator_clause = clause.evaluator_view();
+    let letters = CheckedHyperLetters::new(package, &evaluator_clause, vec![&system, &system])
+        .expect("letters");
+    let matcher = CheckedStepMatch::new(package, &evaluator_clause);
     check_hyper(
         HyperCheckRequest {
             clause,
+            evaluator_clause: &evaluator_clause,
             subjects: vec![subject()],
             letters: &letters,
             matcher: &matcher,
@@ -838,8 +841,9 @@ fn run_single(
     let subject = || held.subject(package, universes(listed));
     let system = ModelSystem::new(subject().simulation)
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
-    let letters = CheckedHyperLetters::new(package, clause, vec![&system]).expect("letters");
     let evaluator_clause = clause.evaluator_view();
+    let letters =
+        CheckedHyperLetters::new(package, &evaluator_clause, vec![&system]).expect("letters");
     check_single_existential(
         SingleExistentialRequest {
             clause,
@@ -1064,7 +1068,9 @@ fn a_key_only_an_operation_creates_is_no_hyper_instance() {
         )
     };
     let system = ModelSystem::new(subject().simulation).expect("the subject admits");
-    let letters = CheckedHyperLetters::new(&package, clause, vec![&system]).expect("letters");
+    let evaluator_clause = clause.evaluator_view();
+    let letters =
+        CheckedHyperLetters::new(&package, &evaluator_clause, vec![&system]).expect("letters");
     let evaluator_clause = clause.evaluator_view();
     let run = check_single_existential(
         SingleExistentialRequest {
@@ -1279,13 +1285,16 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
     };
     let subject = || world.subject(&["p", "q"], UNLIMITED);
     let system = ModelSystem::new(subject().simulation).expect("admitted");
+    let evaluator_clause = clause.evaluator_view();
     let letters =
-        CheckedHyperLetters::new(&world.package, clause, vec![&system, &system]).expect("letters");
-    let matcher = CheckedStepMatch::new(&world.package, clause);
+        CheckedHyperLetters::new(&world.package, &evaluator_clause, vec![&system, &system])
+            .expect("letters");
+    let matcher = CheckedStepMatch::new(&world.package, &evaluator_clause);
     let limits = ModelCheckLimits::default();
     let mut outcome = check_hyper(
         HyperCheckRequest {
             clause,
+            evaluator_clause: &evaluator_clause,
             subjects: vec![subject()],
             letters: &letters,
             matcher: &matcher,
@@ -1351,6 +1360,7 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
             replay_hyper_trace_tuple(
                 &HyperReplay {
                     clause,
+                    evaluator_clause: clause.evaluator_view(),
                     systems: vec![&system, &system],
                     instance: &[ParameterBinding {
                         parameter: parameter.clone(),

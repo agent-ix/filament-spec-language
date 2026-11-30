@@ -203,10 +203,11 @@ fn analyzed(world: &World) -> fsl_analyze::analyze::AnalyzeRecord {
         },
         certificate_limits: CertificateCheckLimits::default(),
         replay: Box::new(|payload| {
+            let evaluator_clause = node.clause().evaluator_view();
             fsl_replay::replay_timed_counterexample(
                 &timed,
                 payload,
-                Some(node.clause()),
+                Some(&evaluator_clause),
                 &letters,
                 system.meter_limits(),
                 &fsl_eval::simulation::Limits::default(),

@@ -16,6 +16,7 @@ use crate::protocol_bounded_support::{echo_body, ECHO_RUN};
 use std::cell::Cell;
 use std::collections::BTreeSet;
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::Meter;
 use fsl_eval::model_subject::ModelLetters;
 use fsl_eval::simulation::model::ExpansionLimits;
@@ -33,7 +34,6 @@ use fsl_replay::{
     ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject, ModelTraceValue,
     ProtocolTraceSubject, ReplayLimits, ReplayRefusal, StepSite, TemporalCounterexample,
 };
-use fsl_semantics::check::FormulaNodeId;
 use ix_trace_rs::trace;
 
 use crate::counter::UNLIMITED;
@@ -251,7 +251,7 @@ impl TemporalLetters for LassoLetters {
 
 fn at_origin(case: &Case, letters: &mut LassoLetters) -> Result<TemporalOutcome, TemporalRefusal> {
     evaluate_at(
-        case.clause(),
+        &case.clause().evaluator_view(),
         letters.trace(),
         TemporalPosition::new(0),
         letters,

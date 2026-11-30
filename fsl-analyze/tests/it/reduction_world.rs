@@ -16,6 +16,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Identifier, Meter, NodeKey, ScalarLimits, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
@@ -36,7 +37,7 @@ use fsl_replay::{
     StateEnvironment, TemporalCounterexample, Witness, WitnessEnvelope, WitnessPacket,
 };
 use fsl_route::reductions::Reductions;
-use fsl_semantics::check::{CheckedTemporalClause, FormulaNodeId, PackageDeclarations};
+use fsl_semantics::check::{CheckedTemporalClause, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
@@ -439,7 +440,7 @@ impl World {
     /// The letters of clause `index`, its atoms read by `atoms`, and the
     /// atoms in the order the clause's automaton numbers them.
     pub(crate) fn letters(&self, index: usize, atoms: Vec<Atom>) -> (Letters, Vec<FormulaNodeId>) {
-        let nodes = translate(&self.clauses[index], 1 << 20)
+        let nodes = translate(&self.clauses[index].evaluator_view(), 1 << 20)
             .expect("the clause translates")
             .atoms()
             .to_vec();
@@ -912,7 +913,7 @@ impl Letters {
     /// and their footprints derived from the checked conditions.
     fn new(world: &World, index: usize, atoms: Vec<Atom>) -> Self {
         let clause = &world.clauses[index];
-        let holds = translate(clause, 1 << 20)
+        let holds = translate(&clause.evaluator_view(), 1 << 20)
             .expect("the clause translates")
             .atoms()
             .to_vec();
@@ -922,7 +923,9 @@ impl Letters {
         let reads = holds
             .iter()
             .map(|atom| {
-                let (condition, _) = node.condition(*atom).expect("a `holds` atom");
+                let source_atom =
+                    fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index());
+                let (condition, _) = node.condition(source_atom).expect("a `holds` atom");
                 system.atom_reads(clause.over(), condition)
             })
             .collect();
