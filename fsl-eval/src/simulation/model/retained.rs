@@ -61,10 +61,7 @@ fn numeric_value(value: &Value) -> usize {
     }) else {
         return usize::MAX;
     };
-    value
-        .retained_bytes()
-        .checked_mul(factor)
-        .unwrap_or(usize::MAX)
+    value.retained_bytes().saturating_mul(factor)
 }
 
 pub(super) fn transition(transition: &ModelTransition) -> usize {
