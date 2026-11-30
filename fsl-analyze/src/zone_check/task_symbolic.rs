@@ -22,6 +22,7 @@
 //! work is charged to the item's [`Budget`] before it is stored or taken
 //! (FR-239).
 
+use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::mem::size_of;
@@ -43,7 +44,7 @@ use num_bigint::BigInt;
 use num_integer::Integer as _;
 use num_traits::{One, Zero};
 
-use super::dbm::{Bound, Dbm};
+use super::dbm::{Bound, ConstraintEffect, Dbm};
 use super::search::{widen, zone_bytes};
 
 /// A clock bounded below and above and the position of the lower bound's
@@ -254,12 +255,45 @@ struct Diagonal {
 /// A constraint `x_i - x_j ≺ value`.
 type Cut = (usize, usize, BigInt, bool);
 
+type RegionViews<'r, 'm> = (Cow<'r, Dbm>, Cow<'m, Dbm>);
+
 fn bound_of(cut: &Cut) -> Bound {
     if cut.3 {
         Bound::lt(cut.2.clone())
     } else {
         Bound::le(cut.2.clone())
     }
+}
+
+/// Intersect sibling views without copying an unchanged parent matrix.
+fn narrowed_views<'r, 'm>(
+    region: &'r Dbm,
+    meet: &'m Dbm,
+    cuts: &[Cut],
+) -> Result<Option<RegionViews<'r, 'm>>, super::dbm::DbmError> {
+    let (mut region, mut meet) = (Cow::Borrowed(region), Cow::Borrowed(meet));
+    for cut in cuts {
+        let bound = bound_of(cut);
+        match meet.constraint_effect(cut.0, cut.1, &bound)? {
+            ConstraintEffect::Empty => return Ok(None),
+            ConstraintEffect::Implied => {}
+            ConstraintEffect::Tightens => {
+                meet.to_mut().constrain(cut.0, cut.1, bound.clone())?;
+            }
+        }
+        if meet.is_empty() {
+            return Ok(None);
+        }
+        // In the walk, meet is a subset of region. Preserve the existing
+        // mutation even for an empty region supplied outside that invariant.
+        if !matches!(
+            region.constraint_effect(cut.0, cut.1, &bound)?,
+            ConstraintEffect::Implied
+        ) {
+            region.to_mut().constrain(cut.0, cut.1, bound)?;
+        }
+    }
+    Ok(Some((region, meet)))
 }
 
 struct Explorer<'t, 's, 'a, 'c> {
@@ -444,8 +478,8 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         }
         self.walk_clock(
             1,
-            Dbm::universe(self.dim),
-            zone.clone(),
+            Cow::Owned(Dbm::universe(self.dim)),
+            Cow::Borrowed(zone),
             &mut Vec::new(),
             &mut out,
         )?;
@@ -454,24 +488,21 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
 
     /// Narrows a region and its part of the zone by `cuts`; `None` when the
     /// part is empty. One unit of work per call.
-    fn narrow(&self, region: &Dbm, meet: &Dbm, cuts: &[Cut]) -> Done<Option<(Dbm, Dbm)>> {
+    fn narrow<'r, 'm>(
+        &self,
+        region: &'r Dbm,
+        meet: &'m Dbm,
+        cuts: &[Cut],
+    ) -> Done<Option<RegionViews<'r, 'm>>> {
         self.spend()?;
-        let (mut region, mut meet) = (region.clone(), meet.clone());
-        for cut in cuts {
-            meet.constrain(cut.0, cut.1, bound_of(cut))?;
-            if meet.is_empty() {
-                return Ok(None);
-            }
-            region.constrain(cut.0, cut.1, bound_of(cut))?;
-        }
-        Ok(Some((region, meet)))
+        narrowed_views(region, meet, cuts).map_err(Failure::from)
     }
 
     fn walk_clock(
         &self,
         clock: usize,
-        region: Dbm,
-        meet: Dbm,
+        region: Cow<'_, Dbm>,
+        meet: Cow<'_, Dbm>,
         places: &mut Vec<Place>,
         out: &mut Vec<Dbm>,
     ) -> Done<()> {
@@ -528,8 +559,8 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
     fn walk_fractions(
         &self,
         places: &[Place],
-        region: Dbm,
-        meet: Dbm,
+        region: Cow<'_, Dbm>,
+        meet: Cow<'_, Dbm>,
         out: &mut Vec<Dbm>,
     ) -> Done<()> {
         let open: Vec<(usize, &BigInt)> = places
@@ -552,8 +583,8 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
     fn walk_pairs(
         &self,
         pairs: &[(usize, usize, BigInt)],
-        region: Dbm,
-        meet: Dbm,
+        region: Cow<'_, Dbm>,
+        meet: Cow<'_, Dbm>,
         out: &mut Vec<Dbm>,
     ) -> Done<()> {
         let Some(((a, b, gap), rest)) = pairs.split_first() else {
@@ -573,9 +604,15 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         Ok(())
     }
 
-    fn walk_diagonals(&self, index: usize, region: Dbm, meet: Dbm, out: &mut Vec<Dbm>) -> Done<()> {
+    fn walk_diagonals(
+        &self,
+        index: usize,
+        region: Cow<'_, Dbm>,
+        meet: Cow<'_, Dbm>,
+        out: &mut Vec<Dbm>,
+    ) -> Done<()> {
         let Some(diagonal) = self.diagonals.get(index) else {
-            out.push(region);
+            out.push(region.into_owned());
             return Ok(());
         };
         let truths: [Vec<Cut>; 2] = [
@@ -1047,3 +1084,6 @@ fn product_key(location: &TaskLocation) -> Option<StateKey> {
     .octets()
     .ok()
 }
+
+#[cfg(test)]
+mod tests;

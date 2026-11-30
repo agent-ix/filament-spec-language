@@ -191,6 +191,13 @@ pub struct Dbm {
     bounds: Vec<Bound>,
 }
 
+/// The effect of intersecting a closed matrix with one constraint.
+pub(super) enum ConstraintEffect {
+    Implied,
+    Empty,
+    Tightens,
+}
+
 impl Dbm {
     /// The zone holding only the valuation with every clock 0; `dim`
     /// counts the reference clock.
@@ -369,14 +376,13 @@ impl Dbm {
 
     /// Intersect with `x_i - x_j ≺ b`.
     pub fn constrain(&mut self, i: usize, j: usize, b: Bound) -> Result<(), DbmError> {
-        self.in_range(i)?;
-        self.in_range(j)?;
-        if self.is_empty() || b >= *self.at(i, j) {
-            return Ok(());
-        }
-        if b.sum(self.at(j, i)) < Bound::zero_le() {
-            self.set_empty();
-            return Ok(());
+        match self.constraint_effect(i, j, &b)? {
+            ConstraintEffect::Implied => return Ok(()),
+            ConstraintEffect::Empty => {
+                self.set_empty();
+                return Ok(());
+            }
+            ConstraintEffect::Tightens => {}
         }
         self.set(i, j, b);
         // Only paths through the new edge can shorten, so closing over its
@@ -389,6 +395,25 @@ impl Dbm {
             }
         }
         Ok(())
+    }
+
+    /// Classify a constraint before an optional matrix copy. An already
+    /// empty matrix stays unchanged, as it does in `constrain`.
+    pub(super) fn constraint_effect(
+        &self,
+        i: usize,
+        j: usize,
+        b: &Bound,
+    ) -> Result<ConstraintEffect, DbmError> {
+        self.in_range(i)?;
+        self.in_range(j)?;
+        if self.is_empty() || b >= self.at(i, j) {
+            return Ok(ConstraintEffect::Implied);
+        }
+        if b.sum(self.at(j, i)) < Bound::zero_le() {
+            return Ok(ConstraintEffect::Empty);
+        }
+        Ok(ConstraintEffect::Tightens)
     }
 
     /// The zone with clock `i` renamed to `image[i - 1] + 1` for each `i`

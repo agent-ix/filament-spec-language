@@ -758,21 +758,28 @@ fn the_symbolic_pass_stops_at_its_work_limit_and_on_cancel() {
     let timed = TimedSystem::new(&model, "M").expect("dense timed model");
     let product = TaskProductSystem::new(timed, "QFp").expect("checked task product");
     let automaton = TaskAutomaton::new(&product);
-    assert!(matches!(
-        explore_task_symbolic(
-            &automaton,
-            &budget(&[(Setting::ZoneCheckMaxCheckWork, 10)], &Cancel::new())
-        ),
-        Err(SymbolicStop::Budget(BudgetStop::Limit(limit)))
-            if limit.setting() == Setting::ZoneCheckMaxCheckWork
-                && limit.configured_bound() == 10
-    ));
-    let cancel = Cancel::new();
-    cancel.cancel(filament_exact::CancelCause::Requested);
-    assert!(matches!(
-        explore_task_symbolic(&automaton, &budget(&[], &cancel)),
-        Err(SymbolicStop::Budget(BudgetStop::Cancelled(_)))
-    ));
+    for bound in [0, 1, 10] {
+        let budget = budget(&[(Setting::ZoneCheckMaxCheckWork, bound)], &Cancel::new());
+        assert!(matches!(
+            explore_task_symbolic(&automaton, &budget),
+            Err(SymbolicStop::Budget(BudgetStop::Limit(limit)))
+                if limit.setting() == Setting::ZoneCheckMaxCheckWork
+                    && limit.configured_bound() == bound
+                    && limit.actual() == bound + 1
+        ));
+        assert_eq!(budget.consumed(Setting::ZoneCheckMaxCheckWork), bound);
+    }
+    for cause in [
+        filament_exact::CancelCause::Requested,
+        filament_exact::CancelCause::Deadline,
+    ] {
+        let cancel = Cancel::new();
+        cancel.cancel(cause);
+        assert!(matches!(
+            explore_task_symbolic(&automaton, &budget(&[], &cancel)),
+            Err(SymbolicStop::Budget(BudgetStop::Cancelled(source))) if source == cause
+        ));
+    }
 }
 
 /// A receiver reference whose `object_type` is `null` is not an effective-id
