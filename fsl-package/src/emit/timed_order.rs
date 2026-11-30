@@ -22,8 +22,8 @@ use std::collections::BTreeMap;
 use std::str::FromStr;
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedNodeTag, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedTerm,
-    LiteralKind, TimedModelForm,
+    clock_predicate_part_order, CheckedNodeId, CheckedNodeTag, CheckedSemanticNodeV2,
+    CheckedSourceMapEntry, CheckedTerm, LiteralKind, TimedModelForm,
 };
 use filament_exact::{Integer, Rational};
 use ix_trace_rs::implements;
@@ -418,6 +418,97 @@ pub(crate) fn first_out_of_order(
     }
     Ok(None)
 }
+
+/// Put the constraints of each part and the parts of every
+/// `clock_predicate` of `nodes` in declared order (FSpec FR-322
+/// "Clock-reading predicate expression"): constraints by the structural
+/// `clock_constraint` member key alone, with no source region, and parts by
+/// IR's [`clock_predicate_part_order`] over each part's predicate and
+/// constraint ids. Returns each such node's index with those ids, in order.
+///
+/// # Errors
+///
+/// An [`OrderFault`] when a body is not the closed form, a key cannot be
+/// built, or two members have one key.
+#[implements("FR-254-AC-14")]
+pub(crate) fn order_clock_predicates(
+    nodes: &mut [CheckedSemanticNodeV2],
+    source_map: &[CheckedSourceMapEntry],
+) -> Result<Vec<(usize, Vec<Vec<CheckedNodeId>>)>, OrderFault> {
+    let mut settled: Vec<(usize, Vec<Vec<CheckedNodeId>>)> = Vec::new();
+    {
+        let graph = Graph::new(nodes, source_map);
+        for (index, node) in nodes.iter().enumerate() {
+            if CheckedNodeTag::from_wire(&node.node_tag) != Some(CheckedNodeTag::Expression)
+                || node.semantic_form.as_ref() != CLOCK_PREDICATE
+            {
+                continue;
+            }
+            let mut parts: Vec<Vec<CheckedNodeId>> = Vec::new();
+            for part in members_of(binding(&node.body, "parts")?)? {
+                let (first, rest) = members_of(part)?
+                    .split_first()
+                    .ok_or(OrderFault::Malformed)?;
+                let mut keyed = Vec::with_capacity(rest.len());
+                for constraint in rest {
+                    let id = target(constraint)?;
+                    keyed.push((graph.member_key(id)?, id.clone()));
+                }
+                keyed.sort_by(|(left, _), (right, _)| left.cmp(right));
+                if keyed.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                    return Err(OrderFault::EqualKeys);
+                }
+                let predicate = target(bound_value(first)?)?.clone();
+                parts.push(
+                    std::iter::once(predicate)
+                        .chain(keyed.into_iter().map(|(_, id)| id))
+                        .collect(),
+                );
+            }
+            let order = |left: &Vec<CheckedNodeId>, right: &Vec<CheckedNodeId>| {
+                clock_predicate_part_order(
+                    &left.iter().collect::<Vec<_>>(),
+                    &right.iter().collect::<Vec<_>>(),
+                )
+            };
+            parts.sort_by(order);
+            if parts
+                .windows(2)
+                .any(|pair| order(&pair[0], &pair[1]) != Ordering::Less)
+            {
+                return Err(OrderFault::EqualKeys);
+            }
+            settled.push((index, parts));
+        }
+    }
+    for (index, parts) in &settled {
+        let node = nodes.get_mut(*index).ok_or(OrderFault::Malformed)?;
+        let list = aggregate_at(&mut node.body, "body/members/0/value/members")
+            .ok_or(OrderFault::Malformed)?;
+        for (part, ids) in list.iter_mut().zip(parts) {
+            let CheckedTerm::Aggregate { members, .. } = part else {
+                return Err(OrderFault::Malformed);
+            };
+            let (first, rest) = members.split_first_mut().ok_or(OrderFault::Malformed)?;
+            let (predicate, constraints) = ids.split_first().ok_or(OrderFault::Malformed)?;
+            let CheckedTerm::Binding { value, .. } = first else {
+                return Err(OrderFault::Malformed);
+            };
+            **value = CheckedTerm::reference(predicate.clone());
+            for (member, id) in rest.iter_mut().zip(constraints) {
+                *member = CheckedTerm::reference(id.clone());
+            }
+            if rest.len() != constraints.len() {
+                members.truncate(1);
+                members.extend(constraints.iter().cloned().map(CheckedTerm::reference));
+            }
+        }
+    }
+    Ok(settled)
+}
+
+/// The semantic form of a `clock_predicate` expression node.
+const CLOCK_PREDICATE: &str = "clock_predicate";
 
 /// Put every ordered aggregate of the timed nodes of `nodes` in declared
 /// order. Returns whether any member moved; the caller rekeys the nodes it

@@ -1935,6 +1935,64 @@ fn elapsed_region_finite_reconvergent_histories_share_one_full_key_policy_row() 
     parity(&changed);
 }
 
+/// `start` and `finish` are both urgent in phase 1, so a workload orders the
+/// tie. Each sets its own flag and neither disables the other, so both orders
+/// reach the one state holding both flags, with the measure complete at 0 ms.
+fn tied_orders(claims: &str) -> World {
+    model(
+        &timed_world::document(&["x"], &[
+            ("first", &["phase", "x"]), ("start", &["inflight"]), ("finish", &["late"]),
+        ]),
+        "pre First using v on M::Call::first { self.phase = 0 }\n\
+         post Prepared using v on M::Call::first { self.phase = 1 and self.x = 0 ms }\n\
+         pre Start using v on M::Call::start { self.phase = 1 and not self.inflight }\n\
+         post Started using v on M::Call::start { self.inflight = true }\n\
+         pre Finish using v on M::Call::finish { self.phase = 1 and not self.late }\n\
+         post Finished using v on M::Call::finish { self.late = true }\n\
+         time invariant Before when { self.phase = 0 } { self.x <= 1 ms }\n\
+         time invariant Urgent when { self.phase = 1 and not (self.inflight and self.late) } \
+             { self.x <= 0 ms }\n\
+         workload Weights on M { weight Call::first = 1; weight Call::start = 1; weight Call::finish = 1; }\n",
+        claims,
+    )
+}
+
+/// FSpec FR-421: the workload draws the order of tied identities, `start`
+/// first and `finish` first each with `1/2`. Both orders complete the measure
+/// at 0 ms, so `P(M < 1 ms) = 1/2 + 1/2 = 1` and `quantile 0.5 >= 1 ms` is
+/// refuted with the mass of both orders. Each order is its own path to the one
+/// joined key, and neither is counted twice.
+#[trace("FR-877-AC-9", "FR-202-AC-10")]
+#[test]
+fn elapsed_region_workload_tied_orders_are_two_paths_to_one_key() {
+    let world = tied_orders(&workload_quantile("Tied", "0.5", ">= 1 ms"));
+    let honest = refutation(&world, "Tied", ratio(1, 1));
+    assert!(honest.subsystem.is_none());
+    let order = |path: &fsl_replay::ProbabilityWitnessPath| {
+        path.steps
+            .iter()
+            .filter_map(|step| step.action.as_ref())
+            .map(|action| action.operation.clone())
+            .collect::<Vec<_>>()
+    };
+    let [left, right] = honest.paths.as_slice() else {
+        panic!("one path per order: {honest:#?}");
+    };
+    assert_ne!(order(left), order(right), "{honest:#?}");
+    assert_eq!(
+        left.steps.last().map(|step| &step.post_key),
+        right.steps.last().map(|step| &step.post_key),
+        "the orders meet in one key"
+    );
+    for forge in [0, 1] {
+        let changed = settle_witness_tampered(&world, "Tied", move |witness| match forge {
+            0 => witness.paths.push(witness.paths[0].clone()),
+            _ => witness.paths[1] = witness.paths[0].clone(),
+        });
+        assert!(!is_refuted(&changed), "{changed:#?}");
+    }
+}
+
 #[trace("FR-877-AC-9", "FR-877-AC-10")]
 #[trace("FR-202-AC-4")]
 #[test]

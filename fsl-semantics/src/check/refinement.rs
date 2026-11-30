@@ -1217,6 +1217,10 @@ fn leaf_checked_term(
                     ("float64_bits", json!(format!("{value:016x}")))
                 }
                 LiteralValue::Quantity(value) => ("quantity", json!(spelled(value))),
+                LiteralValue::ClockBound(value) => (
+                    "quantity",
+                    json!(format!("{}/{}", value.numerator(), value.denominator())),
+                ),
                 LiteralValue::Text(value) => ("text", json!(value)),
                 LiteralValue::String(value) => ("string", json!(value)),
                 LiteralValue::Reference(value) => ("reference", json!(value)),
@@ -4692,7 +4696,7 @@ pub(crate) fn not_emitted(name: String, span: Span) -> SemanticCheckRefusal {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use filament_exact::{
         CollectionKind, CollectionType, Identifier, NodeKey, OriginalDeclarationKey, PathSegment,

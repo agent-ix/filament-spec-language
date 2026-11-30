@@ -104,7 +104,15 @@ fn a_refuted_exact_probabilistic_item_is_spelled_and_its_path_set_replays() {
         panic!("one refuted item");
     };
     let wire = item.wire.as_ref().expect("a path set is spelled");
-    assert_eq!(wire["type"], "probabilistic");
+    assert!(
+        wire.get("type").is_none(),
+        "FR-413 has no extra discriminator"
+    );
+    assert_valid(
+        &provider_definition("ProbabilisticCounterexample"),
+        wire,
+        "the complete native probabilistic counterexample",
+    );
     assert_eq!(wire["initial_state"], 0);
     assert!(wire["binding"].is_object(), "the over binding");
     assert_eq!(wire["bound"]["comparison"], "less-or-equal");

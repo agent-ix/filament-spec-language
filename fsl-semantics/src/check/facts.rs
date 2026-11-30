@@ -2681,5 +2681,5 @@ fn conjoin(into: &mut Facts, other: &Facts) -> bool {
     true
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod kernel_mode_tests;

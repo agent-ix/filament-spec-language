@@ -7426,8 +7426,8 @@ fn aggregate_parts(
         .chain(std::iter::once((AggregatePart::Threshold, &atom.threshold)))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod dimensionless_tests;

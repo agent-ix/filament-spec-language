@@ -390,7 +390,7 @@ fn mix(value: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
     use ix_trace_rs::trace;

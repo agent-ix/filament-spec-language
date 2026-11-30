@@ -256,7 +256,7 @@ impl OperationTable {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
     use filament_semantic_value::declaration::ObjectTypeDeclaration;

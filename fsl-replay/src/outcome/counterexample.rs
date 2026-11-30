@@ -1085,6 +1085,14 @@ pub(super) fn sampled_undefined_wire(
     }))
 }
 
+/// A `binding` member (FSpec FR-410): the typed reference, or `null`.
+#[implements("FR-267-AC-32")]
+pub(crate) fn binding_wire(
+    binding: Option<&ObjectReference>,
+) -> Result<Json, CounterexampleWireError> {
+    binding.map_or(Ok(Json::Null), typed_reference)
+}
+
 /// The declarations of the sampled subject a witness is spelled with.
 pub trait WitnessDeclarations {
     /// `value` in FSpec FR-181 typed canonical form; `None` when it has none.
@@ -2247,6 +2255,7 @@ fn scheduled_transition(
     .map_err(|_| unspelled())
 }
 
+#[implements("FR-267-AC-32", "FR-201-AC-81", "FR-202-AC-3", "FR-286-AC-14")]
 fn probabilistic_wire_using(
     witness: &crate::ProbabilisticCounterexample,
     bound: &ProbabilisticBound,
@@ -2298,15 +2307,12 @@ fn probabilistic_wire_using(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let mut written = json!({
-        "type": "probabilistic",
         "initial_state": 0,
-        "binding": witness.binding.as_ref().map(reference).transpose()?,
+        "binding": witness.binding.as_ref().map(typed_reference).transpose()?,
+        "instance": witness.instance.as_ref().map(typed_reference).transpose()?,
         "bound": bound,
         "evidence": {"type": "path-set", "paths": paths},
     });
-    if let Some(instance) = &witness.instance {
-        written["instance"] = reference(instance)?;
-    }
     if let Some(subsystem) = &witness.subsystem {
         if !witness.paths.is_empty() {
             return Err(Unspelled("mixed probabilistic evidence"));
@@ -2335,7 +2341,11 @@ fn probabilistic_wire_using(
             crate::ProbabilisticSchedulerChoice::Deterministic(choice) => {
                 if !matches!(
                     choice,
-                    crate::ProductAction::PostState(_) | crate::ProductAction::TerminalStutter
+                    crate::ProductAction::PostState(_)
+                        | crate::ProductAction::TerminalStutter
+                        | crate::ProductAction::EnterIdleDelay
+                        | crate::ProductAction::IdleDelay
+                        | crate::ProductAction::IdleObserve
                 ) {
                     continue;
                 }
@@ -3007,6 +3017,24 @@ mod tests {
             assert_eq!(wire["type"], "transition");
             assert_eq!(wire["operation"], written, "{identity}");
         }
+    }
+
+    #[trace("FR-267-AC-32", "FR-201-AC-81", "FR-202-AC-3")]
+    #[test]
+    fn probabilistic_bindings_write_the_actual_reference_identity_as_hex() {
+        for (identity, expected) in [("m", "6d"), ("é", "c3a9"), ("6d", "3664")] {
+            let bound = ObjectReference::new(
+                crate::fixture_universe(1),
+                crate::fixture_effective(2),
+                filament_exact::ObjectId::new(identity).unwrap(),
+            );
+            let raw = reference(&bound).unwrap();
+            let written = binding_wire(Some(&bound)).unwrap();
+            assert_eq!(written["identity"], expected);
+            assert_eq!(written["object_type"], raw["object_type"]);
+            assert_eq!(written["universe"], raw["universe"]);
+        }
+        assert_eq!(binding_wire(None).unwrap(), Json::Null);
     }
 
     fn counterexample(steps: usize, kind: CounterexampleKind) -> TemporalCounterexample {

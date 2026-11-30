@@ -290,7 +290,7 @@ fn unsupported_map() -> AdmissionFailure {
     refuse(admission_record(Code::UnsupportedConstruct, "not-yet-implemented").with("what", "map"))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use filament_exact::{
         from_admitted_map, Decimal, DecimalType, EffectiveId, Integer, MapType, NodeKey, ObjectId,

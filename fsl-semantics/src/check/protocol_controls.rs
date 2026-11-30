@@ -893,13 +893,13 @@ fn refuse_repeated_members(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod model_state_tests;
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod control_region_tests;
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use filament_semantic_value::checking::CheckMode;
     use filament_semantic_value::checking::CheckingLimits;

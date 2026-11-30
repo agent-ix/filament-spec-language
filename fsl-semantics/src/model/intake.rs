@@ -342,7 +342,7 @@ pub mod native {
     /// this module's own test so the two cannot drift.
     pub const RESERVED_IDENTITY: &str = "filament/native";
 
-    #[cfg(test)]
+    #[cfg(all(test, not(feature = "test-heavy")))]
     mod tests {
         use super::*;
 
@@ -7516,7 +7516,7 @@ fn source_record_count(document: &Value) -> usize {
 /// [`validate_with_semantic_ir`] has already accepted. Every shape the
 /// validator guarantees is still checked, so a dependency pin that stops
 /// guaranteeing one degrades to a refusal rather than a panic.
-#[cfg(test)]
+#[cfg(all(test, feature = "test-heavy"))]
 fn read_nodes(
     package_identity: &str,
     document: &Value,
@@ -8159,7 +8159,7 @@ fn inherit_process_identity_fields(records: &mut [DomainPackageRecord]) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-heavy"))]
 mod tests {
     use super::*;
     use ix_trace_rs::trace;

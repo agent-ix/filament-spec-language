@@ -23,6 +23,7 @@ pub use fairness::Record as FairnessRecord;
 pub(crate) use instances::{replay_on_each_witness, replay_on_each_witness_with_work_scope};
 mod key;
 mod mdp;
+mod scheduler_choice;
 #[cfg(feature = "test-support")]
 pub use mdp::CyclicMdpProbabilityPhase;
 pub use mdp::{
@@ -59,7 +60,7 @@ pub use timed::digital_key_clocks;
 pub use timed::timed_certificate_route;
 pub(super) use timed::{
     is_elapsed_quantile_claim, is_timed_witness_claim, is_window_claim, replay_elapsed_subsystem,
-    replay_timed_witness, replay_window_subsystem,
+    replay_mean_subsystem, replay_timed_witness, replay_window_subsystem,
 };
 mod unit;
 mod value_bounds;

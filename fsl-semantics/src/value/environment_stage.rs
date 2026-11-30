@@ -128,7 +128,7 @@ pub fn membership_failure_cause(failure: &EnvironmentFailure) -> Option<&'static
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
 
