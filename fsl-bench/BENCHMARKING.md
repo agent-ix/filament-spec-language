@@ -16,17 +16,38 @@ no stored measurements or past results are comparison inputs.
 | Evaluator kernels against plain Rust | `make bench-evaluator_kernel` | `benches/evaluator_kernel.rs` | `src/kernel.rs` |
 | Checker: Text-reachable recursive cluster | `make bench-text_cluster` | `benches/text_cluster.rs` | `src/text_cluster.rs` |
 | Model check: `mc/state_graph` (plain and symmetric), `mc/safety` (invariant and deadlock), `mc/liveness`, `mc/frame_candidates`, `mc/observation` | `make bench-mc` | `benches/mc.rs` | `src/mc.rs`, `src/world.rs` |
+| Direct assignments: `mc/frame_candidates/assignments` (swap and step, solved and enumerated) | `make bench-frame_candidates` | `benches/frame_candidates.rs` | `src/mc/frame_candidates.rs` |
 | Protocol reach `reach/workers` at 1, 2, 4 and all workers | `make bench-reach` | `benches/reach.rs` | `src/mc.rs`, `src/world.rs` |
 | Canonical state-key encoding `key/encode` | `make bench-key` | `benches/key.rs` | `src/mc.rs`, `src/world.rs` |
 | EN-4 Okamoto sampling `en4/sample` | `make bench-en4` | `benches/en4.rs` | `src/mc.rs`, `src/world.rs` |
 | Package emit/read and end-to-end replay request | `make bench-package` | `benches/package.rs` | `src/package.rs`, `src/world.rs` |
 | Counts, refusal boundaries, one-shot large inputs and peak RSS | `make bench-probe` | `src/bin/fsl-bench-probe.rs` | all of the above |
 
-`make bench` runs all twelve criterion suites. Each target runs
+`make bench` runs all thirteen criterion suites. Each target runs
 `cargo bench --locked -p fsl-bench --bench <axis>`, and criterion options go
 through `BENCH_ARGS`. Run benches with `-p fsl-bench`, never `--workspace`;
 other crates' dev-dependencies can enable `filament-exact/test-support` and make
 the meter log every charge.
+
+The assignment suite measures one expansion of a prepared Cell with two
+fields over `Int[0, r]`, at ranges 3, 10 and 30. `swap` assigns both fields;
+`step` assigns `a` and leaves `b` open. The solved clauses and their equivalent
+`(post) = true` reference clauses run through the same current engine.
+Parsing, model admission and initial-state preparation happen before timing.
+Times are per expansion; throughput is expansions per second.
+
+The generator test observes exact candidate charges through adjacent
+`max_candidates` budgets. Each expansion charges one argument vector, then
+one unit per generated candidate. At range 99, `swap` charges 2 solved and
+10,001 enumerated; `step` charges 101 solved and 10,001 enumerated. Both
+forms return equal ordered successors and findings. These are engine budget
+observations, separate from the generator fingerprints described below.
+
+For a live comparison of the two algorithms already present in the engine,
+alternate the `assignments/.*/enumerated` and `assignments/.*/solved` filters
+for five rounds. Record each round and host load, then use the median and
+session-noise calculation below. This compares equivalent clause forms on
+current code; it does not reconstruct a historical implementation.
 
 The evaluator-kernel target also runs its Rust report tool before and after
 Criterion so it can identify and summarize only estimates from that invocation.
