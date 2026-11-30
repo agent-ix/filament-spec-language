@@ -273,24 +273,31 @@ fn event_shape(formula: &CheckedTemporalFormula) -> Option<(ClaimForm, bool)> {
     }
 }
 
-/// Whether the root is a timed `eventually` or `always` whose operand is its
-/// dual timed operator, the nested window the grid walk cannot read (QSL-3324).
-#[implements("FR-921-AC-5")]
+/// Whether the root is a timed `eventually` or `always` whose operand is a
+/// timed `eventually` or `always`, nested to any depth over one `holds` atom
+/// (FR-922: a nested timed window, read by FR-196's window monitor), such as
+/// `always[0, 0] eventually[2, 2] P` or `always[0, 4] always[2, 2] P`.
+#[implements("FR-921-AC-5", "FR-204-AC-21")]
 fn nested_window(formula: &CheckedTemporalFormula) -> bool {
     let formula = formula.formula();
     let nodes = formula.nodes();
     let timed = |index: usize| match nodes.get(index) {
         Some(FormulaNode::Unary {
-            operator: operator @ (UnaryTemporal::Eventually | UnaryTemporal::Always),
-            interval: Some(CheckedInterval::Timed(_)),
+            operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
+            interval: Some(CheckedInterval::Timed(interval)),
             operand,
-        }) => Some((*operator, *operand)),
+        }) if interval.upper().is_some() => Some(operand.index()),
         _ => None,
     };
-    let Some((outer, operand)) = timed(formula.root().index()) else {
+    let Some(mut at) = timed(formula.root().index()) else {
         return false;
     };
-    timed(operand.index()).is_some_and(|(inner, _)| inner != outer)
+    let mut depth = 1_usize;
+    while let Some(operand) = timed(at) {
+        at = operand;
+        depth += 1;
+    }
+    depth >= 2 && matches!(nodes.get(at), Some(FormulaNode::Holds { .. }))
 }
 
 /// A formula that is no single event: a step-bounded one reads only the

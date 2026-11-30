@@ -741,69 +741,24 @@ fn a_region_delay_instant_is_not_a_predicate_position() {
 /// holds(not c.late)` is 0 on every behaviour (FSpec FR-416 "Pointwise
 /// meaning"; FR-196: a delay is no predicate position).
 ///
-/// The grid walk reads the nested monitor at the 2 ms tick inside the delay,
-/// so it cannot give that value (on main before the guard it proved `>= 0.99`
-/// with value 1 and a certificate the checker accepted). Until the window
-/// monitor is built both sides leave the claim off the walk
-/// (`ClaimForm::NestedWindow`), and EN-5 settles it `incomplete` with no
-/// verdict. Interim: the Block's wiring commit removes the guard and changes
-/// this test to `Low` refuted and `High` proved with value 0.
-#[trace("FR-921-AC-5")]
+/// The region route reads it with the FR-196 window monitor, which reads
+/// positions only, so the grid tick at 2 ms inside the delay is no position:
+/// `>= 0.99` is refuted and `<= 0.01` proved with value 0, both certified.
+#[trace("FR-921-AC-5", "FR-204-AC-21")]
 #[trace("FSpec-FR-331-AC-74")]
 #[test]
-fn qsl_3324_interim_guard_holds_a_strict_nested_window_off_the_grid_walk() {
+fn a_strict_nested_window_reads_no_position_inside_a_delay() {
     let formula = "always[0 ms, 0 ms] eventually[2 ms, 2 ms] holds(not c.late)";
     let claims = claim_under("Low", "under every scheduler", ">= 0.99", formula)
         + &claim_under("High", "under every scheduler", "<= 0.01", formula);
     let world = one_step(" and self.x > 2 ms", "", &claims);
-    for claim in ["Low", "High"] {
-        let record = settle(&world, claim);
-        let checked = record
-            .terminal()
-            .and_then(|terminal| terminal.exact_certificate_document())
-            .map(|bytes| {
-                check(
-                    &world,
-                    claim,
-                    &serde_json::from_slice(bytes).expect("a JSON document"),
-                )
-            });
-        assert!(
-            matches!(
-                record.terminal().map(|terminal| terminal.value()),
-                Some(TerminalValue::Incomplete(
-                    IncompleteCause::RouteUnavailableRegionMdp
-                ))
-            ),
-            "{claim}: the true value is 0; checker on its certificate: {checked:?}; {record:#?}"
-        );
-        assert_eq!(
-            record.region_cause,
-            Some(fsl_eval::simulation::model::RegionCause::OtherFormula),
-            "{claim}"
-        );
-        assert!(record.exact_probabilistic.is_none(), "{claim}");
-        let route = world.checker().timed_certificate_route(
-            world
-                .package
-                .graph()
-                .probabilistic_model()
-                .claim(claim)
-                .expect("the claim checks"),
-            fsl_replay::ProbabilityDocumentLimits {
-                bytes: 1_000_000,
-                storage_bytes: 16_000_000,
-                states: 4096,
-                edges: 65_536,
-                scalar_bits: 128,
-                accounting: fsl_replay::AccountingLimits::default().0,
-            },
-            &Cancel::new(),
-        );
-        assert!(
-            matches!(route, Err(ProbabilityDocumentError::ObjectiveMismatch)),
-            "{claim}: {route:?}"
-        );
+    let low = settle(&world, "Low");
+    assert!(is_refuted(&low), "{low:#?}");
+    let high = settle(&world, "High");
+    assert_eq!(proved_value(&high), ratio(0, 1), "{high:#?}");
+    assert!(accepted(&world, "High", &document(&high)));
+    for record in [&low, &high] {
+        assert_eq!(record.region_cause, None, "{record:#?}");
     }
 }
 
