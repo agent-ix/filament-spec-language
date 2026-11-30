@@ -258,6 +258,17 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
             serde_json::json!("absent-key"),
             "{name} undefined cause"
         );
+        if *name == "UndefinedMeanTime" {
+            assert_eq!(
+                witness.wire.as_ref().unwrap()["bound"],
+                serde_json::json!({
+                    "type": "expected-elapsed",
+                    "comparison": "less-or-equal",
+                    "threshold": {"numerator": "1", "denominator": "1"}
+                }),
+                "MeanTime preserves expected-elapsed bound semantics"
+            );
+        }
         let every_scheduler = matches!(
             *name,
             "UndefinedElapsed"
