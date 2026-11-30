@@ -115,6 +115,7 @@ pub(super) trait ValueSink: StructuralSink {
         fields: &'t BTreeMap<DeclarationKey, Vec<StateField>>,
         object_type: &DeclarationKey,
     ) -> Result<Option<&'t [StateField]>, Self::Error>;
+    fn select_object(&mut self, _population: &DeclarationKey, _key: &str) {}
     fn field<'v>(
         &mut self,
         object: &'v StateObject,
@@ -129,7 +130,8 @@ pub(super) trait ValueSink: StructuralSink {
 }
 
 /// Values layered over admitted model objects by a lazy initial-state recipe.
-pub(super) type InitialOverrides = BTreeMap<usize, BTreeMap<DeclarationKey, Value>>;
+pub(super) type InitialOverrides =
+    BTreeMap<DeclarationKey, BTreeMap<String, BTreeMap<DeclarationKey, Value>>>;
 
 /// Object-key renames a canonical symmetry permutation applies to identities
 /// and nested references during virtual key projection.
@@ -432,6 +434,7 @@ impl StructuralSink for Retained {
 struct InitialProjectionSink<'a> {
     retained: Retained,
     overrides: &'a InitialOverrides,
+    selected: Option<&'a BTreeMap<DeclarationKey, Value>>,
     renaming: &'a InitialRenaming,
 }
 
@@ -556,16 +559,18 @@ impl ValueSink for InitialProjectionSink<'_> {
     ) -> Result<Option<&'t [StateField]>, Self::Error> {
         self.retained.cached_fields(fields, object_type)
     }
+    fn select_object(&mut self, population: &DeclarationKey, key: &str) {
+        self.selected = self
+            .overrides
+            .get(population)
+            .and_then(|objects| objects.get(key));
+    }
     fn field<'v>(
         &mut self,
         object: &'v StateObject,
         key: &DeclarationKey,
     ) -> Result<Option<std::borrow::Cow<'v, Value>>, Self::Error> {
-        if let Some(value) = self
-            .overrides
-            .get(&(object as *const StateObject as usize))
-            .and_then(|fields| fields.get(key))
-        {
+        if let Some(value) = self.selected.and_then(|fields| fields.get(key)) {
             return Ok(Some(std::borrow::Cow::Owned(value.clone())));
         }
         self.retained.field(object, key)
@@ -684,6 +689,7 @@ pub(super) fn object(
 pub(super) fn initial_object(
     model: &StateModel,
     source: &StateObject,
+    identity: (&DeclarationKey, &str),
     typing: Typing<'_>,
     placeholder: &Placeholder<'_>,
     overrides: &InitialOverrides,
@@ -692,8 +698,10 @@ pub(super) fn initial_object(
     let mut sink = InitialProjectionSink {
         retained: Retained::default(),
         overrides,
+        selected: None,
         renaming,
     };
+    sink.select_object(identity.0, identity.1);
     let _ = project_object(&mut sink, model, source, typing, Some(placeholder));
     sink.finish()
 }
@@ -712,6 +720,7 @@ pub(super) fn initial_model_state(
     let mut sink = InitialProjectionSink {
         retained: Retained::default(),
         overrides,
+        selected: None,
         renaming,
     };
     let _ = project_model_state(&mut sink, model, state, typing);
@@ -794,7 +803,10 @@ pub(super) fn project_semantic<S: ValueSink>(
                                         names,
                                     })
                                 },
-                                |sink| project_object(sink, model, object, typing, None),
+                                |sink| {
+                                    sink.select_object(population, key);
+                                    project_object(sink, model, object, typing, None)
+                                },
                             )?;
                         }
                         Ok(())

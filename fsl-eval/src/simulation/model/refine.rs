@@ -279,14 +279,16 @@ impl ModelSystem<'_> {
             let base = &self.initial_base[plan.base_index];
             let mut overrides = encode::InitialOverrides::new();
             for (factor, value) in plan.factors.iter().zip(&values) {
-                if let Some(object) = base
+                if base
                     .state()
                     .populations
                     .get(&factor.population)
-                    .and_then(|objects| objects.get(factor.object.as_str()))
+                    .is_some_and(|objects| objects.contains_key(factor.object.as_str()))
                 {
                     overrides
-                        .entry(std::sync::Arc::as_ptr(object) as usize)
+                        .entry(factor.population.clone())
+                        .or_default()
+                        .entry(factor.object.clone())
                         .or_default()
                         .insert(
                             self.initial_stages[factor.stage].field.clone(),
@@ -408,6 +410,7 @@ impl ModelSystem<'_> {
                         &encode::initial_object_enc(
                             &self.model,
                             original,
+                            (&class.population, key),
                             self.typing(),
                             &placeholder,
                             overrides,
