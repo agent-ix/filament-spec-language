@@ -28,48 +28,47 @@ use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::reduction::{Permutation, SymmetryGroup};
 
 #[derive(Default)]
-pub(super) struct PreparedGroups(std::sync::Mutex<Vec<std::sync::Arc<PreparedGroup>>>);
+pub(super) struct PreparedPopulations(
+    std::sync::Mutex<BTreeMap<DeclarationKey, std::sync::Arc<PreparedPopulation>>>,
+);
 
-struct PreparedGroup {
-    group: SymmetryGroup,
-    classes: Vec<PreparedClass>,
-}
-
-struct PreparedClass {
+struct PreparedPopulation {
     universes: Vec<UniverseId>,
     placeholder: Enc,
 }
 
 impl ModelSystem<'_> {
     #[implements("FR-152-AC-2")]
-    fn prepared_group(
+    fn prepared_population(
         &self,
-        group: &SymmetryGroup,
-    ) -> Result<std::sync::Arc<PreparedGroup>, ExpansionStop> {
-        let mut groups = self.symmetry_groups.0.lock().expect("symmetry groups lock");
-        if let Some(prepared) = groups.iter().find(|prepared| prepared.group == *group) {
+        population: &DeclarationKey,
+    ) -> Result<std::sync::Arc<PreparedPopulation>, ExpansionStop> {
+        let mut populations = self
+            .symmetry_populations
+            .0
+            .lock()
+            .expect("symmetry populations lock");
+        if let Some(prepared) = populations.get(population) {
             return Ok(prepared.clone());
         }
         let limits = Limits::new(identity_limits().input_bytes);
-        let classes = group
-            .classes
-            .iter()
-            .map(|class| {
-                let text = declaration_text(&class.population, limits).map_err(|_| stop(BROKEN))?;
-                Ok(PreparedClass {
-                    universes: self.universes_of(&class.population),
-                    placeholder: Enc::Object(vec![
-                        ("type", Enc::text("symmetric")),
-                        ("population", Enc::text(text)),
-                    ]),
-                })
-            })
-            .collect::<Result<Vec<_>, ExpansionStop>>()?;
-        let prepared = std::sync::Arc::new(PreparedGroup {
-            group: group.clone(),
-            classes,
+        let text = declaration_text(population, limits).map_err(|_| stop(BROKEN))?;
+        let prepared = std::sync::Arc::new(PreparedPopulation {
+            universes: self.universes_of(population),
+            placeholder: Enc::Object(vec![
+                ("type", Enc::text("symmetric")),
+                ("population", Enc::text(text)),
+            ]),
         });
-        groups.push(prepared.clone());
+        // Only declarations held by the system can grow this table; class
+        // key lists remain borrowed from the current group.
+        if self
+            .populations
+            .iter()
+            .any(|declared| declared.key == *population)
+        {
+            populations.insert(population.clone(), prepared.clone());
+        }
         Ok(prepared)
     }
 }
@@ -412,12 +411,15 @@ impl ModelSystem<'_> {
         let mut permutation = Permutation::identity();
         if !group.is_trivial() {
             let limits = Limits::new(identity_limits().input_bytes);
-            let prepared = self.prepared_group(group)?;
+            let prepared = group
+                .classes
+                .iter()
+                .map(|class| self.prepared_population(&class.population))
+                .collect::<Result<Vec<_>, _>>()?;
             let placeholder = |reference: &ObjectReference| {
                 prepared
-                    .classes
                     .iter()
-                    .zip(&prepared.group.classes)
+                    .zip(&group.classes)
                     .find(|(prepared, class)| {
                         prepared.universes.contains(reference.universe())
                             && class
@@ -595,19 +597,25 @@ mod tests {
 
     #[trace("FR-152-AC-2")]
     #[test]
-    fn prepared_symmetry_metadata_is_shared_and_distinguishes_stabilisers() {
+    fn prepared_symmetry_metadata_is_shared_without_conflating_stabilisers() {
         let (world, group) = fixture();
         let system = world.system();
         let state = distinct_state(&system, &group);
         let subgroup = group.stabiliser(&group.classes[0].population, "a");
-        let prepared = system.prepared_group(&group).expect("prepares");
+        let prepared = system
+            .prepared_population(&group.classes[0].population)
+            .expect("prepares");
         assert!(std::sync::Arc::ptr_eq(
             &prepared,
-            &system.prepared_group(&group).expect("reuses")
+            &system
+                .prepared_population(&group.classes[0].population)
+                .expect("reuses")
         ));
-        assert!(!std::sync::Arc::ptr_eq(
+        assert!(std::sync::Arc::ptr_eq(
             &prepared,
-            &system.prepared_group(&subgroup).expect("another group")
+            &system
+                .prepared_population(&subgroup.classes[0].population)
+                .expect("another group shares population metadata")
         ));
         for selected in [&group, &subgroup, &group] {
             let (actual, permutation) = system
@@ -627,6 +635,36 @@ mod tests {
                     .expect("expected key")
             );
         }
+        assert_eq!(
+            system
+                .symmetry_populations
+                .0
+                .lock()
+                .expect("cache lock")
+                .len(),
+            1
+        );
+        let absent = DeclarationKey {
+            package: group.classes[0].population.package.clone(),
+            node: "ix://test/symmetry/not-declared".to_owned(),
+        };
+        let first = system
+            .prepared_population(&absent)
+            .expect("unretained metadata");
+        let repeated = system
+            .prepared_population(&absent)
+            .expect("another unretained read");
+        assert!(!std::sync::Arc::ptr_eq(&first, &repeated));
+        assert_eq!(
+            system
+                .symmetry_populations
+                .0
+                .lock()
+                .expect("cache lock")
+                .len(),
+            1,
+            "caller-supplied unknown populations never grow retained metadata"
+        );
     }
 
     /// FR-152-AC-4: canonicalising an evaluator state twice preserves its

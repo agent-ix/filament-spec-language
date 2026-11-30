@@ -904,6 +904,12 @@ type ClockCandidateCache = std::sync::Mutex<
     >,
 >;
 
+#[derive(Default)]
+struct TransitionKeys {
+    entries: BTreeMap<ModelTransition, std::sync::Arc<[u8]>>,
+    retained: Option<filament_exact::Meter>,
+}
+
 /// FR-120 transition system for exploring one checked package's state family.
 pub struct ModelSystem<'a> {
     /// The identity of the one domain package this system is over, when it
@@ -970,8 +976,8 @@ pub struct ModelSystem<'a> {
     /// The canonical writer of this system's keys, with the identities it
     /// has already encoded.
     canonical: encode::Canonicalizer,
-    transition_keys: std::sync::Mutex<BTreeMap<ModelTransition, std::sync::Arc<[u8]>>>,
-    symmetry_groups: symmetry::PreparedGroups,
+    transition_keys: std::sync::Mutex<TransitionKeys>,
+    symmetry_populations: symmetry::PreparedPopulations,
     #[cfg(feature = "test-support")]
     canonical_encodes: std::sync::atomic::AtomicU64,
     /// FR-185's random parameters and rewards, as FR-187 reads them.
@@ -2057,7 +2063,7 @@ impl<'a> ModelSystem<'a> {
             value_bound_cuts: std::sync::Mutex::new(Vec::new()),
             canonical: encode::Canonicalizer::default(),
             transition_keys: std::sync::Mutex::default(),
-            symmetry_groups: symmetry::PreparedGroups::default(),
+            symmetry_populations: symmetry::PreparedPopulations::default(),
             #[cfg(feature = "test-support")]
             canonical_encodes: std::sync::atomic::AtomicU64::new(0),
             probabilistic,
@@ -2207,12 +2213,19 @@ impl<'a> ModelSystem<'a> {
         &self,
         transition: &ModelTransition,
     ) -> Result<Vec<u8>, crate::simulation::EncodingRefusal> {
-        self.shared_transition_key(transition)
-            .map(|bytes| bytes.to_vec())
+        let shared = self.shared_transition_key(transition)?;
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(shared.len()).map_err(|_| {
+            crate::simulation::EncodingRefusal::Allocation {
+                requested: shared.len(),
+            }
+        })?;
+        bytes.extend_from_slice(&shared);
+        Ok(bytes)
     }
 
-    /// Canonical transition-order bytes shared by every occurrence of the
-    /// same transition in this system.
+    /// Canonical transition-order bytes, shared across occurrences of the
+    /// same transition while the memo's storage allowance admits retention.
     ///
     /// # Errors
     /// The same identity refusal as [`Self::transition_key`].
@@ -2221,16 +2234,50 @@ impl<'a> ModelSystem<'a> {
         &self,
         transition: &ModelTransition,
     ) -> Result<std::sync::Arc<[u8]>, crate::simulation::EncodingRefusal> {
+        use filament_exact::{length_amount, Charge, ChargePoint, Meter};
+
         let mut keys = self
             .transition_keys
             .lock()
             .expect("transition key cache lock");
-        if let Some(key) = keys.get(transition) {
+        if let Some(key) = keys.entries.get(transition) {
             return Ok(key.clone());
         }
         let bytes: std::sync::Arc<[u8]> =
             crate::simulation::key::canonical_bytes(transition, identity_limits())?.into();
-        keys.insert(transition.clone(), bytes.clone());
+        let units = length_amount(bytes.len())
+            .saturating_add(length_amount(transition.operation().len()))
+            .saturating_add(length_amount(transition.receiver().map_or(0, str::len)))
+            .saturating_add(
+                transition
+                    .arguments()
+                    .iter()
+                    .fold(0_u64, |total, argument| {
+                        total.saturating_add(length_amount(argument.len()))
+                    }),
+            )
+            .saturating_add(
+                length_amount(transition.arguments().len())
+                    .saturating_mul(length_amount(size_of::<String>())),
+            )
+            .saturating_add(
+                length_amount(size_of::<(ModelTransition, std::sync::Arc<[u8]>)>())
+                    .saturating_mul(3),
+            );
+        // Memo admission has its own meter: exhausting it recomputes a key
+        // rather than stopping the caller. It retains no more than one
+        // default-sized identity, and respects a smaller result allowance.
+        let retained = keys.retained.get_or_insert_with(|| {
+            let mut limits = self.meter;
+            limits.result_units = limits.result_units.min(identity_limits().input_bytes);
+            Meter::new(limits)
+        });
+        if retained
+            .charge(Charge::new(ChargePoint::GraphResultRetain).results(units))
+            .is_ok()
+        {
+            keys.entries.insert(transition.clone(), bytes.clone());
+        }
         Ok(bytes)
     }
 

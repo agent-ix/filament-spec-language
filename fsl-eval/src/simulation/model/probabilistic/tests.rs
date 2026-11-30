@@ -1425,6 +1425,42 @@ fn walk_and_transition_memos_reuse_shared_canonical_results() {
     );
 }
 
+#[trace("FR-101-AC-1")]
+#[test]
+fn a_full_transition_memo_recomputes_the_same_identity_without_refusing() {
+    let world = World::new(&world::link());
+    let ample = world.system();
+    let generated = ample.successors(&initial(&ample)).expect("expands");
+    let (transition, _) = generated.successors.first().expect("a real transition");
+    let mut system = world.system();
+    system.meter.result_units = 0;
+    let first = system
+        .shared_transition_key(transition)
+        .expect("uncached identity");
+    let repeated = system
+        .shared_transition_key(transition)
+        .expect("another uncached identity");
+    assert_eq!(first, repeated);
+    assert!(
+        !std::sync::Arc::ptr_eq(&first, &repeated),
+        "a full memo declines retention"
+    );
+    assert_eq!(
+        &*first,
+        quire_canonical::to_vec(
+            transition,
+            quire_canonical::Limits::new(super::super::identity_limits().input_bytes)
+        )
+        .expect("reference identity")
+    );
+    assert!(system
+        .transition_keys
+        .lock()
+        .expect("cache lock")
+        .entries
+        .is_empty());
+}
+
 #[cfg(feature = "test-support")]
 #[trace("FR-101-AC-2", "FR-259-AC-3")]
 #[test]
