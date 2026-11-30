@@ -460,6 +460,8 @@ pub enum ProbabilityWitnessSemanticPhase {
     StepEntered,
     /// That path-step call returned without observing cancellation.
     StepReturned,
+    /// A finite timed subsystem passed its checks, before the final token poll.
+    SubsystemFinalPoll,
 }
 
 /// The witness replay of a system the checker itself built (a subject): the
@@ -517,7 +519,14 @@ fn replay_probabilistic_witness_impl(
     if witness.subsystem.is_some() {
         if matches!(claim.form, ProbForm::MeanTime { .. }) {
             return super::document::replay_mean_subsystem(
-                system, claim, witness, limits, cancel, work,
+                system,
+                claim,
+                witness,
+                limits,
+                cancel,
+                work,
+                #[cfg(feature = "test-support")]
+                observe,
             );
         }
         // A time-window measure's subsystem is its timed-product document.

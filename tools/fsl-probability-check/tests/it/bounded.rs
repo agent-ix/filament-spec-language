@@ -440,6 +440,30 @@ fn requests_for(
             panic!("native refutation evidence must reproduce");
         };
         assert_eq!(replayed.mass(), token.mass());
+        if counterexample && matches!(claim.form, fsl_semantics::check::ProbForm::MeanTime { .. }) {
+            for cause in [
+                filament_exact::CancelCause::Requested,
+                filament_exact::CancelCause::Deadline,
+            ] {
+                let phase = fsl_replay::ProbabilityWitnessSemanticPhase::SubsystemFinalPoll;
+                let mut probe = fsl_replay::PhaseProbe::stopping_at(phase, cause);
+                let stopped = subject.replay_witness_observing(
+                    &evidence.item,
+                    evidence,
+                    &exact,
+                    &Cancel::new(),
+                    &mut probe,
+                );
+                assert!(
+                    probe.has_reached(phase),
+                    "the clock witness reaches the final replay poll"
+                );
+                assert!(
+                    matches!(stopped, Err(fsl_replay::ProbabilityWitnessError::Graph(fsl_replay::ExactProbabilityGraphError::Cancelled(found))) if found == cause),
+                    "cancellation at the final replay poll yields no token: {stopped:?}"
+                );
+            }
+        }
     }
     let documents: Vec<&[u8]> = if counterexample {
         record

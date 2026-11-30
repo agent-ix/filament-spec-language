@@ -13,6 +13,9 @@ pub(in crate::probability_certificate) fn replay(
     limits: &crate::ExactProbLimits,
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
+    #[cfg(feature = "test-support")] observe: &mut dyn FnMut(
+        super::super::super::ProbabilityWitnessSemanticPhase,
+    ),
 ) -> Result<
     super::super::super::ProbabilityWitnessReplay,
     super::super::super::ProbabilityWitnessError,
@@ -151,6 +154,8 @@ pub(in crate::probability_certificate) fn replay(
     if accepted.value() <= &threshold {
         return Ok(Replay::Parity);
     }
+    #[cfg(feature = "test-support")]
+    observe(super::super::super::ProbabilityWitnessSemanticPhase::SubsystemFinalPoll);
     poll(cancel).map_err(map)?;
     Ok(Replay::Reproduced(Box::new(
         super::super::super::ReproducedProbabilityWitness::reproduced(witness.clone(), one()),
