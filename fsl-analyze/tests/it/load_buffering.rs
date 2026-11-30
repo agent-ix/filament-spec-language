@@ -920,7 +920,7 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
     let payload = |transition: &ModelTransition| {
         transition.operation().len()
             + transition.receiver().map_or(0, str::len)
-            + transition.arguments().len() * std::mem::size_of::<String>()
+            + std::mem::size_of_val(transition.arguments())
             + transition
                 .arguments()
                 .iter()
