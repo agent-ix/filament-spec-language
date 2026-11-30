@@ -45,7 +45,7 @@ admitted for forms that no cited theorem covers.
 | --- | --- |
 | RL-1 | **One concrete run layer.** The qualified core (`fsl-eval`) holds the one implementation of the concrete timed run of FSpec FR-416: exact clock values, delay admissibility and strictness, the discrete step, positions and time stamps, the idle tail, the local time-lock test, and the run, position and outcome types. Every producer, sampler, replay and certificate checker uses it. No other crate defines a second position, run or timed outcome type. |
 | RL-2 | **Abstractions are written twice.** Zones, integer clocks and regions, their successors, races, claim monitors, progress tests and component decompositions are written separately in the producer and in the checker (FSL FR-921, FSpec FR-751). What RL-1 shares is the concrete run only: a monitor or progression function, such as `advance_nested_timed_deadline`, is not part of it, and neither is a product `TransitionSystem` or an end-component decomposition. |
-| RL-3 | **A region MDP is symbolic.** The region route's state is a symbolic region key (each clock's integer part, whether its fraction is zero, and the order of the fractions) and its delay move is the region's time successor. A walk over a finer grid of clock values is not a region MDP and settles no exact probabilistic timed claim. While the region MDP a claim needs is not built, the item settles a typed `Incomplete`, never a digital-clock value and never `unsupported`. |
+| RL-3 | **A region MDP is symbolic.** The region route's state is a symbolic region key (each clock's integer part, whether its fraction is zero, and the order of the fractions) and its delay move is the region's time successor. The proved reset-position ratio projection below instead retains total legal operation delays at region endpoints with explicit finite controls. A walk over a finer grid is neither construction and settles no exact probabilistic timed claim. While the required region process is not built, the item settles typed `Incomplete`, never a digital-clock value or `unsupported`. |
 | RL-4 | **A dense-time falsification oracle, in tests only.** Tests hold an oracle that enumerates rational delay schedules over the RL-1 run layer and compares the probability or verdict each gives with the value a route claims. It can only refute a value. No product path calls it and it emits no certificate. |
 | RL-5 | **One type per product state key.** A key of a timed product, the region key included, is one type with one validator and one encoder, used by the certificate writer and the checker. The region time successor, the reading of a guard on a region and the computation of a region's fraction classes are written separately on each side (RL-2). |
 | RL-6 | **Witness replay does not sample.** Replay of a sampled witness re-derives the run from the record on the RL-1 layer, checks every recorded draw against its window, its distribution and its recomputation from the seed (FSpec FR-420, FSL FR-254), and evaluates the claim with the shared evaluator. It does not call the sampler. |
@@ -154,10 +154,82 @@ is outside both classes and is read over regions (the `Overtake` vector).
 exact delays that a region key does not hold. Outside class `given` no route
 above decides it, and it settles a typed `Incomplete`. For a `weighted by
 delay` event over a time window the `Skew` vector shows integer times wrong.
-For the mean of a `weighted by delay` fraction and the long-run fraction there
-is no theorem here: KNPS 2006 Theorem 34 covers expected cost to a target with
+For the mean of a `weighted by delay` fraction and the unrestricted long-run
+fraction there is no theorem here: KNPS 2006 Theorem 34 covers expected cost to a target with
 location-dependent rates, and was not shown to cover a ratio over a window or a
-long-run ratio.
+long-run ratio. The staged reset-position construction below proves a bounded
+class only; all other admitted long-run models retain the required general
+region route and its explicit unavailable outcome while it is not built.
+
+### Reset-position ratio proof
+
+[FR-204](../functional/FR-204-check-probabilistic-timed-automata-through-digital-clocks.md)
+owns the complete class R premise scan; [FR-196](../functional/FR-196-build-the-probabilistic-product.md)
+owns its three-stage product. They require a finite complete nonclock root,
+all live ages zero initially and after every actual operation, nonclock P,
+bounded positive total operation intervals with constant full draw/post law,
+and independently classified terminal payoffs. Every operation, including a
+query/no-op and one enabled only after waiting, is scanned. This is a staged
+increment; no admitted source model or history is removed from the full task.
+
+**Projection.** A free wait reveals no new position or model draw. A source
+history scheduler's private wait decisions induce a conditional distribution
+over its next identity and total delay, then its current draw and feasible
+post choice. Marginalizing the private wait history preserves correlations
+through that conditional choice; it does not move a choice before the draw.
+Whole-flow admissibility gives the converse execution with the same delay,
+draw and post, and complete resets erase the age before the next root.
+Thus every finite observable macro cylinder has the same probability in the
+source and projection. Actual-prefix numerator and denominator are identical,
+including held-position truth. Infinite bounded-time subdivision is not an
+additional admitted source behavior. Operation-free terminal choices are
+retained; constant idle tails and locks use their existing payoffs.
+
+**Universal bound.** In one interval the full post law is constant, so after
+the current draw the optimal continuation bias is h_D=opt_posts h_R, and
+h_B=sum_draw p*h_D. At R the centered expression is
+`(b-rho)*d+h_B-h_R`, affine in total d. Both closure endpoints therefore bound
+every legal delay and every causal post choice. Finite bias rows are uniformly
+bounded. With delta=tau/3 and q_R=0, q_B=-2*delta, q_D=-delta, every internal
+expanded edge has `d+E[q_next]-q>=delta`; there are exactly three stages per
+actual operation, with time charged at R-to-B only.
+
+For a bounded adapted h or q the centered successor increments form a
+bounded-increment martingale M_n with M_n/n tending to zero almost surely
+(the exponential tail bound is summable). Summing the q drift gives
+`T_n>=n*delta-(q_n-q_0)+M_n^q`. Summing the maximum bias inequalities gives
+`N_n-rho*T_n<=h_0-h_n+M_n^h`. Hence maximum bounds pathwise limsup by rho;
+minimum reverses the inequality and bounds pathwise liminf below by rho.
+These bounded pathwise quantities can then be averaged, without exchanging
+an expectation and an unproved ordinary limit. Raw arbitrary delay
+subdivision has no such stage-count bound and cannot use this proof.
+
+**Sharpness.** A selected stationary closure policy has a finite discrete
+chain whose positive elapsed weights give a limiting ratio in every bottom
+class. For an open endpoint, choose before the draw the same-interval
+interior delay `(1-epsilon_n)*endpoint+epsilon_n*anchor`, with
+epsilon_n=1/(n+2) and n advanced only by actual operation completion. Use the
+same current draws and post choices on both executions. Their feasible laws
+are identical and full resets erase age error, so the coupling is causal and
+their discrete histories agree. With maximum interval width W, cumulative
+numerator and denominator differences are each at most
+`W*sum_(i<n) epsilon_i`; total duration is at least n*tau. Ratio difference
+is at most `2W*sum_(i<n) epsilon_i/(n*tau)`, tending to zero. Thus the history
+recipe realizes the same bottom-class ratios/probabilities and expected value.
+The proper transient continuation reaches a component commit or terminal
+payoff almost surely; its finite prefix/counter shift changes no long-run
+reading. [FR-920](../functional/FR-920-emit-a-timed-product-probability-certificate.md)
+owns the closed recipe bytes and
+[FR-921](../functional/FR-921-check-a-timed-product-certificate-without-the-engine.md)
+owns their independent premise, arithmetic, feasibility and routing checks.
+
+This proof establishes no general surviving-clock/carry, clock-predicate,
+slow-progress, zero-time or fair stochastic ratio abstraction. A corner graph
+or expected-target-time theorem is not a substitute for the missing causal
+ratio proof. Producer and checker keep independent premise/product/component
+and progress code under RL-2; shared data remain RL-1/RL-5/RL-7's declared
+concrete run and wire/key types. All stages use existing request limits and
+cancellation; no per-construction budget or new source restriction is added.
 
 **Fairness on integer times.** No digital row of EN-5 admits a fairness set.
 KNPS 2006 states nothing about fairness, argument G says nothing about

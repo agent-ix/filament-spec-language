@@ -29,6 +29,10 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-920
     type: references
+  - target: ix://agent-ix/filament-spec-language/FR-199
+    type: references
+  - target: ix://agent-ix/filament-spec-language/FR-921
+    type: references
 ---
 # FR-204: Check probabilistic timed automata through digital clocks
 
@@ -435,6 +439,86 @@ unsupported cause `DelayDistribution{operation}`.
   the product does while a case is undecided, not a replacement for
   Admission's rule that the case is decided.
 
+## Delay-weighted long-run reset-position route
+
+Every admitted free-delay `long_run_fraction ... weighted by delay` remains
+a required region-route claim. EN-5 SHALL decide the staged class R defined
+here with [FR-196](FR-196-build-the-probabilistic-product.md)'s symbolic
+reset-position projection and the independently checked timed long-run
+document of
+[FR-920](FR-920-emit-a-timed-product-probability-certificate.md).
+This staged construction does not narrow the admitted language or scheduler
+domain. When EN-5 cannot establish R and has no construction for the required
+general region process, the item SHALL stop with
+`IncompleteCause::RouteUnavailableRegionMdp`, wire
+`{"kind":"route-unavailable","reason":"region-mdp"}`, not a guessed value,
+`Unsupported`, or a fabricated resource limit. The unrestricted exact route
+remains required, including clock predicates, surviving ages/carries, slow
+divergence, zero-time alternatives and authored fairness.
+
+### Class R and complete premise scan
+
+The producer SHALL establish all of the following independently of a selected
+policy; the checker establishes them again with its own code:
+
+- All initial live clocks are zero. Reachable complete nonclock states,
+  identities, finite nonrandom arguments, draws and feasible posts are finite
+  within the request limits; P reads only that nonclock state.
+- Every completed reachable authored operation makes every NEXT live clock
+  slot zero, including after collection carry/reorder, removal, new presence
+  and post-invariant checking. The scan includes every operation declaration
+  and actual identity/argument, including a query, empty-frame, no-op or an
+  identity enabled only after waiting. An operation is not omitted because
+  it leaves P or the nonclock state unchanged; pure expression evaluation is
+  not a fabricated scheduled operation.
+- From each nonterminal reset position, each actual operation's TOTAL legal
+  delay is a finite union of bounded rational intervals in [tau,U], with
+  exact uniform 0<tau<=U<infinity. Every clock condition affecting flow,
+  enabledness, conditioning or post feasibility belongs to the checked
+  atomic age-versus-rational-constant fragment. The plain LCD makes each
+  interval endpoint an integer; no private scale or finer grid is used.
+- The whole flow to each delay obeys every invariant and urgency condition.
+  On each interval the complete positive conditional draw support and exact
+  probabilities AND every feasible complete post alternative are constant.
+  A singleton boundary with a different law is separate from its neighboring
+  open interval. A positive draw with no post retains the existing NotMarkov
+  intake result; it is not dropped or renormalized.
+- There is no authored fairness set or nonterminal quiescent root with an
+  optional idle tail. Terminal locks and operation-free flow-to-lock choices
+  are independently retained at payoff 0. A terminal quiescent root is folded
+  only after P is proved constant at all tail observations. An unproved or
+  strict unreachable lock boundary is not fabricated as a terminal state.
+
+The producer SHALL partition the synchronized age axis at every relevant
+checked boundary, refine until the full law above is constant, and merge
+adjacent cells only when the whole law and flow proof agree. It SHALL scan
+all reachable roots and all authored operations, retaining either feasible
+intervals or the independently established absence of a feasible action.
+A zero-duration no-op fails R's positive-delay premise; a nonresetting query
+fails the next-live-clock premise; a positive-time full-reset no-op remains
+an actual operation. Failure to establish a premise does not invalidate the
+checked model.
+
+### Preserved histories and values
+
+From a reset position until the next operation, a delay introduces no position
+or fresh model draw. Conditional on the past, a source history scheduler's
+private wait choices can therefore be marginalized into a distribution over
+its next identity and TOTAL delay, followed by the original current draw and
+its conditional post choice given that delay/draw. All original post choices
+remain available. Conversely that macro scheduler performs the legal total
+wait, current draw and current post choice without future information.
+The whole-flow and constant-law premises preserve every finite observable
+prefix probability. Numerator and denominator at actual operation prefixes
+are unchanged: elapsed delay times the last actual-position truth and elapsed
+delay, respectively. Thus both pathwise directional limits and their
+expectations are preserved, without assuming convergence or stationary
+source histories. Infinite bounded-time delay subdivision is not a new
+admitted behavior. Every live admitted R continuation completes another
+operation or reaches a classified terminal payoff; idle observations are not
+subject to tau. The exact bound/sharpness proof is in
+[ADR-038](../decisions/ADR-038-one-timed-run-layer-and-route-admission.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -487,6 +571,11 @@ of 2 ms and an ordered identity-sequence label. Its replay witness has one
 trace position for each identity in that sequence, at the same timestamp.
 Changing any edge's probability or destination is rejected at the initial
 product key and that edge label.
+| FR-204-AC-41 | On a two-phase cycle with P true in A, A leaving after free d in (1,3], B leaving at exactly 1, both resetting the sole clock, delay-weighted extrema are 1/2 and 3/4, with accepted timed long-run certificates. At <=3/5 delay weighting refutes while unweighted and declared unit-reward weighting give 1/2 and prove. The minimum 1/2 has the feasible history realization of FR-920, not a literal enabled d=1 action. | Test |
+| FR-204-AC-42 | Adding a schedulable zero-time no-op or a nonresetting query prevents establishing R; it is not silently omitted. A positive-time full-reset no-op remains a macro operation. An identity enabled only after waiting is scanned and can affect the result. | Test |
+| FR-204-AC-43 | A current draw with two feasible posts retains both post choices; a boundary whose complete post law differs from the neighboring open cell remains a separate singleton. A changed collection shape/new clock/carry that leaves a next live age nonzero prevents R, even if every syntactically assigned clock resets. | Test |
+| FR-204-AC-44 | A true-P lock or reachable operation-free flow-to-lock contributes 0; constant true/false terminal idle tails contribute 1/0. A nonterminal root with an optional idle tail prevents R. A stricter unproved classifier never fabricates a locked endpoint or a numerical answer. | Test |
+| FR-204-AC-45 | An admitted free-delay weighted long-run subject outside R stops with route-unavailable/region-mdp while its required general construction is unavailable, without Unsupported or an invented limit. Each existing clock/state/edge/storage/work/rational limit and cancellation stops before a verdict at the actual interrupted phase. | Test |
 
 ## Worked example: given delays racing under weights
 

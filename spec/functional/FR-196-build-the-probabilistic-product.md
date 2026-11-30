@@ -17,6 +17,10 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/ADR-038
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-204
+    type: references
+  - target: ix://agent-ix/filament-spec-language/FR-920
+    type: references
 ---
 # FR-196: Build the probabilistic product
 
@@ -1264,6 +1268,67 @@ result.
   budget reached, `Incomplete(LimitReached)` naming `exact_prob.max_states`
   and its value.
 
+## Reset-position long-run product
+
+For [FR-204](FR-204-check-probabilistic-timed-automata-through-digital-clocks.md)'s
+class R, the producer SHALL build the finite `reset-position/v1` projection
+at actual initial and post-operation positions whose live clocks are all zero.
+The complete root state includes nonclock values, object and collection shape,
+binding/initial scope and the predicate truth read at that position. The
+producer SHALL hold that truth through every delay and pending control, and
+SHALL read the predicate again only at the next actual post-position. An
+undefined actual-position read retains this requirement's existing canonical
+first-undefined path contract.
+
+For each root, scheduled identity and constant-law legal interval, the product
+SHALL retain each closure endpoint approached from that interval. A singleton
+is its own endpoint. Its expansion has exactly these three stages:
+
+1. `R -> B`: choose the interval/endpoint by `PostState(B)`, with denominator
+   the total endpoint delay and numerator that delay times the held truth;
+2. `B -> D`: the sole `Identity` action draws the complete current vector with
+   its original exact probability, creating a distinct D for every positive
+   vector even when it has one feasible post state;
+3. `D -> R'`: one `PostState(R')` choice per feasible complete post state of
+   that current draw, with all next live clocks zero. This is the actual
+   operation completion and the next predicate position.
+
+The last two stages have zero numerator and denominator. The producer SHALL
+retain every draw and every feasible post choice, not only a policy's selected
+branch. It SHALL use the interval's complete constant law at a closure endpoint,
+not evaluate an excluded endpoint as a literal enabled action. It SHALL retain
+an independently established operation-free flow-to-lock as a terminal choice
+of payoff 0. An already terminal quiescent root has payoff its held truth only
+when that truth is constant at every tail observation. Terminal observations
+are not stages subject to the recurrent positive-delay bound.
+
+The state key SHALL use the existing shared boundary-region key and its
+validator/encoder, with one typed monitor control in their qualified-core
+owner. Its alternatives are:
+
+| State | Monitor | Other key members |
+| --- | --- | --- |
+| R | `["delay-long-run","reset",b]` | Complete actual root; live clock places/corner zero; pending absent; running tail. |
+| B | `["delay-long-run","endpoint",b,source,a,I,side]` | Source discrete state; interval's one-sided endpoint region/corner; pending absent; running tail. |
+| D | The B monitor | B model/corner and existing pending identity/current-draw alternative. |
+| L | `["delay-long-run","stop",b,source,"lock"]` | Independently reached locked valuation/region/corner; pending absent; decided payoff 0. |
+
+Here `b` is a boolean, `source` is the existing URL-safe unpadded base64 of the
+complete canonical R key, `a` is the shared `Identity` action body, and `side`
+is `lower`, `upper` or `point`. I has exactly `lower`, `lower_closed`, `upper`,
+`upper_closed`: bounds are canonical natural strings in plain LCD-scaled ticks,
+flags are booleans, and equal bounds require both closed and `point`. Source,
+identity, I and side distinguish different approaches to a shared endpoint.
+The inherited clock cap/saturation rules apply; total delay is derived from
+the root and interval endpoint, never representative clock differences.
+
+The producer SHALL enumerate all reachable R/B/D/L states from all roots and
+actions. Raw no-change delays and subdivisions have no rows because this is
+the specified observation-preserving projection, not permission to omit
+reachable states from another construction. The checker independently
+reconstructs it under
+[FR-921](FR-921-check-a-timed-product-certificate-without-the-engine.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -1290,6 +1355,9 @@ result.
 | FR-196-AC-20 | Over a timed probabilistic subject where `go` fires at `y >= 5 ms`, `copy` writes `self.ts = pre(self.us)` and `work` is guarded by `forall(e in self.ts: e.x >= 5 ms)` (or `e.x > 4 ms`), the clock cap follows the carried clock to the constant 5: `probability >= 0.5 [ eventually[0 ms, 10 ms] holds(c.late) ]` under every scheduler settles with the value 1 and its certificate is accepted, and `probability <= 0.5` is refuted, over the digital product (closed guard) and the region product (strict guard). | Test |
 | FR-196-AC-21 | Over the `Cell` model whose `inc` precondition `undefined_remainder(1 - self.v) >= 0` (`6 mod x`) has no value at the reachable state `v = 1`, a claim decided before that state is expanded, `probability >= 0.99 [ eventually holds(c.v = 0) ]` under every scheduler or under a workload, is never `Proved` (ADR-018 UE-6, ADR-028 XV-8): the build expands a state of decided control once, adds no edge or successor, and the undefined contract conjunction ends the build with an `Undefined` path whose read is the `pre` clause, and the item settles `Refuted` with `UndefinedEvaluation{where: (position, the clause, the guarded transition), cause}` whose replay re-expands the last state and reproduces the same clause and cause. A conjunction that was refused, not undefined, settles `UndecidedSuccessor` where the build expands that state, which a workload does past decided control; every scheduler never expands a decided state and ignores a refused conjunction beyond it. A bounded event reads the positions below its horizon, so `eventually[0,2] holds(c.v = 0)` decided at position 0 still refutes at position 1. A claim whose form reads only positions before the state, `always[0,0] holds(c.v >= 0)`, stays `Proved`, and `always[0,0] holds(undefined_remainder(c.v) >= 0)` is `Refuted` at position 0. A bounded measure or fraction keeps `UndecidedSuccessor` until its undefined replay reads a contract site. | Test |
 | FR-196-AC-22 | For a plain deadline claim on the region route, the value of the tail-entry state of a quiescent state is the table's: for each of `eventually[0, D] B`, `until[0, D](A, B)` and `always[0, D] B`, each of maximum and minimum, each of the deadline clock at most `D` and above `D`, and `B` true and false at `q`, the value equals the table's entry (24 hand rows), and no `"idle-ready"` or `"idle-delayed"` state is built. | Test (TC-631) |
+| FR-196-AC-23 | The two-phase cycle of FR-204-AC-41 expands every operation as R/B/D/R; only R reads P, R/B carries the total elapsed numerator/denominator, and singleton draws still have a D key. Its exact extrema remain 1/2 and 3/4 when legal free waits are subdivided without adding an operation. | Test |
+| FR-196-AC-24 | A draw with two feasible complete post states creates both D-to-R choices; omitting an unselected post state changes the rebuilt key/edge coverage and is rejected by FR-921. A true-P flow-to-lock has payoff 0 while a true-P terminal idle root has payoff 1. | Test |
+| FR-196-AC-25 | Keys that differ in source root, complete scheduled identity, interval endpoint approach or current draw remain distinct; a D with no current draw, a B with a pending draw, or a supplied L that the dense lock classifier cannot reach is rejected as malformed. | Test |
 
 ## Dependencies
 
