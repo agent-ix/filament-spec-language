@@ -306,7 +306,7 @@ pub fn en5_admission(conditions: RouteConditions) -> Admission {
         // QSL-3324: the grid walk reads a nested window's monitor at every
         // tick inside a delay, which FR-196 makes no predicate position, so
         // a strict nested window keeps its closed outcome (no verdict) until
-        // the window monitor is built.
+        // the window monitor is built (QSL-3820).
         Admission::Region(_) if conditions.form == ClaimForm::NestedWindow => open,
         Admission::Region(cause) if walks(cause) => Admission::Region(RegionCause::Strict),
         Admission::Region(_) => open,

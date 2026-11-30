@@ -109,7 +109,11 @@ unsound, and the checker rejects a certificate that states it.
   position) takes that cause's outcome, `incomplete` or declined. A strict
   nested dual timed window (a timed `eventually` or `always` whose operand is
   its dual timed operator) keeps its closed outcome, `incomplete` with no
-  verdict, until the QSL-3324 window monitor lands. The time-lock
+  verdict, until the QSL-3324 window monitor lands. The public
+  product builder, which reads no route, builds no product for a nested dual
+  timed window of any strictness: it returns the typed refusal
+  `NestedWindowNotBuilt`, which settles `incomplete` as an unbuilt region
+  process. The time-lock
   rows read a locked run as FSpec FR-416 "How claims read a time-lock" states
   (ADR-038 RL-7): `row_3468_time_lock_closed_early_routes` is live;
   `row_3468_time_lock_closed_later_routes` waits on the region MDP

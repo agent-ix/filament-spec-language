@@ -89,6 +89,11 @@ pub(super) fn build<'s, 'a>(
     };
     let form = Form::of(claim)?;
     admit(system, claim)?;
+    // Every route to a product passes here, the public builder included, which
+    // reads no admission table.
+    if matches!(form, Form::NestedDeadline(_)) {
+        return Err(ProductRefusal::NestedWindowNotBuilt);
+    }
     let window_reward = window_reward(system, claim, &form)?;
     // The route the caller read once, with its one time-lock search (a stop of
     // which is the caller's stop); a build with no such reading takes the

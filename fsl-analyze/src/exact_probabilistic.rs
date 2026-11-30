@@ -800,6 +800,11 @@ pub enum ProductRefusal {
     /// SD-1 and SD-3 give different verdicts (FR-204 "remaining scope").
     #[error("workload free delay race: {0:?}")]
     WorkloadFreeDelays(fsl_replay::WorkloadFreeDelayRefusal),
+    /// A nested dual timed window: the grid walk reads its monitor inside
+    /// delays, which are no predicate position (FR-196), so no product is
+    /// built until the window monitor is (QSL-3324, QSL-3820).
+    #[error("the window monitor of a nested timed window is not built")]
+    NestedWindowNotBuilt,
     /// A budget or a cancellation ended the build.
     #[error("the build stopped: {0:?}")]
     Stopped(ProductStop),

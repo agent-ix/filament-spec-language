@@ -2,7 +2,9 @@
 //! FR-186-AC-7: the admitted bounded timed Eventually form.
 
 use super::*;
-use fsl_analyze::exact_probabilistic::{DeadlineKind, DeadlinePhase, MonitorState};
+use fsl_analyze::exact_probabilistic::{
+    build_product, DeadlineKind, DeadlinePhase, MonitorState, ProductRefusal,
+};
 
 /// FR-204-AC-14: a false initial observation refutes bounded Always with an
 /// empty, unit-mass witness whose initial key is the product's initial key.
@@ -699,8 +701,8 @@ fn a_region_delay_instant_is_not_a_predicate_position() {
 /// with value 1 and a certificate the checker accepted). Until the window
 /// monitor is built both sides leave the claim off the walk
 /// (`ClaimForm::NestedWindow`), and EN-5 settles it `incomplete` with no
-/// verdict. Interim: the Block's wiring commit removes the guard and changes
-/// this test to `Low` refuted and `High` proved with value 0.
+/// verdict. Interim: the window monitor (QSL-3820) removes the guard and
+/// changes this test to `Low` refuted and `High` proved with value 0.
 #[trace("FR-921-AC-5")]
 #[trace("FSpec-FR-331-AC-74")]
 #[test]
@@ -758,6 +760,45 @@ fn qsl_3324_interim_guard_holds_a_strict_nested_window_off_the_grid_walk() {
             "{claim}: {route:?}"
         );
     }
+}
+
+/// The public builder reads no admission table, so it refuses the nested
+/// window itself, strict or closed: a grid product of the claim above would
+/// give its caller the value 1 for a true value of 0 (QSL-3820 builds it).
+#[trace("FR-921-AC-5")]
+#[test]
+fn the_public_builder_refuses_a_nested_window() {
+    let formula = "always[0 ms, 0 ms] eventually[2 ms, 2 ms] holds(not c.late)";
+    let claims = claim_under("Low", "under every scheduler", ">= 0.99", formula);
+    for guard in [" and self.x > 2 ms", " and self.x >= 3 ms"] {
+        let world = one_step(guard, "", &claims);
+        let built = build_product(request(&world, "Low"), &Cancel::new());
+        assert!(
+            matches!(built, Err(ProductRefusal::NestedWindowNotBuilt)),
+            "{guard}: {built:?}"
+        );
+    }
+}
+
+/// The certificate main emitted for the claim above before the guard, value 1
+/// for a true value of 0, which the checker then accepted. The checker's graph
+/// reads the nested monitor inside delays too, so only its route reading
+/// refuses it.
+#[trace("FR-921-AC-5")]
+#[test]
+fn the_checker_refuses_the_false_nested_window_certificate() {
+    let formula = "always[0 ms, 0 ms] eventually[2 ms, 2 ms] holds(not c.late)";
+    let claims = claim_under("Low", "under every scheduler", ">= 0.99", formula);
+    let world = one_step(" and self.x > 2 ms", "", &claims);
+    let certificate: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../testdata/timed/false_nested_window_certificate.json"
+    ))
+    .expect("a JSON document");
+    let checked = check(&world, "Low", &certificate);
+    assert!(
+        matches!(checked, Err(ProbabilityDocumentError::ObjectiveMismatch)),
+        "{checked:?}"
+    );
 }
 
 /// A step at exactly a window's closed end is a position inside it.
