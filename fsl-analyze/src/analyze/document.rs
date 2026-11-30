@@ -5426,11 +5426,12 @@ fn write_run(
     records.sort_by_key(TerminalRecord::request_index);
     let base = super::analyze_document_routed(&records, &outcome.counterexamples, routes)
         .map_err(|_| AnalyzeDocumentError::Fault)?;
-    let mut document = serde_json::to_value(&base).map_err(|_| AnalyzeDocumentError::Fault)?;
+    let document = serde_json::to_value(&base).map_err(|_| AnalyzeDocumentError::Fault)?;
     let written: Vec<Value> = document["items"].as_array().cloned().unwrap_or_default();
     let mut items = Vec::with_capacity(records.len());
+    let mut unavailable = BTreeSet::new();
     let mut gaps = Vec::new();
-    for (record, mut written) in records.iter().zip(written) {
+    for (record, mut written) in records.iter_mut().zip(written) {
         let index = record.request_index();
         if let Some(bytes) = record.exact_certificate_document() {
             if let Ok(document) = serde_json::from_slice::<Value>(bytes) {
@@ -5468,15 +5469,6 @@ fn write_run(
         };
         let required = echo.is_none_or(|echo| echo.required);
         let disposed = record.settled_by_disposition();
-        if required
-            && !matches!(
-                record.value(),
-                TerminalValue::Proved { .. } | TerminalValue::Measured(_)
-            )
-        {
-            gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
-                "result": written["result"].as_str().unwrap_or("invalid-request")}));
-        }
         let replay_was_published = outcome
             .protocol_conformance
             .get(&index)
@@ -5522,7 +5514,18 @@ fn write_run(
                 smt_cross_check_disagreement: smt_cross_check_disagreement_note(record),
             },
         );
-        hold_item(&mut item, &outcome.graphs, echo)?;
+        if let Err(error) = hold_item(&mut item, &outcome.graphs, echo) {
+            let AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(cause)) = error else {
+                return Err(error);
+            };
+            *record = unavailable_graph_record(index, &cause);
+            item = unavailable_graph_item(record, item["claim_name"].clone())?;
+            unavailable.insert(index);
+        }
+        if required && !matches!(record.value(), TerminalValue::Proved { .. } | TerminalValue::Measured(_)) {
+            gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
+                "result": item["record"]["result"].as_str().unwrap_or("invalid-request")}));
+        }
         items.push(item);
     }
     for (written, _) in simulated {
@@ -5531,6 +5534,13 @@ fn write_run(
         items.push(item);
     }
     items.sort_by_key(|item| item["request_index"].as_u64().unwrap_or(u64::MAX));
+    let counterexamples: Vec<_> = outcome.counterexamples.into_iter()
+        .filter(|found| !unavailable.contains(&found.request_index)).collect();
+    let routes = routes.iter().filter(|(index, _)| !unavailable.contains(index))
+        .map(|(index, route)| (*index, *route)).collect();
+    let base = super::analyze_document_routed(&records, &counterexamples, &routes)
+        .map_err(|_| AnalyzeDocumentError::Fault)?;
+    let mut document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
     document["items"] = Value::Array(items.clone());
     document["aggregate"] = json!({
         "status": if gaps.is_empty() { "complete" } else { "incomplete" },
@@ -5558,12 +5568,41 @@ fn write_run(
     .unwrap_or(0);
     Ok(SettledRun {
         records,
-        counterexamples: outcome.counterexamples,
+        counterexamples,
         items,
         registry,
         document,
         exit_code,
     })
+}
+
+/// Keep the emitter's typed stop on the item whose ids need its graph.
+fn unavailable_graph_record(index: RequestIndex, cause: &super::GraphUnavailable) -> TerminalRecord {
+    TerminalRecord::disposition_unavailable_graph(
+        index,
+        cause.code(),
+        CatalogCode::new(cause.code().as_str(), cause.cause().unwrap_or("invalid-value")),
+        Map::from_iter([("reason".to_owned(), json!(format!("{cause:?}")))]),
+    )
+}
+
+/// A graph stop carries no request locus or evidence requiring that graph.
+fn unavailable_graph_item(record: &TerminalRecord, claim_name: Value) -> Result<Value, AnalyzeDocumentError> {
+    let base = super::analyze_document_routed(std::slice::from_ref(record), &[], &BTreeMap::new())
+        .map_err(|_| AnalyzeDocumentError::Fault)?;
+    let document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
+    Ok(item_document(document["items"][0].clone(), ItemMembers {
+        claim_name: claim_name.as_str().map(str::to_owned),
+        request: None,
+        identity: None,
+        target: None,
+        detail: None,
+        scoped: false,
+        axes: OutcomeAxes::of_record(record.value(), true),
+        producer: None,
+        disposed: true,
+        smt_cross_check_disagreement: None,
+    }))
 }
 
 /// Whether an item of `kind` has an activation scope, so it carries

@@ -790,18 +790,15 @@ fn a_failed_replay_emission_settles_failed_with_the_package_emission_fault() {
     );
 }
 
-/// FR-621-AC-17: a run whose package has no admitted emission (the emit limit
-/// is reached) cannot write the node ids of an item it settled in the held
-/// form; the run reports the typed cause, never a result with a nested node
-/// id and never an untyped fault.
-#[trace("TC-3154", "FR-621-AC-17")]
+/// A missing emission changes only an item whose ids need its graph.
+#[trace("TC-3154", "FR-621-AC-17", "FR-621-AC-30")]
 #[test]
 fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
     use fsl_analyze::analyze::document::{
-        settle_run, AnalyzeDocumentError, AnalyzeRun, HeldIdentityError, ResolvedClaim,
+        settle_run, AnalyzeRun, ResolvedClaim,
         ResolvedItem, SubjectSelection,
     };
-    use fsl_analyze::analyze::{ClaimItem, GraphUnavailable, ItemOptions};
+    use fsl_analyze::analyze::{ClaimItem, ItemOptions};
     use fsl_route::request::ExtentClassification;
     use fsl_semantics::check::Capability;
 
@@ -850,7 +847,14 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
                     candidates: candidates.clone(),
                     subject: subject.clone(),
                     unrouted: false,
-                }))],
+                })), ResolvedItem::Settled {
+                    claim_name: Some("Missing".to_owned()),
+                    record: Box::new(fsl_replay::TerminalRecord::disposition_invalid_request(
+                        RequestIndex::new(1),
+                        filament_semantic_value::catalog::CatalogCode::new("invalid_capability", "unknown-claim"),
+                        serde_json::Map::from_iter([("name".to_owned(), json!("Missing"))]),
+                    )),
+                }],
                 engines: &engines,
                 limits,
                 certification: Default::default(),
@@ -870,26 +874,19 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         )
     };
-    match run(limited) {
-        Err(AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(
-            GraphUnavailable::EmitRefused(refusal),
-        ))) => {
-            // The emitter's own typed code and the limit kind's cause, never
-            // the `insufficient-next-charge` default.
-            assert_eq!(refusal.code(), fsl_foundation::Code::StageLimitExceeded);
-            assert!(
-                refusal
-                    .cause()
-                    .is_some_and(|cause| cause.ends_with("-exceeded")),
-                "{refusal:?}"
-            );
-        }
-        Err(AnalyzeDocumentError::Refused(_)) => {}
-        other => panic!(
-            "the typed cause is reported: {:?}",
-            other.map(|run| run.document)
-        ),
-    }
+    let limited = run(limited).expect("graph failure is local to its item");
+    let item = &limited.document["items"][0];
+    assert_eq!(item["claim_name"], "Bounded", "{item}");
+    assert_eq!(item["record"]["result"], "incomplete", "{item}");
+    assert_eq!(item["record"]["settled_by"], "disposition", "{item}");
+    assert_eq!(item["record"]["diagnostic"]["code"], "stage_limit_exceeded", "{item}");
+    assert!(item["record"]["diagnostic"]["cause"].as_str()
+        .is_some_and(|cause| cause.ends_with("-exceeded")), "{item}");
+    assert_eq!(limited.document["items"][1], settled.document["items"][1]);
+    assert_eq!(limited.document["last_stage"], "S4");
+    assert_eq!(limited.document["aggregate"]["gaps"].as_array().unwrap().len(), 2);
+    assert_eq!(limited.exit_code, 22);
+    crate::analyze_cli_support::assert_no_nested_node_ids(&limited.document);
 }
 
 /// FR-128-AC-15: over the Counter world, the closure lasso at the initial state

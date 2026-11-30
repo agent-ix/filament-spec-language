@@ -2349,6 +2349,28 @@ impl TerminalRecord {
         }
     }
 
+    /// Settle an item whose output needs an unavailable package graph.
+    /// The original stop code determines its category; the diagnostic keeps
+    /// the stop's typed cause and detail without retaining unavailable ids.
+    pub fn disposition_unavailable_graph(
+        request_index: RequestIndex,
+        code: Code,
+        diagnostic: CatalogCode,
+        detail: serde_json::Map<String, serde_json::Value>,
+    ) -> Self {
+        let mut record = Self::disposition_invalid_request(request_index, diagnostic, detail);
+        record.value = match code.category() {
+            Category::Incomplete => TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
+            Category::Unsupported => TerminalValue::Unsupported(UnavailabilityCause::Disposition),
+            Category::InternalFailure => TerminalValue::Failed,
+            _ => TerminalValue::Declined {
+                cause: ProofRefusalCause::InvalidInput,
+                code: DeclineCode::Fsl(code),
+            },
+        };
+        record
+    }
+
     /// Build a failed record settled before an engine ran, with no producing
     /// backend and the failure's diagnostic.
     pub fn disposition_failed(request_index: RequestIndex, diagnostic: CatalogCode) -> Self {
