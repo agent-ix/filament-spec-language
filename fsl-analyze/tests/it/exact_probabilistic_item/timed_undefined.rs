@@ -378,8 +378,10 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
         Ok(fsl_replay::ProbabilityWitnessReplay::Parity)
     ));
 
-    let mut limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
-    limits.max_witness_paths = 0;
+    let limits = fsl_analyze::exact_probabilistic::ExactProbLimits {
+        max_witness_paths: 0,
+        ..Default::default()
+    };
     assert!(matches!(
         subject.replay_undefined(&undefined.path.item, undefined, &limits, &Cancel::new(),),
         Err(fsl_replay::ProbabilityWitnessError::Limit {
@@ -663,7 +665,7 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
                 proof_bounds: Vec::new(),
             },
             claim,
-            limits: limits.clone(),
+            limits,
         },
         &Cancel::new(),
     )
@@ -890,48 +892,42 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
         &body,
     );
     let engines = Engines::fsl().expect("the linked engines are admitted");
-    let mut witnesses = Vec::new();
-    for name in ["Work"] {
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim(name)
-            .expect("the infinite timed claim checks");
-        let records = analyze_items(
-            &engines,
-            vec![exact_probabilistic_item(
-                RequestIndex::new(0),
-                fsl_analyze::exact_probabilistic::ProductRequest {
-                    subject: fsl_eval::model_subject::ModelSubject {
-                        simulation: world.request(),
-                        proof_bounds: Vec::new(),
-                    },
-                    claim,
-                    limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+    let name = "Work";
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim(name)
+        .expect("the infinite timed claim checks");
+    let records = analyze_items(
+        &engines,
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            fsl_analyze::exact_probabilistic::ProductRequest {
+                subject: fsl_eval::model_subject::ModelSubject {
+                    simulation: world.request(),
+                    proof_bounds: Vec::new(),
                 },
-            )],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-        );
-        let record = &records[0];
-        assert_eq!(
-            record.terminal().unwrap().value(),
-            &TerminalValue::Refuted,
-            "{name} record: {record:#?}"
-        );
-        witnesses.push(
-            record
-                .probabilistic_counterexample
-                .as_ref()
-                .unwrap()
-                .undefined()
-                .expect("the deletion read is undefined")
-                .clone(),
-        );
-    }
-
-    let mut workload = witnesses.remove(0);
+                claim,
+                limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+            },
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
+    let record = &records[0];
+    assert_eq!(
+        record.terminal().unwrap().value(),
+        &TerminalValue::Refuted,
+        "{name} record: {record:#?}"
+    );
+    let mut workload = record
+        .probabilistic_counterexample
+        .as_ref()
+        .unwrap()
+        .undefined()
+        .expect("the deletion read is undefined")
+        .clone();
     let pre_read: Value = serde_json::from_slice(workload.product_state.as_bytes()).unwrap();
     assert_eq!(pre_read[4][1][0], "digital");
     assert_eq!(
