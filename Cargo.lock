@@ -796,7 +796,7 @@ dependencies = [
 [[package]]
 name = "filament-contract-codegen"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=5a2c310b04700d7cc6bbc78b2754e9220d5b1a06#5a2c310b04700d7cc6bbc78b2754e9220d5b1a06"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=e1fcd51b13f8090636f881a9498d12687b20f7b7#e1fcd51b13f8090636f881a9498d12687b20f7b7"
 dependencies = [
  "filament-contract-ir",
  "filament-contract-model",
@@ -861,7 +861,7 @@ dependencies = [
 [[package]]
 name = "filament-contract-runtime"
 version = "0.1.1"
-source = "git+https://github.com/agent-ix/filament-contract-runtime?rev=2707c971c018c4bd8912a417aa6aeaf9e42930e3#2707c971c018c4bd8912a417aa6aeaf9e42930e3"
+source = "git+https://github.com/agent-ix/filament-contract-runtime?rev=42c8f051b6ffcdf6a58cf0c8284a4bc0ba65d641#42c8f051b6ffcdf6a58cf0c8284a4bc0ba65d641"
 
 [[package]]
 name = "filament-eval"
