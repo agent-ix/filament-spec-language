@@ -837,7 +837,7 @@ fn assert_supplied_clock_data(
 
 /// Clock DATA retains explicit P without being tested as a Call object;
 /// complete-population admission still precedes declared-place membership.
-#[trace("FR-390-AC-6", "TC-464")]
+#[trace("FR-106-AC-65", "FR-390-AC-6", "TC-464")]
 #[test]
 fn supplied_clock_data_validates_owner_population_on_source_and_bare() {
     let checked = clock_reference_admission_fixture(false, QSlots::None);
@@ -939,7 +939,8 @@ fn supplied_clock_data_validates_owner_population_on_source_and_bare() {
 
 #[trace("FR-390-AC-23")]
 #[test]
-fn external_clock_reference_supply_without_membership_is_typed_unsupported_on_source_and_bare() {
+fn external_clock_reference_supply_without_declared_membership_is_typed_dangling_on_source_and_bare(
+) {
     use filament_eval::{CallAdmissionFailure, CallAdmissionLocus, CallFailure};
 
     let checked = clock_reference_admission_fixture(false, QSlots::None);
@@ -1038,20 +1039,16 @@ fn external_clock_reference_supply_without_membership_is_typed_unsupported_on_so
         };
         let failure = evaluator
             .evaluate_protocol_slot(&slot, &supply, &mut Meter::new(LIMITS))
-            .expect_err("external ClockReference membership is not yet enumerable");
+            .expect_err("an undeclared ClockReference target remains refused");
         let CallFailure::Admission(failure) = failure else {
-            panic!("typed unsupported refusal")
+            panic!("typed dangling-reference refusal")
         };
         let CallAdmissionFailure::Refused(record) = *failure else {
-            panic!("typed unsupported refusal")
+            panic!("typed dangling-reference refusal")
         };
         assert_eq!(
             record.record.catalog,
-            CatalogCode::new("unsupported_construct", "not-yet-implemented")
-        );
-        assert_eq!(
-            record.record.fields.get("what").map(String::as_str),
-            Some("clock_reference_input")
+            CatalogCode::new("dangling_reference", "absent-target-in-complete-population")
         );
         assert_eq!(record.locus, CallAdmissionLocus::Binder(binder.clone()));
     }

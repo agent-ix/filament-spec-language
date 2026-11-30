@@ -135,7 +135,7 @@ pub(super) fn admit_generated_slot_supply(
     admit_slot_supply_with(host, sources, frame_len, supply, false, |_, _| Ok(()))
 }
 
-#[implements("FR-230-AC-45", "FR-390-AC-23")]
+#[implements("FR-230-AC-45", "FR-390-AC-6", "FR-390-AC-23")]
 fn admit_slot_supply_with(
     host: &dyn SlotHost,
     sources: &[SourceView<'_>],
@@ -254,7 +254,8 @@ fn admit_slot_supply_with(
                         CallAdmissionLocus::Binder(key),
                     ));
                 }
-                if reject_clock_references {
+                let clock_seeds = if reject_clock_references {
+                    let mut clock_seeds = Vec::new();
                     if let Some(
                         filament_semantic_value::admission::ObservationAdmission::Admitted(
                             observation,
@@ -272,13 +273,92 @@ fn admit_slot_supply_with(
                             ));
                         }
                     }
-                    if protocol_slot::contains_clock_reference(value) {
-                        return Err(super::unsupported_construct_failure(
-                            "clock_reference_input",
-                            CallAdmissionLocus::Binder(key.clone()),
-                        ));
+                    let clock_occurrences =
+                        protocol_slot::clock_reference_occurrences(value, host.types()).map_err(
+                            |()| {
+                                super::unsupported_construct_failure(
+                                    "map",
+                                    CallAdmissionLocus::Binder(key.clone()),
+                                )
+                            },
+                        )?;
+                    if !clock_occurrences.is_empty() {
+                        let Some(
+                            filament_semantic_value::admission::ObservationAdmission::Admitted(
+                                observation,
+                            ),
+                        ) = supply.observation
+                        else {
+                            return Err(super::unsupported_construct_failure(
+                                "clock_reference_input",
+                                CallAdmissionLocus::Binder(key.clone()),
+                            ));
+                        };
+                        let declarations = host.clock_declarations()?;
+                        for (path, reference) in clock_occurrences {
+                            let identity =
+                                fsl_semantics::model::clock_reference::identity::PlaceIdentity::decode(
+                                    reference.text(),
+                                    quire_canonical::Limits::new(
+                                        filament_semantic_value::identity_limits::IdentityLimits::default()
+                                            .input_bytes,
+                                    ),
+                                )
+                                .map_err(|_| {
+                                    protocol_slot::resolve::refused(
+                                        "invalid_runtime_input",
+                                        "invalid-value",
+                                        CallAdmissionLocus::Binder(key.clone()),
+                                    )
+                                })?;
+                            let node = declarations
+                                .source_declarations()
+                                .node_for_scope(&identity.population)
+                                .filter(|node| host.population_types(node).is_some())
+                                .ok_or_else(|| {
+                                    protocol_slot::resolve::refused(
+                                        "invalid_model_binding",
+                                        "wrong-model-selection",
+                                        CallAdmissionLocus::Binder(key.clone()),
+                                    )
+                                })?;
+                            let object =
+                                filament_exact::ObjectId::new(reference.text()).map_err(|_| {
+                                    protocol_slot::resolve::refused(
+                                        "invalid_runtime_input",
+                                        "invalid-value",
+                                        CallAdmissionLocus::Binder(key.clone()),
+                                    )
+                                })?;
+                            clock_seeds.push((
+                                filament_exact::ObjectReference::new(
+                                    reference.universe().clone(),
+                                    fsl_semantics::check::clock_reference_target(),
+                                    object,
+                                ),
+                                node.clone(),
+                                path,
+                            ));
+                        }
+                        if !host.holds_model(observation.model_selection()) {
+                            return Err(protocol_slot::resolve::refused(
+                                "invalid_model_binding",
+                                "wrong-model-selection",
+                                CallAdmissionLocus::Binder(key.clone()),
+                            ));
+                        }
+                        if !host.observation_is_for_view(observation) {
+                            return Err(protocol_slot::resolve::refused(
+                                "invalid_model_binding",
+                                "wrong-model-selection",
+                                CallAdmissionLocus::Binder(key.clone()),
+                            ));
+                        }
                     }
-                }
+                    clock_seeds
+                } else {
+                    Vec::new()
+                };
                 let occurrences = protocol_slot::reference_occurrences(value, host.types())
                     .map_err(|()| {
                         super::unsupported_construct_failure(
@@ -368,7 +448,7 @@ fn admit_slot_supply_with(
                         ));
                     }
                 }
-                if !supplied.references.is_empty() {
+                if !supplied.references.is_empty() || !clock_seeds.is_empty() {
                     let Some(observation_admission) = supply.observation else {
                         return Err(CallFailure::Admission(Box::new(
                             CallAdmissionFailure::Incomplete(filament_eval::CallAdmissionRecord {
@@ -425,7 +505,8 @@ fn admit_slot_supply_with(
                             CallAdmissionLocus::Binder(key),
                         ));
                     }
-                    let mut seeds = Vec::with_capacity(occurrences.len());
+                    let mut seeds = clock_seeds;
+                    seeds.reserve(occurrences.len());
                     for (path, reference) in occurrences {
                         let Some(metadata) = supplied
                             .references
