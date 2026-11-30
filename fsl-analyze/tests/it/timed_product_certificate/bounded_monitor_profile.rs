@@ -3,7 +3,8 @@
 
 use super::*;
 use fsl_analyze::exact_probabilistic::{
-    build_product, DeadlineKind, DeadlinePhase, MonitorState, ProductRefusal,
+    build_product, settle_product_refusal, DeadlineKind, DeadlinePhase, MonitorState,
+    ProductRefusal,
 };
 
 /// FR-204-AC-14: a false initial observation refutes bounded Always with an
@@ -765,7 +766,7 @@ fn qsl_3324_interim_guard_holds_a_strict_nested_window_off_the_grid_walk() {
 /// The public builder reads no admission table, so it refuses the nested
 /// window itself, strict or closed: a grid product of the claim above would
 /// give its caller the value 1 for a true value of 0 (QSL-3820 builds it).
-/// No acceptance criterion states this refusal, so the test carries no tag.
+#[trace("TC-2491", "FR-922-AC-9")]
 #[test]
 fn the_public_builder_refuses_a_nested_window() {
     let formula = "always[0 ms, 0 ms] eventually[2 ms, 2 ms] holds(not c.late)";
@@ -773,9 +774,35 @@ fn the_public_builder_refuses_a_nested_window() {
     for guard in [" and self.x > 2 ms", " and self.x >= 3 ms"] {
         let world = one_step(guard, "", &claims);
         let built = build_product(request(&world, "Low"), &Cancel::new());
-        assert!(
-            matches!(built, Err(ProductRefusal::NestedWindowNotBuilt)),
-            "{guard}: {built:?}"
+        let Err(refusal @ ProductRefusal::NestedWindowNotBuilt) = built else {
+            panic!("{guard}: {built:?}");
+        };
+        let meter = filament_exact::ScalarLimits {
+            integer_bits: 64,
+            decimal_digits: 64,
+            scale_expansion: 64,
+            text_input_bytes: 64,
+            text_scalars: 64,
+            normalized_scalars: 64,
+            unit_edges: 64,
+            value_occurrences: 64,
+            work_units: 4_096,
+            result_units: 64,
+        };
+        let subject = fsl_replay::statistical::SubjectLimits {
+            expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 2 },
+            meter: &meter,
+        };
+        let settled = settle_product_refusal(refusal, subject).expect("the refusal settles");
+        assert_eq!(
+            settled.value(),
+            &TerminalValue::Incomplete(IncompleteCause::RouteUnavailableRegionMdp),
+            "{guard}"
+        );
+        assert_eq!(
+            settled.region_cause(),
+            Some(fsl_eval::simulation::model::RegionCause::OtherFormula),
+            "{guard}"
         );
     }
 }

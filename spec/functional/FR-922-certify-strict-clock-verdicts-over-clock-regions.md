@@ -150,6 +150,7 @@ unsound, and the checker rejects a certificate that states it.
 | FR-922-AC-6 | A refutation of an expected-elapsed claim carries a finite chain with exact rational delays and probabilities and its value; the checker accepts it only if its own recomputation of that value violates the claim. | Test (TC-2491) |
 | FR-922-AC-7 | The checker recomputes the value of a refuting chain from the replayed chain alone; a chain whose stated value differs from the recomputed one, whose branch probabilities do not sum to 1, or whose stated state differs from the replayed state is refused. | Test (TC-2491) |
 | FR-922-AC-8 | `Retx` with the guard `self.x > 1 ms` and `exact_prob.max_clocks` below its clock count settles `incomplete`, `LimitReached` naming `exact_prob.max_clocks` and its bound; with the bound equal to its clock count the claim builds and settles as in AC-1. The same holds for `exact_prob.max_clock_scale` against the plain LCD scale and `exact_prob.max_clock_cap` against the largest constraint constant. | Test (TC-2491) |
+| FR-922-AC-9 | For a nested dual timed window with a closed outer window over a closed punctual inner window, over closed and strict constraints alike, the public product builder builds no product: it returns the typed refusal `NestedWindowNotBuilt`, which settles `incomplete` as an unbuilt region process. | Test (TC-2491) |
 
 ## Dependencies
 
