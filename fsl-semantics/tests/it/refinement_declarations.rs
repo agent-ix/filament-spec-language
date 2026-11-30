@@ -19,12 +19,13 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_foundation::Code;
 use fsl_semantics::check::{
-    AssemblyRefusal, BindingValue, BodyTerm, CheckCause, CheckedGraph, CheckedRefinement, LeafTerm,
-    LiteralValue, MemberTerm, PackageDeclarations, RefinementCause, RefinementV2Emission, RowClass,
+    AssemblyRefusal, BindingValue, BodyTerm, CheckCause, CheckedRefinement, LeafTerm, LiteralValue,
+    MemberTerm, PackageDeclarations, RefinementCause, RefinementV2Emission, RowClass,
     SemanticCheckRefusal, StepClass, StepTarget,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -537,7 +538,8 @@ pub(crate) fn assemble(
 ) -> (String, Result<PackageDeclarations, AssemblyRefusal>) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let (text, packages) = unit_text(profiles, models, body);
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-540"),
         "unit.native",
         text.as_bytes(),

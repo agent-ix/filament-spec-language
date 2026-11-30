@@ -10,10 +10,10 @@ use filament_exact::Identifier;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind, PropertyForm};
 use fsl_semantics::check::{
-    AbstractionKey, AbstractionNodeRefusal, AbstractionRefusal, AssemblyCause, AuthoredBinding,
-    CheckCause, CheckedImplementationGuarantee, FrameBinding, GuaranteeName, GuaranteeRefusal,
-    GuaranteeSlot, ModelFamily, ObjectBinding, OperationKey, PopulationBinding, RustField,
-    RustPath, RustReceiver, SemanticCheckRefusal, SlotBacking, SlotRole,
+    AbstractionKey, AbstractionRefusal, AssemblyCause, AuthoredBinding, CheckCause,
+    CheckedImplementationGuarantee, FrameBinding, GuaranteeName, GuaranteeRefusal, GuaranteeSlot,
+    ModelFamily, ObjectBinding, OperationKey, PopulationBinding, RustField, RustPath, RustReceiver,
+    SemanticCheckRefusal, SlotBacking, SlotRole,
 };
 use ix_trace_rs::trace;
 use std::collections::BTreeMap;
@@ -32,7 +32,8 @@ const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
      profile t = \"filament.temporal.infinite-trace/v1\";\n\
      model Spec = \"test/orders\";\n";
 
-const LIVENESS: &str = "temporal Eventually2 using t over (c: Spec::Counter) clock \"model-steps\" \
+const LIVENESS: &str =
+    "temporal Eventually2 using t over (c: Spec::Counter) clock \"model-steps\" \
      on origin { fair weak each Spec::Counter::inc; always eventually holds(c.value = 2) }\n";
 
 const SAFETY: &str = "temporal NonNegative using t over (c: Spec::Counter) clock \"model-steps\" \
@@ -747,44 +748,64 @@ fn a_rebind_that_changes_the_targets_rekeys_the_guarantees_relation() {
     assert_eq!(sole(&package).relation(), &relation);
 }
 
-/// FR-306-AC-6: a bound Rust path the guarantee's relation node cannot be
-/// written with refuses with that cause, the same on a binding and on a check
-/// of a unit declaring it.
-#[trace("TC-804", "FR-306-AC-6")]
+/// FR-304-AC-6 and FR-306-AC-6: a bound Rust path with an empty segment
+/// refuses at binding admission, before the guarantee's relation node is
+/// derived, with that cause on a binding and on a check of a unit declaring
+/// it.
+#[trace("TC-801", "FR-304-AC-6", "TC-804", "FR-306-AC-6")]
 #[test]
 fn a_path_the_guarantees_relation_cannot_hold_refuses_with_its_cause_on_both_routes() {
-    let assert_empty_segment = |refusal: &GuaranteeRefusal| {
-        let GuaranteeRefusal::RelationNode { reason, .. } = refusal else {
-            panic!("a relation node refusal: {refusal:?}");
+    const PATH: &str = "counter::Counter::";
+    let inc = AbstractionKey::Frame(OperationKey {
+        declaring: DeclarationKey {
+            package: "test/orders".to_owned(),
+            node: "ix://test/orders/Counter".to_owned(),
+        },
+        operation: Identifier::new("inc").expect("an identifier"),
+    });
+    let assert_empty_segment = |refusal: &AbstractionRefusal, at: Option<(usize, usize)>| {
+        let AbstractionRefusal::InvalidRustSpelling { key, segment, span } = refusal else {
+            panic!("a Rust spelling refusal: {refusal:?}");
         };
-        assert_eq!(
-            **reason,
-            AbstractionNodeRefusal::EmptyRustSegment {
-                spelling: "counter::Counter::".to_owned(),
-            }
-        );
+        assert_eq!(key, &inc);
+        assert_eq!(segment, "");
+        assert_eq!(span.map(|span| (span.start, span.end)), at);
         assert_eq!(refusal.code(), fsl_foundation::Code::InvalidModelBinding);
         assert_eq!(refusal.cause(), "malformed-declaration");
     };
 
     let mut package = checked(&unit(LIVENESS, RELATION, CASE_ONE));
+    let before = sole(&package).relation().clone();
     let mut bindings = bindings_of(RELATION);
     for binding in &mut bindings {
         if let AuthoredBinding::Frame { value, .. } = binding {
-            value.function = RustPath::new("counter::Counter::");
+            value.function = RustPath::new(PATH);
         }
     }
     let refusals = package
         .bind_abstraction(&bindings)
         .expect_err("the binding refuses");
-    let [AbstractionRefusal::Guarantee(bound)] = &refusals[..] else {
-        panic!("one guarantee refusal: {refusals:?}");
+    let [bound] = &refusals[..] else {
+        panic!("one refusal: {refusals:?}");
     };
-    assert_empty_segment(bound);
+    // A synthetic binding has no source, so no span.
+    assert_empty_segment(bound, None);
+    assert_eq!(sole(&package).relation(), &before);
 
-    let declared = RELATION.replace("counter::Counter::inc_cas", "counter::Counter::");
-    assert_empty_segment(&refused(
-        &unit(LIVENESS, &declared, CASE_ONE),
-        &[fixture::document(&["inc"])],
-    ));
+    let declared = RELATION.replace("counter::Counter::inc_cas", PATH);
+    let source = unit(LIVENESS, &declared, CASE_ONE);
+    let Err(Failure::Check(refusals)) = compile_with(&source, &[fixture::document(&["inc"])])
+    else {
+        panic!("{source}: a check refusal");
+    };
+    let [SemanticCheckRefusal { cause, .. }] = &refusals[..] else {
+        panic!("one refusal: {refusals:?}");
+    };
+    let CheckCause::Abstraction(cause) = cause.as_ref() else {
+        panic!("an abstraction refusal: {cause:?}");
+    };
+    // The empty segment follows the last `::`, inside the quotes.
+    let quoted = format!("\"{PATH}\"");
+    let empty = source.find(&quoted).expect("the authored path") + 1 + PATH.len();
+    assert_empty_segment(cause, Some((empty, empty)));
 }

@@ -21,7 +21,7 @@ use fsl_package::{BarePackage, BareSelectionFailure};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::PackageInput;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::model::observation::{AdmissionFailure, composite_bounds};
+use fsl_semantics::model::observation::{composite_bounds, AdmissionFailure};
 use fsl_semantics::model::state::CompositeBounds;
 use ix_trace_rs::implements;
 

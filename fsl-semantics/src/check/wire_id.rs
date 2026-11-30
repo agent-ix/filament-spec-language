@@ -17,7 +17,7 @@
 //! Every walk uses an explicit stack, so the depth of an operand chain never
 //! consumes the call stack.
 
-use fsl_foundation::source::node_table::{DebugTable, DebugWith, NodeList, standalone};
+use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeList};
 use std::collections::{BTreeMap, HashMap, TryReserveError};
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -1268,6 +1268,22 @@ pub struct WireGraph {
     rows: Vec<Vec<CheckedOperandEntry>>,
 }
 
+#[derive(Deserialize)]
+struct PackageGraphEnvelope {
+    semantic_graph: Option<PackageGraphDocument>,
+}
+
+#[derive(Deserialize)]
+struct PackageGraphDocument {
+    nodes: Option<Vec<PackageGraphNode>>,
+    operand_rows: Option<Vec<Vec<CheckedOperandEntry>>>,
+}
+
+#[derive(Deserialize)]
+struct PackageGraphNode {
+    node_id: Option<CheckedNodeId>,
+}
+
 #[derive(Clone, Copy)]
 enum IdentityView {
     Structural,
@@ -1454,9 +1470,25 @@ impl WireGraph {
     /// The JSON reader's message when the bytes hold no such graph, or the
     /// [`WireGraph::new`] refusal.
     pub fn of_package_bytes(bytes: &[u8]) -> Result<Self, String> {
-        let envelope: serde_json::Value =
+        let envelope: PackageGraphEnvelope =
             serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-        Self::of_package_value(&envelope)
+        let graph = envelope
+            .semantic_graph
+            .ok_or("the document has no semantic_graph.nodes array")?;
+        let nodes = graph
+            .nodes
+            .ok_or("the document has no semantic_graph.nodes array")?;
+        let ids = nodes
+            .into_iter()
+            .map(|node| {
+                node.node_id
+                    .ok_or_else(|| "a semantic_graph node has no node_id".to_owned())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        match graph.operand_rows {
+            Some(rows) => Self::with_operand_rows(&ids, &rows).map_err(|error| error.to_string()),
+            None => Self::new(&ids).map_err(|error| error.to_string()),
+        }
     }
 
     /// The graph of the checked-package document `envelope`, already parsed.

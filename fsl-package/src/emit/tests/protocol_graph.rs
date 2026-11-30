@@ -7,7 +7,7 @@
 
 use super::population_bound::document;
 use super::protocol_reference::{clause_argument, node_by_id, node_of};
-use super::reachability::{Lowered, lower_package, lower_with, model_node};
+use super::reachability::{lower_package, lower_with, model_node, Lowered};
 use super::*;
 use filament_semantic_value::checking::CheckMode;
 use fsl_semantics::check::{CheckCause, ProtocolAnchorCause, SemanticCheckRefusal};
@@ -524,12 +524,10 @@ fn role_and_channel_binders_follow_the_clause_binders() {
         member(argument(agent, &ROLE, "replication"), "binder"),
     );
     assert_eq!(level(binder), ("Agent".to_owned(), "2".to_owned()));
-    assert!(
-        agent["dependencies"]
-            .as_array()
-            .unwrap()
-            .contains(&binder["node_id"])
-    );
+    assert!(agent["dependencies"]
+        .as_array()
+        .unwrap()
+        .contains(&binder["node_id"]));
     let [pay] = set(&lowered.wire, "channels")[..] else {
         panic!("one channel");
     };
@@ -594,7 +592,7 @@ fn every_channel_premise_changes_the_emitted_body() {
 pub(super) fn checked(
     text: &str,
     open: bool,
-) -> Result<fsl_semantics::check::CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::CheckedGraph, Vec<SemanticCheckRefusal>> {
     checked_package(model(), ("acme/orders", "1.0.0"), text, open)
 }
 
@@ -605,7 +603,7 @@ pub(super) fn checked_package(
     (package, _version): (&str, &str),
     text: &str,
     open: bool,
-) -> Result<fsl_semantics::check::CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::CheckedGraph, Vec<SemanticCheckRefusal>> {
     let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -843,7 +841,7 @@ fn parallel_flow(parallel: &str) -> String {
 fn checked_protocols_with_budget(
     protocols: &str,
     work_budget: u64,
-) -> Result<fsl_semantics::check::CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::CheckedGraph, Vec<SemanticCheckRefusal>> {
     let document = model();
     let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
         .expect("the test model admits");
@@ -1109,22 +1107,18 @@ fn protocol_results_preserve_independent_emission_when_a_join_is_refused() {
         "{good}\n{broken}\n{third_good}"
     ))))
     .expect("the result API retains good protocols on both sides of a refusal");
-    let [
-        ProtocolEmissionResult::Emitted {
-            declaration: first,
-            nodes: first_nodes,
-            clause_key: first_key,
-        },
-        ProtocolEmissionResult::Refused {
-            declaration: refused,
-            ..
-        },
-        ProtocolEmissionResult::Emitted {
-            declaration: third,
-            nodes: third_nodes,
-            clause_key: third_key,
-        },
-    ] = three_results.results()
+    let [ProtocolEmissionResult::Emitted {
+        declaration: first,
+        nodes: first_nodes,
+        clause_key: first_key,
+    }, ProtocolEmissionResult::Refused {
+        declaration: refused,
+        ..
+    }, ProtocolEmissionResult::Emitted {
+        declaration: third,
+        nodes: third_nodes,
+        clause_key: third_key,
+    }] = three_results.results()
     else {
         panic!("unexpected result order: {:?}", three_results.results());
     };
@@ -1252,15 +1246,12 @@ fn protocol_results_preserve_independent_emission_when_a_join_is_refused() {
     ));
     assert_eq!(no_owner_pair.exit_code(), 0);
     assert_eq!(no_owner_pair.diagnostics().count(), 0);
-    let [
-        ProtocolEmissionResult::Emitted {
-            nodes: first_nodes, ..
-        },
-        ProtocolEmissionResult::Emitted {
-            nodes: second_nodes,
-            ..
-        },
-    ] = no_owner_pair.results()
+    let [ProtocolEmissionResult::Emitted {
+        nodes: first_nodes, ..
+    }, ProtocolEmissionResult::Emitted {
+        nodes: second_nodes,
+        ..
+    }] = no_owner_pair.results()
     else {
         panic!("both Flow and NoOwner emit: {:?}", no_owner_pair.results());
     };

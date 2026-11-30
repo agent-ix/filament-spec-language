@@ -9,7 +9,8 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::SourceIdentity;
-use fsl_semantics::check::{CheckedGraph, SemanticCheckRefusal};
+use fsl_semantics::check::SemanticCheckRefusal;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -178,7 +179,8 @@ fn forms_refusal(body: &str) -> (Code, Option<&'static str>, String) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = document();
     let (unit, _) = config_unit_with_profiles(&document, PROFILES, body);
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("test", "fr-612"),
         "unit.native",
         unit.as_bytes(),

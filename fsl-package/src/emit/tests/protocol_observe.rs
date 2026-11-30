@@ -156,11 +156,9 @@ fn the_package_records_the_observe_boundary() {
         serde_json::from_value(node(&plain, &["Flow", "role", "Auditor"])["node_id"].clone())
             .expect("the unmarked role node has a checked identity");
     assert_eq!(checked_plain.protocol_role_boundary(&plain_role_id), None);
-    assert!(
-        nodes(&plain)
-            .iter()
-            .all(|node| !argument_names(node).contains(&"boundary"))
-    );
+    assert!(nodes(&plain)
+        .iter()
+        .all(|node| !argument_names(node).contains(&"boundary")));
     // FR-322: a node id holds graph indexes, so the two packages compare
     // their nodes by structural key.
     use fsl_semantics::check::wire_id::WireGraph;

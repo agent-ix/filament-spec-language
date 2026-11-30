@@ -72,7 +72,8 @@ record or the command error.
 - `clause` SHALL name a temporal clause of the program unit by its declared
   name. A name that names no temporal clause SHALL refuse
   `missing_declaration`/`missing-name` naming `tl_lowering.clause` and the
-  name, exit 20.
+  name, exit 20, with `details` `{"member": "tl_lowering.clause", "name":
+  <the name>}`.
 
 ### The correspondence
 
@@ -82,7 +83,8 @@ record or the command error.
   byte for byte; these are the TL targets of FR-045's support table. Any other
   string SHALL refuse `unknown_profile`/`unsupported-selection`, exit 20,
   naming `tl_lowering.correspondence` and the value, before the unit is
-  compiled.
+  compiled; its `details` are `{"member": "tl_lowering.correspondence",
+  "value": <the value>}`.
 - The member fixes the surrounding-execution closure under which FR-527
   classifies the clause: `mltl.online-prefix/v1` classifies it under an open
   surrounding execution, and `mltl.closed-trace/v1`,
@@ -586,7 +588,7 @@ field order; a reference literal as `Q#"key"`.
 | --- | --- | --- |
 | FR-931-AC-1 | For the event-position clause `Low` (`on origin { always [0, 3] holds(c.versionNumber <= 2) }`), `tl_lowering` `{"clause": "Low"}` and `{"clause": "Low", "correspondence": "mltl.closed-trace/v1"}` each return `disposition` `supported`, `correspondence` `mltl.closed-trace/v1`, `formula` `G[0,3] p0` and an `atoms` entry for `p0`, exit 0; the two records are byte-equal. | Test (TC-2601) |
 | FR-931-AC-2 | For `Low`, `"correspondence": "mltl.online-prefix/v1"` returns `supported` under `mltl.online-prefix/v1`; `"correspondence": "mltl.origin-complete-history/v1"` returns `unsupported`, `classified` `mltl.closed-trace/v1`, `dimensions` `["direction"]`, no `formula`, exit 21. For a past-only clause `on origin { historically [0, 2] holds(c.versionNumber <= 2) }` the default is `mltl.origin-complete-history/v1`. The timed form of `Low`, over the ConfigVersion model timed by `dimension Time; unit ms : Time = rational(1, 1); time Config dense unit ms;` (FR-233-AC-5), under `filament.temporal.timed/v1` with no `clock` member (its default binding `model-time`, FR-233) and the body `always [0 ms, 3 ms] holds(c.versionNumber <= 2)`, checks and returns `unsupported` with no `classified` and no `formula`, exit 21. | Test (TC-2601) |
-| FR-931-AC-3 | `"correspondence": "mltl.closed-trace/v2"` refuses `unknown_profile`/`unsupported-selection` naming `tl_lowering.correspondence` and the value, exit 20; `"correspondence": 1`, `"correspondence": null`, a missing `clause`, an unknown member `formula`, `cross_evaluate` with both `trace` and `initial`, with neither, with `max_steps` 0, with a `timestamped` trace, and with a `lasso` trace (refused after classification, because `Low`'s default target reads a finite trace) each refuse `invalid-request` at stage `request`, exit 20, naming the member; `"clause": "Nothing"` refuses `missing_declaration`/`missing-name` naming `tl_lowering.clause`. No refusal writes a result document. | Test (TC-2602) |
+| FR-931-AC-3 | `"correspondence": "mltl.closed-trace/v2"` refuses `unknown_profile`/`unsupported-selection` naming `tl_lowering.correspondence` and the value, exit 20; `"correspondence": 1`, `"correspondence": null`, a missing `clause`, an unknown member `formula`, `cross_evaluate` with both `trace` and `initial`, with neither, with `max_steps` 0, with a `timestamped` trace, and with a `lasso` trace (refused after classification, because `Low`'s default target reads a finite trace) each refuse `invalid-request` at stage `request`, exit 20, naming the member; `"clause": "Nothing"` refuses `missing_declaration`/`missing-name` naming `tl_lowering.clause`. No refusal writes a result document. The first refusal's `details` are `{"member": "tl_lowering.correspondence", "value": "mltl.closed-trace/v2"}` and `"Nothing"`'s are `{"member": "tl_lowering.clause", "name": "Nothing"}`, and `read_native_run_result` and `read_tl_lowering_result` each read either as a command error. | Test (TC-2602) |
 | FR-931-AC-4 | `Low` with `cross_evaluate` `{"initial": S, "max_steps": 2}`, `S` AC-6's snapshot (config versions `a` and `b`, each with `versionNumber` 0, anchored at an initialization as FR-120 requires of an initial state, over the ConfigVersion model with `versionNumber: Int[0, 3]` and AC-6's `bump`, so each application enumerates at most 16 candidates), returns `cross_evaluation` with `traces` at least 2, `positions` at least `traces`, `agree` true and `faults` `[]`, exit 0; FR-757-AC-2's deliberately mis-mapped atom table (`p0` mapped to the negated leaf, supplied at the `fsl-command` library entry, never through the request) renders through the same record writer as one `correspondence-loss` fault naming `Low`, the trace index, the position and both verdicts, `agree` false, exit 30. | Test (TC-2603) |
 | FR-931-AC-5 | Only `fsl-command`'s manifest among the FSL workspace crates names `tl-syntax` or `tl-mltl` (ADR-011). | Inspection (TC-2603) |
 | FR-931-AC-6 | `Low` with `cross_evaluate` `{"initial": S, "max_steps": 2}`, `S` a snapshot anchored at an initialization holding config versions `a` and `b`, each with `versionNumber` 0, over the ConfigVersion model with `versionNumber: Int[0, 3]`, whose model steps `bump` (`versionNumber + 1`): the run evaluates both instances, `a` then `b`, and each behaviour of 1 and of 2 steps as its own closed trace of 2 and 3 states, so `traces` is the number of instances, 2, times the number of 1- and 2-step paths from `S` in FR-120's order, `positions` at least `traces`, and `agree` true, exit 0. | Test (TC-2962) |

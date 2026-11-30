@@ -6,9 +6,9 @@
 
 use filament_contract_model::{CheckedApplicationOperation, ExecutionPoint, ExecutionPointName};
 use filament_exact::Identifier;
+use filament_semantic_value::bound::{TemporalInterval, TemporalUpper};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
-use fsl_forms::StateClauseKind;
-use fsl_foundation::bound::{TemporalInterval, TemporalUpper};
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_semantics::value::{AcceptedPoint, FairnessTarget, Member, TypeArgumentAlias};
 
 use super::golden::float_add_of;
@@ -189,16 +189,12 @@ fn an_emitted_application_operation_carries_its_laws_and_mode() {
         .find(|operation| operation["mode"].is_object())
         .expect("an application with a rounding mode");
     assert_eq!(operation["mode"]["kind"], "rounding");
-    assert!(
-        operation["mode"]["value"]
-            .as_str()
-            .is_some_and(|value| !value.is_empty())
-    );
-    assert!(
-        operation["laws"]
-            .as_array()
-            .is_some_and(|laws| !laws.is_empty())
-    );
+    assert!(operation["mode"]["value"]
+        .as_str()
+        .is_some_and(|value| !value.is_empty()));
+    assert!(operation["laws"]
+        .as_array()
+        .is_some_and(|laws| !laws.is_empty()));
     assert!(operation["leaves"].is_array());
     assert!(matches!(read_back(&emission), Read::Verified { .. }));
 }

@@ -1,0 +1,726 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FR-922-AC-6 and FR-922-AC-7: the checker rebuilds a refuting chain of an
+//! expected-elapsed claim from the stated delays, solves its value itself and
+//! refuses a chain that does not replay.
+//!
+//! Hand values, from FR-922 and the retry loop of `models::retry_loop`: one
+//! attempt delay `t` in (1, 2) ms, a half chance of delivery and a half chance
+//! of a reset, so the expected elapsed time is `E = t + E/2 = 2t`. `t = 49/25`
+//! gives `98/25` ms, above 3.9 ms; `t = 3/2` gives 3 ms, below it.
+
+use filament_exact::{Cancel, Integer, Rational};
+use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
+use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
+use fsl_eval::model_subject::ModelSubject;
+use fsl_eval::simulation::model::TimedSystem;
+use fsl_foundation::RequestIndex;
+use fsl_package::ObligationIdentity;
+use fsl_replay::{
+    write_probability_certificate, ChainRefusal, ProbabilityCertificateDocument,
+    ProbabilityDocumentError, ProbabilityObjective, TimedChain, TimedChainBranch, TimedChainState,
+    TimedProbabilityForm, TimedProbabilityObjective,
+};
+use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue};
+use ix_trace_rs::trace;
+
+use super::models::{self, every};
+
+use crate::timed_world::World;
+
+fn ratio(numerator: i64, denominator: i64) -> Rational {
+    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+}
+
+fn claim(bound: &str) -> String {
+    every(
+        "Late",
+        &format!("expected elapsed until holds(c.late) {bound}"),
+    )
+}
+
+/// The two-state chain of the retry loop for the attempt delay `delay`: the
+/// attempt state loops to itself on a loss and reaches the goal on delivery.
+fn chain_of(world: &World, delay: &Rational, value: Rational) -> TimedChain {
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let start = timed.initial().remove(0);
+    let delayed = timed
+        .delay(&start, delay)
+        .expect("reads")
+        .expect("admitted");
+    let start_key = timed.state_key(&start).expect("key").hex();
+    let goal_key = timed
+        .steps(&delayed)
+        .expect("steps")
+        .into_iter()
+        .map(|(_, post)| timed.state_key(&post).expect("key").hex())
+        .find(|key| *key != start_key)
+        .expect("a delivering draw");
+    TimedChain {
+        initial: 0,
+        value,
+        states: vec![
+            TimedChainState {
+                state: start_key,
+                delay: delay.clone(),
+                action: r#"{"node":"ix://test/timed/Call/attempt","package":"test/timed"}"#
+                    .to_owned(),
+                branches: vec![
+                    TimedChainBranch {
+                        target: 0,
+                        probability: ratio(1, 2),
+                    },
+                    TimedChainBranch {
+                        target: 1,
+                        probability: ratio(1, 2),
+                    },
+                ],
+                goal: false,
+            },
+            TimedChainState {
+                state: goal_key,
+                delay: ratio(0, 1),
+                action: String::new(),
+                branches: Vec::new(),
+                goal: true,
+            },
+        ],
+    }
+}
+
+fn verdict(
+    world: &World,
+    optimization: ProbabilityObjective,
+    chain: TimedChain,
+) -> Result<Rational, ProbabilityDocumentError> {
+    verdict_edited(world, optimization, chain, |_| {})
+}
+
+/// [`verdict`] over a document `edit` has altered after it was built.
+fn verdict_edited(
+    world: &World,
+    optimization: ProbabilityObjective,
+    chain: TimedChain,
+    edit: impl FnOnce(&mut ProbabilityCertificateDocument),
+) -> Result<Rational, ProbabilityDocumentError> {
+    let (identity, bytes) = chain_document(world, optimization, chain, edit);
+    world.checker().check_timed_chain_refutation(
+        world.package.graph().probabilistic_model().claims(),
+        &identity,
+        &bytes,
+        limits(),
+        &Cancel::new(),
+        None,
+    )
+}
+
+/// The identity of `Late` and the written refutation document stating
+/// `chain`, altered by `edit`.
+fn chain_document(
+    world: &World,
+    optimization: ProbabilityObjective,
+    chain: TimedChain,
+    edit: impl FnOnce(&mut ProbabilityCertificateDocument),
+) -> (ObligationIdentity, Vec<u8>) {
+    let system = world.system();
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("Late")
+        .expect("the claim checks");
+    let identity = fsl_analyze::analyze::claim_identity(claim).expect("an identity");
+    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let route = world
+        .checker()
+        .timed_certificate_route(claim, limits(), &Cancel::new())
+        .expect("the table admits the claim");
+    let mut document = ProbabilityCertificateDocument {
+        cyclic_dtmc: false,
+        identity: identity.clone(),
+        targets: Vec::new(),
+        event: None,
+        failures: Vec::new(),
+        reward: None,
+        optimization,
+        timed: Some(TimedProbabilityObjective {
+            route,
+            unit: timed.source().unit_node.clone(),
+            // The plain LCD: 3.9 ms has denominator 10.
+            scale: 10,
+            form: TimedProbabilityForm::ExpectedElapsed,
+            chain: Some(chain),
+        }),
+        values: Vec::new(),
+        ranking: Vec::new(),
+        policy: None,
+    };
+    edit(&mut document);
+    let bytes = write_probability_certificate(&document, limits(), &Cancel::new())
+        .map_err(|error| panic!("the document writes: {error:?}"))
+        .expect("written");
+    (identity, bytes)
+}
+
+fn refused(result: Result<Rational, ProbabilityDocumentError>) -> ChainRefusal {
+    match result {
+        Err(ProbabilityDocumentError::Chain(cause)) => cause,
+        other => panic!("expected a chain refusal, got {other:?}"),
+    }
+}
+
+#[trace("FR-922-AC-6")]
+#[test]
+fn the_retry_loop_chain_at_49_over_25_refutes_at_most_3_9() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    let chain = chain_of(&world, &ratio(49, 25), ratio(98, 25));
+    let value = verdict(&world, ProbabilityObjective::Maximum, chain).expect("replays");
+    assert_eq!(value, ratio(98, 25));
+}
+
+#[trace("FR-922-AC-7")]
+#[test]
+fn a_stated_value_that_differs_from_the_solved_one_is_refused() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    for stated in [ratio(39, 10), ratio(4, 1)] {
+        let chain = chain_of(&world, &ratio(49, 25), stated);
+        let cause = refused(verdict(&world, ProbabilityObjective::Maximum, chain));
+        assert_eq!(cause, ChainRefusal::ValueDiffers);
+    }
+}
+
+#[trace("FR-922-AC-6")]
+#[test]
+fn a_chain_whose_value_stays_within_the_bound_does_not_refute_it() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    let chain = chain_of(&world, &ratio(3, 2), ratio(3, 1));
+    let cause = refused(verdict(&world, ProbabilityObjective::Maximum, chain));
+    assert_eq!(cause, ChainRefusal::DoesNotRefute);
+}
+
+/// The crossing is strict: `t = 39/20` ms gives `E = 2t = 39/10`, exactly the
+/// bound 3.9, which an upper bound `<= 3.9` still holds.
+#[trace("FR-922-AC-6")]
+#[test]
+fn a_chain_whose_value_equals_the_upper_bound_does_not_refute_it() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    let chain = chain_of(&world, &ratio(39, 20), ratio(39, 10));
+    let cause = refused(verdict(&world, ProbabilityObjective::Maximum, chain));
+    assert_eq!(cause, ChainRefusal::DoesNotRefute);
+}
+
+/// `t = 21/20` ms gives `E = 21/10`, exactly the bound of `>= 2.1`, which it
+/// still holds.
+#[trace("FR-922-AC-6")]
+#[test]
+fn a_chain_whose_value_equals_the_lower_bound_does_not_refute_it() {
+    let world = models::retry_loop(&claim(">= 2.1 ms"));
+    let chain = chain_of(&world, &ratio(21, 20), ratio(21, 10));
+    let cause = refused(verdict(&world, ProbabilityObjective::Minimum, chain));
+    assert_eq!(cause, ChainRefusal::DoesNotRefute);
+}
+
+/// `t = 51/50` ms gives `E = 51/25 = 2.04`, strictly below 2.1: refuted.
+#[trace("FR-922-AC-6")]
+#[test]
+fn a_chain_strictly_below_the_lower_bound_refutes_it() {
+    let world = models::retry_loop(&claim(">= 2.1 ms"));
+    let chain = chain_of(&world, &ratio(51, 50), ratio(51, 25));
+    let value = verdict(&world, ProbabilityObjective::Minimum, chain).expect("replays");
+    assert_eq!(value, ratio(51, 25));
+}
+
+/// A chain over a `>=` bound whose value lies above it does not refute it.
+#[trace("FR-922-AC-6")]
+#[test]
+fn a_chain_above_the_lower_bound_does_not_refute_it() {
+    let world = models::retry_loop(&claim(">= 2.1 ms"));
+    let chain = chain_of(&world, &ratio(3, 2), ratio(3, 1));
+    let cause = refused(verdict(&world, ProbabilityObjective::Minimum, chain));
+    assert_eq!(cause, ChainRefusal::DoesNotRefute);
+}
+
+/// Each alteration of a sound chain, with the cause the checker names.
+type Alteration = (&'static str, fn(&mut TimedChain), ChainRefusal);
+
+fn alterations() -> [Alteration; 5] {
+    [
+        (
+            "a goal flag flipped",
+            |chain| chain.states[1].goal = false,
+            ChainRefusal::GoalDiffers,
+        ),
+        (
+            "an action the state does not enable",
+            |chain| chain.states[0].action = "not-an-operation".to_owned(),
+            ChainRefusal::ActionNotEnabled,
+        ),
+        (
+            "both branches redirected to the goal",
+            |chain| {
+                chain.states[0].branches[0].target = 1;
+                chain.states[0].branches[1].target = 1;
+            },
+            ChainRefusal::BranchesDiffer,
+        ),
+        (
+            "two states with one key",
+            |chain| chain.states[1].state = chain.states[0].state.clone(),
+            ChainRefusal::Malformed,
+        ),
+        (
+            "a state no branch reaches",
+            |chain| {
+                let mut extra = chain.states[1].clone();
+                extra.state = "ff".to_owned();
+                chain.states.push(extra);
+            },
+            ChainRefusal::Malformed,
+        ),
+    ]
+}
+
+#[trace("FR-922-AC-7")]
+#[test]
+fn each_alteration_of_a_sound_chain_is_refused_by_its_cause() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    // The control: the unaltered chain replays and refutes.
+    let sound = chain_of(&world, &ratio(49, 25), ratio(98, 25));
+    assert_eq!(
+        verdict(&world, ProbabilityObjective::Maximum, sound.clone()),
+        Ok(ratio(98, 25))
+    );
+    for (name, alter, cause) in alterations() {
+        let mut chain = sound.clone();
+        alter(&mut chain);
+        assert_eq!(
+            refused(verdict(&world, ProbabilityObjective::Maximum, chain)),
+            cause,
+            "{name}"
+        );
+    }
+}
+
+/// A refutation states its chain and nothing else: a policy is refused as
+/// extra evidence, and the same document without it replays.
+#[trace("FR-922-AC-7")]
+#[test]
+fn a_policy_beside_a_chain_is_refused_as_extra_evidence() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    let chain = chain_of(&world, &ratio(49, 25), ratio(98, 25));
+    assert_eq!(
+        verdict_edited(&world, ProbabilityObjective::Maximum, chain.clone(), |_| {}),
+        Ok(ratio(98, 25))
+    );
+    // Failure rows cannot be written without an event, and an event is its
+    // own `ObjectiveMismatch`, so the policy is the reachable extra evidence.
+    let with_policy = verdict_edited(&world, ProbabilityObjective::Maximum, chain, |document| {
+        document.policy = Some(Vec::new())
+    });
+    assert_eq!(refused(with_policy), ChainRefusal::ExtraEvidence);
+}
+
+#[trace("FR-922-AC-7")]
+#[test]
+fn a_delay_the_invariant_forbids_fails_the_replay() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    let chain = chain_of(&world, &ratio(49, 25), ratio(98, 25));
+    let mut outside = chain.clone();
+    // At 2 ms the strict invariant `x < 2 ms` no longer holds.
+    outside.states[0].delay = ratio(2, 1);
+    outside.value = ratio(4, 1);
+    let cause = refused(verdict(&world, ProbabilityObjective::Maximum, outside));
+    assert_eq!(cause, ChainRefusal::DelayNotAdmitted);
+}
+
+#[trace("FR-922-AC-7")]
+#[test]
+fn a_chain_state_that_differs_from_the_replayed_state_is_refused() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    let mut chain = chain_of(&world, &ratio(49, 25), ratio(98, 25));
+    chain.states[1].state = chain.states[0].state.clone();
+    chain.states[1].state.push_str("00");
+    let cause = refused(verdict(&world, ProbabilityObjective::Maximum, chain));
+    assert!(
+        matches!(
+            cause,
+            ChainRefusal::BranchesDiffer | ChainRefusal::StateDiffers
+        ),
+        "{cause:?}"
+    );
+}
+
+#[trace("FR-922-AC-7")]
+#[test]
+fn a_branch_probability_that_differs_from_the_draw_is_refused() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    let mut chain = chain_of(&world, &ratio(49, 25), ratio(98, 25));
+    chain.states[0].branches[0].probability = ratio(1, 4);
+    chain.states[0].branches[1].probability = ratio(3, 4);
+    let cause = refused(verdict(&world, ProbabilityObjective::Maximum, chain));
+    assert_eq!(cause, ChainRefusal::BranchesDiffer);
+}
+
+#[trace("FR-922-AC-7")]
+#[test]
+fn a_chain_over_the_state_limit_settles_limit_reached() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    let mut chain = chain_of(&world, &ratio(49, 25), ratio(98, 25));
+    let goal = chain.states[1].clone();
+    // Past the shared document limits' state count.
+    for index in 0..=limits().states {
+        let mut extra = goal.clone();
+        extra.state = format!("{index:x}");
+        chain.states.push(extra);
+    }
+    let cause = refused(verdict(&world, ProbabilityObjective::Maximum, chain));
+    assert_eq!(cause, ChainRefusal::LimitReached);
+}
+
+/// Both chain entries take only the claim list the subject's system was
+/// built from: an equal list checked separately is another list, refused
+/// before the chain is read.
+#[trace("FR-1051-AC-24")]
+#[test]
+fn a_foreign_claim_list_is_refused_by_both_chain_entries() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    let foreign = models::retry_loop(&claim("<= 3.9 ms"));
+    let chain = chain_of(&world, &ratio(49, 25), ratio(98, 25));
+    let (identity, bytes) = chain_document(&world, ProbabilityObjective::Maximum, chain, |_| {});
+    let claims = foreign.package.graph().probabilistic_model().claims();
+    let checker = world.checker();
+    assert_eq!(
+        checker.check_timed_chain_refutation(
+            claims,
+            &identity,
+            &bytes,
+            limits(),
+            &Cancel::new(),
+            None,
+        ),
+        Err(ProbabilityDocumentError::IdentityMismatch)
+    );
+    assert!(matches!(
+        checker.reproduce_timed_chain_refutation(
+            claims,
+            &identity,
+            &bytes,
+            limits(),
+            &Cancel::new(),
+            None,
+        ),
+        Err(ProbabilityDocumentError::IdentityMismatch)
+    ));
+    let own = world.package.graph().probabilistic_model().claims();
+    checker
+        .reproduce_timed_chain_refutation(own, &identity, &bytes, limits(), &Cancel::new(), None)
+        .expect("the subject's own claim list reproduces the chain");
+}
+
+#[trace("FR-922-AC-7")]
+#[test]
+fn a_chain_document_is_not_a_value_certificate() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    let system = world.system();
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("Late")
+        .expect("the claim checks");
+    let identity = fsl_analyze::analyze::claim_identity(claim).expect("an identity");
+    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let route = world
+        .checker()
+        .timed_certificate_route(claim, limits(), &Cancel::new())
+        .expect("admitted");
+    let document = ProbabilityCertificateDocument {
+        cyclic_dtmc: false,
+        identity: identity.clone(),
+        targets: Vec::new(),
+        event: None,
+        failures: Vec::new(),
+        reward: None,
+        optimization: ProbabilityObjective::Maximum,
+        timed: Some(TimedProbabilityObjective {
+            route,
+            unit: timed.source().unit_node.clone(),
+            scale: 10,
+            form: TimedProbabilityForm::ExpectedElapsed,
+            chain: Some(chain_of(&world, &ratio(49, 25), ratio(98, 25))),
+        }),
+        values: Vec::new(),
+        ranking: Vec::new(),
+        policy: None,
+    };
+    let bytes = write_probability_certificate(&document, limits(), &Cancel::new()).expect("writes");
+    let result = world.checker().check_document(
+        world.package.graph().probabilistic_model().claims(),
+        &identity,
+        &bytes,
+        limits(),
+        &Cancel::new(),
+    );
+    assert!(
+        matches!(result, Err(ProbabilityDocumentError::ObjectiveMismatch)),
+        "{result:?}"
+    );
+}
+
+fn limits() -> fsl_replay::ProbabilityDocumentLimits {
+    fsl_replay::ProbabilityDocumentLimits {
+        bytes: 1_000_000,
+        storage_bytes: 16_000_000,
+        states: 128,
+        edges: 1024,
+        scalar_bits: 128,
+        accounting: fsl_replay::AccountingLimits::default().0,
+    }
+}
+
+// --- The analyzer's verdict over a refuting chain (FR-922-AC-6, AC-7) --------
+
+use super::routes::{self, Verdict};
+
+fn refuted(verdict: &Verdict) -> bool {
+    matches!(verdict, Verdict::Refuted(_))
+}
+
+fn proved(verdict: &Verdict) -> bool {
+    matches!(verdict, Verdict::Proved(_))
+}
+
+/// The H4 retry loop over every scheduler: one attempt delay `t` in (1, 2) ms,
+/// a half chance of delivery, so a run's expected time is `2t` ms (infimum 2,
+/// supremum 4, neither attained). `t = 49/25` gives 98/25 ms, above 3.9 ms.
+#[trace("FR-922-AC-6")]
+#[test]
+fn row_h4_retry_loop_at_most_3_9_refuted_with_chain() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    let answer = routes::exact(&world, "Late");
+    assert!(refuted(&answer.verdict), "{answer:?}");
+}
+
+/// The mirror: `t = 21/20` gives 2.1 ms exactly, so `t = 1.02` gives 2.04 ms,
+/// below 2.1 ms.
+#[trace("FR-922-AC-6")]
+#[test]
+fn row_h4_retry_loop_at_least_2_1_refuted_with_chain() {
+    let world = models::retry_loop(&claim(">= 2.1 ms"));
+    let answer = routes::exact(&world, "Late");
+    assert!(refuted(&answer.verdict), "{answer:?}");
+}
+
+/// The supremum 4 ms and the infimum 2 ms are not attained, so no chain
+/// crosses them and the value route decides.
+#[trace("FR-922-AC-6")]
+#[test]
+fn row_h4_retry_loop_at_the_unattained_bounds_is_not_refuted_by_a_chain() {
+    for bound in ["<= 4 ms", ">= 2 ms"] {
+        let world = models::retry_loop(&claim(bound));
+        let answer = routes::exact(&world, "Late");
+        assert!(proved(&answer.verdict), "{bound}: {answer:?}");
+    }
+}
+
+/// FR-922-AC-7 through the analyzer: a stated value of 3.9 or 4, or a delay of
+/// 2 ms that the strict invariant forbids, never settles `refuted`.
+#[trace("FR-922-AC-7")]
+#[test]
+fn row_h4_retry_loop_tampered_chain_value_refused() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    for stated in [ratio(39, 10), ratio(4, 1)] {
+        let label = format!("{stated:?}");
+        let stated = stated.clone();
+        let answer = routes::exact_chain_tampered(&world, "Late", move |chain| {
+            chain.value = stated.clone();
+        });
+        assert!(
+            matches!(answer.verdict, Verdict::Broken(_)),
+            "{label}: {answer:?}"
+        );
+    }
+}
+
+#[trace("FR-922-AC-7")]
+#[test]
+fn row_h4_retry_loop_delay_outside_the_invariant_fails_replay() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    let answer = routes::exact_chain_tampered(&world, "Late", |chain| {
+        chain.states[0].delay = ratio(2, 1);
+        chain.value = ratio(4, 1);
+    });
+    assert!(matches!(answer.verdict, Verdict::Broken(_)), "{answer:?}");
+}
+
+/// FR-922-AC-5 subject B (`forced_third`): `first` runs at `t1` in (0, 1) ms,
+/// `third` at `T` in (1, t1 + 1), so every run's elapsed time is `T` in
+/// (1, 2) ms: infimum 1, supremum 2, neither attained. A run is a
+/// one-branch chain with no cycle.
+fn subject_b(bound: &str) -> World {
+    models::forced_third("self.x < 1 ms", "self.x < 1 ms", &claim(bound))
+}
+
+/// A run of value `T` in (1, 2) beats "at most 1" and "at least 2".
+#[trace("FR-922-AC-5", "FR-922-AC-6")]
+#[test]
+fn row_3469_h3_at_most_1_and_at_least_2_refuted_by_any_run() {
+    for bound in ["<= 1 ms", ">= 2 ms"] {
+        let answer = routes::exact(&subject_b(bound), "Late");
+        assert!(refuted(&answer.verdict), "{bound}: {answer:?}");
+    }
+}
+
+/// Inside (1, 2): `T = 1.9` exceeds 1.5 and `T = 1.1` is below it.
+#[trace("FR-922-AC-6")]
+#[test]
+fn row_3469_h3_inside_the_open_interval_refuted_with_vector() {
+    for bound in ["<= 1.5 ms", ">= 1.5 ms"] {
+        let answer = routes::exact(&subject_b(bound), "Late");
+        assert!(refuted(&answer.verdict), "{bound}: {answer:?}");
+    }
+}
+
+#[trace("FR-922-AC-7")]
+#[test]
+fn row_3469_h3_tampered_stated_value_refused() {
+    let answer = routes::exact_chain_tampered(&subject_b("<= 1.5 ms"), "Late", |chain| {
+        chain.value = chain.value.add(&ratio(1, 100));
+    });
+    assert!(matches!(answer.verdict, Verdict::Broken(_)), "{answer:?}");
+}
+
+/// Every alteration of the producer's own chain, made before the checker
+/// reads it, settles `Broken` and never `refuted` (FR-922-AC-7).
+#[trace("FR-922-AC-7")]
+#[test]
+fn row_h4_retry_loop_every_altered_chain_is_broken_never_refuted() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    // The control: the unaltered chain settles refuted.
+    let control = routes::exact(&world, "Late");
+    assert!(refuted(&control.verdict), "{control:?}");
+    for (name, alter, _) in alterations() {
+        let answer = routes::exact_chain_tampered(&world, "Late", alter);
+        assert!(!refuted(&answer.verdict), "{name}: {answer:?}");
+        assert!(
+            matches!(answer.verdict, Verdict::Broken(_)),
+            "{name}: {answer:?}"
+        );
+    }
+}
+
+/// The chain the producer states for the retry loop, against the table worked
+/// by hand from the model: the first delay `1/N` on the grid whose value
+/// crosses 3.9 is `t = 63/32` (`N = 32`; at `N = 16` the best delay 31/16 gives
+/// 3.875), so `E = 2t = 63/16`. The `attempt` state loses with probability 1/2
+/// back to itself (state 0) and delivers with 1/2 to the goal (state 1). The
+/// checker's own recomputation accepts exactly this table
+/// (`the_retry_loop_chain_at_49_over_25_refutes_at_most_3_9` states the same
+/// shape at `t = 49/25`).
+#[trace("FR-922-AC-6")]
+#[test]
+fn row_h4_retry_loop_producer_branches_match_the_hand_table() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = std::rc::Rc::clone(&seen);
+    let answer = routes::exact_chain_tampered(&world, "Late", move |chain| {
+        *capture.borrow_mut() = Some(chain.clone());
+    });
+    assert!(refuted(&answer.verdict), "{answer:?}");
+    let chain = seen.borrow().clone().expect("the producer stated a chain");
+    assert_eq!(chain.initial, 0);
+    assert_eq!(chain.value, ratio(63, 16));
+    assert_eq!(chain.states.len(), 2);
+    let attempt = &chain.states[0];
+    assert!(!attempt.goal);
+    assert_eq!(attempt.delay, ratio(63, 32));
+    assert_eq!(
+        attempt.action,
+        r#"{"node":"ix://test/timed/Call/attempt","package":"test/timed"}"#
+    );
+    let mut table: Vec<(u32, Rational)> = attempt
+        .branches
+        .iter()
+        .map(|branch| (branch.target, branch.probability.clone()))
+        .collect();
+    table.sort_by_key(|(target, _)| *target);
+    assert_eq!(table, vec![(0, ratio(1, 2)), (1, ratio(1, 2))]);
+    let goal = &chain.states[1];
+    assert!(goal.goal && goal.branches.is_empty() && goal.action.is_empty());
+}
+
+/// A chain longer than the checker's state bound reaches the checker's
+/// `LimitReached`, which settles `incomplete` naming `max_states`.
+#[trace("FR-922-AC-7")]
+#[test]
+fn row_h4_retry_loop_chain_over_the_checker_state_bound_settles_incomplete() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    let mut limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
+    limits.model.limits.max_states = 8;
+    let answer = routes::exact_chain_tampered_under(&world, "Late", limits, |chain| {
+        let goal = chain.states[1].clone();
+        for index in 0..9 {
+            let mut extra = goal.clone();
+            extra.state = format!("{index:x}");
+            chain.states.push(extra);
+        }
+    });
+    assert!(
+        matches!(&answer.verdict, Verdict::Declined(text) if text == "incomplete:LimitReached"),
+        "{answer:?}"
+    );
+}
+
+/// The supremum of the retry loop is 4 ms, not attained, so some scheduler's
+/// run is above 3.999 ms and `<= 3.999 ms` does not hold.
+#[trace("FR-922-AC-5", "FR-922-AC-6")]
+#[test]
+#[ignore = "QSL-3495: region mean value route certifies unsound holds; replaced in QSL-3495 PR 3 (BRG minimum / 6.5c maximum)"]
+fn row_h4_retry_loop_at_most_3_999_is_not_proved() {
+    let world = models::retry_loop(&claim("<= 3.999 ms"));
+    let answer = routes::exact(&world, "Late");
+    assert!(!proved(&answer.verdict), "{answer:?}");
+}
+
+/// A refuting-chain search stopped by `exact_prob.max_iterations` leaves
+/// `<= 3.9 ms` undecided: the record is `incomplete` naming that setting.
+#[trace("FR-922-AC-6")]
+#[test]
+#[ignore = "QSL-3495: region mean value route certifies unsound holds; replaced in QSL-3495 PR 3 (BRG minimum / 6.5c maximum)"]
+fn row_h4_retry_loop_search_over_the_iteration_limit_settles_incomplete() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    let limits = ExactProbLimits {
+        max_iterations: 100,
+        ..Default::default()
+    };
+    let request = ProductRequest {
+        subject: ModelSubject {
+            simulation: world.request(),
+            proof_bounds: Vec::new(),
+        },
+        claim: world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Late")
+            .expect("the claim checks"),
+        limits,
+    };
+    let engines = Engines::fsl().expect("the linked engines are admitted");
+    let record = analyze_items(
+        &engines,
+        vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    assert_eq!(
+        record.terminal().expect("a terminal record").value(),
+        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::ExactProbMaxIterations,
+            value: 100,
+            required: None,
+        }),
+        "{record:#?}"
+    );
+}

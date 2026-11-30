@@ -15,20 +15,21 @@ use std::collections::{HashMap, HashSet};
 
 use filament_checked::node::{NodeKind, Visit};
 use filament_contract_model::{
-    CheckedKeyOrdinal, CheckedNodeId, CheckedOccurrence, CheckedProtocolLocation,
-    CheckedProtocolLocationOrigin, CheckedProtocolSemanticLocation, term_ordinals,
+    term_ordinals, CheckedKeyOrdinal, CheckedNodeId, CheckedOccurrence, CheckedProtocolLocation,
+    CheckedProtocolLocationOrigin, CheckedProtocolSemanticLocation,
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
 use fsl_semantics::check::{
-    BodyTerm, CheckedActivation, CheckedBody, CheckedGraph, CheckedLifetime, CheckedNode,
-    CheckedOrdering, CheckedProtocol, CheckedTerminalMember, LeafTerm, NodeTag, Operator,
+    BodyTerm, CheckedActivation, CheckedBody, CheckedLifetime, CheckedNode, CheckedOrdering,
+    CheckedProtocol, CheckedTerminalMember, LeafTerm, NodeTag, Operator,
 };
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
-use super::{EmitRefusal, checked_occurrence};
+use super::{checked_occurrence, EmitRefusal};
 
 /// The largest integer a JSON number carries exactly.
 pub(super) const MAX_SAFE: u64 = 9_007_199_254_740_991;
@@ -579,7 +580,7 @@ mod tests {
     use super::*;
     use filament_exact::PathSegment;
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-    use fsl_semantics::check::{PackageDeclarations, test_support::ZeroRewardEvaluator};
+    use fsl_semantics::check::{test_support::ZeroRewardEvaluator, PackageDeclarations};
     use ix_trace_rs::trace;
 
     /// A count's retained collection has query and equality operands at

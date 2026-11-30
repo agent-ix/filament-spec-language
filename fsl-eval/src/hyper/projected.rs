@@ -38,10 +38,11 @@
 use std::cell::{Ref, RefCell};
 use std::collections::BTreeSet;
 
+use filament_checked::model::operation::OperationKey;
+use filament_checked::model::temporal::{CheckedFormula, TemporalProfile};
 use filament_exact::{Cancel, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::check::{CheckedFormula, OperationKey, TemporalProfile};
 
 use crate::automaton::{translate_body, AutomatonError, Monitor, PropertyAutomaton, StateId};
 use crate::hyper::joint::{cartesian, Joint, Matched, Options, Reading, Seams};
@@ -49,7 +50,7 @@ use crate::hyper::product::{
     ComponentStep, Halt, HyperFinding, HyperKey, HyperState, HyperTransition, Property,
 };
 use crate::hyper::seam::{HyperLetters, ParameterBinding, StepMatch};
-use crate::simulation::model::{ModelSimState, ModelSystem};
+use crate::simulation::model::{ModelRestoreError, ModelSimState, ModelSystem};
 use crate::simulation::{Expansion, ExpansionStop, TransitionSystem};
 
 /// What [`ProjectedProduct::new`] reads.
@@ -89,6 +90,23 @@ pub struct ProjectedProduct<'r, 's> {
 }
 
 impl<'r, 's> ProjectedProduct<'r, 's> {
+    /// Compact reconstruction metadata for an admitted product state.
+    pub fn reconstruction_data(
+        &self,
+        state: &HyperState,
+    ) -> Result<super::HyperReconstruction, quire_canonical::Error> {
+        super::HyperReconstruction::capture(&self.joint.systems, state)
+    }
+
+    /// Restore an admitted product state without evaluating model successors
+    /// or matching seams again.
+    pub fn restore_reconstruction(
+        &self,
+        reconstruction: &super::HyperReconstruction,
+    ) -> Result<HyperState, ModelRestoreError> {
+        reconstruction.restore(&self.joint.systems, &self.automaton())
+    }
+
     /// Translate the body to its safety automaton and bind the product to its
     /// inputs. The initial states are read by [`Self::start`].
     ///

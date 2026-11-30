@@ -13,8 +13,9 @@
 //! it, so this module restates no wire string but the two fairness kinds
 //! `fsl-route` reads by their literal spelling.
 
+use filament_semantic_value::memory::MemoryModelName;
 use fsl_foundation::bound::DomainKind;
-use fsl_foundation::{MemoryModelName, ReductionKind};
+use fsl_foundation::ReductionKind;
 use fsl_route::{
     descriptor_from_manifest, BackendDescriptor, Candidate, FairnessKindsMember, FairnessLabel,
     ManifestMembers, Mode, ProviderOrigin, RegistrationRefusal,

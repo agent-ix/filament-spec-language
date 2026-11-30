@@ -2,7 +2,7 @@
 //! Shared TC-235 K2 fixture builder used by FSL semantics and evaluator tests.
 
 use fsl_semantics::model::intake::meaning;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 pub(crate) const PACKAGE: &str = "test/orders";
 pub(crate) const BUSINESS: &str = "test/business";

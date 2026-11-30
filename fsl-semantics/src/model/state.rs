@@ -35,6 +35,7 @@ use crate::model::observation::{
     Observation, ObservationLimits, PathStep, SelectedAnchor,
 };
 use filament_checked::key::DeclarationKey;
+use filament_checked::node::EndSide;
 
 /// One complete, closed population state: for each population, its objects
 /// by declared key.
@@ -875,7 +876,7 @@ impl StateModel {
     /// policies, original normalization denials, native wrapper denials, and
     /// failed vector reservation distinctly.
     pub fn from_normalized_models(
-        selections: &[crate::model::domain_package::DomainPackageRef],
+        selections: &[filament_checked::model::domain_package::DomainPackageRef],
         types: TypeEnvironment,
         owners: &Arc<Vec<NormalizedModel>>,
         budget: &mut NativeJoinBudget,
@@ -896,7 +897,7 @@ impl StateModel {
     /// # Errors
     /// The same typed refusals as [`Self::from_normalized_models`].
     pub fn from_normalized_models_shared_types(
-        selections: &[crate::model::domain_package::DomainPackageRef],
+        selections: &[filament_checked::model::domain_package::DomainPackageRef],
         types: &Arc<TypeEnvironment>,
         owners: &Arc<Vec<NormalizedModel>>,
         budget: &mut NativeJoinBudget,
@@ -932,7 +933,7 @@ impl StateModel {
     }
 
     fn from_retained_parts(
-        selections: &[crate::model::domain_package::DomainPackageRef],
+        selections: &[filament_checked::model::domain_package::DomainPackageRef],
         types: StateTypes,
         owners: &Arc<Vec<NormalizedModel>>,
         budget: &mut NativeJoinBudget,
@@ -1085,6 +1086,23 @@ impl StateModel {
             .map(|view| crate::check::lowering::AdmittedModel::from_view(&view.view))
             .collect();
         crate::check::state_clause::population_of(&models, object, &self.types)
+    }
+
+    /// The canonical wire key of an admitted population domain.
+    #[implements("FR-940-AC-54")]
+    pub fn population_domain_key(
+        &self,
+        population: &crate::check::PopulationDomain,
+    ) -> Option<filament_semantic_value::bound::DomainKey> {
+        let member = self.type_key(population.object())?;
+        let member_type = self.views.iter().find_map(|view| {
+            crate::check::lowering::AdmittedModel::from_view(&view.view).model_node_key(member)
+        })?;
+        let ordinal = u32::try_from(population.ordinal).ok()?;
+        Some(filament_semantic_value::bound::DomainKey::Population {
+            member_type,
+            ordinal,
+        })
     }
 
     /// FR-940: the population domains of the selected domain packages whose
@@ -1402,6 +1420,47 @@ impl StateModel {
             .find_map(|view| view.view.type_identities().get(key).cloned())
     }
 
+    /// The admitted object type identities of one selected domain package.
+    #[implements("FR-940-AC-54")]
+    pub fn object_type_identities_for_package(&self, package: &str) -> Option<Vec<EffectiveId>> {
+        let view = self
+            .views
+            .iter()
+            .find(|view| view.view.domain_package().model_selection.identity == package)?;
+        let mut identities = BTreeSet::new();
+        for record in &view.view.domain_package().records {
+            if let DomainPackageRecord::ObjectType(object_type) = record {
+                identities.insert(self.type_identity(&object_type.key)?);
+            }
+        }
+        Some(identities.into_iter().collect())
+    }
+
+    /// The object type at `side` of an admitted model relationship.
+    #[implements("FR-940-AC-54")]
+    pub fn relationship_end_object(
+        &self,
+        relationship: &DeclarationKey,
+        side: EndSide,
+    ) -> Option<EffectiveId> {
+        self.views.iter().find_map(|view| {
+            let record = view
+                .view
+                .domain_package()
+                .records
+                .iter()
+                .find(|record| record.key() == relationship)?;
+            let DomainPackageRecord::Relationship(record) = record else {
+                return None;
+            };
+            let end = match side {
+                EndSide::Source => &record.source,
+                EndSide::Target => &record.target,
+            };
+            self.type_identity(&end.type_identity)
+        })
+    }
+
     /// Borrow an admitted type identity, charging each model-index visit and
     /// declaration text comparison before it occurs.
     ///
@@ -1575,9 +1634,9 @@ impl StateModel {
 mod retained_owner_tests {
     use super::*;
     use crate::model::accounting::{NormalizationChargePoint, NormalizationLimitKind};
-    use crate::model::domain_package::DomainPackageRef;
     use crate::model::intake::package_input;
     use crate::model::observation::admit_current_snapshot_with_provenance;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use ix_trace_rs::trace;
     use serde_json::json;
 

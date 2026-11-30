@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-081 identity boundaries (TC-216 and TC-217).
 
+use filament_checked::model::domain_package::DomainPackageRef;
 use fsl_foundation::IntakeLimits;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRef};
+use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::intake::{admit, package_input, read_domain_package};
 use fsl_semantics::model::normalize::{normalize, EffectiveView, NormalizeOutcome};
 use ix_trace_rs::trace;
@@ -100,7 +101,12 @@ fn an_intervening_package_does_not_change_normalization_results() {
     let stdout = String::from_utf8(output.stdout).expect("test output is UTF-8");
     let child_output = stdout
         .lines()
-        .find_map(|line| line.strip_prefix("FSL_TC217_OUTPUT="))
+        // A single-threaded libtest writes `test <name> ... ` on the same
+        // line, before the child's own output.
+        .find_map(|line| {
+            line.split_once("FSL_TC217_OUTPUT=")
+                .map(|(_, output)| output)
+        })
         .expect("the child emitted its normalized identities");
     assert_eq!(before, child_output);
 }

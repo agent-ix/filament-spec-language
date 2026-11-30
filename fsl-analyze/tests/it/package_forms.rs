@@ -11,16 +11,16 @@ use std::collections::BTreeMap;
 use filament_exact::{LimitKind, Meter, ScalarLimits, Value};
 use fsl_eval::value::{CheckedPackageEvaluation, HoldsAtom, HoldsBinders, ObservationIdentity};
 use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
-use fsl_semantics::check::{FormulaNode, FormulaNodeId, TemporalClauseNode};
+use fsl_semantics::check::{FormulaNode, TemporalClauseNode};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::model::observation::{DocumentRef, ObservationLimits, admit_trace_snapshot};
+use fsl_semantics::model::observation::{admit_trace_snapshot, DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
 
 use crate::analyze_cli_support::{
-    HANDOFF, Workspace, counter_request_with, counter_snapshot, package_selection, request_members,
+    counter_request_with, counter_snapshot, package_selection, request_members, Workspace, HANDOFF,
 };
-use crate::counter::{CONTRACT, document, package_with_mode};
+use crate::counter::{document, package_with_mode, CONTRACT};
 use filament_semantic_value::checking::CheckMode;
 
 /// FR-940-AC-32: direct source and admitted-package calls over the same
@@ -34,7 +34,7 @@ fn package_union_function_call_has_source_charge_logs() {
     use filament_exact::{Meter, Outcome, Value};
     use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
     use fsl_package::{
-        BarePackage, BareSupply, ReadIdentityRows, V2ReadLimits, admit_checked_package,
+        admit_checked_package, BarePackage, BareSupply, ReadIdentityRows, V2ReadLimits,
     };
 
     const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -266,8 +266,11 @@ fn holds_atoms(clause: &TemporalClauseNode) -> Vec<HoldsAtom> {
         .enumerate()
         .filter(|(_, node)| matches!(node, FormulaNode::Holds { .. }))
         .map(|(index, _)| {
-            HoldsAtom::of_source(clause, FormulaNodeId::from_arena_index(index))
-                .expect("a holds atom is a formula use")
+            HoldsAtom::of_source(
+                clause,
+                filament_checked::model::temporal::FormulaNodeId::from_arena_index(index),
+            )
+            .expect("a holds atom is a formula use")
         })
         .collect()
 }
@@ -463,7 +466,7 @@ fn timed_intervals_remain_typed_refusals_for_untimed_model_checking() {
         .temporal_clauses()
         .first()
         .expect("the source declares its timed clause");
-    let occurrence = fsl_foundation::source::provenance::OccurrenceKey::new(
+    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
         source_clause.identity(),
         source_clause.claim().clone(),
     );
@@ -625,7 +628,7 @@ fn document_ref(label: &str) -> DocumentRef {
 fn package_frame_equals_source_frame() {
     use filament_exact::Identifier;
     use fsl_semantics::model::observation::{
-        FrameFacts, OperationFacts, Provisions, admit_frame_invocation,
+        admit_frame_invocation, FrameFacts, OperationFacts, Provisions,
     };
 
     let (_ws, handoff, mut budget) = handoff("package-forms-frame");
@@ -944,7 +947,7 @@ fn package_holds_equals_source_holds_where_undefined() {
 
 /// [`objects`] over any checked graph and domain package input.
 fn admitted_objects(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     packages: &fsl_semantics::model::intake::PackageInput,
     value: i64,
 ) -> ObjectEnvironment {
@@ -976,7 +979,7 @@ fn admit_clause(
     input: fsl_semantics::model::observation::ClauseSelectionInput,
 ) -> fsl_semantics::model::observation::AdmittedObservations {
     use fsl_semantics::model::observation::{
-        ClauseFacts, ClauseSelection, OperationFacts, Provisions, admit_observations,
+        admit_observations, ClauseFacts, ClauseSelection, OperationFacts, Provisions,
     };
     let graph = handoff.compiled.checked().graph();
     let clause = graph.state_clause(name).expect("the clause");
@@ -1209,7 +1212,7 @@ fn the_package_form_of_each_temporal_clause_equals_its_source_form() {
     assert_eq!(clauses.len(), 4);
     for source in clauses {
         let mut form = bare
-            .temporal_clause_form(&fsl_foundation::source::provenance::OccurrenceKey::new(
+            .temporal_clause_form(&filament_semantic_value::provenance::OccurrenceKey::new(
                 source.identity(),
                 source.claim().clone(),
             ))
@@ -1575,10 +1578,15 @@ fn the_port_derives_the_package_footprints_the_source_derives() {
             .iter()
             .enumerate()
             .filter(|(_, node)| matches!(node, FormulaNode::Holds { .. }))
-            .map(|(index, _)| FormulaNodeId::from_arena_index(index));
+            .map(|(index, _)| {
+                filament_checked::model::temporal::FormulaNodeId::from_arena_index(index)
+            });
         for id in holds {
             let atom = HoldsAtom::of_source(clause, id).expect("a holds atom is a formula use");
-            let (condition, _) = clause.condition(id).expect("a holds atom has a condition");
+            let source_id = fsl_semantics::check::FormulaNodeId::from_arena_index(id.index());
+            let (condition, _) = clause
+                .condition(source_id)
+                .expect("a holds atom has a condition");
             let expected = derive_atom_reads(graph, &model, clause.clause().over(), condition)
                 .expect("the source atom reads");
             let read = package

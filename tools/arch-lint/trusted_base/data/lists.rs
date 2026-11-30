@@ -84,7 +84,7 @@ pub(super) const LOOP_PROOF_TYPES: &[&str] = &[
 
 /// R-1 to R-18: the EN-5 profiles and timed routes, through the document,
 /// source and package entries.
-const EN5: &[&str] = &[
+pub(super) const EN5: &[&str] = &[
     "R-1", "R-2", "R-3", "R-4", "R-5", "R-6", "R-7", "R-8", "R-9", "R-10", "R-11", "R-12", "R-13",
     "R-14", "R-15", "R-16", "R-17", "R-18",
 ];
@@ -92,19 +92,15 @@ const ZONE: &[&str] = &[
     "R-22", "R-23", "R-24", "R-25", "R-26", "R-27", "R-28", "R-29", "R-31",
 ];
 
+/// The routes the subject constructors serve: the EN-5 routes and the
+/// witness, undefined and `on each` replay routes R-19 to R-21, all reached
+/// through the subject's methods.
+pub(super) const SUBJECT_ROUTES: &[&str] = &[
+    "R-1", "R-2", "R-3", "R-4", "R-5", "R-6", "R-7", "R-8", "R-9", "R-10", "R-11", "R-12", "R-13",
+    "R-14", "R-15", "R-16", "R-17", "R-18", "R-19", "R-20", "R-21",
+];
+
 pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
-    (
-        "fsl_replay::probability_certificate::document::check_probability_certificate_document",
-        EN5,
-    ),
-    (
-        "fsl_replay::probability_certificate::document::check_probability_certificate_document_as",
-        EN5,
-    ),
-    (
-        "fsl_replay::probability_certificate::document::check_probability_certificate_document_as_with_work_scope",
-        EN5,
-    ),
     (
         "fsl_replay::probability_certificate::source::check_probability_certificate_source",
         EN5,
@@ -112,70 +108,6 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
     (
         "fsl_replay::probability_certificate::source::check_probability_certificate_package",
         EN5,
-    ),
-    (
-        "fsl_replay::probability_certificate::check_claim_exact_reachability",
-        &["R-1"],
-    ),
-    (
-        "fsl_replay::probability_certificate::document::check_cyclic_reward_probability_certificate_observing",
-        &["R-9"],
-    ),
-    (
-        "fsl_replay::probability_certificate::document::check_bounded_fair_probability_certificate_observing",
-        &["R-10"],
-    ),
-    (
-        "fsl_replay::probability_certificate::document::mdp::check_cyclic_mdp_probability_certificate_observing",
-        &["R-6", "R-8", "R-9", "R-11"],
-    ),
-    (
-        "fsl_replay::probability_certificate::document::mdp::check_cyclic_mdp_probability_certificate_with_identity",
-        &["R-6", "R-8", "R-9", "R-11"],
-    ),
-    (
-        "fsl_replay::probability_certificate::document::long_run::check_long_run_probability_certificate_observing",
-        &["R-15", "R-16"],
-    ),
-    (
-        "fsl_replay::probability_certificate::document::long_run::check_long_run_probability_certificate_with_identity",
-        &["R-15", "R-16"],
-    ),
-    (
-        "fsl_replay::probability_certificate::witness::replay_probabilistic_witness",
-        &["R-19"],
-    ),
-    (
-        "fsl_replay::probability_certificate::witness::replay_probabilistic_witness_with_work_scope",
-        &["R-19"],
-    ),
-    (
-        "fsl_replay::probability_certificate::witness::replay_probabilistic_witness_observing",
-        &["R-19"],
-    ),
-    (
-        "fsl_replay::probability_certificate::witness::replay_probabilistic_witness_from_package",
-        &["R-19"],
-    ),
-    (
-        "fsl_replay::probability_certificate::witness::replay_probabilistic_witness_from_package_with_work_scope",
-        &["R-19"],
-    ),
-    (
-        "fsl_replay::probability_certificate::witness::undefined::replay_probabilistic_undefined",
-        &["R-20"],
-    ),
-    (
-        "fsl_replay::probability_certificate::witness::undefined::replay_probabilistic_undefined_with_work_scope",
-        &["R-20"],
-    ),
-    (
-        "fsl_replay::probability_certificate::document::instances::replay_on_each_witness",
-        &["R-21"],
-    ),
-    (
-        "fsl_replay::probability_certificate::document::instances::replay_on_each_witness_with_work_scope",
-        &["R-21"],
     ),
     (
         "fsl_replay::certificate::zone_certificate::check_zone_certificate",
@@ -359,6 +291,9 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::probability_certificate::document::read_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::value_bounds::read_value_bounds_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::write_probability_certificate", "C-1"),
+    ("fsl_replay::probability_certificate::document::write_fair_probability_certificate", "C-1"),
+    ("fsl_replay::probability_certificate::document::fairness::Record::from_canonical_bytes", "C-1"),
+    ("fsl_replay::probability_certificate::document::fairness::Record::new", "C-2"),
     ("fsl_replay::probability_certificate::document::long_run::read_long_run_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::long_run::read_weighted_long_run_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::long_run::write_long_run_probability_certificate", "C-1"),
@@ -370,10 +305,17 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::probability_certificate::document::measure::read_measure_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::value_bounds::read_value_bounds_measure_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::measure::write_measure_probability_certificate", "C-1"),
+    ("fsl_replay::probability_certificate::document::value_bounds::write_value_bounds_certificate", "C-1"),
+    ("fsl_replay::probability_certificate::document::value_bounds::write_value_bounds_measure_certificate", "C-1"),
+    ("fsl_replay::probability_certificate::document::value_bounds::write_value_bounds_proof_document", "C-1"),
     ("fsl_replay::probability_certificate::witness::ProbabilitySubsystemCertificate::from_document", "C-1"),
+    ("fsl_replay::probability_certificate::witness::ProbabilitySubsystemCertificate::from_bytes", "C-1"),
     ("fsl_replay::probability_certificate::witness::ProbabilitySubsystemCertificate::from_long_run", "C-1"),
     ("fsl_replay::probability_certificate::witness::ProbabilitySubsystemCertificate::from_weighted_long_run", "C-1"),
+    ("fsl_replay::probability_certificate::witness::ProbabilitySubsystemCertificate::from_value_bound", "C-2"),
     ("fsl_replay::probability_certificate::document::measure::conditional_measure_probability_certificate", "C-2"),
+    ("fsl_replay::probability_certificate::document::measure::assemble_measure_probability_document", "C-2"),
+    ("fsl_replay::probability_certificate::document::mdp::assemble_probability_proof_document", "C-2"),
     ("fsl_replay::probability_certificate::document::ProbabilityDocumentError::from", "C-4"),
     ("fsl_replay::probability_certificate::document::ProbabilityDocumentIoLimits::default", "C-4"),
     ("fsl_replay::probability_certificate::document::ProbabilityDocumentLimits::for_exact", "C-4"),

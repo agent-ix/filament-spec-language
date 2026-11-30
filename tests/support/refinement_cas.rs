@@ -25,11 +25,12 @@ use fsl_eval::simulation::model::{
 };
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedGraph, CheckedRefinement, PackageDeclarations};
+use fsl_semantics::check::{CheckedRefinement, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, ObservationLimits};
 use fsl_semantics::model::state::{ModelState, StateObject};
+use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value as Json};
 
 pub const SPEC: &str = "example/counter-spec";

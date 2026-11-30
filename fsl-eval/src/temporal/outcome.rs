@@ -2,11 +2,11 @@
 //! What the temporal evaluator returns: an outcome that settles the clause
 //! on the trace, and the typed refusals of a trace it cannot read.
 
+use filament_checked::model::temporal::{FormulaNodeId, TemporalProfile};
 use filament_exact::Incomplete;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::fairness::FairnessConstraint;
-use fsl_semantics::check::{FormulaNodeId, TemporalProfile};
 
 use super::letters::UndefinedCause;
 use super::position::{PositionRefusal, TemporalPosition};

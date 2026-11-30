@@ -27,7 +27,7 @@ use fsl_forms::TypeFormHead;
 use super::super::extent_agreement::{package_declaring, records};
 use super::variant_types::fixture as variant_fixture;
 use super::*;
-use crate::checked_v2::{V2Read, V2ReadRefusal, read_checked_package_v2};
+use crate::checked_v2::{read_checked_package_v2, V2Read, V2ReadRefusal};
 use fsl_foundation::diagnostic::{StageFailure, Staged};
 
 /// FR-108's ConfigVersion unit text and domain package (TC-469), the datum
@@ -176,7 +176,8 @@ impl Fixture {
 /// Quantifiers over a set, a bag and an ordered set, a predicate, a decimal
 /// comparison, and record and tuple values: families no other emit fixture
 /// writes.
-const FORMS_UNIT: &str = "function qs using v(s: Set<Int[0, 9]>[0, 5]): Boolean pure { forall(x in s: x < 5) }\n\
+const FORMS_UNIT: &str =
+    "function qs using v(s: Set<Int[0, 9]>[0, 5]): Boolean pure { forall(x in s: x < 5) }\n\
      function qb using v(s: Bag<Int[0, 9]>[0, 5]): Boolean pure { exists(x in s: x < 5) }\n\
      function qo using v(s: OrderedSet<Int[0, 9]>[0, 5]): Boolean pure { exists(x in s: x < 5) }\n\
      predicate Positive using v(x: Int[0, 9]): Boolean { x > 0 }\n\
@@ -839,6 +840,10 @@ const NOT_EMITTED_BY_QSL: &[(CheckedNodeKind, &str)] = {
     const NO_RECORD_FORM: &str = "lowering's record_form maps only object types, systems interfaces, record value types and variant types to model nodes";
     const NO_TAG: &str = "lowering builds no node of this tag";
     &[
+        (
+            K::Expression(ExpressionForm::ClockPredicate),
+            "FSL lowers no clock-predicate expression node",
+        ),
         (
             K::ScalarType(ScalarTypeForm::ClockReference),
             "FSL lowers no clock-reference type node",
@@ -1678,11 +1683,9 @@ fn a_clause_over_a_third_model_contributes_no_class() {
     let emission = emit_checked(&package).expect("the refinement emits");
     let node = refinement_node(&emission);
     assert!(node["body"].get("class_catalog").is_none(), "{node}");
-    assert!(
-        nodes(&wire(&emission))
-            .iter()
-            .any(|node| node["semantic_form"] == "protocol_clause")
-    );
+    assert!(nodes(&wire(&emission))
+        .iter()
+        .any(|node| node["semantic_form"] == "protocol_clause"));
 }
 
 /// [`catalog_refinement`] with the clause `Local` over the abstract model and
@@ -2139,13 +2142,11 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
         view,
         importer,
     } = import_protocol_dependency(&dependency_unit, &documents[..1], &unit, &documents);
-    assert!(
-        dependency
-            .graph()
-            .protocol_node_keys("Twice")
-            .and_then(|keys| keys.clause.as_ref())
-            .is_some()
-    );
+    assert!(dependency
+        .graph()
+        .protocol_node_keys("Twice")
+        .and_then(|keys| keys.clause.as_ref())
+        .is_some());
     let root_models =
         fsl_semantics::model::intake::package_input(documents.iter().map(Vec::as_slice))
             .expect("concrete model package");
@@ -2318,12 +2319,10 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
     assert_eq!(local_protocol.package(), "test/root");
     let local_protocol_id = local_ids.wire_value(local_protocol).unwrap();
     assert_eq!(local_node["body"]["protocol"], local_protocol_id);
-    assert!(
-        local_node["dependencies"]
-            .as_array()
-            .expect("local dependencies")
-            .contains(&local_protocol_id)
-    );
+    assert!(local_node["dependencies"]
+        .as_array()
+        .expect("local dependencies")
+        .contains(&local_protocol_id));
     let root_wire = wire(&root_emission);
     let root_ids = fsl_semantics::check::wire_id::WireGraph::of_package_value(&root_wire)
         .expect("root structural ids");
@@ -2884,7 +2883,7 @@ fn a_model_refinement_class_catalog_reads_back() {
 /// FR-322's stratified grammar, classified as Leaf, Group, Tuple, Member or
 /// Body by a walk of the emitted JSON (FR-264-AC-2's walk over the families
 /// the corpus covers).
-#[trace("TC-738", "FR-264-AC-2", "TC-416")]
+#[trace("TC-738", "FR-264-AC-2", "TC-416", "FSpec-FR-322-AC-553")]
 #[test]
 fn every_emitted_body_of_the_corpus_is_in_the_stratified_grammar() {
     let mut bodies = 0;
@@ -3010,6 +3009,60 @@ fn every_emitted_body_of_the_corpus_is_in_the_stratified_grammar() {
                             "populations"
                         ]
                     );
+                    continue;
+                }
+                if node["node_tag"] == "correspondence"
+                    && node["semantic_form"] == "model_correspondence"
+                {
+                    // FSpec FR-322-AC-553 defines this compact body as a
+                    // closed form outside the ordinary stratified grammar.
+                    assert_eq!(node["body"]["term"], "model_correspondence");
+                    let body = node["body"].as_object().expect("compact body object");
+                    let mut body_fields = body.keys().map(String::as_str).collect::<Vec<_>>();
+                    body_fields.sort_unstable();
+                    assert_eq!(body_fields, ["literal_types", "members", "term"]);
+
+                    let literal_types = node["body"]["literal_types"]
+                        .as_array()
+                        .expect("literal type table");
+                    assert!(!literal_types.is_empty(), "the type table is nonempty");
+                    // FR-322-AC-553: distinct entries in ascending order of
+                    // each reference's encoded bytes.
+                    let encoded: Vec<_> = literal_types.iter().map(jcs).collect();
+                    assert!(
+                        encoded.windows(2).all(|pair| pair[0] < pair[1]),
+                        "the type table is distinct and in ascending byte order"
+                    );
+                    let nodes = nodes(&written);
+                    for literal_type in literal_types {
+                        assert!(
+                            nodes.iter().any(|candidate| {
+                                candidate["node_id"] == *literal_type
+                                    && candidate["node_tag"] == "scalar_type"
+                            }),
+                            "literal type id resolves to an emitted scalar type: {literal_type}"
+                        );
+                    }
+                    let mut used = std::collections::BTreeSet::new();
+                    for member in node["body"]["members"].as_array().expect("compact members") {
+                        let fields = member.as_object().expect("compact member object");
+                        let mut member_fields =
+                            fields.keys().map(String::as_str).collect::<Vec<_>>();
+                        member_fields.sort_unstable();
+                        assert_eq!(member_fields, ["type_ref", "value"]);
+                        let type_ref = member["type_ref"]
+                            .as_u64()
+                            .expect("type reference is an integer");
+                        assert!(
+                            usize::try_from(type_ref)
+                                .is_ok_and(|index| index < literal_types.len()),
+                            "type reference resolves in the compact table"
+                        );
+                        used.insert(type_ref);
+                    }
+                    // Every index is in range, so as many used indices as
+                    // entries means every entry is used.
+                    assert_eq!(used.len(), literal_types.len(), "every entry is used");
                     continue;
                 }
                 if matches!(
@@ -3480,11 +3533,9 @@ fn population_and_object_rows_read_back() {
         node["occurrences"],
         json!([{"role": "declaration", "ordinal": 0}, {"role": "generated", "ordinal": 0}])
     );
-    assert!(
-        wire(&emitted.emission)
-            .get("refinement_step_rows")
-            .is_none()
-    );
+    assert!(wire(&emitted.emission)
+        .get("refinement_step_rows")
+        .is_none());
     let admitted = read(&emitted);
     assert!(admitted.is_ok(), "the rows read back: {admitted:?}");
 }

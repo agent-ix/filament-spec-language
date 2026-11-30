@@ -12,7 +12,7 @@
 
 #![allow(dead_code, reason = "each test binary uses part of the fixture")]
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 #[path = "tc235_k2.rs"]
 #[allow(dead_code, reason = "this fixture uses part of the shared K2 builder")]
@@ -21,7 +21,7 @@ use serde_json::{Value, json};
     reason = "a test binary also loads the K2 builder directly"
 )]
 mod base;
-pub(crate) use base::{PACKAGE, id};
+pub(crate) use base::{id, PACKAGE};
 
 const NATIVE: &str = "ix://filament/native";
 

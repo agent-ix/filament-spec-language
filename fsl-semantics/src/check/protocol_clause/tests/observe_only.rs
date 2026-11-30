@@ -96,7 +96,8 @@ fn an_observe_only_step_checks() {
         "observe observe sequence Review { check Gate using v { true }; }",
     );
     let source = format!("{}{}", super::HEADER, source);
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("observe-only", "unit.native"),
         "unit.native",
         source.as_bytes(),
@@ -129,7 +130,8 @@ fn an_observe_only_step_checks() {
     assert_eq!(contextual.recommendations.len(), 1);
     assert_eq!(contextual.recommendations[0].role, "observe");
     assert!(contextual.controls.controls.iter().any(|control| {
-        control.kind == fsl_forms::ProtocolNodeKind::Event && control.name == "recommend"
+        control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Event
+            && control.name == "recommend"
     }));
 }
 

@@ -46,7 +46,9 @@ use fsl_eval::fairness::{
     analyze, Analysis, Constraint, EdgeLabel, FairnessError, Graph, Identity, Vertex,
 };
 use fsl_eval::model_subject::{CapacityBinding, ModelInstance, ModelSubject};
-use fsl_eval::simulation::model::{check_model_bounds, ModelFinding, ModelSimState, ModelSystem};
+use fsl_eval::simulation::model::{
+    check_model_bounds, guard_stop, GuardSite, GuardStop, ModelFinding, ModelSimState, ModelSystem,
+};
 use fsl_eval::simulation::protocol::{ProtocolRefusal, ProtocolTarget};
 use fsl_eval::simulation::{
     ExpansionLimit, ExpansionStop, InitialStateRefusal, SubjectSystem, TransitionSystem,
@@ -314,6 +316,10 @@ fn check_with(
         // FSL FR-630: building the abstract initial states from the mapping
         // stopped on a budget, which settles the run V-7 naming it.
         Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::Stopped(stop))) => {
+            #[allow(
+                clippy::needless_update,
+                reason = "fsl-replay may be built with its test-support counts while this crate is not"
+            )]
             let stats = RunStats {
                 #[cfg(feature = "test-support")]
                 generated_model_initial_states: 0,
@@ -327,6 +333,7 @@ fn check_with(
                 bound_limited: 0,
                 message_bound_limited: 0,
                 instance_limited: 0,
+                ..RunStats::default()
             };
             let simulation = &request.concrete.simulation;
             let safety =
@@ -1731,7 +1738,7 @@ impl Run<'_, '_> {
             .concrete
             .state_key(
                 &self.nodes[root_node.product].state,
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
             .map_err(|_| fault("assumption-witness-concrete-initial-has-a-key"))?;
         let (protocol_initial, _) = protocol
@@ -1746,7 +1753,7 @@ impl Run<'_, '_> {
                 .concrete
                 .state_key(
                     &self.nodes[post.product].state,
-                    fsl_foundation::IdentityLimits::default(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
                 )
                 .map_err(|_| fault("assumption-witness-concrete-post-has-a-key"))?;
             let (protocol_post, _) = protocol
@@ -2044,7 +2051,7 @@ impl Run<'_, '_> {
             })?;
             let (post_state, _) = Self::encoding(self.concrete.state_key(
                 &self.nodes[target].state,
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             ))?;
             prefix.push(ModelStep {
                 transition,
@@ -2078,6 +2085,10 @@ impl Run<'_, '_> {
     }
 
     #[implements("FR-126-AC-26")]
+    #[allow(
+        clippy::needless_update,
+        reason = "fsl-replay may be built with its test-support counts while this crate is not"
+    )]
     fn stats(&self) -> RunStats {
         RunStats {
             #[cfg(feature = "test-support")]
@@ -2092,6 +2103,7 @@ impl Run<'_, '_> {
             bound_limited: 0,
             message_bound_limited: 0,
             instance_limited: 0,
+            ..RunStats::default()
         }
     }
 
@@ -2133,10 +2145,10 @@ impl Run<'_, '_> {
         // Equal keys coalesce into the first initial state that has the key;
         // the budget refuses before the remaining states are keyed.
         let initial = admit_initial(states, self.limits.limits.max_states, |_, state| {
-            let (key, _) = Self::encoding(
-                self.concrete
-                    .state_key(&state, fsl_foundation::IdentityLimits::default()),
-            )?;
+            let (key, _) = Self::encoding(self.concrete.state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            ))?;
             keys.push(key.clone());
             Ok::<_, End>((key, state))
         })
@@ -2232,14 +2244,21 @@ impl Run<'_, '_> {
         // A contract conjunction with no value at a reachable concrete state
         // refutes the refinement (ADR-018 UE-6, ADR-020 RE-5), whatever the
         // fairness set reads; only a refused one is undecided below.
-        if let Some(contract) = expansion
-            .findings
-            .iter()
-            .find_map(ModelFinding::undefined_contract)
-        {
+        let undefined = match guard_stop(&expansion.findings) {
+            Some(GuardStop::Undefined(GuardSite::Contract(contract))) => Some(contract),
+            Some(GuardStop::Undefined(GuardSite::Protocol { .. })) => {
+                // A model expansion records no protocol finding.
+                return Err(End::Fault(InternalFault::new(
+                    "refinement-check",
+                    "a-model-expansion-has-no-protocol-finding",
+                )));
+            }
+            Some(GuardStop::Refused) | None => None,
+        };
+        if let Some(contract) = undefined {
             let (bytes, _) = Self::encoding(self.concrete.state_key(
                 &self.nodes[at].state,
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             ))?;
             let position = u64::try_from(self.nodes[at].depth).unwrap_or(u64::MAX);
             let clause = contract.clause.clone();
@@ -2394,10 +2413,10 @@ impl Run<'_, '_> {
         let mut edges = Vec::with_capacity(expansion.successors.len());
         for (transition, state) in expansion.successors {
             let order = Self::encoding(self.concrete.transition_key(&transition))?;
-            let (key, state_key) = Self::encoding(
-                self.concrete
-                    .state_key(&state, fsl_foundation::IdentityLimits::default()),
-            )?;
+            let (key, state_key) = Self::encoding(self.concrete.state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            ))?;
             edges.push((order, key, state_key, Some(transition), state));
         }
         edges.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
@@ -2405,10 +2424,10 @@ impl Run<'_, '_> {
             // ADR-018 SM-4: a terminal state repeats forever, one stutter
             // step that is no model step.
             let state = self.nodes[at].state.clone();
-            let (key, state_key) = Self::encoding(
-                self.concrete
-                    .state_key(&state, fsl_foundation::IdentityLimits::default()),
-            )?;
+            let (key, state_key) = Self::encoding(self.concrete.state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            ))?;
             edges.push((Vec::new(), key, state_key, None, state));
         }
         let mut listed = Vec::with_capacity(edges.len());
@@ -3611,7 +3630,7 @@ impl Run<'_, '_> {
                         .map_err(|_| fault("hidden-counterexample-target-is-retained"))?;
                     let (post, _) = Self::encoding(self.concrete.state_key(
                         &self.nodes[target].state,
-                        fsl_foundation::IdentityLimits::default(),
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
                     ))?;
                     prefix.push(ModelStep {
                         transition: transition.clone(),
@@ -3769,7 +3788,7 @@ impl Run<'_, '_> {
                 Some(transition) => {
                     let (post_state, _) = Self::encoding(self.concrete.state_key(
                         &self.nodes[target].state,
-                        fsl_foundation::IdentityLimits::default(),
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
                     ))?;
                     prefix.push(ModelStep {
                         transition,

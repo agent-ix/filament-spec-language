@@ -158,13 +158,12 @@ pub fn analyze_document(
             .into_iter()
             .map(|spelling| (spelling.to_string(), CompletionKind::GrammarToken)),
     );
-    completion_set.extend(
-        parsed
-            .selections()
-            .profiles
-            .iter()
-            .map(|selection| (selection.alias.clone(), CompletionKind::ProfileAlias)),
-    );
+    completion_set.extend(parsed.selections().profiles.iter().map(|selection| {
+        (
+            selection.selection.alias.clone(),
+            CompletionKind::ProfileAlias,
+        )
+    }));
     completion_set.extend(parsed.selections().imports.iter().filter_map(|selection| {
         selection
             .alias
@@ -227,7 +226,8 @@ pub fn format_document(
     }
     let formatted = fsl_cst::format::format_with_limit(parsed, limits.source_bytes)
         .map_err(fsl_cst::format::FormatRefusal::into_diagnostic)?;
-    let candidate = super::parse_with_catalog(parser,
+    let candidate = super::parse_with_catalog(
+        parser,
         binding.source.clone(),
         parsed.source().path(),
         formatted.as_bytes(),
@@ -318,7 +318,7 @@ fn validate_binding(
     let selected = selected_profiles.is_empty()
         || selected_profiles
             .iter()
-            .any(|selection| selection.identity == binding.profile);
+            .any(|selection| selection.selection.identity == binding.profile);
     if selected && catalog.contains(&binding.profile) {
         return Ok(());
     }
@@ -350,7 +350,8 @@ pub(super) fn validate_catalog_profiles(
     catalog: &ProfileCatalog,
 ) -> Result<(), Box<CompleteDiagnostic>> {
     for selection in &parsed.selections().profiles {
-        let Some((code, cause, message)) = profile_refusal(catalog, &selection.identity) else {
+        let Some((code, cause, message)) = profile_refusal(catalog, &selection.selection.identity)
+        else {
             continue;
         };
         return Err(fsl_cst::diagnostic::error(

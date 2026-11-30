@@ -73,7 +73,7 @@ pub struct CertifiedPosition {
     /// different history are different positions.
     pub history: Vec<u8>,
     /// The abstract states it stands for, as canonical keys, in the order
-    /// [`check_step`] gives them.
+    /// `check_step` gives them.
     pub abstract_states: Vec<StateKey>,
     /// The timed abstract clock-block keys, one per candidate and in the
     /// same order; absent for an untimed abstract model.
@@ -134,7 +134,7 @@ pub struct CertifiedEdge {
     pub transition: Option<ModelTransition>,
     /// The index of the post position in `positions`.
     pub post: u64,
-    /// What [`check_step`] returned for the edge.
+    /// What `check_step` returned for the edge.
     pub taken: Taken,
 }
 
@@ -229,7 +229,7 @@ impl EvaluationOutcome {
     }
 }
 
-/// What [`check_step`] gave an edge it did not pass: FR-149's locus
+/// What `check_step` gave an edge it did not pass: FR-149's locus
 /// `verdict` for `StepFails`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FailedStep {
@@ -581,8 +581,7 @@ pub fn check_simulation_certificate(
         }
     })?;
     for system in [&concrete, &abstract_system] {
-        check_model_bounds(system, BOUND_POSITIONS)
-            .map_err(ClosureRefusal::from_not_simulated)?;
+        check_model_bounds(system, BOUND_POSITIONS).map_err(ClosureRefusal::from_not_simulated)?;
     }
     if concrete.initial_states().is_empty() {
         return Err(ClosureRefusal::NoInitialState.into());
@@ -823,10 +822,10 @@ impl Run<'_, '_> {
         let mut computed = Vec::with_capacity(expansion.successors.len());
         for (transition, state) in expansion.successors {
             let order = Self::encoding(self.concrete.transition_key(&transition))?;
-            let (key, _) = Self::encoding(
-                self.concrete
-                    .state_key(&state, fsl_foundation::IdentityLimits::default()),
-            )?;
+            let (key, _) = Self::encoding(self.concrete.state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            ))?;
             computed.push((order, key, Some(transition), state));
         }
         computed.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));

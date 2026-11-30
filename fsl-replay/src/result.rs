@@ -15,11 +15,11 @@ use filament_exact::{compare_keys, Incomplete, ScalarLimits, Value};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::SuppliedStop;
 use fsl_eval::temporal::{TemporalOutcome, TemporalPosition};
 use fsl_eval::value::ObservationIdentity;
 use fsl_eval::value::StopReport;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::witness::{
     InvocationBinding, RuntimeValuePath, SeparationStep, ValuePathStep, ValuePathSubject,
 };
@@ -1061,7 +1061,12 @@ impl ObservedTemporalResult {
                 Some(actual_locus),
             ) => {
                 actual.at == expected_position
-                    && *locus == fsl_eval::temporal::ObservedLocus::Atom(actual_locus)
+                    && *locus
+                        == fsl_eval::temporal::ObservedLocus::Atom(
+                            filament_checked::model::temporal::FormulaNodeId::from_arena_index(
+                                actual_locus.index(),
+                            ),
+                        )
                     && actual.cause == *cause
             }
             _ => false,
@@ -1924,7 +1929,7 @@ mod tests {
         };
         use crate::witness::{origin, NoPayload, Witness, WitnessEnvelope, WitnessPacket};
         use filament_exact::Identifier;
-        use fsl_foundation::source::provenance::OccurrenceKey;
+        use filament_semantic_value::provenance::OccurrenceKey;
 
         // FR-069: a proof-result envelope for a `Counterexample` Kani run.
         let proof_source = BackendProviderSource {

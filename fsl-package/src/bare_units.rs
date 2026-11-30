@@ -15,7 +15,7 @@ use filament_contract_model::{
 use filament_exact::{Integer, NodeKey, Rational};
 use filament_semantic_value::quantity::UnitTable;
 use fsl_semantics::value::{
-    DimensionPreimage, NodeOwner, OwnerSelection, OwnerSubject, UnitPreimage, admit_unit_graph,
+    admit_unit_graph, DimensionPreimage, NodeOwner, OwnerSelection, OwnerSubject, UnitPreimage,
 };
 use ix_trace_rs::implements;
 
@@ -322,9 +322,9 @@ pub(crate) fn read_unit_table(
 pub(crate) fn world_units(
     package: &crate::bare::BarePackage<'_>,
 ) -> Result<UnitTable, UnitDefinitionRefusal> {
-    use UnitDefinitionRefusal::{Disagreement, Graph};
     use filament_contract_model::{CheckedDimensionOperand, CheckedNodeKind, CheckedTerm};
     use fsl_semantics::check::EquivalenceClasses;
+    use UnitDefinitionRefusal::{Disagreement, Graph};
 
     let mut dimensions = std::collections::BTreeMap::new();
     let mut units = std::collections::BTreeMap::new();
@@ -627,14 +627,14 @@ mod tests {
     #[test]
     fn a_package_equivalence_resolves_its_admitted_direct_dependency() {
         use filament_contract_model::{
-            CheckedDeclaredNodeId, CheckedDependencySelection, CheckedDimensionOperand,
-            CheckedNodeId, CheckedNodeKind, CheckedNodePathSegment, CheckedOccurrence,
-            CheckedOccurrenceRole, CheckedPackageEvidence, CheckedPackageNodeRef,
-            CheckedPackageSidecarsRef, CheckedPackageSourceCorrespondenceRef, CheckedTerm,
-            NominalBody, ScalarTypeForm, encode_checked_package_v2,
+            encode_checked_package_v2, CheckedDeclaredNodeId, CheckedDependencySelection,
+            CheckedDimensionOperand, CheckedNodeId, CheckedNodeKind, CheckedNodePathSegment,
+            CheckedOccurrence, CheckedOccurrenceRole, CheckedPackageEvidence,
+            CheckedPackageNodeRef, CheckedPackageSidecarsRef,
+            CheckedPackageSourceCorrespondenceRef, CheckedTerm, NominalBody, ScalarTypeForm,
         };
         use filament_exact::{Meter, Outcome, Quantity, ScalarLimits, UnitId};
-        use filament_semantic_value::quantity::{QuantityTarget, convert_quantity};
+        use filament_semantic_value::quantity::{convert_quantity, QuantityTarget};
         use fsl_semantics::library::LibraryName;
         let (dependency_emission, dependency) = admitted_units(
             "time-library",

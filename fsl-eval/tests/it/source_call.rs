@@ -14,9 +14,10 @@ use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 use fsl_eval::execution::{ExecuteLimits, ExecuteRequest, ExecuteSelection, SuppliedBackends};
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{BodyTerm, CheckCause, CheckedGraph, LawRole, PackageDeclarations};
+use fsl_semantics::check::{BodyTerm, CheckCause, LawRole, PackageDeclarations};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::{admit_integer_division, DefinitionRole};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -42,7 +43,8 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
 #[test]
 fn a_function_compiled_from_source_is_called_by_name() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         UNIT.as_bytes(),
@@ -250,7 +252,8 @@ fn package_with_truncating_division(declarations: &str) -> CheckedPackage {
          profile v = \"filament.value.complete/v1\";\n\
          {declarations}\n"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -293,7 +296,8 @@ fn package_of_with_mode(declarations: &str, mode: CheckMode) -> CheckedPackage {
          profile v = \"filament.value.complete/v1\";\n\
          {declarations}\n"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -406,7 +410,8 @@ fn operator_declarations(body: &str, parameters: &str, result: &str) -> PackageD
          profile v = \"filament.value.complete/v1\";\n\
          function op using v({parameters}): {result} pure {{ {body} }}\n"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "division"),
         "division.native",
         text.as_bytes(),
@@ -734,7 +739,8 @@ fn state_only_and_complete_clause_slash_keep_the_rational_context_explicit() {
                  object O {{ operation f(): Boolean; }}\n\
                  {clause} {{ {body} }}\n"
             );
-            let parsed = fsl_cst::parse(&qsl3309_parser_context,
+            let parsed = fsl_cst::parse(
+                &qsl3309_parser_context,
                 fsl_foundation::SourceIdentity::new("a", "state-division"),
                 "state-division.native",
                 text.as_bytes(),

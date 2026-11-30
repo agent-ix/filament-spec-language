@@ -3,15 +3,16 @@
 
 use std::collections::HashMap;
 
-use super::{EmitRefusal, checked_occurrence};
+use super::{checked_occurrence, EmitRefusal};
 use filament_contract_model::CheckedNodeId;
 use filament_contract_model::{
     CapabilityKind, CheckedOccurrenceRole, DomainKey, DomainKind, RequirementExtent,
     RequirementItemRow,
 };
 use filament_exact::NodeKey;
-use fsl_semantics::check::{Capability, CheckedGraph};
+use fsl_semantics::check::Capability;
 use fsl_semantics::family::ClaimExtent;
+use fsl_semantics::CheckedGraph;
 
 pub(super) fn rows(
     graph: &CheckedGraph,
@@ -45,7 +46,7 @@ pub(super) fn rows(
         };
         if domains.len() != 1
             || !domains.iter().any(|(domain, kind)| {
-                matches!(domain, fsl_foundation::bound::DomainKey::Node { node, path }
+                matches!(domain, filament_semantic_value::bound::DomainKey::Node { node, path }
                 if node == occurrence.node() && path.is_empty())
                     && kind == fsl_foundation::bound::DomainKind::InfiniteTrace
             })

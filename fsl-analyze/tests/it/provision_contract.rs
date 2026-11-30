@@ -7,6 +7,8 @@
 //! wire projection remain integration obligations, not coverage claimed here.
 
 use filament_exact::Cancel;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
     analyze, AnalyzeLimits, AnalyzeRefusal, AnalyzeRequest, ClaimItem, ClaimRefusal, ClauseLimits,
     Counterexample, DeadlineSupply, Engines, ItemForm, ItemOptions, NegotiatedItem,
@@ -15,7 +17,6 @@ use fsl_analyze::analyze::{
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use fsl_analyze::provider;
 use fsl_foundation::diagnostic::StageFailure;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue};
 use fsl_route::request::ExtentClassification;
@@ -721,8 +722,7 @@ fn exact_refutation_retains_the_reproduced_path_set_through_both_entries() {
     assert_eq!(outcome.records, served.records);
     assert_eq!(outcome.records[0].value(), &TerminalValue::Refuted);
     assert!(outcome.records[0].exact_certificate().is_none());
-    let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation)
-        .expect("the checked subject admits");
+    let subject = world.checker();
     let expected_mass = filament_exact::Rational::new(
         filament_exact::Integer::from(1_i64),
         filament_exact::Integer::from(25_i64),
@@ -739,18 +739,17 @@ fn exact_refutation_retains_the_reproduced_path_set_through_both_entries() {
         let evidence = token.evidence();
         assert_eq!(
             evidence.item,
-            fsl_replay::probabilistic_claim_identity(world.claim("Likely"))
+            claim_identity(world.claim("Likely"))
                 .expect("the producer-owned claim has its checked identity")
         );
-        let replay = fsl_replay::replay_probabilistic_witness(
-            &world.package,
-            &system,
-            &evidence.item,
-            evidence,
-            &ExactProbLimits::default(),
-            &Cancel::new(),
-        )
-        .expect("the retained witness replays on the operation's checked subject");
+        let replay = subject
+            .replay_witness(
+                &evidence.item,
+                evidence,
+                &ExactProbLimits::default(),
+                &Cancel::new(),
+            )
+            .expect("the retained witness replays on the operation's checked subject");
         let fsl_replay::ProbabilityWitnessReplay::Reproduced(replayed) = replay else {
             panic!("the retained witness must independently reproduce the same refutation")
         };

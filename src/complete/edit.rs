@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use ix_trace_rs::implements;
-use fsl_cst::{
-    CompleteCause, CompleteCode, CompleteDiagnostic, HostCause, Limits, ParsedSource,
-};
 use super::CompleteParser;
+use fsl_cst::{CompleteCause, CompleteCode, CompleteDiagnostic, HostCause, Limits, ParsedSource};
 use fsl_foundation::selection::ProfileCatalog;
 use fsl_foundation::{Phase, SourceIdentity, Span, SyntaxLimit};
+use ix_trace_rs::implements;
 
 /// One UTF-8-boundary-preserving source replacement.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -182,6 +180,8 @@ fn apply_edits_selected(
     if let Some(catalog) = catalog {
         parser.parse_with_catalog(new_identity, source.path(), &bytes, catalog, limits)
     } else {
-        parser.context.parse(new_identity, source.path(), &bytes, limits)
+        parser
+            .context
+            .parse(new_identity, source.path(), &bytes, limits)
     }
 }

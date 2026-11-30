@@ -2,8 +2,8 @@
 //! Typed projection of FR-081 model-correspondence flat terms (FR-400-AC-14).
 
 use filament_contract_model::{
-    CheckedModelCorrespondenceMember, CheckedNodeId, CheckedNodeKind, CheckedNodeTag,
-    CheckedPackageV2, CheckedTerm, LiteralKind, ScalarTypeForm,
+    CheckedModelCorrespondenceMember, CheckedNodeKind, CheckedNodeTag, CheckedPackageV2,
+    CheckedTerm, LiteralKind, ScalarTypeForm,
 };
 use filament_exact::{EffectiveId, OriginalDeclarationKey};
 use fsl_semantics::model::key::{
@@ -13,11 +13,12 @@ use fsl_semantics::model::links::Links;
 use fsl_semantics::model::normalize::ViewEntry;
 use ix_trace_rs::implements;
 
-/// Read the admitted `correspondence/model_correspondence` compact literal
-/// table. Each body starts with a row count, followed by the closed preimage
-/// grammar documented by the writer.
-#[implements("FR-400-AC-14")]
+/// Read the admitted `correspondence/model_correspondence` scalar sequences.
+/// Members index a closed literal-type table; the referenced scalar type
+/// determines whether each value is a text or integer in the preimage grammar.
+/// Only admitted model-correspondence nodes are considered.
 #[ix_trace_rs::string_edge]
+#[implements("FR-400-AC-14", "FSpec-FR-322-AC-553")]
 pub(super) fn read(package: &CheckedPackageV2) -> Result<Vec<EffectiveDeclarationPreimage>, ()> {
     let mut rows = Vec::new();
     for node in package.graph().nodes() {
@@ -33,10 +34,17 @@ pub(super) fn read(package: &CheckedPackageV2) -> Result<Vec<EffectiveDeclaratio
         else {
             return Err(());
         };
+        let literal_kinds = literal_types
+            .iter()
+            .map(|type_id| match package.node_kind(type_id).ok_or(())? {
+                CheckedNodeKind::ScalarType(ScalarTypeForm::Integer) => Ok(LiteralKind::Integer),
+                CheckedNodeKind::ScalarType(ScalarTypeForm::Text) => Ok(LiteralKind::Text),
+                _ => Err(()),
+            })
+            .collect::<Result<Vec<_>, ()>>()?;
         let mut cursor = Cursor {
-            package,
-            literal_types,
             members,
+            literal_kinds: &literal_kinds,
             at: 0,
         };
         let mut model_rows = Vec::new();
@@ -74,43 +82,37 @@ pub(super) fn read(package: &CheckedPackageV2) -> Result<Vec<EffectiveDeclaratio
 }
 
 struct Cursor<'a> {
-    package: &'a CheckedPackageV2,
-    literal_types: &'a [CheckedNodeId],
     members: &'a [CheckedModelCorrespondenceMember],
+    literal_kinds: &'a [LiteralKind],
     at: usize,
 }
 
 impl Cursor<'_> {
-    fn next(&mut self) -> Result<(&CheckedModelCorrespondenceMember, LiteralKind), ()> {
-        let member = self.members.get(self.at).ok_or(())?;
+    fn next(&mut self) -> Result<(LiteralKind, &CheckedModelCorrespondenceMember), ()> {
+        let term = self.members.get(self.at).ok_or(())?;
         self.at += 1;
-        let type_ref = usize::try_from(member.type_ref).map_err(|_| ())?;
-        let type_id = self.literal_types.get(type_ref).ok_or(())?;
-        let kind = match self.package.node_kind(type_id).ok_or(())? {
-            CheckedNodeKind::ScalarType(ScalarTypeForm::Text) => LiteralKind::Text,
-            CheckedNodeKind::ScalarType(ScalarTypeForm::Integer) => LiteralKind::Integer,
-            _ => return Err(()),
-        };
-        Ok((member, kind))
+        let type_ref = usize::try_from(term.type_ref).map_err(|_| ())?;
+        let kind = *self.literal_kinds.get(type_ref).ok_or(())?;
+        Ok((kind, term))
     }
 
     fn text(&mut self) -> Result<String, ()> {
-        let (member, kind) = self.next()?;
+        let (kind, literal) = self.next()?;
         if kind != LiteralKind::Text {
             return Err(());
         }
-        member.value.as_str().map(str::to_owned).ok_or(())
+        literal.value.as_str().map(str::to_owned).ok_or(())
     }
 
     fn integer(&mut self) -> Result<usize, ()> {
-        let (member, kind) = self.next()?;
+        let (kind, literal) = self.next()?;
         if kind != LiteralKind::Integer {
             return Err(());
         }
-        member
+        literal
             .value
             .as_str()
-            .or_else(|| member.value.number_text())
+            .or_else(|| literal.value.number_text())
             .ok_or(())?
             .parse()
             .map_err(|_| ())

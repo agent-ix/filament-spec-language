@@ -2,7 +2,8 @@
 //! Production settlement of an SMT temporal proof through FSL's FR-314 checker.
 
 use filament_exact::Cancel;
-use fsl_foundation::{BackendId, RequestIndex, source::provenance::OccurrenceKey};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::{BackendId, RequestIndex};
 pub use fsl_replay::SolverStatus;
 use fsl_replay::{
     CertificateCheckLimits, CertificateRequest, CrossCheckRun, ModelCheckItem, SmtProofOutcome,

@@ -24,14 +24,14 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    BindingValue, BodyTerm, Bound, BoundedMeasure, CheckCause, CheckedGraph, CheckingLimitKind,
-    Confidence, Event, GroupMember, LeafTerm, MemberTerm, Owner, PackageDeclarations,
-    PreconditionSite, ProbForm, ProbScheduler, ProbabilisticCause, ReachTarget, Reward,
-    RewardEvaluationFailure, RewardEvaluator, SemanticCheckRefusal, SemanticNode, WeightOwner,
-    Weighting,
+    BindingValue, BodyTerm, Bound, BoundedMeasure, CheckCause, CheckingLimitKind, Confidence,
+    Event, GroupMember, LeafTerm, MemberTerm, Owner, PackageDeclarations, PreconditionSite,
+    ProbForm, ProbScheduler, ProbabilisticCause, ReachTarget, Reward, RewardEvaluationFailure,
+    RewardEvaluator, SemanticCheckRefusal, SemanticNode, WeightOwner, Weighting,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -232,11 +232,26 @@ fn service_document_with_parameter_type(
         ],
         &["phase", "attempts"],
     );
+    let clause_ids: Vec<_> = requires
+        .iter()
+        .enumerate()
+        .map(|(position, _)| format!("AttemptRequires{position}"))
+        .collect();
     let clauses: Vec<Value> = requires
         .iter()
-        .map(|text| json!({"language": "quire", "text": text, "origin": attempt["origin"].clone()}))
+        .zip(&clause_ids)
+        .map(|(text, clause_id)| {
+            let node = format!("Server/{clause_id}");
+            json!({
+                "identity": id(&node),
+                "language": "quire",
+                "clauseId": clause_id,
+                "text": text,
+                "origin": generated(&node),
+            })
+        })
         .collect();
-    attempt["pre"] = json!(clauses);
+    attempt["pre"] = json!(clause_ids);
     let operations: Vec<Value> = [
         operation("request", vec![], &["phase", "attempts"]),
         attempt,
@@ -255,6 +270,7 @@ fn service_document_with_parameter_type(
                 wire_field(&id("Server/attempts"), "attempts", &id("Attempts"), "required", 1),
             ],
             "operations": operations,
+            "clauses": clauses,
             "relationships": [],
         }),
     );
@@ -368,7 +384,8 @@ fn assemble_over(document: &[u8], body: &str) -> PackageDeclarations {
         fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
     })
     .unwrap_or_else(|failure| panic!("a kept operation clause does not parse: {failure:?}"));
-    let raw = fsl_cst::parse(&qsl3309_parser_context,
+    let raw = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-620"),
         "unit.native",
         unit.as_bytes(),
@@ -918,7 +935,8 @@ fn exact_values_are_bounded_as_written() {
 fn a_bare_negative_weight_is_refused_at_s1() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let (unit, _) = service_unit("random Server::attempt(d) ~ { 1: -1 };");
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-620"),
         "unit.native",
         unit.as_bytes(),

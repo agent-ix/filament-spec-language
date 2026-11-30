@@ -11,6 +11,7 @@
 use crate::derived_request_support::{counter_body, settled, written};
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
     analyze_items, derived_model_item, derived_zone_item, AnalyzeItem, AnalyzeRecord,
     DerivedItemMismatch, Engines, TimedItem,
@@ -21,7 +22,6 @@ use fsl_analyze::zone_check::{ZoneCheckItem, ZoneCheckLimits, ZoneCheckRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{PopulationUniverse, TimedSystem, DEFAULT_MAX_CLOCKS};
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::node_occurrence;

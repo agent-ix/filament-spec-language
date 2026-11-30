@@ -13,7 +13,7 @@ use filament_exact::{Meter, Outcome, ScalarLimits, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_package::{CheckedPackage, SlotSelectionFailure, SourceOperationClause};
-use fsl_semantics::check::{CheckedGraph, PackageDeclarations};
+use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, package_input, PackageInput};
 use fsl_semantics::model::observation::{
@@ -21,6 +21,7 @@ use fsl_semantics::model::observation::{
     ClauseSelectionInput, DocumentProvision, DocumentRef, ObservationLimits, OperationFacts,
     Provisions, SelectedAnchor, SelectedObject,
 };
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
@@ -296,7 +297,7 @@ fn document_ref(label: &str) -> DocumentRef {
 impl Unit {
     /// The twin over `extra` declarations after the shared clauses.
     fn new(twin: Twin, extra: &str) -> Self {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let (packages, selection, objects, ty) = match twin {
             Twin::Source => (PackageInput::new(), "", OBJECTS, ""),
             Twin::Mixed => (
@@ -318,7 +319,8 @@ impl Unit {
              {selection}{objects}{}{extra}\n",
             clauses(ty),
         );
-        let parsed = fsl_cst::parse(&qsl3309_parser_context,
+        let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("test", "tc-1408"),
             "unit.native",
             text.as_bytes(),

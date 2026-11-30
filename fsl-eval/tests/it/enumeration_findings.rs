@@ -6,11 +6,11 @@
 
 use filament_exact::{Meter, NodeKey, ScalarLimits, ValueType};
 use filament_semantic_value::declaration::TypeEnvironment;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::{
     enumerate_request, EnumerationBounds, EnumerationEnd, EnumerationRequest, Expansion,
     ExpansionStop, TransitionSystem, CANCELLED_STOP,
 };
-use fsl_foundation::IdentityLimits;
 use ix_trace_rs::trace;
 use quire_canonical::FixedShape;
 use serde::Serialize;

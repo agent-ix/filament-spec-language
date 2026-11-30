@@ -13,12 +13,12 @@
 //! whose terminal state stutters the last real letter for ever.
 
 use filament_exact::{Meter, Origin, Role};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{BoundedState, BoundedTranslation, StateContext};
 use fsl_eval::temporal::{
     evaluate, AtomReading, CaptureReading, LetterStop, TemporalLetters, TemporalOutcome,
     TemporalPosition, TemporalTrace,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_semantics::check::{FormulaNodeId, SCALAR_LIMITS_UNLIMITED};
 use ix_trace_rs::trace;
 

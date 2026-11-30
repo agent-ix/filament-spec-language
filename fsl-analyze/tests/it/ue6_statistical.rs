@@ -4,7 +4,9 @@
 //! proved or accepted, even one decided before that state.
 
 use filament_semantic_value::checking::CheckMode;
-use fsl_replay::statistical::{Decision, StatisticalMethod, UndecidedCause};
+use fsl_replay::statistical::{
+    Decision, SampledWitnessReplay, StatisticalMethod, UndecidedCause, WitnessValue,
+};
 use fsl_replay::UndefinedLocus;
 use ix_trace_rs::trace;
 
@@ -93,4 +95,58 @@ fn ue6_statistical_refused_guard_stays_an_undecided_successor() {
         panic!("one test: {:?}", verdict.tests);
     };
     assert!(test.undefined.is_none(), "{:?}", test.undefined);
+}
+
+/// FR-193-AC-4: the model-origin witness of FR-189-AC-21 is kept with the
+/// undefined contract `CanInc` and replays `Reproduced` with the same locus.
+#[trace("FR-193-AC-4")]
+#[test]
+fn ue6_statistical_model_origin_witness_replays() {
+    let claim = "probabilistic Safe using ev on M over (c: M::Cell) under Even on origin \
+         with alpha 0.01, beta 0.01, indifference 0.1 \
+         { probability >= 0.5 [ always[0,2] holds(c.v >= 0) ] }";
+    let world = world(claim);
+    let verdict = crate::statistical_model::decided(&world, "Safe", StatisticalMethod::Okamoto);
+    let [witness] = &verdict.witnesses[..] else {
+        panic!("one kept witness: {:?}", verdict.witnesses);
+    };
+    let WitnessValue::Undefined(evaluation) = &witness.value else {
+        panic!("an undefined witness: {:?}", witness.value);
+    };
+    assert!(
+        matches!(&evaluation.site.locus, UndefinedLocus::Contract(clause) if clause == "CanInc"),
+        "{:?}",
+        evaluation.site.locus
+    );
+    let replayed =
+        crate::statistical_witness_support::replay(&world, "Safe", &verdict.provenance, witness);
+    assert_eq!(replayed, Ok(SampledWitnessReplay::Reproduced));
+}
+
+/// FR-189-AC-21, regenerative method: a long-run walk whose step reaches the
+/// state with no `inc` guard value is Rejected with that contract, as the
+/// bounded walk is. The regeneration walk's `Ended::Contract` arms are
+/// expected unreachable (the expansion error is matched first); this test
+/// stays either way.
+#[trace("FR-189-AC-21")]
+#[test]
+fn ue6_statistical_regeneration_walk_through_the_state() {
+    let claim = "probabilistic Safe using ev on M over (c: M::Cell) under Even on origin \
+         with alpha 0.01, beta 0.01, indifference 0.1 \
+         { long_run_fraction holds(c.v >= 0) >= 0.5 }";
+    let verdict = crate::statistical_model::decided(
+        &world(claim),
+        "Safe",
+        StatisticalMethod::Regenerative { min_cycles: 10 },
+    );
+    assert_eq!(verdict.decision, Decision::Rejected);
+    let [test] = &verdict.tests[..] else {
+        panic!("one test: {:?}", verdict.tests);
+    };
+    let undefined = test.undefined.as_ref().expect("the undefined contract");
+    assert!(
+        matches!(&undefined.evaluation.site.locus, UndefinedLocus::Contract(clause) if clause == "CanInc"),
+        "{:?}",
+        undefined.evaluation.site.locus
+    );
 }

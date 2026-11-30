@@ -5,8 +5,9 @@
 use super::{handoff_identities_refusal, handoff_join_refusal, HandoffSupply, ReplayRefusal};
 use crate::execute::PackageReadRefusal;
 use filament_contract_model::{
-    encode_checked_package_v2, CheckedDependencySelection, CheckedPackageSidecarsRef,
-    CheckedPackageSourceCorrespondenceRef, CheckedPackageV2, NativeJoinBudget,
+    encode_checked_package_v2, CheckedDependencySelection, CheckedPackageRefusalCause,
+    CheckedPackageSidecarsRef, CheckedPackageSourceCorrespondenceRef, CheckedPackageV2,
+    NativeJoinBudget,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::diagnostic::Code;
@@ -131,7 +132,7 @@ fn selecting(name: &str, selected: &str) -> DependencyArtifact {
     let bytes = encode_checked_package_v2(
         package.name(),
         &lock,
-        package.graph(),
+        &package.graph().to_owned_wire(),
         CheckedPackageSourceCorrespondenceRef {
             source_map: package.source_map(),
             refinement_step_rows: None,
@@ -330,27 +331,45 @@ fn an_artifact_named_as_the_root_refuses() {
     }
 }
 
-/// A root whose lock selects its own name refuses.
-#[trace("TC-1331", "FR-531-AC-59")]
+/// The strict reader's refusal of a closure holding the root's own name
+/// reaches the replay: FSpec FR-322-AC-551's code, cause and `pointer`.
+fn assert_cycle(outcome: Result<usize, ReplayRefusal>, pointer: &str, case: &str) {
+    let Err(ReplayRefusal::CatalogPackage(refusal)) = &outcome else {
+        panic!("{case}: {outcome:?}");
+    };
+    assert_eq!(refusal.code, Code::InvalidPackage, "{case}");
+    assert_eq!(
+        refusal.cause,
+        Some(CheckedPackageRefusalCause::DefinitionCycle),
+        "{case}"
+    );
+    assert_eq!(refusal.pointer.as_deref(), Some(pointer), "{case}");
+}
+
+/// A root whose lock selects its own name is an import cycle, though an
+/// artifact of that name is supplied.
+#[trace("TC-1331", "FR-531-AC-63")]
 #[test]
 fn a_root_selecting_its_own_name_refuses() {
     let control = admit(&selecting("root", "dep"), &[library(2)]);
     assert!(matches!(control, Ok(1)), "{control:?}");
-    assert_refuses(
+    assert_cycle(
         admit(&selecting("dep", "dep"), &[library(2)]),
+        "/lock/dependency_selections/0",
         "the root selects its own name",
     );
 }
 
 /// The same refusal holds when a selected library selects the root's name.
-#[trace("TC-1331", "FR-531-AC-59")]
+#[trace("TC-1331", "FR-531-AC-63")]
 #[test]
 fn a_library_selecting_the_root_name_refuses() {
     let closure = [library(2), selecting("mid", "dep")];
     let control = admit(&selecting("root", "mid"), &closure);
     assert!(matches!(control, Ok(2)), "{control:?}");
-    assert_refuses(
+    assert_cycle(
         admit(&selecting("dep", "mid"), &closure),
+        "/lock/dependency_selections/0/lock/dependency_selections/0",
         "a library selects the root's name",
     );
 }

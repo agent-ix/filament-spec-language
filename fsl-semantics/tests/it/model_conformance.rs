@@ -4,6 +4,7 @@
 //! meter and the actual normalized qualify/inherit facts.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
@@ -13,10 +14,11 @@ use fsl_semantics::model::conformance::{
     RedefinitionTargetOutcome,
 };
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, FieldMemberRecord, Multiplicity,
-    ObjectTypeRecord, OperationEffect, OperationMemberRecord, OperationParameterRecord,
-    OperationResult, ScalarTypeRecord, ScalarValueDomain, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
+    OperationEffect, OperationMemberRecord, OperationParameterRecord, OperationResult,
+    ScalarTypeRecord, ScalarValueDomain, ValueTypeRef,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::key::{EffectiveId, RULE_REDEFINE};
 use fsl_semantics::model::normalize::{
@@ -527,31 +529,26 @@ fn operation_parameter_presence_is_kept_under_redefinition() {
 /// Finds the effective TYPE entry (no owner) declared with original identity
 /// `identity` — mirrors `tests/model_normalization.rs`'s own helper, which
 /// this integration-test binary cannot import directly.
-fn find_type<'a>(view: &'a EffectiveView, identity: &str) -> &'a ViewEntry {
+fn find_type(view: &EffectiveView, identity: &str) -> ViewEntry {
     view.declarations()
         .iter()
-        .find(|entry| {
-            entry.preimage.owner_effective_type.is_none()
-                && entry.preimage.original.node == identity
-        })
+        .find(|entry| entry.owner_effective_type().is_none() && entry.original().node == identity)
         .unwrap_or_else(|| panic!("no effective type {identity} in {view:?}"))
+        .to_entry()
 }
 
 /// Finds the effective MEMBER entry declared with original identity
 /// `original_identity` under owner effective type `owner`, regardless of its
 /// `visible` bit — phase 4 retains hidden entries in the view.
-fn find_member<'a>(
-    view: &'a EffectiveView,
-    owner: &EffectiveId,
-    original_identity: &str,
-) -> &'a ViewEntry {
+fn find_member(view: &EffectiveView, owner: &EffectiveId, original_identity: &str) -> ViewEntry {
     view.declarations()
         .iter()
         .find(|entry| {
-            entry.preimage.owner_effective_type.as_ref() == Some(owner)
-                && entry.preimage.original.node == original_identity
+            entry.owner_effective_type().as_ref() == Some(owner)
+                && entry.original().node == original_identity
         })
         .unwrap_or_else(|| panic!("no member {original_identity} owned by {owner:?} in {view:?}"))
+        .to_entry()
 }
 
 /// A compatible field redefinition (FR-151's own variance rule admits it)
@@ -655,9 +652,7 @@ fn r01_a_compatible_field_redefinition_yields_one_effective_member_with_complete
     let visible_members_at_b: Vec<_> = view
         .declarations()
         .iter()
-        .filter(|entry| {
-            entry.preimage.owner_effective_type.as_ref() == Some(&owner_b) && entry.visible
-        })
+        .filter(|entry| entry.owner_effective_type().as_ref() == Some(&owner_b) && entry.visible())
         .collect();
     assert_eq!(
         visible_members_at_b.len(),
@@ -1247,7 +1242,8 @@ fn a_wide_domain_and_a_literal_above_i64_max_are_decided_exactly() {
         )
         .expect("actual private normalization owner");
         let built = parse_and_build(&unit);
-        let raw = fsl_cst::parse(&qsl3309_parser_context,
+        let raw = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("test", "tc-911"),
             "unit.native",
             unit.as_bytes(),

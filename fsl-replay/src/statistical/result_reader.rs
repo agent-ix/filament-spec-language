@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checked-claim validation for the FR-410 statistical result bound.
 
-use std::sync::OnceLock;
-
 use ix_trace_rs::implements;
+use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{Decision, VerdictBound};
+use super::{Decision, UndecidedCause, VerdictBound};
 use crate::shared_wire::ProbabilisticBound;
 
 /// Why a statistical result's claim bound could not be trusted.
@@ -117,71 +116,65 @@ pub fn read_statistical_verdict(
     Ok(StatisticalVerdictRead { decision, bound })
 }
 
+/// The FR-410 `decision` member; an undecided one carries its `cause`.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum DecisionWire {
+    Accepted,
+    Rejected,
+    Undecided { cause: UndecidedCause },
+}
+
 #[implements("FR-192-AC-9")]
 fn read_decision(value: &Value) -> Option<Decision> {
-    let decision = value.as_object()?.get("decision")?.as_object()?;
-    match decision.get("type")?.as_str()? {
-        "accepted" => Some(Decision::Accepted),
-        "rejected" => Some(Decision::Rejected),
-        "undecided" => match decision.get("cause")?.as_object()?.get("type")?.as_str()? {
-            "indifference-region" => Some(Decision::Undecided(
-                super::UndecidedCause::IndifferenceRegion,
-            )),
-            "undecided-successor" => Some(Decision::Undecided(
-                super::UndecidedCause::UndecidedSuccessor,
-            )),
-            _ => None,
-        },
-        _ => None,
-    }
+    let decision = DecisionWire::deserialize(value.as_object()?.get("decision")?).ok()?;
+    Some(match decision {
+        DecisionWire::Accepted => Decision::Accepted,
+        DecisionWire::Rejected => Decision::Rejected,
+        DecisionWire::Undecided { cause } => Decision::Undecided(cause),
+    })
 }
 
 #[implements("FR-192-AC-9")]
 #[implements("FSpec-FR-410-AC-12")]
-fn statistical_verdict_schema(
-) -> Result<&'static jsonschema::JSONSchema, StatisticalVerdictReadError> {
-    static SCHEMA: OnceLock<Result<jsonschema::JSONSchema, String>> = OnceLock::new();
-    SCHEMA
-        .get_or_init(|| {
-            let bytes =
-                filament_specification::published_file("proposals/backend-provider-v1/schema.json")
-                    .ok_or_else(|| {
-                        "the pinned backend-provider schema is not published".to_owned()
-                    })?;
-            let published: Value = serde_json::from_slice(bytes)
-                .map_err(|error| format!("the published schema is invalid JSON: {error}"))?;
-            if published
-                .get("$defs")
-                .and_then(|definitions| definitions.get("StatisticalVerdict"))
-                .is_none()
-            {
-                return Err("the published schema has no StatisticalVerdict definition".to_owned());
-            }
-            let checked_package_bytes =
-                filament_specification::published_file("proposals/checked-package-v2/schema.json")
-                    .ok_or_else(|| {
-                        "the pinned checked-package schema is not published".to_owned()
-                    })?;
-            let checked_package: Value =
-                serde_json::from_slice(checked_package_bytes).map_err(|error| {
-                    format!("the published checked-package schema is invalid JSON: {error}")
-                })?;
-            let mut options = jsonschema::JSONSchema::options();
-            options
-                .with_draft(jsonschema::Draft::Draft202012)
-                .with_document("urn:filament:backend-provider:v1".to_owned(), published)
-                .with_document(
-                    "urn:filament:checked-package:v2".to_owned(),
-                    checked_package,
-                );
-            options
-                .compile(&json!({
-                    "$ref": "urn:filament:backend-provider:v1#/$defs/StatisticalVerdict"
-                }))
-                .map_err(|error| format!("the StatisticalVerdict schema cannot compile: {error}"))
-        })
-        .as_ref()
-        .map_err(|error| StatisticalVerdictReadError::SchemaDefinition(error.clone()))
+fn statistical_verdict_schema() -> Result<jsonschema::JSONSchema, StatisticalVerdictReadError> {
+    compile_statistical_verdict_schema().map_err(StatisticalVerdictReadError::SchemaDefinition)
+}
+
+/// The published `StatisticalVerdict` schema, compiled for one read: the
+/// reader keeps no process-wide cache (FR-284-AC-4).
+fn compile_statistical_verdict_schema() -> Result<jsonschema::JSONSchema, String> {
+    let bytes = filament_specification::published_file("proposals/backend-provider-v1/schema.json")
+        .ok_or_else(|| "the pinned backend-provider schema is not published".to_owned())?;
+    let published: Value = serde_json::from_slice(bytes)
+        .map_err(|error| format!("the published schema is invalid JSON: {error}"))?;
+    if published
+        .get("$defs")
+        .and_then(|definitions| definitions.get("StatisticalVerdict"))
+        .is_none()
+    {
+        return Err("the published schema has no StatisticalVerdict definition".to_owned());
+    }
+    let checked_package_bytes =
+        filament_specification::published_file("proposals/checked-package-v2/schema.json")
+            .ok_or_else(|| "the pinned checked-package schema is not published".to_owned())?;
+    let checked_package: Value =
+        serde_json::from_slice(checked_package_bytes).map_err(|error| {
+            format!("the published checked-package schema is invalid JSON: {error}")
+        })?;
+    let mut options = jsonschema::JSONSchema::options();
+    options
+        .with_draft(jsonschema::Draft::Draft202012)
+        .with_document("urn:filament:backend-provider:v1".to_owned(), published)
+        .with_document(
+            "urn:filament:checked-package:v2".to_owned(),
+            checked_package,
+        );
+    options
+        .compile(&json!({
+            "$ref": "urn:filament:backend-provider:v1#/$defs/StatisticalVerdict"
+        }))
+        .map_err(|error| format!("the StatisticalVerdict schema cannot compile: {error}"))
 }
 
 /// Verify a serialized FR-410 statistical result's `bound` against the

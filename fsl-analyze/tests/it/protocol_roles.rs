@@ -10,9 +10,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter, Value};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::location::ExpressionOwner;
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{
     check_protocol, ProtocolCheckRequest, SubjectContext, SubjectIdentity,
 };
@@ -30,8 +33,6 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::{Location, SubjectSystem, TransitionSystem};
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_foundation::MemoryModelName;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     node_occurrence, replay_protocol_trace, settle_protocol_check, CounterexampleKind, Execution,
@@ -43,7 +44,7 @@ use fsl_replay::{
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::model_request::ModelRequest;
-use fsl_semantics::check::{CheckCause, FormulaNodeId};
+use fsl_semantics::check::CheckCause;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 use serde_json::Value as Json;
@@ -1206,6 +1207,36 @@ fn protocol_liveness_worker_modes_preserve_the_result() {
             expected = Some(outcome);
         }
     }
+}
+
+/// FR-255-AC-42: retained protocol successors include their memory component
+/// and the owned protocol instance map, beyond the canonical state key.
+#[trace("FR-255-AC-42")]
+#[test]
+fn protocol_successor_retained_bytes_include_component_and_instances() {
+    use fsl_eval::simulation::protocol::{ProtocolState, Tso, TsoComponent};
+
+    let run = format!(
+        "sequence Main {{ {} }}",
+        crate::protocol_system::touch("Work")
+    );
+    let body = unit(ORIGIN, "", "", &run)
+        + "temporal WorkerClaim using t0 over (k: M::Cell) clock \"model-steps\" on origin { always true }\n";
+    let world = World::new(&body, &["c"], &[0]);
+    let subject = world.subject();
+    let model = ModelSystem::new(subject.model.simulation.clone()).expect("the model admits");
+    let system = ProtocolSystem::new(model, &subject, Tso::default()).expect("the protocol builds");
+    let state = system
+        .try_initial()
+        .expect("the protocol's initial state builds")
+        .into_iter()
+        .next()
+        .expect("the protocol has an initial state");
+
+    assert!(state.has_live_instance());
+    let inline = std::mem::size_of::<ProtocolState<Tso>>()
+        .saturating_add(std::mem::size_of::<TsoComponent>());
+    assert!(state.retained_bytes(system.memory()) > inline);
 }
 
 /// `activation on each` over the four trigger values of `M::Level`, with the
@@ -2443,6 +2474,69 @@ fn an_undecided_initial_choice_guard_is_a_finding_on_origin_and_each() {
     ));
 }
 
+/// TC-651 / FR-206-AC-3: protocol-expression findings stay undefined through
+/// both temporal model-only routes: at the origin in the first phase, and
+/// after activation in the dead-state walk behind an always-true monitor.
+#[trace("TC-651", "FR-206-AC-3")]
+#[test]
+fn protocol_expression_undefined_keeps_its_locus_in_liveness_routes() {
+    let kernel_function = "function q using v(x: Integer): Integer pure { 6 mod x }\n";
+    let run = "sequence Main { choice Pick by w visible (q(c) = 0) { \
+               case yes when { q(c) = 0 } sequence Zero { } \
+               case no when { not (q(c) = 0) } sequence Other { } } }";
+    let protocol = |activation: &str| {
+        format!(
+            "{}{}protocol R using p over (k: M::Cell) {activation} {{ \
+             capture c: Integer = 0; role w on M::Cell;\nrun {run}\n\
+             finish Done as (d: Boolean) {{ true }}; }}\n\
+             temporal RouteClaim using t0 over (k: M::Cell) clock \"model-steps\" \
+             on origin {{ always true }}\n",
+            contracts("true"),
+            kernel_function,
+        )
+    };
+    let letters = CellV { holds: |_| true };
+
+    let origin = World::with_kernel_functions(&protocol(ORIGIN), &["c"], &[0]);
+    let origin_item = origin.claim(&letters);
+    let origin_outcome = origin.check(origin_item, None, None);
+    let origin_counterexample = match origin_outcome {
+        ModelCheckOutcome::Violated { counterexample, .. } => counterexample,
+        other => panic!("expected the first phase to refute: {other:?}"),
+    };
+    let CounterexampleKind::UndefinedEvaluation(undefined) = origin_counterexample.kind else {
+        panic!("expected an undefined protocol finding: {origin_counterexample:?}");
+    };
+    assert!(matches!(
+        undefined.site.locus,
+        UndefinedLocus::Protocol(ref node) if node.contains("Pick")
+    ));
+    assert!(origin_counterexample.prefix.is_empty());
+
+    let each = World::with_kernel_functions(&protocol(EACH), &["c"], &[0]);
+    let each_item = each.claim(&letters);
+    let each_outcome = each.check(each_item, None, None);
+    let each_counterexample = match each_outcome {
+        ModelCheckOutcome::Violated { counterexample, .. } => counterexample,
+        other => panic!("expected the model-only dead-state walk to refute: {other:?}"),
+    };
+    let CounterexampleKind::UndefinedEvaluation(undefined) = each_counterexample.kind else {
+        panic!("expected an undefined protocol finding: {each_counterexample:?}");
+    };
+    assert!(matches!(
+        undefined.site.locus,
+        UndefinedLocus::Protocol(ref node) if node.contains("Pick")
+    ));
+    assert_eq!(
+        each_counterexample
+            .prefix
+            .iter()
+            .map(|step| step.transition.kind())
+            .collect::<Vec<_>>(),
+        [StepKind::Activate]
+    );
+}
+
 /// FR-882-AC-3 (TC-2506): an `over` input that is not an object reference
 /// ranges over its type's finite domain, one `origin` instance per value.
 #[trace("TC-2506", "FR-882-AC-3")]
@@ -2690,4 +2784,67 @@ fn an_attempt_binder_read_is_checked_against_the_record() {
             assert_eq!(at.as_deref(), Some("t"), "{run}: at the read");
         }
     }
+}
+
+/// FR-255-AC-49 (TC-721): a conformance counterexample found under a caller's
+/// `max_live_instances` replays under it: a deadlock of four live instances
+/// replays at a budget of 4 and not at the published 3.
+#[trace("TC-721", "FR-255-AC-49")]
+#[test]
+fn a_conformance_counterexample_replays_under_the_runs_instance_budget() {
+    use fsl_analyze::protocol_analysis::conformance::{
+        replay_counterexample, ConformanceCounterexample, ConformanceReplay,
+    };
+
+    let world = World::new(&stuck(), &["c"], &[0]);
+    let subject = world.subject();
+    let system = sc_system(&subject).with_max_live_instances(4);
+    let mut state = system
+        .initial_iter()
+        .next()
+        .expect("an initial state")
+        .expect("it is built");
+    let mut prefix = Vec::new();
+    for _ in 0..4 {
+        let (expansion, _) = system.successors_bounded(&state).expect("successors");
+        let (transition, next) = expansion
+            .successors
+            .into_iter()
+            .find(|(transition, _)| transition.kind() == StepKind::Activate)
+            .expect("an activation");
+        let (_, post_state) = system.state_key(&next).expect("a key");
+        prefix.push(fsl_replay::ModelStep {
+            transition,
+            post_state,
+            delay: None,
+        });
+        state = next;
+    }
+    let found = TemporalCounterexample::<ProtocolTransition> {
+        initial_state: 0,
+        prefix,
+        over_binding: None,
+        fairness: Vec::new(),
+        kind: CounterexampleKind::Deadlock,
+        lasso: None,
+        blocked: SubjectSystem::blocked(&system, &state, &[]).expect("blocked"),
+        refinement: None,
+        final_delay: None,
+        closure_stutters: Vec::new(),
+    };
+    let payload = ConformanceCounterexample::Protocol(Box::new(found));
+    let replay = |bound| {
+        replay_counterexample(
+            &subject,
+            &payload,
+            bound,
+            ReplayLimits::default(),
+            &Cancel::new(),
+        )
+    };
+    assert_eq!(
+        replay(Some(4)).expect("replays"),
+        ConformanceReplay::Reproduced
+    );
+    assert!(replay(None).is_err(), "the fourth activation is over 3");
 }

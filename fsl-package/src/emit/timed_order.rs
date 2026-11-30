@@ -26,6 +26,7 @@ use filament_contract_model::{
     LiteralKind, TimedModelForm,
 };
 use filament_exact::{Integer, Rational};
+use ix_trace_rs::implements;
 
 /// The deepest term a structural key follows: a key of a term nested
 /// deeper is refused rather than walked without bound.
@@ -266,6 +267,8 @@ impl<'g> Graph<'g> {
     /// node (its form, then its body), a literal by its kind and value, an
     /// aggregate by its members in order. No digest, region or literal
     /// type is read.
+    #[implements("FSpec-FR-322-AC-260")]
+    #[implements("FSpec-FR-322-AC-265")]
     fn term(
         &self,
         term: &CheckedTerm,
@@ -330,8 +333,8 @@ impl<'g> Graph<'g> {
             | CheckedTerm::ImplementationGuarantee { .. }
             | CheckedTerm::ComponentComposition { .. }
             | CheckedTerm::ExtensionForm { .. }
-            | CheckedTerm::NominalBody(_)
-            | CheckedTerm::ModelCorrespondence { .. } => return Err(OrderFault::Malformed),
+            | CheckedTerm::ModelCorrespondence { .. }
+            | CheckedTerm::NominalBody(_) => return Err(OrderFault::Malformed),
         }
         Ok(())
     }
@@ -616,6 +619,22 @@ mod tests {
         patch: Option<&Value>,
     ) -> (Vec<CheckedSemanticNodeV2>, Vec<CheckedSourceMapEntry>) {
         crate::checked_v2::tests::admitted_fixture_graph(fixture, patch)
+    }
+
+    /// A model-correspondence body is not a timed aggregate order-key term.
+    #[trace("FSpec-FR-322-AC-265", "FSpec-TC-367")]
+    #[test]
+    fn model_correspondence_is_malformed_for_timed_order_key() {
+        let nodes: [CheckedSemanticNodeV2; 0] = [];
+        let source_map: [CheckedSourceMapEntry; 0] = [];
+        let graph = Graph::new(&nodes, &source_map);
+        let term = CheckedTerm::ModelCorrespondence {
+            literal_types: Vec::new(),
+            members: Vec::new(),
+        };
+        let mut key = Vec::new();
+
+        assert_eq!(graph.term(&term, &mut key, 0), Err(OrderFault::Malformed));
     }
 
     /// Replay each case of `cases` on its fixture. IR's reader enforces

@@ -134,9 +134,7 @@ fn emitted_text(unit: &str) -> Result<(Emission, Value, Read), Vec<SemanticCheck
     Ok((emission, wire, read))
 }
 
-fn checked_graph(
-    unit: &str,
-) -> Result<fsl_semantics::check::CheckedGraph, Vec<SemanticCheckRefusal>> {
+fn checked_graph(unit: &str) -> Result<fsl_semantics::CheckedGraph, Vec<SemanticCheckRefusal>> {
     let document =
         crate::emit::tests::wire_bytes(&fixture::document()).expect("fixture serializes");
     let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
@@ -177,11 +175,9 @@ fn a_compensation_and_a_timed_await_emit_together() {
     let nodes = wire["semantic_graph"]["nodes"]
         .as_array()
         .expect("semantic nodes");
-    assert!(
-        nodes
-            .iter()
-            .any(|node| node["semantic_form"] == "compensation")
-    );
+    assert!(nodes
+        .iter()
+        .any(|node| node["semantic_form"] == "compensation"));
     let awaited = nodes
         .iter()
         .find(|node| {
@@ -189,11 +185,9 @@ fn a_compensation_and_a_timed_await_emit_together() {
                 && node["body"]["operation"]["member"]["operator"] == "await"
         })
         .expect("the awaited control node");
-    assert!(
-        nodes
-            .iter()
-            .any(|node| node["semantic_form"] == "temporal_clause")
-    );
+    assert!(nodes
+        .iter()
+        .any(|node| node["semantic_form"] == "temporal_clause"));
     let due = nodes
         .iter()
         .find(|node| node["semantic_form"] == "temporal_clause")

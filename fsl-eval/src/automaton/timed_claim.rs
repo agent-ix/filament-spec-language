@@ -96,12 +96,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::{Integer, NonZeroInteger, Rational};
-use fsl_foundation::bound::TimedInterval;
-use fsl_semantics::check::{
-    Activation, BinaryTemporal, CheckedFormula, CheckedInterval, CheckedTemporalClause, ClockOp,
+use filament_checked::model::task::ClockOp;
+use filament_checked::model::temporal::{
+    Activation, BinaryTemporal, CheckedFormula, CheckedInterval, CheckedTemporalClause,
     FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
 };
+use filament_exact::{Integer, NonZeroInteger, Rational};
+use filament_semantic_value::bound::TimedInterval;
 
 use crate::automaton::error::AutomatonError;
 use crate::automaton::letter::{Atom, Letter};

@@ -549,7 +549,7 @@ fn encode(read: &CheckedPackageV2) -> Vec<u8> {
     filament_contract_model::encode_checked_package_v2_with_requirement_items(
         read.name(),
         read.lock(),
-        read.graph(),
+        &read.graph().to_owned_wire(),
         filament_contract_model::CheckedPackageSourceCorrespondenceRef {
             source_map: read.source_map(),
             refinement_step_rows: read.refinement_step_rows(),

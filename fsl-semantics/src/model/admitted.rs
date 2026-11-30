@@ -17,13 +17,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::model::accounting::{NormalizationIncomplete, NormalizationMeter};
-use crate::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, OriginalDeclaration,
-};
+use crate::model::domain_package::{DomainPackage, DomainPackageRecord, OriginalDeclaration};
 use crate::model::intake::{member_identity_name, type_identity_segment};
 use crate::model::normalize::{MemberPath, MemberRoot, ModelRefusal, ModelRefusalCause};
 use crate::model::systems::{classify, Kind, SystemsClassification};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use fsl_foundation::diagnostic::Code;
 
 /// What one admitted declaration is: its record shape, refined by FR-152's
@@ -473,6 +472,7 @@ mod tests {
     use crate::model::domain_package::{
         FieldMemberRecord, Multiplicity, NativeValueType, ObjectTypeRecord, ValueTypeRef,
     };
+    use crate::model::domain_package_fixture::DomainPackageRefFixture as _;
     use ix_trace_rs::trace;
 
     fn key(node: &str) -> DeclarationKey {

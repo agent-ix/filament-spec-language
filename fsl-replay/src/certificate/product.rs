@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::{Cancel, ScalarLimits};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::automaton::PropertyAutomaton;
 use fsl_eval::fairness::{Analysis, Constraint, EdgeLabel, Graph, Identity, Outcome, Strength};
 use fsl_eval::hyper::{
@@ -16,7 +17,6 @@ use fsl_eval::simulation::model::{
     CheckedHyperLetters, ModelEvaluator, ModelRelationDescriptor, ModelSystem,
 };
 use fsl_eval::simulation::{StateKey, SymmetryGroup, TransitionSystem};
-use fsl_foundation::IdentityLimits;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckedHyperClause, CheckedModelRelation, CopyGroup, HyperForm};
 use fsl_semantics::model::state::StateModel;
@@ -264,7 +264,7 @@ impl<'a> PackageHyperClosureRequest<'a> {
     /// Refuses unsupported forms or a malformed occurrence or subject-model join.
     pub fn new(
         package: &'a fsl_package::BarePackage<'_>,
-        occurrence: &fsl_foundation::source::provenance::OccurrenceKey,
+        occurrence: &filament_semantic_value::provenance::OccurrenceKey,
         subjects: &'a [ModelSubject<'a>],
         meter: ScalarLimits,
         position_limit: u64,
@@ -298,8 +298,9 @@ impl<'a> PackageHyperClosureRequest<'a> {
         }
         let clause = CheckedHyperClause::of_package_form(form, world.types(), position_limit)
             .map_err(|_| ProductClosureRefusal::Input("package-hyper-clause"))?;
+        let evaluator_clause = clause.evaluator_view();
         package
-            .hyper_reference_literals(&clause)
+            .hyper_reference_literals(&evaluator_clause)
             .map_err(|_| ProductClosureRefusal::Input("package-hyper-reference-bindings"))?;
         Ok(Self {
             clause,
@@ -338,6 +339,7 @@ impl<'a> PackageHyperClosureRequest<'a> {
     fn originals(&self) -> HyperOriginals<'_, 'a> {
         HyperOriginals {
             clause: &self.clause,
+            evaluator_clause: self.clause.evaluator_view(),
             evaluator: self.evaluator,
             subjects: self.subjects,
             meter: self.meter,
@@ -347,6 +349,7 @@ impl<'a> PackageHyperClosureRequest<'a> {
 
 struct HyperOriginals<'c, 'a> {
     clause: &'c CheckedHyperClause,
+    evaluator_clause: filament_checked::model::hyper::CheckedHyperClause,
     evaluator: &'a dyn ModelEvaluator,
     subjects: &'a [ModelSubject<'a>],
     meter: ScalarLimits,
@@ -428,13 +431,18 @@ fn alias_systems<'a>(
     request: &HyperOriginals<'_, 'a>,
 ) -> Result<Vec<ModelSystem<'a>>, ProductClosureRefusal> {
     let clause = request.hyper_clause()?;
+    let evaluator_clause = &request.evaluator_clause;
     request
         .subjects
         .iter()
         .zip(clause.aliases())
         .map(|(subject, alias)| {
-            ModelSystem::for_hyper_alias(subject.simulation.clone(), clause, alias.as_str())
-                .map_err(|_| ProductClosureRefusal::Input("model-subject"))
+            ModelSystem::for_hyper_alias(
+                subject.simulation.clone(),
+                &evaluator_clause,
+                alias.as_str(),
+            )
+            .map_err(|_| ProductClosureRefusal::Input("model-subject"))
         })
         .collect()
 }
@@ -454,12 +462,74 @@ pub(crate) fn complete_scope(
     complete_hyper_scope(
         &HyperOriginals {
             clause: request.hyper_clause()?,
+            evaluator_clause: request.hyper_clause()?.evaluator_view(),
             evaluator: request.package,
             subjects: request.subjects,
             meter: request.meter,
         },
         certificates,
     )
+}
+
+/// One object parameter of a hyper clause: its name, its object type and the
+/// model system of its alias.
+type ParameterSubject<'r, 'm> = (
+    &'r str,
+    &'r filament_exact::EffectiveId,
+    &'r ModelSystem<'m>,
+);
+
+/// FR-125 "Instancing" over a clause's object parameters (ADR-023 HS-3),
+/// re-derived by the checker (FR-1051: `fsl-analyze` derives the producer's
+/// tuples with its own code): the product of the parameters' admitted
+/// instances, the first parameter varying slowest. The refusals come in
+/// FR-125's order across all parameters: a required bound of any parameter,
+/// then a subject with no initial state, then a conflicting identity, then no
+/// instance when any parameter has none.
+#[implements("FR-125-AC-13", "FR-125-AC-21", "FR-125-AC-22")]
+fn instance_tuples(
+    subjects: &[&ModelSystem<'_>],
+    parameters: &[ParameterSubject<'_, '_>],
+) -> Result<Vec<Vec<ParameterBinding>>, fsl_eval::simulation::model::NoClaimInstances> {
+    use fsl_eval::simulation::model::NoClaimInstances;
+    for (_, object, system) in parameters {
+        system
+            .check_parameter_bound(object)
+            .map_err(NoClaimInstances::NotSimulated)?;
+    }
+    if subjects.iter().any(|subject| !subject.has_initial_state()) {
+        return Err(NoClaimInstances::NoInitialState);
+    }
+    if let Some(conflict) = parameters
+        .iter()
+        .find_map(|(_, object, system)| system.identity_conflict(object))
+    {
+        return Err(NoClaimInstances::NotSimulated(
+            fsl_eval::simulation::NotSimulated::ConflictingIdentity(Box::new(conflict)),
+        ));
+    }
+    let mut tuples = vec![Vec::new()];
+    for (name, object, system) in parameters {
+        let instances = system
+            .instances(&filament_exact::ValueType::Reference((*object).clone()))
+            .map_err(NoClaimInstances::NotSimulated)?;
+        if instances.is_empty() {
+            return Err(NoClaimInstances::NoInstance);
+        }
+        let mut next = Vec::with_capacity(tuples.len() * instances.len());
+        for tuple in &tuples {
+            for instance in &instances {
+                let mut extended = tuple.clone();
+                extended.push(ParameterBinding {
+                    parameter: (*name).to_owned(),
+                    instance: instance.clone(),
+                });
+                next.push(extended);
+            }
+        }
+        tuples = next;
+    }
+    Ok(tuples)
 }
 
 fn complete_hyper_scope(
@@ -478,14 +548,10 @@ fn complete_hyper_scope(
         let system = systems
             .get(slot)
             .ok_or(ProductClosureRefusal::Input("parameter-subject"))?;
-        requests.push(fsl_eval::hyper::ParameterRequest {
-            name: parameter.name.as_str(),
-            object: &parameter.object,
-            system,
-        });
+        requests.push((parameter.name.as_str(), &parameter.object, system));
     }
     let subjects: Vec<_> = systems.iter().collect();
-    let tuples = fsl_eval::hyper::claim_instance_tuples(&subjects, &requests)
+    let tuples = instance_tuples(&subjects, &requests)
         .map_err(|_| ProductClosureRefusal::Input("parameter-universe"))?;
     if tuples.len() != certificates.len() {
         return Err(ProductClosureRefusal::Input("certificate-scope"));
@@ -533,6 +599,7 @@ pub fn check_product_closure(
         ProductClosureClause::Hyper(clause) => checked_hyper(
             &HyperOriginals {
                 clause,
+                evaluator_clause: clause.evaluator_view(),
                 evaluator: request.package,
                 subjects: request.subjects,
                 meter: request.meter,
@@ -629,28 +696,26 @@ fn check(
     // item reaches `no-initial-state` instead of refusing the key.
     let mut requests = Vec::with_capacity(clause.parameters().len());
     for parameter in clause.parameters() {
-        requests.push(fsl_eval::hyper::ParameterRequest {
-            name: parameter.name.as_str(),
-            object: &parameter.object,
-            system: systems
+        requests.push((
+            parameter.name.as_str(),
+            &parameter.object,
+            systems
                 .get(slot(parameter.alias.as_str())?)
                 .ok_or(ProductClosureRefusal::Input("parameter-alias"))?,
-        });
+        ));
     }
     let subjects: Vec<&ModelSystem<'_>> = systems.iter().collect();
-    let tuples = fsl_eval::hyper::claim_instance_tuples(&subjects, &requests).map_err(
-        |refusal| match refusal {
-            fsl_eval::simulation::model::NoClaimInstances::NoInitialState => {
-                ProductClosureRefusal::Input("no-initial-state")
-            }
-            fsl_eval::simulation::model::NoClaimInstances::NoInstance => {
-                ProductClosureRefusal::Input("instance-key")
-            }
-            fsl_eval::simulation::model::NoClaimInstances::NotSimulated(_) => {
-                ProductClosureRefusal::Input("parameter-universe")
-            }
-        },
-    )?;
+    let tuples = instance_tuples(&subjects, &requests).map_err(|refusal| match refusal {
+        fsl_eval::simulation::model::NoClaimInstances::NoInitialState => {
+            ProductClosureRefusal::Input("no-initial-state")
+        }
+        fsl_eval::simulation::model::NoClaimInstances::NoInstance => {
+            ProductClosureRefusal::Input("instance-key")
+        }
+        fsl_eval::simulation::model::NoClaimInstances::NotSimulated(_) => {
+            ProductClosureRefusal::Input("parameter-universe")
+        }
+    })?;
     for (parameter, (name, key)) in clause.parameters().iter().zip(&certificate.instance) {
         if name != &parameter.name {
             return Err(ProductClosureRefusal::Input("parameter"));
@@ -662,17 +727,30 @@ fn check(
             .ok_or(ProductClosureRefusal::Input("instance-key"))?;
         instance.push(found.clone());
     }
-    let letters =
-        CheckedHyperLetters::for_evaluator(request.evaluator, clause, variable_systems.clone())
-            .map_err(|_| ProductClosureRefusal::Input("letters"))?;
-    let matcher = CheckedStepMatch::for_evaluator(request.evaluator, clause);
+    let evaluator_clause = &request.evaluator_clause;
+    let letters = CheckedHyperLetters::for_evaluator(
+        request.evaluator,
+        evaluator_clause,
+        variable_systems.clone(),
+    )
+    .map_err(|_| ProductClosureRefusal::Input("letters"))?;
+    let matcher = CheckedStepMatch::for_evaluator(request.evaluator, evaluator_clause);
     let copy = certificate.reduction.as_ref();
+    let evaluator_copy = fsl_eval::hyper::fairness_preserving_copy_group(evaluator_clause);
     if let Some(copy) = copy {
-        if copy != &fsl_eval::hyper::fairness_preserving_copy_group(clause) {
+        let generators_match = copy.generators.len() == evaluator_copy.generators().len()
+            && copy.generators.iter().zip(evaluator_copy.generators()).all(
+                |(source, evaluator)| {
+                    source.first == evaluator.first()
+                        && source.second == evaluator.second()
+                        && source.atoms == evaluator.atoms()
+                },
+            );
+        if copy.classes != evaluator_copy.classes() || !generators_match {
             return Err(ProductClosureRefusal::Input("copy-group"));
         }
     }
-    let group = copy.map(fsl_eval::hyper::copy_symmetry);
+    let group = copy.map(|_| fsl_eval::hyper::copy_symmetry(&evaluator_copy));
     let variables: Vec<&str> = clause
         .quantifiers()
         .iter()
@@ -680,13 +758,14 @@ fn check(
         .collect();
     let mut product = Product::build(ProductBuild {
         clause,
+        evaluator_clause,
         instance: &instance,
         systems: variable_systems.clone(),
         letters: &letters,
         matcher: &matcher,
-        copy_swap: copy.map(|group| CopySwapInputs {
+        copy_swap: copy.map(|_| CopySwapInputs {
             variables: variables.clone(),
-            group,
+            group: &evaluator_copy,
         }),
         limits: *limits,
         meter: request.meter,
@@ -777,7 +856,7 @@ fn check(
             };
             edges.push((source, target, transition));
         }
-        retained.push((key, state, expansion.findings));
+        retained.push((key, state.property, expansion.findings));
     }
     // FR-163 checks the complete closure before letters, then the component
     // partition and witnesses before the form-specific violation rule.
@@ -857,6 +936,7 @@ enum Product<'r, 's> {
 
 struct ProductBuild<'r, 's> {
     clause: &'r CheckedHyperClause,
+    evaluator_clause: &'r filament_checked::model::hyper::CheckedHyperClause,
     instance: &'r [ParameterBinding],
     systems: Vec<&'r ModelSystem<'s>>,
     letters: &'r CheckedHyperLetters<'r, 's>,
@@ -871,6 +951,7 @@ impl<'r, 's> Product<'r, 's> {
     fn build(inputs: ProductBuild<'r, 's>) -> Result<Self, ProductClosureRefusal> {
         let ProductBuild {
             clause,
+            evaluator_clause,
             instance,
             systems,
             letters,
@@ -885,15 +966,15 @@ impl<'r, 's> Product<'r, 's> {
                 HyperProduct::new(HyperInputs {
                     systems,
                     instance,
-                    body: clause.body(),
-                    profile: clause.profile(),
+                    body: evaluator_clause.formula(),
+                    profile: evaluator_clause.profile(),
                     sense: if matches!(clause.form(), Some(HyperForm::SingleExistential)) {
                         BodySense::Itself
                     } else {
                         BodySense::Negated
                     },
                     letters,
-                    matcher: (!clause.mu_universal().is_empty()).then_some(matcher),
+                    matcher: (!evaluator_clause.mu_universal().is_empty()).then_some(matcher),
                     max_automaton_states: limits.max_automaton_states,
                     meter,
                     cancel,
@@ -906,12 +987,19 @@ impl<'r, 's> Product<'r, 's> {
             Some(HyperForm::ForallExistsSafety) => WitnessProduct::new(WitnessInputs {
                 systems,
                 instance,
-                body: clause.body(),
-                profile: clause.profile(),
-                universal: clause.universals(),
+                body: evaluator_clause.formula(),
+                profile: evaluator_clause.profile(),
+                universal: evaluator_clause
+                    .quantifiers()
+                    .iter()
+                    .filter(|quantifier| {
+                        quantifier.kind() == filament_checked::model::hyper::QuantifierKind::Forall
+                    })
+                    .count(),
                 letters,
-                universal_match: (!clause.mu_universal().is_empty()).then_some(matcher),
-                existential_match: (!clause.mu_existential().is_empty()).then_some(matcher),
+                universal_match: (!evaluator_clause.mu_universal().is_empty()).then_some(matcher),
+                existential_match: (!evaluator_clause.mu_existential().is_empty())
+                    .then_some(matcher),
                 max_automaton_states: limits.max_automaton_states,
                 max_witness_set: limits.max_witness_set,
                 meter,
@@ -921,11 +1009,11 @@ impl<'r, 's> Product<'r, 's> {
             Some(HyperForm::ProjectionAligned) => ProjectedProduct::new(ProjectedInputs {
                 systems,
                 instance,
-                body: clause.body(),
-                profile: clause.profile(),
-                align_skip: clause.align_skip(),
+                body: evaluator_clause.formula(),
+                profile: evaluator_clause.profile(),
+                align_skip: evaluator_clause.align_skip(),
                 letters,
-                matcher: (!clause.mu_universal().is_empty()).then_some(matcher),
+                matcher: (!evaluator_clause.mu_universal().is_empty()).then_some(matcher),
                 max_automaton_states: limits.max_automaton_states,
                 meter,
                 cancel,
@@ -1094,8 +1182,8 @@ impl TransitionSystem for Product<'_, '_> {
     }
 }
 
-/// One retained product member, its canonical key and recorded findings.
-pub type HyperProductMember = (ProductStateKey, HyperState, Vec<HyperFinding>);
+/// One retained product member, its canonical key, property summary and findings.
+pub type HyperProductMember = (ProductStateKey, Property, Vec<HyperFinding>);
 
 /// The retained graph and checked inputs from which the engine writes evidence.
 pub struct ProductEvidence<'a, 's> {
@@ -1392,35 +1480,29 @@ fn fairness_graph(
             members
                 .iter()
                 .enumerate()
-                .filter(|(_, (_, state, _))| {
-                    matches!(&state.property, Property::Witnesses(witnesses) if witnesses.members().is_empty())
+                .filter(|(_, (_, property, _))| {
+                    matches!(property, Property::Witnesses(witnesses) if witnesses.members().is_empty())
                 })
                 .map(|(index, _)| vertices[index]),
         )
             .map_err(|_| ProductClosureRefusal::Recompute("witness-acceptance"))?;
     } else if matches!(clause.form(), Some(HyperForm::Universal)) {
-        if automaton.acceptance_set_count() == 0 {
-            graph
-                .add_acceptance_set(
-                    members
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, (_, state, _))| matches!(state.property, Property::After(_)))
-                        .map(|(index, _)| vertices[index]),
-                )
-                .map_err(|_| ProductClosureRefusal::Recompute("live-acceptance"))?;
-        }
-        for set in 0..automaton.acceptance_set_count() {
+        // Without an acceptance set of the automaton, every live member is
+        // accepting.
+        let sets = automaton.acceptance_set_count();
+        for set in 0..sets.max(1) {
             graph.add_acceptance_set(
                 members
                     .iter()
                     .enumerate()
-                    .filter(|(_, (_, state, _))| {
-                        matches!(&state.property, Property::After(at) if automaton.is_accepting_in(set, *at))
+                    .filter(|(_, (_, property, _))| {
+                        matches!(property, Property::After(at) if sets == 0 || automaton.is_accepting_in(set, *at))
                     })
                     .map(|(index, _)| vertices[index]),
             )
-                .map_err(|_| ProductClosureRefusal::Recompute("automaton-acceptance"))?;
+                .map_err(|_| ProductClosureRefusal::Recompute(
+                    if sets == 0 { "live-acceptance" } else { "automaton-acceptance" },
+                ))?;
         }
     }
     Ok((graph, constraints))

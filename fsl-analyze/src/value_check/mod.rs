@@ -24,7 +24,7 @@ pub mod manifest;
 use std::num::NonZeroU64;
 
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::value_check::{

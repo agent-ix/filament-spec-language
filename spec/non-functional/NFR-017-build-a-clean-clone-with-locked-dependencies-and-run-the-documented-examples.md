@@ -34,9 +34,12 @@ directory) and `REV` (default `HEAD`). It makes every temporary directory
 under one new directory it creates in `TMPDIR`, and:
 
 1. clones `REPO` with `git clone --no-local` into a new directory and checks
-   out `REV`; it refuses, before building, when the clone directory or any
-   of its ancestors holds a `.cargo/config.toml` or `.cargo/config`, because
-   Cargo would read it;
+   out `REV`; it refuses, before building, when an ancestor of the clone
+   holds a `.cargo/config.toml` or `.cargo/config`, or when the clone holds
+   any such configuration other than the repository's exact `[alias] xtask =
+   "run --locked -p xtask --"` convenience alias. The alias does not affect
+   dependency resolution or the `build`, `run` and `test` commands this gate
+   invokes;
 2. sets `CARGO_HOME` and `CARGO_TARGET_DIR` to new, empty directories, so no
    registry cache, git checkout or build artifact of the host is reused
    (NFR-013);

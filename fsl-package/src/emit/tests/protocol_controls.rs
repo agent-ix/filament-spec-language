@@ -8,10 +8,10 @@
 use super::admission_corpus::config_version_unit;
 use super::owner_model::targets;
 use super::population_bound::document;
-use super::protocol_graph::{PROFILES, argument, clause, member, target};
+use super::protocol_graph::{argument, clause, member, target, PROFILES};
 use super::protocol_reference::clause_argument;
 use super::protocol_terminal::argument as named_argument;
-use super::reachability::{Lowered, lower_with};
+use super::reachability::{lower_with, Lowered};
 use super::*;
 use crate::checked_v2::V2ReadRefusal;
 use filament_contract_model::{CheckedPackageRefusalCause, CheckedPackageRefusalCode};
@@ -25,15 +25,16 @@ use filament_semantic_value::location::{
 
 fn channel_connection_model() -> fsl_semantics::model::intake::SelectedModel {
     use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use fsl_foundation::Span;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::domain_package::{
-        ComponentRecord, DomainPackage, DomainPackageRecord, DomainPackageRef, EndpointRecord,
-        Multiplicity, ObjectTypeRecord, PortDirection, RelationshipDirection, RelationshipEnd,
+        ComponentRecord, DomainPackage, DomainPackageRecord, EndpointRecord, Multiplicity,
+        ObjectTypeRecord, PortDirection, RelationshipDirection, RelationshipEnd,
         RelationshipRecord,
     };
     use fsl_semantics::model::intake::SelectedModel;
-    use fsl_semantics::model::normalize::{NormalizeOutcome, normalize};
+    use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
 
     let key = |name: &str| DeclarationKey {
         package: "example/channel-connection".to_owned(),
@@ -210,13 +211,11 @@ fn a_channel_emits_only_its_declared_connection_reference() {
         held,
         "the channel connection is in the clause relationships set"
     );
-    assert!(
-        channel["dependencies"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|dependency| dependency == &relationship["node_id"])
-    );
+    assert!(channel["dependencies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|dependency| dependency == &relationship["node_id"]));
 }
 
 /// Read the complete envelope through FSL's I2 dispatch with its domain evidence.
@@ -919,12 +918,10 @@ fn protocol_correlation_preserves_case_sensitive_aliases_and_trailing_duplicates
     let [first, second, third] = varied_group.clauses() else {
         panic!("three authored clauses of one alias");
     };
-    assert!(
-        varied_group
-            .clauses()
-            .iter()
-            .all(|row| row.alias.as_ref() == "Owns")
-    );
+    assert!(varied_group
+        .clauses()
+        .iter()
+        .all(|row| row.alias.as_ref() == "Owns"));
     assert_eq!(first.canonical_index, third.canonical_index);
     assert_ne!(first.canonical_index, second.canonical_index);
 }
@@ -987,12 +984,11 @@ fn protocol_correlation_empty_source_emits_complete_empty_table() {
     };
     assert!(table.is_empty());
     assert_eq!(table.groups().count(), 0);
-    assert!(
-        bare.package()
-            .protocol_correlation_clauses(&correlation_control(&lowered, "Done"))
-            .unwrap()
-            .is_empty()
-    );
+    assert!(bare
+        .package()
+        .protocol_correlation_clauses(&correlation_control(&lowered, "Done"))
+        .unwrap()
+        .is_empty());
     assert_correlation_reencodes(&lowered, bare.package());
 }
 
@@ -1092,14 +1088,15 @@ fn protocol_correlation_missing_member_is_typed_unavailable_only_when_needed() {
 fn a_related_clause_carries_its_relationship_and_both_ends_into_the_package() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use fsl_foundation::Span;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::domain_package::{
-        DomainPackage, DomainPackageRecord, DomainPackageRef, Multiplicity, ObjectTypeRecord,
-        RelationshipDirection, RelationshipEnd, RelationshipRecord,
+        DomainPackage, DomainPackageRecord, Multiplicity, ObjectTypeRecord, RelationshipDirection,
+        RelationshipEnd, RelationshipRecord,
     };
     use fsl_semantics::model::intake::SelectedModel;
-    use fsl_semantics::model::normalize::{NormalizeOutcome, normalize};
+    use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
 
     let key = |name: &str| DeclarationKey {
         package: "test/related".to_owned(),
@@ -2144,7 +2141,7 @@ fn activation_capture_self_and_foreign_reads_are_refused_by_the_reader() {
 /// The `expression` occurrences the checked package records for the one node
 /// that has an `expression` occurrence at `at`, in ordinal order.
 pub(super) fn expression_occurrences_of_node_at(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     at: &Location,
 ) -> Vec<(u64, Location)> {
     let expression = |origin: &filament_exact::Origin| origin.role().as_str() == "expression";

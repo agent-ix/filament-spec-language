@@ -60,14 +60,14 @@ fn emit_unit(unit_body: &str) -> Emitted {
 
 /// The checked graph of `unit_body` over the `Tier` and `Odd` model enums,
 /// with the domain document it selects.
-fn checked_unit(unit_body: &str) -> (fsl_semantics::check::CheckedGraph, Vec<u8>) {
+fn checked_unit(unit_body: &str) -> (fsl_semantics::CheckedGraph, Vec<u8>) {
     checked_unit_with_profile(unit_body, "filament.value.complete/v1")
 }
 
 fn checked_unit_with_profile(
     unit_body: &str,
     profile: &str,
-) -> (fsl_semantics::check::CheckedGraph, Vec<u8>) {
+) -> (fsl_semantics::CheckedGraph, Vec<u8>) {
     let document = serde_json::to_vec(&fixture::with_types(vec![fixture::variant_type(
         "Odd",
         &["Gold Plus", "Café", "2x"],
@@ -80,7 +80,7 @@ fn checked_document(
     unit_body: &str,
     profile: &str,
     document: Vec<u8>,
-) -> (fsl_semantics::check::CheckedGraph, Vec<u8>) {
+) -> (fsl_semantics::CheckedGraph, Vec<u8>) {
     let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -175,12 +175,10 @@ fn assert_enum_equality_reader_outcomes(emitted: &Emitted) {
         decisions.len(),
         "each serialized decision retains its producer application row"
     );
-    assert!(
-        decisions
-            .iter()
-            .filter(|decision| decision["schedule"] == "enum")
-            .all(|decision| !decision["enum_members"].as_array().unwrap().is_empty())
-    );
+    assert!(decisions
+        .iter()
+        .filter(|decision| decision["schedule"] == "enum")
+        .all(|decision| !decision["enum_members"].as_array().unwrap().is_empty()));
     super::assert_equality_reader_outcomes(
         &emitted.emission,
         emitted.read(emitted.emission.package.bytes()),
@@ -240,16 +238,14 @@ fn selected_model_enum_rows_join_and_refuse_missing_mismatched_duplicate_and_for
     assert_eq!(members.len(), 9);
     for row in declarations {
         assert_eq!(row.selected_document.as_ref(), fixture::PACKAGE);
-        assert!(
-            [
-                fixture::id("Tier"),
-                fixture::id("Odd"),
-                fixture::id("Level"),
-                fixture::id("Grade")
-            ]
-            .iter()
-            .any(|identity| identity.as_str() == row.original_identity.as_ref())
-        );
+        assert!([
+            fixture::id("Tier"),
+            fixture::id("Odd"),
+            fixture::id("Level"),
+            fixture::id("Grade")
+        ]
+        .iter()
+        .any(|identity| identity.as_str() == row.original_identity.as_ref()));
         let selected = emitted
             .emission
             .selected_model_enums(&admitted, 128)

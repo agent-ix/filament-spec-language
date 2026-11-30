@@ -109,6 +109,7 @@ impl ZoneCheckRecord {
             | IncompleteCause::ResourceExhausted
             | IncompleteCause::UnresolvedDynamics
             | IncompleteCause::CertificateUnchecked
+            | IncompleteCause::RouteUnavailableRegionMdp
             | IncompleteCause::PrecisionBudget { .. }
             | IncompleteCause::IdleTailUndecided(_) => None,
         };

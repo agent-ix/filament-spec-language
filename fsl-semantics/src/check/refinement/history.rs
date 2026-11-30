@@ -14,8 +14,8 @@
 use std::collections::BTreeMap;
 
 use filament_exact::{
-    Decimal, EffectiveId, EnumMember, IllTypedCause, Meter, OptionValue, Outcome, Rational,
-    TextPayload, Value, ValueType, admit_text,
+    admit_text, Decimal, EffectiveId, EnumMember, IllTypedCause, Meter, OptionValue, Outcome,
+    Rational, TextPayload, Value, ValueType,
 };
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -342,7 +342,7 @@ impl<'c, 'a> Checker<'c, 'a> {
                     &header.declared,
                     RowContext {
                         parameters,
-                        kind: fsl_forms::StateClauseKind::Postcondition,
+                        kind: filament_semantic_value::temporal::StateClauseKind::Postcondition,
                         operation: Some(concrete.name().to_owned()),
                         label: format!("{}.{}", header.object_name, header.form.field.name),
                         range_agnostic: true,

@@ -11,57 +11,42 @@ use crate::ExactProbLimits;
 
 pub(super) mod measure;
 pub use measure::{
-    conditional_measure_probability_certificate, measure_probability_certificate_document,
-    measure_probability_certificate_document_with_work_scope, measure_probability_objective,
-    measure_probability_product_key, partial_lower_measure_probability_certificate_document,
-    partial_lower_measure_probability_certificate_document_with_work_scope,
-    read_measure_probability_certificate, vacuous_measure_probability_certificate_document,
-    vacuous_measure_probability_certificate_document_with_work_scope,
-    write_measure_probability_certificate, MeasurePayoffKind, MeasureProbabilityDocument,
+    assemble_measure_probability_document, conditional_measure_probability_certificate,
+    read_measure_probability_certificate, write_measure_probability_certificate, MeasureObjective,
+    MeasurePayoffKind, MeasureProbabilityDocument,
 };
 mod fairness;
 pub(super) mod instances;
 #[cfg(feature = "test-support")]
 pub use fairness::BoundedFairProbabilityPhase;
-pub use instances::{
-    on_each_has_instance, on_each_outcome, on_each_outcome_with_work_scope, replay_on_each_witness,
-    replay_on_each_witness_with_work_scope, OnEachInstances, OnEachOutcome,
-};
+pub use fairness::Record as FairnessRecord;
+pub(crate) use instances::{replay_on_each_witness, replay_on_each_witness_with_work_scope};
 mod key;
 mod mdp;
 #[cfg(feature = "test-support")]
+pub use mdp::CyclicMdpProbabilityPhase;
 pub use mdp::{
-    check_cyclic_mdp_probability_certificate_observing,
-    check_cyclic_mdp_probability_certificate_with_identity, CyclicMdpProbabilityPhase,
-};
-pub use mdp::{
-    cyclic_mdp_probability_certificate_document,
-    cyclic_mdp_probability_certificate_document_with_work_scope,
-    cyclic_mdp_reward_probability_certificate_document,
-    cyclic_mdp_reward_probability_certificate_document_with_work_scope, probability_proof_document,
-    probability_proof_document_with_work_scope, read_probability_proof_document,
+    assemble_probability_proof_document, read_probability_proof_document,
     write_probability_proof_document, write_probability_proof_document_with_work_scope,
-    write_value_bounds_proof_document, write_value_bounds_proof_document_with_work_scope,
-    ProbabilityProofDocument,
+    ProbabilityProofDocument, ProofProfile,
+};
+#[cfg(feature = "test-support")]
+pub(crate) use mdp::{
+    check_cyclic_mdp_probability_certificate_observing,
+    check_cyclic_mdp_probability_certificate_with_identity,
 };
 pub(super) mod long_run;
 mod partial;
-pub use partial::{
-    partial_lower_probability_proof_document,
-    partial_lower_probability_proof_document_with_work_scope,
-};
 pub(super) mod refutation;
 #[cfg(feature = "test-support")]
-pub use long_run::{
+pub use long_run::LongRunProbabilityPhase;
+#[cfg(feature = "test-support")]
+pub(crate) use long_run::{
     check_long_run_probability_certificate_observing,
-    check_long_run_probability_certificate_with_identity, LongRunProbabilityPhase,
+    check_long_run_probability_certificate_with_identity,
 };
 pub use long_run::{
-    long_run_probability_certificate_document,
-    long_run_probability_certificate_document_with_work_scope,
     read_long_run_probability_certificate, read_weighted_long_run_probability_certificate,
-    weighted_long_run_probability_certificate_document,
-    weighted_long_run_probability_certificate_document_with_work_scope,
     write_long_run_probability_certificate, write_weighted_long_run_probability_certificate,
     LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent,
     LongRunProbabilityDocument, WeightedLongRunProbabilityDocument,
@@ -69,14 +54,20 @@ pub use long_run::{
 pub use refutation::SubsystemBoundKind;
 mod timed;
 pub(crate) use crate::timed::clock_constraints;
-pub use timed::{digital_key_clocks, timed_certificate_route};
-pub(super) use timed::{is_timed_witness_claim, replay_timed_witness};
+pub use timed::digital_key_clocks;
+#[cfg(feature = "test-support")]
+pub use timed::timed_certificate_route;
+pub(super) use timed::{
+    is_timed_witness_claim, is_window_claim, replay_timed_witness, replay_window_subsystem,
+};
 mod unit;
 mod value_bounds;
 pub use value_bounds::{
     read_value_bounds_measure_certificate, read_value_bounds_probability_certificate,
-    read_value_bounds_probability_proof_document, ValueBoundsMeasureCertificate,
-    ValueBoundsPolicyHint, ValueBoundsProbabilityCertificate, ValueBoundsProbabilityProofDocument,
+    read_value_bounds_probability_proof_document, write_value_bounds_certificate,
+    write_value_bounds_measure_certificate, write_value_bounds_proof_document, BoundMembers,
+    ValueBoundsMeasureCertificate, ValueBoundsPolicyHint, ValueBoundsProbabilityCertificate,
+    ValueBoundsProbabilityProofDocument,
 };
 mod writer;
 pub(crate) use key::is_model_state_key;
@@ -222,6 +213,11 @@ pub enum TimedProbabilityForm {
     ExpectedElapsed,
     /// An elapsed-time quantile transform.
     ElapsedQuantile,
+    /// A bounded Steps or Elapsed event comparison.
+    BoundedMeasure,
+    /// A `steps` or `accumulate` measure within a time horizon, or a
+    /// weighted fraction over `[0, h]`, read `on origin` (FR-920).
+    TimeWindowMeasure,
 }
 
 /// FR-920's checker-compared timed objective metadata.
@@ -235,6 +231,9 @@ pub struct TimedProbabilityObjective {
     pub scale: u64,
     /// The timed formula shape.
     pub form: TimedProbabilityForm,
+    /// The refuting chain of an expected-elapsed bound, for a refutation
+    /// document; absent for a value certificate.
+    pub chain: Option<TimedChain>,
 }
 
 /// FR-196's actual model-scoped reward identity and checked comparison unit.
@@ -435,6 +434,9 @@ pub enum ProbabilityDocumentError {
     /// (the route, unit, scale, form and targets stay `ObjectiveMismatch`).
     #[error("invalid_runtime_input: probability certificate optimization mismatch")]
     OptimizationMismatch,
+    /// A refuting chain failed the checker's own replay or solve.
+    #[error("probability certificate chain refused: {0:?}")]
+    Chain(ChainRefusal),
     /// A caller byte, row or arithmetic ceiling was reached.
     #[error("probability certificate limit reached: {} ({actual} > {bound})", limit.setting())]
     Limit {
@@ -480,6 +482,12 @@ pub enum ProbabilityDocumentError {
     /// Subject expansion or predicate admission retained its actual stop cause.
     #[error("probability certificate subject stopped: {0:?}")]
     Build(Box<crate::ExactProbBuildIssue>),
+}
+
+impl From<ChainRefusal> for ProbabilityDocumentError {
+    fn from(refusal: ChainRefusal) -> Self {
+        Self::Chain(refusal)
+    }
 }
 
 impl From<fsl_eval::probabilistic::MeasureError> for ProbabilityDocumentError {
@@ -548,12 +556,78 @@ struct WireTimedObjective {
     unit: Box<serde_json::value::RawValue>,
     scale: String,
     form: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chain: Option<WireChain>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireChain {
+    initial: u32,
+    value: WireRational,
+    states: Vec<WireChainState>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireChainState {
+    state: String,
+    delay: WireRational,
+    action: String,
+    branches: Vec<WireChainBranch>,
+    goal: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireChainBranch {
+    target: u32,
+    probability: WireRational,
+}
+
+fn read_chain(
+    wire: WireChain,
+    bits: u64,
+    meter: &mut filament_exact::Meter,
+    cancel: &Cancel,
+) -> Result<TimedChain, ProbabilityDocumentError> {
+    let mut states = Vec::with_capacity(wire.states.len());
+    for state in wire.states {
+        poll(cancel)?;
+        let mut branches = Vec::with_capacity(state.branches.len());
+        for branch in state.branches {
+            branches.push(TimedChainBranch {
+                target: branch.target,
+                probability: ratio(branch.probability, bits, meter, cancel)?,
+            });
+        }
+        states.push(TimedChainState {
+            state: state.state,
+            delay: reward_ratio(state.delay, bits, true, meter, cancel)?,
+            action: state.action,
+            branches,
+            goal: state.goal,
+        });
+    }
+    Ok(TimedChain {
+        initial: wire.initial,
+        value: reward_ratio(wire.value, bits, true, meter, cancel)?,
+        states,
+    })
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-203-AC-32", "FR-204-AC-21")]
 fn read_timed_objective(
     wire: WireTimedObjective,
+    bits: u64,
+    meter: &mut filament_exact::Meter,
+    cancel: &Cancel,
 ) -> Result<TimedProbabilityObjective, ProbabilityDocumentError> {
+    let chain = wire
+        .chain
+        .map(|chain| read_chain(chain, bits, meter, cancel))
+        .transpose()?;
     let route = match wire.route.as_str() {
         "digital" => TimedProbabilityRoute::Digital,
         "region" => TimedProbabilityRoute::Region,
@@ -574,6 +648,8 @@ fn read_timed_objective(
         "bounded-window" => TimedProbabilityForm::BoundedWindow,
         "expected-elapsed" => TimedProbabilityForm::ExpectedElapsed,
         "elapsed-quantile" => TimedProbabilityForm::ElapsedQuantile,
+        "bounded-measure" => TimedProbabilityForm::BoundedMeasure,
+        "time-window-measure" => TimedProbabilityForm::TimeWindowMeasure,
         _ => return Err(ProbabilityDocumentError::MalformedMember("objective")),
     };
     let unit: Value = serde_json::from_str(wire.unit.get())
@@ -591,6 +667,7 @@ fn read_timed_objective(
         unit,
         scale,
         form,
+        chain,
     })
 }
 
@@ -746,10 +823,18 @@ struct WireDocument {
     identity: WireIdentity,
     objective: WireObjective,
     kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    conditional: Option<WireConditional>,
     values: Vec<WireValue>,
     ranking: Vec<WireRank>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     policy: Option<Vec<WirePolicy>>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireConditional {
+    mode: String,
 }
 
 fn poll(cancel: &Cancel) -> Result<(), ProbabilityDocumentError> {
@@ -1114,6 +1199,7 @@ impl quire_canonical::Reservation for CancellableReadReservation<'_> {
 
 #[allow(clippy::too_many_arguments)]
 #[ix_trace_rs::string_edge]
+#[implements("FR-877-AC-6", "FR-921-AC-16")]
 fn read_document_profile(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -1172,7 +1258,35 @@ fn read_document_profile(
                 .map(|node| node.node()),
             Some(quire_canonical::Node::String("expected-elapsed"))
         );
-    let outside_profile = matches!(root.get("kind").map(|node| node.node()), Some(quire_canonical::Node::String(kind)) if kind != "exact" && kind != "upper")
+    let empty_array = |name: &str| match root.get(name).map(|node| node.node()) {
+        Some(quire_canonical::Node::Array(mut values)) => values.next().is_none(),
+        _ => false,
+    };
+    let vacuous_elapsed = matches!(
+        root.get("kind").map(|node| node.node()),
+        Some(quire_canonical::Node::String("conditional"))
+    ) && matches!(
+        root.get("conditional")
+            .and_then(|node| node.get("mode"))
+            .map(|node| node.node()),
+        Some(quire_canonical::Node::String("vacuous"))
+    ) && empty_array("values")
+        && empty_array("ranking")
+        && match objective
+            .and_then(|node| node.get("targets"))
+            .map(|node| node.node())
+        {
+            Some(quire_canonical::Node::Array(mut targets)) => targets.next().is_none(),
+            _ => false,
+        }
+        && matches!(
+            objective
+                .and_then(|node| node.get("timed"))
+                .and_then(|node| node.get("form"))
+                .map(|node| node.node()),
+            Some(quire_canonical::Node::String("elapsed-quantile"))
+        );
+    let outside_profile = matches!(root.get("kind").map(|node| node.node()), Some(quire_canonical::Node::String(kind)) if kind != "exact" && kind != "upper" && !(kind == "conditional" && vacuous_elapsed))
         || matches!(objective.and_then(|node| node.get("profile")).map(|node| node.node()), Some(quire_canonical::Node::String(profile)) if if cyclic_mdp { !matches!(profile, CYCLIC_MDP_PROFILE | CYCLIC_MDP_REWARD_PROFILE | CYCLIC_MDP_STATE_PROFILE) } else { !(allow_fair && matches!(profile, BOUNDED_FAIR_PROFILE | FAIR_MDP_PROFILE)) && profile != PROFILE && profile != STATE_PROFILE && profile != REWARD_PROFILE && profile != CYCLIC_PROFILE && profile != CYCLIC_REWARD_PROFILE && profile != CYCLIC_STATE_PROFILE && profile != TIMED_PROFILE })
         || matches!(objective.and_then(|node| node.get("event")).map(|node| node.node()), Some(quire_canonical::Node::String(event)) if !matches!(event, "until" | "always"))
         || matches!(objective.and_then(|node| node.get("optimization")).map(|node| node.node()), Some(quire_canonical::Node::String(operator)) if !matches!(operator, "minimum" | "maximum" | "workload" | "workload-minimum" | "workload-maximum"))
@@ -1286,7 +1400,24 @@ fn read_document_profile(
             .as_ref()
             .is_some_and(|timed| timed.form == "elapsed-quantile");
     let timed_fair_profile = timed_fair_profile && !wire.objective.fairness.is_empty();
-    if (wire.kind != "exact" && !upper_kind)
+    let vacuous_kind = wire.kind == "conditional"
+        && wire.conditional.as_ref().is_some_and(|conditional| {
+            conditional.mode == "vacuous"
+                && wire.values.is_empty()
+                && wire.ranking.is_empty()
+                && wire.objective.targets.is_empty()
+                && wire
+                    .objective
+                    .timed
+                    .as_ref()
+                    .is_some_and(|timed| timed.form == "elapsed-quantile")
+        });
+    if wire.kind == "conditional" && !vacuous_kind
+        || wire.kind != "conditional" && wire.conditional.is_some()
+    {
+        return Err(ProbabilityDocumentError::MalformedMember("conditional"));
+    }
+    if wire.kind != "exact" && !upper_kind && !vacuous_kind
         || if cyclic_mdp {
             !matches!(
                 wire.objective.profile.as_str(),
@@ -1349,7 +1480,20 @@ fn read_document_profile(
     {
         return Err(ProbabilityDocumentError::Malformed);
     }
-    let timed = wire.objective.timed.map(read_timed_objective).transpose()?;
+    let timed = wire
+        .objective
+        .timed
+        .map(|timed| read_timed_objective(timed, limits.scalar_bits, meter, cancel))
+        .transpose()?;
+    if timed
+        .as_ref()
+        .is_some_and(|objective| objective.form == TimedProbabilityForm::ElapsedQuantile)
+        && wire.values.is_empty()
+        && wire.ranking.is_empty()
+        && !vacuous_kind
+    {
+        return Err(ProbabilityDocumentError::MalformedMember("kind"));
+    }
     let extended_timed_value_profile = timed
         .as_ref()
         .is_some_and(|objective| objective.form == TimedProbabilityForm::ExpectedElapsed);
@@ -1484,55 +1628,8 @@ fn read_document_profile(
     })
 }
 
-/// FR-1042: write `document`, whose values are one end of an interval, as the
-/// proof-role document of `side`: the base profile's strict canonical form with
-/// the side stated. Writing never produces an acceptance token.
-pub fn write_value_bounds_certificate(
-    document: &ProbabilityCertificateDocument,
-    side: SubsystemBoundKind,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    let exact = writer::write(document, limits, cancel)?;
-    value_bounds::wrap(&exact, side, limits)
-}
-
-/// FR-1042: write a finite-horizon measure document as one side of a
-/// value-bounds proof. A lower partial document may list only its explored
-/// product states; its ranking is restricted to those same keys.
-pub fn write_value_bounds_measure_certificate(
-    document: &MeasureProbabilityDocument,
-    side: SubsystemBoundKind,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    let mut document = document.clone();
-    if side == SubsystemBoundKind::Lower {
-        let states = document
-            .values
-            .iter()
-            .map(|row| row.state.clone())
-            .collect::<std::collections::BTreeSet<_>>();
-        document.ranking.retain(|(state, _)| states.contains(state));
-    } else {
-        document.ranking.clear();
-    }
-    // Interval endpoints may round just outside a shifted payoff's exact range
-    // (for example, below -2/5). Their Bellman inequalities establish the
-    // outward bound, so validate the canonical base shape without applying the
-    // exact-document range check here.
-    let exact = measure::encode(&document, limits, cancel)?;
-    measure::decode_measure_probability_certificate(
-        &exact,
-        limits,
-        cancel,
-        &mut filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone()),
-        &mut 0,
-    )?;
-    value_bounds::wrap(&exact, side, limits)
-}
-
 /// Write the single RFC 8785 representation admitted by the profile reader.
+#[implements("FR-877-AC-6", "FR-921-AC-21")]
 pub fn write_probability_certificate(
     document: &ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
@@ -1541,32 +1638,25 @@ pub fn write_probability_certificate(
     writer::write(document, limits, cancel)
 }
 
-/// Write an expected-elapsed certificate carrying the checked timed claim's
-/// fairness objective.
-pub fn write_timed_fair_probability_certificate(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
+/// Write `document` with the already-derived fairness set `fairness` in its
+/// objective, the single RFC 8785 representation the fair profile reader
+/// admits (FR-201 "fairness records"). A pure codec: it derives nothing
+/// from a claim, and the checker still reads the records against its own.
+///
+/// # Errors
+/// `Malformed` for an empty fairness set; a record's encoding ceiling; or
+/// the writer's refusal.
+pub fn write_fair_probability_certificate(
     document: &ProbabilityCertificateDocument,
+    fairness: &[FairnessRecord],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    let claim = bind_claim(claims, item, cancel)?;
-    if !std::ptr::eq(system.input().probabilistic.claims(), claims)
-        || !matches!(
-            document.timed.as_ref().map(|timed| timed.form),
-            Some(TimedProbabilityForm::ExpectedElapsed)
-        )
-    {
-        return Err(ProbabilityDocumentError::ObjectiveMismatch);
-    }
-    let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
-    let mut storage = 0;
-    let fairness = fairness::checked(system, claim, limits, cancel, &mut meter, &mut storage)?;
     if fairness.is_empty() {
-        return Err(ProbabilityDocumentError::ObjectiveMismatch);
+        return Err(ProbabilityDocumentError::Malformed);
     }
-    writer::encode_fair_profile(document, limits, cancel, false, false, &fairness)
+    fairness::admit_encoding(fairness, limits, cancel)?;
+    writer::encode_fair_profile(document, limits, cancel, false, false, fairness)
 }
 
 type SubjectGraph = (
@@ -1583,7 +1673,8 @@ type SubjectGraph = (
 /// The graph the checker rebuilds for `item`'s base. With `expand`, it is the
 /// explored part of a partial product, those states and their successors,
 /// which only a base `partial` admits.
-#[implements("FR-203-AC-30")]
+#[implements("FR-203-AC-30", "FR-201-AC-66", "FR-201-AC-68")]
+#[implements("FR-1042-AC-11", "FSpec-FR-412-AC-5")]
 #[allow(clippy::too_many_arguments)]
 fn subject_graph_with_identity(
     system: &ModelSystem<'_>,
@@ -1591,7 +1682,7 @@ fn subject_graph_with_identity(
     item: &ObligationIdentity,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     cyclic_dtmc: bool,
     allow_fair: bool,
     expand: Option<&BTreeSet<ProbabilityProductKey>>,
@@ -1600,7 +1691,7 @@ fn subject_graph_with_identity(
     control: &super::reward::RewardControl<'_>,
 ) -> Result<SubjectGraph, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
-    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+    if !super::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
     let claim = bind_claim(claims, item, cancel)?;
@@ -1626,7 +1717,7 @@ fn subject_graph_with_identity(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    if expand.is_some() && (allow_fair || partial::cyclic_dtmc(claim) != Some(cyclic_dtmc)) {
+    if expand.is_some() && (allow_fair || !partial::admits(claim)) {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     if allow_fair {
@@ -1773,7 +1864,7 @@ fn subject_graph_with_identity(
                 captured = Some(states);
                 Ok((graph, None))
             } else {
-                super::cyclic::enumerate_graph(
+                super::cyclic::enumerate_graph_expanding(
                     system,
                     Some(predicate),
                     reference,
@@ -1785,6 +1876,8 @@ fn subject_graph_with_identity(
                     storage,
                     true,
                     true,
+                    None,
+                    expand,
                 )
                 .map(|graph| (graph, None))
             }
@@ -1894,334 +1987,6 @@ fn target_keys(graph: &CheckerGraph) -> Vec<ProbabilityProductKey> {
         .collect()
 }
 
-/// Admit an expected-reward subject before an engine invokes its general
-/// solver. This independently checks the eligible acyclic, cyclic DTMC or
-/// cyclic MDP profile, actual costs, units and targets under caller controls. It grants no
-/// certificate acceptance and computes no expected value.
-pub fn admit_expected_reward_certificate_subject(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-) -> Result<(), ProbabilityDocumentError> {
-    if !matches!(
-        &bind_claim(claims, item, cancel)?.form,
-        ProbForm::ExpectedReward { .. }
-    ) {
-        return Err(ProbabilityDocumentError::Unsupported);
-    }
-    admit_reward_with_identity(
-        system,
-        claims,
-        item,
-        limits,
-        cancel,
-        fsl_foundation::IdentityLimits::default(),
-    )
-}
-
-fn legacy_reward_may_retry(error: &ProbabilityDocumentError) -> bool {
-    matches!(
-        error,
-        ProbabilityDocumentError::Unsupported
-            | ProbabilityDocumentError::UndefinedPredicate(_)
-            | ProbabilityDocumentError::Graph(ExactProbabilityGraphError::Cycle)
-    ) || matches!(error, ProbabilityDocumentError::Build(issue)
-            if matches!(issue.as_ref(), crate::ExactProbBuildIssue::Predicate(_)))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn admit_reward_with_identity(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
-) -> Result<(), ProbabilityDocumentError> {
-    let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
-    let mut storage = 0;
-    match subject_graph_with_identity(
-        system,
-        claims,
-        item,
-        limits,
-        cancel,
-        identity,
-        false,
-        false,
-        None,
-        &mut meter,
-        &mut storage,
-        &super::reward::RewardControl::new(cancel),
-    ) {
-        Ok(_) => Ok(()),
-        Err(error) if legacy_reward_may_retry(&error) => {
-            match subject_graph_with_identity(
-                system,
-                claims,
-                item,
-                limits,
-                cancel,
-                identity,
-                true,
-                false,
-                None,
-                &mut meter,
-                &mut storage,
-                &super::reward::RewardControl::new(cancel),
-            ) {
-                Ok(_) => Ok(()),
-                Err(error) if legacy_reward_may_retry(&error) => {
-                    let stopped_predicate_failed = matches!(
-                        &error,
-                        ProbabilityDocumentError::UndefinedPredicate(_)
-                    ) || matches!(&error, ProbabilityDocumentError::Build(issue)
-                                if matches!(issue.as_ref(), crate::ExactProbBuildIssue::Predicate(_)));
-                    match mdp::admit_reward(
-                        system,
-                        claims,
-                        item,
-                        limits,
-                        cancel,
-                        identity,
-                        &mut meter,
-                        &mut storage,
-                    ) {
-                        // An inapplicable profile must not erase a predicate failure
-                        // already observed by the stopped traversal.
-                        Err(ProbabilityDocumentError::Unsupported) if stopped_predicate_failed => {
-                            Err(error)
-                        }
-                        result => result,
-                    }
-                }
-                Err(error) => Err(error),
-            }
-        }
-        Err(error) => Err(error),
-    }
-}
-
-/// Qualify the actual reward subject route with an explicit owner identity ceiling.
-#[cfg(feature = "test-support")]
-pub fn admit_expected_reward_certificate_subject_with_identity(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
-) -> Result<(), ProbabilityDocumentError> {
-    if !matches!(
-        &bind_claim(claims, item, cancel)?.form,
-        ProbForm::ExpectedReward { .. }
-    ) {
-        return Err(ProbabilityDocumentError::Unsupported);
-    }
-    admit_reward_with_identity(system, claims, item, limits, cancel, identity)
-}
-
-/// Qualify cyclic eventual admission with the real owner identity ceiling.
-#[cfg(feature = "test-support")]
-pub fn admit_cyclic_eventual_certificate_subject_with_identity(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
-) -> Result<(), ProbabilityDocumentError> {
-    let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
-    subject_graph_with_identity(
-        system,
-        claims,
-        item,
-        limits,
-        cancel,
-        identity,
-        true,
-        false,
-        None,
-        &mut meter,
-        &mut 0,
-        &super::reward::RewardControl::new(cancel),
-    )?;
-    Ok(())
-}
-
-/// Build a transport document from solver values and independently derived
-/// target keys and acyclic height ranks. This does not grant acceptance.
-pub fn probability_certificate_document(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    certificate: &ExactProbabilityCertificate,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-) -> Result<ProbabilityCertificateDocument, ProbabilityDocumentError> {
-    let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
-    let mut storage = 0;
-    construct_document(
-        system,
-        claims,
-        item,
-        certificate,
-        limits,
-        cancel,
-        &mut meter,
-        &mut storage,
-        false,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-#[implements("FR-201-AC-11", "FR-1042-AC-25")]
-fn construct_document(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    certificate: &ExactProbabilityCertificate,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-    storage: &mut u64,
-    allow_fair: bool,
-) -> Result<ProbabilityCertificateDocument, ProbabilityDocumentError> {
-    let identity = fsl_foundation::IdentityLimits::default();
-    let original = subject_graph_with_identity(
-        system,
-        claims,
-        item,
-        limits,
-        cancel,
-        identity,
-        false,
-        allow_fair,
-        None,
-        meter,
-        storage,
-        &super::reward::RewardControl::new(cancel),
-    );
-    let cyclic_dtmc = match &original {
-        Err(ProbabilityDocumentError::Unsupported)
-        | Err(ProbabilityDocumentError::Graph(ExactProbabilityGraphError::Cycle)) => true,
-        Err(error)
-            if matches!(
-                bind_claim(claims, item, cancel)?.form,
-                ProbForm::ExpectedReward { .. }
-            ) =>
-        {
-            legacy_reward_may_retry(error)
-        }
-        _ => false,
-    };
-    let (graph, optimization, _, bounded_ranks, event, failures, reward, _) = if cyclic_dtmc {
-        subject_graph_with_identity(
-            system,
-            claims,
-            item,
-            limits,
-            cancel,
-            identity,
-            true,
-            allow_fair,
-            None,
-            meter,
-            storage,
-            &super::reward::RewardControl::new(cancel),
-        )?
-    } else {
-        original?
-    };
-    // An `eventually`, until, always or reward graph stops at its decided
-    // states, so rows the solver holds only past them are dropped. A bounded
-    // formula's product already stops there.
-    let stopped = matches!(
-        bind_claim(claims, item, cancel)?.form,
-        ProbForm::Reach { .. } | ProbForm::ExpectedReward { .. }
-    );
-    let bounded = bounded_ranks.is_some();
-    let mut ranks = bounded_ranks.unwrap_or_default();
-    if bounded {
-        for rank in ranks.values() {
-            poll(cancel)?;
-            if *rank > MAX_COUNT {
-                return Err(exceeded(ProbabilityDocumentLimit::Rank, MAX_COUNT, *rank));
-            }
-        }
-    }
-    if !bounded {
-        for key in topological_order(&graph, cancel)?.into_iter().rev() {
-            poll(cancel)?;
-            let state = graph
-                .states
-                .get(&key)
-                .ok_or(ProbabilityDocumentError::Malformed)?;
-            let mut rank = 0;
-            if state.terminal.is_none() {
-                for edge in state
-                    .choices
-                    .iter()
-                    .flatten()
-                    .filter(|edge| edge.probability > rational(0))
-                {
-                    let successor = ranks
-                        .get(&edge.target)
-                        .ok_or(ProbabilityDocumentError::Malformed)?;
-                    rank = rank.max(
-                        successor
-                            .checked_add(1)
-                            .filter(|rank| *rank <= MAX_COUNT)
-                            .ok_or(exceeded(
-                                ProbabilityDocumentLimit::Rank,
-                                MAX_COUNT,
-                                MAX_COUNT + 1,
-                            ))?,
-                    );
-                }
-            }
-            ranks.insert(key, rank);
-        }
-    }
-    let values = if cyclic_dtmc && event.is_some() {
-        let claim_bound = match &bind_claim(claims, item, cancel)?.form {
-            ProbForm::Reach { bound, .. } => bound.clone(),
-            _ => return Err(ProbabilityDocumentError::Unsupported),
-        };
-        super::cyclic_state::violated_values(
-            &graph,
-            certificate,
-            &claim_bound,
-            limits,
-            cancel,
-            meter,
-        )?
-        .values
-    } else {
-        certificate
-            .values
-            .iter()
-            .filter(|row| !stopped || graph.states.contains_key(&row.state))
-            .cloned()
-            .collect()
-    };
-    Ok(ProbabilityCertificateDocument {
-        cyclic_dtmc,
-        identity: item.clone(),
-        targets: target_keys(&graph),
-        event,
-        failures,
-        reward: reward.map(|reward| reward.objective),
-        optimization,
-        timed: None,
-        values,
-        ranking: ranks.into_iter().collect(),
-        policy: None,
-    })
-}
-
 /// Read and independently check document evidence against a checked subject.
 /// Identity is compared before enumeration; targets and operator come solely
 /// from the checked claim. The opaque acceptance token is minted only after
@@ -2231,7 +1996,7 @@ fn construct_document(
 /// ([`check_probability_certificate_document_as`] with
 /// [`CertificateRole::Claim`]).
 #[implements("FR-201-AC-1")]
-pub fn check_probability_certificate_document(
+pub(crate) fn check_probability_certificate_document(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
@@ -2256,7 +2021,7 @@ pub fn check_probability_certificate_document(
 /// `kind`; a counterpart is a `lower` or `upper` document that meets its
 /// conditions and no threshold.
 #[implements("FR-1042-AC-1")]
-pub fn check_probability_certificate_document_as(
+pub(crate) fn check_probability_certificate_document_as(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
@@ -2282,7 +2047,7 @@ pub fn check_probability_certificate_document_as(
 /// Check a document while debiting the item's shared work allowance.
 #[implements("FR-203-AC-30")]
 #[allow(clippy::too_many_arguments)]
-pub fn check_probability_certificate_document_as_with_work_scope(
+pub(crate) fn check_probability_certificate_document_as_with_work_scope(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
@@ -2306,10 +2071,50 @@ pub fn check_probability_certificate_document_as_with_work_scope(
     )
 }
 
+/// Check the refuting chain of an expected-elapsed claim (FR-922 "Behavior"):
+/// the checker rebuilds the chain from the stated delays, solves its value in
+/// exact rationals and requires the stated value to equal it and to violate
+/// the claim's bound. Returns the refuting value.
+///
+/// # Errors
+/// [`ProbabilityDocumentError::Chain`] naming why the chain is refused, or the
+/// admission, limit and cancellation errors of a value certificate.
+#[implements("FR-922-AC-6", "FR-922-AC-7")]
+pub fn check_timed_chain_refutation(
+    system: &ModelSystem<'_>,
+    claims: &[CheckedProbabilisticClaim],
+    item: &ObligationIdentity,
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+) -> Result<Rational, ProbabilityDocumentError> {
+    timed::check_chain_refutation(system, claims, item, bytes, limits, cancel, work)
+}
+
+/// [`check_timed_chain_refutation`], returning the checker's acceptance as the
+/// token a `refuted` record is built from.
+///
+/// # Errors
+/// As [`check_timed_chain_refutation`].
+#[implements("FR-922-AC-6", "FR-922-AC-7")]
+pub fn reproduce_timed_chain_refutation(
+    system: &ModelSystem<'_>,
+    claims: &[CheckedProbabilisticClaim],
+    item: &ObligationIdentity,
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+) -> Result<ReproducedTimedChain, ProbabilityDocumentError> {
+    check_timed_chain_refutation(system, claims, item, bytes, limits, cancel, work)
+        .map(|value| ReproducedTimedChain::new(item.clone(), value))
+}
+
 /// Observe actual cyclic reward stages while retaining the caller's real control.
 #[cfg(feature = "test-support")]
 #[allow(clippy::too_many_arguments)]
-pub fn check_cyclic_reward_probability_certificate_observing(
+pub(crate) fn check_cyclic_reward_probability_certificate_observing(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
@@ -2336,7 +2141,7 @@ pub fn check_cyclic_reward_probability_certificate_observing(
 /// Observe the actual bounded fairness checker with caller cancellation tokens.
 #[cfg(feature = "test-support")]
 #[allow(clippy::too_many_arguments)]
-pub fn check_bounded_fair_probability_certificate_observing(
+pub(crate) fn check_bounded_fair_probability_certificate_observing(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
@@ -2435,7 +2240,17 @@ impl Offer<'_> {
 }
 
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-203-AC-30", "FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+#[implements("FR-1042-AC-11", "FSpec-FR-412-AC-5")]
+#[implements(
+    "FR-203-AC-30",
+    "FR-1042-AC-19",
+    "FR-1042-AC-25",
+    "FR-1042-AC-26",
+    "FR-1042-AC-33",
+    "FR-201-AC-66",
+    "FR-201-AC-67",
+    "FR-201-AC-68"
+)]
 fn check_document_bytes(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -2580,51 +2395,45 @@ fn check_document_bytes(
         }
     }
     fair_control.phase(fairness::BoundedFairProbabilityPhase::Graph)?;
-    // The whole graph first; its subject, or the reason it could not be built.
-    let whole = subject_graph_with_identity(
-        system,
-        claims,
-        item,
-        limits,
-        cancel,
-        fsl_foundation::IdentityLimits::default(),
-        document.cyclic_dtmc,
-        !fairness_records.is_empty(),
-        None,
-        &mut meter,
-        &mut storage,
-        control,
-    );
-    // FSpec FR-411 "Evidence on a partial product": where `max_states` stops
-    // the whole graph, a claim-side `lower` document is checked over the
-    // states it names and their successors.
-    let (subject, explored) = match whole {
-        Err(
-            exhausted @ ProbabilityDocumentError::Limit {
-                limit: ProbabilityDocumentLimit::States,
-                ..
-            },
-        ) if bound_side == Some(SubsystemBoundKind::Lower)
-            && offer.role == CertificateRole::Claim
-            && fairness_records.is_empty() =>
-        {
-            let subject = partial::explored_subject(
-                system,
-                claims,
-                item,
-                limits,
-                cancel,
-                document.cyclic_dtmc,
-                &document.values,
-                &document.targets,
-                exhausted,
-                &mut meter,
-                &mut storage,
-                control,
-            )?;
-            (subject, true)
-        }
-        whole => (whole?, false),
+    let explored = bound_side == Some(SubsystemBoundKind::Lower)
+        && offer.role == CertificateRole::Claim
+        && fairness_records.is_empty()
+        && partial::admits(claim);
+    let subject = if explored {
+        let bound = u64::try_from(limits.states).unwrap_or(u64::MAX);
+        partial::explored_subject(
+            system,
+            claims,
+            item,
+            limits,
+            cancel,
+            document.cyclic_dtmc,
+            &document.values,
+            &document.targets,
+            exceeded(
+                ProbabilityDocumentLimit::States,
+                bound,
+                bound.saturating_add(1),
+            ),
+            &mut meter,
+            &mut storage,
+            control,
+        )?
+    } else {
+        subject_graph_with_identity(
+            system,
+            claims,
+            item,
+            limits,
+            cancel,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            document.cyclic_dtmc,
+            !fairness_records.is_empty(),
+            None,
+            &mut meter,
+            &mut storage,
+            control,
+        )?
     };
     let (graph, objective, bound, bounded_ranks, event, failures, reward, _captured) = subject;
     if objective != document.optimization
@@ -2637,13 +2446,10 @@ fn check_document_bytes(
     }
     // FR-1042: a bounded base's acyclic product bounds a value by the
     // one-step inequalities alone; an unbounded eventual chain, cyclic or
-    // not, adds the `lower` document's progress ranking. The acyclic
-    // `reachability/v1` base is checked under a workload alone: an
-    // every-scheduler bound needs one action that meets the inequality and
-    // progress together, which these checks do not select.
-    let acyclic_eventual = !document.cyclic_dtmc
-        && objective == ProbabilityObjective::Workload
-        && is_eventual_reach(claim);
+    // not, adds the `lower` document's progress ranking. An acyclic
+    // `reachability/v1` base admits workload, minimum and maximum objectives;
+    // `check_document_equalities` rederives the objective's one-step values.
+    let acyclic_eventual = !document.cyclic_dtmc && is_eventual_reach(claim);
     let bound_base = if document.cyclic_dtmc {
         event.is_none()
     } else {
@@ -3323,6 +3129,31 @@ mod tests {
             policy: None,
         }
     }
+
+    /// FR-921-AC-21: nonempty targets do not select the value-free wire kind.
+    #[trace("FR-921-AC-21")]
+    #[test]
+    fn elapsed_vacuous_kind_requires_empty_targets() {
+        let mut original = document();
+        original.values.clear();
+        original.ranking.clear();
+        original.timed = Some(TimedProbabilityObjective {
+            route: TimedProbabilityRoute::Digital,
+            unit: crate::fixture_node(2),
+            scale: 1,
+            form: TimedProbabilityForm::ElapsedQuantile,
+            chain: None,
+        });
+        let bytes = writer::encode_profile(&original, limits(), &Cancel::new(), false)
+            .expect("encodes the nonempty-target document without vacuity");
+        let wire: Value = serde_json::from_slice(&bytes).expect("wire document");
+        assert_eq!(wire["kind"], "exact");
+        assert!(wire.get("conditional").is_none());
+        assert!(!wire["objective"]["targets"].as_array().unwrap().is_empty());
+        assert!(wire["values"].as_array().unwrap().is_empty());
+        assert!(wire["ranking"].as_array().unwrap().is_empty());
+    }
+
     pub(super) fn model_bytes(index: usize) -> &'static [u8] {
         match index {
             0 => include_bytes!(
@@ -3374,6 +3205,93 @@ mod tests {
         );
     }
 
+    fn chain_document() -> ProbabilityCertificateDocument {
+        let ratio = |numerator: i64, denominator: i64| {
+            Rational::new(numerator.into(), denominator.into()).expect("nonzero denominator")
+        };
+        let mut original = document();
+        original.timed = Some(TimedProbabilityObjective {
+            route: TimedProbabilityRoute::Region,
+            unit: crate::fixture_node(2),
+            scale: 1,
+            form: TimedProbabilityForm::ExpectedElapsed,
+            chain: Some(TimedChain {
+                initial: 0,
+                value: ratio(98, 25),
+                states: vec![
+                    TimedChainState {
+                        state: "00ff".to_owned(),
+                        delay: ratio(49, 25),
+                        action: "try".to_owned(),
+                        branches: vec![
+                            TimedChainBranch {
+                                target: 0,
+                                probability: ratio(1, 2),
+                            },
+                            TimedChainBranch {
+                                target: 1,
+                                probability: ratio(1, 2),
+                            },
+                        ],
+                        goal: false,
+                    },
+                    TimedChainState {
+                        state: "0a0b".to_owned(),
+                        delay: ratio(0, 1),
+                        action: String::new(),
+                        branches: Vec::new(),
+                        goal: true,
+                    },
+                ],
+            }),
+        });
+        original
+    }
+
+    #[trace("FR-922-AC-6")]
+    #[test]
+    fn a_refuting_chain_round_trips_through_its_one_wire_type() {
+        let original = chain_document();
+        let bytes = write_probability_certificate(&original, limits(), &Cancel::new()).unwrap();
+        let read = read_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
+        assert_eq!(read, original);
+        assert_eq!(
+            write_probability_certificate(&read, limits(), &Cancel::new()).unwrap(),
+            bytes
+        );
+    }
+
+    #[trace("FR-922-AC-7")]
+    #[test]
+    fn a_chain_with_an_unknown_member_or_a_noncanonical_rational_is_refused() {
+        let bytes =
+            write_probability_certificate(&chain_document(), limits(), &Cancel::new()).unwrap();
+        // The control: the same value, untouched, re-encoded in canonical
+        // order, decodes to the original document.
+        let untouched: Value = serde_json::from_slice(&bytes).unwrap();
+        let control = canonical(&untouched, limits().bytes).unwrap();
+        assert_eq!(control, bytes);
+        assert_eq!(
+            read_probability_certificate(&control, limits(), &Cancel::new()),
+            Ok(chain_document())
+        );
+        let mut value = untouched.clone();
+        value["objective"]["timed"]["chain"]["extra"] = json!(1);
+        let extra = canonical(&value, limits().bytes).unwrap();
+        // The typed chain rejects the member it does not declare.
+        assert_eq!(
+            read_probability_certificate(&extra, limits(), &Cancel::new()),
+            Err(ProbabilityDocumentError::Malformed)
+        );
+        let mut value = untouched;
+        value["objective"]["timed"]["chain"]["value"]["numerator"] = json!("098");
+        let padded = canonical(&value, limits().bytes).unwrap();
+        assert_eq!(
+            read_probability_certificate(&padded, limits(), &Cancel::new()),
+            Err(ProbabilityDocumentError::Malformed)
+        );
+    }
+
     #[trace("FR-201-AC-9", "FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
     #[test]
     fn value_bounds_probability_certificate_round_trips_with_expected_side_policy_and_document() {
@@ -3384,9 +3302,17 @@ mod tests {
             0,
         );
         let cancel = Cancel::new();
-        let bytes =
-            write_value_bounds_certificate(&original, SubsystemBoundKind::Lower, limits(), &cancel)
-                .unwrap();
+        let bytes = write_value_bounds_certificate(
+            &original,
+            SubsystemBoundKind::Lower,
+            crate::BoundMembers {
+                ranking: true,
+                policy: true,
+            },
+            limits(),
+            &cancel,
+        )
+        .unwrap();
         assert_backend_provider_schema(&bytes);
         let decoded = read_value_bounds_probability_certificate(&bytes, limits(), &cancel).unwrap();
         assert_eq!(
@@ -3405,9 +3331,17 @@ mod tests {
     ) {
         let limits = limits();
         let cancel = Cancel::new();
-        let bytes =
-            write_value_bounds_certificate(&document(), SubsystemBoundKind::Lower, limits, &cancel)
-                .unwrap();
+        let bytes = write_value_bounds_certificate(
+            &document(),
+            SubsystemBoundKind::Lower,
+            crate::BoundMembers {
+                ranking: true,
+                policy: true,
+            },
+            limits,
+            &cancel,
+        )
+        .unwrap();
         let mut unknown: Value = serde_json::from_slice(&bytes).unwrap();
         unknown["unexpected"] = json!(true);
         let unknown = canonical(&unknown, limits.bytes).unwrap();
@@ -3442,6 +3376,10 @@ mod tests {
             &write_value_bounds_certificate(
                 &document(),
                 SubsystemBoundKind::Lower,
+                crate::BoundMembers {
+                    ranking: true,
+                    policy: true,
+                },
                 limits,
                 &cancel,
             )
@@ -3481,6 +3419,10 @@ mod tests {
             &write_value_bounds_certificate(
                 &document(),
                 SubsystemBoundKind::Lower,
+                crate::BoundMembers {
+                    ranking: true,
+                    policy: true,
+                },
                 limits,
                 &cancel,
             )
@@ -3505,6 +3447,10 @@ mod tests {
             &write_value_bounds_certificate(
                 &document(),
                 SubsystemBoundKind::Lower,
+                crate::BoundMembers {
+                    ranking: true,
+                    policy: true,
+                },
                 limits,
                 &cancel,
             )

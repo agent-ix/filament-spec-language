@@ -1429,11 +1429,9 @@ fn a_claim_binds_every_random_parameter_of_its_subject() {
             randoms,
             "{name}"
         );
-        assert!(
-            node["node_id"]["path"]
-                .to_string()
-                .contains("\"distributions\"")
-        );
+        assert!(node["node_id"]["path"]
+            .to_string()
+            .contains("\"distributions\""));
     }
     for support in ["3: 1, 1: 2", "3: 1, 2: 3"] {
         let changed = random_claims_wire(support, &claims);

@@ -304,6 +304,118 @@ fn a_missing_export_member_names_its_shape() {
     );
 }
 
+/// FR-1047-AC-17: a run request handed to the export entry lacks the export
+/// member; its run members are not unknown members of it.
+#[test]
+#[trace("TC-3170", "FR-1047-AC-17")]
+fn a_run_request_given_to_export_lacks_the_export_member() {
+    let selections = [
+        (
+            ExportSelection::Ordinary,
+            "invalid request: missing required member /request/export: export reads a native-run/1 request whose request holds an export object with at least profile and obligations",
+            json!({"missing": ["/request/export"]}),
+        ),
+        (
+            ExportSelection::Evidence,
+            "invalid request: missing required member /request/export_evidence: export evidence reads a native-run/1 request whose request holds an export_evidence object with package, obligation, tool and artifact",
+            json!({"missing": ["/request/export_evidence"]}),
+        ),
+    ];
+    let run_members = [
+        ("call", json!({"function": "Ready", "arguments": []})),
+        ("clause", json!({})),
+        ("items", json!({})),
+        ("limits", json!({})),
+        ("requirements", json!({})),
+        ("sources", json!([])),
+        ("require_certified", json!(true)),
+        ("tl_lowering", json!({})),
+        ("synthesis", json!({})),
+        ("verification_plan", json!({})),
+        ("model_based_test", json!({})),
+        ("refinement_transfer", json!({})),
+    ];
+    for (selection, message, details) in &selections {
+        for (member, value) in &run_members {
+            assert_refusal(
+                Entry::Export(*selection),
+                &with(program_request(), member, value.clone()),
+                message,
+                details,
+            );
+        }
+    }
+    let call = with(
+        program_request(),
+        "call",
+        json!({"function": "Ready", "arguments": []}),
+    );
+    // A member a run or export reading carries, at any depth, is never
+    // unknown: the request only lacks the export member.
+    let law = json!([{"identity": "l", "integer_division": "x",
+        "source": {"authority": "a", "identity": "i", "document": "D",
+            "formal_revision": 1, "file": "l.fsl"}}]);
+    let carried = [
+        with(program_request(), "libraries", law.clone()),
+        with(call.clone(), "libraries", law),
+        with(program_request(), "check_mode", json!("kernel")),
+    ];
+    #[cfg(feature = "quire-extraction")]
+    let carried = {
+        let mut clauses = program_request();
+        clauses["request"]["program"]["clauses"] = json!([{"clause": "c", "package": "p"}]);
+        carried.into_iter().chain([clauses])
+    };
+    for document in carried {
+        for (selection, message, details) in &selections {
+            assert_refusal(Entry::Export(*selection), &document, message, details);
+        }
+    }
+    // Both sides of `call` and `sources` in member-name order.
+    let sources = with(program_request(), "sources", json!([]));
+    // A member the export compile reading carries is not the defect beside
+    // one that neither reading carries.
+    let kernel = with(program_request(), "check_mode", json!("kernel"));
+    let output = with(program_request(), "output", json!({"package": "out.json"}));
+    for (selection, _, _) in &selections {
+        let wrong = with(program_request(), "check_mode", json!("bad"));
+        let (value, exit) = refusal(Entry::Export(*selection), &wrong);
+        assert_eq!(exit, 20, "{value}");
+        let message = value["message"].as_str().expect("a message");
+        assert!(
+            message.starts_with("invalid request: check_mode must be `linked` or `kernel`"),
+            "{value}"
+        );
+        for (document, defect) in [
+            (with(kernel.clone(), "zzz", json!(1)), "zzz"),
+            (with(output.clone(), "zzz", json!(1)), "zzz"),
+            (with(call.clone(), "bogus", json!(1)), "bogus"),
+            (with(call.clone(), "zzz", json!(1)), "zzz"),
+            (with(sources.clone(), "bogus", json!(1)), "bogus"),
+            (with(sources.clone(), "zzz", json!(1)), "zzz"),
+        ] {
+            let (value, exit) = refusal(Entry::Export(*selection), &document);
+            assert_eq!(exit, 20, "{value}");
+            let message = value["message"].as_str().expect("a message");
+            // The run reading's expected list names `call` and `sources`;
+            // neither is the refused member, and no sources rule is applied.
+            let named = format!("invalid request: unknown field `{defect}`,");
+            assert!(message.starts_with(&named), "{value}");
+            assert!(!message.contains("/request/sources"), "{value}");
+            assert!(value["details"].get("missing").is_none(), "{value}");
+        }
+    }
+    let present = with(
+        call,
+        "export",
+        json!({"profile": "filament.output.tla2/v1", "obligations": ["Capacity"]}),
+    );
+    let (value, exit) = refusal(Entry::Export(ExportSelection::Ordinary), &present);
+    assert_eq!(exit, 20, "{value}");
+    assert!(value.to_string().contains("`call`"), "{value}");
+    assert!(value["details"].get("missing").is_none(), "{value}");
+}
+
 /// FR-1047-AC-6: an export lacking its profile keeps FR-1015's refusal.
 #[test]
 #[trace("TC-3170", "FR-1047-AC-6")]
@@ -702,7 +814,7 @@ fn an_export_request_that_is_not_an_object_is_refused_naming_the_request() {
             Entry::Export(ExportSelection::Ordinary),
             &json!({"format": RUN, "request": request}),
             "invalid clause request member /request: expected an object",
-            &Value::Null,
+            &json!({}),
         );
     }
 }

@@ -364,7 +364,14 @@ fn a_partial_chain_that_settles_nothing_stops_at_max_states() {
 /// the upper bound 1, and a separate checker accepts it, whether or not its
 /// own `max_states` admits the whole graph. Below the threshold, or under
 /// another identity, it proves nothing.
-#[trace("TC-3212", "FR-1042-AC-18")]
+#[trace(
+    "TC-3212",
+    "FR-1042-AC-11",
+    "FR-1042-AC-18",
+    "FR-201-AC-66",
+    "FR-201-AC-67",
+    "FSpec-FR-411-AC-19"
+)]
 #[test]
 fn a_partial_lower_over_the_cyclic_chain_proves_without_a_counterpart() {
     let ratio = |n: i64, d: i64| Rational::new(Integer::from(n), Integer::from(d)).unwrap();
@@ -431,6 +438,28 @@ fn a_partial_lower_over_the_cyclic_chain_proves_without_a_counterpart() {
         });
         refused(&other_identity, "conflicting_identity");
     }
+    let mut edge_limited = within(claim, 2);
+    edge_limited["limits"]["edges"] = json!(2);
+    let (code, output) = run(&edge_limited);
+    assert_eq!(
+        code, 2,
+        "three reconstructed edges exceed the budget: {output}"
+    );
+    assert_eq!(output["status"], "stopped", "{output}");
+    assert_eq!(
+        output["limit"]["setting"], "exact_prob.max_transitions",
+        "{output}"
+    );
+
+    let mut storage_limited = within(claim, 2);
+    storage_limited["limits"]["storage_bytes"] = json!(1);
+    let (code, output) = run(&storage_limited);
+    assert_eq!(code, 2, "the graph also consumes storage: {output}");
+    assert_eq!(output["status"], "stopped", "{output}");
+    assert_eq!(
+        output["limit"]["setting"], "certificate_check.max_working_bytes",
+        "{output}"
+    );
 
     // Lowered below the threshold, the settlement refuses the proof too.
     let (_, settlement) = partial_chain(ratio(1, 4));
@@ -614,12 +643,6 @@ fn refused(request: &Value, reason: &str) {
         output["reason"].as_str().unwrap().contains(reason),
         "{output}"
     );
-}
-
-fn unsupported(request: &Value) {
-    let (code, output) = run(request);
-    assert_eq!(code, 2, "{output}");
-    assert_eq!(output["status"], "unsupported", "{output}");
 }
 
 fn stopped_at_max_states(request: &Value, bound: u64) {
@@ -1024,6 +1047,65 @@ fn a_partial_lower_over_an_acyclic_eventual_names_only_the_stopped_graph() {
     }
 }
 
+/// A target beyond an unnamed successor is outside the lower document's
+/// scope even when the checker could enumerate it with its larger limits.
+#[trace("FR-201-AC-66", "FR-201-AC-67", "FSpec-FR-411-AC-19")]
+#[test]
+fn a_partial_lower_derives_the_same_targets_with_larger_checker_limits() {
+    let source = acyclic("rational(2,5)", false)
+        .replace(
+            "pre A using v on M::Msg::send_a { false }",
+            "pre A using v on M::Msg::send_a { self.attempts = 2 and not self.delivered }",
+        )
+        .replace("self.delivered or self.attempts = 2", "self.delivered");
+    let exact = proof(&source);
+    let original = document(&exact);
+    let targets = original["objective"]["targets"].as_array().unwrap();
+    assert_eq!(
+        targets.len(),
+        2,
+        "two targets in the whole graph: {original}"
+    );
+    let values = original["values"].as_array().unwrap();
+    // The initial value is 1 and its rank exceeds both the one-step
+    // continuation and the target ranks.
+    let s = original["ranking"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .max_by_key(|row| row["rank"].as_u64().unwrap())
+        .unwrap()["state"]
+        .clone();
+    assert_eq!(values.len(), 4, "s, two targets and an undecided successor");
+    let g = keys(&proof(&acyclic("rational(2,5)", false))).g;
+    assert!(
+        targets.contains(&g),
+        "the unchanged immediate target remains in the whole graph"
+    );
+    let offered = edit(
+        &bound(&exact, "lower", &[(&s, rational(1, 2))], None, true),
+        |doc| {
+            doc["values"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|row| row["state"] == s || row["state"] == g);
+            doc["ranking"] = json!([]);
+            insert_row(doc, "ranking", json!({"state": s, "rank": 1}));
+            insert_row(doc, "ranking", json!({"state": g, "rank": 0}));
+            doc["objective"]["base"]["targets"] = json!([g]);
+        },
+    );
+    for request in [&offered, &within(&offered, 2)] {
+        accepted(request, rational(1, 2));
+        refused(
+            &edit(request, |doc| {
+                doc["objective"]["base"]["targets"] = json!([])
+            }),
+            "objective mismatch",
+        );
+    }
+}
+
 /// The key of the one row of `exact`'s ranking that is not 0: the initial
 /// state of a product with one undecided state.
 fn ranked_key(exact: &Value) -> Value {
@@ -1082,23 +1164,29 @@ fn a_subset_lower_over_a_whole_graph_ranks_exactly_the_states_it_names() {
     }
 }
 
-/// Pins a known gap, not required behaviour: FR-1042 "Bases" admits
-/// `reachability/v1` under every scheduler as well as under a workload, and
-/// neither side offered for the claim under every scheduler is checked yet.
-///
-/// Remaining work: QSL-3405
+/// FR-1042-AC-33: acyclic `reachability/v1` bounds are accepted for both
+/// minimum and maximum objectives under every scheduler.
+#[trace("TC-3151", "FR-1042-AC-33")]
 #[test]
-fn an_acyclic_eventual_base_takes_no_bounds_under_every_scheduler() {
-    let source = acyclic("rational(2,5)", false)
-        .replace("under Even on origin", "under every scheduler on origin");
-    let exact = proof(&source);
-    assert_eq!(
-        document(&exact)["objective"]["profile"],
-        "filament.probability-objective/reachability/v1"
-    );
-    assert_eq!(document(&exact)["objective"]["optimization"], "minimum");
-    for (kind, claim_side) in [("lower", true), ("upper", false)] {
-        unsupported(&bound(&exact, kind, &[], None, claim_side));
+fn acyclic_eventual_bounds_are_supported_under_every_scheduler() {
+    for (operator, threshold, optimization, claim_kind, counterpart_kind) in [
+        (">=", "rational(2,5)", "minimum", "lower", "upper"),
+        ("<=", "rational(3,5)", "maximum", "upper", "lower"),
+    ] {
+        let source = acyclic(threshold, false)
+            .replace("probability >=", &format!("probability {operator}"))
+            .replace("under Even on origin", "under every scheduler on origin");
+        let exact = proof(&source);
+        assert_eq!(
+            document(&exact)["objective"]["profile"],
+            "filament.probability-objective/reachability/v1"
+        );
+        assert_eq!(document(&exact)["objective"]["optimization"], optimization);
+        accepted(&bound(&exact, claim_kind, &[], None, true), rational(1, 2));
+        accepted(
+            &bound(&exact, counterpart_kind, &[], None, false),
+            rational(1, 2),
+        );
     }
 }
 
@@ -1288,7 +1376,7 @@ fn inequality_fails(request: &Value) {
 /// the explored prefix proves the claim with upper `3/5`, is checked over its
 /// named states and their successors under the same `max_states`, and refuses
 /// each false document there and over the whole graph.
-#[trace("TC-3151", "FSpec-FR-411-AC-8", "FSpec-FR-412-AC-5")]
+#[trace("TC-3151", "FR-1042-AC-11", "FSpec-FR-411-AC-8", "FSpec-FR-412-AC-5")]
 #[test]
 fn a_partial_shifted_lower_over_the_named_states_refuses_a_false_document() {
     let claim = partial_proof(&quantile("0.4", "<= 3"), 10, (3, 5));
@@ -1903,4 +1991,60 @@ fn a_false_claim_past_a_target_is_still_rejected() {
         );
     });
     rejected(&extra, "malformed", at_member("values"));
+}
+
+/// FR-1042-AC-32: a true `>= c` quantile settled by bounds takes the `upper`
+/// document of its shifted payoff as the claim side.
+#[trace("TC-3212", "FR-1042-AC-32")]
+#[test]
+fn an_at_least_quantile_certified_by_bounds_takes_the_upper_document_as_the_claim() {
+    let limits = ExactProbLimits {
+        max_rational_bits: 1,
+        precision_bits: 4,
+        max_precision_bits: 16,
+        ..ExactProbLimits::default()
+    };
+    let source = likely(
+        "ev",
+        "every scheduler",
+        "quantile 0.9 of (steps from holds(true) until holds(m.delivered) within 4) >= 2",
+    );
+    let (requests, settlement) =
+        requests_with_mode(&source, SNAPSHOT, limits, domain().as_bytes(), false);
+    let Settlement::Terminal(record) = &settlement else {
+        panic!("a terminal settlement: {settlement:?}");
+    };
+    let TerminalValue::Proved {
+        basis:
+            ProofBasis::ValueBounds {
+                lower,
+                upper: ExactBound::Finite(upper),
+                ..
+            },
+        ..
+    } = record.value()
+    else {
+        panic!("proved by bounds: {:?}", record.value());
+    };
+    let exact = Rational::new(Integer::from(-17_i64), Integer::from(30_i64)).unwrap();
+    let zero = Rational::from_integer(Integer::from(0_i64));
+    assert!(lower.value() <= &exact && &exact <= upper.value());
+    assert!(upper.value() < &zero, "{upper:?}");
+    assert_eq!(requests.len(), 2);
+    for request in &requests {
+        let kind = if request["claim_side"] == true {
+            "upper"
+        } else {
+            "lower"
+        };
+        assert_eq!(document(request)["kind"], kind);
+        assert_eq!(run(request).0, 0);
+    }
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request["claim_side"] == true)
+            .count(),
+        1
+    );
 }

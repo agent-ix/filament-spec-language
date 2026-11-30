@@ -11,8 +11,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fsl_forms::{ActivationForm, ChannelDelivery, ProtocolDeclarationForm, ProtocolNodeKind};
-use fsl_foundation::MemoryModelName;
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::protocol::{ChannelDelivery, ProtocolNodeKind};
+use fsl_forms::{ActivationForm, ProtocolDeclarationForm};
 use ix_trace_rs::string_edge;
 use serde_json::Value;
 
@@ -952,11 +953,9 @@ mod tests {
             activates: false,
             ..classes
         };
-        assert!(
-            origin
-                .catalog_classes()
-                .is_ok_and(|classes| classes.is_empty())
-        );
+        assert!(origin
+            .catalog_classes()
+            .is_ok_and(|classes| classes.is_empty()));
     }
 
     #[test]

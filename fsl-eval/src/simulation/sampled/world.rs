@@ -12,19 +12,20 @@
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
+use filament_checked::model::task::Workload;
 use filament_exact::ScalarLimits;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{PackageDeclarations, Workload};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, ObservationLimits};
-use serde_json::{Value as Json, json};
+use fsl_semantics::PackageDeclarations;
+use serde_json::{json, Value as Json};
 
-use crate::simulation::TransitionSystem;
 use crate::simulation::model::{
     ExpansionLimits, ModelSimState, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
+use crate::simulation::TransitionSystem;
 
 /// The native Boolean type reference.
 pub(crate) const BOOLEAN: &str = "ix://filament/native/Boolean";
@@ -417,7 +418,7 @@ impl World {
     pub(crate) fn workload(&self, name: &str) -> &Workload {
         self.package
             .graph()
-            .probabilistic_model()
+            .evaluator_probabilistic_model()
             .workload(name)
             .expect("the workload is declared")
     }

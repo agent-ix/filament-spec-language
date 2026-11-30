@@ -11,8 +11,8 @@ use filament_semantic_value::checking::CheckMode;
 use super::admission_corpus::config_version_unit;
 use super::*;
 use crate::checked_v2::{
-    ClauseRootUnresolved, StateGraphKind, StateGraphRoot, V2ReadRefusal, clause_roots,
-    resolve_clause_root, resolve_state_graph_root, state_graph_roots,
+    clause_roots, resolve_clause_root, resolve_state_graph_root, state_graph_roots,
+    ClauseRootUnresolved, StateGraphKind, StateGraphRoot, V2ReadRefusal,
 };
 
 pub(super) fn document() -> &'static [u8] {
@@ -370,12 +370,10 @@ fn the_i2_lookup_resolves_the_triple_and_each_lookup_takes_only_its_own_form() {
             root: triple.clone()
         })
     );
-    assert!(
-        clause_roots(&recompiled)
-            .expect("the roots read")
-            .iter()
-            .all(|clause| clause.occurrence() != &triple)
-    );
+    assert!(clause_roots(&recompiled)
+        .expect("the roots read")
+        .iter()
+        .all(|clause| clause.occurrence() != &triple));
 }
 
 /// `compiled`'s wire with one structurally keyed node edited by `edit`.

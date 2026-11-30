@@ -16,8 +16,8 @@ use filament_checked::node::{
 use filament_exact::{Integer, OrderingOperator, Value, ValueType};
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::ExpressionLocation as Location;
-use fsl_semantics::check::CheckedNode;
 use fsl_semantics::model::clause_observation::Observation;
+use fsl_semantics::source::CheckedNode;
 use std::collections::BTreeMap;
 use std::ops::Not;
 
@@ -226,7 +226,7 @@ impl<'r, 'a> Reader<'r, 'a> {
     fn operand(
         &mut self,
         parent: CheckedNode<'_>,
-        id: fsl_semantics::check::NodeId,
+        id: fsl_semantics::source::NodeId,
         depth: usize,
     ) -> Result<Encoded, SmtEncodingRefusal> {
         self.encode(parent.at(id), depth + 1)
@@ -235,7 +235,7 @@ impl<'r, 'a> Reader<'r, 'a> {
     fn integer(
         &mut self,
         parent: CheckedNode<'_>,
-        id: fsl_semantics::check::NodeId,
+        id: fsl_semantics::source::NodeId,
         depth: usize,
     ) -> Result<(Term, Term), SmtEncodingRefusal> {
         let encoded = self.operand(parent, id, depth)?;
@@ -248,7 +248,7 @@ impl<'r, 'a> Reader<'r, 'a> {
     fn boolean_operand(
         &mut self,
         parent: CheckedNode<'_>,
-        id: fsl_semantics::check::NodeId,
+        id: fsl_semantics::source::NodeId,
         depth: usize,
     ) -> Result<(Term, Term), SmtEncodingRefusal> {
         let encoded = self.operand(parent, id, depth)?;
@@ -514,7 +514,7 @@ impl<'r, 'a> Reader<'r, 'a> {
     fn attribute(
         &mut self,
         node: CheckedNode<'_>,
-        reference: fsl_semantics::check::NodeId,
+        reference: fsl_semantics::source::NodeId,
         name: &str,
         optional: bool,
         depth: usize,
@@ -573,7 +573,7 @@ impl<'r, 'a> Reader<'r, 'a> {
 }
 
 /// The name a refusal gives the construct `kind`.
-fn form_name(kind: &NodeKind<fsl_semantics::check::NodeId>) -> &'static str {
+fn form_name(kind: &NodeKind<fsl_semantics::source::NodeId>) -> &'static str {
     match kind {
         NodeKind::IntegerDivision { .. } => "integer division",
         NodeKind::Divide { .. } => "division",

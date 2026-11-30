@@ -664,12 +664,8 @@ fn every_task_premise_reads_back_through_its_own_binding() {
     assert_eq!(
         tasks,
         [
-            strings(&[
-                "a", "Periodic", "Lo", "4/1", "3/1", "0/1", "1/1", "-", "-", "0/1", "0/1"
-            ]),
-            strings(&[
-                "b", "Periodic", "Lo", "6/1", "6/1", "0/1", "2/1", "-", "-", "0/1", "0/1"
-            ]),
+            strings(&["a", "Periodic", "Lo", "4/1", "3/1", "0/1", "1/1", "-", "-", "0/1", "0/1"]),
+            strings(&["b", "Periodic", "Lo", "6/1", "6/1", "0/1", "2/1", "-", "-", "0/1", "0/1"]),
         ]
     );
 }
@@ -677,7 +673,7 @@ fn every_task_premise_reads_back_through_its_own_binding() {
 /// A unit selecting the ConfigVersion model and declaring `Ctl` with a
 /// schedulability claim beside a state-graph claim and a temporal clause.
 fn mixed_unit() -> String {
-    use super::state_graph_claim::{REACHES_TWO, unit_after};
+    use super::state_graph_claim::{unit_after, REACHES_TWO};
     unit_after(
         "profile s = \"filament.temporal.complete/v1\";\n",
         &format!(
@@ -705,8 +701,8 @@ fn mixed_unit() -> String {
 fn the_schedulability_lookup_resolves_its_triple_and_takes_only_its_own_form() {
     use super::state_graph_claim::{admit, claim_of, compile, key as node_key};
     use crate::checked_v2::{
-        ClauseRootUnresolved, clause_roots, resolve_clause_root, resolve_schedulability_root,
-        resolve_state_graph_root, schedulability_roots, state_graph_roots,
+        clause_roots, resolve_clause_root, resolve_schedulability_root, resolve_state_graph_root,
+        schedulability_roots, state_graph_roots, ClauseRootUnresolved,
     };
     use filament_exact::Origin;
 
@@ -788,18 +784,14 @@ fn the_schedulability_lookup_resolves_its_triple_and_takes_only_its_own_form() {
             root: triple.clone()
         }))
     );
-    assert!(
-        clause_roots(&recompiled)
-            .expect("the roots read")
-            .iter()
-            .all(|clause| clause.occurrence() != &triple)
-    );
-    assert!(
-        state_graph_roots(&recompiled)
-            .expect("the roots read")
-            .iter()
-            .all(|graph| graph.occurrence() != &triple)
-    );
+    assert!(clause_roots(&recompiled)
+        .expect("the roots read")
+        .iter()
+        .all(|clause| clause.occurrence() != &triple));
+    assert!(state_graph_roots(&recompiled)
+        .expect("the roots read")
+        .iter()
+        .all(|graph| graph.occurrence() != &triple));
 }
 
 /// `emission`'s wire with the node `key` edited by `edit`, read by IR.

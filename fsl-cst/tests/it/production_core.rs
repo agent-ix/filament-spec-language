@@ -14,7 +14,8 @@ fn unit(declarations: &str) -> String {
 
 fn parse(source: &str) -> ParsedSource {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    fsl_cst::parse(&qsl3309_parser_context,
+    fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("test", "test:production-core"),
         "production-core.native",
         source.as_bytes(),
@@ -108,7 +109,7 @@ fn unit_prelude_repetitions_preserve_selections_and_utf8_spans() {
         selections
             .profiles
             .iter()
-            .map(|s| (s.alias.as_str(), s.identity.as_str()))
+            .map(|s| (s.selection.alias.as_str(), s.selection.identity.as_str()))
             .collect::<Vec<_>>(),
         [("v", "filament.value.complete/v1"), ("other", "acme/other")]
     );

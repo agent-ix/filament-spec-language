@@ -10,7 +10,7 @@
 //! [`claim_start`] places its causes among a timed item's, in FR-125
 //! "Instancing" order.
 
-use fsl_semantics::check::{CheckedTemporalClause, TimedPropertyForm};
+use fsl_semantics::source::{CheckedTemporalClause, TimedPropertyForm};
 use ix_trace_rs::implements;
 
 use crate::automaton::invariant_atom;
@@ -23,7 +23,7 @@ use super::{ClaimInstances, NoClaimInstances, NotSimulated};
 /// decides it.
 #[implements("FSpec-FR-416-AC-10")]
 pub fn states_non_zeno(clause: &CheckedTemporalClause) -> bool {
-    invariant_atom(clause).is_none()
+    invariant_atom(&clause.evaluator_view()).is_none()
         && !matches!(
             clause.timed_form(),
             Some(TimedPropertyForm::TimedInvariant | TimedPropertyForm::BoundedWindow { .. })
@@ -41,6 +41,40 @@ pub const LOCKED_RUN_TERMINAL: [(DeadlineKind, MonitorVerdict); 3] = [
     (DeadlineKind::Eventually, MonitorVerdict::Reject),
     (DeadlineKind::Always, MonitorVerdict::Accept),
     (DeadlineKind::Until, MonitorVerdict::Reject),
+];
+
+/// The monitor of a time-window measure at a time-locked state, read from
+/// the state's own window clock and monitor (FR-920).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WindowLock {
+    /// A `steps` or `accumulate` measure whose `A` has not held.
+    Inactive,
+    /// A `steps` or `accumulate` measure activated and still open.
+    Active,
+    /// A fraction still collecting with its window clock below the horizon.
+    CollectingBeforeEnd,
+}
+
+/// What a time-lock makes of a time-window measure (FSpec FR-416 "How claims
+/// read a time-lock", FSpec FR-407 "Fraction").
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WindowLockValue {
+    /// Not activated: the measure pays 0.
+    Unactivated,
+    /// Censored: the measure exceeds every finite bound.
+    Censored,
+    /// The fraction counts the run as 0.
+    Zero,
+}
+
+/// How a time-window measure reads at a time-lock. A fraction collecting at
+/// `w = H` has its window completed by the lock and keeps its sums, so it has
+/// no entry here. Data only (FR-1051 B-10): the producer and the checker each
+/// look the value up from their own reading of the locked state.
+pub const LOCKED_WINDOW_MEASURE: [(WindowLock, WindowLockValue); 3] = [
+    (WindowLock::Inactive, WindowLockValue::Unactivated),
+    (WindowLock::Active, WindowLockValue::Censored),
+    (WindowLock::CollectingBeforeEnd, WindowLockValue::Zero),
 ];
 
 /// Why a timed item that found no violation is not proved.

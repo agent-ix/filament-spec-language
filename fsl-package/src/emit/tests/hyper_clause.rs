@@ -14,7 +14,7 @@ use fsl_semantics::check::{
 use super::admission_corpus::config_version_unit;
 use super::*;
 use crate::checked_v2::{
-    HyperRootUnresolved, clause_roots, hyper_roots, resolve_clause_root, resolve_hyper_root,
+    clause_roots, hyper_roots, resolve_clause_root, resolve_hyper_root, HyperRootUnresolved,
 };
 
 const INFINITE: &str = "filament.temporal.infinite-trace/v1";
@@ -499,12 +499,10 @@ fn an_object_free_hyper_temporal_emits() {
     let compiled = compile(&unit(INFINITE, declaration));
     let node = hyper_node(&compiled.wire);
     assert_eq!(text(binding(&node["body"], "domain")), "behaviours");
-    assert!(
-        binding(&node["body"], "parameters")["members"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
+    assert!(binding(&node["body"], "parameters")["members"]
+        .as_array()
+        .unwrap()
+        .is_empty());
     assert_eq!(
         binding(&node["body"], "subjects")["members"]
             .as_array()
@@ -1030,6 +1028,42 @@ fn a_package_hyper_form_preserves_copy_groups_through_function_calls() {
     });
 }
 
+/// FR-174 gives swaps to the universal variables of a form with no
+/// existential one. A symmetric `forall exists` body therefore rebuilds with
+/// no copy group, as the source route classifies it, although the package
+/// normal form is symmetric under the swap.
+#[trace("FR-940-AC-17", "FR-940-AC-16", "FR-174")]
+#[test]
+fn a_forall_exists_package_hyper_form_rebuilds_the_source_copy_group() {
+    let declaration = "hyper Matched using t over behaviours (c: V::ConfigVersion) \
+        forall trace a of V exists trace b of V \
+        { always holds(c.versionNumber @ a = c.versionNumber @ b) }";
+    let built = build(INFINITE, &["V"], declaration);
+    let source = &built.clauses[0];
+    assert!(source.copy_group().classes.is_empty());
+    assert!(source.copy_group().generators.is_empty());
+
+    let admitted = admitted(&built);
+    let root = hyper_roots(&admitted).expect("hyper roots").remove(0);
+    supplied_hyper(&built, &admitted, |bare| {
+        let form = bare
+            .hyper_clause_form(root.occurrence())
+            .expect("package hyper form");
+        assert!(
+            !form.copy_group.classes.is_empty(),
+            "the fixture's package facts hold a swap to leave out"
+        );
+        let rebuilt = fsl_semantics::check::CheckedHyperClause::of_package_form(
+            form,
+            &built.types,
+            1_000_000,
+        )
+        .expect("package form rebuilds");
+        assert_eq!(rebuilt.form(), source.form());
+        assert_eq!(rebuilt.copy_group(), source.copy_group());
+    });
+}
+
 /// FR-940's hyper-form contract: real emitted Equal facts rebuild without
 /// a source expression, preserving the two traces and their copy swap.
 #[trace("FR-940-AC-16")]
@@ -1247,10 +1281,9 @@ fn a_package_hyper_atom_refuses_an_admitted_mixed_component_receiver() {
         let form = bare
             .hyper_clause_form(root.occurrence())
             .expect("unmodified form");
-        assert!(
-            bare.project_hyper_holds(root.occurrence(), form.atoms[0].0)
-                .is_ok()
-        );
+        assert!(bare
+            .project_hyper_holds(root.occurrence(), form.atoms[0].0)
+            .is_ok());
     });
     let mut changed = built.wire.clone();
     let slot_b = slots(&changed)["slot_sc_sb"]["node_id"].clone();

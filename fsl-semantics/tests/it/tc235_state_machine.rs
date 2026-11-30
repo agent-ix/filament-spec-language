@@ -327,11 +327,8 @@ fn tc235_m06_state_machine_required_members_and_bindings() {
     );
 
     let operation_postcondition = mutate_k2(|document| {
-        type_named_mut(document, "OrderLifecycle")["operations"][0]["post"] = json!([{
-            "language": "quire",
-            "text": "self.placed",
-            "origin": origin("OrderLifecycle/place"),
-        }]);
+        type_named_mut(document, "OrderLifecycle")["operations"][0]["post"] =
+            json!(["NotYetPlaced"]);
     });
     let package = read_k2(&operation_postcondition).expect("operation postcondition is valid");
     // "no added declaration": the same 21 charges as K2 itself.
@@ -340,13 +337,25 @@ fn tc235_m06_state_machine_required_members_and_bindings() {
 
 /// M06 run 7 (FR-103-AC-7): `self.placed` is kept and bound as the
 /// postcondition of `place`, with its source identity.
-#[trace("FR-103-AC-7", "TC-993")]
+#[trace("FR-103-AC-7", "FR-103-AC-13", "TC-993")]
 #[test]
 fn tc235_m06_run7_postcondition_is_bound_to_place() {
     let document = mutate_k2(|document| {
-        type_named_mut(document, "OrderLifecycle")["operations"][0]["post"] = json!([{
+        type_named_mut(document, "OrderLifecycle")["clauses"] = json!([
+            clause("OrderLifecycle", "NotYetPlaced", "not self.placed"),
+            {
+            "identity": id("OrderLifecycle/PlacedPostcondition"),
             "language": "quire",
+            "clauseId": "PlacedPostcondition",
             "text": "self.placed",
+            "sourceSpan": {
+                "sourceIdentity": "ix://test/orders/source",
+                "path": "orders.quire",
+                "startLine": 7,
+                "startColumn": 3,
+                "endLine": 7,
+                "endColumn": 20,
+            },
             "origin": {"source": {
                 "sourceIdentity": "ix://test/orders/source",
                 "path": "orders.quire",
@@ -354,6 +363,8 @@ fn tc235_m06_run7_postcondition_is_bound_to_place() {
                 "startColumn": 3,
             }},
         }]);
+        type_named_mut(document, "OrderLifecycle")["operations"][0]["post"] =
+            json!(["PlacedPostcondition"]);
     });
     let package = read_k2(&document).expect("operation postcondition is valid");
     let place = package
@@ -380,31 +391,24 @@ fn tc235_m06_run7_postcondition_is_bound_to_place() {
         "the clause keeps its artifact id"
     );
     assert!(ensures.span.is_some(), "the clause keeps its span");
-    record_charges(&package, 21);
+    record_charges(&package, 22);
 }
 
-/// FR-103-AC-13: `pre` entries are kept as `requires`, in declared order, and
-/// an operation that declares neither list keeps both empty. A language the
-/// semantic-IR reader does not admit ends intake.
+/// FR-103-AC-13: operation contract ids resolve against the owning type's
+/// clause table and keep the declared text in list order.
 #[trace("FR-103-AC-13", "TC-993")]
 #[test]
 fn operation_pre_is_kept_as_requires_in_order() {
-    let with_second_language = |language: &str| {
-        mutate_k2(|document| {
-            type_named_mut(document, "OrderLifecycle")["operations"][0]["pre"] = json!([
-                {"language": "quire", "text": "not self.placed", "origin": origin("OrderLifecycle/place")},
-                {"language": language, "text": "anything", "origin": origin("OrderLifecycle/place")},
-            ]);
-        })
-    };
-    let refusals = intake_refusals(&with_second_language("other"));
-    assert_eq!(refusals.len(), 1, "{refusals:?}");
-    assert_malformed_at(
-        &refusals[0],
-        &id("OrderLifecycle/place"),
-        "Operation.pre[1].language",
-    );
-    let package = read_k2(&with_second_language("ocl")).expect("operation precondition is valid");
+    let document = mutate_k2(|document| {
+        type_named_mut(document, "OrderLifecycle")["clauses"] = json!([
+            clause("OrderLifecycle", "NotYetPlaced", "not self.placed"),
+            clause("OrderLifecycle", "BeforePlace", "not self.placed"),
+            clause("OrderLifecycle", "AfterPlace", "self.placed"),
+        ]);
+        type_named_mut(document, "OrderLifecycle")["operations"][0]["pre"] =
+            json!(["BeforePlace", "AfterPlace"]);
+    });
+    let package = read_k2(&document).expect("operation precondition ids resolve");
     let place = package
         .records
         .iter()
@@ -430,9 +434,67 @@ fn operation_pre_is_kept_as_requires_in_order() {
         .collect();
     assert_eq!(
         kept,
-        [(0, "quire", "not self.placed"), (1, "ocl", "anything")]
+        [(0, "quire", "not self.placed"), (1, "quire", "self.placed")]
     );
     assert!(place.ensures.is_empty());
+}
+
+/// FR-103-AC-13: an unresolved operation clause id refuses at its exact list
+/// entry rather than guessing from another type or inventing clause text.
+#[trace("FR-103-AC-13", "TC-993")]
+#[test]
+fn operation_clause_id_missing_from_owner_refuses_at_entry() {
+    for (member, path) in [("pre", "Operation.pre[0]"), ("post", "Operation.post[0]")] {
+        let document = mutate_k2(|document| {
+            type_named_mut(document, "Fulfilment")["clauses"] =
+                json!([clause("Fulfilment", "MissingClause", "true")]);
+            type_named_mut(document, "OrderLifecycle")["operations"][0][member] =
+                json!(["MissingClause"]);
+        });
+        let refusals = intake_refusals(&document);
+        assert_eq!(refusals.len(), 1, "{member}: {refusals:?}");
+        assert_malformed_at(&refusals[0], &id("OrderLifecycle/place"), path);
+    }
+}
+
+/// FR-103-AC-13: the retained language comes from the declaration matched by
+/// clause id.
+#[trace("FR-103-AC-13", "TC-993")]
+#[test]
+fn operation_clause_language_is_copied_from_declared_clause() {
+    let document = mutate_k2(|document| {
+        let declared = clause("OrderLifecycle", "External", "ocl expression");
+        type_named_mut(document, "OrderLifecycle")["clauses"] = json!([{
+            "identity": id("OrderLifecycle/NotYetPlaced"),
+            "language": "quire",
+            "clauseId": "NotYetPlaced",
+            "text": "not self.placed",
+            "origin": origin("OrderLifecycle/NotYetPlaced"),
+        }, {
+            "identity": declared["identity"],
+            "language": "ocl",
+            "clauseId": "External",
+            "text": "ocl expression",
+            "origin": declared["origin"],
+        }]);
+        type_named_mut(document, "OrderLifecycle")["operations"][0]["pre"] = json!(["External"]);
+    });
+    let package = read_k2(&document).expect("the clause reference resolves");
+    let place = package
+        .records
+        .iter()
+        .find_map(|record| match record {
+            DomainPackageRecord::OperationMember(operation)
+                if operation.key.node == id("OrderLifecycle/place") =>
+            {
+                Some(operation)
+            }
+            _ => None,
+        })
+        .expect("K2 declares OrderLifecycle/place");
+    assert_eq!(place.requires.len(), 1);
+    assert_eq!(place.requires[0].language, "ocl");
+    assert_eq!(place.requires[0].text, "ocl expression");
 }
 
 /// M11: only object/event/record/state-machine/process meanings admit
@@ -656,10 +718,8 @@ fn tc235_m19_state_machine_specialization_vectors() {
     let mut effective: Vec<_> = view
         .declarations()
         .iter()
-        .filter(|entry| {
-            entry.visible && entry.preimage.owner_effective_type == Some(express.clone())
-        })
-        .map(|entry| entry.preimage.original.node.clone())
+        .filter(|entry| entry.visible() && entry.owner_effective_type() == Some(express.clone()))
+        .map(|entry| entry.original().node.clone())
         .collect();
     effective.sort();
     // The declarations carry operations, fields and clauses; states and
@@ -1152,7 +1212,7 @@ fn tc1049_view_exposes_machine_scope_and_conformance_by_key() {
     assert_eq!(view.declarations(), without_calls.declarations());
     assert_eq!(view.type_identities(), without_calls.type_identities());
     assert!(view.declarations().iter().all(|entry| {
-        let node = &entry.preimage.original.node;
+        let node = &entry.original().node;
         !node.contains("/transition") && !node.ends_with("/Draft") && !node.ends_with("/Expedited")
     }));
 }

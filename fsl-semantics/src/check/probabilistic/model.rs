@@ -25,21 +25,21 @@ use fsl_forms::{
     ClauseKind, DelayDistributionForm, DelayForm, ExpressionForm, NameForm, QuantityForm,
     RandomForm, RewardForm, WorkloadForm,
 };
-use fsl_foundation::Span;
 use fsl_foundation::diagnostic::Code;
+use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
-use super::super::AdmittedModel;
-use super::super::check::{Scope, Signatures, Typer, bind_parameters};
+use super::super::check::{bind_parameters, Scope, Signatures, Typer};
 use super::super::facts::Definedness;
 use super::super::ir::{CheckedBody, CheckedNode, DispatchTable};
 use super::super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use super::super::state_clause::ClauseOperation;
 use super::super::temporal_clause::{ModelTimeSource, TimeSourceKind};
 use super::super::time_units::TimeUnits;
+use super::super::AdmittedModel;
 use super::claim::CheckedProbabilisticClaim;
 use super::{
-    DelayFault, ProbabilisticCause, ProbabilisticDeclaration, WeightOwner, exact, refusal,
+    exact, refusal, DelayFault, ProbabilisticCause, ProbabilisticDeclaration, WeightOwner,
 };
 use crate::family::CheckContext;
 use crate::model::operation::{OperationDeclaration, OperationLookup};
@@ -310,6 +310,11 @@ impl Reward {
     /// The checked expression.
     pub fn expression(&self) -> CheckedNode<'_> {
         self.body.root()
+    }
+
+    /// Source-free checked body used by evaluator model projections.
+    pub fn evaluator_body(&self) -> &filament_checked::CheckedBody {
+        self.body.evaluator_view()
     }
 
     /// The evaluation slot count.
@@ -753,7 +758,7 @@ pub(crate) struct ProbabilisticInput<'a> {
     /// Every read of an operation parameter by a checked precondition.
     pub(crate) preconditions: &'a [PreconditionRead],
     /// Every header profile selection of the unit.
-    pub(crate) profiles: &'a [fsl_foundation::selection::ProfileSelection],
+    pub(crate) profiles: &'a [fsl_foundation::selection::AuthoredProfileSelection],
     pub(crate) limits: CheckingLimits,
     /// The source unit each declaration of the unit was written in, by its
     /// position: a source object type is visible only in the unit that declares
@@ -1033,6 +1038,13 @@ impl<'a> ProbabilisticInput<'a> {
         )
         .with_cancel(Some(self.cancel))
         .with_context(cx.reborrow(self.scope))
+    }
+}
+
+impl<'a> Seen<'a> {
+    /// The source unit in which this probabilistic declaration was written.
+    pub(crate) fn source(self) -> Option<&'a fsl_foundation::source::provenance::RawSourceRef> {
+        self.0
     }
 }
 

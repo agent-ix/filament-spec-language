@@ -949,6 +949,13 @@ fn source_and_types(g: &mut Grammar) {
                 r(P::UnitExpression),
                 opt(s(vec![x(","), r(P::TypeReference)])),
                 x(">"),
+                opt(s(vec![
+                    x("["),
+                    r(P::QuantityLiteral),
+                    x(","),
+                    r(P::QuantityLiteral),
+                    x("]"),
+                ])),
             ]),
             s(vec![
                 x("Population"),
@@ -3785,7 +3792,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::{complete_compound_spellings, complete_reserved_words, complete_v1};
-    use crate::{ExtensionForms, ExtensionProduction, Limits, ParserContext, parse};
+    use crate::{parse, ExtensionForms, ExtensionProduction, Limits, ParserContext};
     use fsl_foundation::SourceIdentity;
 
     #[trace("NFR-141-AC-10")]
@@ -3793,11 +3800,9 @@ mod tests {
     fn caller_owned_grammar_context_reuses_default_tables_and_builds_custom_forms() {
         let context = ParserContext::new();
         let grammar_address = std::ptr::addr_of!(context.grammar);
-        assert!(
-            !context
-                .grammar
-                .contains_key(&super::P::ExtensionDeclaration)
-        );
+        assert!(!context
+            .grammar
+            .contains_key(&super::P::ExtensionDeclaration));
         let first = context
             .parse(
                 SourceIdentity {

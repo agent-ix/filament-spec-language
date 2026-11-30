@@ -39,18 +39,22 @@
     reason = "cold refusal path; ModelRefusalCause carries DeclarationKeys inline for typed model-admission failures"
 )]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
-use agent_ix_extraction_frontend::lift::{LiftOutcome, LiftRequest, lift};
-use agent_ix_extraction_frontend::{Diagnostic, Refusal};
+use agent_ix_extraction_frontend::lift::{lift, LiftOutcome, LiftRequest};
+pub use agent_ix_extraction_frontend::ArtifactInput;
+use agent_ix_extraction_frontend::{
+    assemble, extract, is_blocked, lower_bundle, resolve, validate, Bundle, Diagnostic, Envelope,
+    ModuleManifest, Refusal,
+};
 use serde_json::Value;
 
 use crate::model::domain_package::{
     AliasTypeRecord, AllocationRecord, ClauseRecord, ComponentRecord, DeclaredSlot, DomainPackage,
-    DomainPackageRecord, DomainPackageRef, EndpointRecord, EnumRecord, Extent, FieldMemberRecord,
-    MapTypeRecord, Multiplicity, NamespaceRecord, NamespaceTerm, NativeValueType, ObjectTypeRecord,
+    DomainPackageRecord, EndpointRecord, EnumRecord, Extent, FieldMemberRecord, MapTypeRecord,
+    Multiplicity, NamespaceRecord, NamespaceTerm, NativeValueType, ObjectTypeRecord,
     OperationContractClause, OperationEffect, OperationMemberRecord, OperationParameterRecord,
     OperationResult, OptionTypeRecord, OriginalDeclaration, PackageDimensionRecord,
     PackageUnitRecord, PersistenceInterfaceRecord, PopulationRecord, PortDirection,
@@ -61,13 +65,15 @@ use crate::model::domain_package::{
 use crate::model::normalize::{ModelRefusal, ModelRefusalCause, Refusals};
 use crate::model::refusal::{Inexact, IntakeLimit, MemberPath, MemberRoot};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
+use filament_exact::{Cancel, CancelCause};
 use filament_exact::{
     DecimalType, Integer, IntegerInterval, Presence, RationalDomain, RoundingMode, TextProfile,
     TextType, ValueType,
 };
-use fsl_foundation::IntakeLimits;
 use fsl_foundation::diagnostic::{Code, JsonPointer};
 use fsl_foundation::source::{LocatedSpan, Position};
+use fsl_foundation::IntakeLimits;
 use ix_trace_rs::implements;
 use quire_canonical::Node;
 
@@ -210,16 +216,16 @@ pub fn native_budget_setting(
 mod model_unit;
 mod unit;
 pub use model_unit::{
-    CompiledModelUnit, compile_model_unit, compile_model_unit_with_causes, is_model_unit_source,
-    package_input_from_sources,
+    compile_model_unit, compile_model_unit_with_causes, is_model_unit_source,
+    package_input_from_sources, CompiledModelUnit,
 };
 pub(crate) use unit::SelectedModelsParts;
 pub use unit::{
-    NormalizedModel, OperationClauseFailure, SelectedModel, SelectedModels, TypeInvariantFailure,
-    UnitIntakeCause, UnitIntakeRefusal, admit_unit, admit_unit_with_cancel,
-    admit_units_with_cancel,
+    admit_unit, admit_unit_with_cancel, admit_units_with_cancel, NormalizedModel,
+    OperationClauseFailure, SelectedModel, SelectedModels, TypeInvariantFailure, UnitIntakeCause,
+    UnitIntakeRefusal,
 };
-pub(crate) use unit::{NormalizedModelProvenance, normalize_model_with_provenance};
+pub(crate) use unit::{normalize_model_with_provenance, NormalizedModelProvenance};
 
 /// A Quire meaning id (FR-208): the sole legitimate way to determine what a
 /// construct or type definition IS. Kind names and modules are never
@@ -368,6 +374,237 @@ pub enum LiftFailure {
     /// failure); no document was written.
     #[error("{} blocking diagnostic(s)", .0.len())]
     Blocked(Vec<Diagnostic>),
+}
+
+/// A supplied inventory could not be lowered to one admitted Semantic IR package.
+#[derive(Debug, thiserror::Error)]
+pub enum InventoryPackageFailure {
+    /// The caller's intake-byte ceiling was reached before the FCD inventory
+    /// parser ran.
+    #[error("inventory input bytes exceed the configured limit: {0}")]
+    InputLimit(fsl_foundation::diagnostic::LimitExceeded),
+    /// An embedded FCD inventory limit was reached before the FCD parser ran.
+    #[error("inventory exceeds FCD {limit}: {actual} > {maximum}")]
+    FcdLimit {
+        /// FCD `limits.json` key.
+        limit: &'static str,
+        /// Maximum accepted value.
+        maximum: usize,
+        /// Observed inventory value.
+        actual: usize,
+    },
+    /// Cancellation was observed between bounded FCD stages.
+    #[error("inventory intake was cancelled: {0:?}")]
+    Cancelled(CancelCause),
+    /// FCD refused the inventory or one of its explicit module roots.
+    #[error("inventory refused: {0}")]
+    Bundle(Refusal),
+    /// FCD's embedded lowering-limit file could not be read.
+    #[error("FCD limits are invalid: {0}")]
+    Limits(#[source] agent_ix_extraction_frontend::limits::LimitsError),
+    /// FCD's lowering emitted blocking diagnostics.
+    #[error("{} blocking lowering diagnostic(s)", .0.len())]
+    Lowering(Vec<Diagnostic>),
+    /// FCD could not assemble its lowered package document.
+    #[error("could not assemble inventory package: {0}")]
+    Assemble(#[source] serde_json::Error),
+    /// The assembled package failed FCD's Semantic IR validation.
+    #[error("{} package validation diagnostic(s)", .0.len())]
+    Validation(Vec<Diagnostic>),
+    /// FSL intake refused the validated Semantic IR document.
+    #[error("package intake refused: {0:?}")]
+    Intake(ModelRefusal),
+}
+
+/// The FR-056 package produced from one exact FCD inventory, with its
+/// authored bundle identity and artifact declarations retained for checking.
+#[derive(Clone, Debug)]
+pub struct InventoryPackage {
+    /// Domain package documents admitted by FSL model intake.
+    pub input: PackageInput,
+    /// Identity of the FCD bundle's declared package.
+    pub identity: String,
+    /// Authored document id and object declaration, keyed by inventory path.
+    pub artifacts: BTreeMap<String, InventoryArtifact>,
+}
+
+/// One artifact's FR-056 document identity and optional object type.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InventoryArtifact {
+    /// Frontmatter `id`.
+    pub id: String,
+    /// Frontmatter `object`, absent for composed or non-object documents.
+    pub object: Option<String>,
+    /// Whether one of the supplied module manifests declares this object type.
+    pub object_type_available: bool,
+}
+
+/// Build and admit a domain package from the exact supplied artifact bytes.
+///
+/// Artifact paths are labels only. FCD reads only `module_roots`, which are
+/// explicit caller inputs; no bundle directory or ambient module search is
+/// consulted. The resulting package is admitted through FR-056's existing
+/// `package_input` path.
+#[implements(
+    "FR-355-AC-1",
+    "FR-355-AC-2",
+    "FR-355-AC-3",
+    "FR-355-AC-5",
+    "FR-355-AC-7"
+)]
+pub fn package_input_from_inventory(
+    root: &Path,
+    inventory: &[ArtifactInput<'_>],
+    module_roots: &[PathBuf],
+    intake_bytes: u64,
+    cancel: &Cancel,
+) -> Result<InventoryPackage, InventoryPackageFailure> {
+    let limits = agent_ix_extraction_frontend::Limits::declared()
+        .map_err(InventoryPackageFailure::Limits)?;
+    check_inventory_bounds(inventory, &limits, intake_bytes, cancel)?;
+    let module_roots: Vec<_> = module_roots.iter().map(PathBuf::as_path).collect();
+    let inventory_bundle = Bundle::from_inventory(root, inventory, &module_roots)
+        .map_err(InventoryPackageFailure::Bundle)?;
+    check_inventory_cancel(cancel)?;
+    let package_identity = inventory_bundle.package().identity();
+    let artifacts = inventory_bundle
+        .documents()
+        .iter()
+        .map(|document| {
+            (
+                document.path().to_owned(),
+                InventoryArtifact {
+                    id: document.id().to_owned(),
+                    object: document.object().map(str::to_owned),
+                    object_type_available: document
+                        .object()
+                        .is_some_and(|object| inventory_bundle.object_type(object).is_some()),
+                },
+            )
+        })
+        .collect();
+    let unsupported_object_paths: BTreeSet<_> = inventory_bundle
+        .documents()
+        .iter()
+        .filter_map(|document| {
+            document
+                .object()
+                .filter(|object| inventory_bundle.object_type(object).is_none())
+                .map(|_| document.path().to_owned())
+        })
+        .collect();
+    let lowering_bundle = if unsupported_object_paths.is_empty() {
+        inventory_bundle
+    } else {
+        let lowering_inventory: Vec<_> = inventory
+            .iter()
+            .filter(|artifact| !unsupported_object_paths.contains(artifact.path))
+            .cloned()
+            .collect();
+        Bundle::from_inventory(root, &lowering_inventory, &module_roots)
+            .map_err(InventoryPackageFailure::Bundle)?
+    };
+    check_inventory_cancel(cancel)?;
+    let extractions = extract(&lowering_bundle);
+    check_inventory_cancel(cancel)?;
+    let resolutions = resolve(&lowering_bundle, &extractions);
+    check_inventory_cancel(cancel)?;
+    let mut lowered = lower_bundle(&lowering_bundle, &extractions, &resolutions, &limits);
+    check_inventory_cancel(cancel)?;
+    let mut diagnostics = extractions.diagnostics;
+    diagnostics.extend(lowered.diagnostics);
+    if is_blocked(&diagnostics) {
+        return Err(InventoryPackageFailure::Lowering(diagnostics));
+    }
+    // The Quire fence operation checks each extracted body independently.
+    // Keeping FCD's artifact-level clauses here would make each synthetic
+    // invariant selection parse unrelated original clause bodies first.
+    for definition in &mut lowered.types {
+        definition.clauses = None;
+    }
+    let manifests: Vec<_> = lowering_bundle
+        .semantic_modules()
+        .keys()
+        .filter_map(|name| ModuleManifest::from_bundle(&lowering_bundle, name))
+        .collect();
+    check_inventory_cancel(cancel)?;
+    let envelope = Envelope::new(&lowering_bundle, &manifests);
+    let document = assemble(&envelope, &lowered.types, &lowered.constructs)
+        .map_err(InventoryPackageFailure::Assemble)?;
+    check_inventory_cancel(cancel)?;
+    let document = validate(document).map_err(InventoryPackageFailure::Validation)?;
+    check_inventory_cancel(cancel)?;
+    let input = package_input([document.bytes()]).map_err(InventoryPackageFailure::Intake)?;
+    check_inventory_cancel(cancel)?;
+    Ok(InventoryPackage {
+        input,
+        identity: package_identity,
+        artifacts,
+    })
+}
+
+/// Bound the inventory before `Bundle::from_inventory` parses its documents.
+#[implements("FR-355-AC-7")]
+fn check_inventory_bounds(
+    inventory: &[ArtifactInput<'_>],
+    limits: &agent_ix_extraction_frontend::Limits,
+    intake_bytes: u64,
+    cancel: &Cancel,
+) -> Result<(), InventoryPackageFailure> {
+    check_inventory_cancel(cancel)?;
+    if inventory.len() > limits.max_documents {
+        return Err(InventoryPackageFailure::FcdLimit {
+            limit: "maxDocuments",
+            maximum: limits.max_documents,
+            actual: inventory.len(),
+        });
+    }
+
+    let mut total_bytes = 0u128;
+    for artifact in inventory {
+        check_inventory_cancel(cancel)?;
+        if artifact.bytes.len() > limits.max_document_bytes {
+            return Err(InventoryPackageFailure::FcdLimit {
+                limit: "maxDocumentBytes",
+                maximum: limits.max_document_bytes,
+                actual: artifact.bytes.len(),
+            });
+        }
+        let depth = artifact
+            .path
+            .split('/')
+            .filter(|segment| !segment.is_empty())
+            .count();
+        if depth > limits.max_depth {
+            return Err(InventoryPackageFailure::FcdLimit {
+                limit: "maxDepth",
+                maximum: limits.max_depth,
+                actual: depth,
+            });
+        }
+        total_bytes = total_bytes.saturating_add(artifact.bytes.len() as u128);
+        if total_bytes > u128::from(intake_bytes) {
+            return Err(InventoryPackageFailure::InputLimit(
+                fsl_foundation::diagnostic::LimitExceeded::new(
+                    fsl_foundation::Setting::IntakeInputBytes,
+                    intake_bytes,
+                    total_bytes,
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Poll cancellation between inventory preflight items and opaque FCD stages.
+#[implements("FR-355-AC-7")]
+fn check_inventory_cancel(cancel: &Cancel) -> Result<(), InventoryPackageFailure> {
+    if cancel.poll() {
+        if let Some(cause) = cancel.cause() {
+            return Err(InventoryPackageFailure::Cancelled(cause));
+        }
+    }
+    Ok(())
 }
 
 /// Lift one spec bundle to Semantic IR 2.0.0 document bytes.
@@ -1129,7 +1366,7 @@ pub fn package_input<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
 ) -> Result<PackageInput, ModelRefusal> {
     let mut input = PackageInput::new();
-    let parser_context = fsl_cst::ParserContext::new();
+    let parser_context = fsl_forms::cst::ParserContext::new();
     for bytes in documents {
         if model_unit::looks_like_model_unit(&parser_context, bytes) {
             let compiled = model_unit::compile_model_unit_bytes(&parser_context, bytes)?;
@@ -3167,17 +3404,18 @@ fn read_operation_parameter(
     // A `Clock` parameter is a place (FR-230 "Operation parameters").
     let value_type = read_member_value_type_ref(package, &ctx, type_ref, true)?;
     let multiplicity = ctx.multiplicity("multiplicity")?;
-    let presence =
-        match ctx.str_field("presence")? {
-            "required" => Presence::Required,
-            "optional" => Presence::Optional,
-            other => return Err(ctx.malformed_in(
+    let presence = match ctx.str_field("presence")? {
+        "required" => Presence::Required,
+        "optional" => Presence::Optional,
+        other => {
+            return Err(ctx.malformed_in(
                 "presence",
                 format!(
                     "{other:?} is not required/optional, the only presences this reader recognizes"
                 ),
-            )),
-        };
+            ))
+        }
+    };
     Ok(OperationParameterRecord {
         key: declaration_key(package, node),
         value_type,
@@ -3301,16 +3539,18 @@ fn frame_entries(
         .collect()
 }
 
+#[implements("FR-103-AC-13")]
 pub(super) fn read_operation_member(
     package: &str,
     owner_identity: &str,
-    operation: &Value,
-    at: &str,
+    owner: &NodeCtx<'_>,
+    ctx: &NodeCtx<'_>,
     receiver: OperationReceiver,
     names: OperationNames,
     pending: &mut Vec<PendingFrame>,
 ) -> Result<OperationMemberRecord, ModelRefusal> {
-    let ctx = NodeCtx::new(operation, at);
+    let operation = ctx.value;
+    let at = ctx.at.as_str();
     let node = ctx.str_field("identity")?;
     if member_identity_name(owner_identity, node).is_none() {
         return Err(ctx.malformed_in(
@@ -3336,20 +3576,17 @@ pub(super) fn read_operation_member(
     let result = match operation.get("returns") {
         None => None,
         Some(returns) => {
-            let returns_ctx = NodeCtx::new(operation, at);
             let returns_at = format!("{at}.returns");
             let returns_value_ctx = NodeCtx::new(returns, &returns_at);
             let type_ref = returns
                 .get("typeRef")
                 .and_then(Value::as_str)
-                .ok_or_else(|| {
-                    returns_ctx.malformed_in("returns.typeRef", "missing or not a string")
-                })?;
+                .ok_or_else(|| ctx.malformed_in("returns.typeRef", "missing or not a string"))?;
             // A `Clock` result is a place (FR-230 "Results").
-            let mut value_type = read_value_type_ref(package, &returns_ctx, type_ref, true)?;
+            let mut value_type = read_value_type_ref(package, ctx, type_ref, true)?;
             if returns.get("decimal").is_some() {
                 if value_type != ValueTypeRef::Native(NativeValueType::Decimal) {
-                    return Err(returns_ctx.malformed_in(
+                    return Err(ctx.malformed_in(
                         "returns.decimal",
                         "a result-level Decimal policy types only a native Decimal typeRef",
                     ));
@@ -3357,7 +3594,7 @@ pub(super) fn read_operation_member(
                 let decimal = read_decimal_value_type(node, &returns_value_ctx, &returns_at, None)?;
                 value_type = ValueTypeRef::Resolved(Box::new(ValueType::Decimal(decimal)));
             }
-            let multiplicity = returns_ctx.multiplicity_of(returns, "returns.multiplicity")?;
+            let multiplicity = ctx.multiplicity_of(returns, "returns.multiplicity")?;
             Some(OperationResult {
                 value_type,
                 multiplicity,
@@ -3369,8 +3606,8 @@ pub(super) fn read_operation_member(
     // parse so their text is
     // kept verbatim with its source identity.
     let key = declaration_key(package, node);
-    let requires = read_contract_clauses(&ctx, &key, "pre", at, true)?;
-    let ensures = read_contract_clauses(&ctx, &key, "post", at, false)?;
+    let requires = read_contract_clauses(owner, ctx, &key, "pre", true)?;
+    let ensures = read_contract_clauses(owner, ctx, &key, "post", false)?;
     // FR-103: `frame` (model-complete.md's Frames row). An absent frame, or
     // one whose three members are all absent or empty, reads as the empty
     // effect; a frame that declares anything is queued for
@@ -3386,13 +3623,12 @@ pub(super) fn read_operation_member(
         {
             return Err(ctx.malformed_in(&format!("frame.{unnamed}"), "not a frame member"));
         }
-        let modifies = frame_entries(&ctx, frame, &frame_at, "modifies", true)?;
-        let creates = frame_entries(&ctx, frame, &frame_at, "creates", true)?;
-        let deletes = frame_entries(&ctx, frame, &frame_at, "deletes", true)?;
-        let modifies_receiver = frame_entries(&ctx, frame, &frame_at, "modifies_receiver", false)?;
-        let deletes_receiver = frame_deletes_receiver(&ctx, frame)?;
-        let deletes_parameters =
-            frame_entries(&ctx, frame, &frame_at, "deletes_parameters", false)?;
+        let modifies = frame_entries(ctx, frame, &frame_at, "modifies", true)?;
+        let creates = frame_entries(ctx, frame, &frame_at, "creates", true)?;
+        let deletes = frame_entries(ctx, frame, &frame_at, "deletes", true)?;
+        let modifies_receiver = frame_entries(ctx, frame, &frame_at, "modifies_receiver", false)?;
+        let deletes_receiver = frame_deletes_receiver(ctx, frame)?;
+        let deletes_parameters = frame_entries(ctx, frame, &frame_at, "deletes_parameters", false)?;
         // FSpec FR-013: a process operation's receiver is a run, not an
         // object, so it takes no receiver-scoped entry; refused before any
         // entry is read.
@@ -3466,11 +3702,12 @@ pub(super) fn read_operation_member(
 /// An operation's `member` list (`pre` or `post`) as kept contract clauses,
 /// in declared order. `required` is true for `pre`, which the reader has
 /// always required to be an array; an absent `post` is the empty list.
+#[implements("FR-103-AC-13")]
 fn read_contract_clauses(
+    owner: &NodeCtx<'_>,
     ctx: &NodeCtx<'_>,
     operation: &DeclarationKey,
     member: &'static str,
-    at: &str,
     required: bool,
 ) -> Result<Vec<OperationContractClause>, ModelRefusal> {
     if !required && ctx.value.get(member).is_none() {
@@ -3480,13 +3717,58 @@ fn read_contract_clauses(
         .iter()
         .enumerate()
         .map(|(position, entry)| {
-            let entry_ctx = NodeCtx::new(entry, format!("{at}.{member}[{position}]"));
-            let (artifact, span) = node_span(entry);
+            let Some(clause_id) = entry.as_str() else {
+                return Err(
+                    ctx.malformed_in(&format!("{member}[{position}]"), "not a clause id string")
+                );
+            };
+            let clause = owner
+                .value
+                .get("clauses")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .find(|clause| clause.get("clauseId").and_then(Value::as_str) == Some(clause_id))
+                .ok_or_else(|| {
+                    ctx.malformed_in(
+                        &format!("{member}[{position}]"),
+                        format!("clause id {clause_id:?} names no clause of its owning type"),
+                    )
+                })?;
+            let (artifact, span) = node_span(clause);
+            let identity = clause
+                .get("identity")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    ctx.malformed_in(
+                        &format!("{member}[{position}]"),
+                        format!("clause {clause_id:?} has no identity string"),
+                    )
+                })?;
             Ok(OperationContractClause {
                 operation: operation.clone(),
                 position,
-                language: entry_ctx.str_field("language")?.to_owned(),
-                text: entry_ctx.str_field("text")?.to_owned(),
+                clause: declaration_key(&operation.package, identity),
+                language: clause
+                    .get("language")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        ctx.malformed_in(
+                            &format!("{member}[{position}]"),
+                            format!("clause {clause_id:?} has no language string"),
+                        )
+                    })?
+                    .to_owned(),
+                text: clause
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        ctx.malformed_in(
+                            &format!("{member}[{position}]"),
+                            format!("clause {clause_id:?} has no text string"),
+                        )
+                    })?
+                    .to_owned(),
                 artifact,
                 span,
             })
@@ -3571,8 +3853,8 @@ pub(super) fn read_persistence_interface(
         records.push(DomainPackageRecord::OperationMember(read_operation_member(
             package,
             node,
-            operation,
-            &operation_at,
+            ctx,
+            &NodeCtx::new(operation, operation_at),
             OperationReceiver::NoObject,
             OperationNames::Validated,
             pending,
@@ -4141,17 +4423,18 @@ fn read_field_member(
     // lower bound; any other value is `malformed-declaration` per the
     // Presence row, refusing rather than aborting, so a future FCD pin
     // widening this enum degrades to a refusal, not a crash.
-    let presence =
-        match ctx.str_field("presence")? {
-            "required" => Presence::Required,
-            "optional" => Presence::Optional,
-            other => return Err(ctx.malformed_in(
+    let presence = match ctx.str_field("presence")? {
+        "required" => Presence::Required,
+        "optional" => Presence::Optional,
+        other => {
+            return Err(ctx.malformed_in(
                 "presence",
                 format!(
                     "{other:?} is not required/optional, the only presences this reader recognizes"
                 ),
-            )),
-        };
+            ))
+        }
+    };
     let subsets = ctx.identity_keys(package, "subsets")?;
     let redefines = ctx
         .opt_str_field("redefines")
@@ -4223,8 +4506,8 @@ pub(super) fn read_object_type(
         records.push(DomainPackageRecord::OperationMember(read_operation_member(
             package,
             node,
-            operation,
-            &format!("{operations_at}[{position}]"),
+            &ctx,
+            &NodeCtx::new(operation, format!("{operations_at}[{position}]")),
             receiver,
             OperationNames::Validated,
             pending,
@@ -4333,8 +4616,8 @@ pub(super) fn read_record_value_type(
         records.push(DomainPackageRecord::OperationMember(read_operation_member(
             package,
             node,
-            operation,
-            &format!("{operations_at}[{position}]"),
+            &ctx,
+            &NodeCtx::new(operation, format!("{operations_at}[{position}]")),
             OperationReceiver::NoObject,
             names,
             pending,
@@ -4872,12 +5155,7 @@ fn read_rational_value_type(
         bounds[index] = value;
     }
 
-    let [
-        numerator_min,
-        numerator_max,
-        denominator_min,
-        denominator_max,
-    ] = bounds;
+    let [numerator_min, numerator_max, denominator_min, denominator_max] = bounds;
     if numerator_min > numerator_max || denominator_min < 1 || denominator_min > denominator_max {
         return Err(unsupported_member(
             ctx.value,
@@ -8086,17 +8364,15 @@ mod tests {
             })
             .collect();
         let cyclic_cache = std::cell::RefCell::new(HashMap::new());
-        assert!(
-            decimal_type_for_identity(
-                package,
-                &types,
-                &cyclic_positions,
-                &cyclic_cache,
-                &identity(0),
-            )
-            .expect("a cycle is a non-Decimal result for the ordinary alias-cycle refusal")
-            .is_none()
-        );
+        assert!(decimal_type_for_identity(
+            package,
+            &types,
+            &cyclic_positions,
+            &cyclic_cache,
+            &identity(0),
+        )
+        .expect("a cycle is a non-Decimal result for the ordinary alias-cycle refusal")
+        .is_none());
     }
 
     #[trace("FSpec-FR-154-AC-39", "FSpec-FR-154-AC-40", "FSpec-FR-154-AC-41")]
@@ -8707,6 +8983,8 @@ mod tests {
             ),
         ];
         for (frame, member) in cases {
+            let owner_value = serde_json::json!({"clauses": []});
+            let owner = NodeCtx::new(&owner_value, "$.types[0]");
             let operation = serde_json::json!({
                 "identity": "ix://test/orders/Order/t",
                 "name": "t",
@@ -8719,8 +8997,8 @@ mod tests {
             let refusal = read_operation_member(
                 "test/orders",
                 "ix://test/orders/Order",
-                &operation,
-                "$.types[0].operations[0]",
+                &owner,
+                &NodeCtx::new(&operation, "$.types[0].operations[0]"),
                 OperationReceiver::Object,
                 OperationNames::Validated,
                 &mut pending,
@@ -11530,11 +11808,9 @@ mod tests {
             assert!(refusals[0].detail.contains(&format!(
                 "/ir/types/0/constraints/{position}/operands/value"
             )));
-            assert!(
-                refusals[0]
-                    .detail
-                    .contains("agent-ix.semantic-ir.INVALID_OPERAND")
-            );
+            assert!(refusals[0]
+                .detail
+                .contains("agent-ix.semantic-ir.INVALID_OPERAND"));
         }
     }
 

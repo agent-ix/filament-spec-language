@@ -2367,7 +2367,7 @@ fn a_step_for_step_refinement_transfers_previous_and_interval_clauses_proved() {
 /// returns the record each wrote, the command error of a refused request,
 /// and refuses a transfer `result` that is not a `filament.planner-result/v1`.
 #[test]
-#[trace("TC-2920", "FR-1030-AC-12")]
+#[trace("TC-2920", "FR-1030-AC-12", "TC-2921", "FR-1031-AC-2", "FR-267-AC-36")]
 fn a_refinement_transfer_result_is_written_and_strictly_read() {
     use crate::support::route_result::{assert_route_refusals, canonical, read_back};
     use fsl_command::command::{read_refinement_transfer_result, RefinementTransferDocument};
@@ -2442,8 +2442,37 @@ fn a_refinement_transfer_result_is_written_and_strictly_read() {
         })
     );
 
-    // The stage `select` refusal writes `details: null`, which the `/2` reader
-    // refuses (QSL-3655); the command-error arm is covered by the shared helper.
+    // FR-1031-AC-2 and FR-267: a refinement naming no declaration refuses at
+    // stage `select` with `details` naming the locus, and both readers read it
+    // as a command error.
+    let (exit, refused) = transfer_run_over(
+        &[(
+            "refinement_transfer",
+            transfer_member("NoSuchRefinement", ("Spec", "Impl"), &["PrevSafe"]),
+        )],
+        true,
+        true,
+    );
+    assert_eq!(exit, 20, "{refused}");
+    assert_eq!(refused["stage"], "select", "{refused}");
+    assert_eq!(refused["code"], "missing_declaration", "{refused}");
+    assert_eq!(
+        refused["details"],
+        json!({"path": "/refinement_transfer/refinement"}),
+        "{refused}"
+    );
+    let bytes = canonical(&refused);
+    assert!(
+        fsl_replay::spine::read_native_run_result(&bytes).is_ok(),
+        "the /2 reader reads {refused}"
+    );
+    assert!(
+        matches!(
+            read_refinement_transfer_result(&bytes, NativeRunLimits::UNBOUNDED),
+            Ok(fsl_command::command::RouteResult::CommandError(_))
+        ),
+        "the route reader gives the command-error form of {refused}"
+    );
 }
 
 /// FR-1030-AC-2, AC-5, FR-1020-AC-2: a step-for-step refinement decides its
@@ -3646,6 +3675,74 @@ synthesis Reach"#,
     assert_eq!(value["code"], "missing_declaration", "{value}");
     assert_eq!(value["cause"], "missing-name", "{value}");
     names(&value, "/request/synthesis/policy/1");
+    assert!(value.get("synthesis").is_none(), "{value}");
+}
+
+/// Two populations overlap the policy's type and their initial records hold
+/// one key under two types: the request is refused, and no plan is written.
+#[test]
+#[trace("TC-2860", "FR-1012-AC-14", "FR-125-AC-13")]
+fn a_policy_over_one_key_with_two_types_refuses_at_initial() {
+    const MODEL: &str = r#"language "ix:native" edition "1-draft";
+domain "example/config-version";
+type VersionNumber = Int[0, 3];
+object ConfigVersion {
+  versionNumber: VersionNumber;
+  parent: ConfigVersion?;
+  operation attemptUpdate(): Boolean modifies self.versionNumber;
+}
+object Draft extends ConfigVersion {}
+population config_history: ConfigVersion;
+population drafts: Draft;
+"#;
+    let directory = tempfile::tempdir().unwrap();
+    crate::support::plan_model::write(directory.path());
+    std::fs::write(
+        directory.path().join("planning-model.semantic-ir.json"),
+        crate::support::plan_model::compile(MODEL),
+    )
+    .unwrap();
+    let path = directory.path().join("planning-initial.json");
+    let mut initial: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let history = format!("ix://{}/config_history", spine::PACKAGE_IDENTITY);
+    let populations = initial["populations"].as_array_mut().expect("populations");
+    let mut drafts = populations
+        .iter()
+        .find(|row| row["population"] == history)
+        .expect("config_history row")
+        .clone();
+    drafts["population"] = json!(format!("ix://{}/drafts", spine::PACKAGE_IDENTITY));
+    let mut draft = drafts["objects"][0].clone();
+    let key = draft["key"].as_str().expect("a key").to_owned();
+    let base = draft["type"].as_str().expect("a type").to_owned();
+    draft["type"] = json!(base.replace("ConfigVersion", "Draft"));
+    drafts["objects"] = json!([draft]);
+    populations.push(drafts);
+    std::fs::write(&path, serde_json::to_vec(&initial).unwrap()).unwrap();
+
+    let unit = plan_unit("Int[0,1]", "", "Reach.length >= 0").replace(
+        "synthesis Reach",
+        r#"temporal NeverThree using v over (c: Config::ConfigVersion) clock "model-steps" on origin { always holds(c.versionNumber != 3) }
+synthesis Reach"#,
+    );
+    let (exit, value) = plan_in(
+        directory.path(),
+        &unit,
+        "planning-model.semantic-ir.json",
+        "planning-initial.json",
+        json!({"policy":["NeverThree"]}),
+    );
+    assert_eq!(exit, 20, "{value}");
+    assert_eq!(value["code"], "invalid_runtime_input", "{value}");
+    assert_eq!(value["cause"], "conflicting-identity", "{value}");
+    assert_eq!(value["details"]["fields"]["key"], key, "{value}");
+    let mut types = ["first_type", "second_type"].map(|field| {
+        let node = value["details"]["fields"][field].as_str().unwrap_or("");
+        node.rsplit('/').next().unwrap_or("").to_owned()
+    });
+    types.sort();
+    assert_eq!(types, ["ConfigVersion", "Draft"], "{value}");
+    names(&value, "/request/synthesis/initial");
     assert!(value.get("synthesis").is_none(), "{value}");
 }
 

@@ -3,9 +3,9 @@
 //! document carries its hint, validates, and its text holds that hint line.
 
 use filament_semantic_value::catalog::Category;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::analyze::{AnalyzeRefusal, ProvisionRefusal};
 use fsl_command::command::{self, CheckInputs, RunCause, RunError};
-use fsl_foundation::selection::DefinitionRef;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_replay::spine::{CompileRefusal, UnitListRefusal};
 use fsl_replay::{

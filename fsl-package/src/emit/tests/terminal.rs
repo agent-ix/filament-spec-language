@@ -11,7 +11,7 @@ use filament_semantic_value::checking::CheckMode;
 
 use super::admission_corpus::config_version_unit;
 use super::*;
-use crate::checked_v2::{ReadTerminalDeclaration, V2ReadRefusal, read_terminal, read_terminals};
+use crate::checked_v2::{read_terminal, read_terminals, ReadTerminalDeclaration, V2ReadRefusal};
 
 mod emission_boundaries;
 
@@ -367,7 +367,7 @@ fn a_checked_terminal_declaration_is_held_by_the_package_as_its_node() {
 #[trace("TC-1142", "FR-411-AC-1")]
 #[test]
 fn a_packages_terminals_resolve_through_their_emitted_nodes() {
-    use crate::checked_v2::{PackageTerminalDeclaration, resolve_terminals};
+    use crate::checked_v2::{resolve_terminals, PackageTerminalDeclaration};
 
     let resolved = |declaration: &str| {
         let text = unit(declaration);
@@ -411,7 +411,7 @@ fn a_packages_terminals_resolve_through_their_emitted_nodes() {
 #[trace("TC-1142", "FR-411-AC-1")]
 #[test]
 fn resolution_follows_the_node_not_the_checked_declaration() {
-    use crate::checked_v2::{TerminalResolveRefusal, resolve_terminals};
+    use crate::checked_v2::{resolve_terminals, TerminalResolveRefusal};
 
     let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
     let checked = || {
@@ -434,12 +434,10 @@ fn resolution_follows_the_node_not_the_checked_declaration() {
             .len(),
         1
     );
-    assert!(
-        graph
-            .semantic_graph_mut()
-            .remove(node.node.clone())
-            .is_some()
-    );
+    assert!(graph
+        .semantic_graph_mut()
+        .remove(node.node.clone())
+        .is_some());
     assert_eq!(
         resolve_terminals(&CheckedPackage::link(graph)).err(),
         Some(TerminalResolveRefusal::Disagrees {

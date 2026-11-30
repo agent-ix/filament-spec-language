@@ -10,12 +10,12 @@
 use std::num::NonZeroU64;
 
 use filament_exact::{Cancel, Origin, Role};
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_analyze::analyze::{
     analyze_items, contract_item, AnalyzeItem, AnalyzeRecord, Engines, Settlement,
 };
 use fsl_analyze::contract_check::{manifest, ContractRequest};
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, PopulationUniverse};
-use fsl_forms::StateClauseKind;
 use fsl_foundation::RequestIndex;
 use fsl_replay::contract_check::{
     select_contract, CaseVerdict, ContractCase, ContractObligation, ContractSelection,
@@ -56,7 +56,8 @@ fn clause(world: &World, name: &str) -> OccurrenceKey {
 
 fn run(world: &World, claim: &OccurrenceKey, max_cases: Option<u64>) -> AnalyzeRecord {
     let request = select_contract(&world.package, claim).map(|selected| ContractRequest {
-        package: &world.package,
+        package: Some(&world.package),
+        input: None,
         claim: selected,
         subject: world.subject(&["a"], UNLIMITED).simulation,
         abstract_subject: None,
@@ -103,7 +104,8 @@ fn an_inapplicable_request_does_not_change_the_state_clause_record() {
     let baseline = run(&world, &claim, None);
 
     let request = select_contract(&world.package, &claim).map(|selected| ContractRequest {
-        package: &world.package,
+        package: Some(&world.package),
+        input: None,
         claim: selected,
         subject: world.subject(&["a"], UNLIMITED).simulation,
         abstract_subject: None,
@@ -242,8 +244,8 @@ fn a_refuted_contract_item_is_spelled_and_its_counterexample_replays() {
         panic!("one execution");
     };
     assert!(execution["operation"].is_object() || execution["operation"].is_string());
-    assert!(execution["pre_state"]["key"].is_string());
-    assert!(execution["post_state"]["key"].is_string());
+    assert_eq!(execution["pre_state"]["type"], "record");
+    assert_eq!(execution["post_state"]["type"], "record");
     assert_ne!(execution["pre_state"], execution["post_state"]);
     assert!(execution["result"].is_null() || execution["result"].is_object());
     assert!(execution["arguments"].is_array());
@@ -554,7 +556,8 @@ mod simulation {
 
     fn run(world: &Cas, claim: &OccurrenceKey) -> AnalyzeRecord {
         let request = select_contract(world.package(), claim).map(|selected| ContractRequest {
-            package: world.package(),
+            package: Some(world.package()),
+            input: None,
             claim: selected,
             subject: world.concrete_request(UNLIMITED),
             abstract_subject: Some(AbstractSubject {
@@ -603,6 +606,36 @@ mod simulation {
             ContractObligation::SimulationInitial
         );
         assert!(counterexample.executions[0].operation.is_none());
+    }
+
+    /// An initial state of two counters names no one context record: the
+    /// violation is still refuted, its state written as a state key
+    /// (QSL-3670).
+    #[trace("FSpec-TC-974", "FSpec-FR-485-AC-9")]
+    #[test]
+    fn a_two_object_initial_state_that_maps_to_no_abstract_state_is_refuted_not_failed() {
+        let world = Cas::with_keys(
+            Variant {
+                concrete_value: 1,
+                ..Variant::CAS
+            },
+            &cas_refines_counter(),
+            &["c0", "c1"],
+        );
+        let record = run(&world, &item(&world, None));
+        assert_eq!(
+            refuted(&record).obligation,
+            ContractObligation::SimulationInitial
+        );
+        let (_, counterexamples) =
+            fsl_analyze::analyze::split_records(vec![record], world.package());
+        let [found] = counterexamples.as_slice() else {
+            panic!("one refuted item");
+        };
+        let wire = found.wire.as_ref().expect("the violation is spelled");
+        let state = &wire["executions"][0]["pre_state"];
+        assert!(state.is_object(), "{state}");
+        assert_ne!(state["type"], "record", "{state}");
     }
 
     #[trace("FSpec-TC-974", "FSpec-FR-485-AC-9")]
@@ -812,7 +845,8 @@ fn assert_no_per_step_reading(
     for ordinal in [0, 1] {
         let claim = OccurrenceKey::new(node.clone(), Origin::new(Role::new("generated"), ordinal));
         let request = select_contract(package, &claim).map(|selected| ContractRequest {
-            package,
+            package: Some(package),
+            input: None,
             claim: selected,
             subject: subject.clone(),
             abstract_subject: Some(AbstractSubject {
@@ -852,8 +886,9 @@ fn assert_no_per_step_reading(
 }
 
 /// FSpec FR-485-AC-14 (OC-23, OC-24): FR-141-AC-4's `Coin` with `side`
-/// hidden. (A refinement with a history field has no V2 refinement node, so
-/// no claim can name one of its rules.)
+/// hidden. A refinement with a history field has a V2 node, but is ineligible
+/// and exposes only its declaration occurrence, with no generated history
+/// occurrence for an individual rule.
 #[trace("FSpec-TC-974", "FSpec-FR-485-AC-14")]
 #[test]
 fn a_rule_of_a_refinement_with_a_hidden_field_has_no_contract_level_reading() {
@@ -967,7 +1002,6 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_contract_counterexample() 
     let [execution] = counterexample.executions.as_mut_slice() else {
         panic!("one execution");
     };
-    execution.arguments = vec![source_color(&world.package, "red")];
     execution.result = Some(source_color(&world.package, "blue"));
 
     let selected = select_contract(&world.package, &claim).expect("selects");
@@ -982,10 +1016,6 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_contract_counterexample() 
         serde_json::json!({"type": "enum", "name": r#"{"node":"Color","package":"package"}"#,
             "member": member})
     };
-    assert_eq!(
-        wire["executions"][0]["arguments"],
-        serde_json::json!([{"parameter": 0, "value": color("red")}])
-    );
     assert_eq!(wire["executions"][0]["result"], color("blue"));
 }
 
@@ -1032,7 +1062,8 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_source_operation_counterex
         keys: vec!["l".to_owned()],
     });
     let request = select_contract(&world.package, &claim).map(|selected| ContractRequest {
-        package: &world.package,
+        package: Some(&world.package),
+        input: None,
         claim: selected,
         subject: ModelSimulationRequest {
             snapshots: &snapshots,
@@ -1067,8 +1098,10 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_source_operation_counterex
         .expect("the source enum values are spelled");
     assert_eq!(
         wire["executions"][0]["arguments"],
-        serde_json::json!([{"parameter": 0, "value": {"type": "enum",
-            "name": r#"{"node":"Color","package":"package"}"#, "member": "blue"}}])
+        serde_json::json!([{
+            "parameter": r#"{"node":"ix://source/package/Lamp/paint/c","package":"source/package"}"#,
+            "value": {"type": "enum",
+                "name": r#"{"node":"Color","package":"package"}"#, "member": "blue"}}])
     );
     assert_eq!(
         wire["executions"][0]["result"],

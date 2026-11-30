@@ -5,6 +5,7 @@
 //! workload `Even`), which S4 emits as a checked package (FR-740).
 
 use base64::Engine;
+use fsl_analyze::analyze::claim_identity;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -21,8 +22,8 @@ use fsl_analyze::exact_probabilistic::{
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    replay_probabilistic_witness, ActivationPhase, ExactOrBounds, ModelCheckLimits, OnEachOutcome,
-    ProbabilityProductKey, ProofBasis, TerminalValue,
+    ActivationPhase, ExactOrBounds, ModelCheckLimits, ProbabilityProductKey, ProofBasis,
+    TerminalValue,
 };
 
 use crate::analyze_cli_support::{
@@ -590,13 +591,12 @@ fn probabilistic_witness_replays() {
 
     let witness = reproduced.evidence();
     let system = ModelSystem::new(world.subject().simulation).expect("the source model admits");
-    let package = system
+    let subject = world.checker();
+    system
         .source_package()
         .expect("the subject is source-backed");
     assert!(matches!(
-        replay_probabilistic_witness(
-            package,
-            &system,
+        subject.replay_witness(
             &witness.item,
             witness,
             &ExactProbLimits::default(),
@@ -859,19 +859,19 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
     let subject = world.subject();
     let system = ModelSystem::new(subject.simulation).expect("the checked Link model admits");
     let claims = world.package.graph().probabilistic_model().claims();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("E"))
-        .expect("the on-each identity is canonical");
+    let item = claim_identity(world.claim("E")).expect("the on-each identity is canonical");
     let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
         &ExactProbLimits::default(),
         system.meter_limits(),
     );
-    let OnEachOutcome::Holds { document } = fsl_replay::on_each_outcome(
+    let fsl_analyze::analyze::OnEach::Holds { document } = fsl_analyze::analyze::on_each_outcome(
         &system,
-        claims,
+        world.claim("E"),
         &item,
         limits,
         ExactProbLimits::default().max_witness_paths,
         &cancel,
+        &filament_exact::WorkScope::new(limits.accounting),
     )
     .expect("the checked on-each claim settles") else {
         panic!("the nonempty on-each proof holds");
@@ -886,7 +886,10 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
         .next()
         .expect("initial state");
     let (model_key, _) = system
-        .state_key(&initial, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .expect("initial model key");
     let model_product = ProbabilityProductKey::for_model_state(None, &model_key)
         .expect("the initial model key forms a product key");
@@ -965,9 +968,9 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
     }
     assert_ne!(active_m, waiting_n, "m and n initial keys differ");
     assert!(matches!(
-        fsl_replay::check_probability_certificate_document(
-            &system, claims, &item, &document, limits, &cancel
-        ),
+        world
+            .checker()
+            .check_document(claims, &item, &document, limits, &cancel),
         Ok(fsl_replay::ExactProbabilityCertificateCheck::Accepted(_))
     ));
 
@@ -1608,8 +1611,8 @@ fn charged_link_rewards(source: &str) -> String {
 #[trace("TC-2066", "FR-120-AC-35", "FR-192-AC-1", "FR-203-AC-13")]
 #[test]
 fn native_probability_reward_admission_preserves_accounting_stop() {
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_analyze::statistical::{check_statistical, StatisticalRequest};
-    use fsl_foundation::selection::DefinitionRef;
     use fsl_replay::statistical::{StatisticalLimits, StatisticalMethod, StatisticalRefusal};
     let claims = format!("{DELIVERED}\n{EVENTUALLY}");
     let mut one_model = prob_world::link(&claims);
@@ -1718,9 +1721,9 @@ fn native_probability_reward_admission_preserves_accounting_stop() {
 #[test]
 fn native_probability_reward_admission_cancellation_keeps_its_cause() {
     use filament_exact::CancelCause;
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_analyze::analyze::statistical_item;
     use fsl_analyze::statistical::StatisticalRequest;
-    use fsl_foundation::selection::DefinitionRef;
     use fsl_replay::statistical::{StatisticalLimits, StatisticalMethod};
     use fsl_replay::{IncompleteCause, TerminalValue};
     use std::sync::{Arc, OnceLock};
@@ -1986,22 +1989,25 @@ fn measured_and_proved_items_validate_against_the_backend_provider_schema() {
     );
     let item = &measured["items"][0];
     assert_eq!(label(item), "measured", "{item}");
-    // The `over` binding is written in the engine's reference spelling,
-    // whose `object_type` and `identity` members the schema's `TypedValue`
-    // `reference` arm spells differently (`NodeId`, hex identity): an open
-    // spelling gap shared with the counterexample's references, so it is
-    // checked as a `reference` here and validated as `null`.
-    let mut verdict = item["verdict"].clone();
+    // The `over` binding and each witness's transition receivers are the
+    // schema's `TypedValue` references.
+    let verdict = &item["verdict"];
     for test in verdict["provenance"]["tests"]
-        .as_array_mut()
+        .as_array()
         .expect("provenance tests")
     {
         assert_eq!(test["binding"]["type"], "reference", "{test}");
-        test["binding"] = Value::Null;
     }
+    assert!(
+        !verdict["witnesses"]
+            .as_array()
+            .expect("witnesses")
+            .is_empty(),
+        "{verdict}"
+    );
     assert_valid(
         &provider_definition("StatisticalVerdict"),
-        &verdict,
+        verdict,
         "the measured verdict",
     );
     let ws = Workspace::new("schema-proved");
@@ -2143,6 +2149,56 @@ fn a_partial_shifted_proof_writes_a_schema_valid_basis() {
     );
 }
 
+/// The partial cyclic reward clause of AC-11 writes a finite lower and
+/// infinite upper in the published provider definitions, without a counterpart.
+#[trace("TC-3151", "FR-1042-AC-11")]
+#[test]
+fn a_partial_cyclic_reward_proof_writes_a_schema_valid_basis() {
+    const SOURCE: &str = include_str!(
+        "../../../tools/fsl-probability-check/tests/fixtures/partial-cyclic-reward.native"
+    );
+    let ws = Workspace::new("partial-cyclic-reward-basis");
+    let request = request_over(
+        &ws,
+        SOURCE,
+        include_bytes!(
+            "../../../tools/fsl-probability-check/tests/fixtures/reward.semantic-ir.json"
+        ),
+        &[LINK_START.to_vec()],
+        json!({"items": [{"claim": "Likely", "probabilistic": {
+            "evidence": "exact", "limits": {"max_states": 1}}}]}),
+    );
+    let run = analyze(&request);
+    let document = run.document();
+    assert_eq!(
+        run.exit, 0,
+        "the partial reward request is admitted: {document}"
+    );
+    let item = &document["items"][0];
+    assert_eq!(label(item), "proved", "{item}");
+    assert_eq!(item["certificate"]["kind"], "lower", "{item}");
+    assert_eq!(item["certificate"]["accepted"], true, "{item}");
+    assert!(item.get("counterpart").is_none(), "{item}");
+    let mut basis = item["record"]["basis"]
+        .as_object()
+        .expect("a basis")
+        .clone();
+    assert_eq!(basis["exploration"], "partial", "{item}");
+    assert_eq!(basis["lower"], json!({"numerator":"2", "denominator":"1"}));
+    assert_eq!(basis["upper"], "infinity", "{item}");
+    basis.remove("entries");
+    assert_valid(
+        &provider_definition("ProofBasis"),
+        &Value::Object(basis),
+        "the partial reward basis",
+    );
+    assert_valid(
+        &provider_definition("ProbabilityCertificate"),
+        &item["certificate"]["document"],
+        "the partial cyclic reward document",
+    );
+}
+
 /// FR-322, FR-331: a real `refuted` item's claim locus is a schema-valid
 /// `Locus` whose node id holds index segments, never a nested node id.
 #[trace("TC-3154", "FR-621-AC-16")]
@@ -2160,10 +2216,7 @@ fn a_refuted_item_names_its_claim_in_the_document_held_form() {
         &item["request"]["claim"],
         "the refuted item's claim locus",
     );
-    // The counterexample's typed `reference` values spell `object_type` as an
-    // object where the schema's `TypedValue` spells a `NodeId`: the open
-    // spelling gap `measured_and_proved_items_validate_against_the_backend_provider_schema`
-    // records for a verdict's `binding`. Its node paths hold no nested id.
+    // The counterexample's node paths hold no nested id.
     assert_no_nested_node_ids(&item["counterexample"]);
     assert_no_nested_node_ids(&refuted);
     let path = item["request"]["claim"]["node"]["path"]
@@ -2180,8 +2233,8 @@ fn a_refuted_item_names_its_claim_in_the_document_held_form() {
 }
 
 /// FR-410: a `measured` verdict spells each test's `over` binding as a typed
-/// reference and its `instance` as null; no witness is written until every
-/// member of it has a schema-valid spelling.
+/// reference and its `instance` as null, and writes its first `max_witnesses`
+/// violating samples, each a sample on which the event is false.
 #[trace("TC-2066", "FR-741-AC-1")]
 #[test]
 fn a_verdict_spells_its_bindings_and_instances() {
@@ -2199,7 +2252,49 @@ fn a_verdict_spells_its_bindings_and_instances() {
         assert!(test["binding"].is_object(), "{test}");
         assert!(test["instance"].is_null(), "{test}");
     }
-    assert_eq!(verdict["witnesses"], json!([]), "{verdict}");
+    let witnesses = verdict["witnesses"].as_array().expect("witnesses");
+    assert_eq!(witnesses.len(), 8, "{verdict}");
+    for witness in witnesses {
+        assert_eq!(
+            witness["value"],
+            json!({"type": "event", "value": false}),
+            "{witness}"
+        );
+        crate::statistical_witness_wire::assert_schema_admits(witness);
+    }
+}
+
+/// FR-621 "Item notes": an `analyze` item names each kept witness its verdict
+/// does not write, as an item member beside `record`. Within one step a
+/// message is delivered or the `steps` measure is censored, and a censored
+/// measure has no horizon on the record, so every violating sample is left
+/// out for `/value`.
+#[trace("TC-3136", "FR-621-AC-15")]
+#[test]
+fn an_item_notes_each_witness_its_verdict_omits() {
+    let late = "probabilistic Late using ev on M over (m: M::Msg) under Even on origin \
+        with alpha 0.01, beta 0.01, indifference 0.01 \
+        { quantile 0.95 of (steps from holds(m.attempts = 0) \
+        until holds(m.delivered) within 1) <= 1 }";
+    let document = run(
+        "witness-omitted",
+        late,
+        json!([{"claim": "Late", "probabilistic": {
+            "evidence": "statistical", "method": {"type": "okamoto"},
+            "seed": "7", "max_witnesses": 2}}]),
+    );
+    let item = &document["items"][0];
+    assert!(item.is_object(), "{document}");
+    assert_eq!(label(item), "measured", "{item}");
+    assert_eq!(item["verdict"]["witnesses"], json!([]), "{item}");
+    assert!(item["record"].get("notes").is_none(), "{item}");
+    let notes = item["notes"].as_array().expect("notes");
+    assert_eq!(notes.len(), 2, "{item}");
+    for note in notes {
+        assert_eq!(note["code"], "witness-omitted", "{item}");
+        assert_eq!(note["details"]["test"], "0", "{item}");
+        assert_eq!(note["details"]["at"], "/value", "{item}");
+    }
 }
 
 /// FR-741 request members and FR-203 budgets: an exact item's
@@ -2676,9 +2771,9 @@ fn on_each_admission_stop_is_not_an_internal_failure() {
 #[test]
 fn on_each_statistical_cancellation_keeps_its_cause() {
     use filament_exact::CancelCause;
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_analyze::analyze::statistical_item;
     use fsl_analyze::statistical::StatisticalRequest;
-    use fsl_foundation::selection::DefinitionRef;
     use fsl_replay::statistical::{StatisticalLimits, StatisticalMethod};
     use fsl_replay::{IncompleteCause, TerminalValue};
     let world = World::new(&prob_world::link(ON_EACH_SAMPLED));
@@ -2731,12 +2826,12 @@ fn on_each_statistical_cancellation_keeps_its_cause() {
 #[trace("TC-3211", "FR-875-AC-5")]
 #[test]
 fn on_each_statistical_evidence_builds_no_product() {
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_analyze::analyze::statistical_item;
     use fsl_analyze::exact_probabilistic::{
         product_construction_counts, reset_product_construction_counts,
     };
     use fsl_analyze::statistical::StatisticalRequest;
-    use fsl_foundation::selection::DefinitionRef;
     use fsl_replay::statistical::{StatisticalLimits, StatisticalMethod};
     let world = World::new(&prob_world::link(ON_EACH_SAMPLED));
     let engines = Engines::fsl().unwrap();
@@ -2928,7 +3023,79 @@ fn a_statistical_test_binding_names_the_admitted_member_type() {
         .as_array()
         .expect("provenance tests");
     assert!(!tests.is_empty(), "{document}");
+    // The verdict writes the reference as FSpec FR-181 spells it on the wire:
+    // the universe is its least root type `Base`, the object type the
+    // effective identity of the admitted `Msg`, and the key `m` is the hex
+    // byte `6d`.
+    let universe = json!({"package": "test/link", "ordinal": 0,
+        "path": ["model", "object_type", "ix://test/link/Base"]});
+    let object_type = json!({"original": {"package": "test/link",
+        "node": "ix://test/link/Msg"}, "owner_effective_type": null});
     for test in tests {
-        assert_admitted_msg_reference(&test["binding"]);
+        assert_eq!(
+            test["binding"],
+            json!({"type": "reference", "universe": universe,
+                "object_type": object_type, "identity": "6d"}),
+            "{document}"
+        );
     }
+}
+
+/// FR-875-AC-3: with several initial states the counterexample names the
+/// first failing instance in key order, whichever initial state it fails
+/// from. From the first, `m` is delivered and never activates and `n` is not
+/// delivered; from the second the two are swapped. An undelivered message is
+/// delivered with probability `391/400`, below the bound `99/100`, so both
+/// fail and the first in key order is `m`.
+#[trace("TC-2487", "FR-875-AC-3")]
+#[test]
+fn on_each_names_the_first_failing_key_over_several_initial_states() {
+    let mut model = prob_world::link("");
+    model.body.push_str(&format!(
+        "\n{}\n{}",
+        on_each("rational(99, 100)"),
+        EVENTUALLY
+    ));
+    let open = json!({"delivered": {"boolean": false}, "attempts": {"integer": "0"}});
+    let done = json!({"delivered": {"boolean": true}, "attempts": {"integer": "1"}});
+    let world = World::symmetric_with_initials(
+        &model,
+        &["m", "n"],
+        &[
+            json!({"objects": {"m": done, "n": open}}),
+            json!({"objects": {"m": open, "n": done}}),
+        ],
+    );
+    let subject = world.subject();
+    let system = ModelSystem::new(subject.simulation).expect("the checked Link model admits");
+    let claim = world.claim("E");
+    let item = claim_identity(claim).expect("the on-each identity is canonical");
+    let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
+        &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+        system.meter_limits(),
+    );
+    let outcome = fsl_analyze::analyze::on_each_outcome(
+        &system,
+        claim,
+        &item,
+        limits,
+        fsl_analyze::exact_probabilistic::ExactProbLimits::default().max_witness_paths,
+        &Cancel::new(),
+        &filament_exact::WorkScope::new(limits.accounting),
+    )
+    .expect("the checked on-each claim settles");
+    let fsl_analyze::analyze::OnEach::Fails { evidence } = outcome else {
+        panic!("both messages fail from one initial state");
+    };
+    // `m` is the hand-derived first key; it is not read from the system's
+    // own instance listing.
+    assert_eq!(
+        evidence
+            .instance
+            .as_ref()
+            .expect("an on-each counterexample names an instance")
+            .object()
+            .as_str(),
+        "m"
+    );
 }

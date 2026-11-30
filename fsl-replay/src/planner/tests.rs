@@ -8,7 +8,8 @@ use filament_exact::{NodeKey, Origin, PathSegment, Role};
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
 };
-use fsl_foundation::source::provenance::{OccurrenceKey, RawSourceRef, SourceRegion};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
 use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -1374,7 +1375,7 @@ fn every_derived_item_reads_back_with_an_equal_slot_key() {
         let item = read_premise_item(&item_json(key, index)).expect("the item reads");
         assert_eq!(&item.key, key, "slot {index}");
         assert_eq!(item.request_index, index as u64);
-        assert_eq!(item.key.identity(), key.identity());
+        assert_eq!(item.key.identity().unwrap(), key.identity().unwrap());
     }
     // A bounded extent keeps its bounds beside the key.
     let mut bounded = item_json(&key_of(&declaration, MODEL_CLAIM), 0);

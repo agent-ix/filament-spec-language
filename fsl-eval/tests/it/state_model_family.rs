@@ -6,6 +6,7 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_eval::{
     CallFailure, ExecutionBackendChoice, FamilyOutcome, FamilyResult, SessionLimits,
 };
@@ -22,13 +23,13 @@ use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_foundation::diagnostic::category_of;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
-    checked_dispatch_operation, CheckCause, CheckedGraph, DispatchRoot, DispatchTable,
-    OperationClauses, PackageDeclarations,
+    checked_dispatch_operation, CheckCause, DispatchRoot, DispatchTable, OperationClauses,
+    PackageDeclarations,
 };
 use fsl_semantics::family::FamilyKind;
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
 use fsl_semantics::model::dispatch::GeneralizationClosure;
-use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, DomainPackageRef};
+use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord};
 use fsl_semantics::model::intake::SelectedModel;
 use fsl_semantics::model::normalize::{normalize, EffectiveView, NormalizeOutcome};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -37,6 +38,7 @@ use fsl_semantics::model::population::{
     admit_binding, AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits, PopulationDocument,
     PopulationMember,
 };
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 const A: &str = "ix://test/orders/A";
@@ -151,7 +153,8 @@ fn declarations_over(
     let view = view_over(wobble);
     let selection = view.model_selection();
     let source = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nprofile p = \"filament.protocol.finite-global/v1\";\nmodel M = {:?};\nfunction Guard using v(): Boolean pure {{ {guard} }}\nfunction Body using v(): Boolean pure {{ true }}\n{body}\n", selection.identity);
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "sm1"),
         "sm1.native",
         source.as_bytes(),
@@ -214,7 +217,7 @@ fn declarations_over(
         declarations.source.clone(),
         "fixture".to_owned(),
         &mut NormalizationMeter::new(ModelNormalizationLimits::default()),
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .expect("main's dispatch bridge links the declared query");
     let offset = declarations.functions.len();
@@ -371,11 +374,11 @@ fn five_source_model_forms_have_the_declared_nodes_and_types() {
     assert_eq!(dispatch.function_state(candidate.body).unwrap().name, READY);
 }
 
-#[trace("TC-790", "FR-300-AC-2")]
+#[trace("TC-790", "FR-300-AC-2", "FR-363-AC-9")]
 #[test]
 fn five_negative_source_units_refuse_at_s3_with_owned_raw_catalog_pairs_and_loci() {
     for (body, raw_code, raw_cause, authored) in [
-        ("function F using v(r: M::A): Boolean pure { deref(r).missing }", "ill_typed", "type-mismatch", "missing"),
+        ("function F using v(r: M::A): Boolean pure { deref(r).missing }", "missing_declaration", "missing-name", "missing"),
         // The undeclared target remains covered by
         // `tc790_all_instances_missing_target_type_refuses_during_assembly` at S2;
         // this row is TC-790's distinct admitted non-population S3 control.
@@ -449,23 +452,23 @@ fn available_source_attribute_and_reaches_have_declared_nodes_and_types() {
 }
 
 /// Successful native source assembly followed by an owned S3 refusal.
-#[trace("TC-790", "FR-300-AC-2")]
+#[trace("TC-790", "FR-300-AC-2", "FR-363-AC-9")]
 #[test]
 fn available_source_attribute_and_reaches_negatives_have_owned_raw_pairs_and_loci() {
     for (body, authored, mut expected_cause, expected_code) in [
         (
-            // FR-056-AC-9, FR-363: a field absent from the effective static
-            // type (deref(g).nope) is an ill_typed check refusal keeping its
+            // FR-056-AC-9, FR-363-AC-9: an absent model field after `deref`
+            // is a missing_declaration check refusal keeping its qualified
             // owner, spelling and token span. The span is the token's place
             // in the compiled source, set below.
             "function F using v(r: M::A): Boolean pure { deref(r).missing }",
             "missing",
             CheckCause::UnknownField {
-                owner: "A".into(),
+                owner: "M::A".into(),
                 field: "missing".into(),
                 span: None,
             },
-            ("ill_typed", "type-mismatch"),
+            ("missing_declaration", "missing-name"),
         ),
         (
             // FR-104-AC-4: `flag` is a declared Boolean field, so it is
@@ -550,7 +553,8 @@ fn tc790_all_instances_missing_target_type_refuses_during_assembly() {
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nmodel M = {:?};\nfunction F using v(p: Population<M::A>[3]): Set<M::A>[0,3] pure {{ allInstances<M::Missing>(p) }}\n",
         selection.identity,
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "sm1"),
         "sm1.native",
         source.as_bytes(),
@@ -1370,7 +1374,8 @@ fn a_population_binding_over_a_non_object_target_refuses_type_mismatch() {
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nmodel M = {:?};\nrecord R {{ flag: Boolean; }}\nfunction F using v(p: Population<R>[3]): Boolean pure {{ true }}\n",
         selection.identity,
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "sm1"),
         "sm1.native",
         source.as_bytes(),

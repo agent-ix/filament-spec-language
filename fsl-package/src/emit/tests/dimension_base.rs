@@ -5,8 +5,8 @@
 //! derived.
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
-    CheckedTerm, read_checked_package,
+    read_checked_package, CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageEvidence,
+    CheckedPackageReadLimits, CheckedTerm,
 };
 
 use super::*;

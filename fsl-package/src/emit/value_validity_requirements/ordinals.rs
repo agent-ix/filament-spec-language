@@ -22,11 +22,11 @@ use filament_contract_model::{
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::location::ExpressionOwner;
-use fsl_semantics::check::CheckedGraph;
 use fsl_semantics::check::wire_id::StructuralIds;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
-use super::{EmitRefusal, Omitted, frames};
+use super::{frames, EmitRefusal, Omitted};
 use crate::emit::location_paths::Paths;
 
 /// What the checker located a use in: the declaration index of the function
@@ -952,9 +952,9 @@ fn sort_body_rows(data: &mut filament_contract_model::CheckedTermDataV2) {
 
 #[cfg(test)]
 mod rewalk_tests {
-    use super::{Slot, rewalk_slots};
+    use super::{rewalk_slots, Slot};
 
-    use super::{Mapping, Synthetics, relabel_occurrences, relabel_term_data, synthetic_copies};
+    use super::{relabel_occurrences, relabel_term_data, synthetic_copies, Mapping, Synthetics};
     use filament_contract_model::{
         CheckedBodyLocation, CheckedBodyLocationOrigin, CheckedBodySemanticLocation, CheckedNodeId,
         CheckedNodePathSegment, CheckedOccurrence, CheckedOccurrenceRole, CheckedTermDataV2,

@@ -6,13 +6,13 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    AssemblyCause, AssemblyRefusal, CheckCause, CheckedGraph, PackageDeclarations,
-    SourceObjectFault,
+    AssemblyCause, AssemblyRefusal, CheckCause, PackageDeclarations, SourceObjectFault,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::normalize::ModelRefusalCause;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 /// TC-1408 fixture S's header.
@@ -55,7 +55,8 @@ type Refused = (Code, &'static str);
 fn assemble(declarations: &str) -> Result<PackageDeclarations, AssemblyRefusal> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{HEADER}{declarations}\n");
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-1408"),
         "unit.native",
         text.as_bytes(),
@@ -399,7 +400,8 @@ fn assemble_model_text(
     package: DomainPackage,
 ) -> Result<PackageDeclarations, AssemblyRefusal> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-1408-d"),
         "unit.native",
         text.as_bytes(),
@@ -1627,7 +1629,8 @@ fn assemble_two_units(
         .iter()
         .map(|(identity, text)| {
             let source = format!("{HEADER}{text}\n");
-            let parsed = fsl_cst::parse(&qsl3309_parser_context,
+            let parsed = fsl_cst::parse(
+                &qsl3309_parser_context,
                 fsl_foundation::SourceIdentity::new("test", *identity),
                 "unit.native",
                 source.as_bytes(),
@@ -1664,9 +1667,8 @@ fn selected_as_m(package: DomainPackage) -> fsl_semantics::model::intake::Select
 /// A second domain package, `test/other`, whose `Total` is a different
 /// declaration from fixture D's.
 fn other_package() -> DomainPackage {
-    use fsl_semantics::model::domain_package::{
-        DomainPackageRecord, DomainPackageRef, ScalarTypeRecord,
-    };
+    use filament_checked::model::domain_package::DomainPackageRef;
+    use fsl_semantics::model::domain_package::{DomainPackageRecord, ScalarTypeRecord};
     DomainPackage::new(
         DomainPackageRef {
             identity: "test/other".to_owned(),
@@ -2277,7 +2279,7 @@ fn a_source_object_type_name_times_the_source_model() {
 #[trace("FR-230-AC-65", "TC-2361")]
 #[test]
 fn a_selected_models_dense_time_does_not_time_source_clocks() {
-    use fsl_semantics::model::domain_package::DomainPackageRef;
+    use filament_checked::model::domain_package::DomainPackageRef;
     let package = DomainPackage::new(
         DomainPackageRef {
             identity: "test/orders".to_owned(),
@@ -2336,8 +2338,9 @@ fn a_population_prints_only_its_identity_form() {
 #[trace("FR-088-AC-13", "TC-2360", "TC-260")]
 #[test]
 fn resolved_source_member_spellings_keep_aliases_without_changing_identity() {
+    use filament_checked::model::domain_package::DomainPackageRef;
     use fsl_semantics::model::domain_package::{
-        DomainPackageRecord, DomainPackageRef, NativeValueType, RecordValueTypeRecord, ValueTypeRef,
+        DomainPackageRecord, NativeValueType, RecordValueTypeRecord, ValueTypeRef,
     };
     use fsl_semantics::model::spelling::{fsl_spelling, MemberSlot};
     let text = "type Money = Decimal[0, 100; 2, 2; exact];\n\

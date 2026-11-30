@@ -34,16 +34,16 @@ use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::diagnostic::{Code, Locus, RefusalRecord};
 use fsl_foundation::source::Source;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::CheckedGraph;
 use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::refusal::OfferedSelection;
 use fsl_semantics::model::state::CompositeBounds;
 use fsl_semantics::value::environment_stage::membership_failure_code;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use super::lifecycle as front_end;
-use super::run_value::{ArgumentDefect, Forms, ReadStop, unit_bound_defect};
+use super::run_value::{unit_bound_defect, ArgumentDefect, Forms, ReadStop};
 use super::{
     AdmittedModels, CheckedUnit, CompileRefusal, DependencyInput, EmittedUnit, ProfileCatalogInput,
     SpineLimits,
@@ -377,6 +377,9 @@ pub enum RunRefusal {
     /// The spine compile refused, at its own stage and cause code.
     #[error("{0}")]
     Compile(Box<CompileRefusal>),
+    /// No never-before-issued replay run token remains available.
+    #[error("run-token-exhausted: the process-wide replay run token space is exhausted")]
+    RunTokenExhausted,
     /// `function` is empty, holds an empty segment or a non-identifier
     /// segment, has more than one segment, or names no function of the
     /// compiled package (`missing_declaration`).
@@ -547,6 +550,7 @@ impl RunRefusal {
     /// own stage is `call`, FR-100). A cancel has no stage (FR-286: its
     /// `last_stage` is null whichever stage it stopped), so this is `None`
     /// for [`Self::Cancelled`].
+    #[implements("FR-404-AC-11")]
     pub fn stage(&self) -> Option<&'static str> {
         if self.cancel_cause().is_some() {
             return None;
@@ -554,6 +558,7 @@ impl RunRefusal {
         Some(match self {
             Self::Reference(_) | Self::ReferenceCatalog(_) | Self::SourceEnum(_) => "call",
             Self::Compile(refusal) => refusal.stage().as_str(),
+            Self::RunTokenExhausted => "call",
             Self::MissingDeclaration { .. }
             | Self::UnsupportedResult { .. }
             | Self::UnknownParameter { .. }
@@ -579,6 +584,7 @@ impl RunRefusal {
 
     /// The original cancellation cause, whether the handle stopped a stage,
     /// the call, or a supplied-value phase.
+    #[implements("FR-404-AC-11")]
     pub fn cancel_cause(&self) -> Option<CancelCause> {
         match self {
             Self::ReferenceCatalog(_) | Self::SourceEnum(_) => None,
@@ -594,6 +600,7 @@ impl RunRefusal {
                 | filament_semantic_value::supplied_stop::SuppliedCause::Capacity(_) => None,
             },
             Self::Compile(_)
+            | Self::RunTokenExhausted
             | Self::MissingDeclaration { .. }
             | Self::UnsupportedResult { .. }
             | Self::UnknownParameter { .. }
@@ -617,6 +624,7 @@ impl RunRefusal {
 
     /// The catalog code. For [`Self::Fault`] this is always
     /// `runtime_invariant`.
+    #[implements("FR-404-AC-11")]
     pub fn code(&self) -> Code {
         match self {
             Self::ReferenceCatalog(error) => super::run_value::catalog_error_code(error),
@@ -639,6 +647,7 @@ impl RunRefusal {
             },
             Self::Reference(error) => super::run_value::reference_error_code(error),
             Self::Compile(refusal) => refusal.code(),
+            Self::RunTokenExhausted => Code::RunTokenExhausted,
             Self::RelationshipRequest { .. } => Code::InvalidRequest,
             Self::MissingDeclaration { .. } => Code::MissingDeclaration,
             Self::UnsupportedResult { .. } | Self::UnsupportedParameter { .. } => {
@@ -667,6 +676,7 @@ impl RunRefusal {
 
     /// FR-285: the refusal's ADR-013 O-16 category, read from its code;
     /// [`Self::Fault`] is an internal failure.
+    #[implements("FR-404-AC-11")]
     pub fn category(&self) -> Category {
         self.code().category()
     }
@@ -675,6 +685,7 @@ impl RunRefusal {
     /// object that locates this refusal inside the request and the call, or
     /// `None` for a refusal whose row has none. The command-error envelope and
     /// the outcome diagnostic carry this same object.
+    #[implements("FR-404-AC-11")]
     #[must_use]
     pub fn details(&self) -> Option<serde_json::Map<String, serde_json::Value>> {
         use serde_json::{json, Value};
@@ -771,6 +782,7 @@ impl RunRefusal {
             })),
             Self::SourceNotSupplied { .. } => object(json!({"field": "sources"})),
             Self::Compile(_)
+            | Self::RunTokenExhausted
             | Self::ObjectEnvironment(_)
             | Self::Cancelled(_)
             | Self::Unsupported(_)

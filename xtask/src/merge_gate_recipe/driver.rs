@@ -210,11 +210,14 @@ impl GateCommand {
 #[derive(Deserialize)]
 pub(super) struct Metadata {
     pub(super) packages: Vec<Package>,
+    /// Absent only in hand-written metadata that no path is resolved against.
+    #[serde(default)]
+    pub(super) workspace_root: Option<PathBuf>,
 }
 #[derive(Deserialize)]
 pub(super) struct Package {
     pub(super) name: String,
-    manifest_path: PathBuf,
+    pub(super) manifest_path: PathBuf,
     dependencies: Vec<Dependency>,
     pub(super) targets: Vec<Target>,
 }
@@ -226,7 +229,7 @@ struct Dependency {
 pub(super) struct Target {
     pub(super) name: String,
     pub(super) kind: Vec<TargetKind>,
-    src_path: PathBuf,
+    pub(super) src_path: PathBuf,
     /// Cargo omits the key when the target requires no feature.
     #[serde(rename = "required-features", default)]
     pub(super) required_features: Vec<String>,
@@ -334,6 +337,12 @@ fn verifier_target(root: &Path, path: &str, packages: &[Package]) -> Option<(Str
 }
 
 #[implements("NFR-142-AC-14")]
+#[ix_trace_rs::string_edge]
+fn is_rust_source(path: &str) -> bool {
+    path.ends_with(".rs")
+}
+
+#[implements("NFR-142-AC-14")]
 fn requirement_tests(
     root: &Path,
     paths: &[String],
@@ -341,7 +350,7 @@ fn requirement_tests(
     runner: &dyn CommandRunner,
 ) -> Result<Vec<VerifiedTest>> {
     let mut ids = BTreeSet::new();
-    for path in paths.iter().filter(|path| path.ends_with(".rs")) {
+    for path in paths.iter().filter(|path| is_rust_source(path)) {
         if root.join(path).exists() {
             let report = quire_trace(
                 root,
@@ -467,11 +476,13 @@ struct VerifiedTest {
 }
 
 #[implements("NFR-142-AC-14")]
+#[ix_trace_rs::string_edge]
 fn cargo_offset(command: &GateCommand) -> usize {
     usize::from(command.program != "cargo") * 2
 }
 
 #[implements("NFR-142-AC-14")]
+#[ix_trace_rs::string_edge]
 fn test_target(command: &GateCommand) -> Option<(String, TestTarget)> {
     let offset = cargo_offset(command);
     if command
@@ -496,6 +507,7 @@ fn test_target(command: &GateCommand) -> Option<(String, TestTarget)> {
 }
 
 #[implements("NFR-142-AC-14")]
+#[ix_trace_rs::string_edge]
 fn is_compile_test(command: &GateCommand) -> bool {
     let offset = cargo_offset(command);
     command
@@ -536,6 +548,17 @@ fn command_line(command: &GateCommand) -> String {
         .join(" ")
 }
 
+/// The `--skip` filter of `command` that would also skip `symbol`.
+#[implements("NFR-142-AC-14")]
+#[ix_trace_rs::string_edge]
+fn inherited_skip<'a>(command: &'a GateCommand, symbol: &str) -> Option<&'a str> {
+    command
+        .arguments
+        .windows(2)
+        .find(|pair| pair[0] == "--skip" && symbol.contains(&pair[1]))
+        .map(|pair| pair[1].as_str())
+}
+
 #[implements("NFR-142-AC-14")]
 fn select_requirement_recipe(recipe: &str, tests: &[VerifiedTest]) -> Result<String> {
     if tests.is_empty() {
@@ -564,14 +587,10 @@ fn select_requirement_recipe(recipe: &str, tests: &[VerifiedTest]) -> Result<Str
         if let Some(key) = test_target(&command) {
             if let Some(tests) = selected.remove(&key) {
                 for test in tests.into_values() {
-                    if let Some(skip) = command
-                        .arguments
-                        .windows(2)
-                        .find(|pair| pair[0] == "--skip" && test.symbol.contains(&pair[1]))
-                    {
+                    if let Some(skip) = inherited_skip(&command, &test.symbol) {
                         return Err(refusal(format!(
                             "verifier {} matches inherited --skip {}; retaining full recipe",
-                            test.symbol, skip[1]
+                            test.symbol, skip
                         )));
                     }
                     let mut exact = command.clone();

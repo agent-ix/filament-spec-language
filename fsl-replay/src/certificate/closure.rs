@@ -383,9 +383,9 @@ fn check_model(
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
     let simulation = request.subject.simulation.clone();
     let system = if matches!(request.item, ModelCheckItem::DeadlockFreedom) {
-        admit_read_identities(simulation)
+        admit_read_identities(simulation, &request.subject.proof_bounds)
     } else {
-        admit(simulation)
+        admit(simulation, &request.subject.proof_bounds)
     }?;
     check_system(
         &system,
@@ -469,7 +469,10 @@ fn check_protocol(
     limits: &ModelCheckLimits,
     cancel: &Cancel,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
-    let model = admit(request.subject.model.simulation.clone())?;
+    let model = admit(
+        request.subject.model.simulation.clone(),
+        &request.subject.model.proof_bounds,
+    )?;
     let input = &request.subject.model.simulation.input;
     let definition = input
         .protocol_definition(&request.subject.protocol)
@@ -1249,9 +1252,10 @@ impl<S: SubjectSystem> Check<'_, S> {
         };
         let binding = binding.ok_or_else(|| fault("monitored-clause-binding"))?;
         let max_states = self.limits.max_automaton_states;
+        let evaluator_clause = clause.evaluator_view();
         let automaton = match self.subject_kind {
-            SubjectKind::Ordinary => translate(clause, max_states),
-            SubjectKind::Protocol => translate_counted(clause, max_states),
+            SubjectKind::Ordinary => translate(&evaluator_clause, max_states),
+            SubjectKind::Protocol => translate_counted(&evaluator_clause, max_states),
         }
         .map_err(|error| self.automaton_error(error))?;
         // Only a clause that reads a protocol subject's step kinds can hold an
@@ -2275,7 +2279,7 @@ impl<S: SubjectSystem> Check<'_, S> {
     fn atom(
         &self,
         letters: &dyn ModelLetters,
-        atom: fsl_semantics::check::FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &fsl_eval::model_subject::ModelInstance,
         state: &ModelSimState,
     ) -> Step<Option<bool>> {

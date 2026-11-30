@@ -338,7 +338,7 @@ fn source_record_admitted_i128_endpoint_types_are_copied_exactly_with_precharged
 #[trace("TC-1331", "FR-531-AC-31")]
 fn final_monitor_plan_carry_recomputes_producer_membership_after_real_writer_rekeys() {
     use super::admission_corpus::config_version_unit;
-    use crate::emit::{MonitorPlanWire, emit_monitor_plan_over};
+    use crate::emit::{emit_monitor_plan_over, MonitorPlanWire};
     let body = "temporal C using tt over (c: Config::ConfigVersion) clock \"model-time\" on origin { always holds(c.versionNumber = 2) }\n\
 record State { now: Integer; }\n\
 record Inputs { x: Integer; }\n\

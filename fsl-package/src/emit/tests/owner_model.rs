@@ -7,13 +7,13 @@
 //! verdict is the reader's, not one the test computes.
 
 use super::population_bound::document;
-use super::protocol_graph::{PROFILES, flow_over};
+use super::protocol_graph::{flow_over, PROFILES};
 use super::protocol_reference::{node_by_id, node_of};
-use super::reachability::{Lowered, lower_with, model_node};
+use super::reachability::{lower_with, model_node, Lowered};
 use super::*;
 use filament_contract_model::{
-    CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
-    ExactTypeProjectionErrorCode, SelectedExactIdentities, read_checked_package,
+    read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
+    CheckedPackageReadLimits, ExactTypeProjectionErrorCode, SelectedExactIdentities,
 };
 
 /// A clause over `over` with a static role on each of the two object types, so
@@ -325,10 +325,10 @@ fn each_defect_of_the_edge_is_refused_where_the_reader_reaches_it() {
             Box::new({
                 let owner = owner.clone();
                 move |envelope| {
-                    let dependencies =
-                        envelope["semantic_graph"]["nodes"][position]["dependencies"]
-                            .as_array_mut()
-                            .unwrap();
+                    let dependencies = envelope["semantic_graph"]["nodes"][position]
+                        ["dependencies"]
+                        .as_array_mut()
+                        .unwrap();
                     dependencies.retain(|dependency| *dependency != owner);
                 }
             }),
@@ -384,12 +384,10 @@ fn the_edge_follows_over_and_not_the_roles() {
     let clause = node_of(wire, "protocol", "protocol_clause");
     let owner = model_node(wire, "Order");
     assert_eq!(clause["owner_model"], owner["node_id"]);
-    assert!(
-        clause["dependencies"]
-            .as_array()
-            .unwrap()
-            .contains(&owner["node_id"])
-    );
+    assert!(clause["dependencies"]
+        .as_array()
+        .unwrap()
+        .contains(&owner["node_id"]));
     let role = node_of(wire, "protocol", "role");
     let mut reached = Vec::new();
     targets(&role["body"], &mut reached);

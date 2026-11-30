@@ -16,6 +16,7 @@ use filament_eval::{
 use filament_exact::{Charge, ChargePoint, Meter, NodeKey, Outcome, Value};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package::{
     BareClauseTerm, BarePackage, BareSelectionFailure, BareSlot, BareWorld, CheckedNodeId,
     ClauseBinder, ProtocolSlotDescriptor, SourceOperationClause,
@@ -25,12 +26,13 @@ use ix_trace_rs::implements;
 
 use super::evaluate::reader_source::ReaderNode;
 use super::evaluate::{Machine, World};
-use super::protocol_slot::{ProtocolSlot, ProtocolSlotEvaluation, ProtocolSupply, resolve};
-use super::slot_supply::{AdmittedSupply, SlotHost, SourceView, admit_slot_supply};
+use super::protocol_slot::{resolve, ProtocolSlot, ProtocolSlotEvaluation, ProtocolSupply};
+use super::slot_supply::{admit_slot_supply, AdmittedSupply, SlotHost, SourceView};
 use super::{
-    ApplicationObservation, ApplicationObservationOptions, CheckedPackageEvaluation,
-    ClauseEvaluation, ClauseSetEvaluation, FrameEvaluation, QualifiedName, Separation,
-    SuppliedFailure, SuppliedLimits, SuppliedRun, ValueInvariantEvaluation, unsupported_projection,
+    unsupported_projection, ApplicationObservation, ApplicationObservationOptions,
+    CheckedPackageEvaluation, ClauseEvaluation, ClauseSetEvaluation, FrameEvaluation,
+    QualifiedName, Separation, SuppliedFailure, SuppliedLimits, SuppliedRun,
+    ValueInvariantEvaluation,
 };
 
 /// Evaluate a reader projection over the local frame with the shared
@@ -181,15 +183,16 @@ fn clock_declarations(
 /// atom, including absent-key bindings.
 fn evaluate_hyper_holds(
     package: &BarePackage<'_>,
-    clause: &fsl_semantics::check::CheckedHyperClause,
-    atom: fsl_semantics::check::FormulaNodeId,
+    clause: &filament_checked::model::hyper::CheckedHyperClause,
+    atom: filament_checked::model::temporal::FormulaNodeId,
     slots: Vec<crate::hyper::HyperSlot>,
     components: &[&ObjectEnvironment],
     meter: &mut Meter,
 ) -> Result<Evaluation, CallFailure> {
     let fault = |invariant| CallFailure::Fault(InternalFault::new("S6a", invariant));
     clause
-        .package_atom(atom)
+        .package_atoms()
+        .get(&atom.index())
         .ok_or_else(|| fault("hyper-atom-resolved-by-clause"))?;
     if slots.len() != clause.atom_slots().len() {
         return Err(fault("hyper-atom-binds-one-value-per-slot"));
@@ -202,11 +205,12 @@ fn evaluate_hyper_holds(
         .copied()
         .ok_or_else(|| fault("hyper-atom-observes-one-state-per-trace"))?;
     let claim = clause
-        .assembled_occurrence()
+        .occurrence()
         .ok_or_else(|| fault("hyper-clause-has-an-assembled-occurrence"))?;
+    let claim = OccurrenceKey::new(claim.node().clone(), claim.origin().clone());
     let term =
         package
-            .project_hyper_holds(claim, atom.index())
+            .project_hyper_holds(&claim, atom.index())
             .map_err(|failure| match failure {
                 fsl_package::BareClauseRefusal::Selection(failure) => refusal(package, failure),
                 fsl_package::BareClauseRefusal::Pending { fact, .. } => unmet(package, fact),
@@ -322,7 +326,10 @@ impl SlotHost for BareHost<'_, '_> {
         self.package.population_types(node)
     }
 
-    fn holds_model(&self, model: &fsl_semantics::model::domain_package::DomainPackageRef) -> bool {
+    fn holds_model(
+        &self,
+        model: &filament_checked::model::domain_package::DomainPackageRef,
+    ) -> bool {
         self.package.model_selections().contains(model)
     }
 
@@ -755,14 +762,14 @@ pub(crate) fn evaluate_state_clause_with_types(
 /// the package form of the claim has already established.
 #[expect(
     clippy::too_many_arguments,
-    reason = "these are distinct evaluator inputs; a wrapper would duplicate the shared interface",
+    reason = "these are distinct evaluator inputs; a wrapper would duplicate the shared interface"
 )]
 #[implements("FR-940-AC-39")]
 pub(crate) fn evaluate_state_graph_predicate(
     package: &BarePackage<'_>,
     types: &filament_semantic_value::declaration::TypeEnvironment,
-    claim: &fsl_foundation::source::provenance::OccurrenceKey,
-    role: fsl_semantics::check::PredicateRole,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+    role: fsl_semantics::source::PredicateRole,
     objects: &ObjectEnvironment,
     over: StateGraphOver,
     further: Vec<Value>,
@@ -779,7 +786,7 @@ pub(crate) fn evaluate_state_graph_predicate(
 pub(crate) fn evaluate_probability_predicate(
     package: &BarePackage<'_>,
     types: &filament_semantic_value::declaration::TypeEnvironment,
-    claim: &fsl_foundation::source::provenance::OccurrenceKey,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
     predicate: &filament_exact::NodeKey,
     objects: &ObjectEnvironment,
     over: Option<filament_exact::ObjectReference>,
@@ -934,7 +941,7 @@ impl ProjectedReward {
     /// the projection cannot read, or of a node that is no function.
     pub fn of(
         package: &BarePackage<'_>,
-        reward: &fsl_semantics::check::ReadReward,
+        reward: &fsl_semantics::source::ReadReward,
     ) -> Result<Self, BareSelectionFailure> {
         let projection = package.project_clause_function(&reward.function)?;
         let selected = projection.selected_function().ok_or_else(|| {
@@ -1148,9 +1155,20 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
 
     fn evaluate(
         &self,
-        _expression: &fsl_semantics::check::CheckedExpression,
+        _expression: &fsl_semantics::source::CheckedExpression,
         _arguments: Vec<Value>,
         _objects: &ObjectEnvironment,
+        _meter: &mut Meter,
+    ) -> Result<Evaluation, CallFailure> {
+        Err(unmet(self, SOURCE_CHECKED_FORM))
+    }
+
+    fn evaluate_with_session_limits(
+        &self,
+        _expression: &fsl_semantics::source::CheckedExpression,
+        _arguments: Vec<Value>,
+        _objects: &ObjectEnvironment,
+        _session: filament_eval::SessionLimits,
         _meter: &mut Meter,
     ) -> Result<Evaluation, CallFailure> {
         Err(unmet(self, SOURCE_CHECKED_FORM))
@@ -1405,8 +1423,8 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
 
     fn evaluate_hyper_holds(
         &self,
-        clause: &fsl_semantics::check::CheckedHyperClause,
-        atom: fsl_semantics::check::FormulaNodeId,
+        clause: &filament_checked::model::hyper::CheckedHyperClause,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         slots: Vec<crate::hyper::HyperSlot>,
         components: &[&ObjectEnvironment],
         meter: &mut Meter,
@@ -1416,7 +1434,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
 
     fn evaluate_step_predicate(
         &self,
-        _clause: &fsl_semantics::check::CheckedHyperClause,
+        _clause: &filament_checked::model::hyper::CheckedHyperClause,
         _part: crate::hyper::MatchPart,
         _conjunct: usize,
         _labels: &[crate::hyper::StepLabel<'_>],
@@ -1497,7 +1515,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         _clause: &QualifiedName,
         _observations: &fsl_semantics::model::observation::AdmittedObservations,
         _field: &str,
-        _written: &fsl_semantics::check::Written,
+        _written: &fsl_semantics::source::Written,
         _meter: &mut Meter,
     ) -> Result<Option<super::collection_write::WrittenCollection>, CallFailure> {
         Err(unmet(self, SOURCE_DECLARATION))
@@ -1629,7 +1647,7 @@ mod tests {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "bare-call-test".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.functions.push(
             FunctionDeclaration::new(
@@ -1784,7 +1802,7 @@ mod tests {
         );
         let state = fsl_semantics::model::state::StateModel::new(
             source.graph().model_inputs(),
-            source.graph().scope().types(),
+            source.graph().evaluator_scope().types(),
             &models,
             ModelNormalizationLimits::default(),
         )

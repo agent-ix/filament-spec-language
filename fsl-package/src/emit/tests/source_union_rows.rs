@@ -11,7 +11,7 @@ use filament_contract_model::{
 };
 
 use super::source_enum_rows::node_with_id;
-use super::variant_types::{UNIT, emitted_enums};
+use super::variant_types::{emitted_enums, UNIT};
 use super::*;
 
 pub(super) const SHAPE: &str = "union Shape { Empty, Circle(Integer), Rect(Integer, Integer) }\n\
@@ -299,11 +299,10 @@ fn mutually_recursive_unions_each_get_a_row_under_their_type_handle_and_settled_
             node_id_of(&wire, &row.settled_key),
             serde_json::to_value(&row.structural_node).expect("a node id serializes")
         );
-        assert!(
-            row.members
-                .iter()
-                .all(|member| member.member.declaration() == &row.settled_key)
-        );
+        assert!(row
+            .members
+            .iter()
+            .all(|member| member.member.declaration() == &row.settled_key));
     }
 }
 

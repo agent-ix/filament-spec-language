@@ -19,7 +19,7 @@ use crate::{
 use filament_exact::Identifier;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::Category;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::model::observation::AdmissionFailure;
 
 fn name(text: &str) -> Identifier {

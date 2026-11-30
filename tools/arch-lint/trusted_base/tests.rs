@@ -7,7 +7,8 @@ use ix_trace_rs::trace;
 use tempfile::TempDir;
 
 use super::{
-    check, data, spec, BaseRow, Classes, Entry, ExceptionRow, Extent, Outcome, Policy, Rule,
+    check, data, index::Index, spec, BaseRow, Classes, Entry, ExceptionRow, Extent, NamedFrom,
+    Outcome, Policy, Rule, Subject,
 };
 
 /// The base rows the fixtures use, with nothing recorded.
@@ -49,6 +50,8 @@ const BARE: Policy = Policy {
     codec: &[],
     codec_classes: data::FSL.codec_classes,
     entries: &[],
+    subjects: &[],
+    named_from: &[],
 };
 
 const EVAL: &str = "pub mod simulation {
@@ -575,6 +578,414 @@ const fn shared(row: &'static str, item: &'static str) -> Entry {
         takes: "",
         count: 1,
     }
+}
+
+#[trace("FR-1051-AC-4")]
+#[test]
+fn the_index_keeps_field_visibility_trait_arguments_associated_types_and_shadowed_methods() {
+    let fixture = Fixture::new();
+    fixture.checker(
+        "pub struct Subject {
+    pub open: u32,
+    hidden: u32,
+    pub(crate) wide: u32,
+}
+impl From<fsl_eval::simulation::model::ModelSystem> for Subject {
+    fn from(_: fsl_eval::simulation::model::ModelSystem) -> Self { loop {} }
+}
+impl Subject {
+    pub fn same(&self) {}
+}
+pub trait Named {
+    fn same(&self);
+}
+impl Named for Subject {
+    fn same(&self) {}
+}
+impl std::ops::Deref for Subject {
+    type Target = fsl_eval::simulation::model::ModelSystem;
+    fn deref(&self) -> &Self::Target { loop {} }
+}
+",
+    );
+    let index = Index::load(fixture.0.path(), |_| true).unwrap();
+    let subject = index
+        .types
+        .iter()
+        .find(|record| record.item.path == "fsl_replay::certificate::Subject")
+        .unwrap();
+
+    let visibility: Vec<(&str, &str)> = subject
+        .fields
+        .iter()
+        .map(|field| {
+            let kind = match field.visibility {
+                syn::Visibility::Public(_) => "public",
+                syn::Visibility::Restricted(_) => "restricted",
+                syn::Visibility::Inherited => "private",
+            };
+            (field.name.as_str(), kind)
+        })
+        .collect();
+    assert_eq!(
+        visibility,
+        [
+            ("open", "public"),
+            ("hidden", "private"),
+            ("wide", "restricted")
+        ]
+    );
+
+    let traits: Vec<String> = subject
+        .trait_impls
+        .iter()
+        .map(|record| {
+            let last = record.path.segments.last().unwrap();
+            let arguments = match &last.arguments {
+                syn::PathArguments::AngleBracketed(arguments) => arguments.args.len(),
+                _ => 0,
+            };
+            format!("{}<{arguments}>", last.ident)
+        })
+        .collect();
+    assert_eq!(traits, ["From<1>", "Named<0>", "Deref<0>"]);
+
+    let deref = &subject.trait_impls[2];
+    assert_eq!(deref.types.len(), 1);
+    assert_eq!(deref.types[0].0, "Target");
+
+    // `Named::same` is shadowed by the inherent `same` for path lookup, yet
+    // the trait impl lists it.
+    let shadowed = &subject.trait_impls[1];
+    assert_eq!(shadowed.methods.len(), 1);
+    let path = "fsl_replay::certificate::Subject::same";
+    assert_eq!(shadowed_path(&index, shadowed.methods[0]), path);
+    assert_eq!(
+        index
+            .values
+            .iter()
+            .filter(|value| value.item.path == path)
+            .count(),
+        2
+    );
+}
+
+fn shadowed_path(index: &Index, value: usize) -> &str {
+    &index.values[value].item.path
+}
+
+const SUBJECT_ROUTES: &[&str] = &["R-1"];
+const SUBJECTS: &[Subject] = &[Subject {
+    item: "fsl_replay::certificate::Subject",
+    constructors: &[("fsl_replay::certificate::Subject::new", &["R-1"])],
+}];
+const SUBJECT_POLICY: Policy = Policy {
+    routes: SUBJECT_ROUTES,
+    subjects: SUBJECTS,
+    ..BARE
+};
+
+/// A checker subject whose only holder of a `ModelSystem` is private, with
+/// `extra` appended.
+fn subject_source(field: &str, extra: &str) -> String {
+    format!(
+        "use fsl_eval::simulation::model::ModelSystem;
+pub struct Subject {{
+    {field}model: ModelSystem,
+}}
+impl Subject {{
+    pub fn new() -> Subject {{ loop {{}} }}
+    pub fn check(&self, count: u32) -> u32 {{ count }}
+}}
+{extra}
+"
+    )
+}
+
+fn any_line(lines: &[String], part: &str) -> bool {
+    lines.iter().any(|line| line.contains(part))
+}
+
+#[trace("FR-1051-AC-4", "FR-1051-AC-10")]
+#[test]
+fn a_clean_checker_subject_passes_and_producer_code_may_name_its_constructor() {
+    let fixture = Fixture::new();
+    fixture.checker(&subject_source("", ""));
+    fixture.analyze(
+        "pub fn f() {
+    fsl_replay::certificate::Subject::new();
+    fsl_replay::certificate::Subject::check;
+}
+",
+    );
+    let outcome = fixture.run(&SUBJECT_POLICY);
+    assert!(outcome.passed(), "{}", outcome.report());
+}
+
+#[trace("FR-1051-AC-4")]
+#[test]
+fn each_guard_of_a_checker_subject_fails_naming_the_subject_and_the_cause() {
+    let cases: [(&str, String, &str); 8] = [
+        (
+            "a public holding field",
+            subject_source("pub ", ""),
+            "field model is visible outside its module",
+        ),
+        (
+            "a crate-wide holding field",
+            subject_source("pub(crate) ", ""),
+            "field model is visible outside its module",
+        ),
+        (
+            "a second constructor not in the data",
+            subject_source("", "impl Subject { pub fn other() -> Subject { loop {} } }"),
+            "fsl_replay::certificate::Subject::other returns the subject and is not a subject constructor",
+        ),
+        (
+            "a method returning the producer-built value",
+            subject_source("", "impl Subject { pub fn leak(&self) -> &ModelSystem { &self.model } }"),
+            "fsl_replay::certificate::Subject::leak takes or returns producer-built ModelSystem",
+        ),
+        (
+            "a method taking the producer-built value",
+            subject_source("", "impl Subject { pub fn feed(&self, input: &ModelSystem) {} }"),
+            "fsl_replay::certificate::Subject::feed takes or returns producer-built ModelSystem through input",
+        ),
+        (
+            "a From impl over the producer-built value",
+            subject_source("", "impl From<ModelSystem> for Subject { fn from(_: ModelSystem) -> Self { loop {} } }"),
+            "impl From carries producer-built ModelSystem",
+        ),
+        (
+            "an AsRef impl over the producer-built value",
+            subject_source("", "impl AsRef<ModelSystem> for Subject { fn as_ref(&self) -> &ModelSystem { &self.model } }"),
+            "impl AsRef carries producer-built ModelSystem",
+        ),
+        (
+            "a Deref impl whose target is the producer-built value",
+            subject_source("", "impl std::ops::Deref for Subject { type Target = ModelSystem; fn deref(&self) -> &ModelSystem { &self.model } }"),
+            "impl Deref carries producer-built ModelSystem through Deref::Target",
+        ),
+    ];
+    for (name, source, expected) in cases {
+        let fixture = Fixture::new();
+        fixture.checker(&source);
+        let outcome = fixture.run(&SUBJECT_POLICY);
+        assert!(
+            any_line(&outcome.findings, expected)
+                && any_line(
+                    &outcome.findings,
+                    "checker subject fsl_replay::certificate::Subject"
+                ),
+            "{name}: {}",
+            outcome.report()
+        );
+    }
+}
+
+/// A free-function subject constructor is held to guard (iii) as a method
+/// is: its return type may carry the subject, never a producer-built value
+/// beside it.
+#[trace("FR-1051-AC-4")]
+#[test]
+fn a_free_subject_constructor_returning_a_producer_built_value_fails() {
+    const FREE: &[Subject] = &[Subject {
+        item: "fsl_replay::certificate::Subject",
+        constructors: &[
+            ("fsl_replay::certificate::Subject::new", &["R-1"]),
+            ("fsl_replay::certificate::build", &["R-1"]),
+        ],
+    }];
+    let policy = Policy {
+        routes: SUBJECT_ROUTES,
+        subjects: FREE,
+        ..BARE
+    };
+    let clean = Fixture::new();
+    clean.checker(&subject_source(
+        "",
+        "pub fn build() -> Result<Subject, u32> { loop {} }",
+    ));
+    let outcome = clean.run(&policy);
+    assert!(outcome.passed(), "{}", outcome.report());
+
+    let leaking = Fixture::new();
+    leaking.checker(&subject_source(
+        "",
+        "pub fn build() -> Result<Subject, ModelSystem> { loop {} }",
+    ));
+    let outcome = leaking.run(&policy);
+    assert!(
+        any_line(
+            &outcome.findings,
+            "checker subject fsl_replay::certificate::Subject: fsl_replay::certificate::build takes or returns producer-built ModelSystem through the return type"
+        ),
+        "{}",
+        outcome.report()
+    );
+}
+
+#[trace("FR-1051-AC-8", "FR-1051-AC-10")]
+#[test]
+fn wrong_subject_data_is_named() {
+    const MISSING: &[Subject] = &[Subject {
+        item: "fsl_replay::certificate::Subject",
+        constructors: &[
+            ("fsl_replay::certificate::Subject::gone", &["R-1"]),
+            ("fsl_replay::certificate::Subject::check", &["R-9"]),
+        ],
+    }];
+    let fixture = Fixture::new();
+    fixture.checker(&subject_source("", ""));
+    let outcome = fixture.run(&Policy {
+        routes: SUBJECT_ROUTES,
+        subjects: MISSING,
+        ..BARE
+    });
+    assert!(any_line(
+        &outcome.errors,
+        "subject constructor fsl_replay::certificate::Subject::gone: the item does not exist"
+    ));
+    assert!(any_line(
+        &outcome.errors,
+        "subject constructor fsl_replay::certificate::Subject::check: does not return Subject"
+    ));
+    assert!(any_line(
+        &outcome.errors,
+        "subject constructor fsl_replay::certificate::Subject::check: no route R-9 in FR-1051"
+    ));
+}
+
+const AUTOMATON: &str = "pub mod simulation {
+    pub mod model { pub struct ModelSystem; }
+}
+pub mod automaton {
+    pub struct Key;
+    pub fn translate() {}
+    pub struct Monitor;
+    impl Monitor {
+        pub fn new() {}
+        pub fn other() {}
+    }
+}
+";
+
+const S_1: &[ExceptionRow] = &[ExceptionRow {
+    id: "S-1",
+    rule: Rule::SharedSemantics,
+    concerns: &[("fsl_eval::automaton", &["fsl_eval::automaton"])],
+    planned: false,
+}];
+
+const S_1_KEY: Entry = shared("S-1", "fsl_eval::automaton::Key");
+const S_1_MONITOR: Entry = shared("S-1", "fsl_eval::automaton::Monitor");
+const S_1_MONITOR_TWICE: Entry = Entry {
+    count: 2,
+    ..S_1_MONITOR
+};
+const S_1_TRANSLATE: Entry = shared("S-1", "fsl_eval::automaton::translate");
+const S_1_NEW: Entry = shared("S-1", "fsl_eval::automaton::Monitor::new");
+const S_1_OTHER: Entry = shared("S-1", "fsl_eval::automaton::Monitor::other");
+
+const S_1_RULE: &[NamedFrom] = &[NamedFrom {
+    row: "S-1",
+    files: &["probability_certificate.rs", "probability_certificate/**"],
+    allowed: &[("fsl_eval::automaton::Monitor::new", "QSL-3654")],
+}];
+
+const NONE_ALLOWED: &[NamedFrom] = &[NamedFrom {
+    allowed: &[],
+    ..S_1_RULE[0]
+}];
+
+fn s_1_fixture(checker: &str, producer: &str) -> Fixture {
+    let fixture = Fixture::new();
+    fixture
+        .write("fsl-eval/src/lib.rs", AUTOMATON)
+        .write(
+            "fsl-replay/src/lib.rs",
+            "pub mod probability_certificate;\n",
+        )
+        .write("fsl-replay/src/probability_certificate.rs", checker);
+    fixture.analyze(producer);
+    fixture
+}
+
+#[trace("FR-1051-AC-7")]
+#[test]
+fn checker_code_in_the_probability_certificate_names_only_the_allowed_s_1_functions() {
+    let policy = Policy {
+        exceptions: S_1,
+        entries: &[],
+        named_from: S_1_RULE,
+        ..BARE
+    };
+    let producer = "pub fn p() {
+    fsl_eval::automaton::translate();
+    fsl_eval::automaton::Monitor::new();
+    fsl_eval::automaton::Monitor::other();
+}
+";
+
+    // The allowed function, and an S-1 type, pass.
+    let allowed = s_1_fixture(
+        "pub fn f() {\n    fsl_eval::automaton::Monitor::new();\n    let _ = fsl_eval::automaton::Key;\n}\n",
+        producer,
+    );
+    let outcome = allowed.run(&Policy {
+        entries: &[S_1_KEY, S_1_MONITOR, S_1_NEW],
+        ..policy
+    });
+    assert!(outcome.passed(), "{}", outcome.report());
+
+    // A recorded function that is not on the allow-list fails, naming the
+    // item and the site.
+    let translate = s_1_fixture(
+        "pub fn f() {\n    fsl_eval::automaton::translate();\n}\n",
+        producer,
+    );
+    let outcome = translate.run(&Policy {
+        entries: &[S_1_TRANSLATE],
+        named_from: NONE_ALLOWED,
+        ..policy
+    });
+    assert!(
+        has(
+            &outcome.findings,
+            "checker code names fsl_eval::automaton::translate, recorded under S-1, from \
+             probability_certificate.rs, probability_certificate/**: \
+             fsl-replay/src/probability_certificate.rs:2"
+        ),
+        "{}",
+        outcome.report()
+    );
+
+    // A fifth function (not the allowed one) fails even with the allowed
+    // one named.
+    let other = s_1_fixture(
+        "pub fn f() {\n    fsl_eval::automaton::Monitor::new();\n    fsl_eval::automaton::Monitor::other();\n}\n",
+        producer,
+    );
+    let outcome = other.run(&Policy {
+        entries: &[S_1_MONITOR_TWICE, S_1_NEW, S_1_OTHER],
+        ..policy
+    });
+    assert_eq!(outcome.findings.len(), 1, "{}", outcome.report());
+    assert!(any_line(
+        &outcome.findings,
+        "names fsl_eval::automaton::Monitor::other, recorded under S-1"
+    ));
+
+    // An allowed item that checker code no longer names is stale.
+    let none = s_1_fixture("pub fn f() {}\n", "pub fn p() {}\n");
+    let outcome = none.run(&Policy {
+        entries: &[S_1_NEW],
+        ..policy
+    });
+    assert!(any_line(
+        &outcome.errors,
+        "row S-1 allowed item fsl_eval::automaton::Monitor::new (QSL-3654): no longer named from"
+    ));
 }
 
 #[trace("FR-1051-AC-7")]

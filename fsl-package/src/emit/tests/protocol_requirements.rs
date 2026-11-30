@@ -9,7 +9,7 @@ use fsl_semantics::check::CheckCause;
 use super::owner_model::verdict;
 use super::protocol_graph::{flow_over, model};
 use super::protocol_reference::{clause_argument, node_by_id, node_of};
-use super::reachability::{Lowered, lower_with};
+use super::reachability::{lower_with, Lowered};
 use super::*;
 
 pub(super) mod fixture_w;
@@ -97,12 +97,10 @@ fn protocol_requirements_reference_deduplicated_temporal_clause_nodes() {
     let target = node_by_id(&lowered.wire, &requirements["members"][0]["target"]);
     assert_eq!(target["node_tag"], "temporal");
     assert_eq!(target["semantic_form"], "temporal_clause");
-    assert!(
-        clause["dependencies"]
-            .as_array()
-            .unwrap()
-            .contains(&target["node_id"])
-    );
+    assert!(clause["dependencies"]
+        .as_array()
+        .unwrap()
+        .contains(&target["node_id"]));
     let rows = activation_rows(&lowered);
     assert_eq!(rows.len(), 1);
     assert_eq!(
@@ -318,12 +316,10 @@ fn requirement_order_does_not_change_the_emitted_set() {
     );
     for requirement in requirements {
         let target = node_by_id(&first.wire, &requirement["target"]);
-        assert!(
-            clause["dependencies"]
-                .as_array()
-                .unwrap()
-                .contains(&target["node_id"])
-        );
+        assert!(clause["dependencies"]
+            .as_array()
+            .unwrap()
+            .contains(&target["node_id"]));
     }
     let rows = activation_rows(&first);
     assert_eq!(rows, activation_rows(&second));
@@ -334,10 +330,9 @@ fn requirement_order_does_not_change_the_emitted_set() {
             .map(|row| row.required_temporal.clone())
             .collect::<Vec<_>>()
     );
-    assert!(
-        rows.windows(2)
-            .all(|pair| pair[0].required_temporal < pair[1].required_temporal)
-    );
+    assert!(rows
+        .windows(2)
+        .all(|pair| pair[0].required_temporal < pair[1].required_temporal));
     // A row names the clause by its structural id; the wire writes the owner
     // operand in the clause path as a graph index.
     let clause_id = checked_node_id_of(&graph.key_of_value(&clause["node_id"]).unwrap());
@@ -372,12 +367,10 @@ fn a_function_can_reference_a_protocol_with_a_temporal_requirement() {
 
     let clause = node_of(&lowered.wire, "protocol", "protocol_clause");
     let due = node_of(&lowered.wire, "temporal", "temporal_clause");
-    assert!(
-        clause["dependencies"]
-            .as_array()
-            .unwrap()
-            .contains(&due["node_id"])
-    );
+    assert!(clause["dependencies"]
+        .as_array()
+        .unwrap()
+        .contains(&due["node_id"]));
 
     let reference = node_of(&lowered.wire, "protocol", "protocol_reference");
     assert_eq!(reference["dependencies"], json!([clause["node_id"]]));
@@ -426,13 +419,11 @@ fn a_protocol_requirement_changes_the_clause_key_and_empty_set_has_no_row() {
     );
     assert!(activation_rows(&empty).is_empty());
     assert_eq!(activation_rows(&required).len(), 1);
-    assert!(
-        !empty_clause["dependencies"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|key| { node_by_id(&empty.wire, key)["semantic_form"] == "temporal_clause" })
-    );
+    assert!(!empty_clause["dependencies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|key| { node_by_id(&empty.wire, key)["semantic_form"] == "temporal_clause" }));
     assert_ne!(empty_clause["body"], required_clause["body"]);
 }
 
@@ -866,11 +857,9 @@ fn a_requirement_with_a_protocol_profile_emits_a_protocol_node() {
     assert!(lowered.verified, "{}", lowered.text);
     let nodes = lowered.wire["semantic_graph"]["nodes"].as_array().unwrap();
     assert!(nodes.iter().any(|node| node["node_tag"] == "protocol"));
-    assert!(
-        nodes
-            .iter()
-            .any(|node| node["semantic_form"] == "protocol_clause")
-    );
+    assert!(nodes
+        .iter()
+        .any(|node| node["semantic_form"] == "protocol_clause"));
     assert_eq!(
         nodes
             .iter()

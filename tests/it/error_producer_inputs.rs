@@ -30,7 +30,13 @@ fn parsed(text: &str) -> ParsedSource {
     .expect("readable source")
 }
 fn refused(text: &[u8], limits: Limits) -> CompleteDiagnostic {
-    match fsl_cst::parse(&fsl_cst::ParserContext::new(), identity(), "producer.native", text, limits) {
+    match fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
+        identity(),
+        "producer.native",
+        text,
+        limits,
+    ) {
         Err(diagnostic) => *diagnostic,
         Ok(parsed) => parsed
             .diagnostics()
@@ -196,8 +202,14 @@ fn source_preflight_inputs_reach_retained_host_causes_before_parsing() {
             CompleteCode::InvalidUtf8,
         ),
     ] {
-        let diagnostic = fsl_cst::parse(&fsl_cst::ParserContext::new(), offered.clone(), path, bytes, Limits::default())
-            .expect_err("preflight rejects input");
+        let diagnostic = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
+            offered.clone(),
+            path,
+            bytes,
+            Limits::default(),
+        )
+        .expect_err("preflight rejects input");
         assert_eq!(diagnostic.code, code);
         assert_eq!(diagnostic.cause, CompleteCause::Host(cause));
         assert_eq!(diagnostic.phase, Phase::Source);
@@ -212,7 +224,8 @@ fn source_preflight_inputs_reach_retained_host_causes_before_parsing() {
 fn real_host_edits_reach_predecessor_and_range_causes() {
     let value = editor_source();
     let original = value.source().text().as_bytes().to_vec();
-    let wrong = complete::apply_edits(&complete::CompleteParser::new(),
+    let wrong = complete::apply_edits(
+        &complete::CompleteParser::new(),
         &value,
         SourceIdentity::new("other", "foreign"),
         &[],
@@ -234,8 +247,14 @@ fn real_host_edits_reach_predecessor_and_range_causes() {
         },
         replacement: " ".into(),
     };
-    let wrong = complete::apply_edits(&complete::CompleteParser::new(), &value, identity(), &[malformed], Limits::default())
-        .expect_err("edit splits UTF-8");
+    let wrong = complete::apply_edits(
+        &complete::CompleteParser::new(),
+        &value,
+        identity(),
+        &[malformed],
+        Limits::default(),
+    )
+    .expect_err("edit splits UTF-8");
     produced(
         &wrong,
         CompleteCode::InvalidSourceMap,
@@ -397,7 +416,7 @@ fn a_real_node_from_another_parse_reaches_the_foreign_node_host_cause() {
 #[test]
 #[trace("FR-111-AC-2", "FR-111-AC-3", "FR-111-AC-4", "FR-111-AC-7")]
 fn exact_definition_inputs_reach_bundle_refusal_producers() {
-    use fsl_foundation::selection::DefinitionRef;
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::bundle::{
         link_bundle, DefinitionCatalog, ExtensionDefinitionSource, PackageLimits, ResolutionCause,
     };
@@ -640,7 +659,7 @@ fn source_lexer_and_parser_limits_reach_actual_stage_limit_causes() {
 #[test]
 #[trace("FR-111-AC-3")]
 fn real_bundle_budget_and_authority_inputs_keep_distinct_codes() {
-    use fsl_foundation::selection::DefinitionRef;
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::bundle::{
         link_bundle, DefinitionCatalog, ExtensionDefinitionSource, PackageLimits, ResolutionCause,
     };
@@ -1663,7 +1682,7 @@ fn an_unknown_request_capability_keeps_the_required_feature_classification() {
 #[test]
 /// Provenance: QSL-2079; FR-122's stale-identity Behavior, not its missing-name AC-3.
 fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admission() {
-    use fsl_foundation::source::provenance::OccurrenceKey;
+    use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::observation::{
         AnchorKind, ClauseSelectionInput, DocumentRef, SelectedAnchor, SelectedObject,
@@ -1817,7 +1836,7 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
 #[test]
 #[trace("FR-111-AC-4", "FR-111-AC-7")]
 fn an_original_definition_closure_reaches_missing_required_capability() {
-    use fsl_foundation::selection::DefinitionRef;
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::bundle::{
         link_bundle, CapabilityId, DefinitionCatalog, ExtensionDefinitionSource, PackageError,
         PackageLimits, ResolutionCause,

@@ -252,7 +252,8 @@ fn run_unit(
         n,
         "the admission operation's own work"
     );
-    let raw = fsl_cst::parse(&qsl3309_parser_context,
+    let raw = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-196"),
         "unit.native",
         unit.as_bytes(),
@@ -1576,13 +1577,12 @@ fn one_actual_member_can_subset_and_redefine_the_same_parent() {
             .declarations()
             .iter()
             .find(|entry| {
-                entry.preimage.owner_effective_type == Some(owner.clone())
-                    && entry.preimage.original == key("B/xb")
+                entry.owner_effective_type() == Some(owner.clone())
+                    && *entry.original() == key("B/xb")
             })
             .expect("the member's effective entry");
         let rules: Vec<_> = entry
-            .preimage
-            .derivation
+            .derivation()
             .iter()
             .map(|fact| fact.rule.clone())
             .collect();
@@ -1689,7 +1689,8 @@ fn staged_admission_spends_the_work_of_strict_admission() {
             ModelNormalizationLimits::UNLIMITED,
         )
         .expect("admits");
-        let raw = fsl_cst::parse(&qsl3309_parser_context,
+        let raw = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("test", "tc-196"),
             "unit.native",
             unit.as_bytes(),

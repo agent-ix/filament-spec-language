@@ -10,15 +10,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::temporal::{Activation as ClauseActivation, TemporalProfile};
 use filament_eval::{CallAdmissionFailure, CallAdmissionLocus, CallAdmissionRecord, CallFailure};
 use filament_exact::{Charge, ChargePoint, Incomplete, LimitKind, Meter};
 use filament_semantic_value::admission::AdmissionRecord;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
-use fsl_semantics::check::{Activation as ClauseActivation, TemporalProfile};
 
 use super::activation::{
-    ActivationInput, ActivationStop, ClauseShape, Disposition, FaultKind, FaultSubject, Instance,
-    InstanceState, UnknownKind, activate, retained_instance,
+    activate, retained_instance, ActivationInput, ActivationStop, ClauseShape, Disposition,
+    FaultKind, FaultSubject, Instance, InstanceState, UnknownKind,
 };
 use super::binding::{AuthenticatedBinding, ClauseSelection};
 use super::counters::{CallMeter, ClauseStop, EvidenceStop, LimitReached, Visit};
@@ -37,9 +37,9 @@ use super::trigger::{
 };
 use super::work::ReachFault;
 use crate::temporal::finite_window::{
-    Basis, ClockCover, IndeterminateReason, LowerBoundary, ProgressedRefusal, SampleProgress,
-    TimestampedObservation, TimestampedTrace, Valuation, Watermark, WindowCharge, WindowClock,
-    WindowProgress, WindowUnit, WindowVerdict, evaluate_finite_window_at,
+    evaluate_finite_window_at, Basis, ClockCover, IndeterminateReason, LowerBoundary,
+    ProgressedRefusal, SampleProgress, TimestampedObservation, TimestampedTrace, Valuation,
+    Watermark, WindowCharge, WindowClock, WindowProgress, WindowUnit, WindowVerdict,
 };
 use crate::temporal::ledger::{
     ObservedPosition, ProgressAssertion, ProgressClosure, ProgressCompleteness,
@@ -52,7 +52,7 @@ use crate::temporal::position::TemporalPosition;
 use crate::temporal::window::{
     AggregateKind, AggregateSample, InsufficientData, WindowRead, WindowSource,
 };
-use fsl_semantics::check::FormulaNodeId;
+use filament_checked::model::temporal::FormulaNodeId;
 
 pub(super) fn fault(invariant: &'static str) -> CallFailure {
     CallFailure::Fault(InternalFault::new("temporal.evidence", invariant))
@@ -1213,7 +1213,7 @@ impl WindowSource for EvidenceAggregateSamples<'_> {
                 return Err(LetterStop::Fault(InternalFault::new(
                     "temporal.evidence",
                     "aggregate-sample-kind-validated-on-admission",
-                )));
+                )))
             }
         })
     }
@@ -1233,7 +1233,7 @@ impl WindowSource for EvidenceAggregateSamples<'_> {
                 return Err(LetterStop::Fault(InternalFault::new(
                     "temporal.evidence",
                     "aggregate-sample-kind-validated-on-admission",
-                )));
+                )))
             }
         })
     }
@@ -2307,7 +2307,7 @@ fn refusal_kind(refused: &TemporalRefusal) -> (&'static str, Vec<(String, String
     use crate::temporal::position::PositionRefusal;
     let pair = |name: &str, value: String| vec![(name.to_owned(), value)];
     let position = |at: &TemporalPosition| pair("position", at.index().to_string());
-    let profile = |profile: &fsl_semantics::check::TemporalProfile| {
+    let profile = |profile: &filament_checked::model::temporal::TemporalProfile| {
         pair("profile", profile.identity().to_string())
     };
     match refused {
@@ -2381,7 +2381,7 @@ mod tests {
     use crate::temporal::outcome::TemporalRefusal;
     use crate::temporal::position::{PositionRefusal, TemporalPosition};
     use crate::temporal::window::WindowRefusal;
-    use fsl_semantics::check::TemporalProfile;
+    use filament_checked::model::temporal::TemporalProfile;
 
     fn invariant_of(failure: &filament_eval::CallFailure) -> String {
         format!("{failure:?}")

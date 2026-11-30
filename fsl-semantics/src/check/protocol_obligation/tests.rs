@@ -22,7 +22,7 @@ use super::{
 };
 use crate::check::refusal::{ObservationReason, SlotKind};
 use crate::check::{
-    CheckCause, CheckedGraph, PackageDeclarations, ProtocolAnchorCause, SemanticCheckRefusal,
+    CheckCause, FslCheckedGraph, PackageDeclarations, ProtocolAnchorCause, SemanticCheckRefusal,
 };
 
 mod recorded;
@@ -106,7 +106,8 @@ fn assemble_with(
     };
     let header = HEADER.replacen("model M", &format!("{profile}model M"), 1);
     let text = format!("{header}{declarations}\n");
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -146,7 +147,7 @@ fn refusals(declarations: &str) -> (String, Vec<SemanticCheckRefusal>) {
 }
 
 /// The checked graph of a protocol that checks as a whole.
-fn checked(declarations: &str) -> CheckedGraph {
+fn checked(declarations: &str) -> FslCheckedGraph {
     let (_, assembled) = assemble(declarations);
     assembled
         .check(

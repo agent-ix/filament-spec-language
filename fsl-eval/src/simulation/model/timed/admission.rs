@@ -10,7 +10,7 @@
 //! wrong row is a specification defect. The one exception is
 //! [`workload_mean_time`], read from the claim shape by both sides.
 
-use fsl_semantics::check::{CheckedProbabilisticClaim, ProbForm, ProbScheduler};
+use filament_checked::model::probabilistic::{CheckedProbabilisticClaim, ProbForm, ProbScheduler};
 use ix_trace_rs::implements;
 
 /// Whether `claim` is an expected elapsed time under a workload, the one
@@ -20,8 +20,8 @@ use ix_trace_rs::implements;
 /// every other condition each side still reads for itself.
 #[implements("FR-204-AC-24")]
 pub fn workload_mean_time(claim: &CheckedProbabilisticClaim) -> bool {
-    matches!(claim.form, ProbForm::MeanTime { .. })
-        && matches!(claim.scheduler, ProbScheduler::Workload(_))
+    matches!(claim.form(), ProbForm::MeanTime { .. })
+        && matches!(claim.scheduler(), ProbScheduler::Workload(_))
 }
 
 /// How a subject's delays are given.
@@ -64,6 +64,11 @@ pub enum ClaimForm {
     /// is that of [`Self::OtherFormula`]; the strict grid walk does not serve
     /// it (QSL-3324).
     NestedWindow,
+    /// One `eventually`, `until` or `always` over state predicates whose timed
+    /// window does not open at zero, such as `always[2 ms, 3 ms] P`. No table
+    /// row admits it on digital clocks; the region process reads it
+    /// (QSL-3495 6.4).
+    SingleWindow,
     /// An unweighted fraction over a time window.
     UnweightedTimeFraction,
     /// Any other `elapsed` form.
@@ -107,6 +112,9 @@ pub struct RouteConditions {
     /// decides the infinite value and refuses a delay-dependent one. FSpec
     /// FR-421-AC-8 (the `Split` row) does not state this exemption.
     pub workload_mean_time: bool,
+    /// Whether the claim runs under a workload scheduler. Each side reads it
+    /// from the claim's own scheduler.
+    pub workload: bool,
 }
 
 /// What a row admits for a `free` subject.
@@ -194,6 +202,9 @@ pub enum RegionCause {
     LaterPosition,
     /// A bounded-window or temporal formula other than a deadline event.
     OtherFormula,
+    /// One timed window over state predicates that does not open at zero
+    /// ([`ClaimForm::SingleWindow`]).
+    SingleWindow,
     /// An unweighted fraction over a time window.
     UnweightedTimeFraction,
     /// A `weighted by delay` fraction over a `free` subject.
@@ -212,6 +223,7 @@ impl RegionCause {
             Self::TimeLock => "time-lock",
             Self::LaterPosition => "later-position",
             Self::OtherFormula => "other-formula",
+            Self::SingleWindow => "single-window",
             Self::UnweightedTimeFraction => "unweighted-time-fraction",
             Self::DelayWeightedFraction => "delay-weighted-fraction",
             Self::OtherElapsed => "other-elapsed",
@@ -239,7 +251,7 @@ pub enum Admission {
 /// product (`Region(Strict)` routes it to the producer, QSL-3495 6.3), so the
 /// walk stands only for the other forms.
 /// Its rows that name a deadline claim now run on the region product.
-pub const STRICT_GRID_WALK: [(RegionCause, &[&str]); 3] = [
+pub const STRICT_GRID_WALK: [(RegionCause, &[&str]); 4] = [
     (
         RegionCause::TimeLock,
         &[
@@ -253,6 +265,12 @@ pub const STRICT_GRID_WALK: [(RegionCause, &[&str]); 3] = [
             "row_3468_time_lock_strict_routes",
             "a_region_delay_instant_is_not_a_predicate_position",
         ],
+    ),
+    // One window not opening at zero keeps the walk it had as `OtherFormula`
+    // when strict; closed, it is built only where `region_built` says.
+    (
+        RegionCause::SingleWindow,
+        &["a_strict_single_window_keeps_the_grid_walk"],
     ),
     (
         RegionCause::OtherElapsed,
@@ -288,7 +306,7 @@ pub fn en5_admission(conditions: RouteConditions) -> Admission {
         // QSL-3324: the grid walk reads a nested window's monitor at every
         // tick inside a delay, which FR-196 makes no predicate position, so
         // a strict nested window keeps its closed outcome (no verdict) until
-        // the window monitor is built.
+        // the window monitor is built (QSL-3820).
         Admission::Region(_) if conditions.form == ClaimForm::NestedWindow => open,
         Admission::Region(cause) if walks(cause) => Admission::Region(RegionCause::Strict),
         Admission::Region(_) => open,
@@ -306,6 +324,7 @@ fn closed_admission(conditions: RouteConditions) -> Admission {
         read_from,
         takes_event_maximum,
         workload_mean_time,
+        workload: _,
     } = conditions;
     if delays == DelayClass::Mixed && !workload_mean_time {
         return Admission::Region(RegionCause::MixedDelays);
@@ -320,6 +339,7 @@ fn closed_admission(conditions: RouteConditions) -> Admission {
         return Admission::Region(match form {
             ClaimForm::UnweightedTimeFraction => RegionCause::UnweightedTimeFraction,
             ClaimForm::OtherElapsed => RegionCause::OtherElapsed,
+            ClaimForm::SingleWindow => RegionCause::SingleWindow,
             ClaimForm::OtherFormula
             | ClaimForm::NestedWindow
             | ClaimForm::Reachability
@@ -346,6 +366,80 @@ fn closed_admission(conditions: RouteConditions) -> Admission {
             Admission::DigitalIfNoTimeLock
         }
     }
+}
+
+/// What EN-5 and its checker do with one claim once the table and the
+/// time-lock fact are read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RouteChoice {
+    /// Digital clocks build and certify the claim.
+    Digital,
+    /// The region process builds and certifies the claim.
+    Region,
+    /// The cause takes the claim off digital clocks and the region process
+    /// does not build it yet.
+    NotBuilt(RegionCause),
+}
+
+/// Whether the region process builds the claim `conditions` describes, which
+/// `cause` sends to it. EN-5 and its checker both read this one list. A strict
+/// claim is built for every form it has a route for (the grid walk). A
+/// reachable time-lock is built only for the deadline event, and a single
+/// window not opening at zero only over free delays; neither under a workload
+/// scheduler (QSL-3495 6.4). A later position is named, not built: the oracle
+/// rows of an `on each` activation (QSL-3445) settle a refused certificate on
+/// the deadline product. A window under a given delay or a workload settles a
+/// rejected or refused certificate too. Each stays `incomplete` until the
+/// window monitor of QSL-3324 and the work of QSL-3496 build it.
+pub const fn region_built(cause: RegionCause, conditions: RouteConditions) -> bool {
+    match cause {
+        RegionCause::Strict => true,
+        RegionCause::TimeLock => {
+            matches!(conditions.form, ClaimForm::DeadlineEvent) && !conditions.workload
+        }
+        RegionCause::SingleWindow => {
+            matches!(conditions.delays, DelayClass::Free) && !conditions.workload
+        }
+        RegionCause::MixedDelays
+        | RegionCause::Fairness
+        | RegionCause::LaterPosition
+        | RegionCause::OtherFormula
+        | RegionCause::UnweightedTimeFraction
+        | RegionCause::DelayWeightedFraction
+        | RegionCause::OtherElapsed => false,
+    }
+}
+
+/// The route of a claim: [`en5_admission`] of `conditions`, with
+/// `time_lock_reachable` read only where the table asks for it, and the
+/// cause read as [`region_built`]. A reachable time-lock, or one not
+/// established absent, reads [`RegionCause::TimeLock`]. EN-5 and its
+/// checker each supply the fact from their own search and map the result to
+/// their own outcome.
+///
+/// # Errors
+///
+/// The error of `time_lock_reachable`.
+#[implements("FSpec-FR-421-AC-8", "FR-921-AC-5")]
+pub fn en5_route<E>(
+    conditions: RouteConditions,
+    time_lock_reachable: impl FnOnce() -> Result<bool, E>,
+) -> Result<RouteChoice, E> {
+    let cause = match en5_admission(conditions) {
+        Admission::Digital => return Ok(RouteChoice::Digital),
+        Admission::DigitalIfNoTimeLock => {
+            if !time_lock_reachable()? {
+                return Ok(RouteChoice::Digital);
+            }
+            RegionCause::TimeLock
+        }
+        Admission::Region(cause) => cause,
+    };
+    Ok(if region_built(cause, conditions) {
+        RouteChoice::Region
+    } else {
+        RouteChoice::NotBuilt(cause)
+    })
 }
 
 /// The items of EN-1's `digital-clocks` method the table names.
@@ -388,6 +482,7 @@ mod tests {
             read_from,
             takes_event_maximum: false,
             workload_mean_time: false,
+            workload: false,
         }
     }
 
@@ -399,6 +494,7 @@ mod tests {
     fn every_row_gives_its_hand_route() {
         let later = Region(RegionCause::LaterPosition);
         let other = Region(RegionCause::OtherFormula);
+        let single = Region(RegionCause::SingleWindow);
         let fraction = Region(RegionCause::UnweightedTimeFraction);
         let elapsed = Region(RegionCause::OtherElapsed);
         let weighted = Region(RegionCause::DelayWeightedFraction);
@@ -472,6 +568,8 @@ mod tests {
             (F::DelayWeightedFraction, Later, Digital, weighted, weighted),
             (F::OtherFormula, Origin, other, other, other),
             (F::NestedWindow, Origin, other, other, other),
+            (F::SingleWindow, Origin, single, single, single),
+            (F::SingleWindow, Later, single, single, single),
             (
                 F::UnweightedTimeFraction,
                 Origin,
@@ -500,7 +598,7 @@ mod tests {
     /// a time-lock, another formula, another elapsed measure). Every other
     /// second cause (mixed delays, fairness, an unweighted fraction, a delay
     /// weight, a later position) takes its own outcome.
-    #[trace("FSpec-FR-421-AC-10", "FSpec-FR-421-AC-13")]
+    #[trace("FSpec-FR-421-AC-10", "FSpec-FR-421-AC-13", "FR-921-AC-5")]
     #[test]
     fn strictness_is_read_after_every_other_cause() {
         let strict = |conditions: RouteConditions| RouteConditions {
@@ -586,6 +684,43 @@ mod tests {
         }
     }
 
+    /// One window not opening at zero, by hand from the table: closed, no row
+    /// admits it, so the cause is `SingleWindow`, built only over free delays
+    /// and no workload; strict, the grid walk it pins in `STRICT_GRID_WALK`
+    /// reads `Region(Strict)`, built under either delay class.
+    #[trace("FSpec-FR-421-AC-8", "FSpec-FR-421-AC-10")]
+    #[test]
+    fn a_single_window_is_built_over_free_delays_and_strict_keeps_the_grid_walk() {
+        let never = || -> Result<bool, ()> { Ok(false) };
+        let window = |delays| closed(delays, F::SingleWindow, Origin);
+        assert_eq!(
+            en5_route(window(DelayClass::Free), never),
+            Ok(RouteChoice::Region)
+        );
+        assert_eq!(
+            en5_route(window(DelayClass::Given), never),
+            Ok(RouteChoice::NotBuilt(RegionCause::SingleWindow))
+        );
+        assert_eq!(
+            en5_route(
+                RouteConditions {
+                    workload: true,
+                    ..window(DelayClass::Free)
+                },
+                never
+            ),
+            Ok(RouteChoice::NotBuilt(RegionCause::SingleWindow))
+        );
+        for delays in [DelayClass::Given, DelayClass::Free] {
+            let strict = RouteConditions {
+                closed: false,
+                ..window(delays)
+            };
+            assert_eq!(en5_admission(strict), Region(RegionCause::Strict));
+            assert_eq!(en5_route(strict, never), Ok(RouteChoice::Region));
+        }
+    }
+
     /// Closedness, the delay class and fairness leave digital clocks for
     /// every form.
     #[trace("FSpec-FR-421-AC-10", "FSpec-FR-421-AC-13")]
@@ -644,6 +779,110 @@ mod tests {
                 ..mixed
             }),
             Region(RegionCause::Fairness)
+        );
+    }
+
+    /// The route reads the time-lock fact only for the rows that ask for it,
+    /// and maps each cause by [`region_built`].
+    #[trace("FSpec-FR-421-AC-8", "FR-921-AC-5")]
+    #[test]
+    fn the_route_reads_the_time_lock_only_where_the_table_asks() {
+        let never = || -> Result<bool, ()> { panic!("no time-lock fact is read") };
+        let given = closed(DelayClass::Given, F::DeadlineEvent, Origin);
+        assert_eq!(en5_route(given, never), Ok(RouteChoice::Digital));
+        let strict = RouteConditions {
+            closed: false,
+            ..given
+        };
+        assert_eq!(en5_route(strict, never), Ok(RouteChoice::Region));
+        let mixed = closed(DelayClass::Mixed, F::Reachability, Origin);
+        assert_eq!(
+            en5_route(mixed, never),
+            Ok(RouteChoice::NotBuilt(RegionCause::MixedDelays))
+        );
+        let free = closed(DelayClass::Free, F::ExpectedElapsed, Origin);
+        assert_eq!(
+            en5_route(free, || Ok::<_, ()>(false)),
+            Ok(RouteChoice::Digital)
+        );
+        assert_eq!(
+            en5_route(free, || Ok::<_, ()>(true)),
+            Ok(RouteChoice::NotBuilt(RegionCause::TimeLock))
+        );
+        assert_eq!(en5_route(free, || Err("stopped")), Err("stopped"));
+    }
+
+    /// QSL-3495 6.4: a reachable time-lock is built on regions for the
+    /// deadline event, and a single window over free delays; each only under
+    /// no workload. A later position, a window over given delays, mixed
+    /// delays and fairness are named and not built.
+    #[trace("FSpec-FR-421-AC-8", "FR-921-AC-5")]
+    #[test]
+    fn a_time_lock_and_a_free_single_window_are_built_and_the_rest_are_named() {
+        let never = || -> Result<bool, ()> { panic!("no time-lock fact is read") };
+        let locked = closed(DelayClass::Free, F::DeadlineEvent, Origin);
+        assert_eq!(
+            en5_route(locked, || Ok::<_, ()>(true)),
+            Ok(RouteChoice::Region)
+        );
+        assert_eq!(
+            en5_route(locked, || Ok::<_, ()>(false)),
+            Ok(RouteChoice::Digital)
+        );
+        let workload = RouteConditions {
+            workload: true,
+            ..locked
+        };
+        assert_eq!(
+            en5_route(workload, || Ok::<_, ()>(true)),
+            Ok(RouteChoice::NotBuilt(RegionCause::TimeLock))
+        );
+        let later = closed(DelayClass::Free, F::DeadlineEvent, Later);
+        assert_eq!(
+            en5_route(later, never),
+            Ok(RouteChoice::NotBuilt(RegionCause::LaterPosition))
+        );
+        let window = closed(DelayClass::Free, F::SingleWindow, Origin);
+        assert_eq!(en5_route(window, never), Ok(RouteChoice::Region));
+        assert_eq!(
+            en5_route(
+                RouteConditions {
+                    workload: true,
+                    ..window
+                },
+                never
+            ),
+            Ok(RouteChoice::NotBuilt(RegionCause::SingleWindow))
+        );
+        let given = closed(DelayClass::Given, F::SingleWindow, Origin);
+        assert_eq!(
+            en5_route(given, never),
+            Ok(RouteChoice::NotBuilt(RegionCause::SingleWindow))
+        );
+        // Strict, a window keeps the grid walk it had.
+        let strict = RouteConditions {
+            closed: false,
+            ..given
+        };
+        assert_eq!(en5_route(strict, never), Ok(RouteChoice::Region));
+        assert_eq!(en5_admission(strict), Region(RegionCause::Strict));
+        let reach = closed(DelayClass::Free, F::Reachability, Origin);
+        assert_eq!(
+            en5_route(reach, || Ok::<_, ()>(true)),
+            Ok(RouteChoice::NotBuilt(RegionCause::TimeLock))
+        );
+        let mixed = closed(DelayClass::Mixed, F::SingleWindow, Origin);
+        assert_eq!(
+            en5_route(mixed, never),
+            Ok(RouteChoice::NotBuilt(RegionCause::MixedDelays))
+        );
+        let fair = RouteConditions {
+            fairness: true,
+            ..closed(DelayClass::Given, F::SingleWindow, Origin)
+        };
+        assert_eq!(
+            en5_route(fair, never),
+            Ok(RouteChoice::NotBuilt(RegionCause::Fairness))
         );
     }
 

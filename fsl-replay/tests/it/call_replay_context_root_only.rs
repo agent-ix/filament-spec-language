@@ -6,7 +6,7 @@
 //! from the root, so the built request is not replayed here (FR-060's T12-A
 //! rule is unmet, see QSL-1006). This file names
 //! no `fsl_replay::spine`, `fsl_semantics`, `fsl_foundation` or `filament_exact`
-//! item, so it stops compiling if the facade needs one. The six
+//! item, so it stops compiling if the facade needs one. The ten
 //! non-constructible cases are `compile_fail` doctests on `CallReplayContext`.
 
 use std::collections::BTreeMap;
@@ -98,7 +98,7 @@ fn a_consumer_runs_builds_and_settles_through_the_crate_root() {
     let member = &requirements.members()[0];
     let request: ReplayRequestWire = context
         .request(
-            package_id,
+            context.run_token(),
             member.request_index(),
             &bounds,
             &plugin,
@@ -116,7 +116,7 @@ fn a_consumer_runs_builds_and_settles_through_the_crate_root() {
 
     let index = RequestIndex::new(99);
     let built: Result<ReplayRequestWire, PluginReplayRefusal> =
-        context.request(context.package_id(), index, &bounds, &plugin, assignments);
+        context.request(context.run_token(), index, &bounds, &plugin, assignments);
     let refusal = built.err().expect("no such item");
     assert_eq!(
         refusal,

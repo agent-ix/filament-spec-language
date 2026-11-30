@@ -577,11 +577,9 @@ fn relationship_effects_reference_the_declared_relationship_node() {
         row["effect"]["modifies"],
         json!([{"kind": "relationship", "declaration": declaration}])
     );
-    assert!(
-        nodes(&emitted.wire)
-            .iter()
-            .any(|node| node["node_id"] == declaration)
-    );
+    assert!(nodes(&emitted.wire)
+        .iter()
+        .any(|node| node["node_id"] == declaration));
     assert!(matches!(emitted.read(), Read::Verified { .. }));
 }
 
@@ -808,7 +806,7 @@ fn a_scope_or_a_scoped_delete_changes_the_node_id() {
 fn the_two_scopes_of_one_field_differ_in_the_node_and_both_at_once_refuse_at_intake() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use filament_checked::key::DeclarationKey;
-    use fsl_semantics::model::intake::{UnitIntakeCause, admit_unit};
+    use fsl_semantics::model::intake::{admit_unit, UnitIntakeCause};
     use fsl_semantics::model::refusal::ModelRefusalCause;
 
     let emitted = emit(&["own", "all"], &[]);
@@ -1054,14 +1052,13 @@ fn both_scopes_of_one_field_refuse_conflicting_binding_in_either_order() {
 #[test]
 fn a_deletes_self_frame_grants_the_receiver_only_and_differs_from_deletes_type() {
     use filament_checked::key::DeclarationKey;
-    use fsl_semantics::model::domain_package::{
-        DomainPackageRecord, DomainPackageRef, OperationEffect,
-    };
+    use filament_checked::model::domain_package::DomainPackageRef;
+    use fsl_semantics::model::domain_package::{DomainPackageRecord, OperationEffect};
     use fsl_semantics::model::index::ModelIndex;
     use fsl_semantics::model::intake::{admit, read_domain_package};
     use fsl_semantics::model::normalize::ModelRefusalCause;
     use fsl_semantics::model::population::{
-        FrameCharge, FrameDecision, FrameObject, FrameStop, decide_frame,
+        decide_frame, FrameCharge, FrameDecision, FrameObject, FrameStop,
     };
 
     let dropall = json!({"modifies": [], "creates": [], "deletes": [fixture::id("Counter")]});

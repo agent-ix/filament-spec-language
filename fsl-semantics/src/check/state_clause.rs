@@ -23,10 +23,11 @@ use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, Node
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{EffectiveId, Identifier, NodeKey, Origin, ValueType};
-use fsl_forms::{ClauseKind, DeclarationSpans, Expression, StateClauseKind};
-use fsl_foundation::bound::DomainKey;
+use filament_semantic_value::bound::DomainKey;
+use filament_semantic_value::temporal::StateClauseKind;
+use fsl_forms::{ClauseKind, DeclarationSpans, Expression};
 use fsl_foundation::diagnostic::{StageFailure, Staged};
-use fsl_foundation::selection::ProfileSelection;
+use fsl_foundation::selection::AuthoredProfileSelection;
 
 use super::check::{bind_parameters, Signatures, StateContext, Typer};
 use super::claims::{wire, RequirementRecord};
@@ -49,6 +50,7 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_foundation::bound::DomainKind;
+use ix_trace_rs::implements;
 
 /// The observation a clause of `kind` reads (FR-104, FR-107): `current`
 /// for an invariant or constraint, `pre` for a precondition, `post` for a
@@ -76,7 +78,7 @@ pub struct ClauseOperation {
 
 /// FR-115 (ADR-017 PF-3): a `Frame` selection's operation, resolved once
 /// against a checked package by
-/// [`CheckedGraph::resolve_operation`](super::CheckedGraph::resolve_operation):
+/// [`FslCheckedGraph::resolve_operation`](super::FslCheckedGraph::resolve_operation):
 /// the object type's declaration key, which carries its domain package, and
 /// the operation's identifier, looked up under that key. Its fields are
 /// private, so no other path builds one:
@@ -218,7 +220,7 @@ pub struct StateClauseDeclaration {
     /// member as well as the resolved operation declaration.
     pub authored_operation: Option<String>,
     /// The profile selection the clause's `using` alias resolved to.
-    pub selection: ProfileSelection,
+    pub selection: AuthoredProfileSelection,
     /// The context object type `M::T`, by its effective identity.
     pub context: EffectiveId,
     /// The operation a `pre` or `post` clause names; `None` for an
@@ -271,8 +273,10 @@ impl StateClauseDeclaration {
 }
 
 /// Whether `selection`'s requires closure includes the complete-value layer.
-pub(crate) fn is_complete_value(selection: &ProfileSelection) -> bool {
-    let Some(layer) = crate::value::layer::HeaderLayer::from_identity(&selection.identity) else {
+pub(crate) fn is_complete_value(selection: &AuthoredProfileSelection) -> bool {
+    let Some(layer) =
+        crate::value::layer::HeaderLayer::from_identity(&selection.selection.identity)
+    else {
         return false;
     };
     crate::value::layer::HeaderLayer::closure(&[layer])
@@ -360,13 +364,13 @@ enum FunctionGraph<'a> {
         functions: &'a [&'a CheckedBody],
     },
     Imported {
-        graph: &'a super::CheckedGraph,
+        graph: &'a super::FslCheckedGraph,
         package: &'a str,
     },
 }
 
 impl<'a> FunctionGraph<'a> {
-    fn imported(self, callee: &NodeKey) -> Option<&'a super::CheckedGraph> {
+    fn imported(self, callee: &NodeKey) -> Option<&'a super::FslCheckedGraph> {
         match self {
             Self::Local { scope, .. } => scope.imported_graph(callee),
             Self::Imported { graph, .. } => graph.scope.imported_graph(callee),
@@ -381,7 +385,7 @@ enum FunctionTarget<'a> {
         index: usize,
     },
     Imported {
-        graph: &'a super::CheckedGraph,
+        graph: &'a super::FslCheckedGraph,
         package: &'a str,
         index: usize,
     },
@@ -618,6 +622,12 @@ impl PopulationDomain {
     pub fn object(&self) -> EffectiveId {
         self.object.clone()
     }
+
+    /// The authored maximum that makes this population domain bounded.
+    #[implements("FR-940-AC-54")]
+    pub fn maximum(&self) -> Option<u64> {
+        self.maximum
+    }
 }
 
 /// What an `operation-contract` claim is about.
@@ -817,6 +827,7 @@ fn state_model_refusal(refusal: SemanticCheckRefusal) -> SemanticCheckRefusal {
         cause: Box::new(CheckCause::StateModel(Box::new(
             super::state_model::StateModelRefusal {
                 cause: *refusal.cause,
+                absent_dereferenced_model_field: false,
                 receiver: None,
             },
         ))),
@@ -1455,7 +1466,7 @@ pub(crate) fn operation_reference(operation: &ClauseOperation) -> (EffectiveId, 
 
 /// `domain`'s ADR-012 §15.7 key, `object` being its member type's
 /// `model`/`object_type` node: the one place a population's key is built,
-/// for a requirement record and for `CheckedGraph::population_domain`
+/// for a requirement record and for `FslCheckedGraph::population_domain`
 /// alike.
 pub(crate) fn population_key(
     domain: &PopulationDomain,
@@ -1618,11 +1629,12 @@ pub(crate) fn clause_records(
                 .map_err(classify)?;
                 // FSL FR-962: an `invariant` clause's record is the one
                 // `operation-contract` form EN-1 may decide.
-                let record = if form.kind == fsl_forms::StateClauseKind::Invariant {
-                    record.of_invariant_clause()
-                } else {
-                    record
-                };
+                let record =
+                    if form.kind == filament_semantic_value::temporal::StateClauseKind::Invariant {
+                        record.of_invariant_clause()
+                    } else {
+                        record
+                    };
                 keyed.push(KeyedClaim {
                     node: clause_key.clone(),
                     origin: claim.clone(),

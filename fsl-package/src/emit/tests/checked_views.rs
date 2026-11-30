@@ -11,11 +11,11 @@ use filament_contract_model::{
 
 use super::protocol_graph::{flow_over, model};
 use super::reachability::lower_with;
-use super::temporal_clause::{EVENT, INFINITE, admit, compile, unit};
+use super::temporal_clause::{admit, compile, unit, EVENT, INFINITE};
 use super::*;
 use crate::checked_views::{
-    Activation, CheckedPredicateView, ClauseOccurrence, PredicateKind, PredicateSelection,
-    ViewRefusal, checked_predicate, temporal_subject,
+    checked_predicate, temporal_subject, Activation, CheckedPredicateView, ClauseOccurrence,
+    PredicateKind, PredicateSelection, ViewRefusal,
 };
 
 const FIXED: &str = "filament.temporal.fixed-sample.false-extension/v1";
@@ -203,13 +203,11 @@ fn each_clause_of_the_package_reads_its_node_facts() {
         assert_eq!(*view.over(), referenced(argument(wire, &id, 0)));
         assert_eq!(*view.over(), parameter(wire, "c"));
         assert_eq!(view.profile().definition.identity.as_ref(), profile);
-        assert!(
-            package
-                .lock()
-                .profile_selections
-                .iter()
-                .any(|row| row == view.profile())
-        );
+        assert!(package
+            .lock()
+            .profile_selections
+            .iter()
+            .any(|row| row == view.profile()));
         let row = package
             .temporal_bindings()
             .expect("a configured clause carries a binding")
@@ -595,12 +593,10 @@ fn a_boolean_term_below_a_holds_operand_is_a_clause_leaf() {
             .filter(|entry| entry.node_id == formula_root)
             .flat_map(|entry| entry.regions.iter())
             .collect();
-        assert!(
-            package
-                .source_map()
-                .iter()
-                .any(|entry| entry.node_id == part && view.source_span() == entry)
-        );
+        assert!(package
+            .source_map()
+            .iter()
+            .any(|entry| entry.node_id == part && view.source_span() == entry));
         assert!(!view.source_span().regions.is_empty());
         for region in &view.source_span().regions {
             assert!(
@@ -1506,7 +1502,7 @@ fn an_undeclared_key_or_handle_is_refused() {
 #[test]
 fn the_owner_reads_take_no_budget_and_return_no_receipt() {
     use crate::checked_views::{
-        ArenaHandle, Classification, Closure, MappingRefusal, mapping_support,
+        mapping_support, ArenaHandle, Classification, Closure, MappingRefusal,
     };
     let package = admit(&compile(&twin_source()));
     let id = only_clause(&package);

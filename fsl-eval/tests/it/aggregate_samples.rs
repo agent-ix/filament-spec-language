@@ -76,7 +76,8 @@ fn timestamped<R>(
          unit ms : Time = rational(1, 1000) * s;\n\
          temporal C using t0 over (c: Quantity<ms>) clock \"events\" on origin {{ {body} }}\n"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -525,7 +526,8 @@ fn event_clause<R>(
          profile t0 = \"{EVENT}\";\n{prelude}\
          temporal C using t0 over ({over}) clock \"events\" on origin {{ {body} }}\n"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -585,9 +587,11 @@ fn read_clause(
 #[trace("TC-629", "FR-194-AC-11")]
 #[test]
 fn a_package_unit_aggregate_reads_its_values_and_converted_threshold() {
+    use filament_checked::model::domain_package::DomainPackageRef;
     use fsl_semantics::model::domain_package::{
-        DomainPackage, DomainPackageRef, PackageDimensionRecord, PackageUnitRecord,
+        DomainPackage, PackageDimensionRecord, PackageUnitRecord,
     };
+    use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
     let time = filament_checked::key::DeclarationKey::fixture("dimension/PTime");
     let (ps, pms) = (
         filament_checked::key::DeclarationKey::fixture("unit/ps"),

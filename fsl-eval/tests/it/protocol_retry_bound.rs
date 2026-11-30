@@ -241,7 +241,8 @@ fn fixture_for_template(bound: u64, recovery_predicate: Option<&str>, template: 
         "Partial" => source.replace_range(refund..partial, ""),
         _ => panic!("unknown fixture template {template}"),
     }
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("qsl-1757", "unit.native"),
         "unit.native",
         source.as_bytes(),
@@ -483,19 +484,24 @@ fn complete_fixture_graph(
         let key = system
             .canonical_state_key(&state)
             .expect("initial state key");
+        let reconstruction = system
+            .reconstruction(&state)
+            .expect("initial state reconstruction");
         key_bytes += key.as_bytes().len();
         assert!(key_bytes <= MAX_KEY_BYTES, "fixture key budget exceeded");
         known.insert(key.clone(), states.len());
         states.push(ReachedState {
-            state,
+            state: Some(state),
+            reconstruction,
             key,
             steps: Vec::new(),
+            parent: None,
         });
     }
     let mut at = 0;
     while at < states.len() {
         let expansion = system
-            .successors(&states[at].state)
+            .successors(states[at].state.as_ref().expect("fixture retains states"))
             .expect("fixture expands completely");
         for (transition, state) in expansion.successors {
             let key = system
@@ -509,10 +515,15 @@ fn complete_fixture_graph(
                 assert!(key_bytes <= MAX_KEY_BYTES, "fixture key budget exceeded");
                 let index = states.len();
                 known.insert(key.clone(), index);
+                let reconstruction = system
+                    .reconstruction(&state)
+                    .expect("successor state reconstruction");
                 states.push(ReachedState {
-                    state,
+                    state: Some(state),
+                    reconstruction,
                     key,
                     steps: Vec::new(),
+                    parent: None,
                 });
                 index
             };

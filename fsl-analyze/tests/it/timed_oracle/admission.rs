@@ -4,18 +4,20 @@
 //! hand (FR-921-AC-5), and the TC-374 subjects whose integer-time reading
 //! gives a false verdict.
 
+use filament_checked::key::DeclarationKey;
 use filament_exact::Cancel;
+use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, AnalyzeRecord, Engines};
 use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
 use fsl_eval::model_subject::ModelSubject;
-use fsl_eval::simulation::model::RegionCause;
+use fsl_eval::simulation::model::{PopulationUniverse, RegionCause};
 use fsl_foundation::RequestIndex;
-use fsl_replay::probability_certificate::timed_certificate_route;
 use fsl_replay::{
-    IncompleteCause, ProbabilityDocumentError, ProbabilityDocumentLimits, TerminalValue,
-    TimedProbabilityRoute,
+    ExactProbabilityCertificate, ExactProbabilityGraphError, IncompleteCause,
+    ProbabilityDocumentError, ProbabilityDocumentLimits, TerminalValue, TimedProbabilityRoute,
 };
 use ix_trace_rs::trace;
+use serde_json::{json, Value};
 
 use super::models::PROFILES;
 use super::models::{self, every, under};
@@ -86,17 +88,19 @@ fn pinch(claims: &str) -> World {
 /// `x <= 1 ms` and `leave` (its `t`) sets `late` once `x >= 1 ms`. Under
 /// `fair strong leave` the dense minimum of reaching `late` is 0.
 fn fair_loop(claims: &str) -> World {
-    model(
-        &["x"],
-        &[("spin", &["x"]), ("leave", &["late"])],
-        &format!(
-            "pre Spin using v on M::Call::spin {{ not self.late and self.x <= 1 ms }}\n\
+    model(&["x"], FAIR_LOOP_OPERATIONS, &fair_loop_body(claims))
+}
+
+const FAIR_LOOP_OPERATIONS: &[(&str, &[&str])] = &[("spin", &["x"]), ("leave", &["late"])];
+
+fn fair_loop_body(claims: &str) -> String {
+    format!(
+        "pre Spin using v on M::Call::spin {{ not self.late and self.x <= 1 ms }}\n\
              post Spun using v on M::Call::spin {{ self.x = 0 ms }}\n\
              pre Leave using v on M::Call::leave {{ not self.late and self.x >= 1 ms }}\n\
              post Left using v on M::Call::leave {{ self.late = true }}\n\
              time invariant Stay when {{ not self.late }} {{ self.x <= 1 ms }}\n\
              {claims}"
-        ),
     )
 }
 
@@ -131,8 +135,7 @@ fn settle(world: &World, claim: &str) -> AnalyzeRecord {
 }
 
 fn checker(world: &World, claim: &str) -> Result<TimedProbabilityRoute, ProbabilityDocumentError> {
-    timed_certificate_route(
-        &world.system(),
+    world.checker().timed_certificate_route(
         world
             .package
             .graph()
@@ -159,13 +162,23 @@ fn assert_region_not_built(world: &World, claim: &str, cause: RegionCause) {
         matches!(
             record.terminal().map(|terminal| terminal.value()),
             Some(TerminalValue::Incomplete(
-                IncompleteCause::UnresolvedDynamics
+                IncompleteCause::RouteUnavailableRegionMdp
             ))
         ),
         "{claim}: {record:#?}"
     );
     assert_eq!(record.region_cause, Some(cause), "{claim}");
     assert!(record.exact_probabilistic.is_none(), "{claim}");
+    let outcome = record
+        .outcome_item(&world.package)
+        .expect("the analysis has a terminal outcome")
+        .expect("the route-unavailable result spells without evidence");
+    let wire = serde_json::to_value(outcome).expect("the incomplete outcome serializes");
+    assert_eq!(
+        wire["cause"],
+        serde_json::json!({"kind": "route-unavailable", "reason": "region-mdp"}),
+        "{claim}: the required exact route's incomplete cause reaches the analyze result"
+    );
     let found = checker(world, claim);
     assert!(
         matches!(found, Err(ProbabilityDocumentError::ObjectiveMismatch)),
@@ -205,6 +218,7 @@ fn assert_digital_proof(world: &World, claim: &str) {
 }
 
 #[trace("FSpec-TC-374", "FSpec-FR-421-AC-10")]
+#[trace("FSpec-FR-331-AC-74")]
 #[test]
 fn overtake_mixed_delays_are_not_read_at_integer_times() {
     let world = overtake(&unbounded(
@@ -216,6 +230,7 @@ fn overtake_mixed_delays_are_not_read_at_integer_times() {
 }
 
 #[trace("FSpec-TC-374", "FSpec-FR-421-AC-12")]
+#[trace("FSpec-FR-331-AC-74")]
 #[test]
 fn pinch_expected_elapsed_under_a_time_lock_is_not_read_at_integer_times() {
     let world = pinch(&every(
@@ -226,6 +241,7 @@ fn pinch_expected_elapsed_under_a_time_lock_is_not_read_at_integer_times() {
 }
 
 #[trace("FSpec-TC-374", "FSpec-FR-421-AC-13")]
+#[trace("FSpec-FR-331-AC-74")]
 #[test]
 fn fair_loop_is_not_read_at_integer_times() {
     let world = fair_loop(
@@ -233,6 +249,261 @@ fn fair_loop_is_not_read_at_integer_times() {
          fair strong Call::leave on origin { probability >= 0.9 [ eventually holds(c.late) ] }\n",
     );
     assert_region_not_built(&world, "FairLoop", RegionCause::Fairness);
+}
+
+/// FR-203 "Initial states and instances": instancing is decided before the
+/// claim's form is admitted, so over an empty `initial` list a claim whose
+/// route is not built settles `no-initial-state` and never that stop.
+#[trace("TC-3241", "FR-203-AC-37")]
+#[test]
+fn an_unbuilt_route_over_no_initial_state_settles_no_initial_state() {
+    let world = fair_loop(
+        "probabilistic FairLoop using inf on M over (c: M::Call) under every scheduler \
+         fair strong Call::leave on origin { probability >= 0.9 [ eventually holds(c.late) ] }\n",
+    );
+    // The positive control: with an initial state the route is not built.
+    assert_region_not_built(&world, "FairLoop", RegionCause::Fairness);
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("FairLoop")
+        .expect("the claim FairLoop checks");
+    let mut simulation = world.request();
+    simulation.initial.clear();
+    let request = ProductRequest {
+        subject: ModelSubject {
+            simulation,
+            proof_bounds: Vec::new(),
+        },
+        claim,
+        limits: ExactProbLimits::default(),
+    };
+    let item = exact_probabilistic_item(RequestIndex::new(0), request);
+    let record = analyze_items(
+        &Engines::fsl().expect("the linked engines are admitted"),
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    assert_eq!(
+        record.terminal().map(|terminal| terminal.value()),
+        Some(&TerminalValue::Inconclusive(
+            fsl_replay::InconclusiveCause::NoInitialState
+        )),
+        "{record:#?}"
+    );
+    assert_eq!(record.region_cause, None, "{record:#?}");
+}
+
+/// An untimed `Call` package (a `time` declaration needs a package of one
+/// object type) with the object types `Other` and its subtype `Sub`, and the
+/// populations `others` and `subs` of them.
+fn two_type_world(claims: &str) -> World {
+    let document = timed_world::document(&[], &[("leave", &["late"])]);
+    let mut document: Value = serde_json::from_slice(&document).expect("the fixture is JSON");
+    for (name, supertypes, population) in [
+        ("Other", vec![], "others"),
+        ("Sub", vec![timed_world::ident("Other")], "subs"),
+    ] {
+        let identity = timed_world::ident(name);
+        document["types"]
+            .as_array_mut()
+            .expect("types")
+            .push(timed_world::wire_type(
+                &identity,
+                "object_type",
+                json!({"supertypes": supertypes, "fields": [], "operations": [],
+                    "relationships": []}),
+            ));
+        let mut added = document["populations"][0].clone();
+        added["identity"] = json!(timed_world::ident(population));
+        added["displayName"] = json!(timed_world::ident(population));
+        added["members"] = json!([identity]);
+        document["populations"]
+            .as_array_mut()
+            .expect("populations")
+            .push(added);
+    }
+    timed_world::world(
+        &serde_json::to_vec(&document).expect("the fixture serializes"),
+        PROFILES,
+        &format!(
+            "pre Leave using v on M::Call::leave {{ not self.late }}\n\
+             post Left using v on M::Call::leave {{ self.late = true }}\n\
+             {claims}"
+        ),
+    )
+}
+
+/// FR-125-AC-13 over a claim with both an `over` parameter and an `on each`
+/// activation: a missing universe of either type is `RequiresBound`, before
+/// the other type's `no-initial-state` or conflicting identity, and the
+/// producer and the checker give the same outcome.
+#[trace("TC-520", "FR-125-AC-13")]
+#[trace("TC-3241", "FR-203-AC-37", "FR-201-AC-86")]
+#[test]
+fn a_missing_universe_of_either_claim_type_precedes_the_other_types_outcome() {
+    let claim = |name: &str, over: &str, each: &str, read: &str| {
+        format!(
+            "probabilistic {name} using inf on M over ({over}) under every scheduler \
+             fair strong Call::leave on each ({each}) \
+             {{ probability >= 0.9 [ eventually holds({read}.late) ] }}\n"
+        )
+    };
+    let mut world = two_type_world(&format!(
+        "{}{}",
+        claim("OverCall", "c: M::Call", "o: M::Other", "c"),
+        claim("OverOther", "o: M::Other", "c: M::Call", "c"),
+    ));
+    let universe = |node: &str| PopulationUniverse {
+        population: DeclarationKey {
+            package: timed_world::PACKAGE.to_owned(),
+            node: timed_world::ident(node),
+        },
+        keys: vec!["k".to_owned()],
+    };
+    // `k` is an `Other` in `others` and a `Sub` in `subs`.
+    for bytes in world.snapshots.values_mut() {
+        let mut snapshot: Value = serde_json::from_slice(bytes).expect("the snapshot is JSON");
+        for (population, name) in [("others", "Other"), ("subs", "Sub")] {
+            snapshot["populations"]
+                .as_array_mut()
+                .expect("populations")
+                .push(
+                    json!({"population": timed_world::ident(population), "complete": true,
+                    "objects": [{"key": "k", "type": timed_world::ident(name), "fields": {}}]}),
+                );
+        }
+        *bytes = serde_json::to_vec(&snapshot).expect("the snapshot serializes");
+    }
+    // `OverCall`: `Call` has its universe and there is no initial state, and
+    // `Other` has no universe. `OverOther`: `Other`'s records conflict, and
+    // `Call` has no universe.
+    for (name, initial, universes) in [
+        ("OverCall", false, vec![universe("calls")]),
+        (
+            "OverOther",
+            true,
+            vec![universe("others"), universe("subs")],
+        ),
+    ] {
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim(name)
+            .unwrap_or_else(|| panic!("the claim {name} checks"));
+        let mut simulation = world.request();
+        let mut input = world.subject_input();
+        simulation.universes = universes.clone();
+        input.universes = universes;
+        if !initial {
+            simulation.initial.clear();
+            input.initial.clear();
+        }
+        let request = ProductRequest {
+            subject: ModelSubject {
+                simulation,
+                proof_bounds: Vec::new(),
+            },
+            claim,
+            limits: ExactProbLimits::default(),
+        };
+        let record = analyze_items(
+            &Engines::fsl().expect("the linked engines are admitted"),
+            vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
+        .remove(0);
+        // `RequiresBound` settles `unsupported`, `unbounded-extent`.
+        assert!(record.terminal().is_none(), "{name}: {record:#?}");
+        assert!(
+            format!("{record:?}").contains("unbounded-extent"),
+            "{name}: {record:#?}"
+        );
+
+        let checker = fsl_replay::ProbabilityCheckSubject::from_checked(
+            &world.package,
+            input,
+            &Cancel::new(),
+        )
+        .expect("the subject admits");
+        let item = claim_identity(claim).expect("the claim's identity");
+        assert_eq!(
+            checker.check_exact_reachability(
+                world.package.graph().probabilistic_model().claims(),
+                &item,
+                &ExactProbabilityCertificate { values: Vec::new() },
+                64,
+                64,
+                &Cancel::new(),
+            ),
+            Err(ExactProbabilityGraphError::RequiresBound),
+            "{name}"
+        );
+    }
+}
+
+/// FR-203-AC-37 over an `on each` claim that also has `over`, on the
+/// unbuilt-route path: over an empty `initial` list it settles
+/// `no-initial-state`, and with the universe missing too `RequiresBound`
+/// (FR-125-AC-13), never the route's stop.
+#[trace("TC-3241", "FR-203-AC-37", "FR-125-AC-13")]
+#[test]
+fn an_unbuilt_on_each_route_settles_its_instancing_outcome_first() {
+    let world = fair_loop(
+        "probabilistic Each using inf on M over (c: M::Call) under every scheduler \
+         fair strong Call::leave on each (o: M::Call) \
+         { probability >= 0.9 [ eventually holds(c.late) ] }\n",
+    );
+    // The positive control: with an initial state the route is not built.
+    assert_region_not_built(&world, "Each", RegionCause::Fairness);
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("Each")
+        .expect("the claim Each checks");
+    let settle = |bounded: bool| {
+        let mut simulation = world.request();
+        simulation.initial.clear();
+        if !bounded {
+            simulation.universes.clear();
+        }
+        let request = ProductRequest {
+            subject: ModelSubject {
+                simulation,
+                proof_bounds: Vec::new(),
+            },
+            claim,
+            limits: ExactProbLimits::default(),
+        };
+        analyze_items(
+            &Engines::fsl().expect("the linked engines are admitted"),
+            vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
+        .remove(0)
+    };
+    let record = settle(true);
+    assert_eq!(
+        record.terminal().map(|terminal| terminal.value()),
+        Some(&TerminalValue::Inconclusive(
+            fsl_replay::InconclusiveCause::NoInitialState
+        )),
+        "{record:#?}"
+    );
+    let record = settle(false);
+    assert!(record.terminal().is_none(), "{record:#?}");
+    // `RequiresBound` settles `unsupported`, `unbounded-extent`.
+    assert!(
+        format!("{record:?}").contains("unbounded-extent"),
+        "{record:#?}"
+    );
 }
 
 /// The rows ADR-038 admits to digital clocks: a given-delay subject, and a
@@ -266,23 +537,38 @@ fn admitted_rows_are_digital_for_the_engine_and_the_checker() {
     assert_digital_proof(&free, "Deadline");
 }
 
-/// A reachable time-lock admits only the maximum of a reach or
-/// deadline-on-origin event: on `Split` the maximum of reaching phase 2 is
-/// 1/2 on dense and integer times alike, the minimum 0 against 1/2.
+/// EN-5 builds the claim on the region process, and the checker gives the
+/// region route: the table's cause is built (QSL-3495 6.4).
+fn assert_region(world: &World, claim: &str) {
+    let record = settle(world, claim);
+    assert_eq!(record.region_cause, None, "{claim}: {record:#?}");
+    let found = checker(world, claim);
+    assert!(
+        matches!(found, Ok(TimedProbabilityRoute::Region)),
+        "{claim}: {found:?}"
+    );
+}
+
+/// A reachable time-lock admits digital clocks only for the maximum of a
+/// reach or deadline-on-origin event: on `Split` the maximum of reaching
+/// phase 2 is 1/2 on dense and integer times alike, the minimum 0 against 1/2.
+/// The minimum reads the region process, on both sides.
 #[trace("TC-2490", "FR-921-AC-5")]
 #[trace("FSpec-TC-374", "FSpec-FR-421-AC-8")]
+#[trace("FSpec-FR-331-AC-74")]
 #[test]
-fn a_time_lock_admits_the_maximum_only() {
+fn a_time_lock_admits_digital_clocks_for_the_maximum_only() {
     let form = "eventually[0 ms, 3 ms] holds(c.phase = 2)";
     let world = models::split(
         &(every("Most", &format!("probability <= 0.6 [ {form} ]"))
             + &every("Least", &format!("probability >= 0.25 [ {form} ]"))),
     );
     assert_digital_proof(&world, "Most");
-    assert_region_not_built(&world, "Least", RegionCause::TimeLock);
+    assert_region(&world, "Least");
 }
 
 #[trace("TC-2490", "FR-921-AC-5")]
+#[trace("FSpec-FR-331-AC-74")]
 #[test]
 fn a_free_subject_read_from_a_later_position_needs_regions() {
     let world = models::skew(&every(
@@ -293,6 +579,7 @@ fn a_free_subject_read_from_a_later_position_needs_regions() {
 }
 
 #[trace("TC-2490", "FR-921-AC-5")]
+#[trace("FSpec-FR-331-AC-74")]
 #[test]
 fn a_nested_window_over_free_delays_needs_regions() {
     let world = models::skew(&every(
@@ -301,9 +588,16 @@ fn a_nested_window_over_free_delays_needs_regions() {
          (holds(c.inflight and not c.late) and eventually[0 ms, 1 ms] holds(c.late)) ]",
     ));
     assert_region_not_built(&world, "Nested", RegionCause::OtherFormula);
+    // The dual punctual shape the product parser accepts reads the same row.
+    let dual = models::skew(&every(
+        "Dual",
+        "probability >= 0.4 [ eventually[0 ms, 4 ms] always[0 ms, 0 ms] holds(c.late) ]",
+    ));
+    assert_region_not_built(&dual, "Dual", RegionCause::OtherFormula);
 }
 
 #[trace("TC-2490", "FR-921-AC-5")]
+#[trace("FSpec-FR-331-AC-74")]
 #[test]
 fn an_unweighted_time_fraction_needs_regions() {
     let world = models::send_reply(
@@ -321,6 +615,7 @@ fn an_unweighted_time_fraction_needs_regions() {
 /// TC-374's `Skew` reading: a delay-weighted fraction over free delays.
 #[trace("TC-2490", "FR-921-AC-5")]
 #[trace("FSpec-TC-374", "FSpec-FR-421-AC-11")]
+#[trace("FSpec-FR-331-AC-74")]
 #[test]
 fn a_delay_weighted_fraction_over_free_delays_needs_regions() {
     let world = models::skew(&every(
@@ -344,6 +639,81 @@ fn a_strict_subject_takes_the_region_route() {
     let record = settle(&world, "Strict");
     assert_eq!(record.region_cause, None);
     let found = checker(&world, "Strict");
+    assert!(
+        matches!(found, Ok(TimedProbabilityRoute::Region)),
+        "{found:?}"
+    );
+}
+
+/// One window not opening at zero is `ClaimForm::SingleWindow`: no digital
+/// row admits it. Over free delays the region process builds it and the
+/// checker reads the same route from its own formula shape; over a given delay
+/// both name the cause and build nothing (QSL-3495 6.4; the window monitor is
+/// QSL-3324).
+#[trace("FSpec-FR-421-AC-8", "FR-921-AC-5")]
+#[test]
+fn a_single_window_not_opening_at_zero_takes_the_region_route_over_free_delays_only() {
+    let free = models::two_clocks(
+        false,
+        &every(
+            "Window",
+            "probability <= 0.5 [ eventually[1 ms, 4 ms] holds(c.late) ]",
+        ),
+    );
+    assert_region(&free, "Window");
+    let given = models::send_reply(
+        3,
+        None,
+        &every(
+            "Window",
+            "probability <= 0.5 [ eventually[1 ms, 4 ms] holds(c.phase = 1) ]",
+        ),
+    );
+    assert_region_not_built(&given, "Window", RegionCause::SingleWindow);
+}
+
+/// The three event shapes over one window `[1 ms, 4 ms]` not opening at zero
+/// (`eventually`, `always`, `until`) are each `ClaimForm::SingleWindow`: over
+/// the closed, free-delay `Skew` no digital row admits them and the table's
+/// `SingleWindow` cause is built (FR-421 table, `region_built`: free and no
+/// workload), so EN-5 builds them on the region process and the checker reads
+/// the same route from its own formula shape.
+#[trace("FSpec-FR-421-AC-8", "FR-921-AC-5")]
+#[test]
+fn each_event_window_shape_not_opening_at_zero_takes_the_region_route_over_free_delays() {
+    for (name, event) in [
+        ("Eventually", "eventually[1 ms, 4 ms] holds(c.late)"),
+        ("Always", "always[1 ms, 4 ms] holds(c.inflight)"),
+        ("Until", "holds(c.inflight) until[1 ms, 4 ms] holds(c.late)"),
+    ] {
+        let world = models::skew(&every(name, &format!("probability <= 0.5 [ {event} ]")));
+        assert_region(&world, name);
+    }
+}
+
+/// A strict subject keeps the grid walk for a window not opening at zero
+/// under a given delay too: strictness is the claim's second cause
+/// (`STRICT_GRID_WALK`), so the table reads `Region(Strict)`, which is built,
+/// where the same window over a closed given-delay subject names
+/// `SingleWindow` and builds nothing.
+#[trace("FSpec-FR-421-AC-10", "FR-922-AC-4")]
+#[test]
+fn a_strict_single_window_keeps_the_grid_walk() {
+    let strict_given = model(
+        &["x"],
+        &[("send", &["phase"])],
+        &(String::from(
+            "pre Send using v on M::Call::send { self.phase = 0 and self.x > 0 ms }\n\
+             post Sent using v on M::Call::send { self.phase = 1 }\n\
+             delay M::Call::send ~ discrete { 3 ms: 1 };\n",
+        ) + &every(
+            "Window",
+            "probability <= 0.5 [ eventually[1 ms, 4 ms] holds(c.phase = 1) ]",
+        )),
+    );
+    let record = settle(&strict_given, "Window");
+    assert_eq!(record.region_cause, None, "{record:#?}");
+    let found = checker(&strict_given, "Window");
     assert!(
         matches!(found, Ok(TimedProbabilityRoute::Region)),
         "{found:?}"

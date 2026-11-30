@@ -24,17 +24,17 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{
-    PackageInput, SelectedModels, admit_unit, meaning, package_input,
+    admit_unit, meaning, package_input, PackageInput, SelectedModels,
 };
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
-use serde_json::{Value as Json, json};
+use serde_json::{json, Value as Json};
 
 /// The native Boolean type reference.
 pub const BOOLEAN: &str = "ix://filament/native/Boolean";
 
 /// The evaluation budget every axis runs under: ample, so a bench measures
 /// the engine and never a meter stop.
-pub const UNLIMITED: ScalarLimits = ScalarLimits {
+pub const AMPLE: ScalarLimits = ScalarLimits {
     integer_bits: 1 << 20,
     decimal_digits: 1 << 20,
     scale_expansion: 1 << 20,
@@ -508,7 +508,7 @@ impl World {
             expansion: ExpansionLimits {
                 max_candidates: MAX_CANDIDATES,
             },
-            meter: UNLIMITED,
+            meter: AMPLE,
         }
     }
 

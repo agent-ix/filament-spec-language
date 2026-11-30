@@ -1486,7 +1486,44 @@ mod refusal_locus_tests {
     }
 }
 
+/// Whether `details` holds the `message`, `source`, `span` and `upstream`
+/// members a run's edition diagnostic carries beside `phase`, `code` and
+/// `path`.
+#[implements("FR-267-AC-37")]
+fn is_edition_literal_diagnostic(details: &NodeRef<'_>) -> bool {
+    let is_string =
+        |node: Option<NodeRef<'_>>| node.is_some_and(|node| matches!(node.node(), Node::String(_)));
+    let is_closed_object = |node: &NodeRef<'_>, len: usize| matches!(node.node(), Node::Object(members) if members.len() == len);
+    let is_position = |node: Option<NodeRef<'_>>| {
+        node.is_some_and(|position| {
+            is_closed_object(&position, 3)
+                && ["byte", "line", "column"].into_iter().all(|name| {
+                    matches!(
+                        position.get(name).map(|node| node.node()),
+                        Some(Node::Number(number)) if number.text().parse::<u64>().is_ok()
+                    )
+                })
+        })
+    };
+    is_string(details.get("message"))
+        && details.get("source").is_some_and(|source| {
+            is_closed_object(&source, 2)
+                && is_string(source.get("authority"))
+                && is_string(source.get("identity"))
+        })
+        && details.get("span").is_some_and(|span| {
+            is_closed_object(&span, 2)
+                && is_position(span.get("start"))
+                && is_position(span.get("end"))
+        })
+        && details
+            .get("upstream")
+            .is_some_and(|upstream| matches!(upstream.node(), Node::Null))
+}
+
 /// FR-100's command refusal table fixes these rows' cause and detail shapes.
+#[implements("FR-267-AC-35")]
+#[implements("FR-267-AC-37")]
 #[ix_trace_rs::string_edge]
 fn validate_command_details(
     document: &CommandErrorRead,
@@ -1530,10 +1567,18 @@ fn validate_command_details(
     };
     match code {
         Code::UnknownEdition => {
-            if document.stage != "profile" || document.cause.is_some() {
-                return Err(invalid("cause", "unknown_edition has no cause at profile"));
+            if document.stage != "profile"
+                || document.cause.as_deref() != Some("unsupported-selection")
+            {
+                return Err(invalid(
+                    "cause",
+                    "unknown_edition is unsupported-selection at profile",
+                ));
             }
-            if string("phase") != Some("profile")
+            // Two closed forms: a replay recompile writes `phase`, `code` and
+            // `path`; a run writes the whole diagnostic at the edition literal.
+            if !(len == 3 || (len == 7 && is_edition_literal_diagnostic(&details)))
+                || string("phase") != Some("profile")
                 || string("code") != Some("unknown_edition")
                 || string("path").is_none()
             {
@@ -1543,24 +1588,91 @@ fn validate_command_details(
                 ));
             }
         }
-        Code::MissingDeclaration | Code::UnsupportedConstruct if document.stage == "call" => {
+        Code::MissingDeclaration if document.stage == "call" => {
             if document.cause.is_some() {
                 return Err(invalid("cause", "call selection refusal has no cause"));
             }
-            if len != 1 || string("function").is_none() {
-                return Err(invalid("details", "call selection needs function"));
+            let function = len == 1 && string("function").is_some();
+            let claim = details.get("claim").is_some_and(|claim| {
+                let Node::Object(claim_members) = claim.node() else {
+                    return false;
+                };
+                let occurrence_is_valid = claim.get("occurrence").is_some_and(|occurrence| {
+                    let Node::Object(members) = occurrence.node() else {
+                        return false;
+                    };
+                    members.len() == 2
+                        && occurrence.get("role").is_some_and(
+                            |role| matches!(role.node(), Node::String(value) if !value.is_empty()),
+                        )
+                        && matches!(
+                            occurrence.get("ordinal").map(|node| node.node()),
+                            Some(Node::Number(number)) if number.text().parse::<u64>().is_ok()
+                        )
+                });
+                claim_members.len() == 2
+                    && claim.get("node").is_some_and(is_node_key_wire)
+                    && occurrence_is_valid
+            });
+            if !function && !(len == 1 && claim) {
+                return Err(invalid(
+                    "details",
+                    "call selection needs function or a closed claim",
+                ));
+            }
+        }
+        Code::UnsupportedConstruct if document.stage == "call" => {
+            if document.cause.is_some() {
+                return Err(invalid("cause", "call unsupported construct has no cause"));
+            }
+            let valid = (len == 1 && string("function").is_some())
+                || (len == 1 && unsigned("position").is_some())
+                || len == 0;
+            if !valid {
+                return Err(invalid(
+                    "details",
+                    "call unsupported construct needs function, position, or empty details",
+                ));
             }
         }
         Code::InvalidRuntimeInput if document.stage == "call" => {
-            if document.cause.is_some() {
-                return Err(invalid("cause", "call argument refusal has no cause"));
-            }
             let parameter = string("parameter");
             let position = unsigned("position");
-            if len != 1 || (parameter.is_some() == position.is_some()) {
+            let argument_causes = [
+                "invalid-value",
+                "wrong-value-kind",
+                "missing-member",
+                "unknown-member",
+                "duplicate-member",
+                "wrong-role-mapping",
+            ];
+            let has_argument_details = {
+                let constraint = string("constraint");
+                let keyword = string("keyword");
+                let bound = string("bound");
+                position.is_some()
+                    && string("path").is_some()
+                    && ((len == 2 && constraint.is_none() && keyword.is_none() && bound.is_none())
+                        || (len == 5
+                            && constraint.is_some()
+                            && matches!(keyword, Some("min" | "max"))
+                            && bound.is_some()))
+            };
+            let cause = document.cause.as_deref();
+            let source_not_supplied =
+                cause == Some("missing-member") && len == 1 && string("field") == Some("sources");
+            let object_environment = cause == Some("wrong-value-kind")
+                && len == 2
+                && string("object").is_some()
+                && string("field").is_some();
+            let argument =
+                cause.is_some_and(|cause| argument_causes.contains(&cause)) && has_argument_details;
+            let legacy_argument =
+                cause.is_none() && len == 1 && (parameter.is_some() ^ position.is_some());
+            if !(source_not_supplied || object_environment || argument || legacy_argument) {
                 return Err(invalid(
                     "details",
-                    "call argument needs parameter or position",
+                    "call refusal details do not match their cause",
                 ));
             }
         }
@@ -1662,6 +1774,47 @@ fn validate_command_details(
         _ => {}
     }
     Ok(())
+}
+
+/// FR-331's claim locus carries a structural NodeKey wire value.
+#[implements("FR-267-AC-35")]
+fn is_node_key_wire(root: NodeRef<'_>) -> bool {
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        let Node::Object(members) = node.node() else {
+            return false;
+        };
+        if members.len() != 3
+            || !node.get("package").is_some_and(
+                |package| matches!(package.node(), Node::String(value) if !value.is_empty()),
+            )
+            || !matches!(
+                node.get("ordinal").map(|ordinal| ordinal.node()),
+                Some(Node::Number(number)) if number.text().parse::<u64>().is_ok()
+            )
+        {
+            return false;
+        }
+        let Some(path) = node.get("path") else {
+            return false;
+        };
+        let Node::Array(segments) = path.node() else {
+            return false;
+        };
+        let mut found_segment = false;
+        for segment in segments {
+            found_segment = true;
+            match segment.node() {
+                Node::String(value) if !value.is_empty() => {}
+                Node::Object(_) => pending.push(segment),
+                _ => return false,
+            }
+        }
+        if !found_segment {
+            return false;
+        }
+    }
+    true
 }
 
 #[derive(Deserialize)]
@@ -2004,8 +2157,8 @@ pub fn read_native_run_result_bounded(
         if let Some(value) = &document.disposition.temporal {
             let record = temporal::decode(value)?;
             let counterexample = match &record {
-                TemporalRecord::Violated { counterexample, .. } => Some(counterexample),
-                TemporalRecord::Undefined { counterexample, .. } => counterexample.as_ref(),
+                TemporalRecord::Violated { counterexample, .. }
+                | TemporalRecord::Undefined { counterexample, .. } => Some(counterexample),
                 _ => None,
             };
             if counterexample.is_some_and(|counterexample| {
@@ -2255,6 +2408,7 @@ impl Disposition {
                     super::RunRefusal::Argument { defect, .. } => Some(defect.cause),
                     super::RunRefusal::UnsupportedParameter { .. } => Some("unsupported-feature"),
                     super::RunRefusal::MissingDeclaration { .. }
+                    | super::RunRefusal::RunTokenExhausted
                     | super::RunRefusal::UnsupportedResult { .. }
                     | super::RunRefusal::UnknownParameter { .. }
                     | super::RunRefusal::DuplicateArgument { .. }
@@ -2477,6 +2631,7 @@ impl Disposition {
                         ]));
                     }
                     super::RunRefusal::Fault(_)
+                    | super::RunRefusal::RunTokenExhausted
                     | super::RunRefusal::Cancelled(_)
                     | super::RunRefusal::Supplied(_)
                     | super::RunRefusal::UnsupportedHelper(_) => {}
@@ -2648,7 +2803,7 @@ fn format_declaration_key(key: &filament_checked::key::DeclarationKey) -> String
 }
 
 fn format_model_selection(
-    selection: &fsl_semantics::model::domain_package::DomainPackageRef,
+    selection: &filament_checked::model::domain_package::DomainPackageRef,
 ) -> String {
     selection.identity.clone()
 }
@@ -2812,20 +2967,18 @@ pub fn temporal_disposition_json(
                         }),
                     )
                 }
-                TemporalVerdict::Undefined { cause, .. }
+                TemporalVerdict::Undefined { at, cause }
                     if !matches!(cause, TemporalUndefinedCause::InsufficientData { .. }) =>
                 {
-                    let (wire, _) = temporal::verdict_wire(&verdict, None)?;
-                    let mut temporal = serde_json::to_value(wire)?;
-                    if let Some(found) = counterexample {
-                        temporal["counterexample"] = found;
-                    }
+                    let found = counterexample.ok_or(NativeRunResultError::Counterexample)?;
                     (
                         category,
                         basis,
                         Some(false),
                         Some(Outcome::undefined(cause.reason())),
-                        temporal,
+                        serde_json::json!({
+                            "kind": "undefined", "position": at, "counterexample": found,
+                        }),
                     )
                 }
                 _ => {

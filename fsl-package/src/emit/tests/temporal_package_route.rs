@@ -9,7 +9,7 @@ use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedPackageV2, ClockConfiguration, TemporalForm,
 };
 
-use super::temporal_clause::{EVENT, compile, compile_with, declared, declared_on, evidence, unit};
+use super::temporal_clause::{compile, compile_with, declared, declared_on, evidence, unit, EVENT};
 use super::*;
 use crate::checked_views::{instance_bound_atoms, temporal_subject};
 

@@ -11,13 +11,14 @@
 
 use std::collections::BTreeSet;
 
+use filament_checked::model::hyper::CheckedHyperClause;
+use filament_checked::model::temporal::{
+    CheckedFormula, CheckedInterval, FormulaNode, FormulaNodeId,
+};
 use filament_exact::{Cancel, Meter, ScalarLimits};
+use filament_semantic_value::bound::TemporalUpper;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::bound::TemporalUpper;
-use fsl_semantics::check::{
-    CheckedFormula, CheckedHyperClause, CheckedInterval, FormulaNode, FormulaNodeId,
-};
 use ix_trace_rs::implements;
 
 use crate::hyper::seam::{
@@ -28,7 +29,7 @@ use crate::temporal::{
     TemporalOutcome, TemporalPosition, TupleLetters,
 };
 
-use crate::simulation::model::{ModelSimState, ModelSystem};
+use crate::simulation::model::{guard_stop, GuardSite, GuardStop, ModelSimState, ModelSystem};
 use crate::simulation::{EncodingRefusal, ExpansionStop, StateKey, TransitionSystem};
 
 /// One step of a closed execution: the transition taken and its post-state's
@@ -244,27 +245,23 @@ pub fn closed_executions(
                 Vec::new()
             } else {
                 let expansion = system.successors(last).map_err(ClosedStop::Expansion)?;
-                if let Some(contract) = expansion
-                    .findings
-                    .iter()
-                    .find_map(crate::simulation::model::ModelFinding::undefined_contract)
-                {
-                    // The shortest prefix with such a state is the first refuting
-                    // evidence (ADR-018 UE-4), not the first the depth-first walk meets.
-                    let (prefix, contract) =
-                        shortest_undefined(system, depth, limit, skips, cancel, &execution)?
-                            .unwrap_or((execution, contract));
-                    return Err(ClosedStop::Undefined {
-                        prefix: Box::new(prefix),
-                        contract: Box::new(contract),
-                    });
-                }
-                if expansion
-                    .findings
-                    .iter()
-                    .any(crate::simulation::model::ModelFinding::is_refused_contract)
-                {
-                    return Err(ClosedStop::Refused);
+                match guard_stop(&expansion.findings) {
+                    Some(GuardStop::Undefined(GuardSite::Contract(contract))) => {
+                        // The shortest prefix with such a state is the first refuting
+                        // evidence (ADR-018 UE-4), not the first the depth-first walk meets.
+                        let (prefix, contract) =
+                            shortest_undefined(system, depth, limit, skips, cancel, &execution)?
+                                .unwrap_or((execution, contract));
+                        return Err(ClosedStop::Undefined {
+                            prefix: Box::new(prefix),
+                            contract: Box::new(contract),
+                        });
+                    }
+                    Some(GuardStop::Undefined(GuardSite::Protocol { .. })) => {
+                        return Err(model_has_no_protocol_finding());
+                    }
+                    Some(GuardStop::Refused) => return Err(ClosedStop::Refused),
+                    None => {}
                 }
                 expansion.successors
             };
@@ -278,7 +275,10 @@ pub fn closed_executions(
             let mut keyed = Vec::with_capacity(successors.len());
             for (transition, next) in successors {
                 let (key, post_state) = system
-                    .state_key(&next, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        &next,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .map_err(ClosedStop::Encoding)?;
                 let order = system
                     .transition_key(&transition)
@@ -348,7 +348,10 @@ pub fn shortest_undefined(
     let mut levels: Vec<Vec<usize>> = vec![Vec::new()];
     for (initial, state) in system.initial().into_iter().enumerate() {
         let (key, _) = system
-            .state_key(&state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(ClosedStop::Encoding)?;
         if let Some(level) = levels.first_mut() {
             level.push(nodes.len());
@@ -382,47 +385,46 @@ pub fn shortest_undefined(
             let expansion = system
                 .successors(&node.state)
                 .map_err(ClosedStop::Expansion)?;
-            if let Some(contract) = expansion
-                .findings
-                .iter()
-                .find_map(crate::simulation::model::ModelFinding::undefined_contract)
-            {
-                let mut chain = vec![index];
-                while let Some(parent) = chain
-                    .last()
-                    .and_then(|last| nodes.get(*last))
-                    .and_then(|node| node.parent)
-                {
-                    chain.push(parent);
-                }
-                chain.reverse();
-                let mut states = Vec::with_capacity(chain.len());
-                let mut steps = Vec::with_capacity(chain.len());
-                for link in &chain {
-                    if let Some(node) = nodes.get(*link) {
-                        states.push(node.state.clone());
-                        steps.extend(node.step.clone());
+            match guard_stop(&expansion.findings) {
+                Some(GuardStop::Undefined(GuardSite::Contract(contract))) => {
+                    let mut chain = vec![index];
+                    while let Some(parent) = chain
+                        .last()
+                        .and_then(|last| nodes.get(*last))
+                        .and_then(|node| node.parent)
+                    {
+                        chain.push(parent);
                     }
+                    chain.reverse();
+                    let mut states = Vec::with_capacity(chain.len());
+                    let mut steps = Vec::with_capacity(chain.len());
+                    for link in &chain {
+                        if let Some(node) = nodes.get(*link) {
+                            states.push(node.state.clone());
+                            steps.extend(node.step.clone());
+                        }
+                    }
+                    let reached = ClosedExecution {
+                        initial: node.initial,
+                        states,
+                        steps,
+                    };
+                    return Ok(Some((reached, contract)));
                 }
-                let reached = ClosedExecution {
-                    initial: node.initial,
-                    states,
-                    steps,
-                };
-                return Ok(Some((reached, contract)));
-            }
-            if expansion
-                .findings
-                .iter()
-                .any(crate::simulation::model::ModelFinding::is_refused_contract)
-            {
-                continue;
+                Some(GuardStop::Undefined(GuardSite::Protocol { .. })) => {
+                    return Err(model_has_no_protocol_finding());
+                }
+                Some(GuardStop::Refused) => continue,
+                None => {}
             }
             let initial = node.initial;
             let mut keyed = Vec::with_capacity(expansion.successors.len());
             for (transition, next) in expansion.successors {
                 let (key, post_state) = system
-                    .state_key(&next, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        &next,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .map_err(ClosedStop::Encoding)?;
                 let order = system
                     .transition_key(&transition)
@@ -519,6 +521,7 @@ fn closed_fault(invariant: &'static str) -> ClosedVerdict {
 /// The body's atoms on a tuple of closed executions: component `c` at joint
 /// position `p` reads its own execution's state at `p`.
 struct ClosedStates<'a> {
+    clause: &'a CheckedHyperClause,
     letters: &'a dyn HyperLetters,
     instance: &'a [ParameterBinding],
     executions: &'a [&'a ClosedExecution],
@@ -547,6 +550,12 @@ impl TupleLetters for ClosedStates<'_> {
             .atom(atom, self.instance, &states, meter)
             .map_err(LetterStop::from)
     }
+
+    fn components_read(&self, atom: FormulaNodeId) -> Option<Vec<usize>> {
+        self.clause
+            .condition(atom)
+            .map(|condition| condition.components().values().copied().collect())
+    }
 }
 
 /// The reading of a `match` part at joint step `joint` (`1`-based). A component
@@ -570,7 +579,14 @@ pub fn match_closed_step(
         return Err(closed_fault("an-entering-closed-step-is-one-based"));
     };
     let components = match part {
-        MatchPart::Universal => inputs.clause.universals(),
+        MatchPart::Universal => inputs
+            .clause
+            .quantifiers()
+            .iter()
+            .filter(|quantifier| {
+                quantifier.kind() == filament_checked::model::hyper::QuantifierKind::Forall
+            })
+            .count(),
         MatchPart::Existential => executions.len(),
     };
     if components > executions.len() {
@@ -622,7 +638,13 @@ pub fn judge_closed_tuple(
         projected.iter().collect()
     };
     let executions = executions.as_slice();
-    let universals = clause.universals();
+    let universals = clause
+        .quantifiers()
+        .iter()
+        .filter(|quantifier| {
+            quantifier.kind() == filament_checked::model::hyper::QuantifierKind::Forall
+        })
+        .count();
     let parts = [
         (universals, false, !clause.mu_universal().is_empty()),
         (executions.len(), true, !clause.mu_existential().is_empty()),
@@ -728,28 +750,40 @@ fn earlier_body_atom(
 /// clause-node order.
 fn judge_closed_body(inputs: &ClosedInputs<'_>, executions: &[&ClosedExecution]) -> ClosedVerdict {
     let clause = inputs.clause;
+    let evaluator_clause = clause;
     let lens: Vec<u64> = executions
         .iter()
         .map(|execution| u64::try_from(execution.states.len()).unwrap_or(u64::MAX))
         .collect();
     let mut letters = ClosedStates {
+        clause: inputs.clause,
         letters: inputs.letters,
         instance: inputs.instance,
         executions,
     };
     let mut meter = Meter::new(inputs.meter).with_cancel(inputs.cancel.clone());
-    match evaluate_closed_tuple(clause, &lens, &mut letters, &mut meter) {
+    match evaluate_closed_tuple(&evaluator_clause, &lens, &mut letters, &mut meter) {
         Ok(TemporalOutcome::Holds) => ClosedVerdict::Holds,
         Ok(TemporalOutcome::Violated { at }) => ClosedVerdict::Violated { at: at.index() },
         Ok(TemporalOutcome::Undefined(found)) => {
             // The first undefined atom at that position, in clause-node order.
             let index = found.at.index();
-            for node in 0..clause.body().nodes().len() {
+            for node in 0..evaluator_clause.formula().nodes().len() {
                 let atom = FormulaNodeId::from_arena_index(node);
-                let Some(reads) = clause.component_reads(atom) else {
+                let Some(reads) = clause
+                    .condition(FormulaNodeId::from_arena_index(node))
+                    .map(|condition| condition.components())
+                else {
                     continue;
                 };
-                match read_closed_atom(clause, &lens, &mut letters, atom, index, &mut meter) {
+                match read_closed_atom(
+                    &evaluator_clause,
+                    &lens,
+                    &mut letters,
+                    atom,
+                    index,
+                    &mut meter,
+                ) {
                     Ok(AtomReading::Undefined(cause)) => {
                         let components: BTreeSet<usize> = reads.values().copied().collect();
                         return ClosedVerdict::Undefined(Box::new(ClosedUndefined {
@@ -956,164 +990,6 @@ fn stop_position(verdict: &ClosedVerdict) -> u64 {
     }
 }
 
-/// What reading a tuple of closed executions, or a joint prefix of them, for
-/// an expression with no value found (ADR-023 HV-8).
-#[derive(Debug)]
-pub enum ClosedRead {
-    /// The first expression with no value, in reading order.
-    Undefined(Box<ClosedUndefined>),
-    /// `μ` is false at a joint step: the tuple is outside the clause's scope.
-    Unmatched,
-    /// Every expression the tuple reads has a value.
-    Clear,
-    /// A state could not be expanded for its contract conjunctions.
-    Expansion {
-        /// The component whose state it was.
-        component: usize,
-        /// Why.
-        stop: ExpansionStop,
-    },
-    /// A reading stopped before it found a value.
-    Stopped(ClosedVerdict),
-}
-
-/// Read `executions`, one per trace variable in quantifier order, for the
-/// first expression with no value (ADR-018 UE-4, UE-6; ADR-023 HV-8), in the
-/// one order the producer and the replay share and FR-183 states: at each
-/// joint position in increasing order, the `match` over the step entering it
-/// (`μ_U`, then `μ_E`), then the atoms of the body at it, then the contract
-/// conjunctions of the states it holds, by component. A contract conjunction
-/// of any component, universal or existential, refutes (FR-177). An `align
-/// skip` clause reads its `match` and atoms over the visible positions and its
-/// contract conjunctions on the unprojected states, each at the visible
-/// position it follows. `systems` holds each component's subject. The
-/// executions may differ in length: a component that has ended reads false
-/// (FR-043) and is expanded no further.
-pub fn read_closed_undefined(
-    inputs: &ClosedInputs<'_>,
-    systems: &[&ModelSystem<'_>],
-    executions: &[&ClosedExecution],
-) -> ClosedRead {
-    match judge_closed_tuple(inputs, executions) {
-        // A contract at a position before the `match` or atom with no value
-        // is read first (UE-4).
-        ClosedVerdict::Undefined(found) => {
-            return match read_contracts(inputs, systems, executions, Some(found.position)) {
-                ClosedRead::Clear => ClosedRead::Undefined(found),
-                earlier => earlier,
-            };
-        }
-        ClosedVerdict::UniversalUnmatched | ClosedVerdict::ExistentialUnmatched => {
-            return ClosedRead::Unmatched;
-        }
-        stopped @ (ClosedVerdict::MatchUndetermined { .. }
-        | ClosedVerdict::Incomplete { .. }
-        | ClosedVerdict::Fault(_)) => return ClosedRead::Stopped(stopped),
-        ClosedVerdict::Holds | ClosedVerdict::Violated { .. } => {}
-    }
-    read_contracts(inputs, systems, executions, None)
-}
-
-/// The visible position each state of `execution` follows: the number of
-/// visible steps before it (every step of a clause with no `align skip`).
-fn visible_positions(execution: &ClosedExecution) -> Vec<u64> {
-    let mut positions = Vec::with_capacity(execution.states.len());
-    let mut position = 0_u64;
-    positions.push(position);
-    for step in &execution.steps {
-        if !step.skipped {
-            position += 1;
-        }
-        positions.push(position);
-    }
-    positions
-}
-
-/// The first contract conjunction with no value, by visible position, then
-/// component, then state, at the positions before `before` when given;
-/// [`ClosedRead::Clear`] when there is none.
-fn read_contracts(
-    inputs: &ClosedInputs<'_>,
-    systems: &[&ModelSystem<'_>],
-    executions: &[&ClosedExecution],
-    before: Option<u64>,
-) -> ClosedRead {
-    let clause = inputs.clause;
-    let Some(depth) = horizon(clause.body()) else {
-        return ClosedRead::Stopped(closed_fault("a-body-has-a-horizon"));
-    };
-    let limit = before.map_or(depth, |before| before.min(depth));
-    let positions: Vec<Vec<u64>> = executions
-        .iter()
-        .map(|execution| visible_positions(execution))
-        .collect();
-    let last = positions
-        .iter()
-        .filter_map(|of| of.last().copied())
-        .max()
-        .unwrap_or(0);
-    for position in 0..=last {
-        if position >= limit {
-            break;
-        }
-        for (component, execution) in executions.iter().enumerate() {
-            for (index, state) in execution.states.iter().enumerate() {
-                if positions[component].get(index) != Some(&position) {
-                    continue;
-                }
-                let Some(system) = systems.get(component) else {
-                    return ClosedRead::Stopped(closed_fault("a-component-has-a-system"));
-                };
-                let expansion = match system.successors(state) {
-                    Ok(expansion) => expansion,
-                    Err(stop) => return ClosedRead::Expansion { component, stop },
-                };
-                if let Some(contract) = expansion
-                    .findings
-                    .iter()
-                    .find_map(crate::simulation::model::ModelFinding::undefined_contract)
-                {
-                    return ClosedRead::Undefined(Box::new(ClosedUndefined {
-                        position,
-                        locus: ClosedLocus::Contract(contract.clause),
-                        components: vec![component],
-                        transition: contract.guard_of,
-                        state: Some(index),
-                        cause: contract.cause,
-                    }));
-                }
-            }
-        }
-    }
-    ClosedRead::Clear
-}
-
-/// The state key of the state a [`ClosedUndefined`] names in `execution`, the
-/// component's execution, which the producer and the replay both spell: the
-/// unprojected state of a contract conjunction, otherwise the state at the
-/// joint position, read over the visible positions of an `align skip` clause
-/// (ADR-023 PA-2). `None` when the execution has no such state.
-///
-/// # Errors
-///
-/// [`EncodingRefusal`] when the state has no canonical key.
-pub fn closed_found_state_key(
-    system: &ModelSystem<'_>,
-    clause: &CheckedHyperClause,
-    execution: &ClosedExecution,
-    found: &ClosedUndefined,
-) -> Result<Option<StateKey>, EncodingRefusal> {
-    let Some(index) = found.state else {
-        return closed_state_key(system, clause, execution, found.position);
-    };
-    let Some(state) = execution.states.get(index) else {
-        return Ok(None);
-    };
-    system
-        .state_key(state, fsl_foundation::IdentityLimits::default())
-        .map(|(_, key)| Some(key))
-}
-
 /// The state key of `execution`'s state at joint `position` of `clause`, read
 /// over the visible positions of an `align skip` clause (ADR-023 PA-2): the
 /// state a [`ClosedUndefined`] names, which the producer and the replay both
@@ -1142,6 +1018,22 @@ pub fn closed_state_key(
         return Ok(None);
     };
     system
-        .state_key(state, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map(|(_, key)| Some(key))
+}
+
+/// A model's expansion records no protocol finding (`ProtocolExpressionUndetermined`
+/// is built only by the protocol system), so an undefined one here is a
+/// broken internal invariant, never a silent drop.
+fn model_has_no_protocol_finding() -> ClosedStop {
+    ClosedStop::Expansion(ExpansionStop {
+        cause: filament_semantic_value::catalog::CatalogCode::new(
+            "runtime_invariant",
+            "established-invariant-broken",
+        ),
+        limit: None,
+    })
 }

@@ -5,8 +5,8 @@
 //! names, so the functions and protocols are keyed in dependency order.
 //! Every emitted package is read back through IR's v2 reader.
 
-use super::protocol_graph::{PROFILES, clause, model};
-use super::reachability::{Lowered, lower_with};
+use super::protocol_graph::{clause, model, PROFILES};
+use super::reachability::{lower_with, Lowered};
 use super::*;
 
 /// A protocol `Flow` over `M::Order` whose `finish` constraint is `finish`,

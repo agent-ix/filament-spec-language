@@ -280,7 +280,8 @@ fn source(declarations: &str) -> String {
 
 fn parse(id: &str, text: &str) -> ParsedSource {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    fsl_cst::parse(&qsl3309_parser_context,
+    fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity {
             authority: "test".into(),
             identity: format!("test:{id}"),
@@ -882,7 +883,7 @@ fn profile_identity_is_syntactic_and_retained_for_package_resolution() {
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     assert_eq!(parsed.selections().profiles[0].identity_span.start, start);
     assert_eq!(
-        parsed.selections().profiles[0].identity,
+        parsed.selections().profiles[0].selection.identity,
         "filament.value.unknown/v1"
     );
     assert_eq!(parsed.cst().render(), unknown.as_bytes());
@@ -897,7 +898,7 @@ fn reserved_member_spellings_do_not_create_phantom_profile_selections() {
     let parsed = parse("member-profile", &text);
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     assert_eq!(parsed.selections().profiles.len(), 1);
-    assert_eq!(parsed.selections().profiles[0].alias, "Complete");
+    assert_eq!(parsed.selections().profiles[0].selection.alias, "Complete");
 }
 
 fn first_diagnostic(id: &str, bytes: &[u8]) -> (CompleteCode, CompleteCause) {
@@ -906,7 +907,13 @@ fn first_diagnostic(id: &str, bytes: &[u8]) -> (CompleteCode, CompleteCause) {
         authority: "test".into(),
         identity: format!("test:{id}"),
     };
-    match fsl_cst::parse(&qsl3309_parser_context, identity, format!("{id}.native"), bytes, Limits::default()) {
+    match fsl_cst::parse(
+        &qsl3309_parser_context,
+        identity,
+        format!("{id}.native"),
+        bytes,
+        Limits::default(),
+    ) {
         Ok(parsed) => {
             for diagnostic in parsed.diagnostics() {
                 assert!(diagnostic.cause.is_cause_of(diagnostic.code), "{id}");
@@ -990,7 +997,8 @@ fn complete_source_diagnostics_carry_their_catalogued_typed_cause() {
     ];
     for (id, bytes, code, cause) in cases {
         let observed = if id == "unnamed" {
-            let refusal = fsl_cst::parse(&qsl3309_parser_context,
+            let refusal = fsl_cst::parse(
+                &qsl3309_parser_context,
                 SourceIdentity {
                     authority: "test".into(),
                     identity: String::new(),
@@ -1195,7 +1203,8 @@ fn default_and_caller_forms_preserve_parser_outputs() {
             authority: "test".into(),
             identity: format!("test:{id}"),
         };
-        let default = fsl_cst::parse(&qsl3309_parser_context,
+        let default = fsl_cst::parse(
+            &qsl3309_parser_context,
             identity.clone(),
             format!("{id}.native"),
             text.as_bytes(),

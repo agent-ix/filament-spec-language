@@ -2,6 +2,7 @@
 //! TC-235 business-meaning vectors at the real FSL intake/normalization boundary.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_semantic_value::checking::CheckMode;
 use fsl_forms::build_unit;
 use fsl_foundation::diagnostic::Code;
@@ -10,9 +11,7 @@ use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::{
     ModelNormalizationLimits, NormalizationChargePoint, NormalizationMeter,
 };
-use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, ProcessStepKind,
-};
+use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, ProcessStepKind};
 use fsl_semantics::model::intake::{
     admit, admit_unit, meaning, package_input, read_domain_package, read_records,
 };
@@ -175,8 +174,8 @@ fn tc213_retained_map(
         admitted_keys
     );
     for entry in view.declarations() {
-        assert!(admitted_keys.contains(&entry.preimage.original));
-        for fact in &entry.preimage.derivation {
+        assert!(admitted_keys.contains(entry.original()));
+        for fact in &entry.derivation() {
             for key in fact.inputs.iter() {
                 assert!(
                     admitted_keys.contains(key),
@@ -310,7 +309,8 @@ fn assemble_k2_unit(document: &Value, declarations: &str) -> PackageDeclarations
          model M = {PACKAGE:?};\n\
          {declarations}\n"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("test", "tc235-assembly"),
         "tc235-assembly.native",
         source.as_bytes(),
@@ -378,7 +378,7 @@ fn admitted_original_keys_survive_normalization() {
     let effective_origins: BTreeSet<_> = view
         .declarations()
         .iter()
-        .map(|entry| entry.preimage.original.clone())
+        .map(|entry| entry.original().clone())
         .collect();
     assert!(effective_origins.is_subset(&admitted_keys));
     assert!(effective_origins.contains(&DeclarationKey {
@@ -465,7 +465,7 @@ fn scalar_original_has_no_effective_entry_or_extra_charge() {
     let effective: BTreeSet<_> = view
         .declarations()
         .iter()
-        .map(|entry| entry.preimage.original.clone())
+        .map(|entry| entry.original().clone())
         .collect();
     assert_eq!(
         effective,
@@ -1072,9 +1072,9 @@ fn tc235_m03_record_shape_and_clause_meanings() {
     }]
         .clone();
     assert!(view.declarations().iter().any(|declaration| {
-        declaration.visible
-            && declaration.preimage.original == invariant_key
-            && declaration.preimage.owner_effective_type == Some(owner.clone())
+        declaration.visible()
+            && *declaration.original() == invariant_key
+            && declaration.owner_effective_type() == Some(owner.clone())
     }));
 
     let foreign_document = mutate_k2(|document| {
@@ -1126,7 +1126,7 @@ fn tc235_m03_record_shape_and_clause_meanings() {
     assert!(!view
         .declarations()
         .iter()
-        .any(|declaration| declaration.preimage.original == foreign_key));
+        .any(|declaration| *declaration.original() == foreign_key));
 }
 
 /// Supporting control for the later full M17 vector: a record subtype keeps
@@ -1180,10 +1180,8 @@ fn record_value_subtype_preserves_effective_fields_support() {
     let mut effective_fields: Vec<_> = view
         .declarations()
         .iter()
-        .filter(|entry| {
-            entry.visible && entry.preimage.owner_effective_type == Some(taxed_type.clone())
-        })
-        .map(|entry| entry.preimage.original.node.clone())
+        .filter(|entry| entry.visible() && entry.owner_effective_type() == Some(taxed_type.clone()))
+        .map(|entry| entry.original().node.clone())
         .collect();
     // FR-150 sorts effective declarations by identity; these same-package
     // node identities therefore use lexical order here.
@@ -1283,9 +1281,9 @@ fn tc235_taxed_money_assembly_resolves_composite_name_and_inherited_fields() {
             .declarations()
             .iter()
             .filter(|entry| {
-                entry.visible && entry.preimage.owner_effective_type == Some(child_id.clone())
+                entry.visible() && entry.owner_effective_type() == Some(child_id.clone())
             })
-            .map(|entry| entry.preimage.original.node.as_str())
+            .map(|entry| entry.original().node.as_str())
             .collect();
         assert!(
             effective_fields
@@ -1607,12 +1605,10 @@ fn tc235_m08_persistence_interface_binder() {
     );
 
     let mut document = k2();
-    type_named_mut(&mut document, "OrderStore")["operations"][1]["pre"] = json!([{
-        "language": "quire",
-        "text": "true",
-        "origin": origin("OrderStore/save"),
-    }]);
-    assert_unsupported_refusal(&document, "OrderStore/save", "Operation.pre", 21);
+    type_named_mut(&mut document, "OrderStore")["clauses"] =
+        json!([clause("OrderStore", "SaveContract", "true")]);
+    type_named_mut(&mut document, "OrderStore")["operations"][1]["pre"] = json!(["SaveContract"]);
+    assert_unsupported_refusal(&document, "OrderStore/save", "Operation.pre", 22);
 
     let mut document = k2();
     type_named_mut(&mut document, "OrderStore")["clauses"] =
@@ -2010,10 +2006,8 @@ fn tc235_m18_event_type_specialization_vectors() {
     let mut effective_members: Vec<_> = view
         .declarations()
         .iter()
-        .filter(|entry| {
-            entry.visible && entry.preimage.owner_effective_type == Some(event_type.clone())
-        })
-        .map(|entry| entry.preimage.original.node.clone())
+        .filter(|entry| entry.visible() && entry.owner_effective_type() == Some(event_type.clone()))
+        .map(|entry| entry.original().node.clone())
         .collect();
     effective_members.sort();
     assert_eq!(

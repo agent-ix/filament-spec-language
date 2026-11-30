@@ -3,11 +3,12 @@
 //! The helpers below are shared by every submodule.
 
 use filament_semantic_value::checking::CheckMode;
-use fsl_forms::{build_unit, AnchorSite, ProtocolDeclarationForm, ProtocolNodeKind};
+use filament_semantic_value::protocol::ProtocolNodeKind;
+use fsl_forms::{build_unit, AnchorSite, ProtocolDeclarationForm};
 use fsl_foundation::SourceIdentity;
 
 use super::super::{
-    CheckCause, CheckedGraph, PackageDeclarations, Scope, SemanticCheckRefusal, Signatures,
+    CheckCause, FslCheckedGraph, PackageDeclarations, Scope, SemanticCheckRefusal, Signatures,
 };
 use super::{CheckedProtocol, ProtocolNodeId};
 use crate::check::refusal::ProtocolAnchorCause;
@@ -46,7 +47,8 @@ fn assemble(declarations: &str) -> (String, PackageDeclarations) {
 fn assemble_with(header: &str, declarations: &str) -> (String, PackageDeclarations) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{header}{declarations}\n");
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -123,7 +125,9 @@ fn resolve_protocol(declarations: &str) -> (String, ProtocolDeclarationForm, Che
 /// except an emission refusal (`NotEmitted`), which belongs to the lowering
 /// stage. These tests read the protocol check under the selected protocol
 /// profile, whose lowering is not their subject.
-fn check_refusals(declarations: &str) -> (String, Result<CheckedGraph, Vec<SemanticCheckRefusal>>) {
+fn check_refusals(
+    declarations: &str,
+) -> (String, Result<FslCheckedGraph, Vec<SemanticCheckRefusal>>) {
     let (text, assembled) = assemble(declarations);
     let not_emission = |refusal: &SemanticCheckRefusal| {
         !matches!(
@@ -166,7 +170,7 @@ fn refusals(declarations: &str) -> (String, Vec<SemanticCheckRefusal>) {
 
 /// The full `PackageDeclarations::check` pipeline over `declarations`,
 /// expecting it to succeed.
-fn checks(declarations: &str) -> CheckedGraph {
+fn checks(declarations: &str) -> FslCheckedGraph {
     check_refusals(declarations)
         .1
         .unwrap_or_else(|refusals| panic!("{declarations}: {refusals:?}"))
@@ -177,7 +181,8 @@ fn checks(declarations: &str) -> CheckedGraph {
 fn assembly_errors(declarations: &str) -> Vec<crate::check::AssemblyError> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{HEADER}{declarations}\n");
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

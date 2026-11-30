@@ -8,13 +8,13 @@ use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
 use fsl_semantics::check::{ProbForm, ReachTarget};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
-    DocumentProvision, ObservationLimits, admit_trace_snapshot, document_reference,
+    admit_trace_snapshot, document_reference, DocumentProvision, ObservationLimits,
 };
 use ix_trace_rs::trace;
 use serde_json::json;
 
 use crate::analyze_cli_support::{
-    HANDOFF, Workspace, analyze, label, package_selection, request_over,
+    analyze, label, package_selection, request_over, Workspace, HANDOFF,
 };
 use crate::counter::UNLIMITED;
 
@@ -24,7 +24,8 @@ const LINK_MODEL: &[u8] =
     include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json");
 const LINK_START: &[u8] =
     include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.snapshot.json");
-const TOO_LIKELY: &str = "probabilistic TooLikely using inf on M over (m: M::Msg) under Even on origin \
+const TOO_LIKELY: &str =
+    "probabilistic TooLikely using inf on M over (m: M::Msg) under Even on origin \
      { probability >= rational(99, 100) [ eventually holds(m.delivered) ] }";
 
 /// EN-5 refutes 99/100 because the exact probability is 391/400. Its
@@ -287,10 +288,10 @@ fn enum_draws_preserve_workload_package_refutation_parity() {
 #[test]
 fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
     use filament_exact::Cancel;
-    use fsl_analyze::analyze::DeadlineSupply;
     use fsl_analyze::analyze::document::{
-        AnalyzeRun, ItemSelection, SubjectSelection, resolve_items, settle_run,
+        resolve_items, settle_run, AnalyzeRun, ItemSelection, SubjectSelection,
     };
+    use fsl_analyze::analyze::DeadlineSupply;
     use fsl_analyze::analyze::{AnalyzeLimits, Counterexample, Engines, SubjectBinding};
     use fsl_eval::simulation::model::{
         ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PopulationUniverse,
@@ -479,7 +480,10 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
         .expect("an eventuality has a claim bound");
     let state_key = |state: &fsl_eval::simulation::model::ModelSimState| {
         system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .ok()
             .map(|(_, key)| key)
     };
@@ -519,15 +523,13 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
         settled.document["items"][0]["counterexample"],
         source.item(0)["counterexample"]
     );
-    assert!(
-        actual["scheduler"]["entries"]
+    assert!(actual["scheduler"]["entries"]
+        .as_array()
+        .expect("written scheduler")
+        .iter()
+        .any(|entry| entry["choice"]["arguments"]
             .as_array()
-            .expect("written scheduler")
-            .iter()
-            .any(|entry| entry["choice"]["arguments"]
-                .as_array()
-                .is_some_and(|arguments| arguments.iter().any(|value| value["type"] == "enum")))
-    );
+            .is_some_and(|arguments| arguments.iter().any(|value| value["type"] == "enum"))));
 }
 
 fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde_json::Value {
@@ -550,12 +552,18 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
         source_item["counterexample"]["evidence"]["type"],
         "path-set"
     );
-    assert!(
-        source_item["counterexample"]["evidence"]["paths"]
-            .as_array()
-            .is_some_and(|paths| !paths.is_empty()),
-        "{source_item}"
-    );
+    let paths = source_item["counterexample"]["evidence"]["paths"]
+        .as_array()
+        .expect("a path set");
+    assert!(!paths.is_empty(), "{source_item}");
+    let steps: Vec<&serde_json::Value> = paths
+        .iter()
+        .flat_map(|path| path.as_array().expect("a path of steps"))
+        .collect();
+    assert!(!steps.is_empty(), "{source_item}");
+    for step in steps {
+        crate::analyze_cli_support::decoded_state(&step["post_state"]);
+    }
     assert_eq!(source_item["replay"]["reproduced"], true, "{source_item}");
     assert!(
         source_item
@@ -596,7 +604,7 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
         .expect("the handoff supply joins");
     let selected = fsl_package::AnalysisView::claim_name(&bare, "TooLikely")
         .expect("the package names its probabilistic claim");
-    let occurrence = fsl_foundation::source::provenance::OccurrenceKey::new(
+    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
         bare.node_key(&selected.declaration)
             .expect("the claim has a structural key"),
         filament_exact::Origin::new(
@@ -734,12 +742,11 @@ fn every_scheduler_package_replay_authenticates_owner_ordinal_model_and_slice() 
 
 fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
     use filament_exact::Cancel;
-    use fsl_analyze::analyze::{Engines, analyze_items, exact_probabilistic_item};
-    use fsl_eval::simulation::model::{ModelCheckInput, ModelSystem, PackageModelInput};
+    use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
+    use fsl_eval::simulation::model::{ModelCheckInput, PackageModelInput};
     use fsl_foundation::RequestIndex;
     use fsl_replay::{
         ModelCheckLimits, ProbabilityWitnessError, ProbabilityWitnessReplay, TerminalValue,
-        replay_probabilistic_witness, replay_probabilistic_witness_from_package,
     };
 
     let world = crate::prob_world::World::new(&crate::prob_world::link(claim));
@@ -790,76 +797,24 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
         .expect("the real supply joins");
     let owner = PackageModelInput::of(&bare, simulation.packages, simulation.normalization)
         .expect("the real owner reads all eventuality facts");
-    let other_owner = PackageModelInput::of(&bare, simulation.packages, simulation.normalization)
-        .expect("a distinct reader of the same bytes");
-    let system = ModelSystem::new(fsl_eval::simulation::model::ModelSimulationRequest {
-        input: owner.input(),
-        ..simulation.clone()
-    })
-    .expect("the package system admits");
+    let subject = fsl_replay::ProbabilityCheckSubject::from_package(
+        &owner,
+        world.subject_input(),
+        &Cancel::new(),
+    )
+    .expect("the package subject admits");
     let replay_limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
-    let replay = |owner, item, witness| {
-        replay_probabilistic_witness_from_package(
-            owner,
-            &system,
-            item,
-            witness,
-            &replay_limits,
-            &Cancel::new(),
-        )
-    };
+    let replay =
+        |item, witness| subject.replay_witness(item, witness, &replay_limits, &Cancel::new());
     let ProbabilityWitnessReplay::Reproduced(reproduced) =
-        replay(&owner, &witness.item, witness).expect("the actual bare owner replays")
+        replay(&witness.item, witness).expect("the actual bare owner replays")
     else {
         panic!("the same negative evidence must reproduce");
     };
     assert_eq!(reproduced.mass(), found.mass());
-    assert!(matches!(
-        replay(&other_owner, &witness.item, witness),
-        Err(ProbabilityWitnessError::Refused)
-    ));
-    let mut mixed = owner.input();
-    mixed.model_selections = other_owner.input().model_selections;
-    let mixed_system = ModelSystem::new(fsl_eval::simulation::model::ModelSimulationRequest {
-        input: mixed,
-        ..simulation.clone()
-    })
-    .expect("semantically equal model selections still admit");
-    assert!(matches!(
-        replay_probabilistic_witness_from_package(
-            &owner,
-            &mixed_system,
-            &witness.item,
-            witness,
-            &replay_limits,
-            &Cancel::new(),
-        ),
-        Err(ProbabilityWitnessError::Refused)
-    ));
-    assert!(matches!(
-        replay_probabilistic_witness(
-            &world.package,
-            &system,
-            &witness.item,
-            witness,
-            &replay_limits,
-            &Cancel::new(),
-        ),
-        Err(ProbabilityWitnessError::Refused)
-    ));
-    let source_system = ModelSystem::new(simulation.clone()).expect("the source system admits");
-    let foreign = crate::prob_world::World::new(&crate::prob_world::link(TOO_LIKELY));
-    assert!(matches!(
-        replay_probabilistic_witness(
-            &foreign.package,
-            &source_system,
-            &witness.item,
-            witness,
-            &replay_limits,
-            &Cancel::new(),
-        ),
-        Err(ProbabilityWitnessError::Refused)
-    ));
+    // The other-owner, mixed-selection and foreign-package pairings are the
+    // subject's own (FR-1051): a subject holds the one owner its system was
+    // built from, so no caller can pair a system with another owner.
     let mut wrong_ordinal = witness.clone();
     wrong_ordinal.item = fsl_package::ObligationIdentity::new(
         witness.item.node().clone(),
@@ -871,7 +826,7 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
             .expect("fixture ordinal"),
     );
     assert!(matches!(
-        replay(&owner, &wrong_ordinal.item, &wrong_ordinal),
+        replay(&wrong_ordinal.item, &wrong_ordinal),
         Err(ProbabilityWitnessError::Refused)
     ));
     let mut wrong_model = witness.clone();
@@ -881,7 +836,7 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
         witness.item.ordinal(),
     );
     assert!(matches!(
-        replay(&owner, &wrong_model.item, &wrong_model),
+        replay(&wrong_model.item, &wrong_model),
         Err(ProbabilityWitnessError::Refused)
     ));
 

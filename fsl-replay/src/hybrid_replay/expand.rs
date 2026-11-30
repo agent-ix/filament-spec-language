@@ -15,8 +15,9 @@ use std::collections::BTreeMap;
 use filament_exact::{ArithmeticOperator, Integer, OrderingOperator, Rational, Value, ValueType};
 use filament_semantic_value::declaration::EqualityOperator;
 use fsl_semantics::check::{
-    ArithmeticOp, CheckedFunctionRef, CheckedGraph, CheckedNode, CompareOp, HybridTerm, LogicOp,
+    ArithmeticOp, CheckedFunctionRef, CheckedNode, CompareOp, HybridTerm, LogicOp,
 };
+use fsl_semantics::CheckedGraph;
 
 use super::{HybridReplayMeter, HybridReplayRefusal};
 

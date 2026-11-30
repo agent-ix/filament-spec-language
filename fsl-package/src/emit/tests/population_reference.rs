@@ -5,7 +5,7 @@
 //! `all_instances` application, and IR's v2 reader admits the package.
 
 use super::population_bound::document;
-use super::reachability::{Lowered, applications, lower_over, node_of};
+use super::reachability::{applications, lower_over, node_of, Lowered};
 use super::*;
 
 /// The `acme/orders` document of TC-1054 with a second population `archive`
@@ -99,12 +99,10 @@ fn a_named_population_is_one_reference_node_per_declared_population() {
     assert!(targets.contains(&orders), "A and C reference `orders`");
     assert!(targets.contains(&&references[0].1["node_id"]));
     for application in applications(&lowered.wire, "filament.op.model.all_instances") {
-        assert!(
-            application["dependencies"]
-                .as_array()
-                .unwrap()
-                .contains(&application["body"]["arguments"][0]["target"])
-        );
+        assert!(application["dependencies"]
+            .as_array()
+            .unwrap()
+            .contains(&application["body"]["arguments"][0]["target"]));
     }
 
     assert!(lowered.verified, "IR's v2 reader admits the package");

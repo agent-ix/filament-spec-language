@@ -95,7 +95,12 @@ value, ADR-038 RL-7):
    rebuilt product where some state does not is refused as unsupported,
    never accepted;
 6. the deadline and elapsed clocks, activation, completion, censoring and the
-   quantile transform's terminal reward (FR-877);
+   quantile transform's terminal reward (FR-877); and, for a
+   `time-window-measure` document, the window clock, each position's
+   membership of the window, the measure's phase, its amount or its sums `t`
+   and `T`, its completion and censoring, the value of each time-locked state
+   and the terminal payoff, by FR-920's rules and a monitor EN-5 does not
+   call;
 7. the claim monitor of every other bounded-window formula, nested interval
    operators included: its readings at positions only and the pending target
    times it keeps, giving FSpec FR-416's pointwise value (FR-204 "Form
@@ -116,6 +121,25 @@ value, ADR-038 RL-7):
    any limit reached before checking completes does; it neither accepts nor
    rejects the document;
 8. FR-201's targets, decided states, `Prob0`, `Prob1` and tight actions.
+
+For an elapsed-quantile objective:
+
+- the checker SHALL accept a value-free `conditional` document with
+  `conditional: {"mode": "vacuous"}` only after independent product
+  enumeration finds no reachable activated state (FR-921-AC-16);
+- the checker SHALL reject numeric evidence when activation is unreachable
+  (FR-921-AC-17);
+- the checker SHALL reject a `vacuous` document when activation is reachable
+  as `InequalityFails` at the initial product key (FR-921-AC-18);
+- an incomplete or limit-stopped enumeration SHALL NOT establish vacuity
+  (FR-921-AC-19);
+- when an elapsed `<=` claim's ordinary route does not admit a digital
+  product, the checker SHALL independently rebuild the region product before
+  accepting a `region` vacuous certificate, and the document's route SHALL
+  match that product (FR-921-AC-20); and
+- the writer SHALL serialize an elapsed-quantile document as `conditional`
+  with `mode: "vacuous"` only when `targets`, `values`, and `ranking` are all
+  empty (FR-921-AC-21).
 
 ### Infinite expected time
 
@@ -175,6 +199,7 @@ threshold; the first failure or instancing outcome is the result.
 | FR-921-AC-5 | For each row of the route admission table and each entry of the locked-run value mapping, EN-5 and the checker each give the route or value the test states by hand, none derived from the shared declaration. | Test (TC-2490) |
 | FR-921-AC-6 | FR-920-AC-5's document with one value row added, or with one ranking row added, is rejected `Malformed`; the document of the proved claim `expected elapsed until holds(c.late) >= 1 ms`, whose least expected time is `10/9 ms`, with its `values` and `ranking` emptied is rejected `Malformed`. | Test (TC-2490) |
 | FR-921-AC-7 | Under a workload, FR-204-AC-24's delay-independent infinite expected-time documents are accepted `AcceptedInfinite` only when the checker independently rebuilds the workload product and proves the target unreachable for every scheduler-chosen free delay, including `ClosesBeforeFiring` and `ManyFreeEnabled`; a false-infinity document for a workload that can reach the target is rejected `Malformed`, and a value row added to a value-free infinity document is rejected. | Test (TC-2490) |
+| FR-921-AC-8 | FR-204-AC-27's document for `mean of (fraction holds(c.phase = 1) over [0 ms, 5 ms] weighted by cost) <= 0.25` with its initial value set to `1/2` is rejected `InequalityFails`; with one key's window clock `w` raised by 1, and the document of AC-27's `steps ... within 12 ms <= 2` with one key's phase `complete` replaced by `censored`, each is rejected `Malformed` at `values`, naming a state the checker did not rebuild; with `form` set to `deadline` or `elapsed-quantile` it is refused `ObjectiveMismatch`, and with `optimization` set to `minimum` it is refused `OptimizationMismatch`, before any value is read. | Test (TC-2490) |
 | FR-921-AC-9 | The every-scheduler document of TC-709's `Send` for `probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 2]` with `optimization` `workload`, and FR-204-AC-30's (`r = 1`) `>= 0.7` document, whose `optimization` is `minimum`, stating `maximum`, are each refused `OptimizationMismatch` before any value is read. | Test (TC-2490) |
 | FR-921-AC-10 | FR-204-AC-33's `>= 2` document (with `retry`) with one member of the `retry` self-loop valued 0, where the member's best exit gives 1, is rejected `InequalityFails` at that member. | Test (TC-2490) |
 | FR-921-AC-11 | FR-204-AC-34's `<= 0.8` document with the state of `phase = 1`, `x = 3` and window clock 2 valued 1 is rejected `InequalityFails` at whichever of that state and its predecessor at `x = 2` comes first in canonical key order: the checker values the first `max(3/4, 0) = 3/4`, and the second's maximum reads the forged 1. | Test (TC-2490) |
@@ -182,6 +207,13 @@ threshold; the first failure or instancing outcome is the result.
 | FR-921-AC-13 | FR-204-AC-30's (`r = 1`) `<= 0.78` refutation whose witness picks `reply` first at the tie decision state, inducing the value `3/4`, which is not past `0.78`, and FR-204-AC-34's (with `retry`) `>= 0.5` refutation whose witness takes `retry` at a member of the self-loop, inducing a chain that is not absorbing, each settle `inconclusive`, `replay-parity`; the honest `<= 0.78` subsystem certificate stated `upper` is rejected `Malformed` at `kind`. | Test (TC-2490) |
 | FR-921-AC-14 | Item 5's stopping check on hand-built products: a chain and a leaky self-loop pass it; a state whose only choice, or one of whose choices, is a positive-time self-loop is named outside it (the state item 5 refuses as unsupported); a zero-delay end component with an exit passes once taken as one state whose choices are its exits, and is named outside it on the raw graph; a component with no exit is named outside it. | Test (TC-2490) |
 | FR-921-AC-15 | Item 5's best-exit value on a hand-built component `{0}` with an internal loop, the exits to a target (value 1) and a non-target (value 0), and the leaky exit `{0: 1/2, target: 1/2}` (exit value `(1/2 · 1)/(1 - 1/2) = 1`) is 1 for the maximum and 0 for the minimum, and a member choice of mass `1/2` rejects `InequalityFails` at that member. | Test (TC-2490) |
+| FR-921-AC-16 | The checker accepts a value-free `conditional` `vacuous` document with empty `targets`, `values`, and `ranking` only after independent enumeration finds no reachable activated state. | Test |
+| FR-921-AC-17 | The checker rejects numeric evidence when elapsed-quantile activation is unreachable. | Test |
+| FR-921-AC-18 | The checker rejects a `vacuous` document when elapsed-quantile activation is reachable as `InequalityFails` at the initial product key. | Test |
+| FR-921-AC-19 | An incomplete or limit-stopped elapsed-product enumeration does not establish vacuity. | Test |
+| FR-921-AC-20 | For an elapsed `<=` claim whose ordinary route does not admit a digital product, the checker independently rebuilds the region product before accepting the `region` vacuous certificate and requires the document route to match the checked product. | Test |
+| FR-921-AC-21 | The writer serializes an elapsed-quantile document as `conditional` with `mode: "vacuous"` only when `targets`, `values`, and `ranking` are all empty. | Test |
+| FR-921-AC-22 | For a `time-window-measure` document, a rebuilt graph in which some state does not reach a terminal state with probability 1 under every choice after the lock pre-pass is refused unsupported, never accepted; a member of a zero-time end component with no exit whose time-lock value the checker did not derive is refused unsupported; a graph whose states all reach a terminal state, a cyclic one included, passes. | Test (TC-2490) |
 
 ## Dependencies
 

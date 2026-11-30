@@ -5,8 +5,9 @@
 //! A subject is FR-120's simulation request (the S4 package, its domain
 //! packages and snapshot provision, the initial states, the universes and
 //! the expansion limits and evaluation meter) together with any proof
-//! bounds, which qualify the item's identity and make no root finite
-//! (ADR-018 "EN-1 pre-check").
+//! bounds, which qualify the item's identity. EN-1 applies a matching
+//! integer range to a state-field root during admission and exploration
+//! (FR-281-AC-22); other simulation callers leave roots unbounded.
 //!
 //! A behaviour's position `i` is the state its `i`-th step reached, observed
 //! by FR-120's synthesized state observation. The `holds` atoms of a clause
@@ -17,11 +18,11 @@
 use std::collections::BTreeSet;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Incomplete, Meter};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::bound::ProofBound;
-use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
-use fsl_semantics::check::FormulaNodeId;
+use fsl_semantics::source::footprint::{FootprintRefusal, SymbolicLocation};
 
 use crate::simulation::model::{ClauseOutcome, ModelSimState, ModelSimulationRequest};
 use crate::simulation::protocol::ResolvedMemory;

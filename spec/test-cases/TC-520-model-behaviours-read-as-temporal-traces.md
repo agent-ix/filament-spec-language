@@ -19,7 +19,7 @@ excluded keys, instance order and guard, the order of the instancing
 outcomes, and the production letter seam's reading of an `on each`
 activation guard.
 
-Scope: FR-125-AC-1 to FR-125-AC-5 and FR-125-AC-7 to FR-125-AC-18, FR-125-AC-23; FR-361-AC-16.
+Scope: FR-125-AC-1 to FR-125-AC-5 and FR-125-AC-7 to FR-125-AC-18, FR-125-AC-23; FR-361-AC-16; FR-165-AC-8; FR-1012-AC-14.
 
 ## Test Procedure
 
@@ -103,9 +103,13 @@ Scope: FR-125-AC-1 to FR-125-AC-5 and FR-125-AC-7 to FR-125-AC-18, FR-125-AC-23;
     `x.age >= 1` activation guard; read the seam's `G` activation reading at
     the initial state for `k`, `t` and `d`, and check `always holds(false)`
     `when (G)` (FR-125-AC-18).
+18. Over two populations of one member type, check and instantiate a
+    `possible` claim over that type.
+19. Over one key held as two types, request instances, the metered listing
+    and plan synthesis, over a type both populations overlap and over a type
+    only one of them overlaps.
 
 Tag the tests `#[trace("TC-520", "FR-125-AC-n")]`.
-
 ## Expected Results
 
 - Step 1: positions `0, 1, 2, 3` with anchors `initialization`, `inc`,
@@ -163,3 +167,7 @@ Tag the tests `#[trace("TC-520", "FR-125-AC-n")]`.
   step 11's subject, `undefined-evaluation` naming `t` for `x.age >= 1`;
   the `G` reading is true for `k`, false for `t` and true for `d`; the
   `always holds(false)` clause refutes naming `k` at position 0.
+- Step 18: no `ambiguous_declaration`; one instance per admitted key.
+- Step 19: over the type both overlap, `conflicting-identity` naming the key
+  and both types; over the type one overlaps, one instance, written with that
+  population's type.

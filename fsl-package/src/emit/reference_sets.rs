@@ -3,7 +3,7 @@
 
 use filament_contract_model::CheckedTerm;
 
-use super::{EmitRefusal, encoding};
+use super::{encoding, EmitRefusal};
 
 /// Order only the reference sets of the protocol layout. This runs before
 /// operand compaction: the targets still hold their complete structural IDs,
@@ -56,7 +56,7 @@ pub(super) fn order_protocol_sets(
 mod tests {
     use super::*;
     use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment as Segment};
-    use fsl_semantics::check::wire_id::{WireGraph, structural_id};
+    use fsl_semantics::check::wire_id::{structural_id, WireGraph};
     use ix_trace_rs::trace;
     use serde_json::json;
 

@@ -40,14 +40,16 @@
 use filament_checked::node::{Connective, NodeKind, Visit};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
+use std::sync::Arc;
 
 use filament_exact::{EffectiveId, IntegerInterval, NodeKey, Origin, ValueType};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::bound::DomainKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
+use ix_trace_rs::implements;
 
 use super::ir::{coerce_node_builds_narrow, scalar_conversion_target, CheckedNode, Slot};
 use super::lowering::SemanticGraph;
@@ -173,6 +175,224 @@ impl SiteGuard {
     }
 }
 
+/// A persistent path whose prefixes share their parent nodes.
+#[derive(Clone, Debug)]
+pub(super) struct SharedPath<T> {
+    tail: Option<Arc<PathNode<T>>>,
+    len: usize,
+}
+
+/// One item in a persistent path.
+#[derive(Clone, Debug)]
+struct PathNode<T> {
+    parent: Option<Arc<PathNode<T>>>,
+    value: T,
+    len: usize,
+}
+
+impl<T> Drop for PathNode<T> {
+    fn drop(&mut self) {
+        let mut parent = self.parent.take();
+        while let Some(node) = parent {
+            match Arc::try_unwrap(node) {
+                Ok(mut node) => parent = node.parent.take(),
+                Err(_) => break,
+            }
+        }
+    }
+}
+
+impl<T> Default for SharedPath<T> {
+    fn default() -> Self {
+        Self { tail: None, len: 0 }
+    }
+}
+
+impl<T> SharedPath<T> {
+    #[implements("FR-062-AC-13")]
+    fn push(&self, value: T) -> Self {
+        Self {
+            tail: Some(Arc::new(PathNode {
+                parent: self.tail.clone(),
+                value,
+                len: self.len + 1,
+            })),
+            len: self.len + 1,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    fn tail(&self) -> Option<&Arc<PathNode<T>>> {
+        self.tail.as_ref()
+    }
+
+    fn from_tail(tail: Option<Arc<PathNode<T>>>) -> Self {
+        let len = tail.as_ref().map_or(0, |node| node.len);
+        Self { tail, len }
+    }
+
+    fn iter(&self) -> std::vec::IntoIter<&T> {
+        let mut values = Vec::with_capacity(self.len);
+        let mut node = self.tail.as_deref();
+        while let Some(current) = node {
+            values.push(&current.value);
+            node = current.parent.as_deref();
+        }
+        values.reverse();
+        values.into_iter()
+    }
+}
+
+impl<T: PartialEq> PartialEq for SharedPath<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.len == other.len && self.iter().eq(other.iter())
+    }
+}
+
+impl<T: Eq> Eq for SharedPath<T> {}
+
+/// Interns equal guard prefixes so each retained guard node has one owner.
+#[derive(Default)]
+pub(super) struct PathConditionBuilder {
+    interned: HashMap<(usize, PathGuard), Arc<PathNode<PathGuard>>>,
+}
+
+impl PathConditionBuilder {
+    #[implements("FR-062-AC-13")]
+    pub(super) fn intern(
+        &mut self,
+        guards: impl IntoIterator<Item = PathGuard>,
+    ) -> SharedPath<PathGuard> {
+        let mut path = SharedPath::default();
+        for guard in guards {
+            path = self.append(path, guard);
+        }
+        path
+    }
+
+    #[implements("FR-062-AC-13")]
+    pub(super) fn intern_path(&mut self, path: &SharedPath<PathGuard>) -> SharedPath<PathGuard> {
+        self.intern(path.iter().cloned())
+    }
+
+    #[implements("FR-062-AC-13")]
+    fn append(&mut self, parent: SharedPath<PathGuard>, guard: PathGuard) -> SharedPath<PathGuard> {
+        let parent_identity = parent.tail().map_or(0, |tail| Arc::as_ptr(tail) as usize);
+        let key = (parent_identity, guard.clone());
+        let node = self
+            .interned
+            .entry(key)
+            .or_insert_with(|| {
+                Arc::new(PathNode {
+                    parent: parent.tail.clone(),
+                    value: guard,
+                    len: parent.len + 1,
+                })
+            })
+            .clone();
+        SharedPath::from_tail(Some(node))
+    }
+}
+
+/// A borrowed view of a requirement record's shared guard path.
+#[derive(Clone, Copy, Debug)]
+pub struct PathConditionView<'a>(&'a SharedPath<PathGuard>);
+
+impl PartialEq for PathConditionView<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl<'a> PartialEq<PathConditionView<'a>> for &[PathGuard] {
+    fn eq(&self, other: &PathConditionView<'a>) -> bool {
+        self.iter().eq(other.iter())
+    }
+}
+
+impl<'a> PathConditionView<'a> {
+    /// Number of guards in the path.
+    pub fn len(self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether the path has no guards.
+    pub fn is_empty(self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The path's guards, outermost first.
+    pub fn iter(self) -> std::vec::IntoIter<&'a PathGuard> {
+        self.0.iter()
+    }
+
+    /// The guard at the requested position, when present.
+    pub fn get(self, index: usize) -> Option<&'a PathGuard> {
+        if index >= self.0.len {
+            return None;
+        }
+        let mut node = self.0.tail.as_deref();
+        while let Some(current) = node {
+            if current.len == index + 1 {
+                return Some(&current.value);
+            }
+            node = current.parent.as_deref();
+        }
+        None
+    }
+
+    /// An owned path, outermost first.
+    pub fn to_vec(self) -> Vec<PathGuard> {
+        self.iter().cloned().collect()
+    }
+}
+
+impl<'a> IntoIterator for PathConditionView<'a> {
+    type Item = &'a PathGuard;
+    type IntoIter = std::vec::IntoIter<&'a PathGuard>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+/// A borrowed view of a checked site's shared guard path.
+#[derive(Clone, Copy, Debug)]
+pub struct SitePathConditionView<'a>(&'a SharedPath<SiteGuard>);
+
+impl<'a> SitePathConditionView<'a> {
+    /// Number of guards in the path.
+    pub fn len(self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether the path has no guards.
+    pub fn is_empty(self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The path's guards, outermost first.
+    pub fn iter(self) -> std::vec::IntoIter<&'a SiteGuard> {
+        self.0.iter()
+    }
+}
+
+impl<'a> IntoIterator for SitePathConditionView<'a> {
+    type Item = &'a SiteGuard;
+    type IntoIter = std::vec::IntoIter<&'a SiteGuard>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
 /// Where a claim site's result bound comes from.
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum SiteBound {
@@ -193,7 +413,7 @@ enum SiteBound {
 pub struct ClaimSite {
     location: Location,
     bound: SiteBound,
-    path_condition: Vec<SiteGuard>,
+    path_condition: SharedPath<SiteGuard>,
 }
 
 impl ClaimSite {
@@ -213,8 +433,9 @@ impl ClaimSite {
     }
 
     /// The path condition, outermost guard first.
-    pub fn path_condition(&self) -> &[SiteGuard] {
-        &self.path_condition
+    #[implements("FR-062-AC-13")]
+    pub fn path_condition(&self) -> SitePathConditionView<'_> {
+        SitePathConditionView(&self.path_condition)
     }
 }
 
@@ -298,7 +519,7 @@ impl ResultBound {
 
 /// One guard of a record's path condition: the guard node's `expression`
 /// occurrence and its required outcome.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct PathGuard {
     occurrence: OccurrenceKey,
     holds: bool,
@@ -326,14 +547,14 @@ impl PathGuard {
 }
 
 /// One requirement record of the checked package (ADR-012 §13.5, ADR-011
-/// E7), keyed in [`super::CheckedGraph::requirements`] by its application's
+/// E7), keyed in [`super::FslCheckedGraph::requirements`] by its application's
 /// `expression` occurrence.
 #[derive(Clone, Eq, PartialEq)]
 pub struct RequirementRecord {
     requirements: Requirements,
     result_bound: ResultBound,
     conversion_context: Option<OccurrenceKey>,
-    path_condition: Vec<PathGuard>,
+    path_condition: SharedPath<PathGuard>,
     references: ModelReferences,
     /// FR-062 "Owner": the name of the `Value` function declaration whose
     /// body holds the claim site; `None` for a record no function holds.
@@ -378,7 +599,9 @@ impl RequirementRecord {
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn with_path_condition(mut self, path_condition: Vec<PathGuard>) -> Self {
-        self.path_condition = path_condition;
+        self.path_condition = path_condition
+            .into_iter()
+            .fold(SharedPath::default(), |path, guard| path.push(guard));
         self
     }
 
@@ -412,7 +635,7 @@ impl RequirementRecord {
             requirements,
             result_bound: ResultBound { value_type, node },
             conversion_context: None,
-            path_condition: Vec::new(),
+            path_condition: SharedPath::default(),
             references,
             owner: None,
             extent_roots: BTreeSet::new(),
@@ -466,8 +689,9 @@ impl RequirementRecord {
     }
 
     /// The path condition, outermost guard first.
-    pub fn path_condition(&self) -> &[PathGuard] {
-        &self.path_condition
+    #[implements("FR-062-AC-13")]
+    pub fn path_condition(&self) -> PathConditionView<'_> {
+        PathConditionView(&self.path_condition)
     }
 }
 
@@ -601,8 +825,7 @@ fn scalar_equality(compared: &ValueType) -> bool {
 
 /// One guard in the walk's arena, linked to the guard enclosing it.
 struct Guard {
-    location: Location,
-    holds: bool,
+    path_condition: SharedPath<SiteGuard>,
     reads: BTreeSet<BinderSite>,
     /// The object types the guard's condition reads model members of.
     objects: BTreeSet<EffectiveId>,
@@ -709,6 +932,7 @@ fn element_type(source: CheckedNode<'_>) -> Result<&ValueType, ClassifyFailure> 
 /// positions per claim.
 ///
 /// The walk runs on the walker toolkit.
+#[implements("FR-062-AC-13")]
 pub(crate) fn claims_of(
     body: CheckedNode<'_>,
     parameters: &[(String, ValueType)],
@@ -758,6 +982,7 @@ impl<'n> ClaimsWalk<'n, '_> {
     /// What walking child `index` of the innermost frame decides: the guard
     /// the child runs under, and the roots it binds (the outer body's
     /// bookkeeping the recursive walk did between two children).
+    #[implements("FR-062-AC-13")]
     fn before(&mut self, index: usize) -> Result<(), ClassifyFailure> {
         let Some(frame) = self.frames.last_mut() else {
             return Ok(());
@@ -768,9 +993,16 @@ impl<'n> ClaimsWalk<'n, '_> {
                             holds: bool,
                             reads: &BTreeSet<BinderSite>,
                             objects: &BTreeSet<EffectiveId>| {
+            let path_condition = frame
+                .guard
+                .and_then(|outer| self.guards.get(outer))
+                .map_or_else(SharedPath::default, |outer| outer.path_condition.clone())
+                .push(SiteGuard {
+                    location: location.clone(),
+                    holds,
+                });
             self.guards.push(Guard {
-                location: location.clone(),
-                holds,
+                path_condition,
                 reads: reads.clone(),
                 objects: objects.clone(),
                 outer: frame.guard,
@@ -1000,6 +1232,7 @@ impl Classify<'_> {
     /// The claim at scalar application `node`, wrapped by a narrow into
     /// `narrow` when one wraps it, under the innermost guard `guard`, whose
     /// operand subtrees read `reads`.
+    #[implements("FR-062-AC-13")]
     fn claim(
         &self,
         node: CheckedNode<'_>,
@@ -1011,7 +1244,9 @@ impl Classify<'_> {
         let fault = |invariant| ClassifyFailure::Fault(InternalFault::new(STAGE, invariant));
         let mut roots = reads.clone();
         let mut objects = operand_objects.clone();
-        let mut path_condition = Vec::new();
+        let path_condition = guard
+            .and_then(|index| self.guards.get(index))
+            .map_or_else(SharedPath::default, |guard| guard.path_condition.clone());
         let mut at = guard;
         while let Some(index) = at {
             let guard = self
@@ -1020,13 +1255,8 @@ impl Classify<'_> {
                 .ok_or_else(|| fault("guard-in-arena"))?;
             roots.extend(guard.reads.iter().cloned());
             objects.extend(guard.objects.iter().cloned());
-            path_condition.push(SiteGuard {
-                location: guard.location.clone(),
-                holds: guard.holds,
-            });
             at = guard.outer;
         }
-        path_condition.reverse();
         let roots: Vec<BinderSite> = roots.into_iter().collect();
         let mut typed = Vec::with_capacity(roots.len());
         for root in &roots {
@@ -1098,6 +1328,7 @@ fn unique_direct_narrow(
 /// application, a guard or root with no node, two claims at one occurrence,
 /// or a scalar application occurrence in a function body that no claim
 /// names, is `KeyFault::UnkeyableRequirements`.
+#[implements("FR-062-AC-13")]
 pub(crate) fn key_claims(
     claims: Vec<ValueClaim>,
     occurrences: &OccurrenceMap<Location>,
@@ -1137,6 +1368,7 @@ pub(crate) fn key_claims(
     // Keyed by hash while claims are keyed; ranked once at the end
     // (`super::key_order`), so no insertion compares node keys.
     let mut records = HashMap::new();
+    let mut path_conditions = PathConditionBuilder::default();
     for claim in claims {
         let site = claim.site;
         // FR-062 "Owner": a claim `check` found in a function body always
@@ -1177,17 +1409,18 @@ pub(crate) fn key_claims(
                 None,
             )
         };
-        let mut path_condition = Vec::with_capacity(site.path_condition.len());
-        for guard in &site.path_condition {
+        let mut keyed_guards = Vec::with_capacity(site.path_condition.len());
+        for guard in site.path_condition.iter() {
             let here = at.get(&guard.location).map_or(&[][..], Vec::as_slice);
             let (node, origin) = outermost(here, graph)
                 .map_err(|_| unkeyable())?
                 .ok_or_else(unkeyable)?;
-            path_condition.push(PathGuard {
+            keyed_guards.push(PathGuard {
                 occurrence: OccurrenceKey::new(wire(node), origin),
                 holds: guard.holds,
             });
         }
+        let path_condition = path_conditions.intern(keyed_guards);
         let mut domains = BTreeMap::new();
         for ((root, path), kind) in claim.domains {
             let node = binders.get(&root).ok_or_else(unkeyable)?;

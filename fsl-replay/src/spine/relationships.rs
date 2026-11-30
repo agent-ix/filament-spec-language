@@ -2,6 +2,7 @@
 //! FR-1045: decode an explicit native-run relationship selection and hand it
 //! to filament-observation without adding correlation semantics here.
 
+use crate::shared_wire::identity_octets;
 use filament_observation::{
     admit, AdmissionOutcome, AdmissionRequest, AdmittedBundleKey, AdmittedRecord,
     AdmittedStaticBundle, Anchor, ClockRange, Digest, Identity, Member, ObservationBinding,
@@ -1172,29 +1173,10 @@ fn parse_digest(value: &str, prefix: bool) -> Option<[u8; 32]> {
     let decoded = decode_hex(value)?;
     decoded.try_into().ok()
 }
+/// The octets of non-empty, even-length lowercase hex, by the one reader of
+/// that form.
 fn decode_hex(value: &str) -> Option<Vec<u8>> {
-    if value.is_empty()
-        || !value.len().is_multiple_of(2)
-        || !value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        return None;
-    }
-    value
-        .as_bytes()
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| Some((nibble(pair[0])? << 4) | nibble(pair[1])?))
-        .collect()
-}
-fn nibble(value: u8) -> Option<u8> {
-    match value {
-        b'0'..=b'9' => Some(value - b'0'),
-        b'a'..=b'f' => Some(value - b'a' + 10),
-        _ => None,
-    }
+    identity_octets(value).map(Iterator::collect)
 }
 fn decimal(value: &Value, path: &str) -> ReadResult<i128> {
     let value = text(value, path)?;

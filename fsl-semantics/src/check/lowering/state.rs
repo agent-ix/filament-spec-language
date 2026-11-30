@@ -37,7 +37,7 @@ use filament_checked::key::DeclarationKey;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as LocationOrigin,
 };
-use fsl_forms::StateClauseKind;
+use filament_semantic_value::temporal::StateClauseKind;
 
 /// The operation a `pre` or `post` clause names, as lowering reads it.
 pub(crate) struct AnchorInput<'a> {

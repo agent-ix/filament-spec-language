@@ -137,7 +137,8 @@ protocol SlotReads using P over (view: M::Node) on origin {
 /// Build a checked package with an additional population of `Node` values.
 fn package(source: &str) -> (CheckedPackage, fsl_semantics::model::intake::PackageInput) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("qsl-2216", "unit.native"),
         "unit.native",
         source.as_bytes(),
@@ -291,8 +292,25 @@ fn run_protocol(
             fsl_eval::simulation::Limits::default().max_states,
         )
         .expect("finite protocol reachability");
+    let constructed_before_restore = system.constructed_initial_count();
+    let last = graph
+        .states
+        .len()
+        .checked_sub(1)
+        .expect("the finite protocol graph has an initial state");
+    graph
+        .state_at(&system, last)
+        .expect("expanded protocol state restores from its captured metadata");
+    let initial = graph
+        .state_at(&system, 0)
+        .expect("initial protocol state restores from its captured metadata");
+    assert_eq!(
+        system.constructed_initial_count(),
+        constructed_before_restore,
+        "restoration does not rebuild initial states or replay successors"
+    );
     let capture = system
-        .capture_bytes(&graph.states[0].state)
+        .capture_bytes(&initial)
         .expect("initial captures have typed canonical forms");
     let (_, bytes) = capture.first().expect("one protocol instance");
     let captures = serde_json::from_slice(bytes).expect("captures are canonical JSON");
@@ -306,7 +324,7 @@ fn run_protocol(
 }
 
 /// Provenance: QSL-2216.
-#[trace("TC-2507", "FR-883-AC-1")]
+#[trace("TC-2507", "FR-883-AC-1", "FR-126-AC-32")]
 #[test]
 fn all_instances_populates_a_protocol_capture_and_send_constraint() {
     let (captures, has_send) = run_protocol(
@@ -484,7 +502,8 @@ fn all_instances_in_a_check_guard_is_refused_at_checking() {
             fsl_semantics::check::SlotKind::Guard,
         ),
     ] {
-        let parsed = fsl_cst::parse(&qsl3309_parser_context,
+        let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("qsl-2216", format!("{name}-guard.native")),
             format!("{name}-guard.native"),
             source.as_bytes(),

@@ -8,13 +8,14 @@ use filament_exact::{IllTyped, IllTypedCause};
 use filament_exact::{Integer, TextProfile, ValueType};
 use filament_semantic_value::call::WrongSnapshotCause;
 use filament_semantic_value::location::ExpressionLocation as Location;
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::protocol::AccessOrdering;
 use filament_semantic_value::semantic_node::IdentityRefusal;
-use fsl_forms::{AccessOrdering, BinaryOperator};
-use fsl_foundation::MemoryModelName;
-use fsl_foundation::Setting;
-use fsl_foundation::Span;
+use fsl_forms::BinaryOperator;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::provenance::SourceRegion;
+use fsl_foundation::Setting;
+use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
 /// FR-113: why a protocol's `ProtocolClause` checker refused one scoped
@@ -1849,7 +1850,7 @@ pub enum TemporalCause {
     /// open end with `a = b`. Located at the interval.
     InvalidTimedInterval {
         /// Which condition the bounds broke.
-        reason: fsl_foundation::bound::InvalidTimedInterval,
+        reason: filament_semantic_value::bound::InvalidTimedInterval,
         /// The interval's span.
         span: Span,
     },
@@ -3398,7 +3399,7 @@ pub enum CheckCause {
     /// invariant.
     UnanchoredResult {
         /// The state clause kind, or `None` outside a state clause.
-        clause: Option<fsl_forms::StateClauseKind>,
+        clause: Option<filament_semantic_value::temporal::StateClauseKind>,
         /// The operation the clause names, or `None` when it names none.
         operation: Option<String>,
     },
@@ -3980,7 +3981,7 @@ impl CheckCause {
     /// checked-in `CheckCause::code` location) -- this is the one family
     /// `Cause` enum's `catalog_code()`-shaped mapping (ADR-012 §5.1 S4) FSL
     /// has today.
-    #[implements("FR-363-AC-9")]
+    #[implements("FR-363-AC-2", "FR-363-AC-5", "FR-363-AC-9")]
     #[deny(clippy::wildcard_enum_match_arm)]
     #[deny(clippy::match_wildcard_for_single_variants)]
     pub fn code(&self) -> Code {
@@ -3989,13 +3990,7 @@ impl CheckCause {
                 Code::UnsupportedConstruct
             }
             Self::UntypedMember(_) => Code::IllTyped,
-            Self::StateModel(cause) => {
-                if let Self::UnknownField { .. } = &cause.cause {
-                    Code::MissingDeclaration
-                } else {
-                    cause.cause.code()
-                }
-            }
+            Self::StateModel(cause) => cause.code(),
             Self::TypeInvariant(cause) => cause.cause.code(),
             Self::Terminal(cause) => cause.cause.code(),
             Self::TerminalWithoutObjectType { .. }
@@ -4091,14 +4086,11 @@ impl CheckCause {
     }
 
     /// The closed cause tag, where the code has one.
-    #[implements("FR-363-AC-9")]
+    #[implements("FR-363-AC-2", "FR-363-AC-5", "FR-363-AC-9")]
     pub fn cause(&self) -> Option<&'static str> {
         match self {
             Self::UntypedMember(_) => Some("operator-ineligible"),
-            Self::StateModel(cause) => match &cause.cause {
-                Self::UnknownField { .. } => Some("missing-name"),
-                inner => inner.cause(),
-            },
+            Self::StateModel(cause) => cause.cause_tag(),
             Self::TypeInvariant(cause) => cause.cause.cause(),
             Self::Terminal(cause) => cause.cause.cause(),
             Self::TerminalWithoutObjectType { .. } => Some("declaration-form"),
@@ -4338,16 +4330,17 @@ mod tests {
     use fsl_foundation::diagnostic::Code;
     use ix_trace_rs::trace;
 
-    /// A state-model refusal reports the code of the cause it wraps, except
-    /// an unknown field, which is a missing declaration there.
+    /// A no-candidate model-member refusal is ill-typed; an absent field after
+    /// dereference is the missing-declaration exception.
     #[test]
-    #[trace("FR-363-AC-9")]
+    #[trace("FR-363-AC-2", "FR-363-AC-5", "FR-363-AC-9")]
     fn state_model_refusal_maps_its_inner_cause() {
         use crate::check::state_model::StateModelRefusal;
 
-        let wrap = |cause| {
+        let wrap = |cause, absent_dereferenced_model_field| {
             CheckCause::StateModel(Box::new(StateModelRefusal {
                 cause,
+                absent_dereferenced_model_field,
                 receiver: None,
             }))
         };
@@ -4356,8 +4349,12 @@ mod tests {
             field: "field".into(),
             span: None,
         };
-        assert_eq!(wrap(unknown_field).code(), Code::MissingDeclaration);
-        assert_eq!(wrap(CheckCause::NullExpression).code(), Code::IllTyped);
+        assert_eq!(wrap(unknown_field.clone(), false).code(), Code::IllTyped);
+        assert_eq!(wrap(unknown_field, true).code(), Code::MissingDeclaration);
+        assert_eq!(
+            wrap(CheckCause::NullExpression, false).code(),
+            Code::IllTyped
+        );
     }
 
     /// Clippy's `result_large_err` default threshold: an `Err` type of this

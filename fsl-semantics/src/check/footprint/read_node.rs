@@ -13,7 +13,7 @@ use super::{
     constraint_reads_of, descendants, BodyScope, Derivation, DerivationClause, FootprintObject,
     FootprintRefusal, Observed, Reader, ReferenceLiterals, SymbolicFootprint, SymbolicLocation,
 };
-use crate::check::{CheckedGraph, CheckedNode};
+use crate::check::{CheckedNode, FslCheckedGraph};
 use crate::model::clause_observation::Observation;
 use crate::model::state::StateModel;
 use filament_checked::node::NodeKind;
@@ -47,7 +47,13 @@ pub trait ReadNode<'a>: Copy + 'a {
     /// The body of function `function` that a call at this node calls: out
     /// of `graph` for a checked body, out of the projection for a package
     /// node, which ignores `graph`.
-    fn callee(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<Self>;
+    fn callee(self, graph: Option<&'a FslCheckedGraph>, function: usize) -> Option<Self>;
+
+    /// The possible function bodies and precondition clauses for this
+    /// dispatched call, or `None` when this node source has no linked table.
+    fn dispatch_functions(self, _graph: Option<&'a FslCheckedGraph>) -> Option<Vec<usize>> {
+        None
+    }
 }
 
 impl<'a> ReadNode<'a> for CheckedNode<'a> {
@@ -74,8 +80,22 @@ impl<'a> ReadNode<'a> for CheckedNode<'a> {
         CheckedNode::children(self)
     }
 
-    fn callee(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<Self> {
+    fn callee(self, graph: Option<&'a FslCheckedGraph>, function: usize) -> Option<Self> {
         graph?.function_state(function).map(|state| state.body)
+    }
+
+    fn dispatch_functions(self, graph: Option<&'a FslCheckedGraph>) -> Option<Vec<usize>> {
+        let graph = graph?;
+        let application = graph.node_key(self)?.clone();
+        let decision = graph
+            .dispatch_producer_decisions()
+            .get(&(application, self.location().clone()))?;
+        let mut functions = BTreeSet::new();
+        for (_, candidate) in decision.table.entries() {
+            functions.insert(candidate.body);
+            functions.extend(candidate.precondition_clauses.iter().copied());
+        }
+        Some(functions.into_iter().collect())
     }
 }
 

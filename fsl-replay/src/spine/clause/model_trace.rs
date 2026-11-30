@@ -12,24 +12,46 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
+use filament_exact::ValueType;
 use fsl_eval::simulation::model::{
-    ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
+    ClaimInstances, ExpansionLimits, ModelSimulationRequest, ModelSystem, NoClaimInstances,
+    PopulationUniverse,
 };
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
-use fsl_eval::temporal::DecisiveStop;
+use fsl_eval::temporal::{DecisiveStop, TemporalOutcome, TemporalRefusal};
 use fsl_eval::value::ObservationIdentity;
 use fsl_semantics::check::{FormulaNode, TemporalClauseNode};
 use fsl_semantics::model::observation::{admit_trace_snapshot, AdmissionUsage};
+use ix_trace_rs::implements;
 use serde::Deserialize;
 
 use super::temporal::{decisive_over, observed_disposition, refused, OverObject, TraceInput};
 use super::trace_refusal::{ClauseSite, TraceSite};
 use super::{ClauseDisposition, ClauseRunUsage, CompiledRun};
 use crate::execute::ReplayRefusal;
-use crate::model_check::counterexample::{CounterexampleKind, Lasso, TemporalCounterexample};
+use crate::model_check::counterexample::{
+    CounterexampleKind, Lasso, TemporalCounterexample, UndefinedEvaluation, UndefinedSite,
+};
 use crate::model_check::limits::{meter_bound, ModelCheckLimit, ReachedLimit};
-use crate::model_check::replay::{evaluate_model_trace, ModelTraceEnd, ModelTraceRun};
-use crate::spine::TemporalVerdict;
+use crate::model_check::replay::{
+    evaluate_model_trace, ModelTraceEnd, ModelTraceRefusal, ModelTraceRun,
+};
+use crate::spine::{TemporalUndefinedCause, TemporalVerdict};
+
+/// The `UndefinedEvaluation` of a replayed behaviour whose `outcome` is
+/// undefined at the position of `site`, with the steps reaching it.
+#[implements("FR-330-AC-21")]
+pub(super) fn undefined_evaluation(
+    outcome: &Result<TemporalOutcome, TemporalRefusal>,
+    site: Option<(Vec<crate::ModelStep>, UndefinedSite)>,
+) -> Option<(Vec<crate::ModelStep>, UndefinedEvaluation)> {
+    let Ok(TemporalOutcome::Undefined(undefined)) = outcome else {
+        return None;
+    };
+    let (prefix, site) = site.filter(|(_, site)| site.position == undefined.at.index())?;
+    let cause = undefined.cause.clone();
+    Some((prefix, UndefinedEvaluation { site, cause }))
+}
 
 /// What a model-arm run reports besides its disposition.
 pub(super) struct ModelRun {
@@ -134,6 +156,7 @@ pub(super) fn behaviour_payload(
 }
 
 /// FR-330 "Admit" and "Evaluate" for `TraceInput::Model`.
+#[implements("FR-330-AC-20")]
 pub(super) fn run_model(
     run: &CompiledRun<'_>,
     node: &TemporalClauseNode,
@@ -228,13 +251,16 @@ pub(super) fn run_model(
         Ok(system) => system,
         Err(failure) => return stopped(ClauseDisposition::Admit(failure), admitted),
     };
-    let instance = match system.instances(over_type) {
-        Ok(instances) => instances
-            .into_iter()
-            .find(|instance| instance.key == over.key),
-        Err(_) => return fault("model-instances-are-listed"),
+    let instances = match claim_instances(&system, over_type) {
+        Ok(instances) => instances,
+        Err(disposition) => return stopped(*disposition, admitted),
     };
-    let Some(instance) = instance else {
+    let Some(instance) = instances
+        .as_slice()
+        .iter()
+        .find(|instance| instance.key == over.key)
+        .cloned()
+    else {
         return stopped(
             refused(
                 "wrong-role-mapping",
@@ -254,8 +280,14 @@ pub(super) fn run_model(
         Err(_) => return fault("model-clause-has-letters"),
     };
     let payload = behaviour_payload(prefix, repeat, *terminal_stutter, instance);
-    let evaluated = match evaluate_model_trace(&system, &payload, clause, &letters, run.accounting)
-    {
+    let evaluator_clause = clause.evaluator_view();
+    let evaluated = match evaluate_model_trace(
+        &system,
+        &payload,
+        &evaluator_clause,
+        &letters,
+        run.accounting,
+    ) {
         Ok(ModelTraceEnd::Evaluated(evaluated)) => *evaluated,
         Ok(ModelTraceEnd::Stopped(stop)) => {
             return stopped(
@@ -271,9 +303,11 @@ pub(super) fn run_model(
         outcome,
         decisive,
         observation,
+        undefined,
         mut meter,
         ..
     } = evaluated;
+    let undefined = undefined_evaluation(&outcome, undefined);
     let (disposition, _) = observed_disposition(None, outcome, run.package.graph(), run.sources);
     let violated = matches!(
         disposition,
@@ -316,14 +350,16 @@ pub(super) fn run_model(
             Some(Ok(None)) | None => {}
         }
     }
+    let (disposition, counterexample) = model_counterexample(
+        clause,
+        disposition,
+        payload,
+        bound_over,
+        terminal_state,
+        undefined,
+    );
     ModelRun {
-        counterexample: model_counterexample(
-            clause,
-            &disposition,
-            payload,
-            bound_over,
-            terminal_state,
-        ),
+        counterexample,
         disposition,
         usage: ClauseRunUsage::from_meter(&meter, admitted),
         decisive: decisive_record,
@@ -392,6 +428,8 @@ pub(super) fn run_behaviours(
         Err(failure) => return ClauseDisposition::Admit(failure),
     };
     let clause = node.clause();
+    // This path enumerates every behavior for a package clause. It is not
+    // checking a recorded binding, so an empty list is a valid empty result.
     let Ok(instances) = system.instances(&clause.over().1) else {
         return fault("model-instances-are-listed").disposition;
     };
@@ -399,9 +437,10 @@ pub(super) fn run_behaviours(
         Ok(letters) => letters,
         Err(_) => return fault("model-clause-has-letters").disposition,
     };
+    let evaluator_clause = clause.evaluator_view();
     match crate::model_check::replay::behaviour_valuations(
         &system,
-        clause,
+        &evaluator_clause,
         &letters,
         &instances,
         max_steps,
@@ -442,7 +481,7 @@ pub struct PackageBehaviours<'a> {
     pub emit: fsl_package::EmitLimits,
 }
 
-/// [`run_behaviours`] over a checked package: the valuation of the clause
+/// `run_behaviours` over a checked package: the valuation of the clause
 /// over every behaviour of 1 to `max_steps` steps of the model subject the
 /// snapshot builds, for every instance of the clause's `over` parameter, the
 /// atoms read through the package's own evaluator. A refusal or stop is the
@@ -491,14 +530,22 @@ pub fn run_package_behaviours(
         emit,
     })
     .map_err(|failure| Box::new(ClauseDisposition::Admit(failure)))?;
+    // This route enumerates the complete package behavior set. It does not
+    // validate a recorded object binding, and an empty set remains readable.
     let Ok(instances) = system.instances(&clause.over().1) else {
         return Err(Box::new(fault("model-instances-are-listed").disposition));
     };
     let Ok(letters) = system.package_clause_letters(clause, key) else {
         return Err(Box::new(fault("model-clause-has-letters").disposition));
     };
+    let evaluator_clause = clause.evaluator_view();
     crate::model_check::replay::behaviour_valuations(
-        &system, clause, &letters, &instances, max_steps, accounting,
+        &system,
+        &evaluator_clause,
+        &letters,
+        &instances,
+        max_steps,
+        accounting,
     )
     .map_err(|refusal| Box::new(replay_refusal(refusal)))
 }
@@ -544,25 +591,75 @@ fn fault(invariant: &'static str) -> ModelRun {
     }
 }
 
-/// Retain a verified model violation in its original arm. Undefined keeps
-/// FR-330's existing optional-witness policy.
+/// FR-330 Outputs: the model-arm counterexample of a `Completed(false)`
+/// violation, the behaviour as supplied, or of an `Undefined`, the steps
+/// reaching the failing position with the evaluation there. As for a supplied
+/// trace, a run that cannot build the one its verdict needs is an internal
+/// failure.
+#[implements("FR-330-AC-19", "FR-330-AC-21")]
 pub(super) fn model_counterexample(
     clause: &fsl_semantics::check::CheckedTemporalClause,
-    disposition: &ClauseDisposition,
+    disposition: ClauseDisposition,
     mut behaviour: TemporalCounterexample,
     over: Option<filament_exact::ObjectReference>,
     terminal_state: fsl_eval::simulation::StateKey,
-) -> Option<crate::ModelClauseCounterexample> {
-    let ClauseDisposition::Temporal(TemporalVerdict::Violated { at }) = disposition else {
-        return None;
+    undefined: Option<(Vec<crate::ModelStep>, UndefinedEvaluation)>,
+) -> (ClauseDisposition, Option<crate::ModelClauseCounterexample>) {
+    let (at, interval, built) = match &disposition {
+        ClauseDisposition::Temporal(TemporalVerdict::Violated { at }) => {
+            (*at, super::temporal::step_interval(clause), true)
+        }
+        ClauseDisposition::Temporal(TemporalVerdict::Undefined { at, cause })
+            if !matches!(cause, TemporalUndefinedCause::InsufficientData { .. }) =>
+        {
+            let built = match undefined {
+                Some((prefix, evaluation)) => {
+                    behaviour.prefix = prefix;
+                    behaviour.lasso = None;
+                    behaviour.kind = CounterexampleKind::UndefinedEvaluation(evaluation);
+                    true
+                }
+                None => false,
+            };
+            (*at, None, built)
+        }
+        _ => return (disposition, None),
     };
     behaviour.fairness = clause.fairness().to_vec();
-    Some(crate::ModelClauseCounterexample {
-        behaviour,
-        over: over?,
-        terminal_state,
-        trace_position: fsl_eval::temporal::TemporalPosition::new(*at),
-        interval: super::temporal::step_interval(clause),
+    match over.filter(|_| built) {
+        Some(over) => (
+            disposition,
+            Some(crate::ModelClauseCounterexample {
+                behaviour,
+                over,
+                terminal_state,
+                trace_position: fsl_eval::temporal::TemporalPosition::new(at),
+                interval,
+            }),
+        ),
+        None => (fault("violation-has-its-counterexample").disposition, None),
+    }
+}
+
+/// The non-empty instance set a recorded object binding must name, or the
+/// disposition that refuses the binding. The instance set and its refusals
+/// are `ModelSystem::claim_instances`'; an empty claim refuses the binding
+/// and the engine's simulation refusal is kept.
+#[implements("FR-330-AC-20")]
+pub(super) fn claim_instances(
+    system: &ModelSystem<'_>,
+    over: &ValueType,
+) -> Result<ClaimInstances, Box<ClauseDisposition>> {
+    system.claim_instances(over).map_err(|refusal| {
+        let refusal = match refusal {
+            NoClaimInstances::NotSimulated(refusal) => {
+                ModelTraceRefusal::NotSimulated(Box::new(refusal))
+            }
+            NoClaimInstances::NoInitialState | NoClaimInstances::NoInstance => {
+                ModelTraceRefusal::OverBinding
+            }
+        };
+        Box::new(replay_refusal(ReplayRefusal::ModelTrace(Box::new(refusal))))
     })
 }
 

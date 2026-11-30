@@ -27,7 +27,7 @@
 //! one object type the model's populations range over.
 
 use fsl_foundation::source::node_table::{
-    DebugTable, DebugWith, NodeKeyDebug, NodeList, With, standalone,
+    standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,27 +36,28 @@ use filament_exact::{
     Charge, ChargePoint, EffectiveId, Integer, Meter, NodeKey, Rational, ValueType,
 };
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_forms::{
-    BinaryOperator, ExprId, ExprNode, ExpressionForm, QuantityForm, StateClauseKind,
-    TimeInvariantForm, TypeFormHead, UrgentForm, UrgentTarget,
+    BinaryOperator, ExprId, ExprNode, ExpressionForm, QuantityForm, TimeInvariantForm,
+    TypeFormHead, UrgentForm, UrgentTarget,
 };
-use fsl_foundation::Span;
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
+use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
 pub use self::collection_write::{CollectionWrite, Written};
 use super::assemble::TimedDeclaration;
 use super::check::NamedScope;
 use super::ir::{CheckedBody, CheckedNode};
-use super::lowering::{AdmittedModel, CollectionShape, PlaceStep, strictly_below};
+use super::lowering::{strictly_below, AdmittedModel, CollectionShape, PlaceStep};
 use super::refusal::TimedConstruct;
 use super::refusal::{
     CheckCause, ExcludedClauseForm, SemanticCheckRefusal, TemporalCause, TimedOmission,
     UnwrittenTimedMember,
 };
 use super::state_clause::{
-    ClauseDeclarations, ClauseOperation, ClauseView, PopulationDomain, StateClauseDeclaration,
-    check_clause, check_clause_named, population_of,
+    check_clause, check_clause_named, population_of, ClauseDeclarations, ClauseOperation,
+    ClauseView, PopulationDomain, StateClauseDeclaration,
 };
 use super::state_graph_claim::StatePredicate;
 use super::temporal_clause::{ModelTimeSource, TimeSourceKind};
@@ -296,7 +297,7 @@ impl ClockConstraint {
     /// timed-model inputs.
     #[expect(
         clippy::too_many_arguments,
-        reason = "each argument is one normalized constraint component shared by both routes",
+        reason = "each argument is one normalized constraint component shared by both routes"
     )]
     #[implements("FR-940-AC-39")]
     pub fn from_parts(
@@ -324,7 +325,7 @@ impl ClockConstraint {
     /// Construct a clock constraint whose origin is an admitted package node.
     #[expect(
         clippy::too_many_arguments,
-        reason = "each argument is one normalized constraint component shared by both routes",
+        reason = "each argument is one normalized constraint component shared by both routes"
     )]
     #[implements("FR-940-AC-39")]
     pub fn from_package_parts(
@@ -3920,7 +3921,11 @@ fn part_predicate(
                 | DataLiteral::Presence(_)
                 | DataLiteral::ElementPresence(..) => return None,
             };
-            if positive { Some(cut) } else { cut.negated() }
+            if positive {
+                Some(cut)
+            } else {
+                cut.negated()
+            }
         })
         .collect::<Option<Vec<_>>>()?;
     ExpressionForm::conjunction(operands)
@@ -6486,7 +6491,7 @@ pub(crate) fn not_emitted(model: &TimedModel) -> Option<SemanticCheckRefusal> {
 
 #[cfg(test)]
 mod tests {
-    use fsl_forms::{ExpressionForm, ExpressionSpans, parse_clause_text};
+    use fsl_forms::{parse_clause_text, ExpressionForm, ExpressionSpans};
     use ix_trace_rs::trace;
 
     use super::DataLiteral;
@@ -6525,7 +6530,8 @@ mod tests {
 
     /// The data literal that the clause text `text` spells.
     fn literal(parser: &fsl_cst::ParserContext, text: &str) -> (DataLiteral, bool) {
-        let expression = parse_clause_text(parser, text, fsl_cst::Limits::default()).expect("one clause");
+        let expression =
+            parse_clause_text(parser, text, fsl_cst::Limits::default()).expect("one clause");
         let spans = ExpressionSpans::at_point(&expression, 0).expect("spans fit");
         (
             DataLiteral::EmptyCollection(ExpressionForm { expression, spans }),

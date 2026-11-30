@@ -17,7 +17,8 @@ fn source(declarations: &str) -> String {
 
 fn parse(text: &str) -> ParsedSource {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    fsl_cst::parse(&qsl3309_parser_context,
+    fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity {
             authority: "test".into(),
             identity: "test:protocol-memory-refinement".into(),
@@ -526,7 +527,7 @@ fn a_history_row_refuses_a_non_literal_initial_value_at_its_first_token() {
     for (initial, offending) in [
         ("[1, 2]", "["),
         ("set[1]", "["),
-        ("float64(bits: 0x3FF0000000000000)", "float64"),
+        ("float64(bits: 0x3ff0000000000000)", "float64"),
         ("self.x", "self"),
         ("1 + 2", "+"),
     ] {

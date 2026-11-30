@@ -17,7 +17,7 @@ const DEC2: &str = "Decimal[-100,100;0,2;nearest-even]";
 const RAT: &str = "Rational[-100, 100; 1, 1]";
 
 /// `declarations` through S1 to S4 and the v2 emitter, with nothing omitted.
-pub(super) fn checked_graph(declarations: &str) -> fsl_semantics::check::CheckedGraph {
+pub(super) fn checked_graph(declarations: &str) -> fsl_semantics::CheckedGraph {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{HEADER}{declarations}\n");
     let parsed = fsl_cst::parse(
@@ -305,11 +305,9 @@ fn structurally_reused_equality_keys_retain_each_occurrence() {
         identity_rows[1].checked_node()
     );
     assert_ne!(identity_rows[0].occurrence(), identity_rows[1].occurrence());
-    assert!(
-        identity_rows
-            .iter()
-            .all(|row| row.location().node() == row.application())
-    );
+    assert!(identity_rows
+        .iter()
+        .all(|row| row.location().node() == row.application()));
     assert!(identity_rows.iter().all(|row| {
         row.source_map_entry().node_id == *row.checked_node()
             && row.source_map_entry().role == row.occurrence().role
@@ -320,16 +318,12 @@ fn structurally_reused_equality_keys_retain_each_occurrence() {
     let second_occurrence = witnesses_for_occurrence(stage_rows, &identity_rows[1]);
     assert!(!first_occurrence.is_empty());
     assert!(!second_occurrence.is_empty());
-    assert!(
-        first_occurrence
-            .iter()
-            .all(|witness| witness.occurrence() == identity_rows[0].occurrence())
-    );
-    assert!(
-        second_occurrence
-            .iter()
-            .all(|witness| witness.occurrence() == identity_rows[1].occurrence())
-    );
+    assert!(first_occurrence
+        .iter()
+        .all(|witness| witness.occurrence() == identity_rows[0].occurrence()));
+    assert!(second_occurrence
+        .iter()
+        .all(|witness| witness.occurrence() == identity_rows[1].occurrence()));
     assert_ne!(
         identity_rows[0].occurrence(),
         identity_rows[1].occurrence(),
@@ -382,11 +376,9 @@ fn structurally_reused_equality_keys_retain_each_occurrence() {
                 decision["left"]["conversion_target"], decision["right"]["source_type"],
                 "the converted occurrence targets the exact emitted ms type"
             );
-            assert!(
-                converted_type
-                    .replace(decision["right"]["source_type"].clone())
-                    .is_none()
-            );
+            assert!(converted_type
+                .replace(decision["right"]["source_type"].clone())
+                .is_none());
         } else {
             assert_eq!(decision["left"]["conversion_target"], Value::Null);
         }
@@ -437,13 +429,11 @@ fn emission_retains_unit_and_dimension_identity_roles() {
                 .any(|unit| unit.domain() == UnitDomain::Declared)
         })
         .expect("quantity rows retain their source UnitIds");
-    assert!(
-        declared
-            .producer_identity()
-            .unit_ids()
-            .iter()
-            .any(|unit| { unit.domain() == UnitDomain::Declared && unit.declared_key().is_some() })
-    );
+    assert!(declared
+        .producer_identity()
+        .unit_ids()
+        .iter()
+        .any(|unit| { unit.domain() == UnitDomain::Declared && unit.declared_key().is_some() }));
 
     let compound = rows
         .iter()
@@ -454,20 +444,16 @@ fn emission_retains_unit_and_dimension_identity_roles() {
                 .any(|unit| unit.domain() == UnitDomain::Compound)
         })
         .expect("compound quantity rows retain their exact compound UnitId");
-    assert!(
-        compound
-            .producer_identity()
-            .unit_ids()
-            .iter()
-            .any(|unit| unit.domain() == UnitDomain::Compound)
-    );
-    assert!(
-        compound
-            .producer_identity()
-            .unit_facts()
-            .iter()
-            .any(|fact| !fact.dimensions.is_empty())
-    );
+    assert!(compound
+        .producer_identity()
+        .unit_ids()
+        .iter()
+        .any(|unit| unit.domain() == UnitDomain::Compound));
+    assert!(compound
+        .producer_identity()
+        .unit_facts()
+        .iter()
+        .any(|fact| !fact.dimensions.is_empty()));
     let derived = rows
         .iter()
         .find(|row| {
@@ -477,45 +463,33 @@ fn emission_retains_unit_and_dimension_identity_roles() {
                 .any(|fact| !fact.dimension_terms.is_empty())
         })
         .expect("derived dimension rows retain their exact term positions");
-    assert!(
-        derived
-            .producer_identity()
-            .unit_facts()
-            .iter()
-            .flat_map(|fact| &fact.dimension_terms)
-            .any(|term| term.ordinal == 0)
-    );
-    assert!(
-        !declared
-            .producer_identity()
-            .unit_facts()
-            .iter()
-            .flat_map(|fact| &fact.conversion_edges)
-            .collect::<Vec<_>>()
-            .is_empty()
-    );
+    assert!(derived
+        .producer_identity()
+        .unit_facts()
+        .iter()
+        .flat_map(|fact| &fact.dimension_terms)
+        .any(|term| term.ordinal == 0));
+    assert!(!declared
+        .producer_identity()
+        .unit_facts()
+        .iter()
+        .flat_map(|fact| &fact.conversion_edges)
+        .collect::<Vec<_>>()
+        .is_empty());
 
     let witnesses = emission.equality_fact_witness_rows();
-    assert!(
-        witnesses
-            .iter()
-            .any(|row| matches!(row.fact(), EqualityFactWitness::Unit { .. }))
-    );
-    assert!(
-        witnesses
-            .iter()
-            .any(|row| matches!(row.fact(), EqualityFactWitness::DimensionDeclaration { .. }))
-    );
-    assert!(
-        witnesses
-            .iter()
-            .any(|row| matches!(row.fact(), EqualityFactWitness::DimensionTerm { .. }))
-    );
-    assert!(
-        witnesses
-            .iter()
-            .any(|row| matches!(row.fact(), EqualityFactWitness::ConversionEdge { .. }))
-    );
+    assert!(witnesses
+        .iter()
+        .any(|row| matches!(row.fact(), EqualityFactWitness::Unit { .. })));
+    assert!(witnesses
+        .iter()
+        .any(|row| matches!(row.fact(), EqualityFactWitness::DimensionDeclaration { .. })));
+    assert!(witnesses
+        .iter()
+        .any(|row| matches!(row.fact(), EqualityFactWitness::DimensionTerm { .. })));
+    assert!(witnesses
+        .iter()
+        .any(|row| matches!(row.fact(), EqualityFactWitness::ConversionEdge { .. })));
     let emitted_ids = wire(&emission)["semantic_graph"]["nodes"]
         .as_array()
         .expect("emitted nodes")
@@ -856,18 +830,14 @@ fn text_and_plan_equality_rows_retain_operand_type_identities() {
     );
     super::assert_equality_reader_outcomes(&emission, read_back(&emission));
     assert_eq!(emission.equality_producer_identity_rows().len(), 3);
-    assert!(
-        emission
-            .equality_fact_witness_rows()
-            .iter()
-            .any(|row| matches!(row.fact(), EqualityFactWitness::TextPlanType { .. }))
-    );
-    assert!(
-        emission
-            .equality_fact_witness_rows()
-            .iter()
-            .any(|row| matches!(row.fact(), EqualityFactWitness::OperandType { .. }))
-    );
+    assert!(emission
+        .equality_fact_witness_rows()
+        .iter()
+        .any(|row| matches!(row.fact(), EqualityFactWitness::TextPlanType { .. })));
+    assert!(emission
+        .equality_fact_witness_rows()
+        .iter()
+        .any(|row| matches!(row.fact(), EqualityFactWitness::OperandType { .. })));
     assert!(
         emission
             .equality_producer_identity_rows()
@@ -1521,7 +1491,7 @@ fn length_units() -> (
     ValueType,
 ) {
     use fsl_semantics::value::{
-        DimensionPreimage, NodeOwner, OwnerSelection, UnitPreimage, admit_unit_graph,
+        admit_unit_graph, DimensionPreimage, NodeOwner, OwnerSelection, UnitPreimage,
     };
     let owner = json!({"kind": "source", "authority": "a", "identity": "u", "package_name": "pkg"});
     let length = DimensionPreimage::from_json(json!({
@@ -1597,8 +1567,11 @@ fn a_converted_quantity_equality_converts_the_quantity_operand() {
             None,
             Expression::binary(operator, left, right),
         );
-        let mut declarations =
-            PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+        let mut declarations = PackageDeclarations::new(
+            source(),
+            "pkg",
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        );
         declarations.types = TypeEnvironment::default().with_units(units.clone());
         declarations.aliases = vec![
             ("Length".to_owned(), metre.clone()),
@@ -1758,12 +1731,10 @@ fn equality_fact_witness_rows_omit_only_foreign_package_keys() {
     let emitted = emission.equality_fact_witness_rows().len();
     assert!(emitted > 0, "the local producer yields fact rows");
     // Every row key is package-local, so none may be silently omitted.
-    assert!(
-        emission
-            .equality_fact_witness_rows()
-            .iter()
-            .all(|row| row.structural_key().package() == rows[0].application().package())
-    );
+    assert!(emission
+        .equality_fact_witness_rows()
+        .iter()
+        .all(|row| row.structural_key().package() == rows[0].application().package()));
     assert!(matches!(
         equality_fact_witness_rows(&graph, &HashMap::new(), &[], rows),
         Err(EmitRefusal::MissingEqualityIdentityContext { .. })

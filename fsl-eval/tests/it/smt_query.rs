@@ -18,12 +18,11 @@ use fsl_eval::smt::{
 };
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
-    CheckedGraph, CheckedTemporalClause, PackageDeclarations, TemporalProfile,
-};
+use fsl_semantics::check::{CheckedTemporalClause, PackageDeclarations, TemporalProfile};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
@@ -266,7 +265,11 @@ fn world_with_edited_graph(
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(&fsl_cst::ParserContext::new(), text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(
+            &fsl_cst::ParserContext::new(),
+            text,
+            fsl_cst::Limits::default(),
+        )
     })
     .expect("the operation clauses parse");
     let mut graph = PackageDeclarations::assemble(
@@ -622,6 +625,42 @@ const COUNTER_CONTRACT: &str = "pre CanInc using v on M::Counter::inc { self.val
 
 fn counter(profile: &str, formulas: &[&str]) -> World {
     counter_with(COUNTER_CONTRACT, profile, formulas)
+}
+
+/// Over `Counter` with the universe `[c]`, an initial state holding no
+/// object and `setTo(n: Integer)`: row 8 `no-instance` comes before row 9
+/// `object-lifecycle` and row 12 `parameter-domain`.
+#[trace("TC-900", "FR-315-AC-62")]
+#[test]
+fn no_instance_precedes_the_lifecycle_and_parameter_domain_rows() {
+    let document = document(
+        "Counter",
+        vec![field("Counter", "value", &ident("Level"), "required")],
+        vec![operation_with(
+            "Counter",
+            "setTo",
+            &[("n", "ix://filament/native/Integer".to_owned())],
+            None,
+            &["value"],
+            false,
+        )],
+    );
+    let world = world(
+        ("Counter", "c"),
+        &document,
+        "",
+        INFINITE,
+        &["always holds(c.value <= 3)"],
+        &[],
+    );
+    let refused = world
+        .query_with(&["c"], 0, SmtQueryKind::InductionBase { depth: 1 })
+        .expect_err("no key is admitted");
+    assert!(
+        matches!(refused, SmtEncodingRefusal::Refused(Refusal::NoInstance)),
+        "{refused:?}"
+    );
+    assert_eq!((refused.code(), refused.row()), (Some("no-instance"), 8));
 }
 
 #[trace("TC-1201", "FR-315-AC-33")]

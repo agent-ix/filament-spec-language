@@ -13,7 +13,9 @@ use super::wire::{
     CallLocation, Category, DeclarationKeyWire, Disposition, DocumentRefWire, Outcome, Stage,
 };
 use super::{NativeRunReadError, NativeRunResultError};
-use crate::model_check::counterexample::{ObservedTemporalCounterexample, ObservedTemporalKind};
+use crate::model_check::counterexample::{
+    CounterexampleKind, ObservedTemporalCounterexample, ObservedTemporalKind, UndefinedLocus,
+};
 use crate::proof_result::SettlementBasis;
 use crate::result::CauseCodecError;
 use crate::spine::{
@@ -24,6 +26,7 @@ use crate::spine::{
 };
 use fsl_eval::temporal::ObservedLocus;
 use fsl_eval::temporal::TemporalOutcome;
+use ix_trace_rs::implements;
 
 mod model_read;
 use crate::shared_wire::StateLocus;
@@ -31,12 +34,6 @@ pub use model_read::{ModelBindingRead, ModelStepRead, ModelTransitionRead};
 
 /// The largest integer RFC 8785 serializes exactly (FSpec's `Count` bound).
 const MAX_COUNT: u64 = 9_007_199_254_740_991;
-
-fn optional_counterexample<'de, D: serde::Deserializer<'de>>(
-    decoder: D,
-) -> Result<Option<CounterexampleRead>, D::Error> {
-    fsl_foundation::serde_object::from_object(decoder).map(Some)
-}
 
 /// The incomplete limit a window aggregate reports (FR-194).
 pub(crate) const MAX_WINDOW_VALUES: &str = "max_window_values";
@@ -201,7 +198,7 @@ pub(super) enum CounterexampleWire {
 #[derive(Serialize)]
 pub(super) struct ObservedCounterexampleWire {
     trace: &'static str,
-    kind: CounterexampleKindWire,
+    kind: CounterexampleKindRead,
     initial_state: (),
     prefix: Vec<StepWire>,
     #[serde(rename = "loop")]
@@ -211,42 +208,6 @@ pub(super) struct ObservedCounterexampleWire {
     interval: Option<IntervalWire>,
     trace_position: u64,
 }
-
-#[derive(Serialize)]
-#[serde(untagged)]
-enum CounterexampleKindWire {
-    Formula(&'static str),
-    Undefined(EnvelopeWire),
-}
-
-#[derive(Serialize)]
-struct EnvelopeWire {
-    #[serde(rename = "type")]
-    envelope: &'static str,
-    #[serde(rename = "where")]
-    point: WhereWire,
-    cause: &'static str,
-}
-
-#[derive(Serialize)]
-struct WhereWire {
-    position: u64,
-    document: DocumentRefWire,
-    locus: LocusWire,
-}
-
-/// The undefined expression's locus: a `holds` atom by its formula node, the
-/// `on each` activation guard, or a capture's initializer by its name.
-#[derive(Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum LocusWire {
-    FormulaNode(usize),
-    Guard(&'static str),
-    Capture(String),
-}
-
-/// The `guard` locus value: the clause's one `on each` guard.
-pub(crate) const ON_EACH: &str = "on-each";
 
 /// One counterexample step: a snapshot by its labels, or a record sample by
 /// its index in the trace (FR-330-AC-18), with no value.
@@ -326,11 +287,7 @@ pub(crate) fn replay_outcome_wire(outcome: &TemporalOutcome) -> Result<Value, Ca
 
 /// The FR-352 spelling for a replay parity's observed-evaluation locus.
 pub(crate) fn replay_locus_wire(locus: &ObservedLocus) -> Result<Value, CauseCodecError> {
-    let wire = match locus {
-        ObservedLocus::Atom(atom) => LocusWire::FormulaNode(atom.index()),
-        ObservedLocus::Activation => LocusWire::Guard(ON_EACH),
-        ObservedLocus::Capture(name) => LocusWire::Capture(name.clone()),
-    };
+    let wire = UndefinedLocusRead::from(locus);
     Ok(serde_json::to_value(wire)?)
 }
 
@@ -357,24 +314,22 @@ fn counterexample_wire(
     let loop_steps = prefix.split_off(split);
     let position = counterexample.trace_position.index();
     let kind = match (&counterexample.kind, reason) {
-        (ObservedTemporalKind::Formula, None) => CounterexampleKindWire::Formula("formula"),
+        (ObservedTemporalKind::Formula, None) => {
+            CounterexampleKindRead::Formula(FormulaTag::Formula)
+        }
         (ObservedTemporalKind::UndefinedEvaluation { locus, .. }, Some(cause)) => {
             let document = usize::try_from(position)
                 .ok()
                 .and_then(|index| counterexample.prefix.get(index))
                 .ok_or(NativeRunResultError::Counterexample)?;
-            CounterexampleKindWire::Undefined(EnvelopeWire {
-                envelope: "undefined-evaluation",
-                point: WhereWire {
+            CounterexampleKindRead::Undefined(UndefinedEnvelope {
+                envelope: EnvelopeTag::UndefinedEvaluation,
+                point: UndefinedPoint::Observed {
                     position,
                     document: DocumentRefWire::from(&document.document),
-                    locus: match locus {
-                        ObservedLocus::Atom(atom) => LocusWire::FormulaNode(atom.index()),
-                        ObservedLocus::Activation => LocusWire::Guard(ON_EACH),
-                        ObservedLocus::Capture(name) => LocusWire::Capture(name.clone()),
-                    },
+                    locus: locus.into(),
                 },
-                cause,
+                cause: cause.to_owned(),
             })
         }
         _ => return Err(NativeRunResultError::Counterexample),
@@ -395,8 +350,10 @@ fn counterexample_wire(
             interval: counterexample.interval.map(|interval| IntervalWire {
                 lower: interval.lower().to_string(),
                 upper: match interval.upper() {
-                    fsl_foundation::bound::TemporalUpper::Finite(upper) => upper.to_string(),
-                    fsl_foundation::bound::TemporalUpper::Open => "*".to_owned(),
+                    filament_semantic_value::bound::TemporalUpper::Finite(upper) => {
+                        upper.to_string()
+                    }
+                    filament_semantic_value::bound::TemporalUpper::Open => "*".to_owned(),
                 },
             }),
             trace_position: position,
@@ -544,6 +501,49 @@ impl From<&TemporalIndeterminateReason> for ReasonWire {
     }
 }
 
+/// The model arm of `counterexample`, whose kind is `formula` when `reason`
+/// is `None` and else the undefined-evaluation envelope of that reason. The
+/// model encoder spells the behaviour; an authored clause's envelope names
+/// the clause expression, not an item claim, so it is spelled here.
+#[implements("FR-330-AC-21")]
+fn model_wire(
+    counterexample: &crate::ModelClauseCounterexample,
+    reason: Option<&'static str>,
+) -> Result<serde_json::Value, NativeRunResultError> {
+    let encode = |counterexample| {
+        crate::outcome::model_clause_wire(counterexample)
+            .map_err(|_| NativeRunResultError::Counterexample)
+    };
+    let evaluation = match (&counterexample.behaviour.kind, reason) {
+        (CounterexampleKind::Formula, None) => return encode(counterexample),
+        (CounterexampleKind::UndefinedEvaluation(evaluation), Some(reason))
+            if crate::undefined_reason(&evaluation.cause) == reason =>
+        {
+            evaluation
+        }
+        _ => return Err(NativeRunResultError::Counterexample),
+    };
+    let locus = match &evaluation.site.locus {
+        UndefinedLocus::Atom(atom) => UndefinedLocusRead::FormulaNode(atom.index()),
+        UndefinedLocus::Activation => UndefinedLocusRead::Guard(GuardRead::OnEach),
+        UndefinedLocus::Capture(name) => UndefinedLocusRead::Capture(name.clone()),
+        _ => return Err(NativeRunResultError::Counterexample),
+    };
+    let mut behaviour = counterexample.clone();
+    behaviour.behaviour.kind = CounterexampleKind::Formula;
+    let mut wire = encode(&behaviour)?;
+    wire["kind"] = serde_json::to_value(CounterexampleKindRead::Undefined(UndefinedEnvelope {
+        envelope: EnvelopeTag::UndefinedEvaluation,
+        point: UndefinedPoint::Model {
+            position: evaluation.site.position,
+            state_key: StateLocus::from(&evaluation.site.state_key),
+            locus,
+        },
+        cause: crate::undefined_reason(&evaluation.cause).to_owned(),
+    }))?;
+    Ok(wire)
+}
+
 /// The counterexample at `at` the report holds, in its wire spelling.
 fn checked_counterexample(
     counterexample: Option<&crate::ClauseRunCounterexample>,
@@ -559,18 +559,19 @@ fn checked_counterexample(
             counterexample_wire(counterexample, reason)
         }
         crate::ClauseRunCounterexample::Model(counterexample) => {
-            if counterexample.trace_position.index() != at || reason.is_some() {
+            if counterexample.trace_position.index() != at {
                 return Err(NativeRunResultError::Counterexample);
             }
-            let mut wire = crate::outcome::model_clause_wire(counterexample)
-                .map_err(|_| NativeRunResultError::Counterexample)?;
+            let mut wire = model_wire(counterexample, reason)?;
             wire["trace_position"] = serde_json::Value::from(at);
             wire["interval"] =
                 serde_json::to_value(counterexample.interval.map(|interval| IntervalWire {
                     lower: interval.lower().to_string(),
                     upper: match interval.upper() {
-                        fsl_foundation::bound::TemporalUpper::Finite(upper) => upper.to_string(),
-                        fsl_foundation::bound::TemporalUpper::Open => "*".to_owned(),
+                        filament_semantic_value::bound::TemporalUpper::Finite(upper) => {
+                            upper.to_string()
+                        }
+                        filament_semantic_value::bound::TemporalUpper::Open => "*".to_owned(),
                     },
                 }))?;
             Ok(CounterexampleWire::Model(wire))
@@ -645,9 +646,7 @@ pub(super) fn verdict_wire(
             (
                 TemporalWire::Undefined {
                     position: *at,
-                    counterexample: counterexample
-                        .map(|_| checked(*at, Some(reason)))
-                        .transpose()?,
+                    counterexample: Some(checked(*at, Some(reason))?),
                 },
                 Some(Outcome::undefined(reason)),
             )
@@ -773,9 +772,9 @@ pub enum TemporalRecord {
     Undefined {
         /// The first undefined position.
         position: u64,
-        /// The observed-arm evidence, absent for a reconstructed model trace.
-        #[serde(default, deserialize_with = "optional_counterexample")]
-        counterexample: Option<CounterexampleRead>,
+        /// The observed-arm or model-arm evidence.
+        #[serde(deserialize_with = "fsl_foundation::serde_object::from_object")]
+        counterexample: CounterexampleRead,
     },
     /// A window aggregate held fewer values than its `min_count`.
     InsufficientData {
@@ -1055,8 +1054,7 @@ impl TemporalRecord {
     /// `condition-refused`, whose outcome carries the refusal record, and
     /// `incomplete`, whose FR-100 outcome carries the limit kind only, not
     /// the budget's counters. A family undefined cause restores with an
-    /// empty `fields`: the outcome carries its reason only. An unwitnessed
-    /// model undefined row also returns `None`: its reason is in `outcome`.
+    /// empty `fields`: the outcome carries its reason only.
     #[ix_trace_rs::string_edge]
     pub fn verdict(&self) -> Option<TemporalVerdict> {
         Some(match self {
@@ -1068,7 +1066,7 @@ impl TemporalRecord {
                 counterexample,
             } => TemporalVerdict::Undefined {
                 at: *position,
-                cause: undefined_cause(counterexample.as_ref()?.undefined_reason()?)?,
+                cause: undefined_cause(counterexample.undefined_reason()?)?,
             },
             Self::InsufficientData {
                 position,
@@ -1387,38 +1385,42 @@ enum TraceArm {
     Model,
 }
 
-#[derive(Debug, Deserialize)]
+/// The `counterexample.kind` member, as written and as read.
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(untagged)]
 enum CounterexampleKindRead {
     Formula(FormulaTag),
-    Undefined(EnvelopeRead),
+    Undefined(UndefinedEnvelope),
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum FormulaTag {
     Formula,
 }
 
-#[derive(Debug, Deserialize)]
+/// FSpec FR-364's undefined-evaluation envelope, as written and as read.
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct EnvelopeRead {
+struct UndefinedEnvelope {
     #[serde(rename = "type")]
     envelope: EnvelopeTag,
     #[serde(rename = "where")]
-    point: WhereRead,
+    point: UndefinedPoint,
     cause: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum EnvelopeTag {
     UndefinedEvaluation,
 }
 
-#[derive(Debug, Deserialize)]
+/// The envelope's `where`: a supplied position by its document, or a model
+/// state by its key.
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(untagged, deny_unknown_fields)]
-enum WhereRead {
+enum UndefinedPoint {
     Observed {
         position: u64,
         document: DocumentRefWire,
@@ -1431,7 +1433,7 @@ enum WhereRead {
     },
 }
 
-impl WhereRead {
+impl UndefinedPoint {
     fn locus(&self) -> &UndefinedLocusRead {
         match self {
             Self::Observed { locus, .. } | Self::Model { locus, .. } => locus,
@@ -1452,8 +1454,10 @@ impl WhereRead {
     }
 }
 
-/// The undefined-evaluation envelope's `locus` as read: exactly one member.
-#[derive(Debug, Deserialize, Eq, PartialEq)]
+/// The undefined-evaluation envelope's `locus`, exactly one member: a `holds`
+/// atom by its formula node, the `on each` activation guard, or a capture's
+/// initializer by its name.
+#[derive(Debug, Deserialize, Serialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum UndefinedLocusRead {
     /// A `holds` atom, by the checked clause's formula node index.
@@ -1464,8 +1468,18 @@ pub enum UndefinedLocusRead {
     Capture(String),
 }
 
+impl From<&ObservedLocus> for UndefinedLocusRead {
+    fn from(locus: &ObservedLocus) -> Self {
+        match locus {
+            ObservedLocus::Atom(atom) => Self::FormulaNode(atom.index()),
+            ObservedLocus::Activation => Self::Guard(GuardRead::OnEach),
+            ObservedLocus::Capture(name) => Self::Capture(name.clone()),
+        }
+    }
+}
+
 /// The `guard` locus value.
-#[derive(Debug, Deserialize, Eq, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, Eq, PartialEq)]
 pub enum GuardRead {
     /// The clause's one `on each` guard.
     #[serde(rename = "on-each")]
@@ -1697,17 +1711,17 @@ fn validate_counterexample(
                 ));
             }
             let point_matches = match &envelope.point {
-                WhereRead::Observed { document, .. } if !model => counterexample
+                UndefinedPoint::Observed { document, .. } if !model => counterexample
                     .prefix
                     .last()
                     .and_then(StepRead::typed)
                     .is_some_and(|found| found == document.typed()),
-                WhereRead::Model { state_key, .. } if model => counterexample
+                UndefinedPoint::Model { state_key, .. } if model => counterexample
                     .prefix
                     .last()
                     .and_then(StepRead::model)
                     .is_none_or(|step| &step.post_state == state_key),
-                WhereRead::Observed { .. } | WhereRead::Model { .. } => false,
+                UndefinedPoint::Observed { .. } | UndefinedPoint::Model { .. } => false,
             };
             if envelope.point.position() != position || !point_matches {
                 return Err(invalid(
@@ -1956,9 +1970,7 @@ pub(super) fn validate_temporal(
                     "unknown undefined reason",
                 ));
             }
-            if let Some(counterexample) = counterexample {
-                validate_counterexample(counterexample, *position, Some(reason))?;
-            }
+            validate_counterexample(counterexample, *position, Some(reason))?;
             Row {
                 category: Category::Violation,
                 truth: Some(false),

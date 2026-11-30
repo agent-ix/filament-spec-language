@@ -6,7 +6,8 @@ use crate::checked_v2::V2ReadRefusal;
 use filament_contract_model::{CheckedPackageRefusalCause, CheckedPackageRefusalCode};
 use filament_semantic_value::checking::CheckMode;
 
-pub(in crate::emit::tests) const PROFILES_W: &str = "profile P = \"filament.protocol.finite-global/v1\";\n\
+pub(in crate::emit::tests) const PROFILES_W: &str =
+    "profile P = \"filament.protocol.finite-global/v1\";\n\
                         profile T = \"filament.temporal.event-position.false-extension/v1\";\n";
 /// W's order, payment, shipment and refund domain, using the test domain's
 /// existing semantic-IR envelope and object declaration shape.
@@ -1162,7 +1163,8 @@ fn a_canonical_relationship_binds_through_real_model_intake() {
     }
 }
 
-pub(in crate::emit::tests) const TIMED_PROFILES_W: &str = "profile P = \"filament.protocol.finite-global/v1\";\n\
+pub(in crate::emit::tests) const TIMED_PROFILES_W: &str =
+    "profile P = \"filament.protocol.finite-global/v1\";\n\
                          profile T = \"filament.temporal.event-position.false-extension/v1\";\n";
 /// The v2 checked-package event-position clock the timed TC-134 fixture
 /// selects for its temporal declarations.
@@ -1172,13 +1174,11 @@ pub(in crate::emit::tests) fn tc134_clock() -> filament_contract_model::ClockCon
     }
 }
 
-fn tc134_timed_graph() -> fsl_semantics::check::CheckedGraph {
+fn tc134_timed_graph() -> fsl_semantics::CheckedGraph {
     tc134_timed_graph_with(|source| source)
 }
 
-fn tc134_timed_graph_with(
-    edit: impl FnOnce(String) -> String,
-) -> fsl_semantics::check::CheckedGraph {
+fn tc134_timed_graph_with(edit: impl FnOnce(String) -> String) -> fsl_semantics::CheckedGraph {
     let domain = document();
     let packages =
         fsl_semantics::model::intake::package_input([domain.as_slice()]).expect("model intake");
@@ -1204,7 +1204,7 @@ fn tc134_timed_graph_with(
 /// One clock selection per clock-reading declaration of `graph`, including
 /// temporal clauses, awaits and `compensate` windows.
 pub(in crate::emit::tests) fn tc134_selections(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
 ) -> Vec<crate::emit::TemporalClockSelection> {
     let source = graph.source().clone();
     let mut selections = Vec::new();

@@ -14,8 +14,9 @@ use super::{CompleteCode, CompleteDiagnostic, ExtensionForms, ParsedSource, Pars
 use crate::lexer::Limits;
 use crate::token::{Kind, LexError};
 use filament_exact::Cancel;
+use filament_semantic_value::selection::valid_selection_identity;
 use fsl_foundation::selection::{
-    ImportSelection, ModelSelection, ProfileSelection, SourceSelections, valid_selection_identity,
+    AuthoredProfileSelection, ImportSelection, ModelSelection, SourceSelections,
 };
 use fsl_foundation::{Phase, Source, Span, SyntaxLimit};
 use ix_trace_rs::implements;
@@ -249,12 +250,7 @@ fn format_expected(
     format!("expected {}", alternatives.join(" or "))
 }
 
-#[implements(
-    "FR-762-AC-7",
-    "NFR-141-AC-8",
-    "NFR-141-AC-9",
-    "NFR-141-AC-10"
-)]
+#[implements("FR-762-AC-7", "NFR-141-AC-8", "NFR-141-AC-9", "NFR-141-AC-10")]
 #[ix_trace_rs::string_edge]
 pub(super) fn parse(
     source: Source,
@@ -447,10 +443,12 @@ pub(super) fn parse(
 
 /// The unit's header selections in source order, as a refusal names them.
 fn selection_summary(selections: &SourceSelections) -> String {
-    let profiles = selections
-        .profiles
-        .iter()
-        .map(|selection| format!("profile {} = \"{}\"", selection.alias, selection.identity));
+    let profiles = selections.profiles.iter().map(|selection| {
+        format!(
+            "profile {} = \"{}\"",
+            selection.selection.alias, selection.selection.identity
+        )
+    });
     let imports = selections
         .imports
         .iter()
@@ -870,8 +868,7 @@ fn parse_with_declaration_recovery(
                             spelling: ";".into(),
                         },
                     );
-                    let mut retry =
-                        Engine::new(grammar, reserved_words, &inserted, limits, cancel);
+                    let mut retry = Engine::new(grammar, reserved_words, &inserted, limits, cancel);
                     if let Outcome::Match(_) = retry.production(Production::CompleteUnit, 0) {
                         let span = failure_span(source, &tokens, failure.position);
                         let expected = failure.expected.joined_descriptions();
@@ -1595,9 +1592,11 @@ fn extract_selections(
                     continue;
                 };
                 match profile_identity(captured.identity) {
-                    Ok(identity) => selections.profiles.push(ProfileSelection {
-                        alias: alias.spelling.to_string(),
-                        identity,
+                    Ok(identity) => selections.profiles.push(AuthoredProfileSelection {
+                        selection: filament_semantic_value::selection::ProfileSelection {
+                            alias: alias.spelling.to_string(),
+                            identity,
+                        },
                         span: node.span,
                         identity_span: captured.identity.span,
                     }),

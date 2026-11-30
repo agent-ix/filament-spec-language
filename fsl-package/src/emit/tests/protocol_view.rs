@@ -12,18 +12,19 @@ use filament_contract_model::{
 use fsl_semantics::check::{CheckedProtocol, EdgeKind as InEdge, Port as InPort};
 
 use super::protocol_requirements::fixture_w::{
-    TIMED_PROFILES_W, W, document, tc134_clock, tc134_selections, tc134_source,
+    document, tc134_clock, tc134_selections, tc134_source, TIMED_PROFILES_W, W,
 };
 use super::*;
 use crate::protocol_view::{
-    AwaitAnchor, AwaitAnchorKind, ChannelOrdering, ChoiceVisibility, ControlBody, ControlOperation,
-    Delivery, FifoKey, LossSelector, Overflow, QueueCapacity, Scheduling, ViewRefusal,
     attempts_maximum, attempts_over, await_anchor, binder, causal_relation, channel_connection,
     channel_endpoints, channel_ordering, choice_visibility, control_operation, declaration,
     delivery, dependency, fifo_key, locus, operation_identity, owner_model,
     protocol_execution_view, protocol_view, queue_capacity, queue_channel, queue_overflow,
-    relation_over, selection, source, temporal_binding,
+    relation_over, selection, source, temporal_binding, AwaitAnchor, AwaitAnchorKind,
+    ChannelOrdering, ChoiceVisibility, ControlBody, ControlOperation, Delivery, FifoKey, Overflow,
+    QueueCapacity, Scheduling, ViewRefusal,
 };
+use filament_semantic_value::protocol::LossSelector;
 
 /// The TC-134 workflow plus an `await` anchored at an event, so every edge
 /// rule of FSpec FR-464 has an edge.
@@ -175,7 +176,8 @@ fn emitted_name(
             .expect("an ancestor control");
         if !matches!(
             held.kind,
-            fsl_forms::ProtocolNodeKind::Branch | fsl_forms::ProtocolNodeKind::Case
+            filament_semantic_value::protocol::ProtocolNodeKind::Branch
+                | filament_semantic_value::protocol::ProtocolNodeKind::Case
         ) {
             out.push(segment.clone());
         }
@@ -234,7 +236,7 @@ fn derived_pairs(package: &CheckedPackageV2) -> Vec<Pair> {
 /// control before the controls it holds, the cases and branches in label
 /// order, the `branch` and `case` positions themselves omitted.
 fn in_process_layout(protocol: &CheckedProtocol) -> Vec<Vec<String>> {
-    use fsl_forms::ProtocolNodeKind as Kind;
+    use filament_semantic_value::protocol::ProtocolNodeKind as Kind;
     let tree = &protocol.controls;
     let mut layout = Vec::new();
     let mut pending = vec![tree.root().expect("a run root").node];
@@ -356,11 +358,10 @@ fn the_protocol_view_lists_the_nodes_the_checked_clause_rebuilds() {
         protocol.channels.len(),
         "one queue per channel"
     );
-    assert!(
-        view.queues()
-            .iter()
-            .all(|id| node(package, id).declaration.is_none())
-    );
+    assert!(view
+        .queues()
+        .iter()
+        .all(|id| node(package, id).declaration.is_none()));
     assert_eq!(
         sorted(names(view.compensations())),
         sorted(
@@ -941,8 +942,8 @@ fn the_channel_and_queue_views_return_delivery_and_capacity() {
     assert_eq!(
         (held.delivery, &held.capacity),
         (
-            fsl_forms::ChannelDelivery::AtLeastOnce,
-            &fsl_forms::ChannelCapacity::Literal(4)
+            filament_semantic_value::protocol::ChannelDelivery::AtLeastOnce,
+            &filament_semantic_value::protocol::ChannelCapacity::Literal(4)
         ),
         "the value the checked clause holds in memory"
     );
@@ -1098,7 +1099,7 @@ fn an_interval_channel_emits_and_reads_back_its_delivery_premise() {
     );
     assert_eq!(
         fixture.protocol.channels[0].delivery,
-        fsl_forms::ChannelDelivery::Between { lower: 0, upper: 3 }
+        filament_semantic_value::protocol::ChannelDelivery::Between { lower: 0, upper: 3 }
     );
     let fsl_charge = by_name(&fixture.fsl_read, "Charges");
     assert_eq!(
@@ -1250,7 +1251,7 @@ fn the_execution_view_reads_attempt_facts_from_package_nodes() {
     assert_eq!(*ordering, None);
     assert!(execution.controls.iter().any(|control| {
         control.operation == ControlOperation::Parallel
-            && control.memory == Some(fsl_foundation::MemoryModelName::Tso)
+            && control.memory == Some(filament_semantic_value::memory::MemoryModelName::Tso)
     }));
 }
 

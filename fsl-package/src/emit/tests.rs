@@ -17,18 +17,19 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
     CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
 };
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_forms::{
     BinaryOperator, BuiltinType, DeclarationSpans, Expression, ExpressionSpans,
     FunctionDeclaration, TypeForm,
 };
-use fsl_foundation::source::provenance::{OccurrenceKey, RawSourceRef, SourceRegion};
+use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
+use fsl_semantics::check::wire_id::WireGraph;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::check::SemanticCheckRefusal;
-use fsl_semantics::check::wire_id::WireGraph;
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::value::{DefinitionRole, always_roles, native_diagnostics_catalog};
+use fsl_semantics::value::{always_roles, native_diagnostics_catalog, DefinitionRole};
 use ix_trace_rs::trace;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::*;
 
@@ -43,7 +44,7 @@ mod tc235_k2;
 fn node_id(key: impl std::borrow::Borrow<NodeKey>) -> CheckedNodeId {
     fsl_semantics::check::wire_id::structural_id(key.borrow())
 }
-use crate::checked_v2::{Read, V2ReadLimits, read_v2};
+use crate::checked_v2::{read_v2, Read, V2ReadLimits};
 
 mod abstraction;
 mod admission_corpus;
@@ -227,18 +228,18 @@ fn h() -> FunctionDeclaration {
     )
 }
 
-fn graph_of(functions: Vec<FunctionDeclaration>) -> fsl_semantics::check::CheckedGraph {
+fn graph_of(functions: Vec<FunctionDeclaration>) -> fsl_semantics::CheckedGraph {
     graph_of_named("pkg", functions)
 }
 
 fn graph_of_named(
     package_name: &str,
     functions: Vec<FunctionDeclaration>,
-) -> fsl_semantics::check::CheckedGraph {
+) -> fsl_semantics::CheckedGraph {
     let mut declarations = PackageDeclarations::new(
         source(),
         package_name,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     declarations.functions = functions;
     declarations
@@ -275,8 +276,11 @@ fn tree() -> CheckedPackage {
         [],
     )
     .expect("FR-143 admits Tree");
-    let mut declarations =
-        PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source(),
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.types = types;
     CheckedPackage::link(
         declarations
@@ -511,12 +515,10 @@ fn operand_slot_numbering_visits_only_identity_paths_in_canonical_order() {
         authored["semantic_graph"]["operand_rows"],
         serde_json::to_value(expected_rows).unwrap()
     );
-    assert!(
-        !authored["semantic_graph"]["operand_rows"][0]
-            .as_array()
-            .unwrap()
-            .contains(&json!(99))
-    );
+    assert!(!authored["semantic_graph"]["operand_rows"][0]
+        .as_array()
+        .unwrap()
+        .contains(&json!(99)));
     fsl_semantics::check::wire_id::resolve_operand_slots(&mut authored).unwrap();
     assert_eq!(authored, original);
 }
@@ -1014,8 +1016,11 @@ pub(super) fn nodes(wire: &Value) -> &[Value] {
 #[test]
 fn a_function_identity_survives_emission_and_the_i2_read() {
     let checked = |functions| {
-        let mut declarations =
-            PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+        let mut declarations = PackageDeclarations::new(
+            source(),
+            "pkg",
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        );
         declarations.functions = functions;
         declarations
             .check(
@@ -1116,12 +1121,10 @@ fn a_law_names_its_definition_by_authority_and_identity() {
         assert_eq!(law["role"], json!("ieee_profile"));
         assert_eq!(law["definition"], ieee);
     }
-    assert!(
-        wire["lock"]["definition_selections"]
-            .as_array()
-            .unwrap()
-            .contains(&ieee)
-    );
+    assert!(wire["lock"]["definition_selections"]
+        .as_array()
+        .unwrap()
+        .contains(&ieee));
 }
 
 /// FR-517-AC-20: `sum<F>` over `Float64[nearest-even]` with the IEEE profile
@@ -1620,8 +1623,11 @@ fn declared_types(
     enums: Vec<fsl_semantics::check::EnumBinding>,
     functions: Vec<FunctionDeclaration>,
 ) -> CheckedPackage {
-    let mut declarations =
-        PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source(),
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.types = point_and_pair_types();
     declarations.enums = enums;
     declarations.functions = functions;
@@ -1750,11 +1756,9 @@ fn a_declaration_without_its_occurrence_is_omitted() {
             cause: OmissionCause::DeclarationOccurrenceMismatch,
         }]
     );
-    assert!(
-        !omitted
-            .iter()
-            .any(|omission| omission.node == node_id(tuple.key()))
-    );
+    assert!(!omitted
+        .iter()
+        .any(|omission| omission.node == node_id(tuple.key())));
 }
 
 /// A type declared by hand carries no span of its name (only the FR-091
@@ -1783,8 +1787,11 @@ fn a_declared_name_segment_that_is_no_identifier_refuses_by_that_segment() {
         [],
     )
     .expect("the environment admits the shape");
-    let mut declarations =
-        PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source(),
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.types = types;
     let refusals = declarations
         .check(
@@ -1989,12 +1996,10 @@ fn enum_declaration_and_member_nodes_are_written() {
         ready_node["body"]["members"][1]["value"]["target"], ready_member["node_id"],
         "ready's body is the Ready member node"
     );
-    assert!(
-        ready_member["occurrences"]
-            .as_array()
-            .unwrap()
-            .contains(&json!({"role": "expression", "ordinal": 0}))
-    );
+    assert!(ready_member["occurrences"]
+        .as_array()
+        .unwrap()
+        .contains(&json!({"role": "expression", "ordinal": 0})));
     for member in members {
         assert_eq!(member["semantic_type"], declaration["node_id"]);
         assert_eq!(member["dependencies"], json!([declaration["node_id"]]));
@@ -2063,14 +2068,17 @@ fn a_recursion_group_holding_an_application_is_written() {
 #[trace("FR-093-AC-7", "TC-416")]
 #[test]
 fn an_empty_package_refuses_during_check() {
-    let refusals =
-        PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default())
-            .check(
-                CheckMode::Linked,
-                CheckingLimits::default(),
-                &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-            )
-            .expect_err("an empty package has no graph to emit");
+    let refusals = PackageDeclarations::new(
+        source(),
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    )
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+    )
+    .expect_err("an empty package has no graph to emit");
     assert!(matches!(
         refusals.as_slice(),
         [SemanticCheckRefusal { cause, .. }]
@@ -2464,11 +2472,11 @@ fn call_source() -> RawSourceRef {
 }
 
 /// `functions`, checked (not yet linked) against [`call_source`].
-fn checked_call_package(functions: Vec<FunctionDeclaration>) -> fsl_semantics::check::CheckedGraph {
+fn checked_call_package(functions: Vec<FunctionDeclaration>) -> fsl_semantics::CheckedGraph {
     let mut declarations = PackageDeclarations::new(
         call_source(),
         "pkg",
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     declarations.functions = functions;
     declarations
@@ -2483,7 +2491,7 @@ fn checked_call_package(functions: Vec<FunctionDeclaration>) -> fsl_semantics::c
 /// The call node's own key and (identity, role, ordinal) occurrence,
 /// resolved against `checked`.
 fn call_identity_and_location(
-    checked: &fsl_semantics::check::CheckedGraph,
+    checked: &fsl_semantics::CheckedGraph,
 ) -> (NodeKey, Origin, Location) {
     let identity = checked
         .semantic_graph()
@@ -2628,8 +2636,11 @@ fn generated_nodes_are_placed_at_their_enclosing_declaration() {
         fsl_foundation::SourceIdentity::new("a", "u"),
         INT_TEXT,
     );
-    let mut declarations =
-        PackageDeclarations::new(source, "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source,
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.functions = vec![inc_read_from_text()];
     let package = CheckedPackage::link(
         declarations
@@ -2793,7 +2804,7 @@ pub(super) fn source_metre_units() -> (
 /// admitted under their recomputed keys, and the `metre` key.
 fn metre_units_owned_by(owner: Value) -> (filament_semantic_value::quantity::UnitTable, NodeKey) {
     use fsl_semantics::value::{
-        DimensionPreimage, NodeOwner, OwnerSelection, UnitPreimage, admit_unit_graph,
+        admit_unit_graph, DimensionPreimage, NodeOwner, OwnerSelection, UnitPreimage,
     };
     let length = DimensionPreimage::from_json(json!({
         "version": "filament.dimension-node/v1",
@@ -2847,8 +2858,11 @@ pub(super) fn q_and_t_package_over(
         None,
         Expression::binary(BinaryOperator::Equal, square(), square()),
     );
-    let mut declarations =
-        PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source(),
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.types = TypeEnvironment::default().with_units(units);
     declarations.aliases = vec![("Length".to_owned(), ValueType::Quantity(metre))];
     declarations.functions = vec![q, t()];
@@ -3818,7 +3832,7 @@ fn dependency(name: &str) -> CheckedPackage {
     CheckedPackage::link(graph_of_named(name, vec![t_read_from_text()]))
 }
 
-fn root_graph() -> fsl_semantics::check::CheckedGraph {
+fn root_graph() -> fsl_semantics::CheckedGraph {
     graph_of(vec![f()])
 }
 
@@ -3952,14 +3966,13 @@ fn the_lock_records_direct_imports_and_derives_the_closure() {
         written["lock"]["dependency_selections"][0]["identity"],
         "test/b"
     );
-    assert!(
-        written["lock"]["dependency_selections"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|selection| selection["identity"] != "test/c"
-                && selection["identity"] != "test/units")
-    );
+    assert!(written["lock"]["dependency_selections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(
+            |selection| selection["identity"] != "test/c" && selection["identity"] != "test/units"
+        ));
 }
 
 #[trace("FSpec-FR-307-AC-7", "FSpec-TC-227")]
@@ -4205,12 +4218,13 @@ fn e4_refuses_a_conflicting_diamond() {
 /// inheriting `attemptUpdate` (FR-114-AC-4).
 fn config_version_model(with_sub: bool) -> fsl_semantics::model::intake::SelectedModel {
     use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::domain_package::{
-        DomainPackage, DomainPackageRecord, DomainPackageRef, FieldMemberRecord, Multiplicity,
-        NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord, ValueTypeRef,
+        DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, NativeValueType,
+        ObjectTypeRecord, OperationEffect, OperationMemberRecord, ValueTypeRef,
     };
-    use fsl_semantics::model::normalize::{NormalizeOutcome, normalize};
+    use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
 
     let key = |name: &str| DeclarationKey {
         package: "example/config-version".to_owned(),
@@ -4314,7 +4328,7 @@ const VERSION_UNCHANGED: &str =
 fn check_attempt_unit(
     unit: &str,
     with_sub: bool,
-) -> Result<fsl_semantics::check::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "test:qsl-309"),
@@ -5402,13 +5416,11 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
         selected_time_nodes(&forward_nodes),
         selected_time_nodes(&self_nodes)
     );
-    assert!(
-        self_wire["semantic_graph"]["nodes"]
-            .as_array()
-            .expect("the source package nodes")
-            .iter()
-            .all(|node| node["semantic_form"] != "quantity")
-    );
+    assert!(self_wire["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("the source package nodes")
+        .iter()
+        .all(|node| node["semantic_form"] != "quantity"));
 
     if !include_negative_controls {
         return;
@@ -5472,8 +5484,8 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
                 && node["body"].to_string().contains("acme/rpc")
         })
         .expect("the rpc-to-clock equivalence row");
-    inconsistent_cycle["semantic_graph"]["nodes"][clock_equivalence_position]["body"]["root_scale"] =
-        json!({"numerator": "999", "denominator": "1"});
+    inconsistent_cycle["semantic_graph"]["nodes"][clock_equivalence_position]["body"]
+        ["root_scale"] = json!({"numerator": "999", "denominator": "1"});
     let mutated_cycle_node =
         inconsistent_cycle["semantic_graph"]["nodes"][clock_equivalence_position].clone();
     let bytes = quire_canonical::to_vec(&inconsistent_cycle, ceiling().canonical())

@@ -3,9 +3,11 @@
 //! to SG-3 on real complete-V1 source through `fsl_cst::parse` and
 //! `build_unit` (TC-590 step 1 and 2's syntax half).
 
+use filament_semantic_value::fairness::FairnessKind;
+use filament_semantic_value::temporal::TemporalOperator;
 use fsl_forms::{
-    build_unit, DeclarationForm, ExpressionForm, FairnessKind, StateGraphClaimForm,
-    StateGraphClaimKind, StateGraphPredicateForm, TemporalOperator,
+    build_unit, DeclarationForm, ExpressionForm, StateGraphClaimForm, StateGraphClaimKind,
+    StateGraphPredicateForm,
 };
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
@@ -16,7 +18,8 @@ const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
 fn build(declaration: &str) -> (String, StateGraphClaimForm) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{HEADER}{declaration}\n");
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -294,7 +297,8 @@ fn a_predicate_that_derives_as_an_expression_is_read_as_one() {
 fn error_offset(declaration: &str) -> (String, usize) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{HEADER}{declaration}\n");
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

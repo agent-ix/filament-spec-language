@@ -11,14 +11,15 @@
 
 use filament_exact::{NodeKey, Origin, Role};
 use filament_semantic_value::fairness::FairnessConstraint;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::node_wire::{node_key_from_json, node_key_to_json, NodeWireError};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use serde_json::{json, Map, Value};
 
 use super::declaration::SlotRole;
 use super::json::{array, canonical_text, check_members, count, object, require, string, Fault};
 use crate::proof_result::child;
 use fsl_package::ObligationIdentity;
+use ix_trace_rs::implements;
 
 /// FR-290's closed capability-kind vocabulary (`filament.capability-kind/v1`).
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -281,7 +282,8 @@ impl ItemKey {
     /// The FR-201 obligation identity of the item: its claim node and
     /// occurrence ordinal. The model owning the claim is not on the wire, so
     /// the subject member carries it.
-    pub fn identity(&self) -> ObligationIdentity {
+    #[implements("FR-201-AC-87")]
+    pub fn identity(&self) -> Result<ObligationIdentity, fsl_package::ObligationIdentityError> {
         ObligationIdentity::from_claim_occurrence(&self.claim)
     }
 }

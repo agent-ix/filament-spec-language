@@ -6,18 +6,19 @@
 
 use std::collections::BTreeSet;
 
+use filament_checked::model::probabilistic::DelayDistribution;
 use filament_exact::{Cancel, CancelCause, ValueType};
 use fsl_eval::simulation::model::{
-    en5_admission, workload_mean_time, Admission, ClaimForm, DelayClass, ModelSystem,
-    PredicateReading, ReadFrom, RegionCause, RouteConditions, TimedSystem,
+    en5_route, workload_mean_time, ClaimForm, DelayClass, ModelSystem, PredicateReading, ReadFrom,
+    RegionCause, RouteChoice, RouteConditions, TimedSystem,
 };
 use fsl_replay::ModelCheckLimit;
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::{ObligationReductions, Reductions};
 use fsl_semantics::check::{
     BinaryTemporal, Bound, BoundedMeasure, CheckedInterval, CheckedPredicate,
-    CheckedProbabilisticClaim, CheckedTemporalFormula, ClaimActivation, DelayDistribution, Event,
-    FormulaNode, FractionMeasure, ProbForm, ReachTarget, UnaryTemporal, Weighting,
+    CheckedProbabilisticClaim, CheckedTemporalFormula, ClaimActivation, Event, FormulaNode,
+    FractionMeasure, ProbForm, ProbScheduler, ReachTarget, UnaryTemporal, Weighting,
 };
 use ix_trace_rs::implements;
 use num_traits::Zero;
@@ -34,7 +35,11 @@ pub(crate) enum TimedRoute {
     /// The timed product builds it: digital clocks where the table admits
     /// the claim, and for a strict constraint, interval or `M < c` the
     /// refined grid walk of FR-922-AC-4.
-    Product,
+    Product {
+        /// Whether the table chose the region process, read once so that the
+        /// product's scale, the certificate's scale and the build share it.
+        region: bool,
+    },
     /// The claim needs a region process that is not built.
     RegionNotBuilt(RegionCause),
     /// A budget or the cancellation stopped the time-lock search.
@@ -53,14 +58,49 @@ pub(crate) fn timed_route(
     cancel: &Cancel,
 ) -> Option<TimedRoute> {
     let conditions = conditions(system, timed, claim, cancel)?;
-    Some(match en5_admission(conditions) {
-        Admission::Digital | Admission::Region(RegionCause::Strict) => TimedRoute::Product,
-        Admission::Region(cause) => TimedRoute::RegionNotBuilt(cause),
-        Admission::DigitalIfNoTimeLock => match time_lock(timed, limits, cancel) {
-            TimeLockFact::None => TimedRoute::Product,
-            TimeLockFact::ReachableOrUnknown => TimedRoute::RegionNotBuilt(RegionCause::TimeLock),
-            TimeLockFact::Stopped(stop) => TimedRoute::Stopped(stop),
-        },
+    let lock = || match time_lock(timed, limits, cancel) {
+        TimeLockFact::None => Ok(false),
+        TimeLockFact::ReachableOrUnknown => Ok(true),
+        TimeLockFact::Stopped(stop) => Err(stop),
+    };
+    Some(match en5_route(conditions, lock) {
+        Ok(RouteChoice::Digital) => TimedRoute::Product { region: false },
+        Ok(RouteChoice::Region) => TimedRoute::Product { region: true },
+        Ok(RouteChoice::NotBuilt(cause)) => TimedRoute::RegionNotBuilt(cause),
+        Err(stop) => TimedRoute::Stopped(stop),
+    })
+}
+
+/// Whether the region process builds `claim`: the table's route is
+/// [`RouteChoice::Region`]. Where no region route is chosen the strict
+/// reading decides, as before the table named the other causes. The one
+/// reading of the route the product's scale and the certificate's scale share
+/// (QSL-3495 6.4).
+///
+/// # Errors
+///
+/// The stop of the time-lock search, where the table asks for it.
+#[implements("FSpec-FR-421-AC-8", "FR-921-AC-5")]
+pub(crate) fn region_product(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+) -> Result<bool, ProductStop> {
+    let strict = digital::region_route(timed, claim);
+    let Some(conditions) = conditions(system, timed, claim, cancel) else {
+        return Ok(strict);
+    };
+    let lock = || match time_lock(timed, limits, cancel) {
+        TimeLockFact::None => Ok(false),
+        TimeLockFact::ReachableOrUnknown => Ok(true),
+        TimeLockFact::Stopped(stop) => Err(stop),
+    };
+    Ok(match en5_route(conditions, lock)? {
+        RouteChoice::Region => true,
+        RouteChoice::Digital => false,
+        RouteChoice::NotBuilt(_) => strict,
     })
 }
 
@@ -82,17 +122,34 @@ fn conditions(
         },
         _ => ReadFrom::Later,
     };
+    let evaluator_claim = system
+        .input()
+        .probabilistic
+        .claims()
+        .iter()
+        .find(|candidate| candidate.name() == claim.name)?;
     Some(RouteConditions {
-        // FR-204 "Strict constraints" and FR-877 (`M < c`): the one reading
-        // the product's own scale and certificate use.
-        closed: !digital::region_route(timed, claim),
+        // FR-204 "Strict constraints" and FR-877 (`M < c`): strictness only,
+        // as the certificate checker reads it. A closed formula the region
+        // process alone reads is named by `form`.
+        closed: !digital::strict_reading(timed, claim),
         delays,
         fairness: !claim.fairness.is_empty(),
         form,
         read_from,
         takes_event_maximum,
-        workload_mean_time: workload_mean_time(claim),
+        workload_mean_time: workload_mean_time(evaluator_claim),
+        workload: matches!(claim.scheduler, ProbScheduler::Workload(_)),
     })
+}
+
+/// Whether every operation of `claim`'s subject has a `discrete` delay, so
+/// that no delay is the scheduler's (FR-204 "Admission").
+pub(crate) fn every_delay_given(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+) -> bool {
+    matches!(delay_class(system, claim), Some(DelayClass::Given))
 }
 
 /// `given` when every operation of the subject has a `discrete` delay,
@@ -108,7 +165,7 @@ fn delay_class(system: &ModelSystem<'_>, claim: &CheckedProbabilisticClaim) -> O
         if !matches!(delay.distribution(), DelayDistribution::Discrete(_)) {
             return None;
         }
-        if let Some(text) = system.operation_text(operation.declaring(), operation.name()) {
+        if let Some(text) = system.operation_text(operation.declaring().clone(), operation.name()) {
             given.insert(text);
         }
     }
@@ -192,9 +249,10 @@ fn fraction_form(fraction: &FractionMeasure) -> ClaimForm {
     }
 }
 
-/// A reachability or until event over state predicates, or a deadline event
-/// `[0, D]`, and whether it is an `always`; `None` for any other formula.
-fn event_shape(formula: &CheckedTemporalFormula) -> Option<(ClaimForm, bool)> {
+/// A reachability or until event over state predicates, or a bounded
+/// deadline event, and whether it is an `always`; `None` for any other formula.
+#[implements("FR-921-AC-5")]
+pub(super) fn event_shape(formula: &CheckedTemporalFormula) -> Option<(ClaimForm, bool)> {
     let formula = formula.formula();
     let nodes = formula.nodes();
     let holds = |id: fsl_semantics::check::FormulaNodeId| {
@@ -202,10 +260,14 @@ fn event_shape(formula: &CheckedTemporalFormula) -> Option<(ClaimForm, bool)> {
     };
     let shape = |interval: &Option<CheckedInterval>| match interval {
         None => Some(ClaimForm::Reachability),
-        Some(CheckedInterval::Timed(interval))
-            if interval.lower().numerator().as_big().is_zero() && interval.upper().is_some() =>
-        {
-            Some(ClaimForm::DeadlineEvent)
+        Some(CheckedInterval::Timed(interval)) if interval.upper().is_some() => {
+            // A window opening later has no plain-deadline tail (FR-196): the
+            // table reads it as one window the region process builds.
+            Some(if interval.lower().numerator().as_big().is_zero() {
+                ClaimForm::DeadlineEvent
+            } else {
+                ClaimForm::SingleWindow
+            })
         }
         Some(_) => None,
     };
@@ -227,6 +289,25 @@ fn event_shape(formula: &CheckedTemporalFormula) -> Option<(ClaimForm, bool)> {
         } if holds(*left) && holds(*right) => Some((shape(interval)?, false)),
         _ => None,
     }
+}
+
+/// Whether a timed formula is not one of EN-5's origin deadline-event forms.
+/// FR-204 sends every other bounded-window formula through the region route.
+#[implements("FR-921-AC-5")]
+pub(super) fn requires_region(formula: &CheckedTemporalFormula) -> bool {
+    let has_timed_interval = formula.formula().nodes().iter().any(|node| {
+        matches!(
+            node,
+            FormulaNode::Unary {
+                interval: Some(CheckedInterval::Timed(_)),
+                ..
+            } | FormulaNode::Binary {
+                interval: Some(CheckedInterval::Timed(_)),
+                ..
+            }
+        )
+    });
+    has_timed_interval && event_shape(formula).is_none()
 }
 
 /// Whether the root is a timed `eventually` or `always` whose operand is its

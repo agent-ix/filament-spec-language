@@ -18,7 +18,8 @@ const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
 fn parse(declarations: &str) -> (String, ParsedSource) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{HEADER}{declarations}\n");
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -388,8 +389,8 @@ fn a_unit_builds_one_form_per_declaration_in_source_order() {
     assert!(selections.imports.is_empty());
     assert!(selections.models.is_empty());
     let profile = &selections.profiles[0];
-    assert_eq!(profile.alias, "v");
-    assert_eq!(profile.identity, "filament.value.complete/v1");
+    assert_eq!(profile.selection.alias, "v");
+    assert_eq!(profile.selection.identity, "filament.value.complete/v1");
     assert_eq!(
         vec![profile.span],
         declaration_spans(parsed.cst(), Production::Profile)
@@ -855,7 +856,8 @@ fn s1_bounds_the_body_and_s2_builds_it() {
     let (_, parsed) = admissible(&declaration);
     let nodes = parsed.cst().nodes().len();
     let text = format!("{HEADER}{declaration}\n");
-    let refusal = fsl_cst::parse(&qsl3309_parser_context,
+    let refusal = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -1361,7 +1363,8 @@ fn a_deep_parameter_type_builds_clones_compares_formats_and_drops_on_a_small_sta
                 "Option<".repeat(DEPTH),
                 ">".repeat(DEPTH)
             );
-            let parsed = fsl_cst::parse(&qsl3309_parser_context,
+            let parsed = fsl_cst::parse(
+                &qsl3309_parser_context,
                 SourceIdentity::new("a", "u"),
                 "unit.native",
                 text.as_bytes(),
@@ -1856,7 +1859,8 @@ fn compound_quantity_type_products_remain_subject_to_the_existing_syntax_node_ce
     let declaration = format!("type Q = Quantity<{}>;", vec!["m^2"; 64].join("*"));
     let (text, parsed) = admissible(&declaration);
     let nodes = parsed.cst().nodes().len();
-    let refusal = fsl_cst::parse(&qsl3309_parser_context,
+    let refusal = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

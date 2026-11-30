@@ -10,8 +10,8 @@
 //! every other check reads the emitted wire.
 
 use super::reachability::{
-    Lowered, NO_LOOP, applications, lower_over, model_node, node_of, reachability_document,
-    relationship,
+    applications, lower_over, model_node, node_of, reachability_document, relationship, Lowered,
+    NO_LOOP,
 };
 use super::*;
 

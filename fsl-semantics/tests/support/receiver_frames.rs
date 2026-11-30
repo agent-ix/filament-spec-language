@@ -8,7 +8,7 @@
 #![allow(dead_code, reason = "each test binary uses part of the fixture")]
 
 use fsl_semantics::model::intake::meaning;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 #[path = "tc235_k2.rs"]
 #[allow(dead_code, reason = "this fixture uses part of the shared K2 builder")]
@@ -17,7 +17,7 @@ use serde_json::{Value, json};
     reason = "a test binary also loads the K2 builder directly"
 )]
 pub(crate) mod base;
-pub(crate) use base::{PACKAGE, id};
+pub(crate) use base::{id, PACKAGE};
 
 /// The model-document `frame` of the operation `name` (TC-1043's table).
 pub(crate) fn frame_of(name: &str) -> Value {

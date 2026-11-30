@@ -10,10 +10,11 @@ use core::fmt;
 use filament_contract_model::CheckedNodeId;
 use filament_exact::{Cancel, NodeKey};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{
     diagnostic::{LimitExceeded, StageFailure, Staged},
     setting::Setting,
-    source::provenance::{OccurrenceKey, SourceRegion, UnresolvedOccurrence},
+    source::provenance::{SourceRegion, UnresolvedOccurrence},
 };
 use fsl_package::{CheckedPackage, Emission};
 use fsl_semantics::check::{RequirementRecord, SemanticNode};
@@ -177,7 +178,7 @@ pub struct PackageView<'a> {
     /// Dependency closure, by library name in ascending order.
     pub dependencies: Vec<(fsl_semantics::library::LibraryName, &'a CheckedPackage)>,
     /// Selected domain models, in checked declaration order.
-    pub model_selections: &'a [fsl_semantics::model::domain_package::DomainPackageRef],
+    pub model_selections: &'a [filament_checked::model::domain_package::DomainPackageRef],
     /// Exported declaration nodes from the checked semantic graph.
     pub exports: Vec<&'a SemanticNode>,
     /// Per-item requirement records retained by S3.
@@ -207,14 +208,14 @@ pub enum View<'a, S = (), T = (), F = ()> {
 
 mod result_views;
 pub use result_views::{
-    AssignmentView, CounterexampleView, ModelCheckStateGraphView, OutcomeView, StateGraphView,
-    TracePositionView, TraceView, inspect_counterexample, inspect_model_check_graph,
-    inspect_outcome, inspect_state_graph, inspect_trace,
+    inspect_counterexample, inspect_model_check_graph, inspect_outcome, inspect_state_graph,
+    inspect_trace, AssignmentView, CounterexampleView, ModelCheckStateGraphView, OutcomeView,
+    RetainedNodeView, StateGraphView, TracePositionView, TraceView,
 };
 
 mod render;
 pub use render::{
-    RenderCause, RenderForm, RenderSources, Rendered, render_outcome, render_view, stage_word,
+    render_outcome, render_view, stage_word, RenderCause, RenderForm, RenderSources, Rendered,
 };
 
 /// Inspect a checked package, using the package's typed emission metadata.
@@ -413,8 +414,8 @@ fn id_names_key(id: &CheckedNodeId, key: &NodeKey) -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::{
-        EntryBudget, InspectCause, InspectLimits, NodeSelector, View, inspect_node,
-        inspect_outcome, inspect_package,
+        inspect_node, inspect_outcome, inspect_package, EntryBudget, InspectCause, InspectLimits,
+        NodeSelector, View,
     };
     use filament_exact::{Cancel, CancelCause, Location, NodeKey, Origin, Role};
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
@@ -502,17 +503,15 @@ pub(crate) mod tests {
             + view.requirements.len()
             + view.capability_report.len()) as u64;
         assert!(selected_entries > 0);
-        assert!(
-            inspect_package(
-                &package,
-                &emission,
-                InspectLimits {
-                    max_view_entries: selected_entries,
-                },
-                &Cancel::new(),
-            )
-            .is_ok()
-        );
+        assert!(inspect_package(
+            &package,
+            &emission,
+            InspectLimits {
+                max_view_entries: selected_entries,
+            },
+            &Cancel::new(),
+        )
+        .is_ok());
         assert!(matches!(
             inspect_package(
                 &package,
@@ -556,33 +555,29 @@ pub(crate) mod tests {
         };
         assert_eq!(view.node.key(), node_key);
         assert!(!view.occurrences.is_empty());
-        assert!(
-            view.occurrences
-                .iter()
-                .all(|occurrence| !occurrence.regions.is_empty())
-        );
-        assert!(
-            view.occurrences
-                .iter()
-                .all(|occurrence| occurrence.key.node() == &node_key)
-        );
+        assert!(view
+            .occurrences
+            .iter()
+            .all(|occurrence| !occurrence.regions.is_empty()));
+        assert!(view
+            .occurrences
+            .iter()
+            .all(|occurrence| occurrence.key.node() == &node_key));
         let selected_entries = view
             .occurrences
             .iter()
             .map(|occurrence| 1 + occurrence.regions.len())
             .sum::<usize>() as u64;
-        assert!(
-            inspect_node(
-                &package,
-                &emission,
-                &NodeSelector::Node(node_key.clone()),
-                InspectLimits {
-                    max_view_entries: selected_entries,
-                },
-                &Cancel::new(),
-            )
-            .is_ok()
-        );
+        assert!(inspect_node(
+            &package,
+            &emission,
+            &NodeSelector::Node(node_key.clone()),
+            InspectLimits {
+                max_view_entries: selected_entries,
+            },
+            &Cancel::new(),
+        )
+        .is_ok());
         assert!(matches!(
             inspect_node(
                 &package,
@@ -612,7 +607,7 @@ pub(crate) mod tests {
             if selector == absent.to_string())
         );
 
-        let absent_occurrence = fsl_foundation::source::provenance::OccurrenceKey::new(
+        let absent_occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
             node_key.clone(),
             Origin::new(Role::new("missing-role"), 0),
         );
@@ -679,7 +674,7 @@ pub(crate) mod tests {
             inspect_outcome(
                 &document,
                 &[Some(
-                    fsl_foundation::source::provenance::OccurrenceKey::new(
+                    filament_semantic_value::provenance::OccurrenceKey::new(
                         fixture_node("absent"),
                         key.origin().clone(),
                     )

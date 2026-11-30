@@ -33,7 +33,8 @@ pub fn package_of(declarations: &str) -> CheckedPackage {
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n{declarations}"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -154,7 +155,11 @@ pub fn unsupported_names(prepared: &impl PreparedEntries) -> Vec<String> {
     prepared
         .unsupported()
         .iter()
-        .map(|(selection, _)| selection.name.to_string())
+        .map(|(selection, _)| {
+            selection
+                .name()
+                .map_or_else(|| "<expression>".to_owned(), ToString::to_string)
+        })
         .collect()
 }
 

@@ -8,10 +8,10 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_forms::build_unit;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{
-    CheckCause, CheckedGraph, CheckingLimitKind, Obligation, PackageDeclarations,
-    SemanticCheckRefusal,
+    CheckCause, CheckingLimitKind, Obligation, PackageDeclarations, SemanticCheckRefusal,
 };
 use fsl_semantics::model::intake::SelectedModels;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 const VALUE: &str = "profile v = \"filament.value.complete/v1\";\n";
@@ -81,7 +81,8 @@ fn law_header(alias: &str, law: &str) -> String {
 fn assemble(headers: &str, declarations: &str) -> Result<PackageDeclarations, String> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("language \"ix:native\" edition \"1-draft\";\n{headers}{declarations}\n");
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("test", "division-law"),
         "division-law.native",
         text.as_bytes(),

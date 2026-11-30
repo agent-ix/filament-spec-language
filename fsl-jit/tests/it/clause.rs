@@ -3,6 +3,7 @@
 //! in coverage; clauses with outside constructs are listed unsupported.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_eval::ExecutionBackendChoice;
 use filament_eval::{FamilyOutcome, UnsupportedCause, UntranslatableConstruct};
 use filament_exact::{
@@ -14,7 +15,7 @@ use fsl_conformance::{
     run_parity_with_reference, ParityClauseCase, ParityInputs, ParityLimits, SourceFile,
 };
 use fsl_eval::execution::{
-    EntryKind, EntrySelection, ExecutionBackend, Interpreter, PrepareLimits, PreparedEntries,
+    EntrySelection, ExecutionBackend, Interpreter, PrepareLimits, PreparedEntries,
 };
 use fsl_eval::value::S6aRewardEvaluator;
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
@@ -23,10 +24,11 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, Extent, FieldMemberRecord, Multiplicity,
-    ObjectTypeRecord, PopulationRecord, RelationshipDirection, RelationshipEnd, RelationshipRecord,
-    ScalarTypeRecord, ScalarValueDomain, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
+    PopulationRecord, RelationshipDirection, RelationshipEnd, RelationshipRecord, ScalarTypeRecord,
+    ScalarValueDomain, ValueTypeRef,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{AdmittedObservations, DocumentRef, Observation, SelfKind};
@@ -135,7 +137,8 @@ fn orders_package_with_population_clause_source(
         ModelNormalizationLimits::UNLIMITED,
     )
     .expect("the model admits");
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-1040"),
         "unit.native",
         unit.as_bytes(),
@@ -172,10 +175,7 @@ fn a_covered_state_clause_is_compiled_and_matches_the_interpreter_evaluation() {
         .graph()
         .state_clause("TankLevel")
         .expect("the invariant is checked");
-    let selection = EntrySelection {
-        kind: EntryKind::Clause,
-        name: crate::common::name("TankLevel"),
-    };
+    let selection = EntrySelection::clause(crate::common::name("TankLevel"));
     let prepared = Jit
         .prepare(
             &package,
@@ -289,10 +289,7 @@ fn a_covered_state_clause_is_compiled_and_matches_the_interpreter_evaluation() {
         &["Pump", "Tank"],
     );
     let multi_member_package = Arc::new(multi_member_package);
-    let multi_member_selection = EntrySelection {
-        kind: EntryKind::Clause,
-        name: crate::common::name("TankLevel"),
-    };
+    let multi_member_selection = EntrySelection::clause(crate::common::name("TankLevel"));
     let multi_member_prepared = Jit
         .prepare(
             &multi_member_package,
@@ -321,10 +318,7 @@ fn population_only_query_uses_the_admitted_population_members() {
         .graph()
         .state_clause("TankLevel")
         .expect("the clause checks");
-    let selection = EntrySelection {
-        kind: EntryKind::Clause,
-        name: crate::common::name("TankLevel"),
-    };
+    let selection = EntrySelection::clause(crate::common::name("TankLevel"));
     let prepared = Jit
         .prepare(
             &package,
@@ -445,10 +439,7 @@ fn population_only_query_uses_the_admitted_population_members() {
 #[test]
 fn a_selected_state_clause_is_listed_unsupported_with_its_first_outside_construct() {
     let package = orders_package();
-    let selection = EntrySelection {
-        kind: EntryKind::Clause,
-        name: crate::common::name("TankLevel"),
-    };
+    let selection = EntrySelection::clause(crate::common::name("TankLevel"));
     let prepared = Jit
         .prepare(
             &package,

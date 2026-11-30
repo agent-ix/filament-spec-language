@@ -3,44 +3,48 @@
 //! through the checked-package/v2 correspondence node.
 
 use filament_contract_model::{
-    CheckedModelCorrespondenceMember, CheckedOccurrence, CheckedOccurrenceRole,
-    CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRegion, CheckedTerm,
+    CheckedCompactModelCorrespondenceMember, CheckedNodeId, CheckedOccurrence,
+    CheckedOccurrenceRole, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRegion,
+    CheckedTerm, LiteralKind,
 };
 use filament_exact::{EffectiveId, PathSegment};
 use fsl_foundation::source::provenance::SourceRegion;
-use fsl_semantics::check::CheckedGraph;
 use fsl_semantics::check::wire_id::StructuralIds;
-use fsl_semantics::model::key::EffectiveDeclarationPreimage;
+use fsl_semantics::model::view_declarations::DeclarationRef;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
+use quire_canonical::{Encode, Sink, Writer};
 
-use super::{
-    EmitRefusal, GRAPH_V2, OutputMeter, checked_literal_json, node_id, push_scalar_type,
-    source_artifact,
-};
+use super::{node_id, push_scalar_type, source_artifact, EmitRefusal, OutputMeter, GRAPH_V2};
 
 /// Append one model-correspondence node per `model_root` that has an admitted
 /// effective view, in `model_roots` order. Aliases that select one package
 /// share its root, so they share its node. The view of the unit's own `object`
 /// declarations (FR-569 "The source model") is no model selection: it has no
 /// root and no node. Any other view without a root is refused.
-/// The body is a flat, ordered sequence of typed scalar values in the compact
-/// model-correspondence table. Its closed grammar is documented by
-/// `append_preimage`; the strict reader rebuilds the original model preimage
-/// types without encoding identities as strings.
+/// The body is a flat, ordered sequence of scalar values indexed into a
+/// canonical literal-type table. The strict reader rebuilds the original
+/// model preimage types without encoding identities as strings.
 ///
 /// A body holds one preimage per effective declaration, so it can be far larger
 /// than the model it comes from: each preimage's terms are charged to `meter` as
 /// they are built (FR-264 Behavior 5), and an over-limit body is refused before
 /// the rest of it exists.
-#[implements("FR-264-AC-9", "FR-400-AC-14")]
-pub(super) fn append(
+#[implements("FR-264-AC-9", "FR-400-AC-14", "FSpec-FR-322-AC-553")]
+pub(super) fn append<'a>(
     ids: &StructuralIds,
-    graph: &CheckedGraph,
+    graph: &'a CheckedGraph,
     regions: &impl Fn(&filament_semantic_value::location::ExpressionLocation) -> Option<SourceRegion>,
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
     meter: &mut OutputMeter,
-) -> Result<(), EmitRefusal> {
+) -> Result<
+    Vec<(
+        filament_exact::NodeKey,
+        &'a fsl_semantics::model::normalize::EffectiveView,
+    )>,
+    EmitRefusal,
+> {
     // The source model is selected under the empty alias.
     let views: Vec<_> = graph
         .selected_model_views()
@@ -64,10 +68,10 @@ pub(super) fn append(
             continue;
         };
         let region = regions(location).ok_or(EmitRefusal::SourceMapInvariant)?;
-        selected.push((selection.identity.as_str(), view, source_region(&region)));
+        selected.push((selection.identity.as_str(), *view, source_region(&region)));
     }
     let Some((_, _, first_region)) = selected.first() else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let text_type = node_id(
         ids,
@@ -80,43 +84,27 @@ pub(super) fn append(
     push_scalar_type(nodes, source_map, &text_type, "text", first_region);
     push_scalar_type(nodes, source_map, &integer_type, "integer", first_region);
 
+    let mut correspondence_nodes = Vec::with_capacity(selected.len());
     for (identity, view, region) in selected {
-        let integer_key =
-            quire_canonical::to_vec(&integer_type, quire_canonical::Limits::new(u64::MAX))
-                .map_err(encoding)?;
-        let text_key = quire_canonical::to_vec(&text_type, quire_canonical::Limits::new(u64::MAX))
-            .map_err(encoding)?;
-        let (literal_types, integer_type_ref, text_type_ref) = if integer_key < text_key {
-            (vec![integer_type.clone(), text_type.clone()], 0, 1)
-        } else {
-            (vec![text_type.clone(), integer_type.clone()], 1, 0)
-        };
+        let mut literal_types = vec![integer_type.clone()];
+        if !view.declarations().is_empty() {
+            literal_types.push(text_type.clone());
+        }
         meter.section(|section| {
-            for literal_type in &literal_types {
-                section.push(literal_type)?;
+            for type_id in &literal_types {
+                section.push(type_id)?;
             }
             Ok(())
         })?;
-        let mut members = Vec::new();
-        push_integer(
-            &mut members,
-            integer_type_ref,
-            view.declarations().len().to_string(),
-        )?;
         meter.section(|section| {
-            for entry in view.declarations() {
-                let built = members.len();
-                append_preimage(
-                    &mut members,
-                    &entry.preimage,
-                    text_type_ref,
-                    integer_type_ref,
-                )?;
-                for member in &members[built..] {
-                    section.push(&MeteredMember(member))?;
-                }
-            }
-            Ok(())
+            visit_model_literals(view, &mut |kind, value| {
+                let type_ref = match kind {
+                    LiteralKind::Integer => 0,
+                    LiteralKind::Text => 1,
+                    _ => return Err(EmitRefusal::SourceMapInvariant),
+                };
+                section.push(&CheckedCompactModelCorrespondenceMember { type_ref, value })
+            })
         })?;
         let key = fsl_semantics::check::structural_node_key(
             graph.package_name(),
@@ -128,7 +116,7 @@ pub(super) fn append(
             0,
         )
         .map_err(encoding)?;
-        let id = node_id(ids, key);
+        let id = node_id(ids, key.clone());
         let occurrence = CheckedOccurrence {
             role: CheckedOccurrenceRole::Generated,
             ordinal: 0,
@@ -156,11 +144,12 @@ pub(super) fn append(
             owner: None,
             body: CheckedTerm::ModelCorrespondence {
                 literal_types,
-                members,
+                members: Vec::new(),
             },
         });
+        correspondence_nodes.push((key, view));
     }
-    Ok(())
+    Ok(correspondence_nodes)
 }
 
 fn source_region(region: &SourceRegion) -> CheckedSourceRegion {
@@ -176,32 +165,41 @@ fn source_region(region: &SourceRegion) -> CheckedSourceRegion {
 /// rule, input_count, input keys, and optional parent effective ID. An
 /// effective ID is owner-presence (`none`/`some`), recursively encoded owner,
 /// then its original declaration key. Counts delimit every variable list.
-fn append_preimage(
-    members: &mut Vec<CheckedModelCorrespondenceMember>,
-    preimage: &EffectiveDeclarationPreimage,
-    text_type: u32,
-    integer_type: u32,
-) -> Result<(), EmitRefusal> {
-    append_optional_effective_id(members, preimage.owner_effective_type.as_ref(), text_type);
-    append_declaration(members, &preimage.original, text_type);
-    push_integer(members, integer_type, preimage.derivation.len().to_string())?;
-    for fact in &preimage.derivation {
-        push_integer(members, integer_type, fact.ordinal.to_string())?;
-        push_text(members, text_type, fact.rule.identity);
-        push_integer(members, integer_type, fact.inputs.len().to_string())?;
-        for input in &fact.inputs {
-            append_declaration(members, input, text_type);
-        }
-        append_optional_effective_id(members, fact.parent.as_ref(), text_type);
+fn visit_model_literals<E>(
+    view: &fsl_semantics::model::normalize::EffectiveView,
+    visit: &mut impl FnMut(LiteralKind, &str) -> Result<(), E>,
+) -> Result<(), E> {
+    visit(LiteralKind::Integer, &view.declarations().len().to_string())?;
+    for entry in view.declarations() {
+        visit_preimage(entry, visit)?;
     }
     Ok(())
 }
 
-fn append_optional_effective_id(
-    members: &mut Vec<CheckedModelCorrespondenceMember>,
+fn visit_preimage<E>(
+    entry: DeclarationRef<'_>,
+    visit: &mut impl FnMut(LiteralKind, &str) -> Result<(), E>,
+) -> Result<(), E> {
+    visit_optional_effective_id(entry.owner_effective_type().as_ref(), visit)?;
+    visit_declaration(entry.original(), visit)?;
+    let derivation = entry.derivation();
+    visit(LiteralKind::Integer, &derivation.len().to_string())?;
+    for fact in &derivation {
+        visit(LiteralKind::Integer, &fact.ordinal.to_string())?;
+        visit(LiteralKind::Text, fact.rule.identity)?;
+        visit(LiteralKind::Integer, &fact.inputs.len().to_string())?;
+        for input in &fact.inputs {
+            visit_declaration(input, visit)?;
+        }
+        visit_optional_effective_id(fact.parent.as_ref(), visit)?;
+    }
+    Ok(())
+}
+
+fn visit_optional_effective_id<E>(
     identity: Option<&EffectiveId>,
-    text_type: u32,
-) {
+    visit: &mut impl FnMut(LiteralKind, &str) -> Result<(), E>,
+) -> Result<(), E> {
     let mut chain = Vec::new();
     let mut current = identity.cloned();
     while let Some(value) = current {
@@ -209,86 +207,128 @@ fn append_optional_effective_id(
         chain.push(value);
     }
     if chain.is_empty() {
-        push_text(members, text_type, "none");
+        visit(LiteralKind::Text, "none")?;
     } else {
         for _ in &chain {
-            push_text(members, text_type, "some");
+            visit(LiteralKind::Text, "some")?;
         }
-        push_text(members, text_type, "none");
+        visit(LiteralKind::Text, "none")?;
         for value in chain.iter().rev() {
-            append_original_pair(
-                members,
-                value.original().package(),
-                value.original().node(),
-                text_type,
-            );
+            visit_original_pair(value.original().package(), value.original().node(), visit)?;
         }
     }
-}
-
-fn append_declaration(
-    members: &mut Vec<CheckedModelCorrespondenceMember>,
-    declaration: &filament_checked::key::DeclarationKey,
-    text_type: u32,
-) {
-    append_original_pair(
-        members,
-        declaration.package.as_str(),
-        declaration.node.as_str(),
-        text_type,
-    );
-}
-
-fn append_original_pair(
-    members: &mut Vec<CheckedModelCorrespondenceMember>,
-    package: &str,
-    node: &str,
-    text_type: u32,
-) {
-    push_text(members, text_type, package);
-    push_text(members, text_type, node);
-}
-
-fn push_text(members: &mut Vec<CheckedModelCorrespondenceMember>, type_ref: u32, value: &str) {
-    members.push(text(type_ref, value));
-}
-
-fn push_integer(
-    members: &mut Vec<CheckedModelCorrespondenceMember>,
-    type_ref: u32,
-    value: String,
-) -> Result<(), EmitRefusal> {
-    members.push(CheckedModelCorrespondenceMember {
-        type_ref,
-        value: checked_literal_json(&value)?,
-    });
     Ok(())
 }
 
-fn text(type_ref: u32, value: &str) -> CheckedModelCorrespondenceMember {
-    // All strings in the model's structural keys are valid checked Text
-    // literals; encoding failures are impossible for JSON strings.
-    CheckedModelCorrespondenceMember {
-        type_ref,
-        value: checked_literal_json(&value)
-            .expect("structural identity text serializes as checked JSON"),
-    }
+fn visit_declaration<E>(
+    declaration: &filament_checked::key::DeclarationKey,
+    visit: &mut impl FnMut(LiteralKind, &str) -> Result<(), E>,
+) -> Result<(), E> {
+    visit_original_pair(
+        declaration.package.as_str(),
+        declaration.node.as_str(),
+        visit,
+    )
 }
 
-/// Encode one compact model-correspondence value for the streaming output meter.
-struct MeteredMember<'a>(&'a CheckedModelCorrespondenceMember);
+fn visit_original_pair<E>(
+    package: &str,
+    node: &str,
+    visit: &mut impl FnMut(LiteralKind, &str) -> Result<(), E>,
+) -> Result<(), E> {
+    visit(LiteralKind::Text, package)?;
+    visit(LiteralKind::Text, node)
+}
 
-impl quire_canonical::Encode for MeteredMember<'_> {
-    fn encode_into<S: quire_canonical::Sink + ?Sized>(
+pub(super) enum StreamingBody<'a> {
+    Typed(Box<CheckedTerm>),
+    Correspondence {
+        literal_types: Vec<CheckedNodeId>,
+        type_refs: Vec<(LiteralKind, u32)>,
+        view: &'a fsl_semantics::model::normalize::EffectiveView,
+    },
+}
+
+#[implements("FSpec-FR-322-AC-553")]
+pub(super) fn streaming_body<'a>(
+    term: CheckedTerm,
+    view: Option<&'a fsl_semantics::model::normalize::EffectiveView>,
+    type_kinds: &std::collections::BTreeMap<CheckedNodeId, LiteralKind>,
+) -> Result<StreamingBody<'a>, EmitRefusal> {
+    let Some(view) = view else {
+        return if matches!(term, CheckedTerm::ModelCorrespondence { .. }) {
+            Err(EmitRefusal::SourceMapInvariant)
+        } else {
+            Ok(StreamingBody::Typed(Box::new(term)))
+        };
+    };
+    let CheckedTerm::ModelCorrespondence { literal_types, .. } = term else {
+        return Err(EmitRefusal::SourceMapInvariant);
+    };
+    let mut types = literal_types
+        .into_iter()
+        .map(|id| {
+            let kind = type_kinds
+                .get(&id)
+                .copied()
+                .ok_or(EmitRefusal::SourceMapInvariant)?;
+            let encoded = quire_canonical::to_vec(&id, quire_canonical::Limits::new(u64::MAX))?;
+            Ok((encoded, id, kind))
+        })
+        .collect::<Result<Vec<_>, EmitRefusal>>()?;
+    types.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut ordered_ids = Vec::with_capacity(types.len());
+    let mut type_refs = Vec::with_capacity(types.len());
+    for (index, (_, id, kind)) in types.into_iter().enumerate() {
+        let type_ref = u32::try_from(index).map_err(|_| EmitRefusal::SourceMapInvariant)?;
+        ordered_ids.push(id);
+        type_refs.push((kind, type_ref));
+    }
+    Ok(StreamingBody::Correspondence {
+        literal_types: ordered_ids,
+        type_refs,
+        view,
+    })
+}
+
+impl Encode for StreamingBody<'_> {
+    #[implements("FSpec-FR-322-AC-553")]
+    fn encode_into<S: Sink + ?Sized>(
         &self,
-        writer: &mut quire_canonical::Writer<'_, S>,
+        writer: &mut Writer<'_, S>,
     ) -> Result<(), quire_canonical::Error> {
-        writer.begin_object()?;
-        writer.name("type_ref")?;
-        writer.integer(i128::from(self.0.type_ref))?;
-        writer.name("value")?;
-        self.0.value.encode_into(writer)?;
-        writer.end_object()
+        match self {
+            Self::Typed(term) => term.encode_into(writer),
+            Self::Correspondence {
+                literal_types,
+                type_refs,
+                view,
+            } => {
+                writer.begin_object()?;
+                writer.name("term")?;
+                writer.string("model_correspondence")?;
+                writer.name("literal_types")?;
+                writer.begin_array()?;
+                for type_id in literal_types {
+                    type_id.encode_into(writer)?;
+                }
+                writer.end_array()?;
+                writer.name("members")?;
+                writer.begin_array()?;
+                visit_model_literals(view, &mut |kind, value| {
+                    let type_ref = type_refs
+                        .iter()
+                        .find_map(|(candidate, index)| (*candidate == kind).then_some(*index))
+                        .ok_or(quire_canonical::Error::Internal {
+                            invariant: "model correspondence literal type is absent from its table",
+                        })?;
+                    CheckedCompactModelCorrespondenceMember { type_ref, value }.encode_into(writer)
+                })?;
+                writer.end_array()?;
+                writer.end_object()?;
+                Ok(())
+            }
+        }
     }
 }
 

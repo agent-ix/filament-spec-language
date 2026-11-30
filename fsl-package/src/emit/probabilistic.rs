@@ -20,13 +20,14 @@ use filament_contract_model::{
 use filament_exact::{NodeKey, PathSegment, Rational, UnitId, Value};
 use fsl_semantics::check::wire_id::StructuralIds;
 use fsl_semantics::check::{
-    CheckedGraph, ClaimReadFault, Delay, DelayDistribution, ProbScheduler, ProbabilisticFeature,
-    RandomParameter, Reward, SchedulerRead, Statement, Workload,
+    ClaimReadFault, Delay, DelayDistribution, ProbScheduler, ProbabilisticFeature, RandomParameter,
+    Reward, SchedulerRead, Statement, Workload,
 };
+use fsl_semantics::CheckedGraph;
 
 use super::{
-    CheckedNodeTag, EmitRefusal, GRAPH_V2, Location, body_reference_targets, checked_literal_json,
-    claim_aggregate, claim_binding, encoding, node_id, push_scalar_type, source_artifact,
+    body_reference_targets, checked_literal_json, claim_aggregate, claim_binding, encoding,
+    node_id, push_scalar_type, source_artifact, CheckedNodeTag, EmitRefusal, Location, GRAPH_V2,
 };
 
 /// A written node with its declaration occurrence's `region`.
@@ -706,7 +707,7 @@ pub(super) fn write_claim_bodies(
         let scheduler = match &reads.scheduler {
             Some(SchedulerRead::Workload(workload)) => {
                 let workload_id =
-                    emitted(workload).ok_or_else(|| EmitRefusal::UnresolvedClaimWorkload {
+                    emitted(&workload).ok_or_else(|| EmitRefusal::UnresolvedClaimWorkload {
                         claim: claim.name.clone(),
                         workload: match &claim.scheduler {
                             ProbScheduler::Workload(name) => name.clone(),

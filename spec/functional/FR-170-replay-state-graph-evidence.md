@@ -59,7 +59,11 @@ evaluator, does not count.
 - A `GraphEvidenceEnvelope` whose obligation identity binds the model
   subject, the claim kind, its predicates and the `over` parameter, and no
   instance (FSpec FR-475; the envelope names its instance separately), and whose checked claim occurrence selects the
-  declaration after recompilation. It has no generic replay target or nested
+  declaration after recompilation. The envelope carries that identity as the
+  claim triple (checked claim node, no model, ordinal) and a subject part,
+  an `ItemObligation<SubjectIdentity>`: the subject's identity projection
+  (FR-336), the claim's authored occurrence and the item's reductions (FSpec
+  FR-393). It has no generic replay target or nested
   backend/input transcript source:
 
 ```rust
@@ -130,6 +134,15 @@ pub enum GraphEvidence {
   key that differs from the recomputed one.
 - The executor SHALL evaluate predicates under the evidence's `over`
   binding through the one clause evaluator (FR-107).
+
+- If a state-graph claim's envelope has a subject part that names another
+  claim occurrence or kind, or initial states, universes or domain packages
+  other than the replayed subject's, a universe's key order included, then
+  the executor SHALL refuse the envelope naming `obligation_identity` and
+  settle no result. Proof bounds are no replay input, so replay does not
+  compare them.
+- No route builds a single-existential envelope, so replay does not read the
+  subject part of one.
 
 ### Witness
 
@@ -245,6 +258,7 @@ no result.
 | FR-170-AC-8 | Over ADR-022 §7.2's game model, `CanStillWin`'s trap at `Lost` replays by exploring its forward closure `{Lost}`, which holds no target node, reports node count 1, reproduces, and FR-169 settles it `refuted`, `closed-scope` (V-10) with no certificate checked. The same trap with its stem ending at `Mid`, whose forward closure reaches `Won`, settles `inconclusive`, `Verdicts`, and its replay result names `Won`'s state key as the first target node. | Test (TC-595) |
 | FR-170-AC-9 | Over a timed subject, a state-graph replay with no timed reading, and a zone reading whose envelope carries no zone certificate, each refuse `stale_dependency`/`content-mismatch`, from source and from package bytes. | Test (TC-595) |
 | FR-170-AC-10 | A `digital-clocks` reading of a timed subject with a strict clock constraint in a guard or time invariant refuses `stale_dependency`/`content-mismatch` and settles no result, and a replay from package bytes refuses a `digital-clocks` reading of any subject it reads. | Test (TC-595) |
+| FR-170-AC-11 | The envelope of a state-graph claim carries a subject part holding the subject's identity projection, the claim's occurrence and the item's reductions; two envelopes with equal evidence whose subjects differ only in a universe's key order have different identities (FSpec FR-393-AC-4). Replay of an envelope whose subject part names another claim kind, another universe order or other initial states than the replayed subject refuses naming `obligation_identity` and settles no result. | Test (TC-595) |
 
 ## Dependencies
 

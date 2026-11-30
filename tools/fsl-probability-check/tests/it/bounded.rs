@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Real bounded EN-5 documents checked by a separate qualified-core process.
 
+use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -273,18 +274,23 @@ fn requests_for(
         .probabilistic_model()
         .claim("Likely")
         .unwrap();
-    // The universe is the snapshot's first population and its first object.
+    // One universe per snapshot population, over the keys it holds.
     let shape: Value = serde_json::from_slice(snapshot).unwrap();
     let universe_package = shape["model"]["identity"].as_str().unwrap().to_owned();
-    let universe_node = shape["populations"][0]["population"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let universe_keys: Vec<String> = shape["populations"][0]["objects"]
+    let universes: Vec<(String, Vec<String>)> = shape["populations"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|object| object["key"].as_str().unwrap().to_owned())
+        .map(|population| {
+            let node = population["population"].as_str().unwrap().to_owned();
+            let keys = population["objects"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|object| object["key"].as_str().unwrap().to_owned())
+                .collect();
+            (node, keys)
+        })
         .collect();
     let document = DocumentRef {
         authority: "test".to_owned(),
@@ -299,13 +305,16 @@ fn requests_for(
         normalization: limits.model,
         snapshots: &snapshots,
         initial: vec![document],
-        universes: vec![PopulationUniverse {
-            population: DeclarationKey {
-                package: universe_package.clone(),
-                node: universe_node.clone(),
-            },
-            keys: universe_keys.clone(),
-        }],
+        universes: universes
+            .iter()
+            .map(|(node, keys)| PopulationUniverse {
+                population: DeclarationKey {
+                    package: universe_package.clone(),
+                    node: node.clone(),
+                },
+                keys: keys.clone(),
+            })
+            .collect(),
         observation: ObservationLimits::default(),
         expansion: ExpansionLimits {
             max_candidates: 100_000,
@@ -314,7 +323,8 @@ fn requests_for(
         emit: limits.package.emit(),
     };
     let system = fsl_eval::simulation::model::ModelSystem::new(simulation.clone()).unwrap();
-    let binding = fsl_replay::claim_binding(&system, claim).unwrap();
+    let subject = checker(package, &simulation);
+    let binding = claim_binding(&system, claim).unwrap();
     if let Some(over) = claim.over.as_ref() {
         if matches!(
             claim.form,
@@ -323,9 +333,7 @@ fn requests_for(
             let binding = binding
                 .as_ref()
                 .expect("a probability claim names its over instance");
-            let context =
-                fsl_replay::probabilistic_formula_monitor_context(claim, Some(&binding.reference))
-                    .unwrap();
+            let context = monitor_context(claim, Some(&binding.reference)).unwrap();
             assert_eq!(context.binding[0].parameter, *over.node().unwrap());
             assert!(
                 matches!(&context.binding[0].value, fsl_eval::automaton::ContextBindingValue::Instance(key) if key == &binding.instance.key)
@@ -361,19 +369,9 @@ fn requests_for(
             .as_ref()
             .expect("a native bounded refutation retains its reproduced path evidence");
         let evidence = token.evidence();
-        assert_eq!(
-            evidence.item,
-            fsl_replay::probabilistic_claim_identity(claim).unwrap()
-        );
-        let fsl_replay::ProbabilityWitnessReplay::Reproduced(replayed) =
-            fsl_replay::replay_probabilistic_witness(
-                package,
-                &system,
-                &evidence.item,
-                evidence,
-                &exact,
-                &cancel,
-            )
+        assert_eq!(evidence.item, claim_identity(claim).unwrap());
+        let fsl_replay::ProbabilityWitnessReplay::Reproduced(replayed) = subject
+            .replay_witness(&evidence.item, evidence, &exact, &cancel)
             .expect("the retained native evidence independently replays")
         else {
             panic!("native refutation evidence must reproduce");
@@ -390,7 +388,7 @@ fn requests_for(
     if documents.is_empty() {
         return (Vec::new(), record.settlement);
     }
-    let item = fsl_replay::probabilistic_claim_identity(claim).unwrap();
+    let item = claim_identity(claim).unwrap();
     let wire = |(position, bytes): (usize, &[u8])| {
         json!({
             "source": {"authority":identity.authority, "identity":identity.identity, "content":source},
@@ -399,7 +397,7 @@ fn requests_for(
             "byte_provision":[["test","bounded-certificate-source",source.as_bytes()]],
             "documents":[domain,snapshot],
             "initial":[{"authority":"test","identity":"s0"}],
-            "universes":[{"population":{"package":universe_package,"node":universe_node},"keys":universe_keys}],
+            "universes":universes.iter().map(|(node, keys)| json!({"population":{"package":universe_package,"node":node},"keys":keys})).collect::<Vec<_>>(),
             "certificate":String::from_utf8(bytes.to_vec()).unwrap(),
             "claim_side":position == 0,
             "limits":{"bytes":1_000_000,"storage_bytes":8_000_000,"states":100,"edges":1000,"scalar_bits":128,"expansion":100_000,"stages":{}},
@@ -622,30 +620,46 @@ pub(super) fn check_kernel_document(
     request: &Value,
     cancel: &Cancel,
 ) -> Result<fsl_replay::ExactProbabilityCertificateCheck, fsl_replay::ProbabilityDocumentError> {
+    check_request_document(
+        request,
+        Some(filament_semantic_value::checking::CheckMode::Kernel),
+        cancel,
+    )
+}
+
+/// The document form (`check_document`) over the subject `request` names,
+/// with its source compiled in `mode`.
+pub(super) fn check_request_document(
+    request: &Value,
+    mode: Option<filament_semantic_value::checking::CheckMode>,
+    cancel: &Cancel,
+) -> Result<fsl_replay::ExactProbabilityCertificateCheck, fsl_replay::ProbabilityDocumentError> {
     let domain: Vec<u8> = serde_json::from_value(request["documents"][0].clone()).unwrap();
     let snapshot: Vec<u8> = serde_json::from_value(request["documents"][1].clone()).unwrap();
-    let (checked, packages) =
-        compile_kernel_source_with(request["source"]["content"].as_str().unwrap(), &domain);
-    let initial = DocumentRef {
-        authority: request["initial"][0]["authority"]
-            .as_str()
-            .unwrap()
-            .to_owned(),
-        identity: request["initial"][0]["identity"]
-            .as_str()
-            .unwrap()
-            .to_owned(),
-    };
-    let snapshots = [(initial.clone(), snapshot)].into_iter().collect();
-    let universe = &request["universes"][0];
-    let stages = SpineLimits::default();
-    let system = fsl_eval::simulation::model::ModelSystem::new(ModelSimulationRequest {
-        input: fsl_eval::simulation::model::ModelCheckInput::source(checked.package()),
-        packages: &packages,
-        normalization: stages.model,
-        snapshots: &snapshots,
-        initial: vec![initial],
-        universes: vec![PopulationUniverse {
+    let (checked, packages) = compile_with_mode(
+        request["source"]["content"].as_str().unwrap(),
+        &domain,
+        mode,
+    );
+    // An empty `initial` list names no snapshot.
+    let initial: Vec<DocumentRef> = request["initial"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|reference| DocumentRef {
+            authority: reference["authority"].as_str().unwrap().to_owned(),
+            identity: reference["identity"].as_str().unwrap().to_owned(),
+        })
+        .collect();
+    let snapshots = initial
+        .iter()
+        .map(|reference| (reference.clone(), snapshot.clone()))
+        .collect();
+    let universes = request["universes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|universe| PopulationUniverse {
             population: DeclarationKey {
                 package: universe["population"]["package"]
                     .as_str()
@@ -659,17 +673,26 @@ pub(super) fn check_kernel_document(
                 .iter()
                 .map(|key| key.as_str().unwrap().to_owned())
                 .collect(),
-        }],
+        })
+        .collect();
+    let stages = SpineLimits::default();
+    let simulation = ModelSimulationRequest {
+        input: fsl_eval::simulation::model::ModelCheckInput::source(checked.package()),
+        packages: &packages,
+        normalization: stages.model,
+        snapshots: &snapshots,
+        initial,
+        universes,
         observation: ObservationLimits::default(),
         expansion: ExpansionLimits {
             max_candidates: request["limits"]["expansion"].as_u64().unwrap(),
         },
         meter: fsl_replay::AccountingLimits::default().0,
         emit: stages.package.emit(),
-    })
-    .unwrap();
+    };
+    let subject = checker(checked.package(), &simulation);
     let claims = checked.package().graph().probabilistic_model().claims();
-    let item = fsl_replay::probabilistic_claim_identity(
+    let item = claim_identity(
         checked
             .package()
             .graph()
@@ -678,14 +701,36 @@ pub(super) fn check_kernel_document(
             .unwrap(),
     )
     .unwrap();
-    fsl_replay::check_probability_certificate_document(
-        &system,
+    subject.check_document(
         claims,
         &item,
         request["certificate"].as_str().unwrap().as_bytes(),
         document_limits(request),
         cancel,
     )
+}
+
+/// The checker subject of `package` over the subject fields of `simulation`.
+pub(super) fn checker<'p>(
+    package: &'p fsl_package::CheckedPackage,
+    simulation: &ModelSimulationRequest<'p>,
+) -> fsl_replay::ProbabilityCheckSubject<'p> {
+    fsl_replay::ProbabilityCheckSubject::from_checked(
+        package,
+        fsl_replay::ProbabilitySubjectInput {
+            packages: simulation.packages,
+            normalization: simulation.normalization,
+            snapshots: simulation.snapshots,
+            initial: simulation.initial.clone(),
+            universes: simulation.universes.clone(),
+            observation: simulation.observation,
+            expansion: simulation.expansion,
+            meter: simulation.meter,
+            emit: simulation.emit,
+        },
+        &Cancel::new(),
+    )
+    .expect("the checker subject admits")
 }
 
 pub(super) fn run(request: &Value) -> (i32, Value) {
@@ -864,7 +909,7 @@ fn bounded_deliver_exact_minimum_maximum_and_workload_cross_the_process_boundary
             .probabilistic_model()
             .claim("Likely")
             .unwrap();
-        let item = fsl_replay::probabilistic_claim_identity(claim).unwrap();
+        let item = claim_identity(claim).unwrap();
         let identity = json!({"node_id":fsl_foundation::node_wire::node_key_to_json(item.node()).unwrap(), "model":item.model().map(|model| model.as_str()), "ordinal":item.ordinal()});
         stronger["item"] = identity.clone();
         let context = fsl_eval::automaton::StateContext {
@@ -1481,7 +1526,7 @@ fn replace_source_and_rebind_with_mode(
         .probabilistic_model()
         .claim("Likely")
         .unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(claim).unwrap();
+    let item = claim_identity(claim).unwrap();
     let identity = json!({"node_id": fsl_foundation::node_wire::node_key_to_json(item.node()).unwrap(), "model": item.model().map(|model| model.as_str()), "ordinal": item.ordinal()});
     let mut certified: Value =
         serde_json::from_str(request["certificate"].as_str().unwrap()).unwrap();
@@ -1587,15 +1632,9 @@ fn replace_source_and_rebind_with_mode(
             emit: SpineLimits::default().package.emit(),
         };
         let system = fsl_eval::simulation::model::ModelSystem::new(simulation).unwrap();
-        let binding = fsl_replay::claim_binding(&system, claim).unwrap().unwrap();
-        let previous_context = fsl_replay::probabilistic_formula_monitor_context(
-            previous_claim,
-            Some(&binding.reference),
-        )
-        .unwrap();
-        let context =
-            fsl_replay::probabilistic_formula_monitor_context(claim, Some(&binding.reference))
-                .unwrap();
+        let binding = claim_binding(&system, claim).unwrap().unwrap();
+        let previous_context = monitor_context(previous_claim, Some(&binding.reference)).unwrap();
+        let context = monitor_context(claim, Some(&binding.reference)).unwrap();
         let mut previous_monitor = fsl_eval::automaton::QualifiedBoundedMonitor::new(
             previous_formula.formula(),
             &previous_context,

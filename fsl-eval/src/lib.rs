@@ -9,6 +9,8 @@
 //! checkers share, and the self-composition product [`hyper`] they explore.
 //!
 
+#![cfg_attr(kani, feature(proc_macro_hygiene, stmt_expr_attributes))]
+
 //! This crate depends on layer 4 (`fsl-package`), layer 3 (`fsl-semantics`),
 //! F (`fsl-foundation`) and K (`filament-exact`). It never names the root crate
 //! or a SEAM module (the old `state` and `temporal` evaluators stay in the

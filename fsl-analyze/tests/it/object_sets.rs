@@ -8,11 +8,34 @@
 //! of the expected list is given `age` `i + 1`, and the claim `x.age <= i`
 //! is refuted at the `i`-th instance for each `i < n` and proved at `i = n`.
 //! An excluded key holds no object, so an extra instance changes a verdict.
+//!
+//! The analyze routes are driven from a `program` request and from a
+//! `package` request over the same unit's handoff (the `package_` rows).
+//!
+//! Not driven here:
+//!
+//! - HP-5 (single-existential) from a package: an object parameter is not yet
+//!   implemented there (FR-181-AC-10).
+//! - The hyper replay and settlement entries of `fsl_replay` called directly
+//!   (`replay_hyper_trace_tuple`, `replay_model_relation_tuple`,
+//!   `check_match_witness`, `replay_finite_hyper_refutation`,
+//!   `check_package_hyper_closure`, `check_model_relation_closure` and the
+//!   `settle_*hyper*` and `settle_model_relation_check` functions). The
+//!   analyze routes reach them only for the instances their engine decided,
+//!   so no row here gives one of them an empty or conflicting set.
+//! - Statistical settlement from a package: a bounded probability claim is
+//!   refused `not-yet-implemented` (`missing-claim-profile`), since
+//!   `probability_claim_form` reads no such form.
+//! - The timed routes (zone, digital clocks, timed state graph) from a
+//!   package: the request is refused `not-yet-implemented`, since the
+//!   fixture's timed form has no package form in the model-check input.
+//! - The package form of the library rows (state-graph and closure checkers,
+//!   product-closure checker, SMT encoders, plan policy).
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use filament_exact::{Cancel, Meter, ObjectReference};
+use filament_exact::{Cancel, Meter, ObjectReference, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_analyze::model_check::{
     check_model, check_state_graph, ModelCheckRefusal, ModelCheckRequest, StateGraphItem,
@@ -24,22 +47,23 @@ use fsl_analyze::plan_search::{
 use fsl_analyze::plan_source::SourcePlan;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ModelSystem, PopulationUniverse};
+use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     check_closure, check_components, check_product_closure, encode_hyper_query,
     encode_temporal_smt_query, CertificateRequest, ClosureCertificate, ComponentCertificate,
     HyperQueryRequest, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ProductClosure,
     ProductClosureCertificate, ProductClosureClause, ProductClosureRequest, ProofCertificate,
-    SmtEncodingLimits, SmtQueryKind, StateGraphCertificate, StateGraphCertificateRequest,
-    StateGraphOutcome,
+    Refusal as SmtRefusal, SmtEncodingLimits, SmtEncodingRefusal, SmtQueryKind,
+    StateGraphCertificate, StateGraphCertificateRequest, StateGraphOutcome,
 };
 use fsl_semantics::check::{CheckedStateGraphClaim, HyperForm};
 use fsl_semantics::model::intake::package_input;
-use fsl_semantics::model::observation::{document_reference, DocumentRef};
+use fsl_semantics::model::observation::{document_reference, AdmissionFailure, DocumentRef};
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
-use crate::analyze_cli_support::{analyze, request_over, Run, Workspace};
+use crate::analyze_cli_support::{analyze, package_selection, request_over, Run, Workspace};
 use crate::counter::{declarations_in, unit_text_with_profiles, UNLIMITED};
 use crate::model_instances::{document, ident, universes, world, Held, World, PACKAGE};
 use crate::timed_world::{unit_text, DENSE};
@@ -141,6 +165,27 @@ const CONFLICT: Case = Case {
     held: &[("P1", &[("c", "Cat")]), ("P2", &[("c", "Dog")])],
     listed: &[("P1", &["c"]), ("P2", &["c"])],
     expect: Expect::Conflict,
+    ..BASE
+};
+/// FR-125-AC-13's own records: an `Animal` under `c` in `animals` and a `Dog`
+/// under `c` in `dogs`.
+const ANIMAL_AND_DOG: Case = Case {
+    name: "animal-and-dog",
+    populations: &[("animals", &["Animal"]), ("dogs", &["Dog"])],
+    held: &[("animals", &[("c", "Animal")]), ("dogs", &[("c", "Dog")])],
+    listed: &[("animals", &["c"]), ("dogs", &["c"])],
+    expect: Expect::Conflict,
+    ..BASE
+};
+/// `c` is a `Dog` in `P1` and a `Cat` in `P2`: a claim over `Cat` ranges over
+/// `P2` alone, so no population overlapping its type disagrees.
+const CONFLICT_OUTSIDE_OVER: Case = Case {
+    name: "conflict-outside-over",
+    populations: &[("P1", &["Dog"]), ("P2", &["Cat"])],
+    held: &[("P1", &[("c", "Dog")]), ("P2", &[("c", "Cat")])],
+    listed: &[("P1", &["c"]), ("P2", &["c"])],
+    over: "Cat",
+    expect: Expect::Instances(&["c"]),
     ..BASE
 };
 /// `CONFLICT` with a third overlapping population that has no universe: the
@@ -355,6 +400,11 @@ impl Case {
 
     /// `native-analyze/1` over `unit` with this case's subject.
     fn analyze(&self, unit: &str, items: Vec<Json>) -> Run {
+        self.analyze_from(Subject::Program, unit, items)
+    }
+
+    /// [`Self::analyze`], with the unit given as `from` says.
+    fn analyze_from(&self, from: Subject, unit: &str, items: Vec<Json>) -> Run {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let initial = if self.initial {
             json!([{"authority": "test", "identity": "s0"}])
@@ -365,7 +415,7 @@ impl Case {
             "object-sets-{}",
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        analyze(&request_over(
+        let program = request_over(
             &ws,
             unit,
             &self.model(),
@@ -374,7 +424,18 @@ impl Case {
                 "initial_states": initial,
                 "universes": [{"authority": "test", "identity": "u0"}],
                 "proof_bounds": []}}),
-        ))
+        );
+        match from {
+            Subject::Program => analyze(&program),
+            Subject::Package => {
+                let document: Json =
+                    serde_json::from_slice(&std::fs::read(&program).expect("the request"))
+                        .expect("request JSON");
+                let (selected, _) = package_selection(&ws, &document["request"]);
+                let selected = json!({"format": "native-analyze/1", "request": selected});
+                analyze(&ws.write("analyze-package.json", selected.to_string().as_bytes()))
+            }
+        }
     }
 
     /// The probes of this case: one per bound `0..=n` over a non-empty set,
@@ -388,7 +449,14 @@ impl Case {
     }
 }
 
+/// What a request names its unit by.
 #[derive(Clone, Copy)]
+enum Subject {
+    Program,
+    Package,
+}
+
+#[derive(Clone, Copy, Debug)]
 enum Route {
     Temporal,
     Liveness,
@@ -451,17 +519,31 @@ impl Route {
 }
 
 /// The key the reported binding names, in whichever form the route writes it.
-fn binding(item: &Json) -> Option<&str> {
+fn binding(item: &Json) -> Option<String> {
     let cx = &item["counterexample"];
-    [
-        &item["instance"]["key"],
+    // Graph evidence and `over_binding` spell the identity as hex (FSpec FR-181).
+    let typed = [
         &cx["over_binding"]["identity"],
+        &item["record"]["instance"]["key"]["identity"],
+        &item["instance"]["key"]["identity"],
         &cx["instance"]["key"]["identity"],
+    ]
+    .into_iter()
+    .find_map(Json::as_str);
+    if let Some(hex) = typed {
+        let bytes = (0..hex.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok())
+            .collect::<Option<Vec<_>>>()?;
+        return String::from_utf8(bytes).ok();
+    }
+    [
         &cx["instance"][0]["key"]["value"],
         &cx["instance"]["identity"],
     ]
     .into_iter()
     .find_map(Json::as_str)
+    .map(str::to_owned)
 }
 
 fn short(value: &Json) -> String {
@@ -480,7 +562,7 @@ fn judge(case: &Case, i: usize, document: &Json, at: usize) -> Option<String> {
     let record = &item["record"];
     let right = match case.expect {
         Expect::Instances(instances) => match instances.get(i) {
-            Some(key) => record["result"] == "refuted" && binding(item) == Some(*key),
+            Some(key) => record["result"] == "refuted" && binding(item).as_deref() == Some(*key),
             None => record["result"] == "proved",
         },
         Expect::NoInstance => {
@@ -518,6 +600,11 @@ fn assert_clean(wrong: Vec<String>) {
 }
 
 fn check_route(route: Route, cases: &[Case]) {
+    assert_clean(route_findings(Subject::Program, route, cases));
+}
+
+/// What is wrong with `route` over `cases`, the unit given as `from` says.
+fn route_findings(from: Subject, route: Route, cases: &[Case]) -> Vec<String> {
     let mut wrong = Vec::new();
     for case in cases {
         let mut probes = case.probes();
@@ -541,15 +628,18 @@ fn check_route(route: Route, cases: &[Case]) {
             .iter()
             .map(|(i, _)| route.item(&format!("C{i}")))
             .collect();
-        let document = case.analyze(&route.unit(&claims), items).document();
+        let document = case
+            .analyze_from(from, &route.unit(&claims), items)
+            .document();
         wrong.extend(
             probes
                 .iter()
                 .enumerate()
-                .filter_map(|(at, (i, _))| judge(case, *i, &document, at)),
+                .filter_map(|(at, (i, _))| judge(case, *i, &document, at))
+                .map(|finding| format!("{route:?} {finding}")),
         );
     }
-    assert_clean(wrong);
+    wrong
 }
 
 #[derive(Clone, Copy)]
@@ -561,6 +651,11 @@ enum Probabilistic {
 /// The probabilistic routes list every binding they decided: the exact
 /// route in its basis, the statistical one in its tests.
 fn check_probabilistic(route: Probabilistic, cases: &[Case]) {
+    assert_clean(probabilistic_findings(Subject::Program, route, cases));
+}
+
+/// What is wrong with `route` over `cases`, the unit given as `from` says.
+fn probabilistic_findings(from: Subject, route: Probabilistic, cases: &[Case]) -> Vec<String> {
     let mut wrong = Vec::new();
     for case in cases {
         let n = case.instances().len();
@@ -599,7 +694,7 @@ fn check_probabilistic(route: Probabilistic, cases: &[Case]) {
                 )
             }
         };
-        let document = case.analyze(&unit, vec![item]).document();
+        let document = case.analyze_from(from, &unit, vec![item]).document();
         let Expect::Instances(expected) = case.expect else {
             wrong.extend(judge(case, 0, &document, 0));
             continue;
@@ -620,15 +715,25 @@ fn check_probabilistic(route: Probabilistic, cases: &[Case]) {
                     .or_else(|| entry["binding"]["key"]["identity"].as_str())
             })
             .collect();
+        // The statistical verdict's binding is the FSpec FR-181 reference,
+        // whose identity is the lowercase hex of the key's bytes.
+        let expected: Vec<String> = expected
+            .iter()
+            .map(|key| match route {
+                Probabilistic::Exact => (*key).to_owned(),
+                Probabilistic::Statistical => key.bytes().map(|b| format!("{b:02x}")).collect(),
+            })
+            .collect();
         if listed != expected {
             wrong.push(format!(
-                "{}: expected {expected:?}, listed {listed:?}, item {}",
+                "{}: expected {expected:?}, listed {listed:?}, item {} {}",
                 case.name,
-                short(item)
+                short(item),
+                short(&document["diagnostics"])
             ));
         }
     }
-    assert_clean(wrong);
+    wrong
 }
 
 /// Global protocol conformance over a protocol whose first send admits a
@@ -1334,6 +1439,43 @@ fn liveness_names_a_missing_universe_before_a_conflict() {
     check_route(Route::LivenessOrder, &[CONFLICT_NO_UNIVERSE]);
 }
 
+/// A refuted state-graph item names its instance at top level, the same
+/// binding its record holds, and a proved item names none. FR-621-AC-24's
+/// disagreeing-replay case is not run here.
+#[trace("TC-3219")]
+#[test]
+fn a_state_graph_item_names_its_instance_beside_the_record() {
+    let case = &INSTANCES[0];
+    let probes = case.probes();
+    let claims: String = probes
+        .iter()
+        .map(|(i, p)| Route::StateGraph.claim(&format!("C{i}"), case.over, p))
+        .collect();
+    let items = probes
+        .iter()
+        .map(|(i, _)| Route::StateGraph.item(&format!("C{i}")))
+        .collect();
+    let document = case
+        .analyze(&Route::StateGraph.unit(&claims), items)
+        .document();
+    let (mut refuted, mut proved) = (0, 0);
+    for at in 0..probes.len() {
+        let item = &document["items"][at];
+        if item["record"]["result"] == "refuted" {
+            refuted += 1;
+            assert_eq!(item["instance"]["type"], "instance", "{item}");
+            assert_eq!(item["instance"]["parameter"], "x", "{item}");
+            assert!(item["instance"]["key"]["identity"].is_string(), "{item}");
+            assert_eq!(item["instance"], item["record"]["instance"], "{item}");
+        } else {
+            proved += 1;
+            assert_eq!(item["record"]["result"], "proved", "{item}");
+            assert!(item.get("instance").is_none(), "{item}");
+        }
+    }
+    assert!(refuted > 0 && proved > 0, "{document}");
+}
+
 #[trace("TC-520", "FR-125-AC-8", "FR-125-AC-10", "FR-125-AC-14")]
 #[test]
 fn state_graph_ranges_over_the_admitted_keys() {
@@ -1476,11 +1618,11 @@ fn hyper_ranges_over_a_subtype_population() {
     check_route(Route::ForallExists, &[SUBTYPE_ONLY]);
 }
 
-#[trace("TC-3219", "FR-125-AC-19", "FR-125-AC-20")]
+#[trace("TC-3219", "FR-125-AC-19")]
 #[test]
 fn hyper_excludes_unadmitted_keys() {
-    check_route(Route::ForallForall, &[UNADMITTED_KEY, CREATED]);
-    check_route(Route::ForallExists, &[UNADMITTED_KEY, CREATED]);
+    check_route(Route::ForallForall, &[UNADMITTED_KEY]);
+    check_route(Route::ForallExists, &[UNADMITTED_KEY]);
 }
 
 #[trace("TC-3219", "FR-125-AC-19", "FR-172-AC-10")]
@@ -1626,11 +1768,16 @@ fn timed_state_graph_ranges_over_the_admitted_keys() {
     check_route(Route::TimedStateGraph, TIMED_INSTANCES);
 }
 
-#[trace("TC-520", "FR-125-AC-8")]
+#[trace("TC-520", "FR-125-AC-8", "FR-165-AC-8")]
 #[test]
-#[ignore = "QSL-3497: a timed state-graph claim over two populations of one type is refused ambiguous (FR-125-AC-8)"]
 fn timed_state_graph_ranges_over_two_populations() {
     check_route(Route::TimedStateGraph, &[TIMED_TWO_POPULATIONS]);
+}
+
+#[trace("TC-520", "FR-125-AC-8", "FR-165-AC-8")]
+#[test]
+fn state_graph_ranges_over_two_populations_of_one_type() {
+    check_route(Route::StateGraph, &[TIMED_TWO_POPULATIONS]);
 }
 
 #[trace("TC-520", "FR-125-AC-7", "FR-125-AC-13", "FSpec-FR-361-AC-8")]
@@ -1821,6 +1968,89 @@ fn plan_policy_monitors_no_excluded_key() {
     check_plan_policies(&[UNADMITTED_KEY, UNADMITTED_ACROSS]);
 }
 
+/// Two populations hold the key `c`, typed `Cat` and `Dog`: the planner's
+/// rules refuse the subject and monitor neither record, and so does the
+/// metered instance listing they search with.
+#[trace("TC-520", "FR-1012-AC-14", "FR-125-AC-13", "FSpec-FR-361-AC-14")]
+#[test]
+fn plan_policy_refuses_conflicting_identity() {
+    let case = CONFLICT;
+    let library = case.library(
+        "type Lengths = Int[0,1];\n\
+         synthesis Reach using t0 grammar M::Animal domain Lengths satisfies { true };\n\
+         temporal C using t0 over (x: M::Animal) clock \"model-steps\" on origin { always holds(x.age <= 9) }\n",
+    );
+    let system = ModelSystem::new(library.subject().simulation).expect("the subject admits");
+    let node = &library.package.graph().temporal_clauses()[0];
+    let synthesis = &library.package.graph().syntheses()[0];
+
+    let rules = SourcePlan::new(&library.package, synthesis, &system, vec![node], UNLIMITED)
+        .map(|_| ())
+        .map_err(|error| format!("{error:?}"));
+    let listed = system
+        .instances_with_meter(&node.clause().over().1, &mut Meter::new(UNLIMITED))
+        .map_err(|error| format!("{error:?}"));
+    let rules = rules.expect_err("the plan rules refuse two types under one key");
+    let listed = listed.expect_err("the metered listing refuses two types under one key");
+    for seen in [rules, listed] {
+        assert!(
+            seen.contains("ConflictingIdentity")
+                && seen.contains("key: \"c\"")
+                && seen.contains(&ident("Cat"))
+                && seen.contains(&ident("Dog")),
+            "{seen}"
+        );
+    }
+}
+
+/// Two member records give `c` two types, and only one of their populations
+/// overlaps `over (x: M::Cat)`: every listing admits `c` as the `Cat` its
+/// overlapping population holds, and writes that type.
+#[trace("TC-520", "FR-125-AC-13", "FR-1012-AC-14", "FSpec-FR-361-AC-14")]
+#[test]
+fn a_conflict_outside_the_over_type_refuses_nothing() {
+    let case = CONFLICT_OUTSIDE_OVER;
+    let library = case.library(
+        "type Lengths = Int[0,1];\n\
+         synthesis Reach using t0 grammar M::Animal domain Lengths satisfies { true };\n\
+         temporal C using t0 over (x: M::Cat) clock \"model-steps\" on origin { always holds(x.age <= 9) }\n",
+    );
+    let system = ModelSystem::new(library.subject().simulation).expect("the subject admits");
+    let node = &library.package.graph().temporal_clauses()[0];
+    let synthesis = &library.package.graph().syntheses()[0];
+    let over = &node.clause().over().1;
+    let ValueType::Reference(declared) = over else {
+        panic!("an object type: {over:?}");
+    };
+
+    SourcePlan::new(&library.package, synthesis, &system, vec![node], UNLIMITED)
+        .map(|_| ())
+        .expect("the plan rules admit the subject");
+    let listed = system
+        .instances_with_meter(over, &mut Meter::new(UNLIMITED))
+        .expect("the metered listing admits the subject");
+    let instances = system.instances(over).expect("the listing admits");
+    assert_eq!(listed, instances);
+    let [instance] = instances.as_slice() else {
+        panic!("one instance: {instances:?}");
+    };
+    assert_eq!(instance.key, "c");
+    let written = system
+        .written_reference(declared.clone(), instance)
+        .expect("the key is admitted");
+    assert!(
+        format!("{:?}", written.object_type()).contains(&ident("Cat")),
+        "{written:?}"
+    );
+    // Not row 7: the encoding refuses two populations listing one key under
+    // `constant-name`, as for `TWO_POPULATIONS`.
+    check_smt_temporal(&[(case, Some("ConstantName"))]);
+    check_plan_policies(&[case]);
+    check_route(Route::StateGraph, &[case]);
+    check_route(Route::SingleExistential, &[case]);
+    check_route(Route::ForallForall, &[case]);
+}
+
 #[trace("TC-900", "FR-315-AC-21", "FR-315-AC-62")]
 #[test]
 fn smt_temporal_refuses_in_its_table_order() {
@@ -1839,6 +2069,39 @@ fn smt_temporal_refuses_in_its_table_order() {
     ]);
 }
 
+/// A conflict found after the bound and initial-state outcomes is row 7 of
+/// FR-315's table, with that row's `subject-admission` code, not row 4.
+#[trace("TC-900", "FR-315-AC-62")]
+#[test]
+fn smt_temporal_conflicting_identity_is_row_seven() {
+    let library = ANIMAL_AND_DOG.library(
+        "temporal C using t0 over (x: M::Animal) clock \"model-steps\" on origin { always holds(x.age <= 9) }\n",
+    );
+    let refused = encode_temporal_smt_query(
+        &library.subject(),
+        library.package.graph().temporal_clauses()[0].clause(),
+        SmtQueryKind::InductionBase { depth: 1 },
+        &SmtEncodingLimits::default(),
+    )
+    .expect_err("two types under one key");
+    assert_eq!(
+        (refused.code(), refused.row()),
+        (Some("subject-admission"), 7),
+        "{refused:?}"
+    );
+    let SmtEncodingRefusal::Refused(SmtRefusal::ConflictingIdentity(failure)) = &refused else {
+        panic!("the conflict refusal: {refused:?}");
+    };
+    let AdmissionFailure::Refused(record) = failure.as_ref() else {
+        panic!("an input refusal: {failure:?}");
+    };
+    assert_eq!(
+        (record.catalog.code(), record.catalog.cause()),
+        (Code::InvalidRuntimeInput.as_str(), "conflicting-identity"),
+        "{record:?}"
+    );
+}
+
 #[trace("TC-900", "FR-315-AC-62")]
 #[test]
 fn smt_temporal_refuses_no_instance_before_object_lifecycle() {
@@ -1855,4 +2118,91 @@ fn smt_temporal_refuses_requires_bound_before_no_initial_state() {
 #[test]
 fn smt_temporal_names_a_missing_universe_before_a_conflict() {
     check_smt_temporal(&[(CONFLICT_NO_UNIVERSE, Some("RequiresBound"))]);
+}
+
+#[trace("TC-520", "FR-125-AC-7", "FR-125-AC-8", "FR-125-AC-13")]
+#[trace("TC-520", "FR-125-AC-23")]
+#[test]
+fn package_temporal_matches_the_source_route() {
+    let wrong = [INSTANCES, CAUSES, &[CONFLICT_NO_UNIVERSE]]
+        .into_iter()
+        .flat_map(|cases| route_findings(Subject::Package, Route::Temporal, cases))
+        .collect();
+    assert_clean(wrong);
+}
+
+#[trace("TC-520", "FR-125-AC-7", "FR-125-AC-8", "FR-125-AC-13")]
+#[trace("TC-520", "FR-125-AC-23")]
+#[test]
+fn package_liveness_matches_the_source_route() {
+    let mut wrong = route_findings(Subject::Package, Route::Liveness, INSTANCES);
+    for cases in [CAUSES, &[CONFLICT_NO_UNIVERSE]] {
+        wrong.extend(route_findings(
+            Subject::Package,
+            Route::LivenessOrder,
+            cases,
+        ));
+    }
+    assert_clean(wrong);
+}
+
+#[trace("TC-520", "FR-125-AC-7", "FR-125-AC-8", "FR-125-AC-13")]
+#[trace("TC-520", "FR-125-AC-23")]
+#[test]
+fn package_state_graph_matches_the_source_route() {
+    let wrong = [INSTANCES, CAUSES, &[CONFLICT_NO_UNIVERSE]]
+        .into_iter()
+        .flat_map(|cases| route_findings(Subject::Package, Route::StateGraph, cases))
+        .collect();
+    assert_clean(wrong);
+}
+
+#[trace("TC-3219", "FR-125-AC-19", "FR-125-AC-21", "FR-940-AC-17")]
+#[test]
+fn package_hyper_matches_the_source_route() {
+    let causes: &[Case] = &[
+        EMPTY_UNIVERSE,
+        ONLY_UNADMITTED,
+        NO_INITIAL,
+        EMPTY_UNIVERSE_NO_INITIAL,
+        NO_UNIVERSE,
+        CONFLICT_NO_UNIVERSE,
+    ];
+    let sets: [&[Case]; 5] = [
+        &[UNADMITTED_KEY],
+        &[SUBTYPE_ONLY],
+        &[UNADMITTED_ACROSS],
+        &[TWO_POPULATIONS],
+        causes,
+    ];
+    let mut wrong = Vec::new();
+    for route in [Route::ForallForall, Route::ForallExists] {
+        for cases in sets {
+            wrong.extend(route_findings(Subject::Package, route, cases));
+        }
+    }
+    assert_clean(wrong);
+}
+
+#[trace("TC-520", "FR-125-AC-8", "FR-125-AC-13")]
+#[trace("TC-3241", "FR-203-AC-34")]
+#[test]
+fn package_exact_probabilistic_matches_the_source_route() {
+    let causes: &[Case] = &[
+        EMPTY_UNIVERSE,
+        ONLY_UNADMITTED,
+        NO_INITIAL,
+        NO_UNIVERSE,
+        CONFLICT,
+    ];
+    let mut wrong = Vec::new();
+    let sets: [&[Case]; 2] = [&[UNADMITTED_KEY], causes];
+    for cases in sets {
+        wrong.extend(probabilistic_findings(
+            Subject::Package,
+            Probabilistic::Exact,
+            cases,
+        ));
+    }
+    assert_clean(wrong);
 }

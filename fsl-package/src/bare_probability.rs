@@ -1,24 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Exact eventuality claims and predicates read from admitted package nodes.
 
+use filament_checked::key::DeclarationKey;
 use filament_contract_model::{
     BoundDirection, CheckedNodeId, CheckedOccurrenceRole, ProbabilisticActivation,
     ProbabilisticBound, ProbabilisticClaimForm, ProbabilisticExact, ProbabilisticMeasure,
     ProbabilisticReachTarget, ProbabilisticScheduler,
 };
-use filament_checked::key::DeclarationKey;
 use filament_exact::{Integer, NodeKey, Rational, ValueType};
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
 };
-use fsl_foundation::selection::DefinitionRef;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_semantics::check::{
     Bound, PackageProbabilityClaimBody, PackageProbabilityClaimForm, ProbScheduler, TemporalProfile,
 };
 
 use crate::bare_slot::BareSelectionFailure;
-use crate::bare_term::{BareClauseRefusal, fault, walk_failure};
+use crate::bare_term::{fault, walk_failure, BareClauseRefusal};
 use crate::protocol_selection::SlotSelectionFailure;
 use crate::protocol_view::{group_member, text};
 use crate::reader_protocol_projection::{BareWalker, UnsupportedView};
@@ -87,9 +87,7 @@ impl BarePackage<'_> {
                 target: ProbabilisticReachTarget::Eventually(predicate),
                 bound,
             } => (predicate, bound, false, None),
-            ProbabilisticClaimForm::ExpectedElapsed { until, bound } => {
-                (until, bound, true, None)
-            }
+            ProbabilisticClaimForm::ExpectedElapsed { until, bound } => (until, bound, true, None),
             ProbabilisticClaimForm::Quantile {
                 level,
                 measure:
@@ -267,8 +265,7 @@ impl BarePackage<'_> {
                 span: fsl_foundation::Span {
                     start: usize::try_from(row.declaration_region.start)
                         .map_err(|_| malformed())?,
-                    end: usize::try_from(row.declaration_region.end)
-                        .map_err(|_| malformed())?,
+                    end: usize::try_from(row.declaration_region.end).map_err(|_| malformed())?,
                 },
                 within,
                 threshold: Box::new(bound),

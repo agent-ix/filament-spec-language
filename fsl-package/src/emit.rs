@@ -15,48 +15,49 @@ use std::{
 };
 
 use filament_contract_model::{
-    ApplicationOperator, CheckedAbstractionField, CheckedAbstractionFrame,
-    CheckedAbstractionObject, CheckedAbstractionParameter, CheckedAbstractionPopulation,
-    CheckedArtifactRef, CheckedCapability, CheckedCapabilityDisposition, CheckedComponentClause,
+    encode_checked_package_v2_with_path_condition_frames, ApplicationOperator,
+    CheckedAbstractionField, CheckedAbstractionFrame, CheckedAbstractionObject,
+    CheckedAbstractionParameter, CheckedAbstractionPopulation, CheckedArtifactRef,
+    CheckedCapability, CheckedCapabilityDisposition, CheckedComponentClause,
     CheckedCompositionComponent, CheckedCompositionPremise, CheckedDeclaration,
-    CheckedDeclaredNodeId, CheckedDependencyClockSelection, CheckedDependencySelection,
-    CheckedDiagnosticsV2, CheckedDimensionOperand, CheckedEffectiveId, CheckedEnvironmentEntry,
-    CheckedEnvironmentSupplies, CheckedFairnessGranularity, CheckedFairnessKind,
-    CheckedFairnessSupply, CheckedFieldScope, CheckedFrameModification, CheckedGuaranteeMeasure,
-    CheckedGuaranteeProgress, CheckedJson, CheckedNodeId, CheckedNodeKind, CheckedNodeOwner,
-    CheckedNodeTag, CheckedOccurrence, CheckedOccurrenceRole, CheckedOperandEntry,
-    CheckedOperationAnchorBody, CheckedOriginalDeclarationId, CheckedPackageEvidence,
-    CheckedPackageLockV2, CheckedPackageNodeRef, CheckedPackageSidecarsRef,
+    CheckedDeclaredNodeId, CheckedDependencyClockSelection, CheckedDependencyOperand,
+    CheckedDependencySelection, CheckedDiagnosticsV2, CheckedDimensionOperand, CheckedEffectiveId,
+    CheckedEnvironmentEntry, CheckedEnvironmentSupplies, CheckedFairnessGranularity,
+    CheckedFairnessKind, CheckedFairnessSupply, CheckedFieldScope, CheckedFrameModification,
+    CheckedGuaranteeMeasure, CheckedGuaranteeProgress, CheckedJson, CheckedNodeId, CheckedNodeKind,
+    CheckedNodeOwner, CheckedNodeTag, CheckedOccurrence, CheckedOccurrenceRole,
+    CheckedOperandEntry, CheckedOperationAnchorBody, CheckedOriginalDeclarationId,
+    CheckedPackageEvidence, CheckedPackageLockV2, CheckedPackageNodeRef, CheckedPackageSidecarsRef,
     CheckedPackageSourceCorrespondenceRef, CheckedPackageV2, CheckedRational,
     CheckedRefinementStepRowRegion, CheckedScopedDeletion, CheckedSelection, CheckedSelectionRole,
     CheckedSemanticGraphV2, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRef,
     CheckedSourceRegion, CheckedTerm, DimensionTerm, LiteralKind, NominalBody, OperationBody,
     OperationBodyRow, ProtocolCorrelationProvenance, ProtocolCorrelationRow, ProtocolForm,
-    ScalarTypeForm, StateForm, ValueForm, encode_checked_package_v2_with_path_condition_frames,
+    ScalarTypeForm, StateForm, ValueForm,
 };
 
 use filament_exact::{Cancel, NodeKey, Origin, PathSegment, Role};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::location::ExpressionLocation as Location;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::source::node_table::{scoped, DebugTable, DebugWith, With};
+use fsl_foundation::source::provenance::{PackageSourceMap, RawSourceRef, SourceRegion};
 use fsl_foundation::Code;
-use fsl_foundation::source::node_table::{DebugTable, DebugWith, With, scoped};
-use fsl_foundation::source::provenance::{
-    OccurrenceKey, PackageSourceMap, RawSourceRef, SourceRegion,
-};
 use fsl_semantics::check::wire_id::{StructuralIds, StructuralKeys};
 use fsl_semantics::check::{
-    AbstractionNodeRefusal, AbstractionNodes, Arrival, BindingValue, BodyTerm, CheckedGraph,
-    CheckedRefinement, CheckedScheduleClaim, CheckedTaskSets, FrameDeletesScoped, FrameModifies,
-    FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue, MeasureEntry,
-    MemberTerm, NodeRef, NodeTag, OperationLaw, Operator, Owner, ScheduleClaim, SchedulingPolicy,
-    SemanticNode, SuppliesEntry, TemporalProfile, TimeNominalForm, TimeNominalOrigin, TupleMember,
-    TupleTerm, Wcet,
+    AbstractionNodeRefusal, AbstractionNodes, Arrival, BindingValue, BodyTerm, CheckedRefinement,
+    CheckedScheduleClaim, CheckedTaskSets, FrameDeletesScoped, FrameModifies, FrameScope,
+    FrameTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue, MeasureEntry, MemberTerm,
+    NodeRef, NodeTag, OperationLaw, Operator, Owner, ScheduleClaim, SchedulingPolicy, SemanticNode,
+    SuppliesEntry, TemporalProfile, TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm,
+    Wcet,
 };
 use fsl_semantics::value::nominal_payload::NominalPayload;
 use fsl_semantics::value::{
-    DefinitionReference, DefinitionRole, HeaderLayer, Member, ModelRole, NodeOwner, TemporalRole,
-    native_diagnostics_catalog,
+    native_diagnostics_catalog, DefinitionReference, DefinitionRole, HeaderLayer, Member,
+    ModelRole, NodeOwner, TemporalRole,
 };
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::{implements, string_edge};
 
 use super::{CheckedPackage, EmittedPackage};
@@ -203,6 +204,7 @@ pub enum EmitProbeEvent<'a> {
     PhaseFinished(S4Phase),
     RetainedCounts(S4RetainedCounts),
     TypedGraph(&'a [CheckedSemanticNodeV2], &'a [CheckedSourceMapEntry]),
+    OperandNodeBuffer(usize),
 }
 
 /// The diagnostics catalog the package's (empty) diagnostics are qualified
@@ -3088,8 +3090,10 @@ fn member_value(
             interval: interval.map(|interval| ir::CheckedOperationInterval::Integer {
                 lower: integer(interval.lower()),
                 upper: match interval.upper() {
-                    fsl_foundation::bound::TemporalUpper::Finite(value) => Some(integer(value)),
-                    fsl_foundation::bound::TemporalUpper::Open => None,
+                    filament_semantic_value::bound::TemporalUpper::Finite(value) => {
+                        Some(integer(value))
+                    }
+                    filament_semantic_value::bound::TemporalUpper::Open => None,
                 },
             }),
         },
@@ -3745,7 +3749,7 @@ fn source_artifact(source: &RawSourceRef) -> CheckedSourceRef {
 fn catalog_selections(
     layers: &[HeaderLayer],
     laws: &[DefinitionReference],
-    extensions: &[fsl_foundation::selection::DefinitionRef],
+    extensions: &[filament_semantic_value::selection::DefinitionRef],
 ) -> (CheckedSelection, Vec<CheckedArtifactRef>) {
     // A law's `DefinitionRef` is also part of the application-node keys that
     // name the law.
@@ -5887,7 +5891,7 @@ fn emit_checked_protocol_results_impl(
         &ir_decodes,
         selections,
         limits,
-        true,
+        !graph.protocol_order().is_empty(),
         probe,
     )
     .map_err(|refusal| locate_output_limit(refusal, graph))
@@ -7121,7 +7125,7 @@ fn append_model_roots<'a>(
     roots: impl Iterator<
         Item = (
             (
-                &'a fsl_semantics::model::domain_package::DomainPackageRef,
+                &'a filament_checked::model::domain_package::DomainPackageRef,
                 NodeKey,
             ),
             Option<SourceRegion>,
@@ -7275,7 +7279,7 @@ fn normalize_model_declaration_occurrences(
 /// names.
 fn model_root_node(
     ids: &StructuralIds,
-    selection: &fsl_semantics::model::domain_package::DomainPackageRef,
+    selection: &filament_checked::model::domain_package::DomainPackageRef,
     key: NodeKey,
 ) -> CheckedSemanticNodeV2 {
     let id = node_id(ids, key);
@@ -7345,7 +7349,7 @@ fn literal_type(nodes: &[CheckedSemanticNodeV2], kind: &str) -> Option<CheckedNo
 /// alias to two packages (FR-480 "Selections and imports"), so a time
 /// source names its models through the model node, never the alias.
 pub(crate) fn timed_models_of<'g>(
-    graph: &'g fsl_semantics::check::CheckedGraph,
+    graph: &'g fsl_semantics::CheckedGraph,
     source: &'g fsl_semantics::check::ModelTimeSource,
 ) -> impl Iterator<Item = &'g fsl_semantics::check::TimedModel> {
     graph
@@ -8018,7 +8022,7 @@ pub(crate) fn emitted_document_nodes(
 /// `#[string_edge]`: the admitted timed nominal form selects the unit-node
 /// emission branch.
 #[string_edge]
-#[implements("FSpec-FR-322-AC-137")]
+#[implements("FSpec-FR-322-AC-137", "FSpec-FR-322-AC-553")]
 #[allow(clippy::too_many_arguments)]
 fn emit_package_nodes(
     package: &CheckedPackage,
@@ -8553,7 +8557,7 @@ fn emit_package_nodes(
     )?;
     // The meter charges the canonical rows that are written below.
     let mut meter = OutputMeter::new(limits);
-    model_correspondence::append(
+    let correspondence_nodes = model_correspondence::append(
         ids,
         graph,
         &regions,
@@ -8600,7 +8604,7 @@ fn emit_package_nodes(
             role: CheckedSelectionRole::TemporalProfile,
             definition: CheckedArtifactRef {
                 authority: "agent-ix".into(),
-                identity: refinement.profile().identity.as_str().into(),
+                identity: refinement.profile().selection.identity.as_str().into(),
             },
         };
         if !profile_selections.contains(&selection) {
@@ -8669,6 +8673,16 @@ fn emit_package_nodes(
         &foreign,
         probe,
     )?;
+    let correspondence_views_by_id = correspondence_nodes
+        .into_iter()
+        .map(|(key, view)| {
+            emitted_node_ids
+                .get(&key)
+                .cloned()
+                .map(|id| (id, view))
+                .ok_or(EmitRefusal::SourceMapInvariant)
+        })
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::Index));
     // The source map is complete and is written verbatim into the package, so
     // its canonical bytes are a floor on the package's. Charge them, and each
@@ -8843,10 +8857,77 @@ fn emit_package_nodes(
         .filter(|rows| operation_effects_are_carried(rows, &nodes));
     let operation_body_rows = operation_body_rows(graph, &emitted_node_ids, &nodes);
     let correlation_rows = protocol_correlation_rows(graph, &producer_node_ids, &source_map)?;
+    let streaming_views = nodes
+        .iter()
+        .map(|node| correspondence_views_by_id.get(&node.node_id).copied())
+        .collect::<Vec<_>>();
     let operand_rows = write_operand_slots_with_probe(&mut nodes, limits, probe)?;
     probe.event(EmitProbeEvent::PhaseFinished(
         S4Phase::SourceRequirementOperand,
     ));
+    let type_kinds = nodes
+        .iter()
+        .filter(|node| {
+            CheckedNodeTag::from_wire(&node.node_tag) == Some(CheckedNodeTag::ScalarType)
+        })
+        .filter_map(|node| {
+            let kind = match node.semantic_form.as_ref() {
+                "text" => LiteralKind::Text,
+                "integer" => LiteralKind::Integer,
+                _ => return None,
+            };
+            Some((node.node_id.clone(), kind))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let selected_exact_declaration_rows = graph.selected_exact_declaration_rows().to_vec();
+    let selected_exact_field_rows = graph.selected_exact_field_rows().to_vec();
+    let document_node_graph = (keep_nodes
+        || !selected_exact_declaration_rows.is_empty()
+        || !selected_exact_field_rows.is_empty())
+    .then(|| CheckedSemanticGraphV2 {
+        graph_version: GRAPH_V2.into(),
+        nodes: nodes.clone(),
+        operand_rows: operand_rows.clone(),
+    });
+    let retained_nodes = RetainedNodes::of_nodes(&nodes);
+    let graph_node_count = nodes.len();
+    let nodes = nodes
+        .into_iter()
+        .zip(streaming_views)
+        .map(|(node, view)| {
+            let CheckedSemanticNodeV2 {
+                node_id,
+                schema_version,
+                node_tag,
+                semantic_form,
+                semantic_type,
+                dependencies,
+                occurrences,
+                recursion_group,
+                declaration,
+                owner,
+                owner_model,
+                check_mode,
+                body,
+            } = node;
+            let body = model_correspondence::streaming_body(body, view, &type_kinds)?;
+            Ok(CheckedSemanticNodeV2 {
+                node_id,
+                schema_version,
+                node_tag,
+                semantic_form,
+                semantic_type,
+                dependencies,
+                occurrences,
+                recursion_group,
+                declaration,
+                owner,
+                owner_model,
+                check_mode,
+                body,
+            })
+        })
+        .collect::<Result<Vec<_>, EmitRefusal>>()?;
     let semantic_graph = CheckedSemanticGraphV2 {
         graph_version: GRAPH_V2.into(),
         nodes,
@@ -8917,24 +8998,15 @@ fn emit_package_nodes(
 
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::RetainedPostEncode));
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::RetainedSummary));
-    let retained_nodes = RetainedNodes::of(&semantic_graph);
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::RetainedSummary));
 
-    let graph_node_count = semantic_graph.nodes.len();
     // The typed nodes outlive the bytes only for a caller that reads them,
     // or for the identity-row selection when the acquisition selected
     // exact rows; otherwise they are dropped here, before the package is
     // returned and remembered.
-    let selected_exact_declaration_rows = graph.selected_exact_declaration_rows().to_vec();
-    let selected_exact_field_rows = graph.selected_exact_field_rows().to_vec();
-    let document = if keep_nodes
-        || !selected_exact_declaration_rows.is_empty()
-        || !selected_exact_field_rows.is_empty()
-    {
-        document_nodes(semantic_graph, probe)?
-    } else {
-        drop(semantic_graph);
-        Vec::new()
+    let document = match document_node_graph {
+        Some(graph) => document_nodes(graph, probe)?,
+        None => Vec::new(),
     };
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::RetainedDisposition));
     probe.event(EmitProbeEvent::RetainedCounts(S4RetainedCounts {
@@ -9190,7 +9262,7 @@ fn model_union_rows(
                     original_type,
                 } => Payload::Data {
                     node: emitted
-                        .get(node)
+                        .get(&node)
                         .cloned()
                         .ok_or(EmitRefusal::SourceMapInvariant)?,
                     original_type: original_type.clone(),
@@ -9481,7 +9553,7 @@ fn source_object_rows(
                 .ok_or(EmitRefusal::SourceMapInvariant)?;
             let optional = record.presence == filament_exact::Presence::Optional;
             let collections = collection_layers(&record.multiplicity);
-            let rendering = fsl_semantics::check::clock_field_member_type(record);
+            let rendering = fsl_semantics::check::clock_field_member_type(&record);
             let mut member = SelectedSourceObjectMember::clock(name, rendering);
             member.collections = collections;
             member.optional = optional;
@@ -10285,7 +10357,7 @@ fn temporal_clock_invalid_field(
     clock_name: &str,
     clock: &filament_contract_model::ClockConfiguration,
 ) -> Option<&'static str> {
-    if !fsl_foundation::selection::valid_selection_identity(clock_name) {
+    if !filament_semantic_value::selection::valid_selection_identity(clock_name) {
         return Some("clock_name");
     }
     clock_configuration_invalid_field(clock)
@@ -10299,7 +10371,8 @@ pub fn clock_configuration_invalid_field(
 ) -> Option<&'static str> {
     use filament_contract_model::ClockConfiguration;
 
-    let valid_name = |value: &str| fsl_foundation::selection::valid_selection_identity(value);
+    let valid_name =
+        |value: &str| filament_semantic_value::selection::valid_selection_identity(value);
     match clock {
         ClockConfiguration::EventPosition { sequence_authority } => {
             (!valid_name(sequence_authority)).then_some("sequence_authority")
@@ -11281,6 +11354,9 @@ fn reachable_ids(node: &mut CheckedSemanticNodeV2) -> Vec<&mut CheckedNodeId> {
                 ids.extend(supplies.iter_mut().map(|entry| &mut entry.context));
                 environment_ids(environment, &mut ids);
             }
+            CheckedTerm::ModelCorrespondence { literal_types, .. } => {
+                ids.extend(literal_types.iter_mut());
+            }
             _ => {}
         }
     }
@@ -11300,6 +11376,57 @@ fn environment_ids<'a>(
                 CheckedEnvironmentSupplies::Assumption(node) => node,
             }),
     );
+}
+
+/// Model-correspondence members in the FSL emitter carry only scalar values;
+/// its graph references are the literal type table and root fields. Visit those
+/// in canonical object-key order so the large literal body needs no temporary
+/// canonical byte buffer.
+#[implements("FSpec-FR-322-AC-280", "FR-869-AC-10")]
+fn model_correspondence_operand_entries(
+    node: &CheckedSemanticNodeV2,
+) -> Option<Vec<CheckedOperandEntry>> {
+    let CheckedTerm::ModelCorrespondence {
+        literal_types,
+        members,
+    } = &node.body
+    else {
+        return None;
+    };
+    if members
+        .iter()
+        .any(|member| member.value.as_str().is_none() && member.value.number_text().is_none())
+    {
+        return None;
+    }
+
+    use filament_contract_model::CheckedNodePathSegment as Segment;
+    let mut entries = Vec::new();
+    let mut seen = HashSet::new();
+    for id in literal_types
+        .iter()
+        .chain(node.dependencies.iter())
+        .chain(std::iter::once(&node.node_id))
+        .chain(node.owner_model.iter())
+        .chain(std::iter::once(&node.semantic_type))
+    {
+        for segment in &id.path {
+            let entry = match segment {
+                Segment::Index(index) => CheckedOperandEntry::Node(*index),
+                Segment::Dependency { package, node } => {
+                    CheckedOperandEntry::Dependency(CheckedDependencyOperand {
+                        package: package.clone(),
+                        node: *node,
+                    })
+                }
+                _ => continue,
+            };
+            if seen.insert(entry.clone()) {
+                entries.push(entry);
+            }
+        }
+    }
+    Some(entries)
 }
 
 /// Write every node-held operand of `nodes` as an operand slot (FR-322): slot
@@ -11327,16 +11454,27 @@ fn write_operand_slots_with_probe(
     use filament_contract_model::CheckedNodePathSegment as Segment;
     let mut rows = Vec::with_capacity(nodes.len());
     for node in nodes.iter_mut() {
-        let bytes = quire_canonical::to_vec(&*node, limits.canonical())?;
-        let mut row: Vec<CheckedOperandEntry> = Vec::new();
-        let mut slots = HashMap::new();
-        for entry in operand_entries(&bytes, limits)? {
-            if let std::collections::hash_map::Entry::Vacant(vacant) = slots.entry(entry.clone()) {
-                vacant
-                    .insert(u64::try_from(row.len()).map_err(|_| EmitRefusal::SourceMapInvariant)?);
-                row.push(entry);
-            }
-        }
+        let row = if let Some(entries) = model_correspondence_operand_entries(node) {
+            probe.event(EmitProbeEvent::OperandNodeBuffer(0));
+            entries
+        } else {
+            let bytes = quire_canonical::to_vec(&*node, limits.canonical())?;
+            probe.event(EmitProbeEvent::OperandNodeBuffer(bytes.len()));
+            let mut seen = HashSet::new();
+            operand_entries(&bytes, limits)?
+                .into_iter()
+                .filter(|entry| seen.insert(entry.clone()))
+                .collect()
+        };
+        let slots = row
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(slot, entry)| {
+                let slot = u64::try_from(slot).map_err(|_| EmitRefusal::SourceMapInvariant)?;
+                Ok((entry, slot))
+            })
+            .collect::<Result<HashMap<_, _>, EmitRefusal>>()?;
         let mut changes = BTreeMap::new();
         for id in reachable_ids(node) {
             let old = id.clone();
@@ -11541,8 +11679,11 @@ impl RetainedNodes {
     /// What is retained of `graph`, whose nodes hold operand-slot segments:
     /// the form [`write_operand_slots`] leaves and the bytes are encoded from.
     fn of(graph: &CheckedSemanticGraphV2) -> Self {
-        let function_modes: Vec<_> = graph
-            .nodes
+        Self::of_nodes(&graph.nodes)
+    }
+
+    fn of_nodes(nodes: &[CheckedSemanticNodeV2]) -> Self {
+        let function_modes: Vec<_> = nodes
             .iter()
             .filter(|node| {
                 CheckedNodeTag::from_wire(&node.node_tag) == Some(CheckedNodeTag::Function)
@@ -11555,7 +11696,7 @@ impl RetainedNodes {
             })
             .collect();
         Self {
-            node_count: graph.nodes.len(),
+            node_count: nodes.len(),
             function_modes: function_modes.into(),
         }
     }
@@ -11983,8 +12124,8 @@ pub(crate) mod equality_reader;
 #[cfg(test)]
 mod extent_agreement;
 pub use clock_selection::{
-    ClockSelectionCause, ClockSelectionDeclaration, ClockSelectionRefusal, clock_kind,
-    is_model_binding_name, profile_clock_kind,
+    clock_kind, is_model_binding_name, profile_clock_kind, ClockSelectionCause,
+    ClockSelectionDeclaration, ClockSelectionRefusal,
 };
 mod body_locations;
 mod id_map;
@@ -11992,7 +12133,7 @@ mod identity_rows;
 mod location_paths;
 mod monitor_plan;
 pub(crate) mod protocol_locations;
-pub use monitor_plan::{MonitorPlanWire, declaration_less_function_id, emit_monitor_plan_over};
+pub use monitor_plan::{declaration_less_function_id, emit_monitor_plan_over, MonitorPlanWire};
 mod reference_sets;
 mod timed_order;
 pub use timed_order::OrderFault as TimedOrderFault;

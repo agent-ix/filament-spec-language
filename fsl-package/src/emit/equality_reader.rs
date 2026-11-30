@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Rejoin producer equality evidence with the admitted IR equality decision.
 
-use crate::NativeRowError;
 use crate::native_row as charge;
+use crate::NativeRowError;
 use filament_contract_model::{
     CheckedPackageV2, NativeJoinLocus, NativeJoinLocusSource, SelectedEqualityApplicationRow,
     SelectedEqualityFactRow,

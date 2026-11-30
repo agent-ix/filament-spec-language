@@ -914,7 +914,8 @@ fn a_unit_without_the_timed_facet_refuses_every_timed_construct() {
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n{clocks}"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "fr-230-ac-7"),
         "unit.native",
         text.as_bytes(),
@@ -1029,7 +1030,7 @@ const SECONDS_AND_MILLISECONDS: &str =
 fn check_delays(
     timed: bool,
     declarations: &str,
-) -> Result<fsl_semantics::check::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     check_delays_under(
         if timed {
             "time Config dense unit ms;\n"
@@ -1044,7 +1045,7 @@ fn check_delays(
 fn check_delays_under(
     time: &str,
     declarations: &str,
-) -> Result<fsl_semantics::check::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let body = format!("{SECONDS_AND_MILLISECONDS}{time}{declarations}\n");
     admit_and_assemble_with_profiles(
         &document(),
@@ -1456,7 +1457,7 @@ fn check_selected(
     body: &str,
 ) -> (
     String,
-    Result<fsl_semantics::check::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>,
+    Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>,
 ) {
     let (text, assembled) = assemble_selected(packages, body);
     let checked = assembled
@@ -1512,7 +1513,8 @@ pub(crate) fn assemble_selected_as(
         ModelNormalizationLimits::default(),
     )
     .unwrap_or_else(|refusal| panic!("I1 admits the packages: {refusal:?}"));
-    let raw = fsl_cst::parse(&qsl3309_parser_context,
+    let raw = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new(authority, identity),
         "unit.native",
         text.as_bytes(),
@@ -1537,7 +1539,7 @@ fn check_two(
     body: &str,
 ) -> (
     String,
-    Result<fsl_semantics::check::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>,
+    Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>,
 ) {
     check_selected(&[rpc(body), flow()], body)
 }

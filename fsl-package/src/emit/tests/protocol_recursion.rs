@@ -64,14 +64,14 @@ fn protocol_declarations_with_predicate(cyclic: bool, predicate: &str) -> String
     )
 }
 
-fn checked(text: &str) -> (fsl_semantics::check::CheckedGraph, String) {
+fn checked(text: &str) -> (fsl_semantics::CheckedGraph, String) {
     checked_with_limits(text, CheckingLimits::default())
 }
 
 fn checked_with_limits(
     text: &str,
     limits: CheckingLimits,
-) -> (fsl_semantics::check::CheckedGraph, String) {
+) -> (fsl_semantics::CheckedGraph, String) {
     let (graph, digest) =
         check_result(text, limits).unwrap_or_else(|refusals| panic!("unit checks: {refusals:?}"));
     (graph, digest)
@@ -80,10 +80,8 @@ fn checked_with_limits(
 fn check_result(
     text: &str,
     limits: CheckingLimits,
-) -> Result<
-    (fsl_semantics::check::CheckedGraph, String),
-    Vec<fsl_semantics::check::SemanticCheckRefusal>,
-> {
+) -> Result<(fsl_semantics::CheckedGraph, String), Vec<fsl_semantics::check::SemanticCheckRefusal>>
+{
     let packages = fsl_semantics::model::intake::package_input([SPINE_MODEL_DOCUMENT])
         .expect("the spine model document admits");
     let identity = package_identity(SPINE_MODEL_DOCUMENT);
@@ -181,11 +179,9 @@ fn a_cyclic_predicate_join_protocol_is_grouped_and_reads_back() {
         .filter(|node| node.get("recursion_group").is_some())
         .collect();
     assert_eq!(members.len(), group_size);
-    assert!(
-        members
-            .iter()
-            .all(|node| node["recursion_group"] == members[0]["recursion_group"])
-    );
+    assert!(members
+        .iter()
+        .all(|node| node["recursion_group"] == members[0]["recursion_group"]));
     let wire_graph = WireGraph::of_package_value(&wire).expect("the emitted wire graph parses");
     let group_keys: BTreeSet<_> = members
         .iter()
@@ -402,11 +398,9 @@ fn an_attempt_contract_state_clause_cycle_is_key_ordered_and_reads_back() {
         );
     }
     let group_anchor = cycle_nodes[0].recursion().unwrap().anchor().clone();
-    assert!(
-        cycle_nodes
-            .iter()
-            .all(|node| node.recursion().unwrap().anchor() == &group_anchor)
-    );
+    assert!(cycle_nodes
+        .iter()
+        .all(|node| node.recursion().unwrap().anchor() == &group_anchor));
 
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("package emits");
     assert_eq!(emission.omitted, []);
@@ -455,11 +449,9 @@ fn an_attempt_contract_state_clause_cycle_is_key_ordered_and_reads_back() {
         emitted_predicate,
         emitted_carrier,
     ];
-    assert!(
-        emitted_members
-            .iter()
-            .all(|node| { node["recursion_group"] == emitted_protocol["recursion_group"] })
-    );
+    assert!(emitted_members
+        .iter()
+        .all(|node| { node["recursion_group"] == emitted_protocol["recursion_group"] }));
     let grouped: Vec<_> = wire_nodes
         .iter()
         .filter(|node| node["recursion_group"].is_string())
@@ -522,10 +514,7 @@ fn mixed_cycle_text(checks: usize, protocol_first: bool) -> String {
     }
 }
 
-fn checked_large_text(
-    text: &str,
-    limits: CheckingLimits,
-) -> (fsl_semantics::check::CheckedGraph, String) {
+fn checked_large_text(text: &str, limits: CheckingLimits) -> (fsl_semantics::CheckedGraph, String) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let packages = fsl_semantics::model::intake::package_input([SPINE_MODEL_DOCUMENT])
         .expect("the spine model document admits");
@@ -567,7 +556,7 @@ fn checked_large_text(
 }
 
 fn recursion_group(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
 ) -> Vec<&fsl_semantics::check::SemanticNode> {
     graph
         .semantic_graph()
@@ -619,7 +608,7 @@ fn mixed_protocol_cycle_work_is_linear_and_uses_the_exact_budget() {
 
     let (function_first, _) = checked(&mixed_cycle_text(128, false));
     let (protocol_first, _) = checked(&mixed_cycle_text(128, true));
-    let identity = |graph: &fsl_semantics::check::CheckedGraph| {
+    let identity = |graph: &fsl_semantics::CheckedGraph| {
         recursion_group(graph)
             .iter()
             .map(|node| node.recursion().unwrap().anchor().clone())
@@ -681,16 +670,12 @@ fn emitted_100000_member_cycle() -> (Emission, String) {
         "the mixed function/protocol SCC has 100,000 control members plus five protocol/function members: {}",
         group.len()
     );
-    assert!(
-        group
-            .iter()
-            .any(|node| node.semantic_form() == "protocol_clause")
-    );
-    assert!(
-        group
-            .iter()
-            .any(|node| node.semantic_form() == "protocol_reference")
-    );
+    assert!(group
+        .iter()
+        .any(|node| node.semantic_form() == "protocol_clause"));
+    assert!(group
+        .iter()
+        .any(|node| node.semantic_form() == "protocol_reference"));
 
     let emission = emit_checked_with_limits(
         &CheckedPackage::link(graph),

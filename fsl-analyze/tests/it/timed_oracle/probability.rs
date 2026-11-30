@@ -108,9 +108,8 @@ enum Expect {
     Hand,
     /// Exactly this named decline.
     Declines(&'static str),
-    /// The hand verdict, or `incomplete`: what a form waiting on the region
-    /// process may settle (FSL FR-204 "Admission", ADR-038).
-    HandOrIncomplete,
+    /// Exactly one typed `incomplete` outcome from an unbuilt region route.
+    Incomplete,
 }
 
 /// One claim of a model with its hand extrema.
@@ -180,11 +179,8 @@ impl Claim {
             Expect::Declines(named) => {
                 matches!(verdict, Verdict::Declined(found) if found == named)
             }
-            Expect::HandOrIncomplete => {
-                hand || matches!(
-                    verdict,
-                    Verdict::Declined(found) if found.starts_with("incomplete:")
-                )
+            Expect::Incomplete => {
+                matches!(verdict, Verdict::Declined(found) if found.starts_with("incomplete:"))
             }
         }
     }
@@ -294,15 +290,6 @@ fn assert_routes(row: &Row) {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// Claims of forms that wait on the region process (ADR-038 RL-3): EN-5 may
-/// stop `incomplete`, and a verdict it gives must be the hand one.
-fn waiting_on_regions(claims: Vec<Claim>) -> Vec<Claim> {
-    claims
-        .into_iter()
-        .map(|claim| claim.exact_expects(Expect::HandOrIncomplete))
-        .collect()
-}
-
 fn zero() -> Rational {
     whole(0)
 }
@@ -368,17 +355,23 @@ fn empty_window(drawn: bool) -> Row {
         space.fixed = vec![("step", whole(3))];
     }
     let low = || AtMost(ratio(1, 100));
+    let single_window = if drawn {
+        Expect::Incomplete
+    } else {
+        Expect::Hand
+    };
     let mut claims = vec![
-        claim("E", Payoff::Holds("FE"), low(), zero(), zero()),
+        claim("E", Payoff::Holds("FE"), low(), zero(), zero()).exact_expects(single_window),
         claim(
             "A",
             Payoff::Holds("FA"),
             AtLeast(ratio(99, 100)),
             one(),
             one(),
-        ),
-        claim("N", Payoff::Holds("FN"), low(), zero(), zero()),
-        claim("L", Payoff::Holds("FL"), low(), zero(), zero()),
+        )
+        .exact_expects(single_window),
+        claim("N", Payoff::Holds("FN"), low(), zero(), zero()).exact_expects(Expect::Incomplete),
+        claim("L", Payoff::Holds("FL"), low(), zero(), zero()).exact_expects(Expect::Incomplete),
     ];
     if drawn {
         claims = claims
@@ -395,7 +388,7 @@ fn empty_window(drawn: bool) -> Row {
         },
         world: models::one_step(drawn, &text),
         space,
-        claims: waiting_on_regions(claims),
+        claims,
     }
 }
 
@@ -405,21 +398,25 @@ fn row_3324_empty_windows_hand() {
     assert_hand(&empty_window(true));
 }
 
+#[trace("FSpec-FR-421-AC-8")]
 #[test]
 fn row_3324_empty_windows_guard_routes() {
     assert_routes(&empty_window(false).only(&["E", "A", "L"]));
 }
 
+#[trace("FSpec-FR-421-AC-8")]
 #[test]
 fn row_3324_nested_empty_window_guard_routes() {
     assert_routes(&empty_window(false).only(&["N"]));
 }
 
+#[trace("FSpec-FR-421-AC-8")]
 #[test]
 fn row_3324_empty_windows_drawn_routes() {
     assert_routes(&empty_window(true).only(&["E", "A"]));
 }
 
+#[trace("FSpec-FR-421-AC-8")]
 #[test]
 #[ignore = "QSL-3324: en-5 fails on nested windows over a drawn delay"]
 fn row_3324_nested_empty_windows_drawn_routes() {
@@ -458,29 +455,32 @@ fn workload_windows(drawn: bool) -> Row {
         },
         world: models::workload_pair(drawn, &text),
         space,
-        claims: waiting_on_regions(vec![
+        claims: vec![
             claim(
                 "Always",
                 Payoff::Holds("FAlways"),
                 AtMost(half()),
                 zero(),
                 one(),
-            ),
+            )
+            .exact_expects(Expect::Incomplete),
             claim(
                 "Eventually",
                 Payoff::Holds("FEventually"),
                 AtLeast(half()),
                 zero(),
                 one(),
-            ),
+            )
+            .exact_expects(Expect::Incomplete),
             claim(
                 "Until",
                 Payoff::Holds("FUntil"),
                 AtLeast(half()),
                 zero(),
                 one(),
-            ),
-        ]),
+            )
+            .exact_expects(Expect::Incomplete),
+        ],
     }
 }
 
@@ -490,11 +490,13 @@ fn row_3324_workload_windows_hand() {
     assert_hand(&workload_windows(true));
 }
 
+#[trace("FSpec-FR-421-AC-8")]
 #[test]
 fn row_3324_workload_windows_routes() {
     assert_routes(&workload_windows(false));
 }
 
+#[trace("FSpec-FR-421-AC-8")]
 #[test]
 fn row_3324_workload_windows_drawn_routes() {
     assert_routes(&workload_windows(true));
@@ -509,7 +511,7 @@ fn gap() -> Row {
         name: "3324-gap",
         world: models::two_step(&(extrema_claims(form) + &formula("F", form))),
         space: Space::new(3, Lock::Frozen),
-        claims: waiting_on_regions(extrema_rows(&Payoff::Holds("F"))),
+        claims: extrema_rows(&Payoff::Holds("F")),
     }
 }
 
@@ -537,13 +539,10 @@ fn nested_inside_a_delay() -> Row {
         name: "3324-nested-in-delay",
         world: models::send_at(2, &text),
         space: Space::new(3, Lock::Frozen),
-        claims: waiting_on_regions(vec![claim(
-            "Nested",
-            Payoff::Holds("F"),
-            AtMost(half()),
-            zero(),
-            zero(),
-        )]),
+        claims: vec![
+            claim("Nested", Payoff::Holds("F"), AtMost(half()), zero(), zero())
+                .exact_expects(Expect::Incomplete),
+        ],
     }
 }
 
@@ -552,6 +551,7 @@ fn row_3324_nested_inside_a_delay_hand() {
     assert_hand(&nested_inside_a_delay());
 }
 
+#[trace("FSpec-FR-421-AC-8")]
 #[test]
 fn row_3324_nested_inside_a_delay_routes() {
     assert_routes(&nested_inside_a_delay());
@@ -578,7 +578,7 @@ fn retx_offsets() -> Row {
         space,
         claims: extrema_rows(&Payoff::Holds("F"))
             .into_iter()
-            .map(|claim| claim.exact_expects(Expect::HandOrIncomplete))
+            .map(|claim| claim.exact_expects(Expect::Incomplete))
             .collect(),
     }
 }
@@ -588,6 +588,7 @@ fn row_3324_retx_offsets_hand() {
     assert_hand(&retx_offsets());
 }
 
+#[trace("FSpec-FR-421-AC-8")]
 #[test]
 fn row_3324_retx_offsets_routes() {
     assert_routes(&retx_offsets());
@@ -642,6 +643,49 @@ fn row_3444_two_clock_regions_bounded_maximum_routes() {
     assert_routes(&two_clocks(true).only(&["Max", "Half"]));
 }
 
+/// FR-922-AC-4 subject B (`strict`, `x < 1 ms`) or its closed twin C
+/// (`x <= 1 ms`): time diverges only through `third`, so `late` is reached on
+/// every scheduler, value 1. There is no `_hand` test: the falsifier's grid
+/// cannot place a `first` at 1/n and a `third` between 2/3 and 1 off its grid,
+/// so a grid behaviour locks and reads 0; the value is FR-922-AC-4's, by hand.
+fn forced_third(strict: bool) -> Row {
+    let form = "eventually[0 ms, 4 ms] holds(c.late)";
+    let guard = if strict {
+        "self.x < 1 ms"
+    } else {
+        "self.x <= 1 ms"
+    };
+    let text = every("Reached", &format!("probability >= 0.5 [ {form} ]")) + &formula("F", form);
+    Row {
+        name: if strict {
+            "3444-subject-b"
+        } else {
+            "3444-subject-c"
+        },
+        world: models::forced_third(guard, guard, &text),
+        space: Space::new(3, Lock::Frozen),
+        claims: vec![claim(
+            "Reached",
+            Payoff::Holds("F"),
+            AtLeast(half()),
+            one(),
+            one(),
+        )],
+    }
+}
+
+#[trace("FR-922-AC-4")]
+#[test]
+fn row_3444_subject_b_strict_invariants_routes() {
+    assert_routes(&forced_third(true));
+}
+
+#[trace("FR-922-AC-4")]
+#[test]
+fn row_3444_subject_c_closed_twin_routes() {
+    assert_routes(&forced_third(false));
+}
+
 // --- QSL-3445: dense times below every integer-time value -------------------
 
 /// Lost (draw 1/2): `M = 2 - t`; kept: `M = t + 1`. A `t` strictly inside
@@ -668,7 +712,7 @@ fn skew_elapsed() -> Row {
         )
         // A free subject read from a later position waits on the region
         // process (FSpec FR-421 "Closed and strict conditions").
-        .exact_expects(Expect::HandOrIncomplete)],
+        .exact_expects(Expect::Incomplete)],
     }
 }
 
@@ -677,7 +721,7 @@ fn row_3445_elapsed_quantile_hand() {
     assert_hand(&skew_elapsed());
 }
 
-#[trace("FSpec-FR-407-AC-26")]
+#[trace("FSpec-FR-407-AC-26", "FSpec-FR-421-AC-8")]
 #[test]
 fn row_3445_elapsed_quantile_routes() {
     assert_routes(&skew_elapsed());
@@ -707,7 +751,7 @@ fn skew_nested() -> Row {
             zero(),
             half(),
         )
-        .exact_expects(Expect::HandOrIncomplete)],
+        .exact_expects(Expect::Incomplete)],
     }
 }
 
@@ -716,6 +760,7 @@ fn row_window_starting_after_position_zero_hand() {
     assert_hand(&skew_nested());
 }
 
+#[trace("FSpec-FR-421-AC-8")]
 #[test]
 fn row_window_starting_after_position_zero_routes() {
     assert_routes(&skew_nested());
@@ -740,7 +785,7 @@ fn skew_each() -> Row {
         space,
         // A free subject read from a later position waits on the region
         // process (FSpec FR-421 "Closed and strict conditions").
-        claims: vec![claim_each().exact_expects(Expect::HandOrIncomplete)],
+        claims: vec![claim_each().exact_expects(Expect::Incomplete)],
     }
 }
 
@@ -759,6 +804,7 @@ fn row_activation_after_position_zero_hand() {
     assert_hand(&skew_each());
 }
 
+#[trace("FSpec-FR-421-AC-8")]
 #[test]
 fn row_activation_after_position_zero_routes() {
     assert_routes(&skew_each());
@@ -809,7 +855,7 @@ fn mean_fraction() -> Row {
             half(),
         )
         .also_sampled("MeanS")
-        .exact_expects(Expect::HandOrIncomplete),
+        .exact_expects(Expect::Incomplete),
     )
 }
 
@@ -818,6 +864,7 @@ fn row_3447_mean_fraction_hand() {
     assert_hand(&mean_fraction());
 }
 
+#[trace("FSpec-FR-421-AC-8")]
 #[test]
 fn row_3447_mean_fraction_routes() {
     assert_routes(&mean_fraction().exact_route());
@@ -856,7 +903,7 @@ fn row_3447_steps_hand() {
 }
 
 #[test]
-#[ignore = "QSL-3531: en-5 settles a steps measure within a time horizon unsupported"]
+#[trace("FSpec-FR-421-AC-8")]
 fn row_3447_steps_routes() {
     assert_routes(&two_steps().exact_route());
 }
@@ -945,7 +992,7 @@ fn row_254_elapsed_from_the_first_a_hand() {
 }
 
 #[test]
-#[ignore = "QSL-3531: en-5 settles an elapsed event unsupported"]
+#[trace("FR-254-AC-9")]
 fn row_254_elapsed_within_ten_routes() {
     assert_routes(&elapsed_ten().exact_route());
 }
@@ -957,7 +1004,7 @@ fn row_254_elapsed_within_ten_sampled() {
 }
 
 #[test]
-#[ignore = "QSL-3531: en-5 settles an elapsed event unsupported"]
+#[trace("FR-254-AC-9")]
 fn row_254_elapsed_within_nine_routes() {
     assert_routes(&elapsed_nine().exact_route());
 }
@@ -969,7 +1016,7 @@ fn row_254_elapsed_within_nine_sampled() {
 }
 
 #[test]
-#[ignore = "QSL-3531: en-5 settles an elapsed event unsupported"]
+#[trace("FR-254-AC-9")]
 fn row_254_elapsed_reply_one_routes() {
     assert_routes(&elapsed_one().exact_route());
 }
@@ -996,7 +1043,7 @@ fn at_least_four(name: &'static str, send: u32, comparison: &str, bound: Bound) 
     // `M >= c` is not a digital elapsed form (FSpec FR-421): it waits on the
     // region process.
     for claim in &mut row.claims {
-        claim.exact_expect = Expect::HandOrIncomplete;
+        claim.exact_expect = Expect::Incomplete;
     }
     row
 }
@@ -1030,6 +1077,7 @@ fn row_3463_elapsed_past_the_horizon_of_position_zero_hand() {
     assert_hand(&four_after_five());
 }
 
+#[trace("FSpec-FR-421-AC-8")]
 #[test]
 fn row_3463_at_least_four_after_three_routes() {
     assert_routes(&four_after_three().exact_route());
@@ -1041,8 +1089,8 @@ fn row_3463_at_least_four_after_three_sampled() {
     assert_routes(&four_after_three().sampled_route());
 }
 
+#[trace("FR-254-AC-3", "FSpec-FR-421-AC-8")]
 #[test]
-#[ignore = "QSL-3531: en-5 settles an elapsed quantile unsupported"]
 fn row_3463_quantile_routes() {
     assert_routes(&quantile_three().exact_route());
 }
@@ -1053,6 +1101,7 @@ fn row_3463_quantile_sampled() {
     assert_routes(&quantile_three().sampled_route());
 }
 
+#[trace("FSpec-FR-421-AC-8")]
 #[test]
 fn row_3463_at_most_after_five_routes() {
     assert_routes(&four_after_five().exact_route());
@@ -1082,10 +1131,13 @@ fn horizon_without_a_position() -> Row {
         name: "3448-empty-horizon",
         world: models::send_by_five(&text),
         space,
-        claims: waiting_on_regions(vec![
+        claims: vec![
             row("Low", "LowS", AtLeast(half())),
             row("High", "HighS", AtMost(half())),
-        ]),
+        ]
+        .into_iter()
+        .map(|claim| claim.exact_expects(Expect::Incomplete))
+        .collect(),
     }
 }
 
@@ -1094,6 +1146,7 @@ fn row_3448_empty_horizon_hand() {
     assert_hand(&horizon_without_a_position());
 }
 
+#[trace("FSpec-FR-421-AC-8")]
 #[test]
 fn row_3448_empty_horizon_routes() {
     assert_routes(&horizon_without_a_position());
@@ -1178,27 +1231,13 @@ fn row_3468_time_lock_closed_early_routes() {
     assert_routes(&time_lock_claim("Early"));
 }
 
-/// `Later` waits on the region process (QSL-3495, ADR-038 step 6): the
-/// admission table sends a time-locked free subject to the region route.
+/// `Later` reads the position the lock never reaches: the admission table
+/// sends a time-locked free subject to the region route (QSL-3495 6.4), which
+/// decides it.
 #[trace("FSpec-FR-421-AC-8")]
 #[test]
-#[ignore = "QSL-3495: region MDP decides time-locked free subject; settles incomplete:UnresolvedDynamics until step 6"]
 fn row_3468_time_lock_closed_later_routes() {
     assert_routes(&time_lock_claim("Later"));
-}
-
-/// Until step 6, `Later` settles the typed `incomplete`, never a verdict: a
-/// wrong answer fails here.
-#[trace("FSpec-FR-421-AC-8")]
-#[test]
-fn row_3468_time_lock_closed_later_settles_incomplete() {
-    let mut row = time_lock_claim("Later");
-    row.claims = row
-        .claims
-        .into_iter()
-        .map(|claim| claim.exact_expects(Expect::Declines("incomplete:UnresolvedDynamics")))
-        .collect();
-    assert_routes(&row);
 }
 
 #[trace("FSpec-FR-421-AC-8")]
@@ -1231,8 +1270,7 @@ fn split() -> Row {
             AtLeast(ratio(1, 4)),
             zero(),
             half(),
-        )
-        .exact_expects(Expect::HandOrIncomplete)],
+        )],
     }
 }
 
@@ -1271,7 +1309,7 @@ fn burst() -> Row {
             ratio(101, 102),
         )
         .also_sampled("BurstS")
-        .exact_expects(Expect::HandOrIncomplete)
+        .exact_expects(Expect::Incomplete)
         .sampled_expects(Expect::Declines("unsupported:NotStochasticIdleTail"))],
     }
 }
@@ -1282,6 +1320,7 @@ fn row_burst_stutter_fraction_hand() {
 }
 
 #[trace("FSpec-FR-421-AC-9")]
+#[trace("FSpec-FR-421-AC-8")]
 #[test]
 fn row_burst_stutter_fraction_routes() {
     assert_routes(&burst().exact_route());

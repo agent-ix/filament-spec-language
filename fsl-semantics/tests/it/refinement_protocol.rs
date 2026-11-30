@@ -16,9 +16,10 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::Code;
 use fsl_semantics::check::{
-    AbstractSide, CheckCause, CheckedGraph, CheckedRefinement, RefinementCatalogNode,
-    RefinementCause, RefinementSupport, SemanticCheckRefusal, StepTarget,
+    AbstractSide, CheckCause, CheckedRefinement, RefinementCatalogNode, RefinementCause,
+    RefinementSupport, SemanticCheckRefusal, StepTarget,
 };
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -1334,7 +1335,7 @@ fn class_catalog_is_complete_and_independent_of_refinement_rows() {
         .expect("memory class");
     assert_eq!(
         memory.memory_model(),
-        Some(fsl_foundation::MemoryModelName::Tso)
+        Some(filament_semantic_value::memory::MemoryModelName::Tso)
     );
     assert_eq!(memory.node(), None);
     assert!(memory.binder_types().is_empty());

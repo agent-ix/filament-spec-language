@@ -42,7 +42,7 @@ fn universal_parity(bound: u64, expected: &str) {
         )
         .expect("supply joins");
     let selected = bare.claim_name("Equal").expect("named hyper claim");
-    let occurrence = fsl_foundation::source::provenance::OccurrenceKey::new(
+    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
         bare.node_key(&selected.declaration)
             .expect("structural claim key"),
         filament_exact::Origin::new(
@@ -154,6 +154,38 @@ fn a_hyper_subject_that_intends_every_terminal_state_adds_no_deadlock_item() {
         );
         assert_eq!(run.item(0)["record"]["result"], "proved", "{document}");
         assert_eq!(run.exit, 0, "{document}");
+    }
+}
+
+/// FSpec FR-396-AC-12: a single-existential clause with no object parameter
+/// has one instance, so a proved item's `evidence` is an array of that one
+/// `witness` arm, whose instance binds no key, on both routes.
+#[trace("TC-3127", "FSpec-FR-396-AC-12")]
+#[test]
+fn a_proved_single_existential_claim_with_no_parameter_writes_a_one_arm_array() {
+    let body = "hyper CanStay using t0 over behaviours \
+        exists trace b of M { always holds(true) }";
+    let (source, package) = on_both_routes(
+        "package-hyper-single-existential-no-parameter",
+        body,
+        json!([{"claim": "CanStay"}]),
+    );
+    for run in [source, package] {
+        let item = run.item(0);
+        assert_eq!(item["record"]["result"], "proved", "{}", run.document());
+        let arms = item["record"]["evidence"].as_array();
+        assert_eq!(arms.map(Vec::len), Some(1), "{}", run.document());
+        assert_eq!(
+            item["record"]["evidence"][0]["arm"],
+            "witness",
+            "{}",
+            run.document()
+        );
+        assert!(
+            item["record"]["evidence"][0]["instance"]["key"].is_null(),
+            "{}",
+            run.document()
+        );
     }
 }
 

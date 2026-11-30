@@ -8,6 +8,7 @@
 //! `fsl-eval` protocol system steps the trace.
 
 use filament_exact::{Identifier, ScalarLimits};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{
     ModelInstance, ModelLetters, ModelSubject, ProtocolSubject, RoleBinding,
 };
@@ -19,9 +20,7 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::{StateKey, TransitionSystem};
 use fsl_eval::temporal::{TemporalOutcome, TemporalRefusal};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
-use ix_trace_rs::implements;
 use fsl_replay::shared_wire::{StateLocus, WireDefectKind};
 use fsl_replay::{
     evaluate_protocol_trace, settle_protocol_check, undefined_finding, CounterexampleKind,
@@ -31,6 +30,7 @@ use fsl_replay::{
     UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use fsl_semantics::check::{CheckedProtocol, TemporalClauseNode};
+use ix_trace_rs::implements;
 use serde_json::Value;
 
 use filament_semantic_value::catalog::CatalogCode;
@@ -400,7 +400,8 @@ fn read_clause<M: MemoryModel>(
         .model()
         .clause_letters(node)
         .map_err(|_| ReplayFault::Broken)?;
-    match evaluate_protocol_trace(system, payload, node.clause(), &letters, accounting)
+    let evaluator_clause = node.clause().evaluator_view();
+    match evaluate_protocol_trace(system, payload, &evaluator_clause, &letters, accounting)
         .map_err(|_| ReplayFault::Broken)?
     {
         ProtocolTraceEnd::Evaluated(run) => Ok(Reading {
@@ -417,13 +418,10 @@ fn fairness_of<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     node: &TemporalClauseNode,
 ) -> Result<Vec<ProtocolFairness>, ReplayFault> {
-    let clause = node.clause();
-    let protocol_fairness: Vec<_> = clause
-        .protocol_fairness()
-        .map(|(fairness, _)| fairness.clone())
-        .collect();
+    let evaluator_clause = node.clause().evaluator_view();
+    let protocol_fairness = evaluator_clause.protocol_fairness();
     system
-        .fairness_set_with_targets(clause.fairness(), &protocol_fairness)
+        .fairness_set_with_targets(evaluator_clause.fairness(), protocol_fairness)
         .map_err(|_| ReplayFault::Broken)
 }
 

@@ -60,10 +60,11 @@ fn replay_with_hints(
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let node = &world.package.graph().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("letters");
+    let evaluator_clause = node.clause().evaluator_view();
     fsl_replay::replay_timed_counterexample(
         &timed,
         payload,
-        (!derived).then(|| node.clause()),
+        (!derived).then_some(&evaluator_clause),
         &letters,
         system.meter_limits(),
         exploration,

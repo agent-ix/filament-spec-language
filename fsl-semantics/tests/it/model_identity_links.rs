@@ -4,11 +4,13 @@
 //! enumeration over the original declarations, and a mis-wired link is refused.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, FieldMemberRecord, Multiplicity,
-    ObjectTypeRecord, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
+    ValueTypeRef,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::key::{
     EffectiveId, RULE_INHERIT, RULE_QUALIFY, RULE_REDEFINE, RULE_SUBSET,
 };
@@ -299,11 +301,12 @@ fn rule_name(fact: &fsl_semantics::model::links::PathFact) -> &'static str {
 
 // ---- the test oracle's own expansion through the parent identities --------
 
-fn entry_by_id<'v>(view: &'v EffectiveView, id: &EffectiveId) -> &'v ViewEntry {
+fn entry_by_id(view: &EffectiveView, id: &EffectiveId) -> ViewEntry {
     view.declarations()
         .iter()
-        .find(|entry| entry.effective_id == *id)
+        .find(|entry| entry.effective_id() == *id)
         .expect("a linked parent is in the view")
+        .to_entry()
 }
 
 /// The inherit paths of `entry` read straight off the links.
@@ -316,7 +319,7 @@ fn oracle_inherit(view: &EffectiveView, entry: &ViewEntry) -> Vec<Path> {
         }
         let parent = entry_by_id(view, fact.parent.as_ref().expect("an inherit fact links"));
         let head = full_name(&fact.inputs[0]);
-        let below = oracle_inherit(view, parent);
+        let below = oracle_inherit(view, &parent);
         if !is_member {
             out.push(vec![head.clone()]);
             for rest in below {
@@ -347,13 +350,8 @@ fn check_against_enumeration(fixture: &Fixture) {
     let view = fixture.view();
     let links = view.links().expect("a normalized view's links are exact");
     for entry in view.declarations() {
-        let original = entry
-            .preimage
-            .original
-            .node
-            .trim_start_matches(PREFIX)
-            .to_owned();
-        let expected = match entry.preimage.owner_effective_type.as_ref() {
+        let original = entry.original().node.trim_start_matches(PREFIX).to_owned();
+        let expected = match entry.owner_effective_type().as_ref() {
             None => expected_type(fixture, &original),
             Some(owner) => {
                 let owner_entry = entry_by_id(&view, owner);
@@ -371,7 +369,7 @@ fn check_against_enumeration(fixture: &Fixture) {
             }
         };
         let expanded = links
-            .expand(&entry.effective_id, 1_000_000)
+            .expand(&entry.effective_id(), 1_000_000)
             .expect("the expansion fits");
         let actual: Vec<(&str, Vec<String>)> = expanded
             .iter()
@@ -393,11 +391,11 @@ fn check_against_enumeration(fixture: &Fixture) {
 
         // The inherit facts also equal the paths read off the links by this
         // test, without the production expansion.
-        let read: Vec<Path> = oracle_inherit(&view, entry);
+        let read: Vec<Path> = oracle_inherit(&view, &entry.to_entry());
         let enumerated: Vec<Path> = expected
             .iter()
             .filter(|(rule, _)| *rule == "inherit")
-            .map(|(_, inputs)| match entry.preimage.owner_effective_type {
+            .map(|(_, inputs)| match entry.owner_effective_type() {
                 None => inputs.clone(),
                 Some(_) => inputs[..inputs.len() - 1].to_vec(),
             })
@@ -422,36 +420,30 @@ fn links_expand_to_independent_enumeration() {
 #[test]
 fn the_diamond_holds_two_inherit_facts_not_three() {
     let view = diamond().view();
-    let facts =
-        |owner: Option<&str>, name: &str| -> Vec<&'static str> {
-            view.declarations()
-                .iter()
-                .find(|entry| {
-                    entry.preimage.original == key(name)
-                        && match owner {
-                            None => entry.preimage.owner_effective_type.is_none(),
-                            Some(owner) => entry
-                                .preimage
-                                .owner_effective_type
-                                .as_ref()
-                                .is_some_and(|id| {
-                                    entry_by_id(&view, id).preimage.original == key(owner)
-                                }),
-                        }
-                })
-                .expect("the declaration")
-                .preimage
-                .derivation
-                .iter()
-                .map(|fact| {
-                    if fact.rule == RULE_QUALIFY {
-                        "qualify"
-                    } else {
-                        "inherit"
+    let facts = |owner: Option<&str>, name: &str| -> Vec<&'static str> {
+        view.declarations()
+            .iter()
+            .find(|entry| {
+                *entry.original() == key(name)
+                    && match owner {
+                        None => entry.owner_effective_type().is_none(),
+                        Some(owner) => entry.owner_effective_type().as_ref().is_some_and(|id| {
+                            entry_by_id(&view, id).preimage.original == key(owner)
+                        }),
                     }
-                })
-                .collect()
-        };
+            })
+            .expect("the declaration")
+            .derivation()
+            .iter()
+            .map(|fact| {
+                if fact.rule == RULE_QUALIFY {
+                    "qualify"
+                } else {
+                    "inherit"
+                }
+            })
+            .collect()
+    };
     assert_eq!(facts(None, "D"), ["qualify", "inherit", "inherit"]);
     assert_eq!(facts(Some("D"), "A/f"), ["inherit", "inherit"]);
     assert_eq!(facts(Some("A"), "A/f"), ["qualify"]);
@@ -466,11 +458,11 @@ fn an_expansion_past_the_readers_ceiling_is_refused() {
     let d = view
         .declarations()
         .iter()
-        .find(|entry| entry.preimage.original == key("D"))
+        .find(|entry| *entry.original() == key("D"))
         .expect("D");
-    assert!(links.expand(&d.effective_id, 5).is_ok());
+    assert!(links.expand(&d.effective_id(), 5).is_ok());
     assert_eq!(
-        links.expand(&d.effective_id, 4),
+        links.expand(&d.effective_id(), 4),
         Err(ExpandError::Exceeds { max_facts: 4 })
     );
 }
@@ -501,22 +493,22 @@ fn position(entries: &[ViewEntry], owner: Option<&str>, name: &str) -> usize {
         .unwrap_or_else(|| panic!("declaration {name}"))
 }
 
-fn type_entry<'a>(view: &'a EffectiveView, name: &str) -> &'a ViewEntry {
+fn type_entry(view: &EffectiveView, name: &str) -> ViewEntry {
     view.declarations()
         .iter()
-        .find(|entry| {
-            entry.preimage.owner_effective_type.is_none() && entry.preimage.original == key(name)
-        })
+        .find(|entry| entry.owner_effective_type().is_none() && *entry.original() == key(name))
         .unwrap_or_else(|| panic!("type {name} is present"))
+        .to_entry()
 }
 
-fn member_entry<'a>(view: &'a EffectiveView, owner: &str, name: &str) -> &'a ViewEntry {
-    let at = position(view.declarations(), Some(owner), name);
-    &view.declarations()[at]
+fn member_entry(view: &EffectiveView, owner: &str, name: &str) -> ViewEntry {
+    let entries = view.declarations().to_vec();
+    let at = position(&entries, Some(owner), name);
+    entries[at].clone()
 }
 
 fn assert_unique_effective_ids(view: &EffectiveView) {
-    let declarations = view.declarations();
+    let declarations = view.declarations().to_vec();
     for (position, entry) in declarations.iter().enumerate() {
         for other in &declarations[position + 1..] {
             assert_ne!(
@@ -619,11 +611,9 @@ fn n10_unsorted_derivation_is_refused() {
     let mut entry = view
         .declarations()
         .iter()
-        .find(|entry| {
-            entry.preimage.original == key("B") && entry.preimage.owner_effective_type.is_none()
-        })
+        .find(|entry| *entry.original() == key("B") && entry.owner_effective_type().is_none())
         .expect("B")
-        .clone();
+        .to_entry();
     entry.preimage.derivation.swap(0, 1);
     let (cause, _) = entry
         .preimage
@@ -745,16 +735,17 @@ fn one_changed_phase_four_fact_changes_only_the_declaration_that_holds_it() {
     let changed = changed_fixture.view();
     assert_unique_effective_ids(&changed);
     assert_eq!(baseline.declarations().len(), changed.declarations().len());
-    let differing: Vec<&ViewEntry> = changed
+    let differing: Vec<ViewEntry> = changed
         .declarations()
         .iter()
         .filter(|entry| {
             baseline
                 .declarations()
                 .iter()
-                .find(|before| before.effective_id == entry.effective_id)
+                .find(|before| before.effective_id() == entry.effective_id())
                 != Some(*entry)
         })
+        .map(|entry| entry.to_entry())
         .collect();
     assert!(!differing.is_empty(), "the changed fact changes its holder");
     // Every declaration that differs holds the changed phase-4 fact: the

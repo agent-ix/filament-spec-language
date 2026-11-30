@@ -311,7 +311,11 @@ fn try_world_of(
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(&fsl_cst::ParserContext::new(), text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(
+            &fsl_cst::ParserContext::new(),
+            text,
+            fsl_cst::Limits::default(),
+        )
     })
     .expect("the kept operation clauses parse");
     let graph = PackageDeclarations::assemble(
@@ -1394,7 +1398,7 @@ fn clock_reference_enumeration_on_the_source_route() {
                 panic!("one clock-reference site: {:?}", required.clock_references);
             };
             assert_eq!(site.slot, vec![1]);
-            let fsl_foundation::bound::DomainKey::Node { path, .. } = &site.member else {
+            let filament_semantic_value::bound::DomainKey::Node { path, .. } = &site.member else {
                 panic!("a node member: {:?}", site.member);
             };
             assert_eq!(path, &vec![0, 4, 0]);
@@ -1566,8 +1570,9 @@ fn source_clock_reference_admission_retains_values_per_owner() {
 #[trace("FR-215-AC-4")]
 #[test]
 fn protocol_preflight_retains_generic_domains_beside_native_clock_places() {
+    use filament_semantic_value::bound::DomainKey;
     use fsl_eval::simulation::protocol::{check_protocol_bounds, Capacities};
-    use fsl_foundation::bound::{DomainKey, DomainKind};
+    use fsl_foundation::bound::DomainKind;
     let world = world_with(
         "profile p = \"filament.protocol.finite-global/v1\";\n",
         &only(
@@ -3747,7 +3752,8 @@ fn a_granted_field_ranges_over_its_finite_domain_or_stops() {
         else {
             panic!("h, ds and count require a bound");
         };
-        use fsl_foundation::bound::{DomainKey, DomainKind};
+        use filament_semantic_value::bound::DomainKey;
+        use fsl_foundation::bound::DomainKind;
         let node = fsl_semantics::model::key::object_type_node_key(&clock_fixture_key("Call"))
             .expect("the actual model owner");
         let domains = bound
@@ -4140,7 +4146,7 @@ fn a_record_with_an_unbounded_component_requires_a_bound() {
             "{granted}: {:?}",
             bound.domains
         );
-        let sampler = fsl_foundation::selection::DefinitionRef::new(
+        let sampler = filament_semantic_value::selection::DefinitionRef::new(
             "agent-ix",
             "filament.simulation.sampler/v1",
         )
@@ -6315,7 +6321,7 @@ fn a_sequence_of_option_clocks_holds_one_bit_per_element() {
     let (mixed, _) = held
         .state_key(
             initial[5].discrete(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .expect("a key");
     let text = String::from_utf8(mixed).expect("UTF-8");
@@ -6633,16 +6639,19 @@ fn a_bare_clock_collection_ranges_its_initial_count() {
     let keys: std::collections::BTreeSet<Vec<u8>> = initial
         .iter()
         .map(|state| {
-            held.state_key(state.discrete(), fsl_foundation::IdentityLimits::default())
-                .expect("a key")
-                .0
+            held.state_key(
+                state.discrete(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .expect("a key")
+            .0
         })
         .collect();
     assert_eq!(keys.len(), 4);
     let (two, _) = held
         .state_key(
             initial[2].discrete(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .expect("a key");
     let text = String::from_utf8(two).expect("UTF-8");
@@ -7145,9 +7154,12 @@ fn absent_drops_an_option_clock() {
         assert!(!timed.live(&timed.places()[v], next.discrete()));
         assert_eq!(timed.live_clocks(next.discrete()), 1);
         let key = String::from_utf8(
-            held.state_key(next.discrete(), fsl_foundation::IdentityLimits::default())
-                .expect("a key")
-                .0,
+            held.state_key(
+                next.discrete(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .expect("a key")
+            .0,
         )
         .expect("UTF-8");
         assert!(key.contains(r#"{"name":"v","value":{"type":"option","value":null}}"#));
@@ -7967,7 +7979,7 @@ fn a_model_based_parameter_holding_a_clock_reference_is_refused() {
         .expect("value clause");
     let request = ModelBasedTestRequest {
         clause: Some(identity),
-        profile: fsl_foundation::selection::DefinitionRef::new(
+        profile: filament_semantic_value::selection::DefinitionRef::new(
             "agent-ix",
             "filament.simulation.sampler/v1",
         )
