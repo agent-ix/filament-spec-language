@@ -28,6 +28,10 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
 };
 
 fn source_declarations(body: &str) -> PackageDeclarations {
+    source_declarations_for("enum-row", body)
+}
+
+fn source_declarations_for(source_name: &str, body: &str) -> PackageDeclarations {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -35,7 +39,7 @@ fn source_declarations(body: &str) -> PackageDeclarations {
     );
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
-        fsl_foundation::SourceIdentity::new("qualification", "enum-row"),
+        fsl_foundation::SourceIdentity::new("qualification", source_name),
         "enum-row.native",
         source.as_bytes(),
         fsl_cst::Limits::default(),
@@ -72,6 +76,12 @@ fn source_package(
 
 fn enum_members(body: &str) -> Vec<EnumValue> {
     source_declarations(body).enums[0].members.clone()
+}
+
+fn enum_members_from(source_name: &str, body: &str) -> Vec<EnumValue> {
+    source_declarations_for(source_name, body).enums[0]
+        .members
+        .clone()
 }
 
 fn enum_member<'a>(members: &'a [EnumValue], case: &str) -> &'a EnumValue {
@@ -183,6 +193,30 @@ fn t07_t09_cross_declaration_members_are_ill_typed() {
             "{difference}: changed enum content is a distinct identity"
         );
     }
+}
+
+/// TC-186 T09: the same enum declaration under a different source owner is a
+/// distinct type and cannot be compared without an explicit mapping.
+#[trace("FSpec-FR-141-AC-5", "FSpec-TC-186")]
+#[test]
+fn t09_changed_enum_owner_is_a_distinct_identity() {
+    let vector = published_vector("T09");
+    assert!(vector.expected.contains("new enum identity"));
+    assert!(vector.expected.contains("refused"));
+
+    let original = enum_members_from("enum-owner-a", "enum State { READY, DONE }");
+    let changed_owner = enum_members_from("enum-owner-b", "enum State { READY, DONE }");
+    assert_eq!(
+        compare_enum(
+            ComparisonOperator::Equal,
+            enum_member(&original, "READY"),
+            enum_member(&changed_owner, "READY"),
+            &mut Meter::new(UNLIMITED),
+        ),
+        Err(IllTyped {
+            cause: IllTypedCause::DistinctEnumDeclarations
+        })
+    );
 }
 
 /// TC-186 T08: ordered comparison follows declared order; the same operation

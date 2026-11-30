@@ -241,7 +241,7 @@ fn probability_candidate_local_denial_precedes_shared_work_and_commits_only_admi
     assert_eq!(another.used(), 0);
 }
 
-#[trace("FR-120-AC-36", "FR-120-AC-29")]
+#[trace("FR-120-AC-36")]
 #[test]
 fn probability_candidate_work_counts_argument_candidate_and_only_real_result_pairs() {
     use filament_exact::WorkScope;

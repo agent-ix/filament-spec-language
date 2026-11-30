@@ -3757,9 +3757,20 @@ fn a_quantity_result_checks_and_a_converted_result_of_another_unit_is_a_mismatch
     let returning = |body: &str| {
         format!("{TIME_UNITS}function f using v(d: Quantity<ms>): Quantity<ms> pure {{ {body} }}")
     };
-    assemble(&returning("d"))
-        .1
-        .expect("the unit assembles")
+    let declarations = assemble(&returning("d")).1.expect("the unit assembles");
+    let (parameters, result) = declarations
+        .resolved_signatures
+        .get(0)
+        .expect("f's resolved signature");
+    let [(name, ValueType::Quantity(parameter_unit))] = parameters.as_slice() else {
+        panic!("one Quantity<ms> parameter: {parameters:?}");
+    };
+    let ValueType::Quantity(result_unit) = result else {
+        panic!("Quantity<ms> result: {result:?}");
+    };
+    assert_eq!(name, "d");
+    assert_eq!(parameter_unit, result_unit, "U31 both use the ms unit node");
+    declarations
         .check(
             CheckMode::Linked,
             CheckingLimits::default(),
@@ -4123,6 +4134,48 @@ fn a_unit_and_a_record_share_a_name_and_two_units_do_not() {
             if name == "ms" && *spans == vec![at(first), at(second)]
     ) && error.cause.catalog_code().to_string()
         == "ambiguous_declaration/ambiguous-name"));
+
+    let (text, found) = errors(
+        "dimension Time;\n\
+         unit ms : Time = rational(1, 1);\n\
+         unit ms : Time = rational(1, 1);\n\
+         function f using v(d: Quantity<ms>): Boolean pure { true }",
+    );
+    assert_eq!(
+        found.len(),
+        2,
+        "U32 observed declaration and type-use refusals"
+    );
+    let first = text.find("unit ms").expect("first") + "unit ".len();
+    let second = text.rfind("unit ms").expect("second") + "unit ".len();
+    let duplicate = found
+        .iter()
+        .find(|error| matches!(&error.cause, AssemblyCause::DuplicateQuantityName { .. }))
+        .expect("the duplicate unit declaration is refused");
+    assert!(matches!(
+        &duplicate.cause,
+        AssemblyCause::DuplicateQuantityName { name, spans }
+            if name == "ms" && *spans == vec![at(first), at(second)]
+    ));
+    assert_eq!(
+        duplicate.cause.catalog_code().to_string(),
+        "ambiguous_declaration/ambiguous-name",
+        "U32 duplicate names refuse at both declarations"
+    );
+    let type_use = found
+        .iter()
+        .find(|error| matches!(&error.cause, AssemblyCause::UnresolvedUnitName { name, .. } if name == "ms"))
+        .expect("the duplicate makes Quantity<ms> unresolved");
+    assert_eq!(
+        &text[type_use.span.start..type_use.span.end],
+        "ms",
+        "QSL-3834 observed type-use locus"
+    );
+    assert_eq!(
+        type_use.cause.catalog_code().to_string(),
+        "missing_declaration/missing-name",
+        "QSL-3834 actual type-use cause; TC-187 expects ambiguous-name at `Quantity<ms>`"
+    );
 }
 
 /// FR-091-AC-44 (FSpec FR-142-AC-13): a declaration named `Quantity` is
