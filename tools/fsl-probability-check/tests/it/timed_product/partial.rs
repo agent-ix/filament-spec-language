@@ -178,6 +178,21 @@ fn the_cap_two_mean_time_lower_replays_and_passes_a_fresh_checker() {
         "finite lower accepted with {states} rows: {output}"
     );
     assert_eq!(output["value"], json!({"numerator":"5", "denominator":"1"}));
+    let mut wrong_role = request.clone();
+    wrong_role["claim_side"] = json!(true);
+    assert_ne!(
+        run(&wrong_role).0,
+        0,
+        "a maximum lower is counterexample evidence for this AtMost item"
+    );
+    let wrong_objective = mutate(&request, |doc| {
+        doc["objective"]["optimization"] = json!("minimum")
+    });
+    assert_ne!(
+        run(&wrong_objective).0,
+        0,
+        "the checked AtMost claim retains its maximum objective"
+    );
     crate::provider_schema_support::assert_valid(
         &crate::provider_schema_support::provider_definition("ProbabilityCertificate"),
         &doc,

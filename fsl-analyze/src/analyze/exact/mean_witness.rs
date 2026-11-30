@@ -234,8 +234,13 @@ pub(super) fn refute(
         ranking,
         policy: Some(policy),
     };
-    let subsystem = fsl_replay::write_value_bounds_certificate(
-        &document,
+    let base = fsl_replay::assemble_probability_proof_document(
+        document,
+        fsl_replay::ProofProfile::Exact,
+        Vec::new(),
+    );
+    let subsystem = fsl_replay::write_value_bounds_proof_document(
+        &base,
         fsl_replay::SubsystemBoundKind::Lower,
         fsl_replay::BoundMembers {
             ranking: true,
@@ -243,6 +248,7 @@ pub(super) fn refute(
         },
         request.document_limits,
         request.cancel,
+        Some(request.work),
     )
     .and_then(|bytes| {
         fsl_replay::ProbabilitySubsystemCertificate::from_bytes(

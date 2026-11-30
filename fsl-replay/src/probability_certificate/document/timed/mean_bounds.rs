@@ -34,6 +34,9 @@ pub(super) fn check(
     let Some((bound, predicate)) = mean_time_query(claim) else {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     };
+    if !matches!(bound, Bound::AtLeast(_)) {
+        return Err(ProbabilityDocumentError::ObjectiveMismatch);
+    }
     if !claim.fairness.is_empty()
         || !matches!(claim.scheduler, fsl_semantics::check::ProbScheduler::Every)
         || document.optimization != ProbabilityObjective::Minimum
