@@ -195,7 +195,31 @@ pub(crate) use finite_horizon::round as round_probability;
 pub use finite_horizon::{
     backward_induction, decide_bounded_event, Dyadic, FhError, FhObjective, FhResult,
 };
-pub(crate) use finite_horizon::{decide_measure_exact, decide_terminal_values, QualifiedFhError};
+pub(crate) use finite_horizon::{
+    build_reset_process, decide_measure_exact, decide_reset_process, decide_terminal_values,
+    QualifiedFhError,
+};
+
+/// Build FR-196's activated reset process for focused integration tests.
+#[cfg(feature = "test-support")]
+pub fn build_reset_process_for_test(
+    prefix: &ProbProduct,
+    active: &[(ProbStateId, Rational)],
+) -> Result<Option<(ProbProduct, Vec<Option<Rational>>)>, FhError> {
+    build_reset_process(prefix, active)
+}
+
+/// Optimize an FR-196 reset process for focused integration tests.
+#[cfg(feature = "test-support")]
+pub fn decide_reset_process_for_test(
+    product: &ProbProduct,
+    terminal: &[Option<Rational>],
+    objective: UnboundedObjective,
+    limits: &ExactProbLimits,
+    cancel: &filament_exact::Cancel,
+) -> Result<(Vec<Rational>, Vec<Option<usize>>), UnboundedError> {
+    decide_reset_process(product, terminal, objective, limits, cancel)
+}
 pub use fsl_replay::FreeDelayRow;
 pub use reward_interval::{decide_expected_reward_threshold, ExpectedRewardOutcome};
 pub(crate) use route::{every_delay_given, region_product, timed_route, TimedRoute};
@@ -540,6 +564,9 @@ pub enum ProductAction {
     /// The resolution of a draw with several post-states: the complete
     /// target key (SCH-2).
     PostState(Box<ProbKey>),
+    /// The FR-196 reset process returns from a waiting end component to its
+    /// instance's initial product key.
+    Reset,
     /// The untimed terminal stutter step (ADR-018 SM-4).
     TerminalStutter,
     /// A timed product's ordinary running delay by one digital unit

@@ -1152,6 +1152,7 @@ fn resolves(scope: WitnessScope, action: &ProductAction) -> bool {
             | ProductAction::FreeDelays(_) => true,
             ProductAction::Identity(_)
             | ProductAction::PostState(_)
+            | ProductAction::Reset
             | ProductAction::TerminalStutter => false,
         },
     }

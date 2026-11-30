@@ -12,8 +12,9 @@ use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::statistical::{OnEachRead, SubjectLimits};
 use fsl_replay::{
     ExactProbBuildIssue, ExactProbabilityCertificate, ExactProbabilityValue,
-    OnEachWindowActivation, OnEachWindowDocument, OnEachWindowRoot, ProbabilisticCounterexample,
-    ProbabilityDocumentLimits, ProbabilitySubsystemCertificate, ProbabilityWitnessReplay,
+    OnEachWindowActivation, OnEachWindowDocument, OnEachWindowReset, OnEachWindowResetPolicy,
+    OnEachWindowRoot, ProbabilisticCounterexample, ProbabilityDocumentLimits,
+    ProbabilitySubsystemCertificate, ProbabilityWitnessReplay,
 };
 
 use super::on_each::{on_each_outcome, OnEach};
@@ -236,6 +237,165 @@ struct WindowDocument {
     roots: Vec<WindowWitnessRoot>,
 }
 
+#[implements("FR-196-AC-16", "FR-204-AC-39")]
+fn reset_certificate(
+    system: &ModelSystem<'_>,
+    prefix: &crate::exact_probabilistic::ProbProduct,
+    active: &[(
+        crate::exact_probabilistic::ProbStateId,
+        filament_exact::Rational,
+    )],
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    limits: &crate::exact_probabilistic::ExactProbLimits,
+    cancel: &Cancel,
+) -> Result<OnEachWindowReset, fsl_replay::ProbabilityDocumentError> {
+    use crate::exact_probabilistic::{ProductAction, UnboundedObjective};
+    let Some((product, terminal)) = crate::exact_probabilistic::build_reset_process(prefix, active)
+        .map_err(|_| fsl_replay::ProbabilityDocumentError::Unsupported)?
+    else {
+        return Ok(OnEachWindowReset {
+            value: None,
+            values: Vec::new(),
+            policy: Vec::new(),
+            ranking: Vec::new(),
+        });
+    };
+    let objective = match &claim.form {
+        fsl_semantics::check::ProbForm::Probability { bound, .. }
+        | fsl_semantics::check::ProbForm::MeanOfFraction { bound, .. } => match bound {
+            fsl_semantics::check::Bound::AtLeast(_) => UnboundedObjective::Min,
+            fsl_semantics::check::Bound::AtMost(_) => UnboundedObjective::Max,
+        },
+        _ => return Err(fsl_replay::ProbabilityDocumentError::Unsupported),
+    };
+    let (values, choices) = crate::exact_probabilistic::decide_reset_process(
+        &product, &terminal, objective, limits, cancel,
+    )
+    .map_err(|_| fsl_replay::ProbabilityDocumentError::Unsupported)?;
+    let initial = product
+        .initial
+        .first()
+        .map(|(_, _, state)| state.index())
+        .ok_or(fsl_replay::ProbabilityDocumentError::Malformed)?;
+    let value = values
+        .get(initial)
+        .cloned()
+        .ok_or(fsl_replay::ProbabilityDocumentError::Malformed)?;
+    let mut value_rows = product
+        .states
+        .iter()
+        .zip(&values)
+        .filter_map(|(state, value)| {
+            state
+                .certificate_state
+                .clone()
+                .map(|key| ExactProbabilityValue {
+                    state: key,
+                    value: value.clone(),
+                })
+        })
+        .collect::<Vec<_>>();
+    value_rows.sort_by(|left, right| left.state.cmp(&right.state));
+
+    let ids = product.ids().collect::<Vec<_>>();
+    let action_groups = |index: usize| {
+        let mut groups: Vec<(ProductAction, Vec<&crate::exact_probabilistic::ProbEdge>)> =
+            Vec::new();
+        for edge in product.outgoing(ids[index]) {
+            if let Some((_, edges)) = groups.iter_mut().find(|(action, _)| *action == edge.choice) {
+                edges.push(edge);
+            } else {
+                groups.push((edge.choice.clone(), vec![edge]));
+            }
+        }
+        groups
+    };
+    let mut ranks = vec![None; product.states.len()];
+    for (index, value) in terminal.iter().enumerate() {
+        if value.is_some() {
+            ranks[index] = Some(0_u64);
+        }
+    }
+    loop {
+        let mut changed = false;
+        for index in 0..product.states.len() {
+            if ranks[index].is_some() || terminal[index].is_some() {
+                continue;
+            }
+            let selected = choices
+                .get(index)
+                .copied()
+                .flatten()
+                .ok_or(fsl_replay::ProbabilityDocumentError::Malformed)?;
+            let groups = action_groups(index);
+            let (_, edges) = groups
+                .get(selected)
+                .ok_or(fsl_replay::ProbabilityDocumentError::Malformed)?;
+            let rank = edges
+                .iter()
+                .filter(|edge| !edge.probability.is_zero())
+                .filter_map(|edge| ranks.get(edge.to.index()).copied().flatten())
+                .min()
+                .map(|rank| rank.saturating_add(1));
+            if let Some(rank) = rank {
+                ranks[index] = Some(rank);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut policy_rows = Vec::new();
+    let mut rank_rows = Vec::new();
+    for state in product.ids() {
+        let index = state.index();
+        if terminal[index].is_some() {
+            continue;
+        }
+        let selected = choices
+            .get(index)
+            .copied()
+            .flatten()
+            .ok_or(fsl_replay::ProbabilityDocumentError::Malformed)?;
+        let key = product.states[index]
+            .certificate_state
+            .clone()
+            .ok_or(fsl_replay::ProbabilityDocumentError::Malformed)?;
+        let groups = action_groups(index);
+        let (action, _) = groups
+            .get(selected)
+            .ok_or(fsl_replay::ProbabilityDocumentError::Malformed)?;
+        let canonical = super::canonical_action(system, &product, action, &|state| {
+            state
+                .certificate_state
+                .clone()
+                .ok_or(fsl_replay::ProbabilityDocumentError::Malformed)
+        })?;
+        let action_bytes = canonical
+            .to_bytes()
+            .map_err(|_| fsl_replay::ProbabilityDocumentError::Malformed)?;
+        policy_rows.push(OnEachWindowResetPolicy {
+            state: key.clone(),
+            choice: u32::try_from(selected)
+                .map_err(|_| fsl_replay::ProbabilityDocumentError::Malformed)?,
+            action: action_bytes,
+        });
+        rank_rows.push((
+            key,
+            ranks[index].ok_or(fsl_replay::ProbabilityDocumentError::Malformed)?,
+        ));
+    }
+    policy_rows.sort_by(|left, right| left.state.cmp(&right.state));
+    rank_rows.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(OnEachWindowReset {
+        value: Some(value),
+        values: value_rows,
+        policy: policy_rows,
+        ranking: rank_rows,
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn on_each_window_document(
     system: &ModelSystem<'_>,
@@ -338,41 +498,8 @@ fn on_each_window_document(
                 instance: reference.clone(),
             });
             let mut window_activations = Vec::with_capacity(activations.len());
+            let mut post_values = Vec::with_capacity(activations.len());
             for activation in activations {
-                let mut target = vec![false; product.states.len()];
-                *target.get_mut(activation.id.index()).ok_or_else(|| {
-                    WindowDocumentFailure::Document(fsl_replay::ProbabilityDocumentError::Malformed)
-                })? = true;
-                let solved = crate::exact_probabilistic::decide_reachability(
-                    &product,
-                    &target,
-                    crate::exact_probabilistic::UnboundedObjective::Max,
-                    limits,
-                    cancel,
-                )
-                .map_err(|_| {
-                    WindowDocumentFailure::Document(
-                        fsl_replay::ProbabilityDocumentError::Unsupported,
-                    )
-                })?;
-                let mass_values = product
-                    .states
-                    .iter()
-                    .zip(solved.values)
-                    .filter_map(|(state, value)| {
-                        let key = state.certificate_state.clone()?;
-                        match value {
-                            crate::exact_probabilistic::ExtRational::Finite(value) => {
-                                Some(Ok(ExactProbabilityValue { state: key, value }))
-                            }
-                            crate::exact_probabilistic::ExtRational::PlusInfinity => {
-                                Some(Err(WindowDocumentFailure::Document(
-                                    fsl_replay::ProbabilityDocumentError::Malformed,
-                                )))
-                            }
-                        }
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
                 let timed =
                     fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject.alias)
                         .map_err(|_| {
@@ -380,7 +507,7 @@ fn on_each_window_document(
                                 fsl_replay::ProbabilityDocumentError::Unsupported,
                             )
                         })?;
-                let (document, window_initial) = super::on_each_window_document(
+                let (document, window_initial, post_value) = super::on_each_window_document(
                     system,
                     timed,
                     claim,
@@ -395,16 +522,19 @@ fn on_each_window_document(
                 window_activations.push(OnEachWindowActivation {
                     key: activation.key,
                     window_initial,
-                    mass_values,
                     document,
                 });
+                post_values.push((activation.id, post_value));
             }
+            let reset = reset_certificate(system, &product, &post_values, claim, limits, cancel)
+                .map_err(WindowDocumentFailure::Document)?;
             roots.push(OnEachWindowRoot {
                 initial_index,
                 initial: initial_key,
                 over: None,
                 instance: reference.clone(),
                 activations: window_activations,
+                reset,
             });
         }
     }

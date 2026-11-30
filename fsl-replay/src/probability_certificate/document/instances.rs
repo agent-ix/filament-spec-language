@@ -37,10 +37,33 @@ pub struct OnEachWindowActivation {
     pub key: ProbabilityProductKey,
     /// The initial state key of this activation's inner timed-window product.
     pub window_initial: ProbabilityProductKey,
-    /// Exact prefix values for reaching this activation root.
-    pub mass_values: Vec<ExactProbabilityValue>,
     /// The independently checked FR-921 timed-window document.
     pub document: Vec<u8>,
+}
+
+/// The chosen reset-process action at one waiting product state.
+#[derive(Clone, Debug)]
+pub struct OnEachWindowResetPolicy {
+    /// The waiting product state.
+    pub state: ProbabilityProductKey,
+    /// Index of the selected action in the reset process's canonical action
+    /// order at this state.
+    pub choice: u32,
+    /// Canonical action bytes; `['reset']` names the FR-196 reset action.
+    pub action: Vec<u8>,
+}
+
+/// Exact reset-process value and the proper memoryless policy attaining it.
+#[derive(Clone, Debug)]
+pub struct OnEachWindowReset {
+    /// The exact conditioned optimum for this initial-state/instance pair.
+    pub value: Option<filament_exact::Rational>,
+    /// Exact Bellman values for every state in the reset process.
+    pub values: Vec<ExactProbabilityValue>,
+    /// The proper policy's selected action at every waiting state.
+    pub policy: Vec<OnEachWindowResetPolicy>,
+    /// Progress rank for every waiting state under the selected policy.
+    pub ranking: Vec<(ProbabilityProductKey, u64)>,
 }
 
 /// One initial state and one `on each` instance's prefix proof and windows.
@@ -56,6 +79,8 @@ pub struct OnEachWindowRoot {
     pub instance: ObjectReference,
     /// Inner documents keyed by each first activating product state.
     pub activations: Vec<OnEachWindowActivation>,
+    /// FR-196's reset-process certificate for this initial state and instance.
+    pub reset: OnEachWindowReset,
 }
 
 /// An independently checkable `on each` timed-window envelope.
@@ -84,6 +109,7 @@ struct WireWindowRoot {
     over: Option<String>,
     instance: String,
     activations: Vec<WireWindowActivation>,
+    reset: WireWindowReset,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -91,8 +117,24 @@ struct WireWindowRoot {
 struct WireWindowActivation {
     key: String,
     window_initial: String,
-    values: Vec<WireValue>,
     document: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireWindowReset {
+    value: Option<WireRational>,
+    values: Vec<WireValue>,
+    policy: Vec<WireWindowResetPolicy>,
+    ranking: Vec<WireRank>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireWindowResetPolicy {
+    state: String,
+    choice: u32,
+    action: String,
 }
 
 /// Write a canonical on-each timed-window envelope.
@@ -112,23 +154,10 @@ pub fn write_on_each_window_document(
             let activations = activation_rows
                 .into_iter()
                 .map(|activation| {
-                    let mut mass_rows = activation.mass_values.iter().collect::<Vec<_>>();
-                    mass_rows.sort_by(|left, right| left.state.cmp(&right.state));
-                    let values = mass_rows
-                        .into_iter()
-                        .map(|row| WireValue {
-                            state: URL_SAFE_NO_PAD.encode(row.state.as_bytes()),
-                            value: WireRational {
-                                numerator: row.value.numerator().as_big().to_string(),
-                                denominator: row.value.denominator().as_big().to_string(),
-                            },
-                        })
-                        .collect::<Vec<_>>();
                     Ok(WireWindowActivation {
                         key: URL_SAFE_NO_PAD.encode(activation.key.as_bytes()),
                         window_initial: URL_SAFE_NO_PAD
                             .encode(activation.window_initial.as_bytes()),
-                        values,
                         document: URL_SAFE_NO_PAD.encode(&activation.document),
                     })
                 })
@@ -145,6 +174,46 @@ pub fn write_on_each_window_document(
                 instance: fsl_eval::simulation::model::reference_canonical_text(&root.instance)
                     .map_err(|_| ProbabilityDocumentError::Malformed)?,
                 activations,
+                reset: WireWindowReset {
+                    value: root.reset.value.as_ref().map(|value| WireRational {
+                        numerator: value.numerator().as_big().to_string(),
+                        denominator: value.denominator().as_big().to_string(),
+                    }),
+                    values: {
+                        let mut rows = root.reset.values.iter().collect::<Vec<_>>();
+                        rows.sort_by(|left, right| left.state.cmp(&right.state));
+                        rows.into_iter()
+                            .map(|row| WireValue {
+                                state: URL_SAFE_NO_PAD.encode(row.state.as_bytes()),
+                                value: WireRational {
+                                    numerator: row.value.numerator().as_big().to_string(),
+                                    denominator: row.value.denominator().as_big().to_string(),
+                                },
+                            })
+                            .collect()
+                    },
+                    policy: {
+                        let mut rows = root.reset.policy.iter().collect::<Vec<_>>();
+                        rows.sort_by(|left, right| left.state.cmp(&right.state));
+                        rows.into_iter()
+                            .map(|row| WireWindowResetPolicy {
+                                state: URL_SAFE_NO_PAD.encode(row.state.as_bytes()),
+                                choice: row.choice,
+                                action: URL_SAFE_NO_PAD.encode(&row.action),
+                            })
+                            .collect()
+                    },
+                    ranking: {
+                        let mut rows = root.reset.ranking.iter().collect::<Vec<_>>();
+                        rows.sort_by(|left, right| left.0.cmp(&right.0));
+                        rows.into_iter()
+                            .map(|(state, rank)| WireRank {
+                                state: URL_SAFE_NO_PAD.encode(state.as_bytes()),
+                                rank: *rank,
+                            })
+                            .collect()
+                    },
+                },
             })
         })
         .collect::<Result<Vec<_>, ProbabilityDocumentError>>()?;
@@ -1182,7 +1251,31 @@ struct DecodedWindowRoot {
     initial: Key,
     over: Option<String>,
     instance: String,
-    activations: BTreeMap<Key, (Vec<ExactProbabilityValue>, ProbabilityProductKey, Vec<u8>)>,
+    activations: BTreeMap<Key, (ProbabilityProductKey, Vec<u8>)>,
+    reset: DecodedWindowReset,
+}
+
+type WindowRootIdentity = (u32, Option<String>, String);
+
+#[implements("FR-204-AC-39")]
+fn map_window_roots(
+    roots: Vec<DecodedWindowRoot>,
+) -> Result<BTreeMap<WindowRootIdentity, DecodedWindowRoot>, ()> {
+    let mut by_identity = BTreeMap::new();
+    for root in roots {
+        let key = (root.initial_index, root.over.clone(), root.instance.clone());
+        if by_identity.insert(key, root).is_some() {
+            return Err(());
+        }
+    }
+    Ok(by_identity)
+}
+
+struct DecodedWindowReset {
+    value: Option<Rational>,
+    values: Vec<ExactProbabilityValue>,
+    policy: BTreeMap<Key, (u32, Vec<u8>)>,
+    ranking: BTreeMap<Key, u64>,
 }
 
 pub(super) fn timed_window_identity(
@@ -1234,16 +1327,6 @@ fn decode_timed_windows(
                 return Err(ProbabilityDocumentError::MalformedMember("activations"));
             }
             previous = Some(key.clone());
-            let mut mass_values = Vec::with_capacity(activation.values.len());
-            for row in activation.values {
-                poll(cancel)?;
-                mass_values.push(ExactProbabilityValue {
-                    state: decode_key_with(&row.state, limits, true)?,
-                    value: ratio(row.value, limits.scalar_bits, meter, cancel)?,
-                });
-            }
-            ordered(mass_values.iter().map(|row| row.state.clone()))
-                .map_err(|_| ProbabilityDocumentError::MalformedMember("values"))?;
             let document = URL_SAFE_NO_PAD
                 .decode(activation.document)
                 .map_err(|_| ProbabilityDocumentError::MalformedMember("document"))?;
@@ -1254,7 +1337,54 @@ fn decode_timed_windows(
                     u64::try_from(document.len()).unwrap_or(u64::MAX),
                 ));
             }
-            activations.insert(key, (mass_values, window_initial, document));
+            activations.insert(key, (window_initial, document));
+        }
+        let mut reset_values = Vec::with_capacity(root.reset.values.len());
+        for row in root.reset.values {
+            poll(cancel)?;
+            reset_values.push(ExactProbabilityValue {
+                state: decode_key_with(&row.state, limits, true)?,
+                value: ratio(row.value, limits.scalar_bits, meter, cancel)?,
+            });
+        }
+        ordered(reset_values.iter().map(|row| row.state.clone()))
+            .map_err(|_| ProbabilityDocumentError::MalformedMember("reset.values"))?;
+        let value = root
+            .reset
+            .value
+            .map(|value| ratio(value, limits.scalar_bits, meter, cancel))
+            .transpose()?;
+        let mut policy = BTreeMap::new();
+        let mut previous_policy: Option<Key> = None;
+        for row in root.reset.policy {
+            poll(cancel)?;
+            let state = decode_key_with(&row.state, limits, true)?;
+            if previous_policy
+                .as_ref()
+                .is_some_and(|known| known >= &state)
+            {
+                return Err(ProbabilityDocumentError::MalformedMember("reset.policy"));
+            }
+            previous_policy = Some(state.clone());
+            let action = URL_SAFE_NO_PAD
+                .decode(row.action)
+                .map_err(|_| ProbabilityDocumentError::MalformedMember("reset.policy"))?;
+            if policy.insert(state, (row.choice, action)).is_some() {
+                return Err(ProbabilityDocumentError::MalformedMember("reset.policy"));
+            }
+        }
+        let mut ranking = BTreeMap::new();
+        let mut previous_rank: Option<Key> = None;
+        for row in root.reset.ranking {
+            poll(cancel)?;
+            let state = decode_key_with(&row.state, limits, true)?;
+            if row.rank == 0 || previous_rank.as_ref().is_some_and(|known| known >= &state) {
+                return Err(ProbabilityDocumentError::MalformedMember("reset.ranking"));
+            }
+            previous_rank = Some(state.clone());
+            if ranking.insert(state, row.rank).is_some() {
+                return Err(ProbabilityDocumentError::MalformedMember("reset.ranking"));
+            }
         }
         roots.push(DecodedWindowRoot {
             initial_index: root.initial_index,
@@ -1262,6 +1392,12 @@ fn decode_timed_windows(
             over: root.over,
             instance: root.instance,
             activations,
+            reset: DecodedWindowReset {
+                value,
+                values: reset_values,
+                policy,
+                ranking,
+            },
         });
     }
     if roots.windows(2).any(|pair| {
@@ -1916,16 +2052,15 @@ fn check_timed_windows_mode(
             ProbabilityCertificateLocus::Member("roots"),
         ));
     }
-    let mut by_identity = BTreeMap::new();
-    for root in roots {
-        let key = (root.initial_index, root.over.clone(), root.instance.clone());
-        if by_identity.insert(key, root).is_some() {
+    let mut by_identity = match map_window_roots(roots) {
+        Ok(roots) => roots,
+        Err(()) => {
             return Ok(reject(
                 ProbabilityCertificateRule::Malformed,
                 ProbabilityCertificateLocus::Member("roots"),
             ));
         }
-    }
+    };
     let mut coverage = Vec::with_capacity(expected);
     let mut bindings = Vec::with_capacity(expected);
     let mut instance_values = Vec::with_capacity(expected);
@@ -1956,12 +2091,7 @@ fn check_timed_windows_mode(
                 };
                 let mut references = over_reference.cloned().into_iter().collect::<Vec<_>>();
                 references.push(reference.clone());
-                let mass_rows = root
-                    .activations
-                    .iter()
-                    .map(|(key, (values, _, _))| (key.clone(), values.clone()))
-                    .collect();
-                let prefix = super::timed::check_activation_prefix(
+                let (prefix_graph, activation_roots) = super::timed::activation_prefix(
                     system,
                     &timed,
                     &claim,
@@ -1969,30 +2099,22 @@ fn check_timed_windows_mode(
                     reference,
                     references,
                     scale,
-                    mass_rows,
                     limits,
                     cancel,
                     &mut meter,
                     &mut storage,
                 )?;
-                let activation_roots = match prefix {
-                    super::timed::ActivationMassCheck::Rejected(rejection) => {
-                        return Ok(ExactProbabilityCertificateCheck::Rejected(rejection));
-                    }
-                    super::timed::ActivationMassCheck::Accepted { initial, roots } => {
-                        if initial != root.initial || roots.len() != root.activations.len() {
-                            return Ok(reject(
-                                ProbabilityCertificateRule::Malformed,
-                                ProbabilityCertificateLocus::Member("roots"),
-                            ));
-                        }
-                        roots
-                    }
-                };
-                let mut numerator = rational(0);
-                let mut denominator = rational(0);
-                for (key, (mass, start)) in activation_roots {
-                    let (_, window_initial, inner) = root
+                if prefix_graph.initial != root.initial
+                    || activation_roots.len() != root.activations.len()
+                {
+                    return Ok(reject(
+                        ProbabilityCertificateRule::Malformed,
+                        ProbabilityCertificateLocus::Member("roots"),
+                    ));
+                }
+                let mut activation_values = BTreeMap::new();
+                for (key, start) in activation_roots {
+                    let (window_initial, inner) = root
                         .activations
                         .get(&key)
                         .ok_or(ProbabilityDocumentError::Malformed)?;
@@ -2011,32 +2133,26 @@ fn check_timed_windows_mode(
                         }
                         _ => return Err(ProbabilityDocumentError::Malformed),
                     };
-                    let weighted = arithmetic(
-                        filament_exact::RationalArithmetic::Multiply(&mass, &value),
-                        &mut meter,
-                        cancel,
-                    )?;
-                    numerator = arithmetic(
-                        filament_exact::RationalArithmetic::Add(&numerator, &weighted),
-                        &mut meter,
-                        cancel,
-                    )?;
-                    denominator = arithmetic(
-                        filament_exact::RationalArithmetic::Add(&denominator, &mass),
-                        &mut meter,
-                        cancel,
-                    )?;
+                    activation_values.insert(key, value);
                 }
-                let value = if denominator.is_zero() {
-                    None
-                } else {
-                    any_activated = true;
-                    Some(
-                        numerator
-                            .div(&denominator)
-                            .ok_or(ProbabilityDocumentError::Malformed)?,
-                    )
+                let objective = match bound {
+                    Bound::AtLeast(_) => ProbabilityObjective::Minimum,
+                    Bound::AtMost(_) => ProbabilityObjective::Maximum,
                 };
+                let value = super::timed::check_window_reset(
+                    prefix_graph,
+                    &activation_values,
+                    root.reset.value.as_ref(),
+                    &root.reset.values,
+                    &root.reset.policy,
+                    &root.reset.ranking,
+                    objective,
+                    &mut meter,
+                    cancel,
+                )?;
+                if value.is_some() {
+                    any_activated = true;
+                }
                 if let Some(value) = &value {
                     if enforce_bound && !meets(bound, value) {
                         return Ok(reject(
@@ -2107,4 +2223,154 @@ fn free_scheduler(
 ) -> Result<bool, ProbabilityDocumentError> {
     let claim = bind_claim(claims, item, cancel)?;
     Ok(claim_workload(system, claim)?.is_none())
+}
+
+#[cfg(test)]
+mod window_root_tests {
+    use super::*;
+    use filament_exact::{
+        EffectiveId, Integer, NodeKey, ObjectId, OriginalDeclarationKey, PathSegment, Rational,
+        UniverseId,
+    };
+    use ix_trace_rs::trace;
+
+    fn key(tag: u8) -> ProbabilityProductKey {
+        ProbabilityProductKey::from_canonical_bytes(vec![tag])
+    }
+
+    fn value(numerator: i64, denominator: i64) -> Rational {
+        Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
+    }
+
+    fn instance(name: &str) -> ObjectReference {
+        ObjectReference::new(
+            UniverseId::new(
+                NodeKey::new("test/timed", vec![PathSegment::Text("Call".into())], 0)
+                    .unwrap(),
+            ),
+            EffectiveId::new(
+                None,
+                OriginalDeclarationKey::new("test/timed", "Call"),
+            ),
+            ObjectId::new(name).unwrap(),
+        )
+    }
+
+    fn root(instance: ObjectReference, result: Rational) -> OnEachWindowRoot {
+        OnEachWindowRoot {
+            initial_index: 0,
+            initial: key(0),
+            over: None,
+            instance,
+            activations: Vec::new(),
+            reset: OnEachWindowReset {
+                value: Some(result.clone()),
+                values: vec![ExactProbabilityValue {
+                    state: key(1),
+                    value: result,
+                }],
+                policy: Vec::new(),
+                ranking: Vec::new(),
+            },
+        }
+    }
+
+    #[trace("TC-709", "FR-204-AC-39")]
+    #[test]
+    fn timed_window_roots_keep_distinct_instance_values_through_wire_and_checker_mapping() {
+        let identity = ObligationIdentity::new(
+            NodeKey::new("test/timed", vec![PathSegment::Text("Probe".into())], 0).unwrap(),
+            None,
+            0,
+        );
+        let document = OnEachWindowDocument {
+            identity: identity.clone(),
+            roots: vec![root(instance("c"), value(1, 4)), root(instance("d"), value(3, 4))],
+        };
+        let cancel = Cancel::new();
+        let bytes = write_on_each_window_document(
+            &document,
+            ProbabilityDocumentLimits {
+                bytes: 1_000_000,
+                storage_bytes: 8_000_000,
+                states: 100,
+                edges: 100,
+                scalar_bits: 128,
+                accounting: crate::AccountingLimits::default().0,
+            },
+            &cancel,
+        )
+        .unwrap();
+        let wire: WireOnEachWindow = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(identity_of(wire.identity).unwrap(), identity);
+        let wire_values = wire
+            .roots
+            .iter()
+            .map(|root| {
+                (
+                    root.instance.clone(),
+                    root.reset.value.as_ref().map(|ratio| {
+                        (
+                            ratio.numerator.parse::<i64>().unwrap(),
+                            ratio.denominator.parse::<i64>().unwrap(),
+                        )
+                    }),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let c = fsl_eval::simulation::model::reference_canonical_text(&instance("c")).unwrap();
+        let d = fsl_eval::simulation::model::reference_canonical_text(&instance("d")).unwrap();
+        assert_eq!(wire_values[&c], Some((1, 4)));
+        assert_eq!(wire_values[&d], Some((3, 4)));
+
+        let decoded = |name: &str, result: Rational| {
+            let reference = instance(name);
+            DecodedWindowRoot {
+                initial_index: 0,
+                initial: key(0),
+                over: None,
+                instance: fsl_eval::simulation::model::reference_canonical_text(&reference)
+                    .unwrap(),
+                activations: BTreeMap::new(),
+                reset: DecodedWindowReset {
+                    value: Some(result.clone()),
+                    values: vec![ExactProbabilityValue {
+                        state: key(1),
+                        value: result,
+                    }],
+                    policy: BTreeMap::new(),
+                    ranking: BTreeMap::new(),
+                },
+            }
+        };
+        let mapped = map_window_roots(vec![decoded("c", value(1, 4)), decoded("d", value(3, 4))])
+            .unwrap();
+        assert_eq!(mapped.len(), 2);
+        assert_eq!(mapped[&(0, None, c)].reset.value, Some(value(1, 4)));
+        assert_eq!(mapped[&(0, None, d)].reset.value, Some(value(3, 4)));
+    }
+
+    #[trace("TC-709", "FR-204-AC-39")]
+    #[test]
+    fn timed_window_root_mapping_rejects_duplicate_instance_identity() {
+        let instance_c = instance("c");
+        let c = fsl_eval::simulation::model::reference_canonical_text(&instance_c).unwrap();
+        let decoded = |result: Rational| DecodedWindowRoot {
+            initial_index: 0,
+            initial: key(0),
+            over: None,
+            instance: c.clone(),
+            activations: BTreeMap::new(),
+            reset: DecodedWindowReset {
+                value: Some(result.clone()),
+                values: vec![ExactProbabilityValue {
+                    state: key(1),
+                    value: result,
+                }],
+                policy: BTreeMap::new(),
+                ranking: BTreeMap::new(),
+            },
+        };
+        assert!(map_window_roots(vec![decoded(value(1, 4)), decoded(value(3, 4))]).is_err());
+    }
 }

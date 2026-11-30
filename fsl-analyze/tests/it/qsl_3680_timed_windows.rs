@@ -18,14 +18,20 @@ fn ratio(numerator: i64, denominator: i64) -> Rational {
 
 fn timed_world_with(operations: &[(&str, &[&str])], declarations: &str) -> timed_world::World {
     let body = format!("{}\n{declarations}", timed_world::DENSE);
-    timed_world::world(
-        &timed_world::document(&["x"], operations),
+    let document = timed_world::document(&["x"], operations);
+    timed_world::world_over(
+        &document,
         "profile ev = \"filament.temporal.timed/v1\";\n",
         &body,
+        &["c"],
     )
 }
 
 fn on_each_window_world(claim: &str) -> timed_world::World {
+    on_each_window_world_for(claim)
+}
+
+fn on_each_window_world_for(claim: &str) -> timed_world::World {
     timed_world_with(
         &[("send", &["phase"]), ("reply", &["phase"])],
         &format!(
@@ -98,28 +104,16 @@ fn subsystem_value(record: &AnalyzeRecord) -> Option<Rational> {
         .as_array()?
         .iter()
         .find(|root| root["initial"] == initial)?;
-    let activation = root["activations"].as_array()?.first()?;
-    let window_initial = activation["window_initial"].as_str()?;
-    let inner_bytes = URL_SAFE_NO_PAD
-        .decode(activation["document"].as_str()?)
-        .ok()?;
-    let document: Json = serde_json::from_slice(&inner_bytes).ok()?;
-    let row = document["values"]
-        .as_array()?
-        .iter()
-        .find(|row| row["state"] == window_initial)?;
+    let row = &root["reset"]["value"];
     let integer = |name: &str| -> Option<Integer> {
-        Some(Integer::from(
-            row["value"][name].as_str()?.parse::<i64>().ok()?,
-        ))
+        Some(Integer::from(row[name].as_str()?.parse::<i64>().ok()?))
     };
     Rational::new(integer("numerator")?, integer("denominator")?).ok()
 }
 
-fn exact_settled(world: &timed_world::World) -> (String, Option<Rational>) {
-    let record = settle(world);
+fn settled_record(record: &AnalyzeRecord, context: &str) -> (String, Option<Rational>) {
     let Some(terminal) = record.terminal() else {
-        panic!("expected a terminal result for this exact route: {record:#?}");
+        panic!("{context}: expected a terminal result for this exact route: {record:#?}");
     };
     let outcome = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(terminal))
         .expect("the outcome serializes");
@@ -128,7 +122,7 @@ fn exact_settled(world: &timed_world::World) -> (String, Option<Rational>) {
         .expect("a result word")
         .to_owned();
     if word != "proved" && word != "refuted" {
-        panic!("unexpected exact result {word}: {record:#?}");
+        panic!("{context}: unexpected exact result {word}: {record:#?}");
     }
     let value = if let Some(evidence) = record.exact_probabilistic.as_ref() {
         Some(evidence.value.clone())
@@ -143,12 +137,125 @@ fn exact_settled(world: &timed_world::World) -> (String, Option<Rational>) {
     (word, value)
 }
 
+fn exact_settled(world: &timed_world::World, context: &str) -> (String, Option<Rational>) {
+    settled_record(&settle(world), context)
+}
+
 fn proved(value: Rational) -> (String, Option<Rational>) {
     ("proved".to_owned(), Some(value))
 }
 
 fn refuted(value: Rational) -> (String, Option<Rational>) {
     ("refuted".to_owned(), Some(value))
+}
+
+/// FR-196-AC-16, FR-204-AC-39: one shared workload free-delay action before
+/// two activation roots has conditional extrema 0 and 1. The waiting loop and
+/// reset action are improper; both extrema select a proper activation edge.
+#[trace("FR-196-AC-16", "FR-204-AC-39")]
+#[test]
+fn reset_process_shares_free_delay_choice_and_selects_proper_extrema() {
+    use filament_exact::{
+        EffectiveId, NodeKey, ObjectId, ObjectReference, OriginalDeclarationKey, PathSegment,
+        UniverseId,
+    };
+    use fsl_analyze::exact_probabilistic::{
+        build_reset_process_for_test, decide_reset_process_for_test, FreeDelayRow, ProbEdge,
+        ProbKey, ProbProduct, ProductAction, ProductKind, UnboundedObjective,
+    };
+    use fsl_eval::simulation::model::ScheduledIdentity;
+
+    let key = |model| ProbKey {
+        binding: None,
+        model: vec![model],
+        monitor: None,
+        accumulator: None,
+        pending: None,
+        certificate_state: None,
+    };
+    let mut prefix = ProbProduct {
+        states: vec![key(0), key(1), key(2), key(3)],
+        kind: ProductKind::Mdp,
+        edges: Vec::new(),
+        initial: Vec::new(),
+        decided: Vec::new(),
+        labels: vec![Vec::new(); 4],
+        fairness_operations: Vec::new(),
+        fairness: Vec::new(),
+    };
+    let ids = prefix.ids().collect::<Vec<_>>();
+    assert_eq!(ids.len(), 4);
+    let initial = ids[0];
+    let row = ids[1];
+    let zero_root = ids[2];
+    let one_root = ids[3];
+    prefix.initial = vec![(0, None, initial)];
+    let identity = ScheduledIdentity {
+        operation: "fixture::choose".to_owned(),
+        receiver: ObjectReference::new(
+            UniverseId::new(
+                NodeKey::new("fixture", vec![PathSegment::Text("universe".into())], 0)
+                    .expect("universe key"),
+            ),
+            EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Call")),
+            ObjectId::new("c").expect("object key"),
+        ),
+        arguments: Vec::new(),
+    };
+    let edge = |from, choice, to| ProbEdge {
+        from,
+        choice,
+        action: None,
+        draw: None,
+        to,
+        probability: ratio(1, 1),
+        elapsed: ratio(0, 1),
+        rewards: Vec::new(),
+    };
+    prefix.edges = vec![
+        edge(initial, ProductAction::UnitDelay, initial),
+        edge(initial, ProductAction::FreeDelays(Vec::new()), row),
+        edge(
+            row,
+            ProductAction::FreeDelays(vec![FreeDelayRow {
+                given: Vec::new(),
+                free: vec![(identity.clone(), 0)],
+            }]),
+            zero_root,
+        ),
+        edge(
+            row,
+            ProductAction::FreeDelays(vec![FreeDelayRow {
+                given: Vec::new(),
+                free: vec![(identity, 1)],
+            }]),
+            one_root,
+        ),
+        edge(zero_root, ProductAction::TerminalStutter, zero_root),
+        edge(one_root, ProductAction::TerminalStutter, one_root),
+    ];
+    let (reset, terminal) = build_reset_process_for_test(
+        &prefix,
+        &[(zero_root, ratio(0, 1)), (one_root, ratio(1, 1))],
+    )
+    .expect("reset construction succeeds")
+    .expect("activation is reachable");
+    let limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
+    for (objective, expected, choice) in [
+        (UnboundedObjective::Min, ratio(0, 1), 1),
+        (UnboundedObjective::Max, ratio(1, 1), 2),
+    ] {
+        let (values, policy) =
+            decide_reset_process_for_test(&reset, &terminal, objective, &limits, &Cancel::new())
+                .expect("the reset process has a proper exact optimum");
+        assert_eq!(values[initial.index()], expected);
+        assert_eq!(policy[initial.index()], Some(1));
+        assert_eq!(policy[row.index()], Some(choice - 1));
+        assert!(matches!(
+            &reset.outgoing(row)[choice - 1].choice,
+            ProductAction::FreeDelays(_)
+        ));
+    }
 }
 
 #[trace("TC-709", "FR-204-AC-39")]
@@ -168,10 +275,14 @@ fn exact_on_each_windows_reset_and_condition_on_activation() {
             proved(ratio(1, 1)),
         ),
     ] {
-        assert_eq!(exact_settled(&on_each_window_world(claim)), expected, "{claim}");
+        assert_eq!(
+            exact_settled(&on_each_window_world(claim), claim),
+            expected,
+            "{claim}"
+        );
     }
     assert_eq!(
-        exact_settled(&on_each_fork_window_world()),
+        exact_settled(&on_each_fork_window_world(), "Fork"),
         proved(ratio(1, 1)),
         "the non-activating half is excluded from the conditional value"
     );

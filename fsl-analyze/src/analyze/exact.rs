@@ -1272,7 +1272,7 @@ pub(super) fn on_each_window_document(
     cancel: &Cancel,
     start: fsl_eval::simulation::model::TimedState,
     binding: (fsl_eval::model_subject::ModelInstance, ObjectReference),
-) -> Result<(Vec<u8>, ProbabilityProductKey), ProbabilityDocumentError> {
+) -> Result<(Vec<u8>, ProbabilityProductKey, Rational), ProbabilityDocumentError> {
     let unit = timed.source().unit_node.clone();
     let scale = crate::exact_probabilistic::timed_certificate_scale(system, &timed, claim, false)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
@@ -1339,6 +1339,10 @@ pub(super) fn on_each_window_document(
             return Err(ProbabilityDocumentError::Unsupported);
         }
     };
+    let post_value = values
+        .get(initial.index())
+        .cloned()
+        .ok_or(ProbabilityDocumentError::Malformed)?;
     let mut targets = if mean {
         Vec::new()
     } else {
@@ -1351,6 +1355,28 @@ pub(super) fn on_each_window_document(
     };
     targets.sort();
     targets.dedup();
+    let mut value_rows = product
+        .states
+        .iter()
+        .zip(&values)
+        .filter_map(|(state, value)| {
+            state
+                .certificate_state
+                .clone()
+                .map(|key| ExactProbabilityValue {
+                    state: key,
+                    value: value.clone(),
+                })
+        })
+        .collect::<Vec<_>>();
+    value_rows.sort_by(|left, right| left.state.cmp(&right.state));
+    if value_rows
+        .windows(2)
+        .any(|pair| pair[0].state == pair[1].state && pair[0].value != pair[1].value)
+    {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    value_rows.dedup_by(|right, left| right.state == left.state);
     let objective = ProbabilityCertificateDocument {
         cyclic_dtmc: false,
         identity: item.clone(),
@@ -1373,23 +1399,14 @@ pub(super) fn on_each_window_document(
             form: TimedProbabilityForm::TimeWindowMeasure,
             chain: None,
         }),
-        values: product
-            .states
-            .iter()
-            .zip(values)
-            .filter_map(|(state, value)| {
-                state
-                    .certificate_state
-                    .clone()
-                    .map(|key| ExactProbabilityValue { state: key, value })
-            })
-            .collect(),
+        values: value_rows,
         ranking: Vec::new(),
         policy: None,
     };
     Ok((
         write_probability_certificate(&objective, document_limits, cancel)?,
         window_initial,
+        post_value,
     ))
 }
 
@@ -1656,7 +1673,8 @@ fn same_mean_time_choice(
     match (left, right) {
         (ProductAction::Identity(left), ProductAction::Identity(right)) => left == right,
         (ProductAction::PostState(left), ProductAction::PostState(right)) => left == right,
-        (ProductAction::TerminalStutter, ProductAction::TerminalStutter)
+        (ProductAction::Reset, ProductAction::Reset)
+        | (ProductAction::TerminalStutter, ProductAction::TerminalStutter)
         | (ProductAction::UnitDelay, ProductAction::UnitDelay)
         | (ProductAction::EnterIdleDelay, ProductAction::EnterIdleDelay)
         | (ProductAction::EnterIdleTail, ProductAction::EnterIdleTail)
@@ -5121,6 +5139,7 @@ fn canonical_action(
                 .ok_or(ProbabilityDocumentError::Malformed)?;
             fsl_replay::ProductAction::PostState(key_of(target)?)
         }
+        AnalyzerAction::Reset => fsl_replay::ProductAction::Reset,
         AnalyzerAction::TerminalStutter => fsl_replay::ProductAction::TerminalStutter,
         AnalyzerAction::UnitDelay => fsl_replay::ProductAction::UnitDelay,
         AnalyzerAction::EnterIdleDelay => fsl_replay::ProductAction::EnterIdleDelay,

@@ -22,7 +22,8 @@ pub use fairness::BoundedFairProbabilityPhase;
 pub use fairness::Record as FairnessRecord;
 pub(crate) use instances::{replay_on_each_witness, replay_on_each_witness_with_work_scope};
 pub use instances::{
-    write_on_each_window_document, OnEachWindowActivation, OnEachWindowDocument, OnEachWindowRoot,
+    write_on_each_window_document, OnEachWindowActivation, OnEachWindowDocument, OnEachWindowReset,
+    OnEachWindowResetPolicy, OnEachWindowRoot,
 };
 mod key;
 mod mdp;

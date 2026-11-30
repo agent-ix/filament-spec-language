@@ -171,6 +171,7 @@ fn operations(
         ProductAction::IdleObserve => quiet(instant && tail == "idle-ready"),
         ProductAction::EnterIdleTail => quiet(instant && tail == "idle-entry"),
         ProductAction::TerminalStutter => quiet(instant),
+        ProductAction::Reset => None,
         ProductAction::Identity(schedule) => {
             let Some(action) = &step.action else {
                 // A race's delay alone, to a decided or a tie decision state.

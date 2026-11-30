@@ -1314,6 +1314,7 @@ pub(in crate::probability_certificate) fn replay_subsystem(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ExactProbabilityValue;
     use ix_trace_rs::trace;
 
     fn ratio(numerator: i64, denominator: i64) -> Rational {
@@ -1834,6 +1835,90 @@ mod tests {
             scheduler_actions: BTreeMap::new(),
             actions_by_state: None,
         }
+    }
+
+    /// TC-709, FR-196-AC-16, FR-204-AC-39: the checker reconstructs one
+    /// shared waiting choice, rejects the improper wait in the ranking, and
+    /// independently verifies both post-value extrema.
+    #[trace("FR-196-AC-16", "FR-204-AC-39")]
+    #[test]
+    fn reset_checker_verifies_shared_choice_extrema_and_proper_ranks() {
+        let key = |byte: u8| ProbabilityProductKey::from_canonical_bytes(vec![byte]);
+        let initial = key(0);
+        let row = key(1);
+        let zero_root = key(2);
+        let one_root = key(3);
+        let graph = || {
+            graph_of(vec![
+                (
+                    initial.clone(),
+                    None,
+                    vec![vec![(initial.clone(), int(1))], vec![(row.clone(), int(1))]],
+                ),
+                (
+                    row.clone(),
+                    None,
+                    vec![
+                        vec![(zero_root.clone(), int(1))],
+                        vec![(one_root.clone(), int(1))],
+                    ],
+                ),
+                (zero_root.clone(), Some(true), Vec::new()),
+                (one_root.clone(), Some(true), Vec::new()),
+            ])
+        };
+        let activation_values = BTreeMap::from([
+            (zero_root.clone(), ratio(0, 1)),
+            (one_root.clone(), ratio(1, 1)),
+        ]);
+        let action_bytes = crate::ProductAction::TerminalStutter
+            .to_bytes()
+            .expect("a canonical non-reset action");
+        let check = |objective, value: Rational, choice| {
+            let value_rows = vec![
+                ExactProbabilityValue {
+                    state: initial.clone(),
+                    value: value.clone(),
+                },
+                ExactProbabilityValue {
+                    state: zero_root.clone(),
+                    value: ratio(0, 1),
+                },
+                ExactProbabilityValue {
+                    state: one_root.clone(),
+                    value: ratio(1, 1),
+                },
+                ExactProbabilityValue {
+                    state: row.clone(),
+                    value: if objective == ProbabilityObjective::Minimum {
+                        ratio(0, 1)
+                    } else {
+                        ratio(1, 1)
+                    },
+                },
+            ];
+            let policies = BTreeMap::from([
+                (initial.clone(), (1, action_bytes.clone())),
+                (row.clone(), (choice, action_bytes.clone())),
+            ]);
+            let ranks = BTreeMap::from([(initial.clone(), 2_u64), (row.clone(), 1_u64)]);
+            assert_eq!(
+                super::super::check_window_reset(
+                    graph(),
+                    &activation_values,
+                    Some(&value),
+                    &value_rows,
+                    &policies,
+                    &ranks,
+                    objective,
+                    &mut meter(),
+                    &Cancel::new(),
+                ),
+                Ok(Some(value))
+            );
+        };
+        check(ProbabilityObjective::Minimum, ratio(0, 1), 0);
+        check(ProbabilityObjective::Maximum, ratio(1, 1), 1);
     }
 
     fn meter() -> filament_exact::Meter {
