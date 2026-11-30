@@ -1350,23 +1350,6 @@ pub(in crate::probability_certificate) fn replay(
             if !known {
                 return Err(Error::Refused);
             }
-            if let Some(guard) = claim.activation.guard() {
-                use fsl_eval::simulation::model::PredicateReading;
-                let readings = system
-                    .state_predicates_bound_with_cancel(
-                        &witness.initial,
-                        &[(
-                            &guard,
-                            binding.as_ref(),
-                            vec![filament_exact::Value::Reference(instance.clone())],
-                        )],
-                        cancel,
-                    )
-                    .map_err(|_| Error::Refused)?;
-                if !matches!(readings.as_slice(), [PredicateReading::True]) {
-                    return Err(Error::Refused);
-                }
-            }
             Some(instance.clone())
         }
         _ => return Err(Error::Refused),

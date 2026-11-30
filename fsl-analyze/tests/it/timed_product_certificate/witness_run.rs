@@ -166,6 +166,82 @@ fn steps_tied() -> World {
     )
 }
 
+/// The per-instance guard becomes true only after `arm`; the Steps window
+/// must start there, then measure send and reply from that position.
+fn steps_late_activation() -> World {
+    let body = format!(
+        "{}\
+         pre Arm using v on M::Call::arm {{ self.phase = 1 and self.x >= 1 ms }}\n\
+         post Armed using v on M::Call::arm {{ self.phase = 0 }}\n\
+         delay M::Call::arm ~ discrete {{ 1 ms: 1 }};\n\
+         pre Send using v on M::Call::send {{ self.phase = 0 and self.x >= 2 ms }}\n\
+         post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
+         delay M::Call::send ~ discrete {{ 2 ms: 1 }};\n\
+         pre Reply using v on M::Call::reply {{ self.phase = 1 }}\n\
+         post Replied using v on M::Call::reply {{ self.phase = 2 }}\n\
+         delay M::Call::reply ~ discrete {{ 0 ms: 1 }};\n\
+         workload All on M {{ weight Call::arm = 1; weight Call::send = 1; weight Call::reply = 1; }}\n\
+         probabilistic LateActivation using ev on M over (c: M::Call) under All \
+           on each (q: M::Call) when (q.phase = 0) {{ probability >= 0.5 [ steps from \
+           holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 1 ] }}\n",
+        timed_world::DENSE,
+    );
+    timed_world::world_holding(
+        &timed_world::document(
+            &["x"],
+            &[
+                ("arm", &["phase"]),
+                ("send", &["phase"]),
+                ("reply", &["phase"]),
+            ],
+        ),
+        PROFILES,
+        &body,
+        &json!({"phase": 1}),
+    )
+}
+
+/// A random transition with a clocked guard: replay must keep its random draw
+/// paired with the transition selected at that clock valuation.
+fn clocked_random() -> World {
+    let mut document: serde_json::Value = serde_json::from_slice(&timed_world::document(
+        &["x", "late"],
+        &[("send", &["late", "x"])],
+    ))
+    .expect("the timed fixture is JSON");
+    let operation = document["types"]
+        .as_array_mut()
+        .expect("types")
+        .iter_mut()
+        .flat_map(|ty| ty["operations"].as_array_mut().into_iter().flatten())
+        .find(|operation| operation["name"] == "send")
+        .expect("the send operation");
+    let parameter = timed_world::ident("Call/send/lost");
+    operation["params"] = json!([{
+        "identity": parameter, "name": "lost", "typeRef": "ix://filament/native/Boolean",
+        "presence": "required", "nullable": false, "defaultKind": "none",
+        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+        "origin": {"source": {"sourceIdentity": timed_world::ident("spec"),
+            "path": "spec.fspec", "startLine": 1, "startColumn": 1}},
+    }]);
+    let body = format!(
+        "{}\
+         pre Send using v on M::Call::send {{ not self.late and self.x >= 1 ms }}\n\
+         post Sent using v on M::Call::send {{ self.late = not lost }}\n\
+         delay M::Call::send ~ discrete {{ 1 ms: 1 }};\n\
+         random M::Call::send(lost) ~ {{ true: 1, false: 1 }};\n\
+         probabilistic Claim using ev on M over (c: M::Call) under every scheduler on origin \
+         {{ probability >= 0.75 [ eventually[0 ms, 3 ms] holds(c.late) ] }}\n",
+        timed_world::DENSE,
+    );
+    timed_world::world_holding(
+        &serde_json::to_vec(&document).expect("serializes"),
+        PROFILES,
+        &body,
+        &json!({"late": false}),
+    )
+}
+
 fn witness(world: &World, claim: &str) -> ProbabilisticCounterexample {
     let record = settle(world, claim);
     assert!(is_refuted(&record), "{record:#?}");
@@ -749,5 +825,53 @@ fn timed_steps_replay_rejects_a_tied_path_whose_concrete_count_is_shorter() {
         ),
         "a path with fewer actual steps than its measured key is refused: {record:#?}"
     );
+    assert!(record.probabilistic_counterexample.is_none(), "{record:#?}");
+}
+
+#[trace("FR-204-AC-41", "FR-875-AC-9")]
+#[test]
+fn timed_steps_replay_starts_when_a_per_instance_guard_becomes_true() {
+    let world = steps_late_activation();
+    let (counterexample, probability) = refuted_probability(&world, "LateActivation", true);
+    assert_eq!(probability, ratio(0, 1));
+    assert!(has_operation(&counterexample, "arm"));
+    assert!(has_operation(&counterexample, "send"));
+    assert!(has_operation(&counterexample, "reply"));
+    assert!(counterexample.paths.iter().all(|path| {
+        path.steps.last().is_some_and(|step| {
+            measure_key(&step.post_key) == (StepCountKey::AboveBound, "complete".to_owned())
+        })
+    }));
+}
+
+#[trace("TC-639", "FR-204-AC-38")]
+#[test]
+fn clocked_random_replay_rejects_a_draw_from_another_transition() {
+    let world = clocked_random();
+    let honest = witness(&world, "Claim");
+    let draw = steps(&honest)
+        .filter(|step| {
+            step.action
+                .as_ref()
+                .is_some_and(|action| action.operation.contains("/send"))
+        })
+        .find_map(|step| step.draw.clone())
+        .expect("the clocked random send records a draw");
+    assert!(matches!(draw.as_slice(), [Value::Boolean(_)]));
+    let record = settle_witness_tampered(&world, "Claim", move |witness| {
+        for step in witness.paths.iter_mut().flat_map(|path| &mut path.steps) {
+            if !step
+                .action
+                .as_ref()
+                .is_some_and(|action| action.operation.contains("/send"))
+            {
+                continue;
+            }
+            if let Some([Value::Boolean(value)]) = step.draw.as_mut().map(Vec::as_mut_slice) {
+                *value = !*value;
+            }
+        }
+    });
+    assert!(!is_refuted(&record), "{record:#?}");
     assert!(record.probabilistic_counterexample.is_none(), "{record:#?}");
 }

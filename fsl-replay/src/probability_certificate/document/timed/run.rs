@@ -44,11 +44,48 @@ pub(super) struct StepsWatch<'a> {
     at_least: bool,
 }
 
+/// The independently replayed state of an interval measure under its
+/// per-instance activation guard. `started` is the guard's first true
+/// position and anchors the measure's bounded clock.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum StepsPhase {
+    NotActivated,
+    Waiting { started: Rational },
+    Active { count: u64, started: Rational },
+    Complete { count: u64, started: Rational },
+    Censored { count: u64, started: Rational },
+    FinishedUnactivated { started: Rational },
+}
+
+impl StepsPhase {
+    fn key_phase(&self) -> Phase {
+        match self {
+            Self::NotActivated | Self::Waiting { .. } | Self::FinishedUnactivated { .. } => {
+                Phase::StepsInactive
+            }
+            Self::Active { count, .. } => Phase::StepsActive(*count),
+            Self::Complete { count, .. } => Phase::StepsComplete(*count),
+            Self::Censored { count, .. } => Phase::StepsCensored(*count),
+        }
+    }
+
+    fn started(&self) -> Option<&Rational> {
+        match self {
+            Self::NotActivated => None,
+            Self::Waiting { started }
+            | Self::Active { started, .. }
+            | Self::Complete { started, .. }
+            | Self::Censored { started, .. }
+            | Self::FinishedUnactivated { started } => Some(started),
+        }
+    }
+}
+
 impl StepsWatch<'_> {
     #[implements("FR-204-AC-30", "FR-204-AC-38")]
-    fn outcome(&self, phase: &Phase) -> Option<bool> {
+    fn outcome(&self, phase: &StepsPhase) -> Option<bool> {
         match phase {
-            Phase::StepsComplete(count) => {
+            StepsPhase::Complete { count, .. } => {
                 let value = Rational::from_integer((*count).into());
                 Some(if self.at_least {
                     value >= self.threshold
@@ -56,7 +93,7 @@ impl StepsWatch<'_> {
                     value <= self.threshold
                 })
             }
-            Phase::StepsCensored(_) => Some(false),
+            StepsPhase::Censored { .. } | StepsPhase::FinishedUnactivated { .. } => Some(false),
             _ => None,
         }
     }
@@ -135,7 +172,7 @@ struct Reached {
     /// Elapsed time from the initial position, used by timed Steps bounds.
     elapsed: Rational,
     /// The Steps monitor phase independently rebuilt from concrete positions.
-    steps: Option<Phase>,
+    steps: Option<StepsPhase>,
 }
 
 impl Reached {
@@ -250,22 +287,48 @@ impl Keyed {
 }
 
 #[implements("FR-204-AC-30", "FR-204-AC-38")]
+fn activation_holds(
+    subject: &RunSubject<'_, '_, '_>,
+    state: &ModelSimState,
+    cancel: &Cancel,
+) -> Result<bool, ProbabilityDocumentError> {
+    let Some(instance) = subject.activation_binding else {
+        return Ok(true);
+    };
+    let Some(guard) = subject.claim.activation.guard() else {
+        return Ok(true);
+    };
+    let readings = subject
+        .system
+        .state_predicates_bound_with_cancel(
+            state,
+            &[(
+                &guard,
+                subject.binding,
+                vec![filament_exact::Value::Reference(instance.clone())],
+            )],
+            cancel,
+        )
+        .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+    match readings.as_slice() {
+        [fsl_eval::simulation::model::PredicateReading::True] => Ok(true),
+        [fsl_eval::simulation::model::PredicateReading::False] => Ok(false),
+        _ => Err(ProbabilityDocumentError::Unsupported),
+    }
+}
+
+#[implements("FR-204-AC-30", "FR-204-AC-38", "FR-875-AC-9")]
 fn steps_phase(
     subject: &RunSubject<'_, '_, '_>,
-    previous: &Phase,
+    previous: &StepsPhase,
     state: &ModelSimState,
     elapsed: &Rational,
     stepped: bool,
     cancel: &Cancel,
-) -> Result<Phase, ProbabilityDocumentError> {
+) -> Result<StepsPhase, ProbabilityDocumentError> {
     let Some(watch) = &subject.steps else {
         return Ok(previous.clone());
     };
-    if let Phase::StepsActive(count) = previous {
-        if elapsed.mul(&whole(subject.grid)) > whole(subject.bound) {
-            return Ok(Phase::StepsCensored(*count));
-        }
-    }
     let holds = |predicate| -> Result<bool, ProbabilityDocumentError> {
         let readings = subject
             .system
@@ -277,28 +340,59 @@ fn steps_phase(
             _ => Err(ProbabilityDocumentError::Unsupported),
         }
     };
-    Ok(match previous {
-        Phase::StepsInactive if !holds(watch.from)? => Phase::StepsInactive,
-        Phase::StepsInactive if holds(watch.until)? => Phase::StepsComplete(0),
-        Phase::StepsInactive => Phase::StepsActive(0),
-        Phase::StepsActive(count) => {
-            let count = count.saturating_add(u64::from(stepped));
-            if holds(watch.until)? {
-                Phase::StepsComplete(count)
-            } else {
-                Phase::StepsActive(count)
+    let (waiting, started, count) = match previous {
+        StepsPhase::NotActivated => {
+            if !activation_holds(subject, state, cancel)? {
+                return Ok(StepsPhase::NotActivated);
             }
+            (true, elapsed.clone(), None)
         }
-        Phase::StepsComplete(_) | Phase::StepsCensored(_) => previous.clone(),
-        _ => return Err(ProbabilityDocumentError::Malformed),
-    })
+        StepsPhase::Waiting { started } => (true, started.clone(), None),
+        StepsPhase::Active { count, started } => (false, started.clone(), Some(*count)),
+        StepsPhase::Complete { .. }
+        | StepsPhase::Censored { .. }
+        | StepsPhase::FinishedUnactivated { .. } => return Ok(previous.clone()),
+    };
+    if waiting {
+        if !holds(watch.from)? {
+            return Ok(StepsPhase::Waiting { started });
+        }
+        if holds(watch.until)? {
+            return Ok(StepsPhase::Complete { count: 0, started });
+        }
+        return Ok(StepsPhase::Active { count: 0, started });
+    }
+    let count = count
+        .ok_or(ProbabilityDocumentError::Malformed)?
+        .saturating_add(u64::from(stepped));
+    if holds(watch.until)? {
+        Ok(StepsPhase::Complete { count, started })
+    } else {
+        Ok(StepsPhase::Active { count, started })
+    }
 }
 
 #[implements("FR-204-AC-30", "FR-204-AC-38")]
-fn steps_after_delay(subject: &RunSubject<'_, '_, '_>, phase: &Phase, elapsed: &Rational) -> Phase {
+fn steps_after_delay(
+    subject: &RunSubject<'_, '_, '_>,
+    phase: &StepsPhase,
+    elapsed: &Rational,
+) -> StepsPhase {
     match phase {
-        Phase::StepsActive(count) if elapsed.mul(&whole(subject.grid)) > whole(subject.bound) => {
-            Phase::StepsCensored(*count)
+        StepsPhase::Waiting { started }
+            if elapsed.sub(started).mul(&whole(subject.grid)) > whole(subject.bound) =>
+        {
+            StepsPhase::FinishedUnactivated {
+                started: started.clone(),
+            }
+        }
+        StepsPhase::Active { count, started }
+            if elapsed.sub(started).mul(&whole(subject.grid)) > whole(subject.bound) =>
+        {
+            StepsPhase::Censored {
+                count: *count,
+                started: started.clone(),
+            }
         }
         _ => phase.clone(),
     }
@@ -514,7 +608,7 @@ fn digital_state_key(
         None => key,
     };
     if let Some(watch) = &subject.steps {
-        return timed_steps_key(subject, reached, phase, watch, key).map(Some);
+        return timed_steps_key(subject, reached, watch, key).map(Some);
     }
     Ok(Some(key))
 }
@@ -523,10 +617,13 @@ fn digital_state_key(
 fn timed_steps_key(
     subject: &RunSubject<'_, '_, '_>,
     reached: &Reached,
-    phase: Phase,
     watch: &StepsWatch<'_>,
     key: ProbabilityProductKey,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
+    let phase = reached
+        .steps
+        .as_ref()
+        .ok_or(ProbabilityDocumentError::Malformed)?;
     let mut root: JsonValue = serde_json::from_slice(key.as_bytes())
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let members = root
@@ -535,25 +632,35 @@ fn timed_steps_key(
         .and_then(|model| model.get_mut(1))
         .and_then(JsonValue::as_array_mut)
         .ok_or(ProbabilityDocumentError::Unsupported)?;
-    let elapsed =
-        time_units(&reached.elapsed, subject.grid).ok_or(ProbabilityDocumentError::Unsupported)?;
+    let elapsed = match phase.started() {
+        Some(started) => time_units(&reached.elapsed.sub(started), subject.grid)
+            .ok_or(ProbabilityDocumentError::Unsupported)?,
+        None => 0,
+    };
     let window = match phase {
-        Phase::StepsInactive => 0,
-        Phase::StepsActive(_) => elapsed,
-        Phase::StepsComplete(_) | Phase::StepsCensored(_) => elapsed,
-        _ => return Err(ProbabilityDocumentError::Unsupported),
+        StepsPhase::NotActivated => 0,
+        StepsPhase::Waiting { .. } => elapsed,
+        StepsPhase::Active { .. }
+        | StepsPhase::Complete { .. }
+        | StepsPhase::Censored { .. }
+        | StepsPhase::FinishedUnactivated { .. } => elapsed,
     }
     .min(subject.bound.saturating_add(1));
     let status = match phase {
-        Phase::StepsInactive => "inactive",
-        Phase::StepsActive(_) => "active",
-        Phase::StepsComplete(_) => "complete",
-        Phase::StepsCensored(_) => "censored",
-        _ => return Err(ProbabilityDocumentError::Unsupported),
+        StepsPhase::NotActivated => "unactivated",
+        StepsPhase::Waiting { .. } => "inactive",
+        StepsPhase::Active { .. } => "active",
+        StepsPhase::Complete { .. } => "complete",
+        StepsPhase::Censored { .. } => "censored",
+        StepsPhase::FinishedUnactivated { .. } => "unactivated",
     };
     let (activated, count) = match phase {
-        Phase::StepsInactive => (false, "0".to_owned()),
-        Phase::StepsActive(count) | Phase::StepsComplete(count) | Phase::StepsCensored(count) => {
+        StepsPhase::NotActivated
+        | StepsPhase::Waiting { .. }
+        | StepsPhase::FinishedUnactivated { .. } => (false, "0".to_owned()),
+        StepsPhase::Active { count, .. }
+        | StepsPhase::Complete { count, .. }
+        | StepsPhase::Censored { count, .. } => {
             let above = Rational::from_integer(Integer::from(count)) > watch.threshold;
             (
                 true,
@@ -647,7 +754,7 @@ fn holds(
     // The claim clock's kind and whether it runs are all the key writer takes
     // from a phase for these members.
     let phase = match (&subject.steps, &reached.steps) {
-        (Some(_), Some(phase)) => phase.clone(),
+        (Some(_), Some(phase)) => phase.key_phase(),
         (Some(_), None) => return Ok(false),
         (None, _) => match (post.claim_kind(), post.claim_active()) {
             (Some("deadline"), _) => Phase::Pending,
@@ -708,7 +815,7 @@ struct Taking {
     /// The identities applied so far at this instant.
     taken: Vec<ScheduledIdentity>,
     elapsed: Rational,
-    steps: Option<Phase>,
+    steps: Option<StepsPhase>,
 }
 
 /// Every state one more admitted operation reaches from `from`.
@@ -748,7 +855,7 @@ fn apply(
         clocked.push((operation, target, discrete));
     }
     let mut reached = Vec::new();
-    for action in actions {
+    for action in &actions {
         charge_work(meter, cancel, 1)?;
         if !admitted(&action.identity) {
             continue;
@@ -823,7 +930,21 @@ fn apply(
                     .iter()
                     .any(|schedule| schedules(system, schedule, action)),
             };
-            if allowed {
+            let draw_selects_transition = actions.iter().any(|candidate| {
+                candidate.identity == *action
+                    && candidate.draws.iter().any(|draw| {
+                        let recorded_matches = match step.draw.as_deref() {
+                            Some(recorded) => same_values(recorded, &draw.random),
+                            None => draw.random.is_empty(),
+                        };
+                        recorded_matches
+                            && draw
+                                .successors
+                                .iter()
+                                .any(|(candidate, _)| candidate == transition)
+                    })
+            });
+            if allowed && draw_selects_transition {
                 for (operation, target, discrete) in &clocked {
                     if operation.operation() != action.operation
                         || operation.receiver() != &action.receiver
@@ -894,7 +1015,7 @@ fn follow(
     let mut matching: Vec<Reached> = Vec::new();
     let mut keep = |state: &TimedState,
                     discrete: &JsonValue,
-                    steps: Option<Phase>,
+                    steps: Option<StepsPhase>,
                     meter: &mut filament_exact::Meter|
      -> Result<(), ProbabilityDocumentError> {
         let reached = Reached {
@@ -928,17 +1049,14 @@ fn follow(
     // its edge runs one; otherwise its post-state is the delayed state.
     if matches!(operations, Operations::None) {
         let steps = match (&subject.steps, &start.steps) {
-            (Some(_), Some(phase)) if matches!(step.choice, crate::ProductAction::IdleObserve) => {
-                Some(steps_phase(
-                    subject,
-                    phase,
-                    start.state.discrete(),
-                    &elapsed,
-                    false,
-                    cancel,
-                )?)
-            }
-            (Some(_), Some(phase)) => Some(phase.clone()),
+            (Some(_), Some(phase)) => Some(steps_phase(
+                subject,
+                phase,
+                start.state.discrete(),
+                &elapsed,
+                false,
+                cancel,
+            )?),
             (Some(_), None) => return Ok(Vec::new()),
             (None, _) => None,
         };
@@ -1023,7 +1141,7 @@ pub(super) fn paths_run(
     let steps = match &subject.steps {
         Some(_) => Some(steps_phase(
             subject,
-            &Phase::StepsInactive,
+            &StepsPhase::NotActivated,
             first.discrete(),
             &zero(),
             false,
