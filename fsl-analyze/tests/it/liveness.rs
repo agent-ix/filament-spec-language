@@ -814,11 +814,17 @@ fn the_counter_behaviour_is_positions_anchored_by_initialization_then_each_inc_a
     assert_eq!(value(&again.model, "c"), 3, "position 3 repeats");
     assert_eq!(
         model
-            .state_key(&again.model, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &again.model,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
             .expect("encodes")
             .1,
         model
-            .state_key(&state.model, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &state.model,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
             .expect("encodes")
             .1,
         "the stutter returns to the same state"

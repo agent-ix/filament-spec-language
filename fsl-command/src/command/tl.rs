@@ -467,7 +467,7 @@ fn is_closed(interval: Option<&CheckedInterval>) -> bool {
     matches!(
         interval,
         Some(CheckedInterval::Steps(steps))
-            if matches!(steps.upper(), fsl_foundation::bound::TemporalUpper::Finite(_))
+            if matches!(steps.upper(), filament_semantic_value::bound::TemporalUpper::Finite(_))
     )
 }
 
@@ -747,7 +747,7 @@ impl Lowered<'_> {
         let Some(CheckedInterval::Steps(steps)) = interval else {
             return Err("a lowered operator carries a closed step interval".to_owned());
         };
-        let fsl_foundation::bound::TemporalUpper::Finite(upper) = steps.upper() else {
+        let filament_semantic_value::bound::TemporalUpper::Finite(upper) = steps.upper() else {
             return Err("a lowered operator carries a closed step interval".to_owned());
         };
         let bound = |value: u64| u32::try_from(value).map_err(|_| "interval bound too large");
@@ -1458,7 +1458,7 @@ pub(super) fn lower_over_package(
     // FR-931 "Cross-evaluation": the native valuation is read before the
     // lowering, as the source route reads it, and only a request that asks
     // for it builds the package's model world.
-    let claim = fsl_foundation::source::provenance::OccurrenceKey::new(
+    let claim = filament_semantic_value::provenance::OccurrenceKey::new(
         key.clone(),
         filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
     );
@@ -1518,7 +1518,7 @@ pub(super) enum PackageLowered {
 fn package_interval(
     interval: Option<&fsl_package::CheckedOperationInterval>,
 ) -> Result<Option<CheckedInterval>> {
-    use fsl_foundation::bound::{TemporalInterval, TemporalUpper, TimedInterval};
+    use filament_semantic_value::bound::{TemporalInterval, TemporalUpper, TimedInterval};
     use fsl_package::{CheckedIntervalEnd, CheckedOperationInterval};
 
     let fault = |message: &str| RunCause::TlFault(message.to_owned());

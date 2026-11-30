@@ -389,8 +389,8 @@ fn a_unit_builds_one_form_per_declaration_in_source_order() {
     assert!(selections.imports.is_empty());
     assert!(selections.models.is_empty());
     let profile = &selections.profiles[0];
-    assert_eq!(profile.alias, "v");
-    assert_eq!(profile.identity, "filament.value.complete/v1");
+    assert_eq!(profile.selection.alias, "v");
+    assert_eq!(profile.selection.identity, "filament.value.complete/v1");
     assert_eq!(
         vec![profile.span],
         declaration_spans(parsed.cst(), Production::Profile)

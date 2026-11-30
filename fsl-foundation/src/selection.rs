@@ -1,87 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Definition and compiled-model selections: the definition identities a
-//! source's `profile` declarations select, the identity
-//! a source's `import` and `model` declarations select, the source-located
-//! selection lists a parse recovers, and the profile inventory authoring
-//! tools check a selection against.
+//! Source-located definition and compiled-model selections: the definition
+//! identities a source's `profile` declarations select, the identity a
+//! source's `import` and `model` declarations select, the selection lists a
+//! parse recovers, and the profile inventory authoring tools check a
+//! selection against.
 //!
 //! These are plain values. Layer 1 (`fsl-cst`) produces them from source,
 //! the spine resolves them (E3, I1), and the tool modules check profiles against a
 //! [`ProfileCatalog`]; none of those layers owns them, so they sit in F
-//! (ADR-011 §6.1).
+//! (ADR-011 §6.1). The span-free selection values are SV's
+//! (`filament_semantic_value::selection`, FR-400); this module holds the
+//! source ranges beside them.
 
 use alloc::collections::BTreeSet;
 use alloc::{string::String, vec::Vec};
 
 use crate::Span;
-
-/// A definition selection by identity: the publishing authority and the
-/// definition identity. A definition resolves by identity alone; no version
-/// or byte digest is part of a selection.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct DefinitionRef {
-    /// Publishing authority.
-    authority: String,
-    /// Opaque definition identity.
-    identity: String,
-}
-
-/// Why an authority/identity pair failed [`DefinitionRef::new`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum InvalidDefinitionComponent {
-    /// Authority was empty or exceeded 512 bytes.
-    Authority,
-    /// Identity was empty or exceeded 512 bytes.
-    Identity,
-}
-
-/// The most bytes a selected identity or authority holds.
-pub const MAX_SELECTION_IDENTITY_BYTES: usize = 512;
-
-/// Whether `identity` is a non-empty selection identity within
-/// [`MAX_SELECTION_IDENTITY_BYTES`].
-pub fn valid_selection_identity(identity: &str) -> bool {
-    !identity.is_empty() && identity.len() <= MAX_SELECTION_IDENTITY_BYTES
-}
-
-impl DefinitionRef {
-    /// Validate a non-empty definition selection.
-    pub fn new(
-        authority: impl Into<String>,
-        identity: impl Into<String>,
-    ) -> Result<Self, InvalidDefinitionComponent> {
-        let (authority, identity) = (authority.into(), identity.into());
-        if !valid_selection_identity(&authority) {
-            return Err(InvalidDefinitionComponent::Authority);
-        }
-        if !valid_selection_identity(&identity) {
-            return Err(InvalidDefinitionComponent::Identity);
-        }
-        Ok(Self {
-            authority,
-            identity,
-        })
-    }
-
-    /// Publishing authority.
-    pub fn authority(&self) -> &str {
-        &self.authority
-    }
-
-    /// Opaque definition identity.
-    pub fn identity(&self) -> &str {
-        &self.identity
-    }
-}
+use filament_semantic_value::selection::ProfileSelection;
 
 /// Source-located header profile selection: `profile <alias> = "<identity>";`.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProfileSelection {
-    /// Local alias used by declarations.
-    pub alias: String,
-    /// The selected definition identity, within
-    /// [`MAX_SELECTION_IDENTITY_BYTES`].
-    pub identity: String,
+pub struct AuthoredProfileSelection {
+    /// The alias and the selected definition identity, within
+    /// [`filament_semantic_value::selection::MAX_SELECTION_IDENTITY_BYTES`].
+    pub selection: ProfileSelection,
     /// Full profile declaration range.
     pub span: Span,
     /// Exact identity literal range used for located refusals.
@@ -109,7 +51,8 @@ pub struct ImportSelection {
 pub struct ModelSelection {
     /// Local model alias.
     pub alias: String,
-    /// Domain package identity, within [`MAX_SELECTION_IDENTITY_BYTES`].
+    /// Domain package identity, within
+    /// [`filament_semantic_value::selection::MAX_SELECTION_IDENTITY_BYTES`].
     pub identity: String,
     /// Full model declaration range.
     pub span: Span,
@@ -121,7 +64,7 @@ pub struct ModelSelection {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SourceSelections {
     /// Selected profile definitions in source order.
-    pub profiles: Vec<ProfileSelection>,
+    pub profiles: Vec<AuthoredProfileSelection>,
     /// Selected package imports in source order.
     pub imports: Vec<ImportSelection>,
     /// Selected model exports in source order.

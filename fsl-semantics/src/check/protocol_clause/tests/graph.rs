@@ -5,7 +5,7 @@
 //! guards.
 
 use filament_semantic_value::checking::CheckMode;
-use fsl_forms::ProtocolNodeKind;
+use filament_semantic_value::protocol::ProtocolNodeKind;
 use ix_trace_rs::trace;
 
 use super::{assemble, assemble_with, checks, protocol_causes, refusals, HEADER};

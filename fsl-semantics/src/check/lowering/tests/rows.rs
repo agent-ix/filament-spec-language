@@ -139,7 +139,7 @@ fn package(functions: Vec<FunctionDeclaration>) -> PackageDeclarations {
         ..PackageDeclarations::new(
             fixture_source(),
             "fixture",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
     }
 }
@@ -656,7 +656,7 @@ fn enum_parameter_package(functions: usize) -> PackageDeclarations {
         ..PackageDeclarations::new(
             fixture_source(),
             "fixture",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
     }
 }
@@ -838,7 +838,7 @@ fn a_tuple_value_is_a_value_node_over_its_arguments() {
         ..PackageDeclarations::new(
             fixture_source(),
             "fixture",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
     }
     .check(
@@ -1004,7 +1004,7 @@ fn rational_literal_normalization_exhausting_the_bits_limit_is_a_stage_limit() {
             ..PackageDeclarations::new(
                 fixture_source(),
                 "fixture",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         }
         .check(

@@ -20,7 +20,7 @@ use filament_exact::EffectiveId;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin, OperationClauseKind,
 };
-use fsl_forms::StateClauseKind;
+use filament_semantic_value::temporal::StateClauseKind;
 
 use super::observation::Observations;
 use super::refusal::SemanticCheckRefusal;

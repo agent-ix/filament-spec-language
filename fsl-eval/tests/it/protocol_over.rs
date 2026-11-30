@@ -102,7 +102,7 @@ fn fixture_of(source: &str, document: &serde_json::Value, fields: serde_json::Va
     .expect("unit assembled");
     declarations
         .profile_selections
-        .retain(|selection| selection.alias != "p");
+        .retain(|selection| selection.selection.alias != "p");
     declarations.protocol_profile = None;
     let package = CheckedPackage::link(
         declarations

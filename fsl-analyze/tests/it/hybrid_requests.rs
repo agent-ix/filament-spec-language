@@ -541,25 +541,27 @@ fn an_inductive_enclosure_certificate_is_checked_in_the_core() {
     );
 }
 
-/// FR-751-AC-2 and FSpec FR-652-AC-2: a `flowpipe` step violating the Picard
-/// condition is rejected at that step and the item settles `inconclusive`.
-#[test]
-#[trace("TC-2101", "FR-751-AC-2")]
-#[trace("FSpec-TC-1605", "FSpec-FR-652-AC-2")]
-fn a_flowpipe_step_violating_picard_is_rejected() {
-    let entry = json!({"request_index": 0, "result": "proved", "certification": "uncertified",
-        "basis": {"type": "bounded-solver", "method": "flowpipe-outward-rounded",
-            "horizon": rational("10"), "jumps": 1, "exhaustive": ["time"]},
+/// A `bounded-solver` proof by `method` covering horizon 10 whose one-step
+/// `flowpipe` certificate violates the Picard condition.
+fn picard_violating_entry(method: &str, jumps: u32) -> Value {
+    json!({"request_index": 0, "result": "proved", "certification": "uncertified",
+        "basis": {"type": "bounded-solver", "method": method,
+            "horizon": rational("10"), "jumps": jumps, "exhaustive": ["time"]},
         "certificate": {"type": "flowpipe", "steps": [{"mode": "Moving",
             "time": interval("0", "10"), "step": rational("10"),
             "box": {"v": interval("0", "20"), "a": interval("1", "2")},
-            "apriori": {"v": interval("19", "20"), "a": interval("1", "2")}}]}});
+            "apriori": {"v": interval("19", "20"), "a": interval("1", "2")}}]}})
+}
+
+/// The first item of `SlowEnough` answered with `entry`, whose certificate
+/// is rejected `picard`: `inconclusive`, with no certification.
+fn assert_rejected_picard(name: &str, entry: &Value) {
     let (_, item) = first_item(
-        "hybrid-751-2",
+        name,
         &braking_pair(),
         named("SlowEnough", "hybrid-fixture"),
         json!({}),
-        vec![hybrid_fixture("hybrid-fixture", &entry)],
+        vec![hybrid_fixture("hybrid-fixture", entry)],
     );
     assert_eq!(item["record"]["result"], "inconclusive", "{item}");
     assert!(item["record"].get("certification").is_none(), "{item}");
@@ -570,6 +572,27 @@ fn a_flowpipe_step_violating_picard_is_rejected() {
     );
     assert_eq!(item["certificate"]["accepted"], false, "{item}");
     assert_eq!(item["certificate"]["at"], "/certificate/steps/0", "{item}");
+}
+
+/// FR-751-AC-2 and FSpec FR-652-AC-2: a `flowpipe` step violating the Picard
+/// condition is rejected at that step and the item settles `inconclusive`.
+#[test]
+#[trace("TC-2101", "FR-751-AC-2")]
+#[trace("FSpec-TC-1605", "FSpec-FR-652-AC-2")]
+fn a_flowpipe_step_violating_picard_is_rejected() {
+    assert_rejected_picard(
+        "hybrid-751-2",
+        &picard_violating_entry("flowpipe-outward-rounded", 1),
+    );
+}
+
+/// FR-250-AC-2: a δ-complete proof whose FSpec FR-652 certificate FR-751
+/// rejects settles `inconclusive`, `certificate-rejected`, with no
+/// certification.
+#[test]
+#[trace("TC-705", "FR-250-AC-2")]
+fn a_delta_complete_proof_with_a_rejected_certificate_is_not_proved() {
+    assert_rejected_picard("hybrid-250-2", &picard_violating_entry("delta-complete", 3));
 }
 
 /// FR-751-AC-3 and FSpec FR-652-AC-4: a check under a work limit of one unit

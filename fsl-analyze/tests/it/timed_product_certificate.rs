@@ -30,6 +30,8 @@ mod bounded_monitor_profile;
 mod region_idle;
 mod region_successor;
 mod region_walks;
+mod witness_delays;
+mod witness_run;
 
 const PROFILES: &str = "profile ev = \"filament.temporal.timed/v1\";\n\
      profile inf = \"filament.temporal.infinite-trace/v1\";\n";
@@ -274,6 +276,21 @@ pub(crate) fn check(
     claim: &str,
     document: &Value,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    check_over(
+        world,
+        world.package.graph().probabilistic_model().claims(),
+        claim,
+        document,
+    )
+}
+
+/// [`check`] with `claims` given to `world`'s checker in place of its own.
+fn check_over(
+    world: &World,
+    claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
+    claim: &str,
+    document: &Value,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let identity = claim_identity(
         world
             .package
@@ -284,7 +301,7 @@ pub(crate) fn check(
     )
     .expect("an identity");
     world.checker().check_document(
-        world.package.graph().probabilistic_model().claims(),
+        claims,
         &identity,
         &serde_json::to_vec(document).expect("serializes"),
         // The two-clock region product of FR-924-AC-6 has 217 states, more
@@ -356,6 +373,24 @@ fn digital_document_names_route_scale_and_clocks() {
     assert_eq!(timed["scale"], "1");
     assert_eq!(timed["form"], "deadline");
     assert!(accepted(&world, "Deadline", &doc));
+}
+
+/// FR-1051-AC-24: the timed value-certificate route takes only the claim
+/// list the subject's system was built from. An equal list from a separately
+/// checked package is another list: the document the subject accepts is
+/// refused over it as an identity mismatch.
+#[trace("FR-1051-AC-24")]
+#[test]
+fn a_timed_value_certificate_over_a_foreign_claim_list_is_refused() {
+    let world = retx(GUARD, true, "", &every_deadlines());
+    let foreign = retx(GUARD, true, "", &every_deadlines());
+    let doc = document(&settle(&world, "Deadline"));
+    assert!(accepted(&world, "Deadline", &doc));
+    let claims = foreign.package.graph().probabilistic_model().claims();
+    assert!(matches!(
+        check_over(&world, claims, "Deadline", &doc),
+        Err(ProbabilityDocumentError::IdentityMismatch)
+    ));
 }
 
 /// FR-920-AC-2: a strict guard gives a region document whose keys carry a

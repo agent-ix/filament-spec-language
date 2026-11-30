@@ -249,7 +249,7 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
         .expect("the handoff supply joins");
     let selected = fsl_package::AnalysisView::claim_name(&bare, "Eventually")
         .expect("the package names its probabilistic claim");
-    let occurrence = fsl_foundation::source::provenance::OccurrenceKey::new(
+    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
         bare.node_key(&selected.declaration)
             .expect("the claim has a structural key"),
         filament_exact::Origin::new(

@@ -15,8 +15,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::{Cancel, Identifier, ObjectReference, Rational, Value, ValueType};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
-use fsl_foundation::IdentityLimits;
 use fsl_replay::{
     ExactProbBuildIssue, ExactProbabilityGraphError, ProbabilityDocumentError,
     ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
@@ -116,6 +116,7 @@ pub fn admit_expected_reward_subject_with_identity(
 /// # Errors
 /// As [`admit_expected_reward_subject`], with `Unsupported` for a claim
 /// that is not an expected reward or a subject that is not a chain.
+#[cfg(feature = "test-support")]
 pub(super) fn admit_cyclic_dtmc_reward_subject(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,

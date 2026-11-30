@@ -29,15 +29,16 @@ use super::syntax::{
     CheckForm, ChoiceForm, ClockForm, CompensationAttempts, CompensationCommit, CompensationForm,
     CompensationRecover, CompensationRetry, DeclarationForm, DeclaredName, ExpressionForm,
     NameForm, OperationBodyForm, ProtocolBodyForm, ProtocolConstructForm, ProtocolConstructKind,
-    ProtocolDeclarationForm, ProtocolNodeDeclaration, ProtocolNodeKind, RelatedForm,
-    RelationshipForm, RequirementForm, ScopeEntry, ScopeId, ScopeName, ScopedAnchorForm,
-    StateClauseForm, StateClauseKind, TypeForm, UsingAlias,
+    ProtocolDeclarationForm, ProtocolNodeDeclaration, RelatedForm, RelationshipForm,
+    RequirementForm, ScopeEntry, ScopeId, ScopeName, ScopedAnchorForm, StateClauseForm, TypeForm,
+    UsingAlias,
 };
 use super::temporal_clause::{capture_form, expression_form, interval_form, parameter_form};
 use super::value::{
     declared_name, expression, has_token, items, name_form, nodes_of, only, production_node, text,
     tokens_of, type_form, unexpected, Item,
 };
+use filament_semantic_value::{protocol::ProtocolNodeKind, temporal::StateClauseKind};
 
 /// The protocol form's output collections, threaded together through every
 /// S2 control-tree walk function (FR-113 Inputs/Outputs): one struct rather

@@ -7,6 +7,7 @@ use crate::{TaskProductTransition, TaskTransitionIdentity};
 use filament_exact::{ObjectReference, Rational, Value};
 use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::model_transition::ModelTransition;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::protocol::{
     blocked_json, fairness_json, location_json, send_record_json, transition_json,
@@ -14,7 +15,6 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::SubjectTransition;
 use fsl_foundation::node_wire::node_key_to_json;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use ix_trace_rs::implements;
 use serde_json::{json, Value as Json};
 use std::any::{Any, TypeId};
@@ -26,7 +26,8 @@ use crate::model_check::counterexample::{
 };
 use crate::refinement::{RefinementFailure, StepRejection};
 use crate::shared_wire::{
-    ProbabilisticBound, StateLocus, TransitionIdentity, WireDefect, WireDefectKind,
+    write_reference_identities, ProbabilisticBound, StateLocus, TransitionIdentity, WireDefect,
+    WireDefectKind,
 };
 
 /// Why a counterexample has no wire spelling here.
@@ -1010,7 +1011,8 @@ pub(super) fn typed_reference(
     reference_value: &ObjectReference,
 ) -> Result<Json, CounterexampleWireError> {
     let mut written = reference(reference_value)?;
-    reference_identity_bytes_to_hex(&mut written);
+    write_reference_identities(&mut written, "")
+        .map_err(|_| CounterexampleWireError::Unspelled("object reference"))?;
     Ok(written)
 }
 
@@ -1467,7 +1469,7 @@ fn temporal<T: Spelling>(
     }
     let over_binding = match (&counterexample.over_binding, over) {
         (None, _) => Json::Null,
-        (Some(_), Some(found)) => reference(found)?,
+        (Some(_), Some(found)) => typed_reference(found)?,
         (Some(ModelInstance { .. }), None) => {
             return Err(CounterexampleWireError::Unspelled("over binding"));
         }
@@ -1530,6 +1532,50 @@ pub fn temporal_wire(
     claim: Option<&OccurrenceKey>,
 ) -> Result<Json, CounterexampleWireError> {
     temporal(counterexample, over, claim, None)
+}
+
+/// FSpec FR-190's test-trace counterexample as FR-364 writes it: the model
+/// trace `steps` from the initial state `initial_state`, `kind` `formula`,
+/// no fairness, and, for a trace that ended at a terminal state the clause is
+/// false on, the one terminal-stutter loop. `over` is the typed reference the
+/// clause's `over` parameter is bound to; the document names the binding by
+/// that reference alone. `final_state` is the key of the trace's last state,
+/// the terminal state a terminal-stutter loop repeats.
+///
+/// # Errors
+///
+/// [`CounterexampleWireError`] as for [`temporal_wire`].
+pub fn test_trace_wire(
+    initial_state: usize,
+    steps: Vec<crate::ModelStep>,
+    over: Option<&ObjectReference>,
+    terminal_stutter: bool,
+    final_state: &fsl_eval::simulation::StateKey,
+) -> Result<Json, CounterexampleWireError> {
+    let entry = steps.len();
+    let behaviour = TemporalCounterexample {
+        initial_state,
+        prefix: steps,
+        over_binding: over.map(|_| ModelInstance {
+            population: filament_checked::key::DeclarationKey {
+                package: String::new(),
+                node: String::new(),
+            },
+            key: String::new(),
+        }),
+        fairness: Vec::new(),
+        kind: CounterexampleKind::Formula,
+        lasso: terminal_stutter.then_some(crate::Lasso {
+            entry,
+            terminal_stutter: true,
+            terminal_stutter_delay: None,
+        }),
+        blocked: Vec::new(),
+        refinement: None,
+        final_delay: None,
+        closure_stutters: Vec::new(),
+    };
+    temporal(&behaviour, over, None, Some(final_state))
 }
 
 /// Serialize a native authored-clause witness with the same model codec.
@@ -1879,40 +1925,8 @@ fn zero_rational() -> Rational {
 pub fn task_source_transition_wire(
     identity: &ModelTransition,
 ) -> Result<Json, CounterexampleWireError> {
-    let mut written = serde_json::to_value(TransitionIdentity::borrowed(identity))
-        .map_err(|_| CounterexampleWireError::Unspelled("source transition"))?;
-    reference_identity_bytes_to_hex(&mut written);
-    Ok(written)
-}
-
-/// Write every reference's object-identity bytes as FR-181's lowercase hex.
-#[implements("FR-120-AC-40")]
-fn reference_identity_bytes_to_hex(value: &mut Json) {
-    match value {
-        Json::Object(object) => {
-            let is_reference = object.get("type").and_then(Json::as_str) == Some("reference");
-            if is_reference {
-                if let Some(Json::String(identity)) = object.get_mut("identity") {
-                    let mut hex = String::with_capacity(identity.len().saturating_mul(2));
-                    for byte in identity.as_bytes() {
-                        const HEX: &[u8; 16] = b"0123456789abcdef";
-                        hex.push(char::from(HEX[usize::from(byte >> 4)]));
-                        hex.push(char::from(HEX[usize::from(byte & 0x0f)]));
-                    }
-                    *identity = hex;
-                }
-            }
-            for member in object.values_mut() {
-                reference_identity_bytes_to_hex(member);
-            }
-        }
-        Json::Array(elements) => {
-            for element in elements {
-                reference_identity_bytes_to_hex(element);
-            }
-        }
-        Json::Null | Json::Bool(_) | Json::Number(_) | Json::String(_) => {}
-    }
+    serde_json::to_value(TransitionIdentity::borrowed(identity))
+        .map_err(|_| CounterexampleWireError::Unspelled("source transition"))
 }
 
 /// FSpec FR-181's finite task-transition identity spelling.
@@ -2762,6 +2776,67 @@ mod tests {
                 "delay": {"numerator": "3", "denominator": "2"},
             })
         );
+    }
+
+    // A temporal step with a reference receiver and argument: `c1` is written
+    // 6331 (FSpec FR-181) and reads back as `c1`.
+    #[trace("TC-1160", "FR-267-AC-32")]
+    #[test]
+    fn a_counterexample_reference_identity_reads_back_as_written() {
+        let reference = r#"{"identity":"c1","type":"reference"}"#;
+        let mut found = counterexample(1, CounterexampleKind::Formula);
+        found.lasso = Some(Lasso {
+            entry: 0,
+            terminal_stutter: false,
+            terminal_stutter_delay: None,
+        });
+        found.prefix[0].transition = ModelTransition::new(
+            r#""tick""#.to_owned(),
+            Some(reference.to_owned()),
+            vec![reference.to_owned()],
+            quire_canonical::Limits::new(u64::MAX),
+        )
+        .expect("a canonical identity");
+        let wire = temporal_wire(&found, None, None).expect("lasso spelling");
+        let step = &wire["loop"][0]["transition"];
+        assert_eq!(step["receiver"]["identity"], "6331");
+        assert_eq!(step["arguments"][0]["identity"], "6331");
+        let read = read_temporal_counterexample::<ModelTransition>(&wire).expect("reads");
+        assert_eq!(read.prefix[0].transition, found.prefix[0].transition);
+    }
+
+    // A task step's `release` and `source_transition` are source transitions:
+    // `a` is written 61 and `b` 62.
+    #[trace("TC-1160", "FR-267-AC-32")]
+    #[test]
+    fn task_transition_wire_writes_reference_identities_as_hex() {
+        let source = |identity: &str| {
+            ModelTransition::new(
+                r#""tick""#.to_owned(),
+                Some(format!(r#"{{"identity":"{identity}","type":"reference"}}"#)),
+                Vec::new(),
+                quire_canonical::Limits::new(u64::MAX),
+            )
+            .expect("a canonical identity")
+        };
+        let written = task_transition_wire(&TaskTransitionIdentity {
+            action: crate::TaskTransitionAction::Release,
+            task_set: "S".to_owned(),
+            task: "T".to_owned(),
+            job: 0,
+            slot: 0,
+            generation: 0,
+            release: source("a"),
+            source_transition: Some(source("b")),
+            demand: rational(2, 1),
+            jitter: rational(0, 1),
+            deadline: rational(1, 1),
+            priority: None,
+            budget_delta: None,
+        })
+        .expect("spelled task step");
+        assert_eq!(written["release"]["receiver"]["identity"], "61");
+        assert_eq!(written["source_transition"]["receiver"]["identity"], "62");
     }
 
     /// FR-120-AC-39 (TC-471): an operation string spelled like a JSON literal

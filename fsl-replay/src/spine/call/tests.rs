@@ -938,10 +938,10 @@ fn synthetic_model(
     DeclarationKey,
     DeclarationKey,
 ) {
+    use filament_checked::model::domain_package::DomainPackageRef;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::domain_package::{
-        DomainPackage, DomainPackageRecord, DomainPackageRef, Extent, ObjectTypeRecord,
-        PopulationRecord,
+        DomainPackage, DomainPackageRecord, Extent, ObjectTypeRecord, PopulationRecord,
     };
     use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
 
@@ -984,9 +984,10 @@ fn synthetic_reference_hierarchy(
     DeclarationKey,
     DeclarationKey,
 ) {
+    use filament_checked::model::domain_package::DomainPackageRef;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::domain_package::{
-        DomainPackage, DomainPackageRecord, DomainPackageRef, ObjectTypeRecord,
+        DomainPackage, DomainPackageRecord, ObjectTypeRecord,
     };
     use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
 
@@ -2354,7 +2355,7 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
     let mut declarations = PackageDeclarations::new(
         fsl_semantics::check::fixture_source(),
         "fixture",
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     declarations.aliases = vec![("Pos".to_owned(), pos.clone())];
     declarations.types = TypeEnvironment::new(

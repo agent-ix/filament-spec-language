@@ -4,9 +4,9 @@
 //! runtime value path, for the subjects and steps a state clause's domain
 //! uses, and FR-268's separation-check steps.
 
-use crate::source::provenance::OccurrenceKey;
 use alloc::{string::String, vec::Vec};
 use filament_exact::ObjectReference;
+use filament_semantic_value::provenance::OccurrenceKey;
 
 /// FSpec FR-207's selected observation identity: the authority-qualified
 /// identity of the snapshot a value is read under.

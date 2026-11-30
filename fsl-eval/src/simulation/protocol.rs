@@ -51,8 +51,9 @@ use std::rc::Rc;
 
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Integer, Meter, NodeKey, ObjectReference, Outcome, Value, ValueType};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
-use fsl_foundation::bound::{DomainKey, DomainKind};
+use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{CheckedActivation, CheckedProtocol};
 use fsl_semantics::family::ClaimExtent;
@@ -1467,7 +1468,7 @@ pub fn load_buffering_shapes(
         .map_err(ProtocolRefusal::Memory)?;
     if !governing
         .values()
-        .any(|model| *model == fsl_foundation::MemoryModelName::Ra)
+        .any(|model| *model == filament_semantic_value::memory::MemoryModelName::Ra)
     {
         return Ok(Vec::new());
     }
@@ -1523,7 +1524,7 @@ pub fn package_load_buffering_shapes(
         .map_err(ProtocolRefusal::Memory)?;
     if !governing
         .values()
-        .any(|model| *model == fsl_foundation::MemoryModelName::Ra)
+        .any(|model| *model == filament_semantic_value::memory::MemoryModelName::Ra)
     {
         return Ok(Vec::new());
     }
@@ -1590,7 +1591,10 @@ pub struct ProtocolSystem<'a, M: MemoryModel> {
     message_reads: Option<BTreeSet<String>>,
     /// The model governing each `parallel`: its outermost `parallel`'s
     /// resolved model (FR-219, ADR-025 MM-3).
-    governing: BTreeMap<fsl_semantics::check::ProtocolNodeId, fsl_foundation::MemoryModelName>,
+    governing: BTreeMap<
+        fsl_semantics::check::ProtocolNodeId,
+        filament_semantic_value::memory::MemoryModelName,
+    >,
     /// Static weak-parallel ancestors of each protocol control, inner first.
     weak_ancestors: BTreeMap<fsl_semantics::check::ProtocolNodeId, Vec<access::WeakAncestor>>,
     /// Static paths of weak parallel controls, for filtering branch steps.
@@ -1795,7 +1799,9 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         Ok(ProtocolStateReconstruction {
             model_key: quire_canonical::to_vec(
                 &self.model.key(&state.model),
-                quire_canonical::Limits::new(fsl_foundation::IdentityLimits::default().input_bytes),
+                quire_canonical::Limits::new(
+                    filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
+                ),
             )?,
             instances: state.instances.clone(),
             memory: state.memory.clone(),
@@ -1814,7 +1820,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             .model
             .restore_state_key_for_reconstruction(
                 &reconstruction.model_key,
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
             .map_err(|error| error.to_string())?;
         Ok(ProtocolState {
@@ -2255,7 +2261,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         .get(queue.channel)
                         .is_some_and(|channel| {
                             channel.delivery
-                                == fsl_semantics::check::ChannelDelivery::ExactlyOncePremise
+                                == filament_semantic_value::protocol::ChannelDelivery::ExactlyOncePremise
                         })
             })
         })
@@ -3199,6 +3205,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 
     /// Evaluate a checked loop-proof expression without coercing a scalar
     /// variant to a Boolean verdict.
+    #[deny(clippy::wildcard_enum_match_arm)]
+    #[implements("FR-063-AC-7")]
     fn evaluate_loop_value(
         &self,
         body: &fsl_semantics::check::CheckedBody,
@@ -3228,6 +3236,10 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => {
                 Err(ProtocolLoopProofFailure::EvaluationRefused)
             }
+            // FR-063: a seam over `FamilyOutcome`; the probe arm is only in
+            // the builds of the crates above this one.
+            #[cfg(seam_probe_eval_downstream)]
+            FamilyOutcome::__SeamProbe => unreachable!("never constructed outside the probe build"),
         };
         Ok(result)
     }
@@ -3614,6 +3626,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 }
 
 /// Preserve value and typed non-value outcomes for both expression routes.
+#[deny(clippy::wildcard_enum_match_arm)]
+#[implements("FR-063-AC-7")]
 fn value_outcome(outcome: filament_eval::FamilyOutcome<Value>) -> Result<Value, ClauseOutcome> {
     match outcome {
         filament_eval::FamilyOutcome::Evaluated(outcome) => match outcome {
@@ -3630,6 +3644,11 @@ fn value_outcome(outcome: filament_eval::FamilyOutcome<Value>) -> Result<Value, 
                 ClauseOutcome::FamilyUndefined(cause.undefined_record().reason)
             }
         }),
+        // FR-063: a seam over `FamilyOutcome`, as above.
+        #[cfg(seam_probe_eval_downstream)]
+        filament_eval::FamilyOutcome::__SeamProbe => {
+            unreachable!("never constructed outside the probe build")
+        }
     }
 }
 
@@ -3932,8 +3951,8 @@ fn package_binder_value(
 }
 
 /// The identity limits exploration encodes under.
-fn identity_limits() -> fsl_foundation::IdentityLimits {
-    fsl_foundation::IdentityLimits::default()
+fn identity_limits() -> filament_semantic_value::identity_limits::IdentityLimits {
+    filament_semantic_value::identity_limits::IdentityLimits::default()
 }
 
 /// FR-120 "Contract clauses": an undecided protocol slot as data.

@@ -49,13 +49,17 @@ limits.
 
 This requirement adds the facade entry that runs the call as
 `run_with_requirements` does and returns, from that same compile, a replay
-context bound to the run. The context names an item by FR-395's pairing key,
-(`package_id`, request index), and builds a request only for an item of its
-own run's call. An occurrence key alone cannot name the run: a node's key is
-derived from the node's content and carries no package (ADR-013 O-04), so two
-packages that hold the same function hold equal keys for its records. The
-driver names no spine type, builds no context of its own, and an item of
-another run's package is refused.
+context bound to the run. The context names an item by a replay pairing key
+(`run_token`, request index), and builds a request only for an item from its
+own run's call. The token is opaque, unique for each run, and independent of
+the checked-package value and package identity; it is not serialized as
+package identity. The `package_id` continues to identify a package by its
+identity and version. An occurrence key alone cannot name the run: a node's
+key is derived from node content and carries no run, so two runs that contain
+the same function can hold equal keys for its records. The same package
+identity and version can also name different checked-package values. The
+driver names no spine type, builds no context of its own, and a replay pairing
+key from another run is refused.
 
 ## Terms
 
@@ -63,19 +67,27 @@ another run's package is refused.
   one `check`, one `package` and one call of the selected function.
 - **Call replay context**: the context the entry returns with a run
   (`CallReplayContext`, design name). It holds a `PluginReplayContext` built
-  from the run's units and limits, the run's `package_id`, and the run's
-  `CallRequirements` members.
+  from the run's units and limits, the run's package identity and version, an
+  opaque `run_token`, and the run's `CallRequirements` members.
+- **Run token**: an opaque value assigned to one call of
+  `run_with_replay_context`, distinct from every token issued earlier in the
+  same process execution, even after its call's context is dropped. A token
+  is never reused while a replay pairing key that contains it can be retained
+  or presented. It is not a package identity or a digest of package bytes or
+  value, and it is not part of the checked-package value.
 - **Item of the call**: as FR-395 defines it: a requirement item written from
-  a record whose owner is the selected function. Its pairing key is the run's
-  `package_id` and a member's request index.
+  a record whose owner is the selected function. FR-395's package association
+  remains the package identity and request index. For replay through this
+  context, the separate replay pairing key is the run's token and the
+  member's request index.
 
 ## Inputs
 
 - The arguments of `run_with_requirements` (FR-395 Inputs), except that the
   limits are the run's `CallerLimits` (FR-255) instead of `SpineLimits`.
-- For a request: the item's pairing key (the `package_id` of the compile that
-  wrote the item and the item's request index), the substituted `ProofBound`s
-  of the item's extent, the plugin's `BackendId` and the
+- For a request: the item's replay pairing key (the `run_token` of the call
+  that wrote the item and the item's request index), the substituted
+  `ProofBound`s of the item's extent, the plugin's `BackendId` and the
   `CanonicalAssignment`s that `read_plugin_assignments` returned (FR-290).
   The driver writes the item with `items_from_requirements` (FR-075) from the
   run's records, as it does for `run_with_requirements`.
@@ -84,30 +96,43 @@ another run's package is refused.
 
 - `run_with_replay_context` (design name; the implementing ticket chooses the
   Rust spelling) returns, on success, `RunWithReplayContext`: the run's
-  `package_id`, its `CallOutcome` and its `CallRequirements`, and the run's
-  `CallReplayContext`.
-- `CallReplayContext::package_id` returns the run's `package_id`.
-- `CallReplayContext::request(package_id, request_index, proof_bounds,
+  package identity and version as `package_id`, its `CallOutcome` and its
+  `CallRequirements`, and the run's `CallReplayContext`.
+- `CallReplayContext::package_id` returns the run's package identity and
+  version. `CallReplayContext::run_token` returns its opaque token.
+- `CallReplayContext::request(run_token, request_index, proof_bounds,
   plugin, assignments)` returns a `ReplayRequestWire` or a
   `PluginReplayRefusal` (FR-290). This requirement adds two variants to
   `PluginReplayRefusal`:
   - `ForeignRun`, `invalid-request`, retaining the
-    received `package_id` and the run's: a pairing key from another run;
+    received run token and the context's run token: a replay pairing key from
+    another run;
   - `NotACallItem`, `missing_declaration`/`missing-name`, retaining the
     request index: the code FR-290 gives an occurrence the package does not
     hold.
   Each settles the item `failed` through `PluginReplayRefusal::record`, with
   its diagnostic in the outcome document (FR-290).
 - The entry's refusal type is `RunRefusal` (FR-100), which this requirement
-  extends by no variant.
+  extends with the unit variant `RunTokenExhausted`. It has stage `call`,
+  code `run-token-exhausted`, category `refusal`, and no payload.
 
 ## Behavior
 
 - **One compile.** The entry SHALL compile the source once, and the outcome,
-  the `package_id`, the members and the context SHALL all come from that
-  compile. The context's `PluginReplayContext` SHALL be the one FR-290 builds
-  from the run's own `CheckedUnit`, the `EmittedUnit` that `package` emitted
-  from it, the run's `AdmittedModels` and the input `CallerLimits`.
+  the package identity and version, the members and the context SHALL all
+  come from that compile. It SHALL assign a fresh opaque run token for the
+  call, independently of package identity and checked-package contents. The
+  token SHALL not be serialized as package identity or included in the
+  checked-package value. The context's `PluginReplayContext` SHALL be the one
+  FR-290 builds from the run's own `CheckedUnit`, the `EmittedUnit` that
+  `package` emitted from it, the run's `AdmittedModels` and the input
+  `CallerLimits`.
+- **Token uniqueness.** A run token SHALL never be reused during the process
+  execution, including after its context is dropped, so a retained replay
+  pairing key from an earlier run cannot match a later run. If the entry
+  cannot assign a token that has never been issued in this process, it SHALL
+  return `RunRefusal::RunTokenExhausted` before starting the compile, with no
+  context or `CallRequirements`.
 - **Limits mapping.** The entry's `SpineLimits` are the `CallerLimits`'
   `spine` field. With them the entry SHALL run `parse` (`source`), `select`
   (`model`) and `check` (`checking`, `dependencies`, `assembly`, `imports`),
@@ -119,14 +144,14 @@ another run's package is refused.
   request (FR-290 replay-context table), where `accounting` becomes the
   request's `accounting_limits`, and FR-098's recompile of the request runs
   under the request's spine settings.
-- **Package binding.** `CallReplayContext::package_id` and the `package_id`
-  member of every request the context builds SHALL equal the run's
-  `package_id`, and every request's `sources`, `dependencies` and
-  `byte_provision` SHALL be those of the run's compile.
+- **Package identity.** `CallReplayContext::package_id` and the `package_id`
+  member of every request the context builds SHALL equal the package identity
+  and version from the run's compile. Every request's `sources`,
+  `dependencies` and `byte_provision` SHALL be those of that compile.
 - **Item binding.** `CallReplayContext::request` SHALL build a request only
-  for a pairing key whose `package_id` equals the run's and whose request
-  index is a member's, at that member's occurrence key. It SHALL refuse
-  `ForeignRun` when the `package_id` differs from the run's, and
+  for a replay pairing key whose `run_token` equals the context's and whose
+  request index is a member's, at that member's occurrence key. It SHALL
+  refuse `ForeignRun` when the `run_token` differs from the context's, and
   `NotACallItem` when the request index is no member's: a record of the
   package that belongs to another function, or an index past the package's
   records. Neither builds a request.
@@ -154,18 +179,21 @@ another run's package is refused.
 - **No consumer construction.** `CallReplayContext` SHALL have no public
   constructor (no `new`, no `Default`, no `From` or `TryFrom`), no public
   field and no `Deserialize` implementation, so a consumer obtains one only
-  from the entry's result. `PluginReplayContext::new` keeps its FR-290
+  from the entry's result. The `ReplayRunToken` SHALL be opaque to consumers:
+  it SHALL have no public constructor, public fields, `Default` or
+  `Deserialize` implementation. `PluginReplayContext::new` keeps its FR-290
   signature; its inputs stay spine types, which a consumer does not name.
-- **No unbound access.** `CallReplayContext` SHALL expose only `package_id`
-  and `request`. It SHALL implement no `Deref`, `AsRef`, `Borrow` or `Into`
+- **No unbound access.** `CallReplayContext` SHALL expose only `package_id`,
+  `run_token` and `request`. It SHALL implement no `Deref`, `AsRef`, `Borrow` or `Into`
   to `PluginReplayContext` and have no method that returns the wrapped
   context, so a consumer cannot reach the unbound
   `PluginReplayContext::request` through it.
 - **Facade boundary.** The `fsl_replay` root SHALL expose
   `run_with_replay_context`, `RunWithReplayContext` and `CallReplayContext`,
   and SHALL re-export every type of the entry's and of `request`'s signature
-  and result that it does not export, so that a consumer runs a call, builds
-  a request and settles its refusal without naming `fsl_replay::spine`,
+  and result that it does not export, including the opaque `ReplayRunToken`,
+  so that a consumer runs a call, builds a request and settles its refusal
+  without naming `fsl_replay::spine`,
   `fsl_foundation` or `fsl_semantics`: among them `CallerLimits`,
   `RequestIndex`, `ProofBound`, `BackendId`, `CanonicalAssignment`,
   `ReplayRequestWire` and `PluginReplayRefusal`. The consumer writes the
@@ -206,12 +234,14 @@ of the item that `items_from_requirements` writes for the member.
 | FR-404-AC-1 | Over R, `q` with `x = 3` returns outcome `completed` `4`, one member, and a context whose `package_id` equals the result's; the `package_id`, outcome and members equal those `run_with_requirements` returns for the same inputs with `CallerLimits::default().spine` as its `SpineLimits`, and the `package_id` equals `compile_package`'s over the same source. | Test (TC-1173) |
 | FR-404-AC-2 | Over AC-1's run, `request` for `q`'s member with assignment `x = 9` returns a request equal, member by member, to what `PluginReplayContext::request` returns for the member's occurrence key and the same other arguments over a context built by `PluginReplayContext::new` from a separate `parse`, `select`, `check` and `package` of R under the same limits. Its `package_id` is the run's, its `selected_function` is `q` and its `occurrence_key` is the member's. `replay` of it under the `CallerLimits`' `replay` limits settles `inconclusive` with cause `Verdicts` (`violation`/`success`) and evaluated value `true`, the application claim's Boolean (FR-098-AC-22's `q` request: `9 + 1` is `10`, inside the result bound `Integer`), and the item settles `inconclusive` with cause `replay-parity`, naming `acme`. | Test (TC-1173) |
 | FR-404-AC-3 | The public entry over RK refuses `undefined_expression`/`unproved-nonzero` before evaluation and returns no outcome, members or context. Through RK's internal Kernel-prepared checked-call coordinator, `r` with `x = 0` returns outcome `undefined`, cause `division-by-zero`, with one member and a context from that same compile. `request` for that member with assignment `x = 0` gives a request whose `selected_function` is `r` and whose `obligation_identity` is the `process-provider` identity of the member's node and occurrence; `replay` finds the application undefined, and `TerminalRecord::from_plugin_counterexample` settles `refuted`, naming `acme`. Separately, the public entry over R with `q`, `x = 3` and call accounting `work_units = 0` returns outcome `incomplete` on `work_units` and a context whose request for `q`'s member with assignment `x = 9` equals AC-2's. | Test (TC-1173) |
-| FR-404-AC-4 | The context of AC-1's run refuses `NotACallItem` (`missing_declaration`/`missing-name`), retaining the index, for the run's `package_id` with `r`'s member's request index (a record of R owned by `r`) and with request index 99; each refusal settles the item `failed`, naming `acme`. | Test (TC-1173) |
-| FR-404-AC-5 | Over R and R2, the runs of `q` with `x = 3` return different `package_id`s and members with equal occurrence keys. The context of R's `q` run refuses `ForeignRun` (`invalid-request`), retaining both `package_id`s, for the pairing key of R2's `q` member, and builds no request; each context's request for its own `q` member carries its own run's `package_id` and sources. The refusal settles the item `failed`, naming `acme`. | Test (TC-1173) |
+| FR-404-AC-4 | The context of AC-1's run refuses `NotACallItem` (`missing_declaration`/`missing-name`), retaining the index, for the run's token with `r`'s member's request index (a record of R owned by `r`) and with request index 99; each refusal settles the item `failed`, naming `acme`. | Test (TC-1173) |
+| FR-404-AC-5 | Over R and R2, the runs of `q` with `x = 3` have the same package identity and version but different checked-package values, and members with equal occurrence keys. Their run tokens differ. The context of R's `q` run refuses `ForeignRun` (`invalid-request`), retaining both run tokens, for the replay pairing key of R2's `q` member, and builds no request; each context's request for its own `q` member carries its run's package identity and version and sources. The refusal settles the item `failed`, naming `acme`. | Test (TC-1173) |
 | FR-404-AC-6 | Over R, `q` with `x = 3` under `CallerLimits` whose `s1.tokens` is 200000, whose `library.definitions` is 9000 and whose accounting `work_units` is 5000 completes, and the request for its member holds `s1.tokens` 200000 and `library.definitions` 9000 in `stage_limits` and `work_units` 5000 in `accounting_limits`. The same call under `CallerLimits` whose `s1.tokens` is 1 refuses `Compile` at the S1 token limit with no context, while `run_with_requirements` over the same inputs with `SpineLimits::default()` completes. | Test (TC-1173) |
-| FR-404-AC-7 | For AC-1's run, each with two proof bounds at one `DomainKey`: R2's `q` pairing key refuses `ForeignRun`; the run's `package_id` with `r`'s member's index refuses `NotACallItem`; `q`'s member refuses `DuplicateBoundKey` (`invalid_runtime_input`/`duplicate-member`). | Test (TC-1173) |
+| FR-404-AC-7 | For AC-1's run, each with two proof bounds at one `DomainKey`: R2's `q` run token refuses `ForeignRun`; the run's token with `r`'s member's index refuses `NotACallItem`; `q`'s member refuses `DuplicateBoundKey` (`invalid_runtime_input`/`duplicate-member`). | Test (TC-1173) |
 | FR-404-AC-8 | Over R, the function `nope` refuses `MissingDeclaration`, `q` with a Boolean `x` refuses `WrongValueKind` at position 0, a source that does not parse refuses `Compile`, and a cancelled handle refuses `Cancelled`; each refusal equals `run_with_requirements`' for the same inputs with `CallerLimits::default().spine`, and returns no context and no members. | Test (TC-1173) |
-| FR-404-AC-9 | A consumer test runs AC-1's call, builds AC-2's request and settles AC-4's refusal naming only `fsl_replay` root paths and `fsl_route::items_from_requirements`, and no path through `fsl_replay::spine`, `fsl_foundation` or `fsl_semantics`; FR-060's T12-A rule reports no call site outside its allowed callers for it. Each of these does not compile: a `CallReplayContext` struct literal; `CallReplayContext::new()`; `CallReplayContext::default()`; `serde_json::from_str::<CallReplayContext>("{}")`; `let _: &PluginReplayContext = &*context;`; `let _: &PluginReplayContext = context.as_ref();`. | Test (TC-1173) |
+| FR-404-AC-9 | A consumer test runs AC-1's call, builds AC-2's request and settles AC-4's refusal naming only `fsl_replay` root paths and `fsl_route::items_from_requirements`, and no path through `fsl_replay::spine`, `fsl_foundation` or `fsl_semantics`; FR-060's T12-A rule reports no call site outside its allowed callers for it. Each of these does not compile: a `CallReplayContext` struct literal; `CallReplayContext::new()`; `CallReplayContext::default()`; `serde_json::from_str::<CallReplayContext>("{}")`; a `ReplayRunToken` struct literal; `ReplayRunToken::new()`; `ReplayRunToken::default()`; `serde_json::from_str::<ReplayRunToken>("{}")`; `let _: &PluginReplayContext = &*context;`; `let _: &PluginReplayContext = context.as_ref();`. | Test (TC-1173) |
+| FR-404-AC-10 | A replay pairing key retained from a run remains foreign after that run's context is dropped: a later run with identical inputs, package identity, checked-package value and request index has a different run token, and its context refuses the retained key as `ForeignRun`, retaining both tokens and building no request. | Test (TC-1173) |
+| FR-404-AC-11 | With a test-controlled token allocator whose bounded token domain has been exhausted, `run_with_replay_context` returns `RunRefusal::RunTokenExhausted` (stage `call`, code `run-token-exhausted`, category `refusal`) before parse or compile, with no context and no `CallRequirements`; the production allocator never issues a token value a second time during one execution. | Test (TC-1173) |
 
 ## Dependencies
 

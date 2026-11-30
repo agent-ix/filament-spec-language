@@ -615,14 +615,20 @@ fn drifting_lasso(world: &AuxWorld<'_>) -> TemporalCounterexample {
             .into_iter()
             .find(|(_, next)| {
                 system
-                    .state_key(next, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        next,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .is_ok_and(|(key, _)| key == one)
             })
             .expect("write(r, 1)");
         prefix.push(ModelStep {
             transition,
             post_state: system
-                .state_key(&next, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &next,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .expect("a key")
                 .0
                 .into(),
@@ -1067,7 +1073,10 @@ fn walk(system: &ModelSystem<'_>, operations: &[String]) -> Vec<ModelStep> {
         steps.push(ModelStep {
             transition,
             post_state: system
-                .state_key(&next, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &next,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .expect("a key")
                 .0
                 .into(),

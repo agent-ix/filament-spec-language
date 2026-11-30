@@ -10,6 +10,7 @@
 
 use crate::protocol_counted_support::tp3;
 use filament_exact::{Cancel, Meter};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::ProtocolItem;
 use fsl_analyze::model_check::{
     check_model, check_protocol, ModelCheckRequest, ProtocolCheckRequest,
@@ -24,7 +25,6 @@ use fsl_eval::temporal::{
     evaluate_at, AtomReading, LetterStop, TemporalLetters, TemporalOutcome, TemporalPosition,
     TemporalTrace,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     check_protocol_closure, replay_protocol_trace_with_temporal_selections, settle_protocol_check,

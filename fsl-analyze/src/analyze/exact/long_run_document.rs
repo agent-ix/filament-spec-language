@@ -9,8 +9,8 @@
 //! written here is acceptance.
 
 use filament_exact::{Cancel, Meter, ObjectReference, WorkScope};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
-use fsl_foundation::IdentityLimits;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
     ExactProbabilityGraphError, ExactProbabilityValue, LongRunOptimization,

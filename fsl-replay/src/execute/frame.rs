@@ -14,7 +14,7 @@
 
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::{CheckedGraph, CheckedOperationFrame};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::observation::{DocumentRef, FrameWitness, Provisions};

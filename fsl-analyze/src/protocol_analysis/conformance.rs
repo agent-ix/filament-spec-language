@@ -1055,11 +1055,11 @@ fn behavior_report(
             .filter(|control| {
                 matches!(
                     control.kind,
-                    fsl_forms::ProtocolNodeKind::Send
-                        | fsl_forms::ProtocolNodeKind::Receive
-                        | fsl_forms::ProtocolNodeKind::Attempt
-                        | fsl_forms::ProtocolNodeKind::Effect
-                        | fsl_forms::ProtocolNodeKind::Event
+                    filament_semantic_value::protocol::ProtocolNodeKind::Send
+                        | filament_semantic_value::protocol::ProtocolNodeKind::Receive
+                        | filament_semantic_value::protocol::ProtocolNodeKind::Attempt
+                        | filament_semantic_value::protocol::ProtocolNodeKind::Effect
+                        | filament_semantic_value::protocol::ProtocolNodeKind::Event
                 )
             })
             .map(|control| ConformanceObligationOutput {
@@ -1093,11 +1093,11 @@ fn behavior_report(
             .filter(|control| {
                 matches!(
                     control.kind,
-                    fsl_forms::ProtocolNodeKind::Choice
-                        | fsl_forms::ProtocolNodeKind::Parallel
-                        | fsl_forms::ProtocolNodeKind::Repeat
-                        | fsl_forms::ProtocolNodeKind::Await
-                        | fsl_forms::ProtocolNodeKind::Check
+                    filament_semantic_value::protocol::ProtocolNodeKind::Choice
+                        | filament_semantic_value::protocol::ProtocolNodeKind::Parallel
+                        | filament_semantic_value::protocol::ProtocolNodeKind::Repeat
+                        | filament_semantic_value::protocol::ProtocolNodeKind::Await
+                        | filament_semantic_value::protocol::ProtocolNodeKind::Check
                 )
             })
             .map(|control| ConformanceObligationOutput {
@@ -1220,8 +1220,8 @@ fn behavior_report(
                         .filter(|control| {
                             matches!(
                                 control.kind,
-                                fsl_forms::ProtocolNodeKind::Case
-                                    | fsl_forms::ProtocolNodeKind::Branch
+                                filament_semantic_value::protocol::ProtocolNodeKind::Case
+                                    | filament_semantic_value::protocol::ProtocolNodeKind::Branch
                             )
                         })
                         .map(|control| {
@@ -1578,7 +1578,8 @@ fn every_behavior_result(
     // either is `uncertified`; FR-1052 then settles it by policy.
     let unchecked_premise = !protocol.requirements.is_empty()
         || protocol.channels.iter().any(|channel| {
-            channel.delivery == fsl_semantics::check::ChannelDelivery::ExactlyOncePremise
+            channel.delivery
+                == filament_semantic_value::protocol::ChannelDelivery::ExactlyOncePremise
         });
     if unchecked_premise {
         if let fsl_replay::TerminalValue::Proved { certification, .. } = &mut record.value {

@@ -22,9 +22,12 @@ provenance: the occurrence-key-keyed package source map) and T-5 (the
 foundation diagnostic `Locus`). Its gate is S-3 (FR-087, FR-088), landed as
 PR #397.
 
-The types are layer F's (ADR-011 §6.1): `fsl_foundation::source::provenance`
-holds the occurrence key, `RawSourceRef`, `SourceRegion` and
-`PackageSourceMap`, and `fsl_foundation::diagnostic` holds `Locus`. The
+The occurrence key is SV's
+`filament_semantic_value::provenance::OccurrenceKey`, the one declaration
+FSL and its consumers share (FR-400). The other types are layer F's
+(ADR-011 §6.1): `fsl_foundation::source::provenance` holds `RawSourceRef`,
+`SourceRegion` and `PackageSourceMap`, and `fsl_foundation::diagnostic`
+holds `Locus`. The
 layer-4 I2 reader builds the package source map from a verified
 `filament.checked-package/v2` wire's `source_map` (ADR-013 C-14).
 
@@ -55,8 +58,8 @@ layer-4 I2 reader builds the package source map from a verified
 
 ### FSL source-mapping types conform to the checked-package contract
 
-FSL's `OccurrenceKey`, `RawSourceRef`, `SourceRegion` and `PackageSourceMap`
-SHALL conform to the source-map contract and schemas in FSpec FR-322. FR-322
+SV's `OccurrenceKey` and FSL's `RawSourceRef`, `SourceRegion` and
+`PackageSourceMap` SHALL conform to the source-map contract and schemas in FSpec FR-322. FR-322
 owns the wire members, occurrence-key shape and half-open interval. FSL owns
 the following provenance value rules and their conformance checks, which
 FR-322 does not define:

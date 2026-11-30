@@ -19,7 +19,7 @@ use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
-use fsl_forms::StateClauseKind;
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 
 use super::ir::{CheckedBody, CheckedNode};

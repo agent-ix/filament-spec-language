@@ -6,8 +6,9 @@ use filament_contract_model::{
     RequirementItemRow, RequirementRecord as WireRecord,
 };
 use filament_exact::{Origin, Role};
-use fsl_foundation::bound::{DomainKey, DomainKind};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::bound::DomainKey;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::bound::DomainKind;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::BarePackage;
 use fsl_route::request::RequirementItem;

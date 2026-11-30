@@ -1433,7 +1433,9 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
-    use crate::model::domain_package::{DomainPackageRef, ObjectTypeRecord};
+    use crate::model::domain_package::ObjectTypeRecord;
+    use crate::model::domain_package_fixture::DomainPackageRefFixture as _;
+    use filament_checked::model::domain_package::DomainPackageRef;
 
     #[trace("FR-088-AC-13", "TC-2360")]
     #[test]

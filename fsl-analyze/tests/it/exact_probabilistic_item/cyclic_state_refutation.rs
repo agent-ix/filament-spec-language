@@ -844,7 +844,7 @@ fn a_fair_minimum_ranking_over_the_repeatable_operation_cycle_is_malformed() {
     let raw = system
         .state_key(
             &system.initial()[0],
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .unwrap()
         .0;

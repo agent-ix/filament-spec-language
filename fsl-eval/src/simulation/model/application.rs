@@ -853,6 +853,12 @@ impl<'a> ModelSystem<'a> {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Forget every memoized application, so a later expansion meets the
+    /// state's cuts and findings again.
+    pub(crate) fn forget_applications(&self) {
+        self.lock_applied().clear();
+    }
+
     /// The remembered application `at` of the observed state `identity`.
     fn remembered(
         &self,

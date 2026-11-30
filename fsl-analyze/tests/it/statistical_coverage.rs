@@ -3,8 +3,8 @@
 //! probability (FR-189-AC-16, FR-193).
 
 use filament_exact::{Cancel, Integer, Rational};
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::statistical::{check_statistical, StatisticalRequest, DEFAULT_MAX_WITNESSES};
-use fsl_foundation::selection::DefinitionRef;
 use fsl_replay::statistical::{
     StatisticalLimits, StatisticalMethod, StatisticalOutcome, StatisticalVerdict,
 };

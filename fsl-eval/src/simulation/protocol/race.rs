@@ -18,8 +18,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fsl_semantics::check::AccessOrdering;
 use ix_trace_rs::implements;
+use filament_semantic_value::protocol::AccessOrdering;
 
 use super::identity::ThreadPath;
 use crate::simulation::footprint::Location;

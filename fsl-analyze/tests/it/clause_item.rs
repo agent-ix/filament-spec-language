@@ -9,12 +9,12 @@
 
 use filament_exact::{Cancel, Origin, Role};
 use filament_semantic_value::catalog::Category;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
     analyze_items, AnalyzeLimits, ClauseItemRefusal, ClauseLimits, ClauseSubject, DeadlineSupply,
     Engine, Engines, SourceProvision,
 };
 use fsl_eval::simulation::Limits;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
     CounterexampleKind, IncompleteCause, ModelCheckLimit, ModelTraceSettlement, ModelTraceValue,
@@ -560,7 +560,7 @@ fn a_package_route_refutation_replays_from_the_handoff_as_the_source_refutation(
     )
     .expect("the package route reads every form");
     let clause = &world.package.graph().temporal_clauses()[0];
-    let key = fsl_foundation::source::provenance::OccurrenceKey::new(
+    let key = filament_semantic_value::provenance::OccurrenceKey::new(
         clause.identity(),
         clause.claim().clone(),
     );
@@ -719,7 +719,7 @@ fn package_fairness_matches_source_and_capture_remains_typed_pending() {
             &[("c", json!({"value": {"integer": "0"}}))],
         );
         let clause = &world.package.graph().temporal_clauses()[0];
-        let key = fsl_foundation::source::provenance::OccurrenceKey::new(
+        let key = filament_semantic_value::provenance::OccurrenceKey::new(
             clause.identity(),
             clause.claim().clone(),
         );
@@ -948,7 +948,10 @@ fn a_closure_lasso_replays_alike_on_the_source_and_the_package_routes() {
     let initial = system.initial()[0].clone();
     let entry = fsl_eval::simulation::StateKey::from_canonical_bytes(
         system
-            .state_key(&initial, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &initial,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("the state encodes")
             .0,
     );

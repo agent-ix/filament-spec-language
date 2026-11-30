@@ -17,13 +17,14 @@ use fsl_foundation::Span;
 use super::dispatch::{Construct, FormsRefusal};
 use super::syntax::{
     DeclarationForm, DeclaredName, ExactNumberForm, ExpressionForm, FairnessConstraintForm,
-    FairnessGranularity, FairnessKind, NameForm, StringLiteral, TypeForm, UsingAlias,
+    NameForm, StringLiteral, TypeForm, UsingAlias,
 };
 use super::temporal_clause::expression_form;
 use super::value::{
     exact_number, has_token, integer, items, name_form, nodes_of, only, production_node, spelled,
     text, type_form, unexpected, Item,
 };
+use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 
 /// `refinement Name using p abstract A concrete C { row* }` (FR-310
 /// "Outputs").

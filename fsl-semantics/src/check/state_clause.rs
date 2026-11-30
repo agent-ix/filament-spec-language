@@ -23,10 +23,11 @@ use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, Node
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{EffectiveId, Identifier, NodeKey, Origin, ValueType};
-use fsl_forms::{ClauseKind, DeclarationSpans, Expression, StateClauseKind};
-use fsl_foundation::bound::DomainKey;
+use filament_semantic_value::bound::DomainKey;
+use filament_semantic_value::temporal::StateClauseKind;
+use fsl_forms::{ClauseKind, DeclarationSpans, Expression};
 use fsl_foundation::diagnostic::{StageFailure, Staged};
-use fsl_foundation::selection::ProfileSelection;
+use fsl_foundation::selection::AuthoredProfileSelection;
 
 use super::check::{bind_parameters, Signatures, StateContext, Typer};
 use super::claims::{wire, RequirementRecord};
@@ -219,7 +220,7 @@ pub struct StateClauseDeclaration {
     /// member as well as the resolved operation declaration.
     pub authored_operation: Option<String>,
     /// The profile selection the clause's `using` alias resolved to.
-    pub selection: ProfileSelection,
+    pub selection: AuthoredProfileSelection,
     /// The context object type `M::T`, by its effective identity.
     pub context: EffectiveId,
     /// The operation a `pre` or `post` clause names; `None` for an
@@ -272,8 +273,10 @@ impl StateClauseDeclaration {
 }
 
 /// Whether `selection`'s requires closure includes the complete-value layer.
-pub(crate) fn is_complete_value(selection: &ProfileSelection) -> bool {
-    let Some(layer) = crate::value::layer::HeaderLayer::from_identity(&selection.identity) else {
+pub(crate) fn is_complete_value(selection: &AuthoredProfileSelection) -> bool {
+    let Some(layer) =
+        crate::value::layer::HeaderLayer::from_identity(&selection.selection.identity)
+    else {
         return false;
     };
     crate::value::layer::HeaderLayer::closure(&[layer])
@@ -1626,11 +1629,12 @@ pub(crate) fn clause_records(
                 .map_err(classify)?;
                 // FSL FR-962: an `invariant` clause's record is the one
                 // `operation-contract` form EN-1 may decide.
-                let record = if form.kind == fsl_forms::StateClauseKind::Invariant {
-                    record.of_invariant_clause()
-                } else {
-                    record
-                };
+                let record =
+                    if form.kind == filament_semantic_value::temporal::StateClauseKind::Invariant {
+                        record.of_invariant_clause()
+                    } else {
+                        record
+                    };
                 keyed.push(KeyedClaim {
                     node: clause_key.clone(),
                     origin: claim.clone(),

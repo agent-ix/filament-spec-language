@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{Integer as ExactInteger, NodeKey, Rational};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::{
     Activation, BinaryTemporal, CheckedBody, CheckedFormula, FormulaNode, FormulaNodeId,
     UnaryTemporal,

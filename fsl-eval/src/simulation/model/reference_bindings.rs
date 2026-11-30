@@ -244,7 +244,7 @@ impl ReferenceBindings {
             for body in &slots.bodies {
                 collect_literals(graph, body.body.root(), &mut literals);
                 if protocol.controls.control(body.node).is_some_and(|control| {
-                    control.kind == fsl_semantics::check::ProtocolNodeKind::Check
+                    control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Check
                 }) {
                     collect_literals(graph, body.body.root(), &mut barred);
                 }

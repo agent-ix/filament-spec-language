@@ -1,0 +1,22 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "https://schemas.agent-ix.org/fixture/domain/0.1.0/Enumeration.json",
+	"type": "object",
+	"properties": {
+		"values": {
+			"type": "array",
+			"items": {
+				"$ref": "https://schemas.agent-ix.org/semantic-core/0.4.4/EnumValue.json"
+			}
+		},
+		"clauses": {
+			"type": "array",
+			"items": {
+				"$ref": "https://schemas.agent-ix.org/semantic-core/0.4.4/ClauseRef.json"
+			}
+		}
+	},
+	"unevaluatedProperties": {
+		"not": {}
+	}
+}

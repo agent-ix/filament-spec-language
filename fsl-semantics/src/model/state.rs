@@ -876,7 +876,7 @@ impl StateModel {
     /// policies, original normalization denials, native wrapper denials, and
     /// failed vector reservation distinctly.
     pub fn from_normalized_models(
-        selections: &[crate::model::domain_package::DomainPackageRef],
+        selections: &[filament_checked::model::domain_package::DomainPackageRef],
         types: TypeEnvironment,
         owners: &Arc<Vec<NormalizedModel>>,
         budget: &mut NativeJoinBudget,
@@ -897,7 +897,7 @@ impl StateModel {
     /// # Errors
     /// The same typed refusals as [`Self::from_normalized_models`].
     pub fn from_normalized_models_shared_types(
-        selections: &[crate::model::domain_package::DomainPackageRef],
+        selections: &[filament_checked::model::domain_package::DomainPackageRef],
         types: &Arc<TypeEnvironment>,
         owners: &Arc<Vec<NormalizedModel>>,
         budget: &mut NativeJoinBudget,
@@ -933,7 +933,7 @@ impl StateModel {
     }
 
     fn from_retained_parts(
-        selections: &[crate::model::domain_package::DomainPackageRef],
+        selections: &[filament_checked::model::domain_package::DomainPackageRef],
         types: StateTypes,
         owners: &Arc<Vec<NormalizedModel>>,
         budget: &mut NativeJoinBudget,
@@ -1093,13 +1093,13 @@ impl StateModel {
     pub fn population_domain_key(
         &self,
         population: &crate::check::PopulationDomain,
-    ) -> Option<fsl_foundation::bound::DomainKey> {
+    ) -> Option<filament_semantic_value::bound::DomainKey> {
         let member = self.type_key(population.object())?;
         let member_type = self.views.iter().find_map(|view| {
             crate::check::lowering::AdmittedModel::from_view(&view.view).model_node_key(member)
         })?;
         let ordinal = u32::try_from(population.ordinal).ok()?;
-        Some(fsl_foundation::bound::DomainKey::Population {
+        Some(filament_semantic_value::bound::DomainKey::Population {
             member_type,
             ordinal,
         })
@@ -1634,9 +1634,9 @@ impl StateModel {
 mod retained_owner_tests {
     use super::*;
     use crate::model::accounting::{NormalizationChargePoint, NormalizationLimitKind};
-    use crate::model::domain_package::DomainPackageRef;
     use crate::model::intake::package_input;
     use crate::model::observation::admit_current_snapshot_with_provenance;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use ix_trace_rs::trace;
     use serde_json::json;
 

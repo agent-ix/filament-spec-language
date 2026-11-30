@@ -1,0 +1,77 @@
+manifest_version: 1.0.0
+name: fixture-domain
+version: 0.1.0
+description: A small FCD module for FR-355 Check tests.
+semantic:
+  contract_version: 1.0.0
+  package: fixture/domain
+  exports: [entity, enumeration]
+  imports: {}
+  targets: [json-schema]
+  mappings: [typed-table, presence]
+  compatibility_posture: strict
+  legacy_forms: warning
+edge_types: {}
+roles: {}
+archetypes: []
+grammars: []
+artifact_types: []
+lint_rules: []
+object_types:
+  - name: entity
+    construct:
+      identity: identified
+      shape: record
+      members: {fields: required, identityFields: required}
+      rules: [identity_field_required]
+      meaning: filament.meaning.model.object-type/v1
+    allowed_links: {}
+    data_schema:
+      schema: schemas/Entity.json
+    body_extraction:
+      yield_pattern:
+        match:
+          id: &id
+            from: frontmatter_field
+            path: [id]
+            regex: ^([A-Za-z][A-Za-z0-9_]*)$
+            required: true
+          title: &title
+            from: frontmatter_field
+            path: [title]
+            required: true
+          type: &type
+            from: frontmatter_field
+            path: [type]
+            required: true
+          invariants:
+            from: section_body
+            after_heading: Invariants
+            required: false
+          properties:
+            from: section_body
+            after_heading: Properties
+            required: true
+  - name: enumeration
+    construct:
+      identity: none
+      shape: enumeration
+      members: {variants: required, fields: forbidden, relationships: forbidden, operations: forbidden}
+      rules: []
+      meaning: filament.meaning.model.variant-type/v1
+    allowed_links: {}
+    data_schema:
+      schema: schemas/Enumeration.json
+    body_extraction:
+      yield_pattern:
+        match:
+          id: *id
+          title: *title
+          type: *type
+          values:
+            from: table_row
+            under_section: Values
+            required: true
+            assert:
+              columns: [Value, Description]
+              min_rows: 1

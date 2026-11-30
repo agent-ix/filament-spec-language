@@ -15,7 +15,7 @@ pub fn admit_acyclic_probabilistic_refutation_subject(
         system,
         limits,
         cancel,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
 }
 
@@ -23,7 +23,7 @@ fn native_with_identity(
     system: &ModelSystem<'_>,
     limits: &crate::ExactProbLimits,
     cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> Result<bool, ProbabilityDocumentError> {
     // A probability item's system hands out meters under the item's one work
     // allowance, so this reading spends what the item has left (FR-203).
@@ -86,7 +86,7 @@ pub(super) fn enumerate_graph<P: StatePredicate>(
     workload: Option<&Workload>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
     stop_at_target: bool,
@@ -121,7 +121,7 @@ pub(super) fn enumerate_graph_capturing<P: StatePredicate>(
     workload: Option<&Workload>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
     stop_at_target: bool,
@@ -148,14 +148,15 @@ pub(super) fn enumerate_graph_capturing<P: StatePredicate>(
 /// [`enumerate_graph_capturing`], expanding only the keys in `expand` where it
 /// is given: the other states those reach are kept with no choices.
 #[allow(clippy::too_many_arguments)]
-fn enumerate_graph_expanding<P: StatePredicate>(
+#[implements("FR-201-AC-66", "FR-201-AC-67")]
+pub(super) fn enumerate_graph_expanding<P: StatePredicate>(
     system: &ModelSystem<'_>,
     target: Option<&P>,
     binding: Option<&ObjectReference>,
     workload: Option<&Workload>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
     stop_at_target: bool,
@@ -315,7 +316,7 @@ pub(super) fn enumerate<P: StatePredicate>(
     workload: Option<&Workload>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
     expand: Option<&BTreeSet<ProbabilityProductKey>>,

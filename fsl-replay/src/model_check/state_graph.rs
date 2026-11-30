@@ -272,7 +272,7 @@ impl crate::witness::FamilyPayload for GraphEvidence {
 pub struct GraphEvidenceEnvelope {
     obligation_identity: ObligationIdentity,
     subject_obligation: ItemObligation<SubjectIdentity>,
-    occurrence_key: fsl_foundation::source::provenance::OccurrenceKey,
+    occurrence_key: filament_semantic_value::provenance::OccurrenceKey,
     claim_node: NodeKey,
     profile_selections: Vec<ProfileSelection>,
     run_limits: ScalarLimits,
@@ -289,7 +289,7 @@ impl GraphEvidenceEnvelope {
     pub fn new(
         obligation_identity: ObligationIdentity,
         subject_obligation: ItemObligation<SubjectIdentity>,
-        occurrence_key: fsl_foundation::source::provenance::OccurrenceKey,
+        occurrence_key: filament_semantic_value::provenance::OccurrenceKey,
         claim_node: NodeKey,
         profile_selections: Vec<ProfileSelection>,
         run_limits: ScalarLimits,
@@ -336,7 +336,7 @@ impl GraphEvidenceEnvelope {
     }
 
     /// The claim's checked occurrence key.
-    pub fn occurrence_key(&self) -> &fsl_foundation::source::provenance::OccurrenceKey {
+    pub fn occurrence_key(&self) -> &filament_semantic_value::provenance::OccurrenceKey {
         &self.occurrence_key
     }
 
