@@ -454,6 +454,7 @@ mod tests {
     use std::panic::{catch_unwind, AssertUnwindSafe};
     use std::time::Duration;
 
+    use crate::simulation::{with_seen_set_probe, SeenSetProbe};
     use ix_trace_rs::trace;
 
     use super::*;
@@ -470,6 +471,22 @@ mod tests {
 
     fn initial() -> Vec<Result<(StateKey, u64), ReachRefusal>> {
         vec![Ok((key(0), 0))]
+    }
+
+    /// FR-101-AC-20: distinct protocol-reach keys remain distinct when every
+    /// seen-set entry shares one hash bucket.
+    #[trace("TC-1417", "FR-101-AC-20")]
+    #[test]
+    fn protocol_reach_keeps_distinct_states_under_constant_hash() {
+        let (nodes, _) = with_seen_set_probe(
+            SeenSetProbe {
+                hash: Some(|_| 0),
+                ..SeenSetProbe::default()
+            },
+            || search(initial(), successors, workers(4), STATES as usize),
+        )
+        .expect("all protocol states fit under the collision probe");
+        assert_eq!(nodes.len(), STATES as usize);
     }
 
     /// `state`'s successors in admission order, each transition named by

@@ -7,6 +7,7 @@ use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::operation_identity_text;
 use fsl_eval::simulation::Limits;
+use fsl_eval::simulation::{with_seen_set_probe, SeenSetProbe};
 use fsl_replay::{
     CounterexampleKind, IncompleteCause, MappingRowRef, MappingSite, ModelCheckLimit,
     ModelCheckLimits, ObjectKey, ReachedLimit, RefinementFailure, RefinementOutcome, SafetyOutcome,
@@ -81,10 +82,16 @@ fn operations(counterexample: &TemporalCounterexample) -> Vec<String> {
 
 /// FR-142-AC-1 (TC-547 step 1): `CasRefinesCounter` holds over 28 product
 /// states.
-#[trace("TC-547", "FR-142-AC-1")]
+#[trace("TC-547", "FR-142-AC-1", "FR-101-AC-20")]
 #[test]
-fn the_compare_and_set_counter_holds_over_twenty_eight_states() {
-    let SafetyOutcome::Holds { stats, .. } = run(&World::new(&cas_refines_counter())) else {
+fn the_compare_and_set_counter_holds_under_constant_hash() {
+    let SafetyOutcome::Holds { stats, .. } = with_seen_set_probe(
+        SeenSetProbe {
+            hash: Some(|_| 0),
+            ..SeenSetProbe::default()
+        },
+        || run(&World::new(&cas_refines_counter())),
+    ) else {
         panic!("the refinement holds");
     };
     assert_eq!(stats.product_states, 28);

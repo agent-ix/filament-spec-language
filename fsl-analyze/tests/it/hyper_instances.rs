@@ -16,6 +16,7 @@ use fsl_analyze::model_check::{
 use fsl_eval::hyper::{CheckedHyperLetters, CheckedStepMatch, ParameterBinding};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
+use fsl_eval::simulation::{with_seen_set_probe, SeenSetProbe};
 use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
@@ -195,9 +196,9 @@ fn claim() -> Json {
 
 /// FR-181-AC-8: the engine lists the one admitted key `l`, settlement proves
 /// it and refuses an outcome at `m`, and `m` is the excluded key.
-#[trace("TC-3219", "FR-181-AC-8", "FR-125-AC-19")]
+#[trace("TC-3219", "FR-181-AC-8", "FR-125-AC-19", "FR-101-AC-20")]
 #[test]
-fn the_single_existential_instances_are_the_admitted_keys() {
+fn the_single_existential_instances_are_the_admitted_keys_under_constant_hash() {
     let held = Pets::LAMP.initial();
     for body in [GUARD, READ] {
         let declaration = exists("Thing", &always(body));
@@ -215,19 +216,27 @@ fn the_single_existential_instances_are_the_admitted_keys() {
         let both = || universes(&[("pets", &["l", "m"])]);
         let system = ModelSystem::new(held.subject(&package, both()).simulation).expect("admitted");
         let letters = CheckedHyperLetters::new(&package, clause, vec![&system]).expect("letters");
-        let run = check_single_existential(
-            SingleExistentialRequest {
-                clause,
-                subject: held.subject(&package, both()),
-                letters: &letters,
-                limits: ModelCheckLimits::default(),
-                max_depth: None,
-                seed: None,
-                meter: UNLIMITED,
+        let run = with_seen_set_probe(
+            SeenSetProbe {
+                hash: Some(|_| 0),
+                ..SeenSetProbe::default()
             },
-            &Cancel::new(),
+            || {
+                check_single_existential(
+                    SingleExistentialRequest {
+                        clause,
+                        subject: held.subject(&package, both()),
+                        letters: &letters,
+                        limits: ModelCheckLimits::default(),
+                        max_depth: None,
+                        seed: None,
+                        meter: UNLIMITED,
+                    },
+                    &Cancel::new(),
+                )
+            },
         )
-        .expect("the run is not refused");
+        .expect("the run is not refused under forced collisions");
         let [decided] = run.instances.as_slice() else {
             panic!("one instance: {:?}", run.instances.len());
         };

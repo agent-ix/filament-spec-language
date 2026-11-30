@@ -772,6 +772,7 @@ where
 mod worker_capacity_tests {
     use super::*;
     use fsl_eval::simulation::Expansion;
+    use fsl_eval::simulation::{with_seen_set_probe, SeenSetProbe};
     use ix_trace_rs::trace;
 
     struct OneState;
@@ -815,6 +816,88 @@ mod worker_capacity_tests {
         fn restore(&self, reconstruction: &u8) -> Result<u8, StateRebuildError> {
             Ok(*reconstruction)
         }
+    }
+
+    struct Branching;
+
+    impl TransitionSystem for Branching {
+        type State = u8;
+        type TransitionId = u8;
+        type Key = u8;
+        type Finding = ();
+        type InitialError = std::convert::Infallible;
+
+        fn initial_iter(
+            &self,
+        ) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
+            std::iter::once(Ok(0))
+        }
+
+        fn key(&self, state: &Self::State) -> Self::Key {
+            *state
+        }
+
+        fn successors(
+            &self,
+            state: &Self::State,
+        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
+        {
+            Ok(Expansion {
+                successors: if *state == 0 {
+                    vec![(1, 1), (2, 2)]
+                } else {
+                    Vec::new()
+                },
+                findings: Vec::new(),
+            })
+        }
+    }
+
+    impl RetainedTransitionSystem for Branching {
+        type Reconstruction = u8;
+
+        fn reconstruction(&self, state: &u8) -> Result<u8, quire_canonical::Error> {
+            Ok(*state)
+        }
+
+        fn restore(&self, reconstruction: &u8) -> Result<u8, StateRebuildError> {
+            Ok(*reconstruction)
+        }
+    }
+
+    /// FR-101-AC-20: retained graph discovery keeps distinct successor keys
+    /// when every key hashes to the same bucket.
+    #[trace("TC-1417", "FR-101-AC-20")]
+    #[test]
+    fn retained_graph_keeps_distinct_keys_under_constant_hash() {
+        let exploration = with_seen_set_probe(
+            SeenSetProbe {
+                hash: Some(|_| 0),
+                ..SeenSetProbe::default()
+            },
+            || {
+                retain_reduced_with_key(
+                    &Branching,
+                    &SymmetryGroup::default(),
+                    None,
+                    RetainConfig {
+                        limits: Limits::default(),
+                        identity: IdentityLimits::default(),
+                        max_depth: None,
+                    },
+                    1,
+                    RetainHooks::<Branching, _, _, _, _>::new(
+                        |_: &Branching, _: &[u8], _: usize| {},
+                        || false,
+                        |state: &u8| encode(state, IdentityLimits::default()),
+                        |_: &u8, _: usize| Ok(()),
+                    ),
+                )
+            },
+        )
+        .expect("the branching graph is encodable");
+        assert_eq!(exploration.graph.states().len(), 3);
+        assert_eq!(exploration.graph.edges().len(), 2);
     }
 
     /// A valid maximal worker count is bounded by the available frontier.
