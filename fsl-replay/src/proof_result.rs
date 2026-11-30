@@ -208,7 +208,7 @@ pub enum Extremum {
 
 /// Spell an entry's binding as the FR-181 reference a counterexample's
 /// `binding` is written as (FR-741 "Binding"), or null.
-#[implements("FR-125-AC-9")]
+#[implements("FR-125-AC-9", "FR-1042-AC-11", "FR-267-AC-32")]
 fn written_binding<S: serde::Serializer>(
     reference: &Option<ObjectReference>,
     serializer: S,

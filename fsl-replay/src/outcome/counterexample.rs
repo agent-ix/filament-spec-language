@@ -2205,7 +2205,12 @@ fn scheduled_transition(
     .map_err(|_| unspelled())
 }
 
-#[implements("FR-267-AC-32", "FR-201-AC-81", "FR-202-AC-3")]
+#[implements(
+    "FR-267-AC-32",
+    "FR-201-AC-81",
+    "FR-202-AC-3",
+    "FR-286-AC-14"
+)]
 fn probabilistic_wire_using(
     witness: &crate::ProbabilisticCounterexample,
     bound: &ProbabilisticBound,
