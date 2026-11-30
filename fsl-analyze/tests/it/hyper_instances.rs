@@ -1161,7 +1161,8 @@ fn a_temporal_item_reports_the_first_refuted_instance_in_universe_order() {
         assert_eq!(label(&item), "refuted", "{}", run.document());
         assert_eq!(
             item["counterexample"]["over_binding"]["identity"],
-            "b",
+            // FSpec FR-181: the UTF-8 byte of the object identity "b".
+            "62",
             "{}",
             run.document()
         );

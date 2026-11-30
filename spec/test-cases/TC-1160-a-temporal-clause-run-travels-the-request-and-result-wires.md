@@ -78,21 +78,22 @@ clause `Fair`, TC-847's undefined and `GuardUndefined` clauses, FR-328-AC-1's
     Keep well-shaped but semantically foreign keys and bindings for TC-523's
     replay checks rather than treating structural read as subject validation.
 11. Retain the actual producer's model references in step 9's reports. Assert
-    the explicit native shape at `over_binding`, transition receivers and
+    the FSpec FR-181 shape at `over_binding`, transition receivers and
     reference arguments, including references inside existing recursive
     typed-value containers: exactly `type`, `universe`, `object_type` and
-    `identity`, with `type` `reference`, the actual universe `NodeId`, native
-    `EffectiveId` object type and identity UTF-8 text. Use the admitted
-    `test/counters` model from `fsl-eval/tests/it/model_simulation.rs` for this
-    reference control. Its Counter object `a` has `object_type` exactly
+    `identity`, with `type` `reference`, the actual universe `NodeId`, the
+    `EffectiveId` object type and the lowercase hexadecimal of the object
+    identity's UTF-8 bytes. Use the admitted `test/counters` model from
+    `fsl-eval/tests/it/model_simulation.rs` for this reference control. Its
+    Counter object `a` has `object_type` exactly
     `{"owner_effective_type":null,"original":{"package":"test/counters","node":"ix://test/counters/Counter"}}`
-    and `identity` exactly `"a"`. Read and re-encode the produced documents.
+    and `identity` exactly `"61"`. Read and re-encode the produced documents.
     Independently apply the missing/extra member, wrong-kind universe,
-    backend-node object type, malformed effective identity, non-text identity
-    and FR-650 wrapper mutations of FR-267-AC-32 at each reference position.
-    Preserve all other model-arm members in each mutation. Use independent
-    literal expectations for these fields, never a call to the producer as
-    the expected-value oracle.
+    backend-node object type, malformed effective identity, non-text or
+    non-hexadecimal identity and FR-650 wrapper mutations of FR-267-AC-32 at
+    each reference position. Preserve all other model-arm members in each
+    mutation. Use independent literal expectations for these fields, never a
+    call to the producer as the expected-value oracle.
 
 Tag the tests `#[trace("TC-1160", "<criterion>")]` with the criterion each
 step asserts.
@@ -143,12 +144,7 @@ step asserts.
   the offending member. Removing a violated row's counterexample refuses;
   accepting the existing model undefined omission does not make that witness
   optional. Semantic replay controls remain separately asserted by TC-523.
-- Step 11: the actual native reference form strictly reads and round-trips
-  equal typed payloads and canonical bytes; each malformed reference refuses
-  at its offending member. These are native reader assertions. The current
-  native reference is not a backend `TypedValue.reference` conformance
-  fixture and SHALL NOT be submitted to the backend schema and reported as
-  passing it. QSL-2726's remaining package-bound canonical reference conversion
-  and replay restoration cover projection, outcome counterexamples and
-  task-product wires separately. Step 9's model invariants and TC-523's
-  semantic replay authentication remain required.
+- Step 11: the FR-181 reference form strictly reads and round-trips equal
+  typed payloads and canonical bytes; each malformed reference refuses at its
+  offending member. Step 9's model invariants and TC-523's semantic replay
+  authentication remain required.
