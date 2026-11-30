@@ -860,7 +860,7 @@ mod tests {
     use super::*;
     use crate::exact_probabilistic::ProbBuild;
     use crate::{timed_hand_models, timed_world::World};
-    use filament_exact::{CancelCause, ScalarLimits};
+    use filament_exact::CancelCause;
     use fsl_eval::simulation::model::TimedSystem;
     use ix_trace_rs::trace;
 
@@ -1010,10 +1010,9 @@ mod tests {
                 CancelCause::Requested
             )))
         ));
-        let work = WorkScope::new(ScalarLimits {
-            work_units: 1,
-            ..ScalarLimits::default()
-        });
+        let mut meter_limits = world.system().meter_limits();
+        meter_limits.work_units = 1;
+        let work = WorkScope::new(meter_limits);
         assert!(matches!(
             solution.finite_paths(&product, &limits, &Cancel::new(), &work),
             Err(ProductRefusal::PredicateRefused(ClauseOutcome::Incomplete(
