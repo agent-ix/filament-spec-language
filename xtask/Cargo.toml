@@ -48,6 +48,8 @@ tempfile = "3.27.0"
 # FR-567: a test may replace the matrix cell set; the command line cannot.
 test-support = ["fsl-conformance/test-support"]
 
+# Builds only with `test-support`, which bounds the generated parity units, so
+# the default-feature lanes skip it; the all-features lanes run it.
 [[test]]
 name = "qualification_adapters"
 path = "tests/qualification_adapters.rs"
