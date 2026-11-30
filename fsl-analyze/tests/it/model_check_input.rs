@@ -392,14 +392,18 @@ fn dense_replay_rejects_incomplete_certificate_coverage() {
             request.meter,
             Vec::new(),
             fsl_foundation::BackendId::new("en-1"),
-            GraphEvidence::Trap {
-                stem: ModelPath {
-                    initial: 0,
-                    steps: Vec::new(),
+            crate::fixture_ids::evidence_document(
+                request.clone(),
+                claim,
+                &GraphEvidence::Trap {
+                    stem: ModelPath {
+                        initial: 0,
+                        steps: Vec::new(),
+                    },
+                    closure: TrapClosure::StateGraph,
+                    over: vec![instance.clone()],
                 },
-                closure: TrapClosure::StateGraph,
-                over: vec![instance.clone()],
-            },
+            ),
         )
         .with_zone_certificate(certificate);
         let mut wire = crate::model_settle_support::request(
@@ -1462,14 +1466,18 @@ fn digital_replay_refuses_always_possible_and_unique_path() {
             request.meter,
             Vec::new(),
             fsl_foundation::BackendId::new("en-1"),
-            GraphEvidence::Trap {
-                stem: ModelPath {
-                    initial: 0,
-                    steps: Vec::new(),
+            crate::fixture_ids::evidence_document(
+                request.clone(),
+                claim,
+                &GraphEvidence::Trap {
+                    stem: ModelPath {
+                        initial: 0,
+                        steps: Vec::new(),
+                    },
+                    closure: TrapClosure::StateGraph,
+                    over: vec![instance.clone()],
                 },
-                closure: TrapClosure::StateGraph,
-                over: vec![instance.clone()],
-            },
+            ),
         );
         let mut wire = crate::model_settle_support::request(
             &world.package,

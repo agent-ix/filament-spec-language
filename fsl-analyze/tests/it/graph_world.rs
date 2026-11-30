@@ -467,7 +467,7 @@ impl World {
             UNLIMITED,
             Vec::new(),
             BackendId::new("fsl-en-1"),
-            evidence,
+            crate::fixture_ids::evidence_document(self.subject(keys, UNLIMITED).simulation, claim, &evidence),
         );
         let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&self.package);
         let emission = fsl_package::emit_checked_with_temporal_selections(
