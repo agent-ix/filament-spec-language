@@ -1557,9 +1557,7 @@ fn an_identity_with_no_post_state_for_any_draw_is_not_markov() {
 #[test]
 fn zero_successor_not_markov_does_not_reserve_example_storage() {
     use super::super::ModelKeyBudget;
-    use filament_exact::{
-        Cancel, IntegerDecimalBudget, Reservation, ReservationDenied,
-    };
+    use filament_exact::{Cancel, IntegerDecimalBudget, Reservation, ReservationDenied};
 
     struct TightBudget;
     impl Reservation for TightBudget {
@@ -1582,11 +1580,7 @@ fn zero_successor_not_markov_does_not_reserve_example_storage() {
         }
     }
 
-    let world = World::new(&world::gate(
-        "",
-        "self.up = x and self.up = (not x)",
-        "",
-    ));
+    let world = World::new(&world::gate("", "self.up = x and self.up = (not x)", ""));
     let system = world.system();
     let start = initial(&system);
     let result = system.weighted_steps_with_budget(
