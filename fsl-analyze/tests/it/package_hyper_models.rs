@@ -181,8 +181,13 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         .aliases()
         .iter()
         .map(|alias| {
-            ModelSystem::for_hyper_alias(simulation.clone(), &clause, alias.as_str())
-                .expect("package scoped model")
+            ModelSystem::for_hyper_alias(
+                simulation.clone(),
+                &clause,
+                package_source_clause.package_subject_models(),
+                alias.as_str(),
+            )
+            .expect("package scoped model")
         })
         .collect();
     let source_systems: Vec<_> = source_clause
@@ -192,6 +197,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
             ModelSystem::for_hyper_alias(
                 source_simulation.clone(),
                 &source_evaluator_clause,
+                source_clause.package_subject_models(),
                 alias.as_str(),
             )
             .expect("source scoped model")

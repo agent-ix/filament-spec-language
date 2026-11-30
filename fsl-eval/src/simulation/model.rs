@@ -1773,16 +1773,20 @@ impl<'a> ModelSystem<'a> {
     }
 
     /// Build an alias's model system from a hyper clause's authenticated root.
-    /// Package forms carry that mapping per clause; source forms use their graph.
+    /// A package form's clause carries that alias-to-model mapping in its
+    /// FSL source metadata, passed as `subject_models`; a source form has
+    /// none and selects the alias's model as [`Self::for_alias`] does.
     /// Snapshot admission keeps the original bytes and excludes only populations
     /// belonging to another selected model, as in [`Self::for_model_identity`].
     ///
     /// # Errors
     /// Refuses an unknown alias or unselected model with `wrong-role-mapping`,
     /// and preserves the native scoped model admission refusals.
+    #[implements("FR-940-AC-17", "FR-940-AC-18")]
     pub fn for_hyper_alias(
         request: ModelSimulationRequest<'a>,
         clause: &filament_checked::model::hyper::CheckedHyperClause,
+        subject_models: Option<&BTreeMap<String, std::sync::Arc<str>>>,
         alias: &str,
     ) -> Result<Self, AdmissionFailure> {
         let unknown_alias = || {
@@ -1800,15 +1804,7 @@ impl<'a> ModelSystem<'a> {
         {
             return Err(unknown_alias());
         }
-        let models = request.source_package().and_then(|package| {
-            package
-                .graph()
-                .hyper_clauses()
-                .iter()
-                .find(|source| source.name() == clause.name())
-                .and_then(|source| source.package_subject_models())
-        });
-        let Some(models) = models else {
+        let Some(models) = subject_models else {
             return Self::for_alias(request, alias);
         };
         let identity = models.get(alias).ok_or_else(unknown_alias)?;

@@ -132,6 +132,7 @@ impl<'a> PackageHyperSubject<'a> {
             match ModelSystem::for_hyper_alias(
                 simulation.clone(),
                 &evaluator_clause,
+                self.source.subject_models(),
                 alias.as_str(),
             ) {
                 Ok(system) => owned.push(system),
