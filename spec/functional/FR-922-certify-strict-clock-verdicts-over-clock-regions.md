@@ -107,9 +107,9 @@ unsound, and the checker rejects a certificate that states it.
   (FR-922-AC-4 subject A). Every other strict claim with a second cause (mixed
   delays, fairness, an unweighted time fraction, a delay weight, a later
   position) takes that cause's outcome, `incomplete` or declined. A strict
-  nested dual timed window (a timed `eventually` or `always` whose operand is
-  its dual timed operator) keeps its closed outcome, `incomplete` with no
-  verdict, until the QSL-3324 window monitor lands. The time-lock
+  nested window (an interval operator nested under another) takes the
+  region route with the FR-196 window monitor, which reads its positions
+  only, so the grid ticks inside a delay are no positions of it. The time-lock
   rows read a locked run as FSpec FR-416 "How claims read a time-lock" states
   (ADR-038 RL-7): `row_3468_time_lock_closed_early_routes` is live;
   `row_3468_time_lock_closed_later_routes` waits on the region MDP
@@ -127,7 +127,12 @@ unsound, and the checker rejects a certificate that states it.
   ticks). A subject over one of them SHALL settle `incomplete` through
   `LimitReached`, naming that setting and its bound, before any state is built
   and never as a verdict. The clock count is the model's clocks plus the
-  obligation clocks the claim adds.
+  obligation clocks the claim adds. Before any state is built it counts the
+  model's clocks and the plain deadline or elapsed clock; a FR-196 window
+  monitor adds no clock there, and its obligation clocks are counted at every
+  product state it reaches instead: a state whose model clocks and the
+  distinct obligation clocks of its residual exceed `exact_prob.max_clocks`
+  SHALL stop the run the same way, `LimitReached` naming that setting.
 - The checker SHALL refuse `ObjectiveMismatch` for a digital document over a
   claim the region route decides (FR-204 Admission "Route"), and for a region
   document over a claim the digital route decides.
