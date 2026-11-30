@@ -33,10 +33,10 @@ pub use counterexample::{
     read_task_temporal_document, read_temporal_counterexample, replay_model_trace_document,
     replay_task_product_trace, sampled_witness_wire, state_key_wire, task_product_transition_wire,
     task_source_transition_wire, task_temporal_wire, task_temporal_wire_with_queue_growth,
-    task_transition_wire, temporal_wire, CounterexampleWireError, ProbabilisticValueSchema,
-    ProtocolWire, ReadCounterexample, SampledSpelling, TaskProductCounterexampleDocument,
-    TaskProductTraceReplayRefusal, TemporalCounterexampleReadRefusal, TraceAlphabet,
-    WitnessDeclarations,
+    task_transition_wire, temporal_wire, test_trace_wire, CounterexampleWireError,
+    ProbabilisticValueSchema, ProtocolWire, ReadCounterexample, SampledSpelling,
+    TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
+    TemporalCounterexampleReadRefusal, TraceAlphabet, WitnessDeclarations,
 };
 
 use crate::hybrid::{BoundDimension, SolverHorizon};
@@ -3847,6 +3847,7 @@ impl OutcomeDocument {
         document
     }
 
+    #[implements("FR-404-AC-11")]
     fn run_refusal_document(operation: Operation, refusal: &RunRefusal) -> Self {
         match refusal {
             RunRefusal::RelationshipRequest { .. } => {
@@ -3979,6 +3980,7 @@ impl OutcomeDocument {
                 )
             }
             RunRefusal::MissingDeclaration { .. }
+            | RunRefusal::RunTokenExhausted
             | RunRefusal::UnknownParameter { .. }
             | RunRefusal::DuplicateArgument { .. }
             | RunRefusal::UnboundParameter { .. }

@@ -39,6 +39,7 @@ mod rows;
 mod settle;
 mod tail;
 mod unbounded;
+mod window;
 mod witness;
 
 use ix_trace_rs::implements;
@@ -125,6 +126,7 @@ pub use build::{
 };
 pub(crate) use digital::model_constraints;
 pub(crate) use digital::ELAPSED_REWARD;
+pub(crate) use digital::{is_window_claim, is_window_mean};
 pub(crate) use fair::bottom_components;
 pub use fair::{
     decide_fair_bounded_event, decide_fair_expected_reward, decide_fair_long_run_mdp,
@@ -139,10 +141,10 @@ pub(crate) use finite_horizon::round as round_probability;
 pub use finite_horizon::{
     backward_induction, decide_bounded_event, Dyadic, FhError, FhObjective, FhResult,
 };
-pub(crate) use finite_horizon::{decide_measure_exact, QualifiedFhError};
+pub(crate) use finite_horizon::{decide_measure_exact, decide_terminal_values, QualifiedFhError};
 pub use fsl_replay::FreeDelayRow;
 pub use reward_interval::{decide_expected_reward_threshold, ExpectedRewardOutcome};
-pub(crate) use route::{region_product, timed_route, TimedRoute};
+pub(crate) use route::{every_delay_given, region_product, timed_route, TimedRoute};
 pub use rows::free_delays_choice;
 pub use settle::settle_product_refusal;
 #[cfg(feature = "test-support")]
@@ -170,6 +172,7 @@ pub(crate) fn timed_region_route(
     digital::region_route(timed, claim)
 }
 
+#[implements("FR-877-AC-6")]
 pub(crate) fn timed_certificate_scale(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
@@ -772,6 +775,16 @@ pub enum ProductRefusal {
     /// (ADR-026 SD-4, ADR-028 TA-1a).
     #[error("not stochastic at a digital timed state")]
     NotStochastic {
+        /// The product key of the state.
+        state: Box<ProbKey>,
+    },
+    /// A time-window fraction whose complete window weighs 0 in total, at a
+    /// reachable state: it has no value (FSpec FR-407-AC-28), and the timed
+    /// route has no undefined path yet, so the item stops `unsupported`,
+    /// `not-yet-implemented` (FSpec FR-421 "Time-window measures", pending
+    /// QSL-3683).
+    #[error("a time-window fraction weighs 0 in total")]
+    ZeroWeightWindow {
         /// The product key of the state.
         state: Box<ProbKey>,
     },

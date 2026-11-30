@@ -54,7 +54,7 @@ fn source(file: &str) -> Value {
 /// Writes the spine files (model and snapshot), `unit` as `unit.native`
 /// and a `native-run/1` request whose `request` carries `member`, runs it
 /// through the command adapter, and returns its exit code and document.
-fn run(unit: &str, with_model: bool, member: (&str, Value)) -> (u8, Value) {
+pub(crate) fn run(unit: &str, with_model: bool, member: (&str, Value)) -> (u8, Value) {
     run_with(unit, with_model, member, None)
 }
 
@@ -162,11 +162,29 @@ fn a_failing_clause_retains_a_one_minimal_replayed_counterexample() {
     );
     assert_eq!(code, 10, "{value}");
     let result = &value["model_based_test"];
-    assert_eq!(result["status"], "refuted", "{value}");
-    let counterexample = &result["counterexample"];
-    assert_eq!(counterexample["minimality"], "1-minimal", "{value}");
-    assert_eq!(counterexample["replay"], "reproduced", "{value}");
-    assert_eq!(counterexample["invocations"], json!([]), "{value}");
+    assert_eq!(result["result"], "refuted", "{value}");
+    assert_eq!(
+        result["retained"],
+        json!({"minimality": "1-minimal", "replay": "reproduced",
+            "disposition": "invariant-violated"}),
+        "{value}"
+    );
+    assert_zero_step_test_trace(&result["counterexample"], &value);
+}
+
+/// FSpec FR-190 "Result record": the FR-364 test trace of a state clause false
+/// at its initial state has no step, no loop and no fairness, a null
+/// `interval`, and the first state of the ordered list as `initial_state`.
+fn assert_zero_step_test_trace(counterexample: &Value, value: &Value) {
+    assert_eq!(counterexample["trace"], "model", "{value}");
+    assert_eq!(counterexample["kind"], "formula", "{value}");
+    assert_eq!(counterexample["initial_state"], 0, "{value}");
+    assert_eq!(counterexample["prefix"], json!([]), "{value}");
+    assert_eq!(counterexample["loop"], json!([]), "{value}");
+    assert_eq!(counterexample["fairness"], json!([]), "{value}");
+    assert_eq!(counterexample["interval"], Value::Null, "{value}");
+    assert_eq!(counterexample["trace_position"], 0, "{value}");
+    assert!(counterexample["over_binding"].is_object(), "{value}");
 }
 
 /// A false initial state remains a replayable 1-minimal counterexample for a
@@ -188,31 +206,34 @@ fn false_initial_state_remains_one_minimal_across_seeds() {
             ),
         );
         let result = &value["model_based_test"];
-        assert_eq!(result["clause"], "Never", "{value}");
-        assert_eq!(result["status"], "refuted", "{value}");
+        assert_eq!(result["result"], "refuted", "{value}");
         assert_eq!(
-            result["counterexample"]["minimality"], "1-minimal",
+            result["retained"],
+            json!({"minimality": "1-minimal", "replay": "reproduced",
+                "disposition": "invariant-violated"}),
             "{value}"
         );
-        assert_eq!(result["counterexample"]["replay"], "reproduced", "{value}");
-        assert_eq!(
-            result["counterexample"]["disposition"], "invariant-violated",
-            "{value}"
-        );
-        assert_eq!(
-            result["counterexample"]["invocations"],
-            json!([]),
-            "{value}"
-        );
+        assert_zero_step_test_trace(&result["counterexample"], &value);
     }
 }
 
 /// A direct request for a clause every case passes, over a model bounded so
 /// that fifty cases cover it: the exit code and the result document.
-fn passing_model_based_run() -> (u8, Value) {
-    let unit = format!(
-        "{MODEL_HEADER}invariant Always using v on Config::ConfigVersion at current {{ true }}\n"
-    );
+pub(crate) fn passing_model_based_run() -> (u8, Value) {
+    model_based_run_of(
+        "invariant Always using v on Config::ConfigVersion at current { true }\n",
+        "Always",
+    )
+}
+
+/// The same bounded model run for `clause` of `clauses`.
+pub(crate) fn model_based_run_of(clauses: &str, clause: &str) -> (u8, Value) {
+    model_based_run_bounded(clauses, clause, 2)
+}
+
+/// [`model_based_run_of`] with `VersionNumber`'s maximum `max`.
+pub(crate) fn model_based_run_bounded(clauses: &str, clause: &str, max: u32) -> (u8, Value) {
+    let unit = format!("{MODEL_HEADER}{clauses}");
     let mut domain_package: Value =
         serde_json::from_str(spine::DOMAIN_PACKAGE).expect("the shared model is JSON");
     let version_number = domain_package["types"]
@@ -221,25 +242,21 @@ fn passing_model_based_run() -> (u8, Value) {
         .iter_mut()
         .find(|ty| ty["identity"] == "ix://example/config-version/VersionNumber")
         .expect("the model declares VersionNumber");
-    let max = version_number["constraints"]
+    let bound = version_number["constraints"]
         .as_array_mut()
         .expect("VersionNumber has constraints")
         .iter_mut()
         .find(|constraint| constraint["keyword"] == "max")
         .expect("VersionNumber has a maximum");
-    max["operands"]["value"] = json!("2");
+    bound["operands"]["value"] = json!(max.to_string());
     let domain_package = serde_json::to_string(&domain_package).expect("the model serializes");
-    run_with(
-        &unit,
-        true,
-        (
-            "model_based_test",
-            json!({
-        "clause": "Always", "seed": 7, "max_cases": 50, "max_trace_length": 4,
+    let members = vec![(
+        "model_based_test",
+        json!({
+        "clause": clause, "seed": 7, "max_cases": 50, "max_trace_length": 4,
         "initial": "spine-snapshot.json"}),
-        ),
-        Some(domain_package.as_bytes()),
-    )
+    )];
+    run_with_model(&unit, true, members, Some(domain_package.as_bytes()))
 }
 
 /// FR-752-AC-21: a direct model-based test run writes the
@@ -260,14 +277,20 @@ fn a_model_based_test_result_is_written_and_strictly_read() {
     let document = read_back::<ModelBasedTestDocument>(&value, read_model_based_test_result);
     let record = &document.model_based_test;
     assert_eq!(value["format"], "native-model-based-test-result/1");
-    assert_eq!(record.clause, "Always");
-    for settled in [record.status, record.evidence] {
-        assert_eq!(serde_json::to_value(settled).unwrap(), json!("tested"));
+    assert_eq!(
+        serde_json::to_value(record.result).unwrap(),
+        json!("tested")
+    );
+    assert!(record.cause.is_none() && record.diagnostic.is_none());
+    assert!(record.counterexample.is_none() && record.retained.is_none());
+    for absent in ["status", "evidence", "verdict", "domain", "counterexample"] {
+        assert!(
+            value["model_based_test"].get(absent).is_none(),
+            "{absent}: {value}"
+        );
     }
-    assert!(record.verdict.is_none() && record.cause.is_none());
-    assert!(record.counterexample.is_none());
     assert!((1..=50).contains(&record.cases.generated), "{value}");
-    assert_eq!(record.limits.max_cases, 50);
+    assert_eq!(record.limits.max_cases.get(), 50);
 
     assert_route_refusals::<ModelBasedTestDocument>(
         &value,
@@ -282,7 +305,7 @@ fn a_model_based_test_result_is_written_and_strictly_read() {
         read_model_based_test_result,
     );
     // Every always-written member is required, a nullable one included.
-    for name in ["cases", "verdict", "counterexample", "domain"] {
+    for name in ["cases", "package", "profile", "result"] {
         let NativeRunReadError::MalformedMember { member, source } =
             refusal_without::<ModelBasedTestDocument>(
                 &value,
@@ -301,6 +324,22 @@ fn a_model_based_test_result_is_written_and_strictly_read() {
             "{name}: {source}"
         );
     }
+
+    let NativeRunReadError::MalformedMember { member, source } =
+        refusal_without::<ModelBasedTestDocument>(
+            &value,
+            &["model_based_test", "provenance"],
+            "max_value_bits",
+            read_model_based_test_result,
+        )
+    else {
+        panic!("a removed nullable member is refused at the record");
+    };
+    assert!(member.starts_with("model_based_test"), "{member}");
+    assert!(
+        source.to_string().contains("max_value_bits"),
+        "{member}: {source}"
+    );
 
     // A refused request is the `native-run-result/2` command error.
     let unit = format!(
@@ -332,9 +371,10 @@ fn a_passing_run_records_tested_and_never_proved() {
     let (code, value) = passing_model_based_run();
     assert_eq!(code, 0, "{value}");
     let result = &value["model_based_test"];
-    assert_eq!(result["evidence"], "tested", "{value}");
-    assert_eq!(result["status"], "tested", "{value}");
-    assert!(result["verdict"].is_null(), "{value}");
+    assert_eq!(result["result"], "tested", "{value}");
+    for removed in ["status", "evidence", "verdict", "domain"] {
+        assert!(result.get(removed).is_none(), "{removed}: {value}");
+    }
     assert!(
         result["cases"]["generated"]
             .as_u64()
@@ -507,7 +547,7 @@ fn ci_checks_include_the_layering_gate() {
 
 // ---- Fix round 1: coverage of the remaining criteria ------------------
 
-const VALUE_HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
+pub(crate) const VALUE_HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
      profile v = \"filament.value.complete/v1\";\n";
 
 fn refusal_names(value: &Value, member: &str) {
@@ -619,7 +659,7 @@ fn executing_a_plan_blocks_only_descendants_of_a_failed_step() {
     assert_eq!(outcome["failed_steps"], json!(["safe"]), "{value}");
     assert_eq!(
         outcome["inputs"],
-        json!({"initial": "initial.json", "seed": 7, "max_trace_length": 8,
+        json!({"initial": "initial.json", "seed": "7", "max_trace_length": "8",
             "max_value_bits": null}),
         "{value}"
     );
@@ -661,7 +701,7 @@ fn a_step_consuming_initial_with_none_is_unsupported_never_failed() {
     assert_ne!(exit, 30, "{value}");
     assert_eq!(
         outcome["inputs"],
-        json!({"initial": null, "seed": 7, "max_trace_length": 8, "max_value_bits": null}),
+        json!({"initial": null, "seed": "7", "max_trace_length": "8", "max_value_bits": null}),
         "{value}"
     );
 }
@@ -766,7 +806,7 @@ fn a_null_member_inside_the_verification_plan_object_is_absent() {
     );
     assert_eq!(
         value["verification_plan"]["inputs"],
-        json!({"initial": null, "seed": 0, "max_trace_length": 8, "max_value_bits": null}),
+        json!({"initial": null, "seed": "0", "max_trace_length": "8", "max_value_bits": null}),
         "{value}"
     );
 }
@@ -804,7 +844,7 @@ fn the_verification_plan_member_selects_one_plan_or_refuses() {
         "{single_plan_value}"
     );
     assert_eq!(
-        single_plan_value["verification_plan"]["inputs"]["max_trace_length"], 8,
+        single_plan_value["verification_plan"]["inputs"]["max_trace_length"], "8",
         "{single_plan_value}"
     );
     let (_, value) = run(
@@ -1231,7 +1271,7 @@ fn model_based_test_request_rules() {
         first["model_based_test"]["provenance"]["size_bounded"][0]["values"], "511",
         "{first}"
     );
-    assert_eq!(first["model_based_test"]["status"], "tested", "{first}");
+    assert_eq!(first["model_based_test"]["result"], "tested", "{first}");
     assert_eq!(
         first["model_based_test"]["cases"]["generated"], 20,
         "{first}"
@@ -1258,7 +1298,7 @@ fn model_based_test_request_rules() {
     let mut with_length = bounded.clone();
     with_length["max_trace_length"] = json!(3);
     let with_length = mbt(with_length);
-    for member in ["status", "cases", "partitions", "counterexample"] {
+    for member in ["result", "cases", "partitions"] {
         assert_eq!(
             with_length["model_based_test"][member], first["model_based_test"][member],
             "a value clause accepts max_trace_length and does not use it: {member}"
@@ -1400,15 +1440,17 @@ fn model_based_test_value_clause_runs_and_shrinks_natively() {
     );
     assert_eq!(code, 10, "{value}");
     let record = &value["model_based_test"];
-    assert_eq!(record["status"], "refuted", "{value}");
+    assert_eq!(record["result"], "refuted", "{value}");
     assert_eq!(record["cases"]["generated"], 5, "{value}");
     assert_eq!(
-        record["counterexample"]["minimality"], "1-minimal",
+        record["retained"],
+        json!({"minimality": "1-minimal", "replay": "reproduced",
+            "disposition": "predicate-false"}),
         "{value}"
     );
-    assert_eq!(record["counterexample"]["replay"], "reproduced", "{value}");
+    assert_eq!(record["counterexample"]["type"], "assignments", "{value}");
     assert_eq!(
-        record["counterexample"]["assignment"][0],
+        record["counterexample"]["values"][0]["value"],
         json!({"type": "integer", "value": "200"}),
         "{value}"
     );
@@ -4773,7 +4815,7 @@ fn run_two_field_with(ready_body: &str, member: &str, value: Value) -> (u8, Valu
 
 /// 200000 is the published bound; the expansion's 2004002 candidates pass it.
 fn candidate_limit_reached() -> Value {
-    json!({"kind": "limit-reached", "limit": "max_candidates", "value": 200_000,
+    json!({"type": "limit-reached", "limit": "max_candidates", "value": 200_000,
         "setting": "expansion.max_candidates"})
 }
 
@@ -4809,7 +4851,7 @@ fn a_direct_member_past_the_candidate_bound_settles_incomplete() {
             "initial": "initial.json"}),
     );
     let record = &value["model_based_test"];
-    assert_eq!(record["status"], "incomplete", "{value}");
+    assert_eq!(record["result"], "incomplete", "{value}");
     assert_eq!(record["cause"], candidate_limit_reached(), "{value}");
     assert_eq!(exit, 22, "{value}");
 }
@@ -4817,16 +4859,21 @@ fn a_direct_member_past_the_candidate_bound_settles_incomplete() {
 /// A refuted record over the candidate fixture: the false claim fails at the
 /// initial state, whose expansion is past the candidate bound.
 fn assert_refuted_past_the_candidate_bound(record: &Value, value: &Value) {
-    assert_eq!(record["status"], "refuted", "{value}");
-    let counterexample = &record["counterexample"];
-    assert_eq!(counterexample["minimality"], "1-minimal", "{value}");
-    assert_eq!(counterexample["replay"], "reproduced", "{value}");
-    assert_eq!(counterexample["invocations"], json!([]), "{value}");
+    assert_eq!(record["result"], "refuted", "{value}");
+    assert_eq!(record["retained"]["minimality"], "1-minimal", "{value}");
+    assert_eq!(record["retained"]["replay"], "reproduced", "{value}");
+    assert_zero_step_test_trace(&record["counterexample"], value);
     let operation = &record["operations"][0];
     assert_eq!(operation["status"], "uncovered", "{value}");
     assert_eq!(operation["reason"], "undetermined", "{value}");
-    assert_eq!(operation["limit"], "candidates", "{value}");
-    assert_eq!(operation["value"], 200_000, "{value}");
+    assert_eq!(
+        operation["stopped_by"],
+        candidate_limit_reached(),
+        "{value}"
+    );
+    for member in ["limit", "value", "setting"] {
+        assert!(operation.get(member).is_none(), "{member}: {value}");
+    }
 }
 
 /// FR-752-AC-17: the direct member keeps its counterexample past the bound.
@@ -4933,15 +4980,15 @@ fn a_direct_member_stops_at_the_callers_work_bound() {
     };
     for (unit, selection) in [costly_invariant(), costly_predicate()] {
         let (exit, control) = run_member(&unit, selection.clone(), json!({}), &Default::default());
-        assert_eq!(control["model_based_test"]["status"], "tested", "{control}");
+        assert_eq!(control["model_based_test"]["result"], "tested", "{control}");
         assert_eq!(exit, 0, "{control}");
 
         let (exit, value) = run_member(&unit, selection, json!({}), &bounded);
         let record = &value["model_based_test"];
-        assert_eq!(record["status"], "incomplete", "{value}");
+        assert_eq!(record["result"], "incomplete", "{value}");
         assert_eq!(
             record["cause"],
-            json!({"kind": "limit-reached", "limit": "work_units", "value": 5,
+            json!({"type": "limit-reached", "limit": "work_units", "value": 5,
                 "setting": "accounting.work_units"}),
             "{value}"
         );

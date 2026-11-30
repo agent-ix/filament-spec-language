@@ -48,6 +48,13 @@ pub(super) fn threshold(bound: &Bound) -> &Rational {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements(
+    "FR-921-AC-16",
+    "FR-921-AC-17",
+    "FR-921-AC-18",
+    "FR-921-AC-19",
+    "FR-921-AC-20"
+)]
 pub(super) fn check(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -64,15 +71,24 @@ pub(super) fn check(
     let Some(query) = query(claim) else {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     };
-    // FR-877: `<= c` is decided by the transform's minimum on the digital
-    // route; `>= c` by its maximum on the region route (its `M < c` is
-    // strict), certified by an `upper` document.
+    // FR-877: `<= c` normally uses the digital minimum and `>= c` the strict
+    // region maximum. A value-free conditional document may use region
+    // enumeration for `<= c` when digital route admission is unavailable.
     let (at_least, expected_route, optimization) = match &query.bound {
-        Bound::AtMost(_) => (
-            false,
-            TimedProbabilityRoute::Digital,
-            ProbabilityObjective::Minimum,
-        ),
+        Bound::AtMost(_) => {
+            let value_free = document.values.is_empty()
+                && document.ranking.is_empty()
+                && document.targets.is_empty();
+            (
+                false,
+                if value_free {
+                    route
+                } else {
+                    TimedProbabilityRoute::Digital
+                },
+                ProbabilityObjective::Minimum,
+            )
+        }
         Bound::AtLeast(_) => (
             true,
             TimedProbabilityRoute::Region,
@@ -95,8 +111,32 @@ pub(super) fn check(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     let (graph, terminals, activated) = enumerate(
-        system, claim, &query, timed, scale, limits, cancel, meter, storage,
+        system, claim, &query, timed, route, scale, limits, cancel, meter, storage,
     )?;
+    if activated.is_empty() {
+        if document.values.is_empty() && document.ranking.is_empty() {
+            return Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(
+                ProbabilityValueFreeAcceptance {
+                    document: bytes.to_vec().into_boxed_slice(),
+                    side: if at_least {
+                        ProbabilityBoundSide::AtLeast
+                    } else {
+                        ProbabilityBoundSide::AtMost
+                    },
+                },
+            ));
+        }
+        return Ok(rejected(
+            ProbabilityCertificateRule::InequalityFails,
+            graph.initial,
+        ));
+    }
+    if document.values.is_empty() && document.ranking.is_empty() {
+        return Ok(rejected(
+            ProbabilityCertificateRule::InequalityFails,
+            graph.initial,
+        ));
+    }
     let mut targets = terminals
         .iter()
         .filter(|(_, (_, within))| *within)
@@ -134,6 +174,7 @@ pub(super) fn check(
             ProbabilityBoundSide::AtMost
         },
         &activated,
+        super::super::super::TerminalOrder::Topological,
         cancel,
     )
     .map_err(ProbabilityDocumentError::Graph)?;
@@ -148,11 +189,19 @@ pub(super) fn check(
 /// every activated state. `<= c` is enumerated over the digital route and
 /// `>= c` over the region route, whose `M < c` is strict.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+#[implements(
+    "FR-921-AC-16",
+    "FR-921-AC-17",
+    "FR-921-AC-18",
+    "FR-921-AC-19",
+    "FR-921-AC-20"
+)]
 fn enumerate(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     query: &Query<'_>,
     timed: &TimedSystem<'_, '_>,
+    route: TimedProbabilityRoute,
     scale: u64,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
@@ -182,7 +231,7 @@ fn enumerate(
     });
     let mut terminals = BTreeMap::new();
     let mut activated = BTreeSet::new();
-    let graph = if at_least {
+    let graph = if route == TimedProbabilityRoute::Region {
         enumerate_region_deadline(
             system,
             timed,
@@ -214,6 +263,7 @@ fn enumerate(
             meter,
             storage,
             &mut terminals,
+            &mut activated,
         )?
     };
     Ok((graph, terminals, activated))
@@ -291,6 +341,7 @@ pub(super) fn replay(
         claim,
         query,
         &timed,
+        route,
         scale,
         document_limits,
         cancel,
