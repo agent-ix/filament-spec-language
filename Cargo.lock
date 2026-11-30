@@ -787,7 +787,7 @@ source = "git+https://github.com/agent-ix/filament-eval?rev=6313013662a1acb8ead4
 dependencies = [
  "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
  "filament-semantic-value",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "quire-canonical",
  "serde",
  "thiserror",
@@ -901,7 +901,7 @@ source = "git+https://github.com/agent-ix/filament-exact?rev=55faa981d137831c019
 dependencies = [
  "allocator-api2",
  "arrayvec",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "num-bigint",
  "num-integer",
  "num-traits",
@@ -959,7 +959,7 @@ version = "0.1.5"
 source = "git+https://github.com/agent-ix/filament-semantic-value?rev=6b19436fe1f63516963330ab328c80ab4a16af93#6b19436fe1f63516963330ab328c80ab4a16af93"
 dependencies = [
  "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "quire-canonical",
  "thiserror",
 ]
