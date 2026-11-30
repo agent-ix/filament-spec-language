@@ -17,7 +17,10 @@ fn written() -> (World, Value) {
         world.claim("ReachesTwo"),
         &evidence(&paths, &over),
     );
-    (world, serde_json::from_slice(&bytes).expect("a JSON document"))
+    (
+        world,
+        serde_json::from_slice(&bytes).expect("a JSON document"),
+    )
 }
 
 fn canonical(value: &Value) -> Vec<u8> {
@@ -56,15 +59,53 @@ fn a_document_that_breaks_a_validation_rule_is_refused_before_replay() {
     let (world, document) = written();
     type Edit = fn(&mut Value);
     let cases: [(&str, Edit, &str); 9] = [
-        ("null parameter", |d| d["instance"]["parameter"] = Value::Null, "/instance"),
-        ("null key", |d| d["instance"]["key"] = Value::Null, "/instance"),
-        ("other parameter", |d| d["instance"]["parameter"] = json!("zz"), "/instance/parameter"),
-        ("unknown key", |d| d["instance"]["key"]["identity"] = json!("999"), "/instance/key"),
-        ("one path short", |d| { d["paths"].as_array_mut().expect("paths").pop(); }, "/paths"),
-        ("initial beyond", |d| d["paths"][0]["path"]["initial"] = json!("99"), "/paths/0/path/initial"),
-        ("paths out of order", |d| d["paths"].as_array_mut().expect("paths").reverse(), "/paths/0/path/initial"),
-        ("loop entry on a path", |d| d["paths"][0]["loop_entry"] = json!("0"), "/paths/0/loop_entry"),
-        ("stem on a witness", |d| d["stem"] = d["paths"][0]["path"].clone(), "/stem"),
+        (
+            "null parameter",
+            |d| d["instance"]["parameter"] = Value::Null,
+            "/instance",
+        ),
+        (
+            "null key",
+            |d| d["instance"]["key"] = Value::Null,
+            "/instance",
+        ),
+        (
+            "other parameter",
+            |d| d["instance"]["parameter"] = json!("zz"),
+            "/instance/parameter",
+        ),
+        (
+            "unknown key",
+            |d| d["instance"]["key"]["identity"] = json!("999"),
+            "/instance/key",
+        ),
+        (
+            "one path short",
+            |d| {
+                d["paths"].as_array_mut().expect("paths").pop();
+            },
+            "/paths",
+        ),
+        (
+            "initial beyond",
+            |d| d["paths"][0]["path"]["initial"] = json!("99"),
+            "/paths/0/path/initial",
+        ),
+        (
+            "paths out of order",
+            |d| d["paths"].as_array_mut().expect("paths").reverse(),
+            "/paths/0/path/initial",
+        ),
+        (
+            "loop entry on a path",
+            |d| d["paths"][0]["loop_entry"] = json!("0"),
+            "/paths/0/loop_entry",
+        ),
+        (
+            "stem on a witness",
+            |d| d["stem"] = d["paths"][0]["path"].clone(),
+            "/stem",
+        ),
     ];
     for (name, edit, pointer) in cases {
         let mut broken = document.clone();
@@ -89,4 +130,59 @@ fn a_document_that_is_not_canonical_is_refused() {
         read(&world, spaced),
         Err(ReplayRefusal::ModelGraphEvidence { .. })
     ));
+}
+
+/// FR-170-AC-11, FSpec FR-393-AC-4: the replay reads the subject part of a
+/// single-existential envelope for the kind it resolved and the subject it
+/// rebuilt, and only then reads the evidence.
+#[trace("FR-170-AC-11", "FSpec-FR-393-AC-4")]
+#[test]
+fn a_single_existential_envelope_is_checked_for_its_kind_and_subject() {
+    use fsl_route::deadlock::ObligationKind;
+    let world = crate::graph_world::temporal_config_world();
+    let occurrence = world
+        .package
+        .graph()
+        .hyper_clauses()
+        .iter()
+        .find(|clause| clause.name() == "HyperProgress")
+        .and_then(|clause| clause.assembled_occurrence())
+        .expect("the clause has an occurrence")
+        .clone();
+    let replay = |kind: ObligationKind, identity: &[&str]| {
+        world.replay_envelope(
+            &occurrence,
+            kind,
+            identity,
+            b"{}".to_vec(),
+            &["a"],
+            ReplayLimits::default(),
+        )
+    };
+    let member = |result: Result<_, ReplayRefusal>| match result {
+        Err(ReplayRefusal::ModelGraphMismatch { member }) => member,
+        Err(ReplayRefusal::ModelGraphEvidence { .. }) => "evidence",
+        other => panic!("unexpected {other:?}"),
+    };
+    // The kind of a state-graph claim names no single-existential clause.
+    assert_eq!(
+        member(replay(
+            ObligationKind::StateGraphAuthored(occurrence.clone()),
+            &["a"]
+        )),
+        "obligation_identity"
+    );
+    // Another subject.
+    assert_eq!(
+        member(replay(
+            ObligationKind::Authored(occurrence.clone()),
+            &["a", "b"]
+        )),
+        "obligation_identity"
+    );
+    // The right kind and subject reach the evidence reader.
+    assert_eq!(
+        member(replay(ObligationKind::Authored(occurrence.clone()), &["a"])),
+        "evidence"
+    );
 }

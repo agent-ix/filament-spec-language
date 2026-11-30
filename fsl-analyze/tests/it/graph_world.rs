@@ -460,6 +460,31 @@ impl World {
         keys: &[&str],
         limits: ReplayLimits,
     ) -> Result<GraphReplayResult, ReplayRefusal> {
+        let occurrence = claim
+            .occurrence()
+            .expect("a checked claim has an occurrence");
+        self.replay_envelope(
+            occurrence,
+            fsl_route::deadlock::ObligationKind::StateGraphAuthored(occurrence.clone()),
+            keys,
+            document,
+            keys,
+            limits,
+        )
+    }
+
+    /// Recompile and replay `document` in an envelope that names `occurrence`
+    /// with the obligation `kind` and the subject over `identity_keys`, while
+    /// the replayed subject is over `keys`.
+    pub(crate) fn replay_envelope(
+        &self,
+        occurrence: &filament_semantic_value::provenance::OccurrenceKey,
+        kind: fsl_route::deadlock::ObligationKind,
+        identity_keys: &[&str],
+        document: Vec<u8>,
+        keys: &[&str],
+        limits: ReplayLimits,
+    ) -> Result<GraphReplayResult, ReplayRefusal> {
         let original_source = self.package.graph().source();
         let byte_provision = vec![(
             original_source.authority().to_owned(),
@@ -469,14 +494,11 @@ impl World {
         let mut documents = vec![self.document.clone()];
         documents.extend(self.snapshots.values().cloned());
         let obligation = crate::fixture_ids::obligation_identity();
-        let occurrence = claim
-            .occurrence()
-            .expect("a checked claim has an occurrence");
         let envelope = GraphEvidenceEnvelope::new(
             obligation.clone(),
             fsl_route::deadlock::ItemObligation {
-                subject: fsl_replay::SubjectIdentity::of(&self.subject(keys, UNLIMITED)),
-                kind: fsl_route::deadlock::ObligationKind::StateGraphAuthored(occurrence.clone()),
+                subject: fsl_replay::SubjectIdentity::of(&self.subject(identity_keys, UNLIMITED)),
+                kind,
                 reductions: Default::default(),
             },
             occurrence.clone(),
