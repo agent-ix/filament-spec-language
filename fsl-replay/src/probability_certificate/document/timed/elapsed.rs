@@ -193,6 +193,7 @@ pub(super) fn check(
         reading,
         side,
         &activated,
+        super::super::super::TerminalOrder::Topological,
         cancel,
     )
     .map_err(ProbabilityDocumentError::Graph)?;
@@ -255,6 +256,7 @@ pub(super) fn check_event(
         .map(|binding| binding.reference);
     let window = super::time_bound(claim, scale)?;
     let mut terminals = BTreeMap::new();
+    let mut activated = BTreeSet::new();
     let graph = super::enumerate_digital_deadline(
         system,
         timed,
@@ -268,6 +270,7 @@ pub(super) fn check_event(
         meter,
         storage,
         &mut terminals,
+        &mut activated,
     )?;
     let mut targets = terminals
         .iter()
@@ -282,7 +285,6 @@ pub(super) fn check_event(
         .into_iter()
         .map(|(key, (reward, _))| (key, reward))
         .collect();
-    let activated = rewards.keys().cloned().collect();
     let certificate = ExactProbabilityCertificate {
         values: document.values,
     };
