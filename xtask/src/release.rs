@@ -8,22 +8,6 @@ use ix_trace_rs::implements;
 
 use crate::{clean_clone, Outcome};
 
-#[cfg(test)]
-thread_local! {
-    static CLEAN_CLONE_RUNNER: std::cell::RefCell<Option<Box<dyn Fn(&Path, &str, bool) -> Outcome>>> =
-        std::cell::RefCell::new(None);
-}
-
-#[cfg(test)]
-struct CleanCloneRunnerGuard;
-
-#[cfg(test)]
-impl Drop for CleanCloneRunnerGuard {
-    fn drop(&mut self) {
-        CLEAN_CLONE_RUNNER.with(|runner| *runner.borrow_mut() = None);
-    }
-}
-
 /// Check a release tag by running the clean-clone build and source steps at its
 /// commit. The documented examples step is skipped because examples change
 /// between releases.
@@ -57,21 +41,9 @@ where
 /// if the checked commit is still HEAD and the gate passed.
 #[implements("NFR-018-AC-3")]
 pub fn tag_release(workspace_root: &Path, tag: &str) -> Outcome {
-    tag_release_with(workspace_root, tag, run_full_clean_clone_gate)
-}
-
-#[implements("NFR-018-AC-3")]
-fn run_full_clean_clone_gate(repository: &Path, commit: &str) -> Outcome {
-    #[cfg(test)]
-    if let Some(outcome) = CLEAN_CLONE_RUNNER.with(|runner| {
-        runner
-            .borrow()
-            .as_ref()
-            .map(|runner| runner(repository, commit, true))
-    }) {
-        return outcome;
-    }
-    clean_clone::run_at(repository.as_os_str(), commit, true)
+    tag_release_with(workspace_root, tag, |repository, commit| {
+        clean_clone::run_at(repository.as_os_str(), commit, true)
+    })
 }
 
 #[implements("NFR-018-AC-3")]
@@ -281,14 +253,6 @@ mod tests {
         assert!(!output.status.success(), "unexpected tag {tag_ref}");
     }
 
-    fn install_clean_clone_runner<F>(runner: F) -> CleanCloneRunnerGuard
-    where
-        F: Fn(&Path, &str, bool) -> Outcome + 'static,
-    {
-        CLEAN_CLONE_RUNNER.with(|slot| *slot.borrow_mut() = Some(Box::new(runner)));
-        CleanCloneRunnerGuard
-    }
-
     #[test]
     #[trace("TC-1399", "NFR-018-AC-1")]
     fn release_check_builds_the_tagged_commit_without_running_examples() {
@@ -463,27 +427,46 @@ mod tests {
     fn production_tag_release_runs_full_gate_before_creating_annotated_tag() {
         let root = tempfile::tempdir().expect("fixture root");
         let repository = scratch_repo(root.path(), BASE_MANIFEST, BASE_LOCK);
+        let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("xtask workspace parent");
+        let model = workspace_root.join("examples/switch-transition/switch.semantic-ir.json");
+        let source = workspace_root.join("examples/switch-transition/switch.native");
+        let mut package_bytes = Vec::new();
+        let arguments = [
+            OsString::from("--package-name"),
+            OsString::from("switch"),
+            OsString::from("--model"),
+            model.clone().into_os_string(),
+            source.into_os_string(),
+        ];
+        fsl_command::emit_checked_v2::run(&arguments, &mut package_bytes)
+            .expect("emit switch package fixture");
+        add_documented_example_fixtures(&repository, &model, &package_bytes);
+        git_ok(&repository, &["add", "--all"]);
+        git_ok(
+            &repository,
+            &["commit", "--quiet", "-m", "documented example fixtures"],
+        );
         let expected = resolve_commit(&repository, "HEAD").expect("fixture commit");
-        let gate_ran = std::rc::Rc::new(std::cell::Cell::new(false));
-        let gate_ran_for_runner = std::rc::Rc::clone(&gate_ran);
-        let expected_for_runner = expected.clone();
-        let _runner = install_clean_clone_runner(move |repo, commit, include_examples| {
-            gate_ran_for_runner.set(true);
-            assert_eq!(commit, expected_for_runner);
-            assert!(include_examples, "tag release must run step 5");
-            assert_no_tag(repo, "v9.9.9");
-            Outcome {
-                stdout: "full NFR-017 clean-clone gate passed\n".to_owned(),
-                code: 0,
-            }
-        });
+
         let outcome = tag_release(&repository, "v9.9.9");
 
-        assert!(
-            gate_ran.get(),
-            "production tag release skipped the clean-clone gate"
-        );
         assert_eq!(outcome.code, 0, "{}", outcome.stdout);
+        assert!(
+            outcome
+                .stdout
+                .contains("step 5 (run documented examples): passed"),
+            "full NFR-017 example step did not pass: {}",
+            outcome.stdout
+        );
+        assert!(
+            outcome
+                .stdout
+                .contains("step 7 (temporary directory cleanup): passed"),
+            "full NFR-017 cleanup step did not pass: {}",
+            outcome.stdout
+        );
         assert!(
             outcome.stdout.contains("annotated tag created"),
             "{}",
@@ -493,5 +476,47 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&tag_object.stdout).trim(), "tag");
         let target = resolve_tag(&repository, "v9.9.9").expect("release tag target");
         assert_eq!(target, expected);
+    }
+
+    fn add_documented_example_fixtures(repository: &Path, model: &Path, package: &[u8]) {
+        let model_target = repository.join("examples/switch-transition/switch.semantic-ir.json");
+        std::fs::create_dir_all(model_target.parent().expect("model parent"))
+            .expect("switch model directory");
+        std::fs::copy(model, &model_target).expect("copy switch model");
+
+        let config_example = repository.join("examples/config_version_fixtures.rs");
+        std::fs::write(
+            config_example,
+            r#"fn main() {
+    let root = std::env::args_os().nth(1).expect("output directory");
+    for case in ["healthy-parent", "violating-parent", "dangling-parent", "incomplete-population", "cycle"] {
+        std::fs::create_dir_all(std::path::Path::new(&root).join(case)).expect("case directory");
+    }
+}
+"#,
+        )
+        .expect("config fixture example");
+
+        let request_script = repository.join("examples/config-version/requests.sh");
+        std::fs::create_dir_all(request_script.parent().expect("requests parent"))
+            .expect("requests directory");
+        std::fs::write(
+            &request_script,
+            "#!/bin/sh\nset -eu\nprintf '{}\\n' > \"$1/run.json\"\nprintf '{}\\n' > \"$1/compile.json\"\n",
+        )
+        .expect("requests fixture");
+
+        let package_fixture = repository.join("examples/checked-package.json");
+        std::fs::write(&package_fixture, package).expect("checked package fixture");
+        std::fs::write(
+            repository.join("examples/emit_checked_v2.rs"),
+            "fn main() { print!(\"{}\", include_str!(\"checked-package.json\")); }\n",
+        )
+        .expect("emit fixture example");
+        std::fs::write(
+            repository.join("tests/it.rs"),
+            "#[test]\nfn walkthrough_requests_reproduce_the_documented_exit_codes() {}\n",
+        )
+        .expect("walkthrough test fixture");
     }
 }
