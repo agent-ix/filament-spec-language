@@ -1602,16 +1602,21 @@ mod tests {
         use AccessOrdering::{AcqRel, Acquire, Relaxed, Release, SeqCst};
 
         for (written, read) in [
-            (None, Relaxed),
-            (Some(Relaxed), Relaxed),
-            (Some(Release), Relaxed),
-            (Some(Acquire), Acquire),
-            (Some(AcqRel), Acquire),
-            (Some(SeqCst), SeqCst),
+            (None, None),
+            (Some(Relaxed), Some(Relaxed)),
+            (Some(Release), Some(Relaxed)),
+            (Some(Acquire), Some(Acquire)),
+            (Some(AcqRel), Some(Acquire)),
+            (Some(SeqCst), Some(SeqCst)),
         ] {
             let (class, effective) = effective_access(AccessClass::Rmw, written, true);
             assert_eq!(class, AccessClass::Load, "{written:?}");
-            assert_eq!(effective.unwrap_or(Relaxed), read, "{written:?}");
+            assert_eq!(effective, read, "{written:?}");
+            assert_eq!(
+                effective.is_some(),
+                written.is_some(),
+                "atomicity: {written:?}"
+            );
             assert_eq!(
                 effective_access(AccessClass::Rmw, written, false),
                 (AccessClass::Rmw, written),
