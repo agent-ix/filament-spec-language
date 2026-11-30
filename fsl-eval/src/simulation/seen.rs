@@ -153,7 +153,7 @@ mod tests {
                 },
                 || {
                     let mut seen = SeenIndex::default();
-                    let mut admitted = Vec::new();
+                    let mut admitted: Vec<Vec<u8>> = Vec::new();
                     for key in &keys {
                         let found = seen.find(key, |index, query| {
                             admitted[index].as_slice() == query.as_slice()
