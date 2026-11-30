@@ -135,7 +135,7 @@ pub(crate) fn reference_code(outcome: TickOutcome) -> i64 {
 
 pub(crate) fn reference_spec<'p>(plan: &'p TimedMonitorPlan) -> TickMonitorSpec<'p> {
     TickMonitorSpec {
-        formula: plan.program().formula(),
+        formula: plan.program().evaluator_formula(),
         activation: plan.program().activation(),
         bounds: plan
             .intervals()

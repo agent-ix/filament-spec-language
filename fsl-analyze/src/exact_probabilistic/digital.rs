@@ -18,6 +18,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
+use filament_checked::model::probabilistic::DelayDistribution;
+use filament_checked::model::task::Workload;
 use filament_exact::{
     Cancel, Identifier, Integer, ObjectReference, Quantity, Rational, Value, ValueType,
 };
@@ -37,8 +39,7 @@ use fsl_replay::{
 };
 use fsl_semantics::check::{
     BinaryTemporal, BoundedMeasure, CheckedInterval, CheckedPredicate, CheckedProbabilisticClaim,
-    ClockOp, ConvexPart, DelayDistribution, Event, FormulaNode, ProbForm, ProbScheduler,
-    UnaryTemporal, Workload,
+    ClockOp, ConvexPart, Event, FormulaNode, ProbForm, ProbScheduler, UnaryTemporal,
 };
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
@@ -807,7 +808,7 @@ fn admit(
             let operation = delay.operation();
             return Err(ProductRefusal::DelayDistribution {
                 operation: system
-                    .operation_text(operation.declaring(), operation.name())
+                    .operation_text(operation.declaring().clone(), operation.name())
                     .unwrap_or_else(|| operation.name())
                     .to_owned(),
             });
@@ -1308,6 +1309,15 @@ impl Iterator for Odometer {
     }
 }
 
+/// A visitor of one ordering: its probability, identities and choice factors.
+type OrderingVisit<'v> = dyn FnMut(Rational, &[ScheduledIdentity], &[Rational]) -> Step<()> + 'v;
+
+/// One ordering of tied identities with each choice's factor.
+struct TieOrder<'o> {
+    identities: &'o [ScheduledIdentity],
+    factors: &'o [Rational],
+}
+
 /// Visit every ordering of the tied identities (each with its operation's
 /// workload weight) with its probability times `probability`: drawing without
 /// replacement by the operations' weights, and uniformly within an operation
@@ -1318,7 +1328,7 @@ fn each_ordering(
     probability: Rational,
     prefix: &mut Vec<ScheduledIdentity>,
     factors: &mut Vec<Rational>,
-    visit: &mut dyn FnMut(Rational, &[ScheduledIdentity], &[Rational]) -> Step<()>,
+    visit: &mut OrderingVisit<'_>,
 ) -> Step<()> {
     if tied.is_empty() {
         return visit(probability, prefix, factors);
@@ -3509,8 +3519,10 @@ impl<'c> Builder<'_, '_, 'c> {
                 self.chain_edges(
                     at,
                     &start,
-                    std::slice::from_ref(&winner),
-                    &order_factors,
+                    TieOrder {
+                        identities: std::slice::from_ref(&winner),
+                        factors: &order_factors,
+                    },
                     &probability,
                     (probability.clone(), least == 0, least, &representative),
                     Edges { planned, scope: 0 },
@@ -3798,11 +3810,11 @@ impl<'c> Builder<'_, '_, 'c> {
 
     fn weight_of(&self, workload: &Workload, operation: &str) -> Step<Rational> {
         workload
-            .weights()
+            .operations()
             .iter()
             .find(|(weighted, _)| {
                 self.system
-                    .operation_text(weighted.declaring(), weighted.name())
+                    .operation_text(weighted.declaring().clone(), weighted.name())
                     == Some(operation)
             })
             .map(|(_, weight)| weight.clone())
@@ -3818,7 +3830,9 @@ impl<'c> Builder<'_, '_, 'c> {
             .iter()
             .find(|delay| {
                 let named = delay.operation();
-                self.system.operation_text(named.declaring(), named.name()) == Some(operation)
+                self.system
+                    .operation_text(named.declaring().clone(), named.name())
+                    == Some(operation)
             })
             .and_then(|delay| match delay.distribution() {
                 DelayDistribution::Discrete(values) => Some(values.clone()),
@@ -4261,8 +4275,10 @@ impl<'c> Builder<'_, '_, 'c> {
                 self.chain_edges(
                     at,
                     &start,
-                    ordered,
-                    factors,
+                    TieOrder {
+                        identities: ordered,
+                        factors,
+                    },
                     &race_probability,
                     (order, delay == 0, delay, representative),
                     Edges {
@@ -4282,12 +4298,15 @@ impl<'c> Builder<'_, '_, 'c> {
         &mut self,
         at: usize,
         start: &DState,
-        ordered: &[ScheduledIdentity],
-        order_factors: &[Rational],
+        order: TieOrder<'_>,
         race_probability: &Rational,
         outcome: (Rational, bool, u64, &ScheduledIdentity),
         out: Edges<'_>,
     ) -> Step<()> {
+        let TieOrder {
+            identities: ordered,
+            factors: order_factors,
+        } = order;
         let Edges { planned, scope } = out;
         let (probability, zero_delay, elapsed_ticks, representative) = outcome;
         // (probability, states reached after each step, first draw, rewards
@@ -4319,7 +4338,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 first_draw,
                 summed,
                 weights,
-                mut hops,
+                hops,
                 pending_factor,
             ) in chains
             {
@@ -4383,7 +4402,10 @@ impl<'c> Builder<'_, '_, 'c> {
                     } else {
                         pending_factor.mul(&draw.probability)
                     };
-                    hops.push(TraceHop {
+                    // Each draw extends its own copy of the chain's hops: a
+                    // sibling draw's post-state is no position of this run.
+                    let mut drawn = hops.clone();
+                    drawn.push(TraceHop {
                         action: identity.clone(),
                         draw: draw.random.clone(),
                         probability: hop_probability,
@@ -4405,7 +4427,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         first_draw.clone().or_else(|| Some(draw.random.clone())),
                         add_rewards(&summed, &draw.rewards)?,
                         weights,
-                        hops.clone(),
+                        drawn,
                         one(),
                     ));
                 }

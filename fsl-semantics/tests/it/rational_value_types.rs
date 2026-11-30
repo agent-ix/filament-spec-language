@@ -8,9 +8,9 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    AggregateTerm, AssemblyRefusal, BindingValue, BodyTerm, CheckedGraph, LeafTerm, MemberTerm,
-    Owner,
+    AggregateTerm, AssemblyRefusal, BindingValue, BodyTerm, LeafTerm, MemberTerm, Owner,
 };
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 

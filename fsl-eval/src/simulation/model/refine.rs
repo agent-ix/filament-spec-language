@@ -8,9 +8,9 @@
 //! state model, so this module is the one place the refinement reads it.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::refinement::CheckedRow;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Meter, ObjectReference, Outcome, Value};
-use fsl_semantics::check::CheckedRow;
 use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_semantics::model::state::{ModelState, StateField};
 use ix_trace_rs::implements;

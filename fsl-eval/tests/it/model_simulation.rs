@@ -1793,7 +1793,7 @@ fn an_undecided_contract_is_an_undecided_successor() {
         let workload = world
             .package
             .graph()
-            .probabilistic_model()
+            .evaluator_probabilistic_model()
             .workload("Steady")
             .expect("declared");
         let Ok(Err(Unsteppable::UndecidedSuccessor(undecided))) =
@@ -1831,7 +1831,7 @@ fn an_undecided_contract_is_an_undecided_successor() {
     let workload = world
         .package
         .graph()
-        .probabilistic_model()
+        .evaluator_probabilistic_model()
         .workload("Steady")
         .expect("declared");
     let Ok(Err(Unsteppable::NotMarkov(not_markov))) = system.weighted_steps(&state, workload)

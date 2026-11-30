@@ -25,7 +25,7 @@ pub(super) fn clock_reference_as_object(
 ) -> Option<ObjectReference> {
     Some(ObjectReference::new(
         reference.universe().clone(),
-        fsl_semantics::check::clock_reference_target(),
+        fsl_semantics::clock_reference_target(),
         ObjectId::new(reference.text()).ok()?,
     ))
 }
@@ -1955,7 +1955,7 @@ mod tests {
             ModelNormalizationLimits::default(),
         )
         .expect("model selections");
-        let graph = fsl_semantics::check::PackageDeclarations::assemble(
+        let graph = fsl_semantics::PackageDeclarations::assemble(
             parsed.source().reference().clone(),
             "clock-reference-domain".to_owned(),
             unit,

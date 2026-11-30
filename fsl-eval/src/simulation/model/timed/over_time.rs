@@ -12,12 +12,14 @@
 
 use filament_exact::{Integer, NonZeroInteger, Rational};
 
-use fsl_semantics::check::{
-    ClockConstraint, ClockOp, ConvexPart, DelayDistribution, PlaceStep, Written,
-};
+use filament_checked::model::probabilistic::DelayDistribution;
+use filament_checked::model::task::ClockOp;
+use fsl_semantics::source::{ClockConstraint, ConvexPart, PlaceStep, Written};
 use ix_trace_rs::implements;
 
-use super::{zero, GuardedStep, PlaceConstraint, TimedState, TimedStop, TimedSystem};
+use super::{
+    clock_op_holds, zero, GuardedStep, PlaceConstraint, TimedState, TimedStop, TimedSystem,
+};
 use crate::simulation::model::TerminalClass;
 
 /// An interval of delays, `lower` to `upper`, each end with whether it is
@@ -276,7 +278,7 @@ impl TimedSystem<'_, '_> {
                 .find(|delay| {
                     let operation = delay.operation();
                     self.system
-                        .operation_text(operation.declaring(), operation.name())
+                        .operation_text(operation.declaring().clone(), operation.name())
                         == Some(transition.operation())
                 })
                 .map(|delay| delay.distribution().clone());
@@ -325,7 +327,7 @@ impl TimedSystem<'_, '_> {
                 return DelayInterval::none();
             };
             let holding = match fixed {
-                Some(value) if constraint.op.holds(value, &constraint.bound) => {
+                Some(value) if clock_op_holds(constraint.op, value, &constraint.bound) => {
                     DelayInterval::all()
                 }
                 Some(_) => DelayInterval::none(),

@@ -10,8 +10,9 @@ use filament_contract_model::{
     RequirementItemRow,
 };
 use filament_exact::NodeKey;
-use fsl_semantics::check::{Capability, CheckedGraph};
+use fsl_semantics::check::Capability;
 use fsl_semantics::family::ClaimExtent;
+use fsl_semantics::CheckedGraph;
 
 pub(super) fn rows(
     graph: &CheckedGraph,

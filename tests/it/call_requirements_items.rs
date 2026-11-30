@@ -19,7 +19,8 @@ use fsl_replay::{
 };
 use fsl_route::request::items_from_requirements;
 use fsl_route::Registry;
-use fsl_semantics::check::{Capability, CheckedGraph, PackageDeclarations};
+use fsl_semantics::check::{Capability, PackageDeclarations};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 const K: &str = "language \"ix:native\" edition \"1-draft\";\n\

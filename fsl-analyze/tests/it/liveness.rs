@@ -18,6 +18,7 @@ use crate::liveness_support::{
     applies, assert_weakly_fair, counter, fixture, fixture_in_mode, instance, is_three, is_zero,
     lasso_of, violated, Fixture,
 };
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, CancelCause, Meter};
 use fsl_analyze::model_check::{Product, ProductTransition, PropertyComponent};
 use fsl_eval::simulation::{ExpansionStop, TransitionSystem};
@@ -30,7 +31,6 @@ use fsl_replay::{
     Lasso, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ReachedLimit,
     TemporalCertificateCheck, UndefinedLocus,
 };
-use fsl_semantics::check::FormulaNodeId;
 use fsl_semantics::model::observation::AnchorKind;
 use ix_trace_rs::trace;
 
@@ -651,8 +651,9 @@ fn evaluated(
         }
     }
     let mut letters = Positions { values, atom };
+    let evaluator_clause = fixture.clauses[0].evaluator_view();
     evaluate(
-        &fixture.clauses[0],
+        &evaluator_clause,
         trace,
         &mut letters,
         &mut Meter::new(UNLIMITED),
@@ -900,4 +901,56 @@ fn a_liveness_run_charges_each_product_state_to_retained_bytes() {
         );
     }
     assert!(!matches!(run(None).value(), TerminalValue::Incomplete(_)));
+}
+
+/// FR-126-AC-3: monitor states and bindings that share a canonical model key
+/// reuse one retained raw expansion.
+#[cfg(feature = "engine-probe")]
+#[trace("FR-126-AC-3")]
+#[test]
+fn liveness_expands_each_model_key_once() {
+    let fixture = fixture(
+        document(false),
+        CONTRACT,
+        "",
+        "always eventually holds(c.value = 3)",
+        &[("a", 0), ("b", 0)],
+    );
+    // Keep every bound instance proved so the run reaches the next binding;
+    // the shared raw expansion is then observed across both bindings.
+    let letters = fixture.letters(|_| Some(true));
+    let request = fsl_analyze::model_check::ModelCheckRequest {
+        workers: 1,
+        temporal_clock_selections: &fixture.temporal_clock_selections,
+        subject: crate::counter::subject(
+            &fixture.package,
+            &fixture.documents,
+            fixture.initial.clone(),
+            &fixture.keys,
+            UNLIMITED,
+        ),
+        item: fsl_replay::ModelCheckItem::Clause {
+            clause: &fixture.clauses[0],
+            letters: &letters,
+        },
+        max_depth: None,
+        limits: ModelCheckLimits::default(),
+        smt_encoding: Default::default(),
+        smt_run: Default::default(),
+        reductions: Default::default(),
+    };
+    let probe = fsl_analyze::model_check::ModelCheckProbe::default();
+    let outcome =
+        fsl_analyze::model_check::check_model_with_probe_counters(request, &Cancel::new(), &probe)
+            .expect("checked");
+    assert!(
+        matches!(outcome, ModelCheckOutcome::Holds { .. }),
+        "{outcome:?}"
+    );
+    let snapshot = probe.snapshot();
+    assert!(snapshot.product_states > snapshot.distinct_model_keys);
+    assert_eq!(
+        snapshot.raw_liveness_expansions,
+        snapshot.distinct_model_keys
+    );
 }

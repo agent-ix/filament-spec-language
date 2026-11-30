@@ -12,7 +12,8 @@
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
 use fsl_route::request::ItemKind;
-use fsl_semantics::check::{Capability, CheckedGraph, DeclarationFamily, NodeTag};
+use fsl_semantics::check::{Capability, DeclarationFamily, NodeTag};
+use fsl_semantics::CheckedGraph;
 
 /// The `semantic_form` words the reader selects by, decoded once at
 /// [`Form::from_wire`] (ADR-012 section 9).

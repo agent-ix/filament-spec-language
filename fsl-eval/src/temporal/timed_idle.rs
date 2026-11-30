@@ -4,7 +4,7 @@
 //! positions of the idle state before the window's end.
 
 use filament_exact::{Integer, Rational};
-use fsl_semantics::check::{
+use fsl_semantics::source::{
     BinaryTemporal, Bound, CheckedFormula, CheckedInterval, FormulaNode, FormulaNodeId,
     UnaryTemporal,
 };

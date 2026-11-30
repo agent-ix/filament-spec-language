@@ -10,7 +10,8 @@
 use std::collections::BTreeSet;
 
 use filament_exact::Rational;
-use fsl_semantics::check::{CheckedGraph, CheckedHybridClaim, CheckedHybridModel};
+use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel};
+use fsl_semantics::CheckedGraph;
 
 use super::{
     ExactInterval, HybridCounterexampleKind, HybridReplayMeter, HybridReplayRefusal, HybridTrace,

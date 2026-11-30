@@ -19,7 +19,7 @@ use serde_json::{json, Value as Json};
 use super::*;
 use crate::check::depth_forms::{binary, boolean, function, int_form, integer_expr, name_expr};
 use crate::check::family::fixtures::{admitted_source, empty_scope, fixture_source, scope_with};
-use crate::check::{CheckedBody, CheckedGraph, PackageDeclarations};
+use crate::check::{CheckedBody, FslCheckedGraph, PackageDeclarations};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
     CompositeDeclaration, FieldDeclaration, TypeEnvironment,
@@ -552,7 +552,7 @@ fn the_type_and_lowering_matches_have_no_catch_all_arm() {
 fn check_under(
     source: RawSourceRef,
     functions: Vec<FunctionDeclaration>,
-) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
     PackageDeclarations {
         functions,
         ..PackageDeclarations::new(
@@ -568,7 +568,9 @@ fn check_under(
     )
 }
 
-fn check(functions: Vec<FunctionDeclaration>) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+fn check(
+    functions: Vec<FunctionDeclaration>,
+) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
     check_under(fixture_source(), functions)
 }
 

@@ -15,6 +15,7 @@
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::{Code, Span};
+use ix_trace_rs::implements;
 
 use crate::value::definition::{DefinitionReference, DefinitionRole};
 use crate::value::layer::HeaderLayer;
@@ -57,6 +58,26 @@ pub enum TemporalProfile {
 }
 
 impl TemporalProfile {
+    /// The source-free temporal profile consumed by evaluator model views.
+    #[implements("FR-400-AC-2")]
+    pub(crate) const fn evaluator_view(self) -> filament_checked::model::temporal::TemporalProfile {
+        match self {
+            Self::EventPositionFalseExtension => {
+                filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+            }
+            Self::FixedSampleFalseExtension => {
+                filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
+            }
+            Self::TimestampedEventFiniteWindow => {
+                filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
+            }
+            Self::InfiniteTrace => {
+                filament_checked::model::temporal::TemporalProfile::InfiniteTrace
+            }
+            Self::Timed => filament_checked::model::temporal::TemporalProfile::Timed,
+        }
+    }
+
     /// Every profile, in enum order.
     pub const ALL: [Self; 5] = [
         Self::EventPositionFalseExtension,

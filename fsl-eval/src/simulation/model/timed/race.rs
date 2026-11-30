@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-253/FR-254: one exact timed race and the ordered tie steps it takes.
 
+use filament_checked::model::probabilistic::DelayDistribution;
+use filament_checked::model::task::Workload;
 use filament_exact::{Identifier, Integer, Rational, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::check::{DelayDistribution, Workload};
 use ix_trace_rs::implements;
 
 use super::window_start::{AtOrigin, WindowStart};
@@ -938,12 +939,12 @@ pub(crate) fn workload_weight(
     operation: &str,
 ) -> Result<Rational, TimedRaceStop> {
     workload
-        .weights()
+        .operations()
         .iter()
         .find(|(candidate, _)| {
             system
                 .system()
-                .operation_text(candidate.declaring(), candidate.name())
+                .operation_text(candidate.declaring().clone(), candidate.name())
                 == Some(operation)
         })
         .map(|(_, weight)| weight.clone())

@@ -320,7 +320,8 @@ pub(crate) fn validate_smt_proof_basis(
             },
         });
     };
-    let horizon = fsl_eval::automaton::bounded_shape(clause).map(|(_, upper, _)| upper);
+    let evaluator_clause = clause.evaluator_view();
+    let horizon = fsl_eval::automaton::bounded_shape(&evaluator_clause).map(|(_, upper, _)| upper);
     if clause.profile() != TemporalProfile::EventPositionFalseExtension
         || !matches!(clause.activation(), Activation::Origin)
         || horizon.is_none_or(|horizon| *depth < horizon)

@@ -1507,6 +1507,15 @@ pub struct RunError {
     pub sources: crate::Sources,
 }
 
+/// The typed cause for native source-header selections rejected by command.
+#[implements("FR-027-AC-7", "FR-110-AC-2")]
+fn native_header_selection_cause(code: Code) -> Option<&'static str> {
+    match code {
+        Code::UnknownLanguage | Code::UnknownEdition => Some("unsupported-selection"),
+        _ => None,
+    }
+}
+
 impl RunError {
     /// Sources admitted while producing this failure (FR-865).
     pub fn sources(&self) -> &crate::Sources {
@@ -1618,7 +1627,7 @@ impl RunError {
                     OutcomeDiagnostic::from_source_diagnostic(&source)
                 } else {
                     OutcomeDiagnostic::new(
-                        None,
+                        native_header_selection_cause(diagnostic.code),
                         diagnostic.code.as_str(),
                         Some(OutcomeLocus::Located {
                             file: diagnostic.path.clone(),

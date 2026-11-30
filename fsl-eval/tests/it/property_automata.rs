@@ -13,6 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::Meter;
+use filament_checked::model::temporal::FormulaNodeId;
 use fsl_eval::automaton::{
     translate, translate_counted, translate_negation, Atom, AtomSymmetry, AutomatonError,
     AutomatonKind, Gba, Letter, Monitor, PropertyAutomaton, StateId,
@@ -21,7 +22,7 @@ use fsl_eval::temporal::{
     evaluate, AtomReading, LetterStop, TemporalLetters, TemporalOutcome, TemporalPosition,
     TemporalTrace,
 };
-use fsl_semantics::check::{FormulaNodeId, SCALAR_LIMITS_UNLIMITED};
+use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 
 use crate::temporal_trace::{fixture, Fixture, EVENT, INFINITE};

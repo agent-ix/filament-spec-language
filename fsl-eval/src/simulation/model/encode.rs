@@ -23,8 +23,8 @@ use quire_canonical::{Encode, Error, Limits, Sink, Writer};
 use serde_json::Value as Json;
 
 use filament_checked::key::DeclarationKey;
-use fsl_semantics::check::{EnumBinding, VariantTypeDeclaration};
 use fsl_semantics::model::state::{ModelState, StateField, StateModel};
+use fsl_semantics::source::{EnumBinding, VariantTypeDeclaration};
 use ix_trace_rs::implements;
 
 pub(super) mod bounded;

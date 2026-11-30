@@ -39,10 +39,10 @@ use std::rc::Rc;
 
 use filament_exact::NodeKey;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
+use fsl_semantics::model::clause_observation::Observation;
+use fsl_semantics::source::{
     CheckedRefinement, CheckedRow, CheckedStateClause, StepClass, StepTarget,
 };
-use fsl_semantics::model::clause_observation::Observation;
 
 use crate::model_subject::ModelSubject;
 use crate::simulation::model::{ModelSystem, SymbolicSubject};
@@ -105,7 +105,7 @@ fn out_of_fragment(clause: &str, form: &'static str) -> SmtEncodingRefusal {
 fn refinement_of<'p>(
     request: &RefinementCertificateRequest<'p>,
 ) -> Result<&'p CheckedRefinement, SmtEncodingRefusal> {
-    use fsl_semantics::check::RefinementV2EncodingError;
+    use fsl_semantics::source::RefinementV2EncodingError;
     let mut failure = None;
     for refinement in request.package.graph().refinements() {
         match refinement.v2_emission() {
@@ -548,7 +548,7 @@ impl Sides<'_, '_> {
     /// rows' definedness, over `from` then `to`.
     fn rule(
         &self,
-        row: &fsl_semantics::check::StepRow,
+        row: &fsl_semantics::source::StepRow,
         application: &Application<'_, '_>,
         (from, to): (&StateCopy, &StateCopy),
     ) -> Result<(Term, Term), SmtEncodingRefusal> {

@@ -589,6 +589,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             _ if error.cause.code() == fsl_foundation::Code::UnknownEdition => {
                 Some("unsupported-selection")
             }
+            RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
             RunCause::AnalyzePackage { cause, .. } => cause.as_deref(),
             RunCause::AnalyzeEmission(cause) => cause.cause(),
             RunCause::Spine(failure) => failure.refusal.cause(),
