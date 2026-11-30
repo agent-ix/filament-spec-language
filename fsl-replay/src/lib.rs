@@ -43,6 +43,21 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+extern crate self as fsl_replay;
+
+#[cfg(test)]
+#[path = "../../fsl-analyze/tests/it/timed_world.rs"]
+mod timed_world;
+
+#[cfg(test)]
+#[allow(
+    dead_code,
+    reason = "private checker tests reuse only concrete timed hand models"
+)]
+#[path = "../../fsl-analyze/tests/it/timed_oracle/models.rs"]
+mod timed_hand_models;
+
 mod admitted;
 mod reference_budget;
 pub use reference_budget::NormalizationReferenceBudget;

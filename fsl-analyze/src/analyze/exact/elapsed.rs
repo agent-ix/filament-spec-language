@@ -84,6 +84,14 @@ fn refute_symbolic(
             )
         }
         Ok(None) => {}
+        // Finite full support can be exponentially larger than its selected
+        // chain. Extraction drops its partial tree on this typed storage stop;
+        // the existing exact subsystem still has to pass every own limit.
+        Err(ProductRefusal::Stopped(ProductStop::Limit {
+            limit:
+                ModelCheckLimit::CertificateMaxWorkingBytes | ModelCheckLimit::ExactProbMaxWitnessPaths,
+            ..
+        })) => {}
         Err(refusal) => return build_refusal(refusal, request.subject),
     }
     let identity = match claim_subject::claim_identity(request.claim) {
@@ -258,8 +266,8 @@ pub(super) fn run(
     let ProbForm::Quantile { q, threshold, .. } = &claim.form else {
         return not_yet();
     };
-    // `<= c` is decided by the transform's minimum over the digital product;
-    // `>= c` by its maximum over the region product, whose `M < c` is strict.
+    // The closed comparison uses the transform's minimum and the strict
+    // comparison its maximum; route admission is established separately.
     let at_least = matches!(threshold, Bound::AtLeast(_));
     if !claim.fairness.is_empty() {
         return not_yet();
@@ -469,6 +477,9 @@ pub(super) fn run(
         Ok(solution) => solution,
         Err(refusal) => return build_refusal(refusal, subject),
     };
+    // Construction-only continuation data is not retained during evidence
+    // materialization; replay independently rebuilds it from the subject.
+    drop(region_analysis);
     let values = solved.values.clone();
     let Some(value) = values.get(start.index()) else {
         return broken();
@@ -500,6 +511,7 @@ pub(super) fn run(
             tamper_witness,
             work: &work,
         };
+        drop(values);
         return refute_symbolic(refutation, &solved, region_route, certificate_scale);
     }
     let values = values

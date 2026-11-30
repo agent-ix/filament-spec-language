@@ -746,7 +746,7 @@ fn action_is(action: &ProductAction, operation: &str) -> bool {
     text.contains(&format!("/{operation}\""))
 }
 
-/// A real parameter-free fixture identity, encoded by the public schedule owner.
+/// A real fixture identity with no non-random arguments, encoded by its public owner.
 fn fixture_action(
     world: &World,
     witness: &ProbabilisticCounterexample,
@@ -1718,5 +1718,320 @@ fn elapsed_region_shared_successor_preserves_last_constant_mean_infimum() {
             is_refuted(&cut),
             "{invariant}: a legal completion at 1.25 ms refutes the 1.5 ms lower bound: {cut:#?}"
         );
+    }
+}
+#[trace("FR-877-AC-9", "FR-202-AC-2", "FR-202-AC-10", "FR-202-AC-15")]
+#[test]
+fn elapsed_region_finite_scheduler_rows_bind_the_unchanged_complete_paths() {
+    let world = skew(&quantile("Interior", "0.4", "<= 1 ms"));
+    let honest = refutation(&world, "Interior", ratio(1, 1));
+    assert!(honest.subsystem.is_none());
+    assert_eq!(
+        honest.paths.len(),
+        2,
+        "the honest policy includes both fair outcomes"
+    );
+    let first = fixture_action(&world, &honest, "first");
+    for mutation in 0..8 {
+        let first = first.clone();
+        let changed = settle_witness_tampered(&world, "Interior", move |witness| {
+            let initial = witness
+                .scheduler
+                .iter()
+                .position(|(key, _)| key == &witness.initial_key)
+                .expect("the honest finite policy selects its initial move");
+            match mutation {
+                0 => witness.scheduler.clear(),
+                1 => {
+                    witness.scheduler.remove(initial);
+                }
+                2 => {
+                    witness.scheduler[initial].1 =
+                        ProbabilisticSchedulerChoice::Deterministic(ProductAction::TerminalStutter)
+                }
+                3 => {
+                    assert!(witness.scheduler.len() > 1);
+                    witness.scheduler.reverse();
+                }
+                4 => {
+                    let duplicate = witness.scheduler[initial].clone();
+                    witness.scheduler.insert(initial + 1, duplicate);
+                }
+                5 => {
+                    // This canonical key claims an idle entry at the bounded,
+                    // nonquiescent initial state. No represented path reaches it.
+                    let mut unrelated: Value =
+                        serde_json::from_slice(witness.initial_key.as_bytes())
+                            .expect("initial key");
+                    unrelated[4][1][6] = json!("idle-entry");
+                    let unrelated = fsl_replay::ProbabilityProductKey::from_canonical_bytes(
+                        serde_json::to_vec(&unrelated).expect("canonical key"),
+                    );
+                    assert!(witness.scheduler.iter().all(|(key, _)| key != &unrelated));
+                    let choice = witness.scheduler[initial].1.clone();
+                    witness.scheduler.push((unrelated, choice));
+                    witness
+                        .scheduler
+                        .sort_by(|left, right| left.0.cmp(&right.0));
+                }
+                6 => {
+                    let ProbabilisticSchedulerChoice::Deterministic(action) =
+                        &witness.scheduler[initial].1
+                    else {
+                        panic!("the honest offered row is deterministic");
+                    };
+                    witness.scheduler[initial].1 =
+                        ProbabilisticSchedulerChoice::Randomized(vec![(
+                            action.clone(),
+                            ratio(1, 1),
+                        )]);
+                }
+                7 => {
+                    // First is enabled at time zero, but the refuting paths
+                    // delay to an interior t before taking that fair draw.
+                    assert_ne!(
+                        witness.scheduler[initial].1,
+                        ProbabilisticSchedulerChoice::Deterministic(first.clone())
+                    );
+                    witness.scheduler[initial].1 =
+                        ProbabilisticSchedulerChoice::Deterministic(first.clone());
+                }
+                _ => unreachable!("eight scheduler-only mutations"),
+            }
+        });
+        if mutation == 7 {
+            parity(&changed);
+        } else {
+            structural_refusal(&changed);
+        }
+    }
+}
+
+#[trace("FR-877-AC-9", "FR-202-AC-2", "FR-202-AC-10")]
+#[test]
+fn elapsed_region_finite_workload_scheduler_binds_the_full_weighted_kernel() {
+    let world = weighted_completions(&workload_quantile("Weighted", "0.3", "<= 1 ms"));
+    let honest = refutation(&world, "Weighted", ratio(3, 4));
+    assert!(honest.subsystem.is_none());
+    assert_eq!(
+        honest.paths.len(),
+        2,
+        "both weighted identity outcomes are represented"
+    );
+    let late = fixture_action(&world, &honest, "chooseLate");
+    for mutation in 0..3 {
+        let late = late.clone();
+        let changed = settle_witness_tampered(&world, "Weighted", move |witness| {
+            let branch = witness
+                .scheduler
+                .iter()
+                .position(|(_, choice)| {
+                    matches!(choice,
+                ProbabilisticSchedulerChoice::Deterministic(action)
+                    if action_is(action, "chooseEarly") || action_is(action, "chooseLate"))
+                })
+                .expect("the workload resolves its weighted branch");
+            assert!(matches!(
+                witness.scheduler[branch].1,
+                ProbabilisticSchedulerChoice::Deterministic(ProductAction::WorkloadResolve { .. })
+            ));
+            match mutation {
+                0 => witness.scheduler.clear(),
+                1 => {
+                    witness.scheduler[branch].1 =
+                        ProbabilisticSchedulerChoice::Deterministic(late.clone())
+                }
+                2 => {
+                    let ProbabilisticSchedulerChoice::Deterministic(
+                        ProductAction::WorkloadResolve { delay, .. },
+                    ) = &mut witness.scheduler[branch].1
+                    else {
+                        panic!("the workload's complete kernel");
+                    };
+                    *delay = delay.checked_add(1).expect("the fixture's zero delay fits");
+                }
+                _ => unreachable!("three scheduler-only mutations"),
+            }
+        });
+        structural_refusal(&changed);
+    }
+}
+
+/// A fair draw has distinct Boolean states, then join restores the same
+/// complete model/clock/measure key on both positive-probability histories.
+fn reconvergent_policy(claims: &str) -> World {
+    let mut package: Value = serde_json::from_slice(&timed_world::document(
+        &["x"],
+        &[
+            ("first", &["phase", "inflight", "x"]),
+            ("draw", &["phase", "retried"]),
+            ("join", &["phase", "retried"]),
+            ("finish", &["late"]),
+            ("miss", &["phase"]),
+        ],
+    ))
+    .expect("JSON");
+    parameter(&mut package, "draw", "lost", "ix://filament/native/Boolean");
+    model(&serde_json::to_vec(&package).expect("package"),
+        "pre First using v on M::Call::first { self.phase = 0 and not self.inflight and self.x >= 1 ms }\n\
+         post Started using v on M::Call::first { self.phase = 1 and self.inflight = true and self.x = 0 ms }\n\
+         pre Draw using v on M::Call::draw { self.phase = 1 }\n\
+         post Drawn using v on M::Call::draw { self.phase = 2 and self.retried = lost }\n\
+         random M::Call::draw(lost) ~ { true: 1, false: 1 };\n\
+         pre Join using v on M::Call::join { self.phase = 2 }\n\
+         post Joined using v on M::Call::join { self.phase = 3 and self.retried = false }\n\
+         pre Finish using v on M::Call::finish { self.phase = 3 and not self.late }\n\
+         post Finished using v on M::Call::finish { self.late = true }\n\
+         pre Miss using v on M::Call::miss { self.phase = 3 and not self.late }\n\
+         post Missed using v on M::Call::miss { self.phase = 0 }\n\
+         time invariant Before when { self.phase = 0 and not self.inflight } { self.x <= 1 ms }\n\
+         time invariant Urgent when { self.phase > 0 and not self.late } { self.x <= 0 ms }\n",
+        claims,
+    )
+}
+
+#[trace("FR-877-AC-9", "FR-202-AC-10", "FR-202-AC-15")]
+#[test]
+fn elapsed_region_finite_reconvergent_histories_share_one_full_key_policy_row() {
+    let world = reconvergent_policy(&quantile("Miss", "0.5", "<= 1 ms"));
+    let honest = refutation(&world, "Miss", ratio(1, 1));
+    assert!(honest.subsystem.is_none());
+    assert_eq!(honest.paths.len(), 2);
+    let joined = honest
+        .paths
+        .iter()
+        .map(|path| {
+            path.steps
+                .iter()
+                .find(|step| {
+                    step.action
+                        .as_ref()
+                        .is_some_and(|action| action.operation.contains("Call/join"))
+                })
+                .expect("each fair history rejoins")
+                .post_key
+                .clone()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        joined[0], joined[1],
+        "the histories rejoin at the same full key, including clocks and phase"
+    );
+    let finish = fixture_action(&world, &honest, "finish");
+    let joined = joined[0].clone();
+    let changed = settle_witness_tampered(&world, "Miss", move |witness| {
+        let row = witness
+            .scheduler
+            .iter_mut()
+            .find(|(key, _)| key == &joined)
+            .expect("the common full key has one offered policy row");
+        assert!(
+            matches!(&row.1, ProbabilisticSchedulerChoice::Deterministic(action) if action_is(action, "miss"))
+        );
+        // Finish is a legal enabled choice with M=0. The untouched paths
+        // instead choose miss on both histories and then censor with mass 1.
+        row.1 = ProbabilisticSchedulerChoice::Deterministic(finish.clone());
+    });
+    parity(&changed);
+}
+
+#[trace("FR-877-AC-9", "FR-877-AC-10")]
+#[test]
+fn elapsed_region_finite_tree_storage_limit_falls_back_to_checked_compact_subsystem() {
+    const STAGES: usize = 12;
+    const STORAGE_BYTES: u64 = 1 << 20;
+    let mut names = Vec::new();
+    for stage in 0..STAGES {
+        names.push(format!("draw_{stage}"));
+        names.push(format!("join_{stage}"));
+    }
+    let mut operations: Vec<(&str, &[&str])> = Vec::new();
+    for (index, name) in names.iter().enumerate() {
+        let modifies: &[&str] = if index + 1 == names.len() {
+            &["phase", "retried", "late"]
+        } else {
+            &["phase", "retried"]
+        };
+        operations.push((name, modifies));
+    }
+    let mut package: Value =
+        serde_json::from_slice(&timed_world::document(&["x"], &operations)).expect("JSON");
+    // The shared fixture's Phase is bounded 0..3. This finite model needs
+    // 0..24; document_unbounded instead adds a non-random Integer argument.
+    let maximum = package["types"][0]["constraints"]
+        .as_array_mut()
+        .expect("Phase constraints")
+        .iter_mut()
+        .find(|constraint| constraint["keyword"] == "max")
+        .expect("Phase maximum");
+    maximum["operands"]["value"] = json!((2 * STAGES).to_string());
+    let mut body =
+        String::from("time invariant Urgent when { not self.late } { self.x <= 0 ms }\n");
+    for stage in 0..STAGES {
+        let draw = format!("draw_{stage}");
+        let join = format!("join_{stage}");
+        parameter(&mut package, &draw, "coin", "ix://filament/native/Boolean");
+        let even = stage * 2;
+        let odd = even + 1;
+        let next = odd + 1;
+        let completed = if stage + 1 == STAGES {
+            " and self.late = true"
+        } else {
+            ""
+        };
+        body.push_str(&format!(
+            "pre Draw{stage} using v on M::Call::{draw} {{ self.phase = {even} }}\n\
+             post Drawn{stage} using v on M::Call::{draw} {{ self.phase = {odd} and self.retried = coin }}\n\
+             random M::Call::{draw}(coin) ~ {{ true: 1, false: 1 }};\n\
+             pre Join{stage} using v on M::Call::{join} {{ self.phase = {odd} }}\n\
+             post Joined{stage} using v on M::Call::{join} {{ self.phase = {next} and self.retried = false{completed} }}\n"
+        ));
+    }
+    let claims = measured_quantile(
+        "Tree",
+        "0.5",
+        "<= rational(-1, 1) ms",
+        "elapsed from holds(not c.late) until holds(c.late) within 1 ms",
+    );
+    let world = model(
+        &serde_json::to_vec(&package).expect("package"),
+        &body,
+        &claims,
+    );
+    let mut exact_limits = super::request(&world, "Tree").limits;
+    exact_limits.document.storage_bytes = STORAGE_BYTES;
+    exact_limits.model.limits.max_states = 4096;
+    exact_limits.model.limits.max_transitions = 65_536;
+    exact_limits.max_witness_paths = 1_000_000;
+    exact_limits.max_iterations = 1_000_000;
+    // The real graph rejoins after each fair draw: 37 logical states,
+    // but 4096 complete paths of 24 steps. One MiB admits the graph and
+    // compact exact evidence, while bounding full-support tree extraction.
+    let record = settle_limited(&world, "Tree", |limits| *limits = exact_limits);
+    assert!(is_refuted(&record), "{record:#?}");
+    let reproduced = record
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("the compact refutation was independently reproduced");
+    assert_eq!(*reproduced.mass(), ratio(1, 1));
+    let witness = reproduced.evidence();
+    assert!(
+        witness.paths.is_empty(),
+        "the over-budget tree is not retained as concrete paths"
+    );
+    let doc = subsystem(witness);
+    assert_eq!(doc["kind"], "exact");
+    assert_eq!(doc["objective"]["timed"]["form"], "elapsed-quantile");
+    let checked =
+        world
+            .checker()
+            .replay_witness(&witness.item, witness, &exact_limits, &Cancel::new());
+    match checked {
+        Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(token)) => {
+            assert_eq!(*token.mass(), ratio(1, 1));
+        }
+        other => {
+            panic!("compact evidence must replay within the same storage allowance: {other:?}")
+        }
     }
 }

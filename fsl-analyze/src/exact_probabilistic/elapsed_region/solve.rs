@@ -3,7 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use filament_exact::{Cancel, Charge, ChargePoint, Integer, Meter, Rational, WorkScope};
+use filament_exact::{
+    Cancel, Charge, ChargePoint, Identifier, Integer, Meter, Rational, Value, WorkScope,
+};
 use fsl_eval::simulation::model::ClauseOutcome;
 use fsl_replay::ModelCheckLimit;
 use ix_trace_rs::implements;
@@ -33,9 +35,6 @@ impl Solution {
         cancel: &Cancel,
         work: &WorkScope,
     ) -> Result<Option<super::super::super::ProducedWitness>, ProductRefusal> {
-        if self.cyclic_only {
-            return Ok(None);
-        }
         use super::super::super::{ProbStateId, ProducedPath, ProducedStep, ProducedWitness};
         let mut budget = Budget {
             meter: work.meter(),
@@ -43,6 +42,60 @@ impl Solution {
             bits: limits.max_rational_bits,
             bytes: limits.document.storage_bytes,
         };
+        budget.step()?;
+        if self.cyclic_only {
+            return Ok(None);
+        }
+        if limits.max_witness_paths == 0 {
+            return Err(ProductRefusal::Stopped(ProductStop::Limit {
+                limit: ModelCheckLimit::ExactProbMaxWitnessPaths,
+                value: 0,
+            }));
+        }
+        let mut storage = PathStorage {
+            used: 0,
+            limit: limits.document.storage_bytes,
+        };
+        storage.items::<super::super::ProbKey>(product.states.len())?;
+        storage.items::<super::super::ProbEdge>(product.edges.len())?;
+        storage.items::<Rational>(self.values.len())?;
+        for value in &self.values {
+            budget.step()?;
+            storage.reserve(rational_bound_bytes(value.max_part_bits()))?;
+        }
+        for state in &product.states {
+            budget.step()?;
+            storage.reserve(state.model.capacity())?;
+            if let Some(key) = &state.certificate_state {
+                storage.reserve(key.as_bytes().len().saturating_mul(2))?;
+            }
+        }
+        for edge in &product.edges {
+            budget.step()?;
+            storage.reserve(step_storage(
+                &edge.choice,
+                edge.draw.as_deref(),
+                &edge.probability,
+                &edge.elapsed,
+                &edge.rewards,
+            ))?;
+            if let Some(identity) = &edge.action {
+                storage.reserve(identity_storage(identity))?;
+            }
+        }
+        storage.items::<(usize, ProductAction)>(self.recipe.len())?;
+        for (_, action) in &self.recipe {
+            budget.step()?;
+            let Some(bytes) = action_storage(action) else {
+                return Ok(None);
+            };
+            storage.reserve(bytes)?;
+        }
+        // This covers the maps, adjacency, SCC work lists and their tree/Vec
+        // bookkeeping. Keep reservations until extraction returns, including
+        // transient prefixes that have left the frontier.
+        storage.items::<usize>(product.states.len().saturating_mul(128))?;
+        storage.items::<usize>(product.edges.len().saturating_mul(8))?;
         let selected: BTreeMap<_, _> = self
             .recipe
             .iter()
@@ -85,7 +138,14 @@ impl Solution {
             .ok_or_else(|| fault("elapsed-witness-initial"))?
             .2
             .index();
-        let mut queue = vec![(start, Vec::<ProducedStep>::new(), one())];
+        type Frame = (usize, Vec<ProducedStep>, Rational);
+        storage.items::<Frame>(1)?;
+        storage.reserve(rational_bound_bytes(1))?;
+        let mut queue = Vec::new();
+        queue
+            .try_reserve_exact(1)
+            .map_err(|_| allocation_refusal())?;
+        queue.push((start, Vec::<ProducedStep>::new(), one()));
         let mut paths = Vec::new();
         while let Some((state, steps, probability)) = queue.pop() {
             budget.step()?;
@@ -96,6 +156,10 @@ impl Solution {
                         value: limits.max_witness_paths,
                     }));
                 }
+                storage.items::<ProducedPath>(1)?;
+                paths
+                    .try_reserve_exact(1)
+                    .map_err(|_| allocation_refusal())?;
                 paths.push(ProducedPath { steps, probability });
                 continue;
             }
@@ -105,7 +169,55 @@ impl Solution {
             for edge in product.outgoing(ProbStateId(state)).iter().filter(|edge| {
                 !edge.probability.is_zero() && super::super::same_action(&edge.choice, action)
             }) {
-                let mut path = steps.clone();
+                budget.step()?;
+                let mut bytes = step_storage(
+                    &edge.choice,
+                    edge.draw.as_deref(),
+                    &edge.probability,
+                    &edge.elapsed,
+                    &edge.rewards,
+                );
+                for step in &steps {
+                    budget.step()?;
+                    bytes = bytes.saturating_add(step_storage(
+                        &step.action,
+                        step.draw.as_deref(),
+                        &step.probability,
+                        &step.elapsed,
+                        &step.rewards,
+                    ));
+                }
+                // Reserve the entire owned prefix and the product's unreduced
+                // scalar upper bound before either multiplication or copying.
+                storage.reserve(bytes)?;
+                storage.reserve(rational_bound_bytes(
+                    probability
+                        .max_part_bits()
+                        .saturating_add(edge.probability.max_part_bits()),
+                ))?;
+                storage.items::<Frame>(1)?;
+                let mass = probability.mul(&edge.probability);
+                budget.value(&mass)?;
+                let mut path = Vec::new();
+                path.try_reserve_exact(steps.len().saturating_add(1))
+                    .map_err(|_| allocation_refusal())?;
+                for step in &steps {
+                    budget.copy(step_storage(
+                        &step.action,
+                        step.draw.as_deref(),
+                        &step.probability,
+                        &step.elapsed,
+                        &step.rewards,
+                    ))?;
+                    path.push(step.clone());
+                }
+                budget.copy(step_storage(
+                    &edge.choice,
+                    edge.draw.as_deref(),
+                    &edge.probability,
+                    &edge.elapsed,
+                    &edge.rewards,
+                ))?;
                 path.push(ProducedStep {
                     action: edge.choice.clone(),
                     draw: edge.draw.clone(),
@@ -114,20 +226,125 @@ impl Solution {
                     to: edge.to,
                     rewards: edge.rewards.clone(),
                 });
-                let mass = probability.mul(&edge.probability);
-                budget.value(&mass)?;
+                queue
+                    .try_reserve_exact(1)
+                    .map_err(|_| allocation_refusal())?;
                 queue.push((edge.to.index(), path, mass));
             }
         }
-        Ok(Some(ProducedWitness {
-            entries: self
-                .recipe
-                .iter()
-                .map(|(state, action)| (ProbStateId(*state), action.clone()))
-                .collect(),
-            paths,
-        }))
+        storage.items::<(ProbStateId, ProductAction)>(self.recipe.len())?;
+        let mut entries = Vec::new();
+        entries
+            .try_reserve_exact(self.recipe.len())
+            .map_err(|_| allocation_refusal())?;
+        for (state, action) in &self.recipe {
+            let bytes =
+                action_storage(action).ok_or_else(|| fault("elapsed-finite-action-storage"))?;
+            storage.reserve(bytes)?;
+            budget.copy(bytes)?;
+            entries.push((ProbStateId(*state), action.clone()));
+        }
+        Ok(Some(ProducedWitness { entries, paths }))
     }
+}
+
+/// Conservative reservations cover both retained output and transient copies.
+/// Keeping a reservation after a frame is dropped never understates live use.
+struct PathStorage {
+    used: u64,
+    limit: u64,
+}
+
+impl PathStorage {
+    fn reserve(&mut self, bytes: usize) -> Result<(), ProductRefusal> {
+        let next = u64::try_from(bytes)
+            .ok()
+            .and_then(|bytes| self.used.checked_add(bytes));
+        let Some(next) = next.filter(|next| *next <= self.limit) else {
+            return Err(ProductRefusal::Stopped(ProductStop::Limit {
+                limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+                value: self.limit,
+            }));
+        };
+        self.used = next;
+        Ok(())
+    }
+
+    fn items<T>(&mut self, count: usize) -> Result<(), ProductRefusal> {
+        self.reserve(count.saturating_mul(std::mem::size_of::<T>()))
+    }
+}
+
+fn allocation_refusal() -> ProductRefusal {
+    ProductRefusal::Expansion(fsl_eval::simulation::ExpansionStop {
+        cause: filament_semantic_value::catalog::CatalogCode::new(
+            "resource_exhausted",
+            "allocation-failed",
+        ),
+        limit: None,
+    })
+}
+
+fn rational_bound_bytes(bits: u64) -> usize {
+    usize::try_from(bits.div_ceil(64).saturating_mul(16)).unwrap_or(usize::MAX)
+}
+
+fn action_storage(action: &ProductAction) -> Option<usize> {
+    let identity = match action {
+        ProductAction::Identity(identity) | ProductAction::WorkloadResolve { identity, .. } => {
+            identity
+        }
+        ProductAction::TerminalStutter
+        | ProductAction::UnitDelay
+        | ProductAction::EnterIdleTail => return Some(0),
+        _ => return None,
+    };
+    Some(identity_storage(identity))
+}
+
+fn identity_storage(identity: &fsl_eval::simulation::model::ScheduledIdentity) -> usize {
+    // Universe node payloads are Arc-backed; cloning adds the Box slot only.
+    // Effective declaration chains, object text and argument values are owned.
+    let chain = identity.receiver.object_type().owner_chain();
+    let mut bytes = identity
+        .operation
+        .len()
+        .saturating_add(std::mem::size_of::<filament_exact::NodeKey>())
+        .saturating_add(identity.receiver.object().as_str().len())
+        .saturating_add(std::mem::size_of_val(chain))
+        .saturating_add(std::mem::size_of_val(identity.arguments.as_slice()));
+    for original in chain {
+        bytes = bytes
+            .saturating_add(original.package().len())
+            .saturating_add(original.node().len());
+    }
+    for value in &identity.arguments {
+        bytes = bytes.saturating_add(value.retained_bytes());
+    }
+    bytes
+}
+
+fn step_storage(
+    action: &ProductAction,
+    draw: Option<&[Value]>,
+    probability: &Rational,
+    elapsed: &Rational,
+    rewards: &[(Identifier, Value)],
+) -> usize {
+    let mut bytes = std::mem::size_of::<super::super::super::ProducedStep>()
+        .saturating_add(action_storage(action).unwrap_or(usize::MAX))
+        .saturating_add(rational_bound_bytes(probability.max_part_bits()))
+        .saturating_add(rational_bound_bytes(elapsed.max_part_bits()))
+        .saturating_add(std::mem::size_of_val(rewards));
+    for value in draw.into_iter().flatten() {
+        bytes = bytes.saturating_add(value.retained_bytes());
+    }
+    for (name, value) in rewards {
+        bytes = bytes
+            .saturating_add(name.as_str().len())
+            .saturating_add(value.retained_bytes());
+    }
+    bytes
 }
 
 struct Budget<'a> {
@@ -140,11 +357,23 @@ struct Budget<'a> {
 impl Budget<'_> {
     #[implements("FR-877-AC-10")]
     fn step(&mut self) -> Result<(), ProductRefusal> {
-        if let Some(cause) = self.cancel.tripped() {
-            return Err(ProductRefusal::Stopped(ProductStop::Cancelled(cause)));
+        if self.cancel.poll() {
+            if let Some(cause) = self.cancel.tripped() {
+                return Err(ProductRefusal::Stopped(ProductStop::Cancelled(cause)));
+            }
         }
         self.meter
             .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::one()))
+            .map_err(|error| ProductRefusal::PredicateRefused(ClauseOutcome::Incomplete(error)))
+    }
+
+    fn copy(&mut self, bytes: usize) -> Result<(), ProductRefusal> {
+        self.step()?;
+        self.meter
+            .charge(
+                Charge::new(ChargePoint::GraphEdge)
+                    .work(Integer::from(u64::try_from(bytes).unwrap_or(u64::MAX))),
+            )
             .map_err(|error| ProductRefusal::PredicateRefused(ClauseOutcome::Incomplete(error)))
     }
 
@@ -616,4 +845,172 @@ pub(crate) fn solve(
         witness_states,
         tight_activates,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::exact_probabilistic::ProbBuild;
+    use crate::{timed_hand_models, timed_world::World};
+    use filament_exact::{CancelCause, MeterLimits};
+    use fsl_eval::simulation::model::TimedSystem;
+    use ix_trace_rs::trace;
+
+    fn ratio(n: i64, d: i64) -> Rational {
+        Rational::new(n.into(), d.into()).expect("positive denominator")
+    }
+
+    fn fixture(form: &str) -> World {
+        timed_hand_models::skew(&timed_hand_models::every(
+            "Probe",
+            &format!(
+                "quantile 0.5 of (elapsed from holds(c.inflight) until holds(c.late) within 4 ms) {form}"
+            ),
+        ))
+    }
+
+    fn built(
+        world: &World,
+        cancel: &Cancel,
+    ) -> (ProbProduct, Option<Analysis>, ExactProbLimits, WorkScope) {
+        let system = world.system();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Probe")
+            .expect("claim");
+        let timed = TimedSystem::new(&system, &claim.subject.alias).expect("named dense time");
+        let mut limits = ExactProbLimits::default();
+        limits.model.limits.max_states = 16_384;
+        limits.model.limits.max_transitions = 131_072;
+        limits.document.storage_bytes = 256 << 20;
+        let work = WorkScope::new(system.meter_limits());
+        let (built, analysis) = super::super::build(&system, timed, claim, &limits, cancel, true)
+            .expect("the actual producer regions close");
+        let ProbBuild::Built(product) = built else {
+            panic!("complete product")
+        };
+        (product, analysis, limits, work)
+    }
+
+    #[trace("FR-877-AC-7")]
+    #[test]
+    fn producer_skew_derives_all_six_raw_cdf_extrema() {
+        let half = ratio(1, 2);
+        for (form, lower, upper) in [
+            ("<= 1 ms", zero(), half.clone()),
+            ("<= 1.5 ms", half.clone(), one()),
+            (">= 1.5 ms", zero(), half.clone()),
+        ] {
+            let world = fixture(form);
+            let cancel = Cancel::new();
+            let (product, analysis, limits, work) = built(&world, &cancel);
+            assert!(
+                product.decided.iter().all(|(at, _)| matches!(
+                    product.states[at.index()].monitor,
+                    Some(MonitorState::Measure {
+                        phase: MeasurePhase::Complete,
+                        ..
+                    })
+                )),
+                "every terminal in this hand subject activates and completes"
+            );
+            let start = product.initial[0].2.index();
+            for (maximum, expected) in [(false, lower), (true, upper)] {
+                let solution = solve(
+                    &product,
+                    &half,
+                    maximum,
+                    analysis.as_ref(),
+                    &limits,
+                    &cancel,
+                    &work,
+                )
+                .expect("the exact producer solver prices either objective");
+                // Every proper policy has activation mass 1 on this acyclic
+                // subject, so undoing the legitimate q=.5 shift gives its CDF.
+                assert_eq!(
+                    solution.values[start].add(&half),
+                    expected,
+                    "{form}, maximum={maximum}"
+                );
+            }
+        }
+    }
+
+    #[trace("FR-877-AC-9", "FR-877-AC-10")]
+    #[test]
+    fn finite_paths_reserves_working_storage_before_materializing_a_tree() {
+        let world = fixture("<= 1 ms");
+        let cancel = Cancel::new();
+        let (product, analysis, mut limits, work) = built(&world, &cancel);
+        let solution = solve(
+            &product,
+            &ratio(1, 2),
+            false,
+            analysis.as_ref(),
+            &limits,
+            &cancel,
+            &work,
+        )
+        .expect("the hand minimum refutes");
+        let honest = solution
+            .finite_paths(&product, &limits, &cancel, &work)
+            .expect("the full tree fits")
+            .expect("acyclic selected policy");
+        assert_eq!(honest.paths.len(), 2);
+        assert_eq!(
+            honest
+                .paths
+                .iter()
+                .fold(zero(), |mass, path| mass.add(&path.probability)),
+            one()
+        );
+        limits.document.storage_bytes = 1;
+        assert!(matches!(
+            solution.finite_paths(&product, &limits, &cancel, &work),
+            Err(ProductRefusal::Stopped(ProductStop::Limit {
+                limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+                value: 1
+            }))
+        ));
+        // The graph/solution were constructed before this deliberately smaller
+        // evidence allowance, so the failure belongs to finite extraction.
+    }
+
+    #[trace("FR-877-AC-10")]
+    #[test]
+    fn finite_paths_preserves_cancellation_and_work_limits() {
+        let world = fixture("<= 1 ms");
+        let cancel = Cancel::new();
+        let (product, analysis, limits, work) = built(&world, &cancel);
+        let solution = solve(
+            &product,
+            &ratio(1, 2),
+            false,
+            analysis.as_ref(),
+            &limits,
+            &cancel,
+            &work,
+        )
+        .expect("the hand minimum refutes");
+        cancel.cancel(CancelCause::Requested);
+        assert!(matches!(
+            solution.finite_paths(&product, &limits, &cancel, &work),
+            Err(ProductRefusal::Stopped(ProductStop::Cancelled(
+                CancelCause::Requested
+            )))
+        ));
+        let work = WorkScope::new(MeterLimits {
+            work_units: 1,
+            ..MeterLimits::default()
+        });
+        assert!(matches!(
+            solution.finite_paths(&product, &limits, &Cancel::new(), &work),
+            Err(ProductRefusal::PredicateRefused(ClauseOutcome::Incomplete(
+                _
+            )))
+        ));
+    }
 }

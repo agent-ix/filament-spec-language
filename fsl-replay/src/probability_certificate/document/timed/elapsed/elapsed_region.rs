@@ -2474,6 +2474,69 @@ impl Context<'_, '_, '_> {
     }
 }
 
+/// Bind finite evidence to its offered deterministic full-product policy.
+fn finite_scheduler<'a>(
+    ctx: &mut Context<'_, '_, '_>,
+    graph: &Network,
+    keys: &BTreeMap<&ProbabilityProductKey, usize>,
+    rows: &'a [(ProbabilityProductKey, crate::ProbabilisticSchedulerChoice)],
+) -> Result<BTreeMap<usize, &'a ProductAction>, crate::ProbabilityWitnessError> {
+    use crate::{ProbabilisticSchedulerChoice, ProbabilityWitnessError as WError};
+    // The lookup and the replay's used-key set borrow all variable payloads.
+    ctx.retain(rows.len().saturating_mul(128))?;
+    let mut previous = None;
+    let mut scheduler = BTreeMap::new();
+    for (key, offered) in rows {
+        ctx.work(1)?;
+        if previous.is_some_and(|old| old >= key) {
+            return Err(WError::Refused);
+        }
+        previous = Some(key);
+        let ProbabilisticSchedulerChoice::Deterministic(action) = offered else {
+            return Err(WError::Refused);
+        };
+        let owner = *keys.get(key).ok_or(WError::Refused)?;
+        if graph.rewards[owner].is_some() {
+            return Err(WError::Refused);
+        }
+        let kind = match ctx.claim.scheduler {
+            fsl_semantics::check::ProbScheduler::Every => matches!(
+                action,
+                ProductAction::Identity(_)
+                    | ProductAction::UnitDelay
+                    | ProductAction::EnterIdleTail
+            ),
+            // The policy selects the weighted kernel, not one of its
+            // randomly selected semantic operation identities.
+            fsl_semantics::check::ProbScheduler::Workload(_) => matches!(
+                action,
+                ProductAction::WorkloadResolve { .. }
+                    | ProductAction::UnitDelay
+                    | ProductAction::EnterIdleTail
+            ),
+        };
+        if !kind {
+            return Err(WError::Refused);
+        }
+        let mut kernel: Option<&Action> = None;
+        for candidate in &graph.actions[owner] {
+            ctx.work(1)?;
+            if candidate.name != *action && !candidate.aliases.contains(action) {
+                continue;
+            }
+            ctx.work(candidate.edges.len())?;
+            if kernel.is_some_and(|first| first.edges != candidate.edges) {
+                return Err(WError::Refused);
+            }
+            kernel = Some(candidate);
+        }
+        if kernel.is_none() || scheduler.insert(owner, action).is_some() {
+            return Err(WError::Refused);
+        }
+    }
+    Ok(scheduler)
+}
+
 /// Replay a complete concrete prefix tree, selecting before each random draw.
 #[implements(
     "FR-877-AC-2",
@@ -2522,6 +2585,14 @@ pub(super) fn replay_paths(
     if ctx.given {
         return Ok(Replay::Parity);
     }
+    let keys = graph
+        .keys
+        .iter()
+        .enumerate()
+        .map(|(at, key)| (key, at))
+        .collect::<BTreeMap<_, _>>();
+    let scheduler = finite_scheduler(&mut ctx, &graph, &keys, &witness.scheduler)?;
+    let mut used = BTreeSet::new();
     let steps = witness.paths.iter().try_fold(0_usize, |n, p| {
         n.checked_add(p.steps.len()).ok_or(WError::Refused)
     })?;
@@ -2554,12 +2625,6 @@ pub(super) fn replay_paths(
             .collect::<Vec<_>>(),
         one(),
     )];
-    let keys = graph
-        .keys
-        .iter()
-        .enumerate()
-        .map(|(at, key)| (key, at))
-        .collect::<BTreeMap<_, _>>();
     let maximum = matches!(ctx.query.bound, Bound::AtLeast(_));
     let mut value = zero();
     let mut activation = zero();
@@ -2616,6 +2681,13 @@ pub(super) fn replay_paths(
         if legal.iter().any(|a| a.edges != selected.edges) {
             return Ok(Replay::Parity);
         }
+        let offered = scheduler.get(&current.node).ok_or(WError::Refused)?;
+        // Reconvergent histories keep their separate draw mass, but every
+        // visit to this full key obeys the same supplied policy row.
+        if **offered != step.choice {
+            return Ok(Replay::Parity);
+        }
+        used.insert(current.node);
         match &step.choice {
             ProductAction::UnitDelay | ProductAction::EnterIdleTail => {
                 let tail = step.choice == ProductAction::EnterIdleTail;
@@ -2793,6 +2865,9 @@ pub(super) fn replay_paths(
             _ => return Ok(Replay::Parity),
         }
     }
+    if used.len() != scheduler.len() {
+        return Err(WError::Refused);
+    }
     if if maximum {
         value < zero() || activation.is_zero()
     } else {
@@ -2813,6 +2888,180 @@ mod tests {
 
     fn ratio(n: i64, d: i64) -> Rational {
         Rational::new(n.into(), d.into()).expect("positive denominator")
+    }
+
+    /// Select an extremal policy on this hand model's acyclic quotient, then
+    /// price that policy with the real independent signed-chain solver.
+    fn skew_policy_value(
+        ctx: &mut Context<'_, '_, '_>,
+        quotient: &Quotient,
+        maximum: bool,
+    ) -> Rational {
+        let mut remaining = (0..quotient.nodes.len()).collect::<BTreeSet<_>>();
+        let mut policy = vec![0; quotient.nodes.len()];
+        let mut values = vec![zero(); quotient.nodes.len()];
+        while !remaining.is_empty() {
+            ctx.work(remaining.len())
+                .expect("the hand graph fits work limits");
+            let ready = remaining
+                .iter()
+                .copied()
+                .filter(|at| {
+                    let node = &quotient.nodes[*at];
+                    node.reward.is_some()
+                        || node.choices.iter().all(|choice| {
+                            choice
+                                .edges
+                                .iter()
+                                .all(|(to, p)| p.is_zero() || !remaining.contains(to))
+                        })
+                })
+                .collect::<Vec<_>>();
+            assert!(!ready.is_empty(), "the skew hand quotient is acyclic");
+            for at in ready {
+                let node = &quotient.nodes[at];
+                if let Some(reward) = &node.reward {
+                    values[at] = reward.clone();
+                } else {
+                    let mut best: Option<(usize, Rational)> = None;
+                    for (index, choice) in node.choices.iter().enumerate() {
+                        let value = ctx
+                            .expected(&choice.edges, &values)
+                            .expect("exact signed hand expectation");
+                        if best.as_ref().is_none_or(|(_, old)| {
+                            if maximum {
+                                value > *old
+                            } else {
+                                value < *old
+                            }
+                        }) {
+                            best = Some((index, value));
+                        }
+                    }
+                    let (choice, value) =
+                        best.expect("each nonterminal quotient state has a choice");
+                    policy[at] = choice;
+                    values[at] = value;
+                }
+                remaining.remove(&at);
+            }
+        }
+        let mut reached = BTreeSet::from([quotient.initial]);
+        let mut pending = vec![quotient.initial];
+        while let Some(at) = pending.pop() {
+            let node = &quotient.nodes[at];
+            if node.reward.is_some() {
+                continue;
+            }
+            for (to, p) in &node.choices[policy[at]].edges {
+                if !p.is_zero() && reached.insert(*to) {
+                    pending.push(*to);
+                }
+            }
+        }
+        let signed = solve(ctx, quotient, &policy, &reached, |_, node| {
+            node.reward.clone().expect("chain boundary is terminal")
+        })
+        .expect("real checker quotient solve");
+        assert_eq!(signed[quotient.initial], values[quotient.initial]);
+        let activation = solve(ctx, quotient, &policy, &reached, |_, node| {
+            if node.activated {
+                one()
+            } else {
+                zero()
+            }
+        })
+        .expect("real checker activation-mass solve");
+        assert_eq!(activation[quotient.initial], one());
+        signed[quotient.initial].add(&ctx.query.q)
+    }
+
+    #[trace("FR-877-AC-7")]
+    #[test]
+    fn checker_skew_derives_all_six_raw_cdf_extrema() {
+        use crate::timed_hand_models::{every, skew};
+        let measure = "elapsed from holds(c.inflight) until holds(c.late) within 4 ms";
+        let claims = [
+            every("ClosedOne", &format!("quantile 0.5 of ({measure}) <= 1 ms")),
+            every(
+                "ClosedHalf",
+                &format!("quantile 0.5 of ({measure}) <= 1.5 ms"),
+            ),
+            every(
+                "StrictHalf",
+                &format!("quantile 0.5 of ({measure}) >= 1.5 ms"),
+            ),
+        ]
+        .concat();
+        let world = skew(&claims);
+        let system = world.system();
+        let cancel = Cancel::new();
+        for (name, bounds) in [
+            ("ClosedOne", [zero(), ratio(1, 2)]),
+            ("ClosedHalf", [ratio(1, 2), one()]),
+            ("StrictHalf", [zero(), ratio(1, 2)]),
+        ] {
+            let claim = system
+                .input()
+                .probabilistic
+                .claims()
+                .iter()
+                .find(|claim| claim.name == name)
+                .expect("the real checked quantile claim");
+            let timed = TimedSystem::new(&system, &claim.subject.alias)
+                .expect("the real timed subject admits");
+            let limits = ProbabilityDocumentLimits::for_exact(
+                &crate::ExactProbLimits::default(),
+                system.meter_limits(),
+            );
+            let route = super::super::super::admission::certificate_route(
+                &system, &timed, claim, limits, &cancel,
+            )
+            .expect("independent route admission");
+            assert_eq!(route, TimedProbabilityRoute::Region);
+            let scale =
+                certificate_scale(&system, &timed, claim, route).expect("independent exact LCD");
+            let mut meter = limits.accounting_meter(&cancel);
+            let mut storage = 0;
+            let (mut ctx, _, quotient) = build(
+                &system,
+                &timed,
+                claim,
+                scale,
+                route,
+                limits,
+                &cancel,
+                &mut meter,
+                &mut storage,
+            )
+            .expect("real independent source/objective graphs and quotient");
+            assert_eq!(ctx.query.q, ratio(1, 2));
+            // All-choice absorption is checked by build. Every reachable
+            // boundary is activated, so adding q recovers a raw CDF here.
+            let mut reached = BTreeSet::from([quotient.initial]);
+            let mut pending = vec![quotient.initial];
+            while let Some(at) = pending.pop() {
+                let node = &quotient.nodes[at];
+                if node.reward.is_some() {
+                    assert!(node.activated, "{name}: every admissible policy activates");
+                    continue;
+                }
+                for choice in &node.choices {
+                    for (to, p) in &choice.edges {
+                        if !p.is_zero() && reached.insert(*to) {
+                            pending.push(*to);
+                        }
+                    }
+                }
+            }
+            for (maximum, expected) in [(false, bounds[0].clone()), (true, bounds[1].clone())] {
+                assert_eq!(
+                    skew_policy_value(&mut ctx, &quotient, maximum),
+                    expected,
+                    "{name}, maximum={maximum}"
+                );
+            }
+        }
     }
 
     #[trace("FR-877-AC-14", "FR-877-AC-18")]
