@@ -178,7 +178,7 @@ mod tests {
             Err(ProbabilityDocumentError::MalformedMember("policy"))
         ));
         let mut wrong_mass: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        wrong_mass["choices"][1]["probability"]["numerator"] = serde_json::json!("2");
+        wrong_mass["choices"][1]["probability"]["numerator"] = serde_json::json!("3");
         let wrong_mass = canonical(&wrong_mass, limits.bytes).unwrap();
         assert!(matches!(
             read(&wrong_mass, limits, &cancel),
