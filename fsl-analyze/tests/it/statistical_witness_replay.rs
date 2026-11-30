@@ -229,14 +229,17 @@ fn an_undefined_witness_replays_and_a_changed_cause_is_inconclusive() {
     let UndefinedCause::Family(record) = &mut evaluation.cause else {
         panic!("a family cause: {:?}", evaluation.cause);
     };
+    // By hand: the claim reads the coin a `drop` with `b = 0` deleted.
+    assert_eq!(record.reason, UndefinedReason::AbsentKey);
     record.reason = UndefinedReason::PreconditionFalse;
     changed.value = WitnessValue::Undefined(evaluation);
-    assert!(matches!(
+    assert_eq!(
         replay(&world, "Kept", &verdict.provenance, &changed),
-        Ok(SampledWitnessReplay::Inconclusive(
-            SampledParity::Value { .. }
-        ))
-    ));
+        Ok(SampledWitnessReplay::Inconclusive(SampledParity::Value {
+            recorded: Box::new(changed.value.clone()),
+            replayed: Some(Box::new(witness.value.clone())),
+        }))
+    );
 }
 
 /// Checks FR-193 "The qualitative claim" (FR-193-AC-3's conversion): a

@@ -3,6 +3,7 @@
 //! reachable state `v = 1`. ADR-018 UE-6: no claim over the subject is
 //! proved or accepted, even one decided before that state.
 
+use filament_exact::Undefined;
 use filament_semantic_value::catalog::{UndefinedReason, UndefinedRecord};
 use filament_semantic_value::checking::CheckMode;
 use fsl_eval::temporal::UndefinedCause;
@@ -126,6 +127,14 @@ fn ue6_statistical_model_origin_witness_replays() {
         crate::statistical_witness_support::replay(&world, "Safe", &verdict.provenance, witness);
     assert_eq!(replayed, Ok(SampledWitnessReplay::Reproduced));
 
+    // By hand: the walk's first `inc` reaches `v = 1` at position 1, where the
+    // guard computes `6 mod (1 - 1)`.
+    assert_eq!(evaluation.site.position, 1);
+    assert_eq!(
+        evaluation.cause,
+        UndefinedCause::Kernel(Undefined::DivisionByZero)
+    );
+
     let mut evaluation = evaluation.clone();
     evaluation.cause = UndefinedCause::Family(UndefinedRecord {
         reason: UndefinedReason::PreconditionFalse,
@@ -135,14 +144,14 @@ fn ue6_statistical_model_origin_witness_replays() {
     changed.value = WitnessValue::Undefined(evaluation);
     let replayed =
         crate::statistical_witness_support::replay(&world, "Safe", &verdict.provenance, &changed);
-    assert!(
-        matches!(
-            replayed,
-            Ok(SampledWitnessReplay::Inconclusive(
-                SampledParity::Value { .. }
-            ))
-        ),
-        "{replayed:?}"
+    // The replay reads the original value, so the changed cause alone
+    // disagrees.
+    assert_eq!(
+        replayed,
+        Ok(SampledWitnessReplay::Inconclusive(SampledParity::Value {
+            recorded: Box::new(changed.value.clone()),
+            replayed: Some(Box::new(witness.value.clone())),
+        }))
     );
 }
 
