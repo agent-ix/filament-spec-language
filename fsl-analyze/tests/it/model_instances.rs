@@ -2430,9 +2430,11 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
         ModelSystem::new(world.subject(&package, both()).simulation).expect("the subject admits");
     let letters =
         CheckedHyperLetters::new(&package, clause, vec![&system]).expect("the letters build");
+    let evaluator_clause = clause.evaluator_view();
     let run = check_single_existential(
         SingleExistentialRequest {
             clause,
+            evaluator_clause: &evaluator_clause,
             subject: world.subject(&package, both()),
             letters: &letters,
             limits,

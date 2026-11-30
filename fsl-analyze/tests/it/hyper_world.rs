@@ -945,9 +945,11 @@ impl World {
         cancel: &Cancel,
     ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
         let seams = self.seams();
+        let evaluator_clause = self.clause.evaluator_view();
         check_single_existential(
             SingleExistentialRequest {
                 clause: &self.clause,
+                evaluator_clause: &evaluator_clause,
                 subject: self.subject(),
                 letters: &seams,
                 limits,

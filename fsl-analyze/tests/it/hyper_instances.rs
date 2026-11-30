@@ -213,9 +213,11 @@ fn the_single_existential_instances_are_the_admitted_keys() {
         let both = || universes(&[("pets", &["l", "m"])]);
         let system = ModelSystem::new(held.subject(&package, both()).simulation).expect("admitted");
         let letters = CheckedHyperLetters::new(&package, clause, vec![&system]).expect("letters");
+        let evaluator_clause = clause.evaluator_view();
         let run = check_single_existential(
             SingleExistentialRequest {
                 clause,
+                evaluator_clause: &evaluator_clause,
                 subject: held.subject(&package, both()),
                 letters: &letters,
                 limits: ModelCheckLimits::default(),
@@ -837,9 +839,11 @@ fn run_single(
     let system = ModelSystem::new(subject().simulation)
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
     let letters = CheckedHyperLetters::new(package, clause, vec![&system]).expect("letters");
+    let evaluator_clause = clause.evaluator_view();
     check_single_existential(
         SingleExistentialRequest {
             clause,
+            evaluator_clause: &evaluator_clause,
             subject: subject(),
             letters: &letters,
             limits: ModelCheckLimits::default(),
@@ -1061,9 +1065,11 @@ fn a_key_only_an_operation_creates_is_no_hyper_instance() {
     };
     let system = ModelSystem::new(subject().simulation).expect("the subject admits");
     let letters = CheckedHyperLetters::new(&package, clause, vec![&system]).expect("letters");
+    let evaluator_clause = clause.evaluator_view();
     let run = check_single_existential(
         SingleExistentialRequest {
             clause,
+            evaluator_clause: &evaluator_clause,
             subject: subject(),
             letters: &letters,
             limits: ModelCheckLimits::default(),
