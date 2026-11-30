@@ -10,7 +10,7 @@ use fsl_eval::simulation::model::{
     TimedSampleStop, TimedState, TimedStop, TimedSystem, WindowStart,
 };
 use fsl_eval::simulation::{
-    replay_timed_record, ChoicePoint, ExpansionStop, SampleEnd, SampledDisagreement,
+    replay_timed_record, ChoicePoint, ExpansionStop, ModelSystem, SampleEnd, SampledDisagreement,
     SampledReplayRefusal, SampledStep, TimedRecord, TimedReplay,
 };
 use fsl_eval::temporal::{
@@ -110,6 +110,7 @@ pub(super) struct TimedWindow<'c> {
 /// its start predicate under its `over` binding, read at each position's
 /// clocks, and the first stop a reading met, which ends the sample.
 struct ClaimStart<'r, 's, 'a> {
+    system: &'r ModelSystem<'s>,
     timed: &'r TimedSystem<'s, 'a>,
     predicate: Option<&'r CheckedPredicate>,
     over: Option<&'r ObjectReference>,
@@ -117,14 +118,17 @@ struct ClaimStart<'r, 's, 'a> {
 }
 
 impl ClaimStart<'_, '_, '_> {
+    #[implements("FR-191-AC-8")]
     fn reading(
         &mut self,
         predicate: &CheckedPredicate,
         state: &TimedState,
     ) -> Option<TimedReading> {
-        match self.timed.claim_readings(state, &[(predicate, self.over)]) {
-            Ok(mut readings) => readings.pop(),
-            Err(stop) => {
+        match self.system.with_probability_admission(|| {
+            self.timed.claim_readings(state, &[(predicate, self.over)])
+        }) {
+            Ok(Ok(mut readings)) => readings.pop(),
+            Ok(Err(stop)) | Err(stop) => {
                 self.stopped.get_or_insert(stop);
                 None
             }
@@ -223,6 +227,7 @@ impl Shared<'_, '_, '_> {
     /// predicate that reads a clock can still start it where it holds after
     /// some delay. The writer and the replayer of a timed run share this one
     /// rule.
+    #[implements("FR-191-AC-8")]
     fn with_window_start<R>(
         &self,
         binding: usize,
@@ -231,6 +236,7 @@ impl Shared<'_, '_, '_> {
     ) -> Result<R, SampleHalt> {
         let timed = self.timed_system.as_ref().ok_or_else(broken)?;
         let mut start = ClaimStart {
+            system: self.system,
             timed,
             predicate: window.starts,
             over: self.over(binding),
@@ -251,6 +257,7 @@ impl Shared<'_, '_, '_> {
     }
 
     /// Each of `predicates` at `state`, at its own clocks.
+    #[implements("FR-191-AC-8")]
     fn readings_at(
         &self,
         state: &TimedState,
@@ -263,8 +270,9 @@ impl Shared<'_, '_, '_> {
             .iter()
             .map(|predicate| (*predicate, over))
             .collect();
-        timed
-            .claim_readings(state, &predicates)
+        self.system
+            .with_probability_admission(|| timed.claim_readings(state, &predicates))
+            .map_err(SampleHalt::Expansion)?
             .map_err(SampleHalt::Expansion)
     }
 
