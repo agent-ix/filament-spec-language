@@ -78,7 +78,7 @@ fn emission_keeps_package_identity_and_writes_the_plan_graph() {
         "a verify declaration does not change checked package identity"
     );
 
-    let plans = emit_verification_plans(&with);
+    let plans = emit_verification_plans(&with).expect("the plans emit");
     assert_eq!(plans.len(), 1);
     let plan = &plans[0];
     assert_eq!(plan.format, "filament.verification-plan/v1");
@@ -160,7 +160,9 @@ fn emission_keeps_package_identity_and_writes_the_plan_graph() {
 #[test]
 fn strict_reader_refuses_a_plan_bound_to_another_package() {
     let package = checked(SOURCE_WITH_PLAN);
-    let mut document = emit_verification_plans(&package).remove(0);
+    let mut document = emit_verification_plans(&package)
+        .expect("the plans emit")
+        .remove(0);
     document.package = "other/package".into();
     let bytes = serde_json::to_vec(&document).expect("the emitted plan serializes");
 

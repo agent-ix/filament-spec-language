@@ -976,7 +976,7 @@ dependencies = [
 [[package]]
 name = "filament-specification-qualification"
 version = "0.1.1"
-source = "git+https://github.com/agent-ix/filament-specification?rev=fd25137f4a073e52e1e31666d6059159d31bccd8#fd25137f4a073e52e1e31666d6059159d31bccd8"
+source = "git+https://github.com/agent-ix/filament-specification?rev=d125f8fb2f8a5b6c59cc176ed76297042378d8a4#d125f8fb2f8a5b6c59cc176ed76297042378d8a4"
 
 [[package]]
 name = "filament-verification-contracts"
@@ -1399,6 +1399,7 @@ dependencies = [
  "filament-checked",
  "filament-exact",
  "filament-semantic-value",
+ "filament-specification-qualification",
  "fsl-analyze",
  "fsl-certificate-mutation",
  "fsl-command",
@@ -1410,6 +1411,7 @@ dependencies = [
  "fsl-route",
  "fsl-semantics",
  "ix-trace-rs 0.1.2",
+ "jsonschema 0.17.1",
  "quire-canonical",
  "serde",
  "serde_json",
