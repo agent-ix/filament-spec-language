@@ -564,7 +564,7 @@ pub(super) fn replay(
         &sequences,
         // Every scheduler picks the tied identities, so no two runs of one
         // policy share their keys.
-        &|_, _| false,
+        &mut |_, _| Ok(false),
         limits.max_rational_bits,
         cancel,
     )?

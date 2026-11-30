@@ -1962,7 +1962,7 @@ fn tied_orders(claims: &str) -> World {
 /// at 0 ms, so `P(M < 1 ms) = 1/2 + 1/2 = 1` and `quantile 0.5 >= 1 ms` is
 /// refuted with the mass of both orders. Each order is its own path to the one
 /// joined key, and neither is counted twice.
-#[trace("FR-202-AC-2", "FR-202-AC-10", "FR-202-AC-15")]
+#[trace("FR-877-AC-9", "FR-202-AC-10")]
 #[test]
 fn elapsed_region_workload_tied_orders_are_two_paths_to_one_key() {
     let world = tied_orders(&workload_quantile("Tied", "0.5", ">= 1 ms"));

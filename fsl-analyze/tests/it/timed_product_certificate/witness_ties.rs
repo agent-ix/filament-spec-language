@@ -3,10 +3,11 @@
 //! orders that reach one product key are two paths of the refutation (FR-202:
 //! paths are pairwise prefix-free). Each order counts once.
 
+use filament_exact::Value;
 use fsl_replay::{ProbabilisticCounterexample, ProbabilityWitnessPath};
 use ix_trace_rs::trace;
 
-use super::{is_refuted, settle, settle_witness_tampered, PROFILES};
+use super::{is_refuted, ratio, settle, settle_witness_tampered, PROFILES};
 use crate::timed_world::{self, World};
 
 /// `one` and `two` are both drawn at 1 ms, so they tie, and the workload orders
@@ -44,11 +45,12 @@ fn tied(first: u32, second: u32, bound: &str) -> World {
 fn both_orders(world: &World) -> ProbabilisticCounterexample {
     let record = settle(world, "Both");
     assert!(is_refuted(&record), "{record:#?}");
-    let witness = record
+    let reproduced = record
         .probabilistic_counterexample
-        .expect("the refutation carries its witness")
-        .evidence()
-        .clone();
+        .as_ref()
+        .expect("the refutation carries its witness");
+    assert_eq!(*reproduced.mass(), ratio(1, 1), "{record:#?}");
+    let witness = reproduced.evidence().clone();
     let [left, right] = witness.paths.as_slice() else {
         panic!("one path per order: {witness:#?}");
     };
@@ -70,15 +72,15 @@ fn both_orders(world: &World) -> ProbabilisticCounterexample {
     witness
 }
 
-/// With equal weights each order holds `1/2`, which does not exceed `0.6`; the
-/// two hold `1`, and the refutation reproduces with both.
+/// With equal weights the refutation lists both orders as separate paths to one
+/// key and reproduces with the mass `1` of the checker graph.
 #[trace("TC-639", "FR-204-AC-38")]
 #[test]
 fn a_refutation_that_needs_both_orders_of_a_tie_replays() {
     both_orders(&tied(1, 1, "0.6"));
 }
 
-/// With weights 1 and 3 the orders hold `1/4` and `3/4`; neither exceeds `0.8`.
+/// With weights 1 and 3 the same two orders are listed and the mass is again `1`.
 #[trace("TC-639", "FR-204-AC-38")]
 #[test]
 fn the_orders_of_a_tie_with_unequal_weights_replay() {
@@ -88,12 +90,14 @@ fn the_orders_of_a_tie_with_unequal_weights_replay() {
 /// A path listed twice is one run however it is respelled, so a witness that
 /// lists one is not reproduced: as a third path, with the draws of the third
 /// left out, with one order listed twice in place of the two, and with a copy
-/// that claims the other order's operation but keeps its own transition.
-#[trace("TC-637", "FR-202-AC-2")]
+/// that claims the other order's operation but keeps its own transition, with a
+/// copy that takes the other order's transition but keeps its own operation, and
+/// with a copy whose draws are changed.
+#[trace("FR-202-AC-10")]
 #[test]
 fn a_duplicated_order_of_a_tie_is_refused() {
     type Forge = fn(&mut Vec<ProbabilityWitnessPath>);
-    let forgeries: [Forge; 4] = [
+    let forgeries: [Forge; 6] = [
         |paths| paths.push(paths[0].clone()),
         |paths| {
             let mut copy = paths[0].clone();
@@ -108,6 +112,21 @@ fn a_duplicated_order_of_a_tie_is_refused() {
             let mut copy = paths[0].clone();
             for (step, from) in copy.steps.iter_mut().zip(other.steps) {
                 step.action = from.action;
+            }
+            paths[1] = copy;
+        },
+        |paths| {
+            let other = paths[1].clone();
+            let mut copy = paths[0].clone();
+            for (step, from) in copy.steps.iter_mut().zip(other.steps) {
+                step.transition = from.transition;
+            }
+            paths[1] = copy;
+        },
+        |paths| {
+            let mut copy = paths[0].clone();
+            for step in &mut copy.steps {
+                step.draw = Some(vec![Value::Boolean(true)]);
             }
             paths[1] = copy;
         },

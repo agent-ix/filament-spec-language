@@ -7187,7 +7187,16 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
         failing,
         &threshold,
         &sequences,
-        &|left, right| workload && run::apart(&witness.paths[left], &witness.paths[right]),
+        &mut |left, right| {
+            if !workload {
+                return Ok(false);
+            }
+            let (left, right) = (&witness.paths[left], &witness.paths[right]);
+            let steps = left.steps.len().min(right.steps.len());
+            charge_work(&mut meter, cancel, u64::try_from(steps).unwrap_or(u64::MAX).max(1))
+                .map_err(from_document)?;
+            Ok(run::apart(left, right))
+        },
         limits.max_rational_bits,
         cancel,
     )?
@@ -7266,8 +7275,9 @@ fn timed_scheduler_choices(
 }
 
 /// Whether the paths at two indices, which visit the same keys, are two runs
-/// with no execution in common.
-type Apart<'a> = dyn Fn(usize, usize) -> bool + 'a;
+/// with no execution in common. The caller charges its own work for each comparison.
+type Apart<'a> =
+    dyn FnMut(usize, usize) -> Result<bool, super::super::ProbabilityWitnessError> + 'a;
 
 /// The paths of a witness that the checker graph validates, and their mass.
 ///
@@ -7287,7 +7297,7 @@ fn price_witness_paths(
     failing: bool,
     threshold: &Rational,
     sequences: &[Vec<ProbabilityProductKey>],
-    apart: &Apart<'_>,
+    apart: &mut Apart<'_>,
     max_rational_bits: u64,
     cancel: &Cancel,
 ) -> Result<Option<(Vec<usize>, Rational)>, super::super::ProbabilityWitnessError> {
@@ -7369,7 +7379,7 @@ fn price_paths(
     scheduler: &BTreeMap<ProbabilityProductKey, usize>,
     payoff: &Payoff<'_>,
     sequences: &[Vec<ProbabilityProductKey>],
-    apart: &Apart<'_>,
+    apart: &mut Apart<'_>,
     max_rational_bits: u64,
     cancel: &Cancel,
 ) -> Result<Option<(Vec<usize>, Rational)>, super::super::ProbabilityWitnessError> {
@@ -7525,7 +7535,7 @@ fn price_paths(
     // The choices and the mass a set of paths selects. `None` when a path is
     // not a distinct walk to the forbidden decided state (a Parity case).
     type PathSolution = Option<(BTreeMap<ProbabilityProductKey, usize>, Rational, Rational)>;
-    let solve = |paths: &[usize]| -> Result<PathSolution, Error> {
+    let mut solve = |paths: &[usize]| -> Result<PathSolution, Error> {
         let mut used: BTreeMap<ProbabilityProductKey, BTreeSet<ProbabilityProductKey>> =
             BTreeMap::new();
         let mut seen: BTreeMap<&[ProbabilityProductKey], Vec<usize>> = BTreeMap::new();
@@ -7548,7 +7558,7 @@ fn price_paths(
             let listed = seen.entry(path).or_default();
             for other in listed.iter() {
                 poll(cancel).map_err(cancelled)?;
-                if !apart(*other, *index) {
+                if !apart(*other, *index)? {
                     return Ok(None);
                 }
             }
@@ -7784,7 +7794,7 @@ mod witness_pricing_tests {
             &BTreeMap::new(),
             &payoff,
             sequences,
-            &|_, _| false,
+            &mut |_, _| Ok(false),
             4096,
             &Cancel::new(),
         )
@@ -7863,7 +7873,7 @@ mod witness_pricing_tests {
             false,
             &threshold,
             sequences,
-            &|_, _| false,
+            &mut |_, _| Ok(false),
             4096,
             &Cancel::new(),
         )
