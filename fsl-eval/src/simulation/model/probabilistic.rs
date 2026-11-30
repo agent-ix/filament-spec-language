@@ -1227,8 +1227,12 @@ impl ModelSystem<'_> {
             match compare(&key, &keys[0])? {
                 std::cmp::Ordering::Equal => return Err(stop(BROKEN)),
                 std::cmp::Ordering::Less => {
-                    keys.insert(0, key);
-                    keys.truncate(2);
+                    let first = std::mem::replace(&mut keys[0], key);
+                    if keys.len() == 1 {
+                        keys.push(first);
+                    } else {
+                        keys[1] = first;
+                    }
                 }
                 std::cmp::Ordering::Greater if keys.len() == 1 => keys.push(key),
                 std::cmp::Ordering::Greater => match compare(&key, &keys[1])? {
