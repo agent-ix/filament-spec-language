@@ -24,7 +24,7 @@ object_types:
       shape: record
       members: {fields: required, identityFields: required}
       rules: [identity_field_required]
-      meaning: quire.meaning.model.object-type/v1
+      meaning: filament.meaning.model.object-type/v1
     allowed_links: {}
     data_schema:
       schema: schemas/Entity.json
@@ -58,7 +58,7 @@ object_types:
       shape: enumeration
       members: {variants: required, fields: forbidden, relationships: forbidden, operations: forbidden}
       rules: []
-      meaning: quire.meaning.model.variant-type/v1
+      meaning: filament.meaning.model.variant-type/v1
     allowed_links: {}
     data_schema:
       schema: schemas/Enumeration.json
