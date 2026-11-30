@@ -567,6 +567,53 @@ fn the_six_d25_expressions_check_or_refuse_as_the_criterion_states() {
     assert!(compile(&case("", "P", "decimal(15, 1) + decimal(225, 2)")).is_ok());
 }
 
+/// TC-185 D01: decimal equality normalizes values while each evaluated source
+/// literal retains its own coefficient and scale provenance.
+#[trace("FSpec-FR-140-AC-3", "FSpec-TC-185")]
+#[test]
+fn d01_equal_literals_retain_both_source_pairs() {
+    let literal = |name: &str, coefficient: i64, scale: u32| {
+        let package = compile(&format!(
+            "function f using v(): Decimal[0, 1000; 0, 2; exact] pure {{ decimal({coefficient}, {scale}) }}\n"
+        ))
+        .unwrap_or_else(|refusals| panic!("{name} source literal is admitted: {refusals:?}"));
+        let result = call(&package, Vec::new(), UNLIMITED);
+        let Outcome::Completed(Value::Decimal(value)) = result.outcome else {
+            panic!("{name} source literal evaluates to Decimal, got {:?}", result.outcome);
+        };
+        assert_eq!(value.representation().coefficient(), &int(coefficient));
+        assert_eq!(value.representation().scale(), scale);
+    };
+    literal("(10,1)", 10, 1);
+    literal("(100,2)", 100, 2);
+
+    let package = compile(
+        "function f using v(): Boolean pure { decimal(10, 1) = decimal(100, 2) }\n",
+    )
+    .expect("the equivalent source literals are admitted");
+    assert!(matches!(
+        call(&package, Vec::new(), UNLIMITED).outcome,
+        Outcome::Completed(Value::Boolean(true))
+    ));
+}
+
+/// TC-185 D25: the admitted `decimal(15, 1)` operand is interpreted at the
+/// typed peer's `P` scale when the expression runs.
+#[trace("FSpec-FR-140-AC-3", "FSpec-TC-185")]
+#[test]
+fn d25_admitted_literal_runs_at_the_peer_type_p() {
+    let package = compile(&format!(
+        "{P}function f using v(p: P): P pure {{ p + decimal(15, 1) }}\n"
+    ))
+    .expect("the D25 typed-peer expression is admitted");
+    let result = call(
+        &package,
+        vec![Value::Decimal(filament_exact::Decimal::new(int(100), 2))],
+        UNLIMITED,
+    );
+    assert_eq!(result.decimal(), (int(115), 2));
+}
+
 /// FR-104-AC-13 (TC-1084): a `decimal(c, s)` operand takes the unique
 /// decimal type of its typed peer when its position gives no expected type,
 /// and a negated literal takes its operand's decimal type.

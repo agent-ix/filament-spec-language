@@ -4677,6 +4677,7 @@ fn qsl3060_members_have_explicit_source_qualification_status() {
 
 /// TC-187 U06, U11a, U11c, U11d and U11i: each row's refusal retains the
 /// declarations the row names, in its adapted source.
+#[trace("FSpec-FR-142-AC-16", "FSpec-TC-187")]
 #[test]
 fn unit_graph_rows_retain_the_names_the_standard_states() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
@@ -4691,6 +4692,8 @@ fn unit_graph_rows_retain_the_names_the_standard_states() {
     };
     let zero = Rational::from_integer(Integer::zero());
     for (id, expected) in [
+        ("U11g2", vec![dimension("L"), unit("m3")]),
+        ("U11g4", vec![dimension("L"), unit("m4")]),
         ("U06", vec![unit("zero"), Scale(zero)]),
         ("U11a", vec![dimension("L"), unit("m"), unit("m_alt")]),
         ("U11c", vec![unit("x"), TargetName("nothing".to_owned())]),
@@ -4705,6 +4708,11 @@ fn unit_graph_rows_retain_the_names_the_standard_states() {
         ),
         ("U11i", vec![unit("a"), TargetName("nothing".to_owned())]),
     ] {
+        match id {
+            "U11g2" => assert!(vector(id).expected.contains("retaining `L` and `m3` (Vol's map is `L^3`)")),
+            "U11g4" => assert!(vector(id).expected.contains("retaining `L` and `m4` (Vol's map is `L^4`)")),
+            _ => {}
+        }
         let cases = unit_cases(vector(id)).expect("the row has a unit adapter");
         let [case] = cases.as_slice() else {
             panic!("{id}: one unit graph");
@@ -4899,7 +4907,8 @@ const REACHED_DEFECT_ROWS: &[Evidence] = &[evidence!(
 )];
 const CROSS_DECLARATION_ROWS: &[Evidence] = &[evidence!(
     "fsl-eval/tests/it/qualification_enum_rows.rs":
-    t07_t09_cross_declaration_members_are_ill_typed
+    t07_t09_cross_declaration_members_are_ill_typed,
+    t09_changed_enum_owner_is_a_distinct_identity
 )];
 const ZERO_AND_NAN_ROWS: &[Evidence] = &[evidence!(
     "fsl-eval/tests/it/float_callables.rs":
@@ -4912,11 +4921,10 @@ const STATUSES: &[(TestCase, &str, Status)] = &[
     (
         TestCase::Tc185,
         "D01",
-        Status::Partial {
-            evidence: &[],
-            remainder: "that provenance retains both source pairs is not asserted",
-            owner: "QSL-3306",
-        },
+        Status::Elsewhere(&[evidence!(
+            "fsl-eval/tests/it/decimal_source_forms.rs":
+            d01_equal_literals_retain_both_source_pairs
+        )]),
     ),
     (
         TestCase::Tc185,
@@ -4939,14 +4947,11 @@ const STATUSES: &[(TestCase, &str, Status)] = &[
     (
         TestCase::Tc185,
         "D25",
-        Status::Partial {
-            evidence: &[evidence!(
-                "fsl-eval/tests/it/decimal_source_forms.rs":
-                the_six_d25_expressions_check_or_refuse_as_the_criterion_states
-            )],
-            remainder: "that the admitted literals are typed `P` is not asserted",
-            owner: "QSL-3306",
-        },
+        Status::Elsewhere(&[evidence!(
+            "fsl-eval/tests/it/decimal_source_forms.rs":
+            the_six_d25_expressions_check_or_refuse_as_the_criterion_states,
+            d25_admitted_literal_runs_at_the_peer_type_p
+        )]),
     ),
     (
         TestCase::Tc185,
@@ -5080,24 +5085,8 @@ const STATUSES: &[(TestCase, &str, Status)] = &[
             the_base_dimension_rule_refuses_an_unanchored_base_dimension
         )]),
     ),
-    (
-        TestCase::Tc187,
-        "U11g2",
-        Status::Partial {
-            evidence: &[],
-            remainder: RETAINED_NAMES,
-            owner: "QSL-3306",
-        },
-    ),
-    (
-        TestCase::Tc187,
-        "U11g4",
-        Status::Partial {
-            evidence: &[],
-            remainder: RETAINED_NAMES,
-            owner: "QSL-3306",
-        },
-    ),
+    (TestCase::Tc187, "U11g2", Status::Elsewhere(NAMED_UNIT_ROWS)),
+    (TestCase::Tc187, "U11g4", Status::Elsewhere(NAMED_UNIT_ROWS)),
     (TestCase::Tc187, "U11l", Status::Elsewhere(UNIT_CYCLE_ROWS)),
     (
         TestCase::Tc187,
