@@ -273,24 +273,45 @@ fn event_shape(formula: &CheckedTemporalFormula) -> Option<(ClaimForm, bool)> {
     }
 }
 
-/// Whether the root is a timed `eventually` or `always` whose operand is its
-/// dual timed operator, the nested window the grid walk cannot read (QSL-3324).
-#[implements("FR-921-AC-5")]
+/// Whether the formula, no single event, is a bounded-window formula rooted
+/// at an interval operator: its root is a timed `eventually`, `always`,
+/// `until` or `release` with an upper end, and every node is a constant, a
+/// `holds`, a Boolean connective or such an operator (FR-204 "Form shapes":
+/// an interval operator nested under another, read by FR-196's window
+/// monitor). A Boolean combination of windows at the root is no such form.
+#[implements("FR-921-AC-5", "FR-204-AC-21")]
 fn nested_window(formula: &CheckedTemporalFormula) -> bool {
     let formula = formula.formula();
     let nodes = formula.nodes();
-    let timed = |index: usize| match nodes.get(index) {
-        Some(FormulaNode::Unary {
-            operator: operator @ (UnaryTemporal::Eventually | UnaryTemporal::Always),
-            interval: Some(CheckedInterval::Timed(_)),
-            operand,
-        }) => Some((*operator, *operand)),
-        _ => None,
+    let bounded = |interval: &Option<CheckedInterval>| {
+        matches!(interval, Some(CheckedInterval::Timed(interval)) if interval.upper().is_some())
     };
-    let Some((outer, operand)) = timed(formula.root().index()) else {
-        return false;
+    let operator = |node: &FormulaNode| match node {
+        FormulaNode::Unary {
+            operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
+            interval,
+            ..
+        }
+        | FormulaNode::Binary {
+            operator: BinaryTemporal::Until | BinaryTemporal::Release,
+            interval,
+            ..
+        } => bounded(interval),
+        _ => false,
     };
-    timed(operand.index()).is_some_and(|(inner, _)| inner != outer)
+    nodes.get(formula.root().index()).is_some_and(operator)
+        && nodes.iter().all(|node| {
+            operator(node)
+                || matches!(
+                    node,
+                    FormulaNode::Constant(_)
+                        | FormulaNode::Holds { .. }
+                        | FormulaNode::Not(_)
+                        | FormulaNode::And(..)
+                        | FormulaNode::Or(..)
+                        | FormulaNode::Implies(..)
+                )
+        })
 }
 
 /// A formula that is no single event: a step-bounded one reads only the

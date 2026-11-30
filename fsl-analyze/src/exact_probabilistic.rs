@@ -356,25 +356,6 @@ fn encode_cycle_monitor(identity: &mut String, monitor: Option<MonitorState>) {
                 DeadlinePhase::Reject => "reject;",
             });
         }
-        Some(MonitorState::TimedFormula { root, nested }) => {
-            identity.push_str("monitor=timed-formula;");
-            for operator in [Some(root), nested].into_iter().flatten() {
-                cycle_identity_number(identity, operator.occurrence);
-                identity.push_str(match operator.kind {
-                    DeadlineKind::Eventually => "eventually;",
-                    DeadlineKind::Always => "always;",
-                    DeadlineKind::Until => "until;",
-                });
-                cycle_identity_number(identity, operator.lower);
-                cycle_identity_number(identity, operator.upper);
-                cycle_identity_number(identity, operator.elapsed);
-                identity.push_str(match operator.phase {
-                    DeadlinePhase::Pending => "pending;",
-                    DeadlinePhase::Accept => "accept;",
-                    DeadlinePhase::Reject => "reject;",
-                });
-            }
-        }
     }
 }
 

@@ -18,14 +18,6 @@
 //! included (0 for a zero fraction). An obligation never saturates: past its
 //! upper end it becomes a constant.
 
-#![cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "QSL-3324 B7 wires the window monitor into the region route of digital.rs"
-    )
-)]
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use fsl_replay::ClockPlace;
@@ -80,6 +72,7 @@ pub(super) struct Window {
 
 impl Window {
     /// A closed interval `[lower, upper]`.
+    #[cfg(test)]
     pub(super) fn closed(lower: u64, upper: u64) -> Self {
         Self {
             lower,
@@ -121,8 +114,8 @@ impl Window {
     }
 }
 
-/// The checked formula as its nodes give it, before negation normal form.
-/// B7 maps the checked formula's nodes onto this one to one.
+/// The checked formula as its nodes give it, before negation normal form;
+/// the product maps the checked formula's nodes onto it one to one.
 #[derive(Clone, Debug)]
 pub(super) enum Source {
     Constant(bool),
@@ -357,6 +350,10 @@ pub(super) struct Obligation<T> {
     pub(super) kind: Kind,
     pub(super) occurrence: u64,
     pub(super) place: Place,
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "only the word tests read the start time they tag")
+    )]
     pub(super) tag: T,
 }
 
@@ -388,7 +385,7 @@ impl<T> Residual<T> {
         }
     }
 
-    fn obligations<'r>(&'r self, found: &mut Vec<&'r Obligation<T>>) {
+    pub(super) fn obligations<'r>(&'r self, found: &mut Vec<&'r Obligation<T>>) {
         match self {
             Self::Accept | Self::Reject => {}
             Self::Pending(obligation) => found.push(obligation),
