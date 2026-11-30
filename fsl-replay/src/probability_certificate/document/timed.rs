@@ -310,6 +310,7 @@ pub(super) fn check(
 }
 
 /// Check one inner FR-921 timed-window certificate from an activation root.
+#[implements("FR-204-AC-39")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check_window_from_activation(
     system: &ModelSystem<'_>,

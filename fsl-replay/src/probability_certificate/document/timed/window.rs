@@ -958,6 +958,7 @@ pub(super) fn check_with(
 
 /// Check an inner timed-window certificate from an independently rebuilt
 /// activation root and the `on each` instance reference.
+#[implements("FR-204-AC-39")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check_with_starts(
     system: &ModelSystem<'_>,
@@ -983,6 +984,7 @@ pub(super) fn check_with_starts(
 
 /// Check the timed-window document and return the independently rebuilt
 /// product's initial key for an activation-envelope identity check.
+#[implements("FR-204-AC-39")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check_with_starts_and_initial(
     system: &ModelSystem<'_>,

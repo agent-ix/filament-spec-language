@@ -96,6 +96,7 @@ struct WireWindowActivation {
 }
 
 /// Write a canonical on-each timed-window envelope.
+#[implements("FR-204-AC-39")]
 pub fn write_on_each_window_document(
     document: &OnEachWindowDocument,
     limits: ProbabilityDocumentLimits,

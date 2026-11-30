@@ -1517,6 +1517,7 @@ impl<'c> Builder<'_, '_, 'c> {
         }
     }
 
+    #[implements("FR-204-AC-39")]
     fn run_activation_frontier(mut self) -> Result<ProbBuild, ProductRefusal> {
         let initial = match self.explore() {
             Ok(initial) => initial,
@@ -2765,7 +2766,7 @@ impl<'c> Builder<'_, '_, 'c> {
 
     /// The target reached from node `at` by `reached` after the letters of
     /// the discrete steps listed in `landed` (model states, in order).
-    #[implements("FR-204-AC-21")]
+    #[implements("FR-204-AC-21", "FR-204-AC-39")]
     fn arrive(
         &mut self,
         at: usize,
