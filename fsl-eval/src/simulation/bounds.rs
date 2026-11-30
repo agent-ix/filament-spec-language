@@ -154,7 +154,7 @@ pub(crate) fn significant_floor(value: &Rational, bits: u64) -> Result<Rational,
 /// Bounds on `e^-x` for a rational `x >= 0`, within `2^-480`: the
 /// alternating series of `e^-y` at `y = x / 2^n <= 1/2`, squared `n` times
 /// with each end rounded outward. At `x >= 512`, `e^-x < 2^-512`.
-#[implements("FSpec-FR-420-AC-2")]
+#[implements("FSpec-FR-420-AC-2", "FSpec-FR-408-AC-21")]
 pub(crate) fn exp_neg(x: &Rational) -> Result<Bounds, InternalFault> {
     let zero = int(0);
     if *x < zero {
@@ -272,7 +272,18 @@ mod tests {
             let bounds = exp_neg(&int(x)).expect("a bracket");
             assert!(bounds.lower >= lower && bounds.upper <= upper, "e^-{x}");
             assert!(bounds.lower <= bounds.upper, "e^-{x} is inverted");
+            assert!(
+                bounds.upper.sub(&bounds.lower) <= epsilon(480),
+                "e^-{x} wider than 2^-480"
+            );
         };
+        let exact = |x: i64, lower: Rational, upper: Rational| {
+            let bounds = exp_neg(&int(x)).expect("a bracket");
+            assert_eq!((bounds.lower, bounds.upper), (lower, upper), "e^-{x}");
+        };
+        exact(0, int(1), int(1));
+        exact(512, int(0), epsilon(512));
+        exact(600, int(0), epsilon(512));
         // e^-1 = 0.36787944117144232159552377016146086744581113103176…
         inside(
             1,
