@@ -170,6 +170,7 @@ pub(crate) fn timed_region_route(
     digital::region_route(timed, claim)
 }
 
+#[implements("FR-877-AC-6")]
 pub(crate) fn timed_certificate_scale(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,

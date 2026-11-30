@@ -51,7 +51,8 @@ pub struct ImportSelection {
 pub struct ModelSelection {
     /// Local model alias.
     pub alias: String,
-    /// Domain package identity, within [`MAX_SELECTION_IDENTITY_BYTES`].
+    /// Domain package identity, within
+    /// [`filament_semantic_value::selection::MAX_SELECTION_IDENTITY_BYTES`].
     pub identity: String,
     /// Full model declaration range.
     pub span: Span,

@@ -193,8 +193,8 @@ impl PlanRunOutcome {
             "status": self.status(),
             "inputs": {
                 "initial": self.initial,
-                "seed": self.seed,
-                "max_trace_length": self.max_trace_length,
+                "seed": self.seed.to_string(),
+                "max_trace_length": self.max_trace_length.map(|length| length.to_string()),
                 "max_value_bits": self.max_value_bits,
             },
             "dispositions": dispositions,
@@ -286,7 +286,8 @@ fn result_value(result: &PlanResult, package: &str) -> Result<Value, serde_json:
         }
         PlanResult::Simulation(runs) => runs.clone(),
         PlanResult::ModelBasedTest(record) => serde_json::to_value(
-            super::super::model_based_test::result_record(record, package),
+            super::super::model_based_test::result_record(record, package)
+                .map_err(|_| serde::ser::Error::custom("the run selected no clause node"))?,
         )?,
         PlanResult::NotRun {
             code,
@@ -361,7 +362,7 @@ mod tests {
             document["inputs"],
             json!({
                 "initial": null,
-                "seed": 7,
+                "seed": "7",
                 "max_trace_length": null,
                 "max_value_bits": null
             })

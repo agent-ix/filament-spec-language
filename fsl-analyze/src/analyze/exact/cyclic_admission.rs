@@ -13,16 +13,25 @@
 //! from the targets fits a rank. The expected-reward reading is the
 //! cyclic-DTMC profile of the producer's reward admission.
 
-use filament_exact::{Cancel, ObjectReference, Rational};
+use filament_exact::Rational;
+#[cfg(feature = "test-support")]
+use filament_exact::{Cancel, ObjectReference};
+#[cfg(feature = "test-support")]
 use filament_semantic_value::identity_limits::IdentityLimits;
+#[cfg(feature = "test-support")]
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
+#[cfg(feature = "test-support")]
+use fsl_replay::ProbabilityKeyAdmission;
 use fsl_replay::{
     ExactProbabilityGraphError, ProbabilityDocumentError, ProbabilityDocumentLimit,
-    ProbabilityDocumentLimits, ProbabilityKeyAdmission,
+    ProbabilityDocumentLimits,
 };
+#[cfg(feature = "test-support")]
 use fsl_semantics::check::{CheckedProbabilisticClaim, ProbForm, ReachTarget, TemporalProfile};
 
-use super::model_graph::{self, charge, poll, tick, Built, Question, Reading, Scope};
+use super::model_graph::Built;
+#[cfg(feature = "test-support")]
+use super::model_graph::{self, charge, poll, tick, Question, Reading, Scope};
 
 /// Admit `claim`'s cyclic-DTMC subject in `system`.
 ///
@@ -32,6 +41,7 @@ use super::model_graph::{self, charge, poll, tick, Built, Question, Reading, Sco
 /// state, edge, storage, scalar, rank or identity ceiling; the key owner's,
 /// accounting or expansion refusal; an undefined or refused target; or the
 /// cancellation cause.
+#[cfg(feature = "test-support")]
 pub fn admit_cyclic_eventual_subject(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -52,6 +62,7 @@ pub fn admit_cyclic_eventual_subject(
 ///
 /// # Errors
 /// As [`admit_cyclic_eventual_subject`].
+#[cfg(feature = "test-support")]
 pub fn admit_cyclic_eventual_subject_with_identity(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -164,6 +175,7 @@ pub(super) fn scalar(value: &Rational, bits: u64) -> Result<(), ProbabilityDocum
 
 /// Complete FR-196 product keys of the claim's binding, under the owner's
 /// identity ceiling and the certificate's storage.
+#[cfg(feature = "test-support")]
 struct FullKeys<'a, 'm> {
     system: &'a ModelSystem<'m>,
     binding: Option<&'a ObjectReference>,
@@ -172,6 +184,7 @@ struct FullKeys<'a, 'm> {
     cancel: &'a Cancel,
 }
 
+#[cfg(feature = "test-support")]
 impl Reading for FullKeys<'_, '_> {
     fn key(
         &mut self,

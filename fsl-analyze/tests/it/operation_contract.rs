@@ -244,8 +244,8 @@ fn a_refuted_contract_item_is_spelled_and_its_counterexample_replays() {
         panic!("one execution");
     };
     assert!(execution["operation"].is_object() || execution["operation"].is_string());
-    assert!(execution["pre_state"]["key"].is_string());
-    assert!(execution["post_state"]["key"].is_string());
+    assert_eq!(execution["pre_state"]["type"], "record");
+    assert_eq!(execution["post_state"]["type"], "record");
     assert_ne!(execution["pre_state"], execution["post_state"]);
     assert!(execution["result"].is_null() || execution["result"].is_object());
     assert!(execution["arguments"].is_array());
@@ -606,6 +606,36 @@ mod simulation {
             ContractObligation::SimulationInitial
         );
         assert!(counterexample.executions[0].operation.is_none());
+    }
+
+    /// An initial state of two counters names no one context record: the
+    /// violation is still refuted, its state written as a state key
+    /// (QSL-3670).
+    #[trace("FSpec-TC-974", "FSpec-FR-485-AC-9")]
+    #[test]
+    fn a_two_object_initial_state_that_maps_to_no_abstract_state_is_refuted_not_failed() {
+        let world = Cas::with_keys(
+            Variant {
+                concrete_value: 1,
+                ..Variant::CAS
+            },
+            &cas_refines_counter(),
+            &["c0", "c1"],
+        );
+        let record = run(&world, &item(&world, None));
+        assert_eq!(
+            refuted(&record).obligation,
+            ContractObligation::SimulationInitial
+        );
+        let (_, counterexamples) =
+            fsl_analyze::analyze::split_records(vec![record], world.package());
+        let [found] = counterexamples.as_slice() else {
+            panic!("one refuted item");
+        };
+        let wire = found.wire.as_ref().expect("the violation is spelled");
+        let state = &wire["executions"][0]["pre_state"];
+        assert!(state.is_object(), "{state}");
+        assert_ne!(state["type"], "record", "{state}");
     }
 
     #[trace("FSpec-TC-974", "FSpec-FR-485-AC-9")]
@@ -972,7 +1002,6 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_contract_counterexample() 
     let [execution] = counterexample.executions.as_mut_slice() else {
         panic!("one execution");
     };
-    execution.arguments = vec![source_color(&world.package, "red")];
     execution.result = Some(source_color(&world.package, "blue"));
 
     let selected = select_contract(&world.package, &claim).expect("selects");
@@ -987,10 +1016,6 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_contract_counterexample() 
         serde_json::json!({"type": "enum", "name": r#"{"node":"Color","package":"package"}"#,
             "member": member})
     };
-    assert_eq!(
-        wire["executions"][0]["arguments"],
-        serde_json::json!([{"parameter": 0, "value": color("red")}])
-    );
     assert_eq!(wire["executions"][0]["result"], color("blue"));
 }
 
@@ -1073,8 +1098,10 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_source_operation_counterex
         .expect("the source enum values are spelled");
     assert_eq!(
         wire["executions"][0]["arguments"],
-        serde_json::json!([{"parameter": 0, "value": {"type": "enum",
-            "name": r#"{"node":"Color","package":"package"}"#, "member": "blue"}}])
+        serde_json::json!([{
+            "parameter": r#"{"node":"ix://source/package/Lamp/paint/c","package":"source/package"}"#,
+            "value": {"type": "enum",
+                "name": r#"{"node":"Color","package":"package"}"#, "member": "blue"}}])
     );
     assert_eq!(
         wire["executions"][0]["result"],

@@ -44,7 +44,7 @@ use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation, QualifiedName};
 use fsl_package::{AnalysisView, BarePackage, BareSelectionFailure, CheckedPackage};
-use fsl_semantics::check::{Capability, NodeTag};
+use fsl_semantics::check::Capability;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 use crate::limits::AccountingLimits;
@@ -859,16 +859,12 @@ impl<'p> ValueTarget<'p> {
         ))
     }
 
-    /// The `{node, occurrence}` the evaluator's `location` stands for: the
-    /// one `expression` occurrence of an operation node the package locates
-    /// there. A `value` node (a literal, or a parameter, which the package
-    /// also records at the body's root) is a leaf, and no evaluation is
-    /// undefined at a leaf, so leaves are not candidates. `None` when no
-    /// candidate or more than one remains, so a locus is never a guess
-    /// (FSpec FR-484: the innermost undefined subexpression).
+    /// The `{node, occurrence}` the evaluator's `location` stands for, as
+    /// [`fsl_eval::value::expression_locus`] reads it for a source package.
+    /// `None` when no candidate or more than one remains.
     fn locus_of(&self, location: &Location) -> Option<OccurrenceKey> {
-        let package = match &self.loci {
-            Loci::Source(package) => *package,
+        match &self.loci {
+            Loci::Source(package) => fsl_eval::value::expression_locus(package, location),
             Loci::Package(applications) => {
                 let mut found: Vec<&OccurrenceKey> = applications
                     .iter()
@@ -877,27 +873,12 @@ impl<'p> ValueTarget<'p> {
                     .collect();
                 found.sort();
                 found.dedup();
-                return match found.as_slice() {
+                match found.as_slice() {
                     [only] => Some((*only).clone()),
                     _ => None,
-                };
+                }
             }
-        };
-        let graph = package.graph();
-        let expression = Role::new("expression");
-        let mut found = graph
-            .occurrences()
-            .filter(|(node, origin, at)| {
-                *at == location
-                    && *origin.role() == expression
-                    && graph
-                        .semantic_graph()
-                        .node(node.clone())
-                        .is_some_and(|n| n.node_tag() != NodeTag::Value)
-            })
-            .map(|(node, origin, _)| OccurrenceKey::new(node.clone(), origin));
-        let only = found.next()?;
-        found.next().is_none().then_some(only)
+        }
     }
 }
 

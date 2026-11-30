@@ -28,7 +28,7 @@
 //! `no-implementation-engine`.
 
 use filament_contract_model::CheckedOccurrenceRole;
-use filament_exact::{EffectiveId, Identifier, NodeKey, Value};
+use filament_exact::{EffectiveId, Identifier, NodeKey, ObjectReference, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -40,11 +40,14 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::ExpansionStop;
 use fsl_eval::temporal::UndefinedCause;
+use fsl_foundation::node_wire::NodeId;
+use fsl_foundation::serde_object::required_nullable;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{AbstractionKey, Capability, CheckedAbstractionRelation, OperationKey};
 use fsl_semantics::model::observation::DocumentRef;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
+use serde::{Deserialize, Serialize};
 
 use crate::refinement::{
     check_initial, check_step, initial_history, map_state, ConcreteStep, MappingFailure,
@@ -604,8 +607,13 @@ impl ContractCase {
     }
 }
 
+/// An invariant's reading at a state: the object it fails for, with why it
+/// has no value when it has none.
+type GoalReading = Result<Option<(Option<UndefinedCause>, ObjectReference)>, ()>;
+
 /// The obligation a violation names (FSpec FR-485 "Counterexample").
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum ContractObligation {
     /// An invariant false or undefined in an initial state.
     InitialState,
@@ -632,6 +640,94 @@ impl ContractObligation {
     }
 }
 
+/// The `type` of a `contract-counterexample` document.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum ContractCounterexampleTag {
+    /// The one value.
+    #[serde(rename = "contract-counterexample")]
+    ContractCounterexample,
+}
+
+/// A `{node, occurrence}` locus as a document writes it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DocumentLocus {
+    /// The node.
+    pub node: NodeId,
+    /// The node's occurrence.
+    pub occurrence: DocumentOccurrence,
+}
+
+/// An occurrence as a document writes it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DocumentOccurrence {
+    /// The occurrence role.
+    pub role: String,
+    /// The ordinal among the node's occurrences of that role.
+    pub ordinal: u64,
+}
+
+impl DocumentLocus {
+    /// The locus of the occurrence of `node` at `origin`.
+    pub fn new(node: &NodeKey, origin: &filament_exact::Origin) -> Self {
+        Self {
+            node: NodeId(node.clone()),
+            occurrence: DocumentOccurrence {
+                role: origin.role().to_string(),
+                ordinal: u64::from(origin.ordinal()),
+            },
+        }
+    }
+}
+
+/// One `{parameter, value}` of an execution.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DocumentArgument {
+    /// The parameter's declaration identity text.
+    pub parameter: String,
+    /// The argument as an FR-181 typed value.
+    pub value: serde_json::Value,
+}
+
+/// One execution of a `contract-counterexample` document.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContractExecutionDocument {
+    /// The operation's anchor node; `null` for an initial-state violation.
+    #[serde(deserialize_with = "required_nullable")]
+    pub operation: Option<NodeId>,
+    /// The pre-state as an FR-181 typed `record`.
+    pub pre_state: serde_json::Value,
+    /// The arguments, in parameter order.
+    pub arguments: Vec<DocumentArgument>,
+    /// The typed result, or `null`.
+    #[serde(deserialize_with = "required_nullable")]
+    pub result: Option<serde_json::Value>,
+    /// The post-state's typed `record`; `null` when the obligation reads none.
+    #[serde(deserialize_with = "required_nullable")]
+    pub post_state: Option<serde_json::Value>,
+}
+
+/// The FSpec FR-485 `contract-counterexample` document: the one declared type
+/// every writer builds and every strict reader decodes (ADR-037).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContractCounterexampleDocument {
+    /// Always `contract-counterexample`.
+    #[serde(rename = "type")]
+    pub kind: ContractCounterexampleTag,
+    /// The violated obligation.
+    pub obligation: ContractObligation,
+    /// The clause or rule that is false or undefined.
+    pub violated: DocumentLocus,
+    /// Whether the item's oracle is a bound implementation.
+    pub bound: bool,
+    /// One entry per execution.
+    pub executions: Vec<ContractExecutionDocument>,
+}
+
 /// One execution of a `contract-counterexample` (FSpec FR-485
 /// "Counterexample").
 #[derive(Clone, Debug)]
@@ -642,6 +738,9 @@ pub struct ContractExecution {
     /// The application's transition identity; `None` for an initial-state
     /// violation.
     pub transition: Option<ModelTransition>,
+    /// The context object whose record the states are written as; `None`
+    /// when only the state's one object can be it.
+    pub subject: Option<ObjectReference>,
     /// The pre-state.
     pub pre_state: ModelState,
     /// The arguments, in parameter order.
@@ -835,30 +934,52 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         }))
     }
 
-    /// `counterexample` in FR-286's `contract-counterexample` spelling:
-    /// states as their FR-120 state keys, values in their FR-181 typed
-    /// form, each execution beside the operation node it applied.
+    /// `state` as its FR-120 state key.
+    fn state_key_document(
+        &self,
+        state: &ModelState,
+    ) -> Result<serde_json::Value, crate::CounterexampleWireError> {
+        use crate::CounterexampleWireError::Unspelled;
+        let (_, key) = self
+            .concrete
+            .state_key_of(state)
+            .map_err(|_| Unspelled("contract state"))?;
+        serde_json::to_value(crate::shared_wire::StateLocus::from(&key))
+            .map_err(|_| Unspelled("contract state"))
+    }
+
+    /// [`Self::document`] as JSON.
     ///
     /// # Errors
     ///
-    /// [`crate::CounterexampleWireError::Unspelled`] when a node, state or value has
-    /// no encoding.
+    /// As [`Self::document`].
     pub fn wire(
         &self,
         counterexample: &ContractCounterexample,
     ) -> Result<serde_json::Value, crate::CounterexampleWireError> {
+        serde_json::to_value(self.document(counterexample)?)
+            .map_err(|_| crate::CounterexampleWireError::Unspelled("contract counterexample"))
+    }
+
+    /// `counterexample` as its FSpec FR-485 document: each state the FR-181
+    /// typed `record` of the context object, each argument beside its
+    /// parameter's declaration identity. The document is unbound-only: it
+    /// has no `concrete` member.
+    ///
+    /// An execution with no receiver over a state that does not hold exactly
+    /// one object names no context object. FSpec does not say which record
+    /// that is, so the state is written as its FR-120 state key, as before,
+    /// and the violation stays refuted (QSL-3670).
+    ///
+    /// # Errors
+    ///
+    /// [`crate::CounterexampleWireError::Unspelled`] when a node, state or
+    /// value has no encoding, or a receiver names no object of a state.
+    pub fn document(
+        &self,
+        counterexample: &ContractCounterexample,
+    ) -> Result<ContractCounterexampleDocument, crate::CounterexampleWireError> {
         use crate::CounterexampleWireError::Unspelled;
-        use fsl_foundation::node_wire::node_key_to_json;
-        use serde_json::json;
-        let node = |key: &NodeKey| node_key_to_json(key).map_err(|_| Unspelled("contract node"));
-        let state = |state: &ModelState| {
-            let (_, key) = self
-                .concrete
-                .state_key_of(state)
-                .map_err(|_| Unspelled("contract state"))?;
-            serde_json::to_value(crate::shared_wire::StateLocus::from(&key))
-                .map_err(|_| Unspelled("contract state"))
-        };
         let value = |value: &Value| {
             let encoded = match (self.package, self.simulation) {
                 (Some(package), _) => {
@@ -879,37 +1000,67 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
             .executions
             .iter()
             .map(|execution| {
-                let arguments = execution
-                    .arguments
-                    .iter()
-                    .enumerate()
-                    .map(|(ordinal, argument)| {
-                        Ok(json!({"parameter": ordinal, "value": value(argument)?}))
+                let state = |state: &ModelState| {
+                    let subject = execution.subject.as_ref();
+                    match self.concrete.contract_state_record(state, subject) {
+                        Some(record) => Ok(record),
+                        None if subject.is_none() => self.state_key_document(state),
+                        None => Err(Unspelled("contract state")),
+                    }
+                };
+                let parameters = self.parameters(execution)?;
+                if parameters.len() != execution.arguments.len() {
+                    return Err(Unspelled("contract argument"));
+                }
+                let arguments = parameters
+                    .into_iter()
+                    .zip(&execution.arguments)
+                    .map(|(parameter, argument)| {
+                        Ok(DocumentArgument {
+                            parameter,
+                            value: value(argument)?,
+                        })
                     })
                     .collect::<Result<Vec<_>, crate::CounterexampleWireError>>()?;
-                Ok(json!({
-                    "operation": execution.operation.as_ref().map(node).transpose()?,
-                    "pre_state": state(&execution.pre_state)?,
-                    "arguments": arguments,
-                    "result": execution.result.as_ref().map(value).transpose()?,
-                    "post_state": execution.post_state.as_ref().map(state).transpose()?,
-                }))
+                Ok(ContractExecutionDocument {
+                    operation: execution.operation.clone().map(NodeId),
+                    pre_state: state(&execution.pre_state)?,
+                    arguments,
+                    result: execution.result.as_ref().map(value).transpose()?,
+                    post_state: execution.post_state.as_ref().map(state).transpose()?,
+                })
             })
             .collect::<Result<Vec<_>, crate::CounterexampleWireError>>()?;
         let violated = &counterexample.violated;
-        Ok(json!({
-            "type": "contract-counterexample",
-            "obligation": counterexample.obligation.as_str(),
-            "violated": {
-                "node": node(violated.node())?,
-                "occurrence": {
-                    "role": violated.origin().role().to_string(),
-                    "ordinal": violated.origin().ordinal(),
-                },
-            },
-            "bound": counterexample.bound,
-            "executions": executions,
-        }))
+        Ok(ContractCounterexampleDocument {
+            kind: ContractCounterexampleTag::ContractCounterexample,
+            obligation: counterexample.obligation,
+            violated: DocumentLocus::new(violated.node(), violated.origin()),
+            bound: counterexample.bound,
+            executions,
+        })
+    }
+
+    /// The declaration identity text of each parameter of the operation
+    /// `execution` applied; empty with no transition.
+    fn parameters(
+        &self,
+        execution: &ContractExecution,
+    ) -> Result<Vec<String>, crate::CounterexampleWireError> {
+        let Some(transition) = &execution.transition else {
+            return Ok(Vec::new());
+        };
+        self.concrete
+            .operations()
+            .into_iter()
+            .find(|(_, _, text)| *text == transition.operation())
+            .and_then(|(declaring, name, _)| {
+                self.concrete
+                    .operation_parameter_identities(&declaring, name)
+            })
+            .ok_or(crate::CounterexampleWireError::Unspelled(
+                "contract parameter",
+            ))
     }
 
     /// The claim's form.
@@ -1231,6 +1382,9 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         post: Option<ModelState>,
     ) -> ContractExecution {
         ContractExecution {
+            subject: transition
+                .as_ref()
+                .and_then(ModelSystem::transition_receiver),
             operation,
             transition,
             pre_state: pre.state().clone(),
@@ -1256,23 +1410,27 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     }
 
     /// The invariant `name`'s reading at `state` over every object of its
-    /// context: `Ok(Some(None))` false, `Ok(Some(Some(cause)))` undefined,
-    /// `Ok(None)` true, `Err(())` decided nothing.
-    fn goal(
-        &self,
-        state: &ModelSimState,
-        name: &str,
-    ) -> Result<Result<Option<Option<UndefinedCause>>, ()>, Stop> {
+    /// context: `Ok(Some((None, object)))` false for `object`,
+    /// `Ok(Some((Some(cause), object)))` undefined for it, `Ok(None)` true,
+    /// `Err(())` decided nothing.
+    fn goal(&self, state: &ModelSimState, name: &str) -> Result<GoalReading, Stop> {
         let mut open = false;
         for finding in self.concrete.invariant_findings_at(state)? {
             match finding {
-                ModelFinding::InvariantViolated { clause, .. } if clause == name => {
-                    return Ok(Ok(Some(None)));
+                ModelFinding::InvariantViolated {
+                    clause,
+                    self_object,
+                    ..
+                } if clause == name => {
+                    return Ok(Ok(Some((None, self_object))));
                 }
                 ModelFinding::InvariantUndetermined {
-                    clause, evaluation, ..
+                    clause,
+                    self_object,
+                    evaluation,
+                    ..
                 } if clause == name => match undefined_of(&evaluation) {
-                    Some(cause) => return Ok(Ok(Some(Some(cause)))),
+                    Some(cause) => return Ok(Ok(Some((Some(cause), self_object)))),
                     None => open = true,
                 },
                 _ => {}
@@ -1294,11 +1452,16 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                 evaluated.checks = 1;
                 match self.goal(state, &name)? {
                     Ok(None) => {}
-                    Ok(Some(undefined)) => evaluated.violations.push(self.violation(
-                        ContractObligation::InitialState,
-                        self.execution(None, None, state, Vec::new(), None, None),
-                        undefined,
-                    )),
+                    Ok(Some((undefined, object))) => {
+                        let mut execution =
+                            self.execution(None, None, state, Vec::new(), None, None);
+                        execution.subject = Some(object);
+                        evaluated.violations.push(self.violation(
+                            ContractObligation::InitialState,
+                            execution,
+                            undefined,
+                        ));
+                    }
                     Err(()) => evaluated.undecided = true,
                 }
             }
@@ -1324,7 +1487,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                         evaluated.checks += 1;
                         match self.goal(&step.post, &name)? {
                             Ok(None) => {}
-                            Ok(Some(undefined)) => evaluated.violations.push(self.violation(
+                            Ok(Some((undefined, _))) => evaluated.violations.push(self.violation(
                                 ContractObligation::Preservation,
                                 self.execution(
                                     Some((declaring.clone(), &operation)),
