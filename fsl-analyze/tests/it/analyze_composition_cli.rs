@@ -23,8 +23,8 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    analyze, analyze_with_providers, assert_no_nested_node_ids, counter_snapshot, label,
-    package_selection, request_members, Workspace,
+    analyze, analyze_with_providers, assert_no_nested_node_ids, counter_snapshot, decoded_state,
+    label, package_selection, request_members, Workspace,
 };
 use crate::counter::{clause_text, document};
 
@@ -1059,10 +1059,20 @@ fn a_refuted_premise_keeps_its_own_record() {
     // The counterexample ends in a state with `value = 3`.
     let value =
         |state: &str| format!(r#""name":"value","value":{{"type":"integer","value":"{state}"}}"#);
-    let counterexample = capped["counterexample"].to_string();
-    let last = counterexample.rfind(r#""name":"value""#).expect("a value");
+    let steps = |part: &str| {
+        capped["counterexample"][part]
+            .as_array()
+            .into_iter()
+            .flatten()
+    };
+    let last = steps("prefix")
+        .chain(steps("loop"))
+        .last()
+        .expect("a last step");
     assert!(
-        counterexample[last..].starts_with(&value("3")),
+        decoded_state(&last["post_state"])
+            .to_string()
+            .contains(&value("3")),
         "the final state holds value = 3: {capped}"
     );
     assert_eq!(run.exit, 21, "{document}");

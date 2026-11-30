@@ -186,6 +186,41 @@ fn a_refuted_unique_path_claim_carries_two_distinct_replaying_paths() {
     assert_eq!(item["replay"]["reproduced"], true, "{item}");
 }
 
+/// FSpec FR-393: every step of a graph counterexample, in a trap's stem and
+/// in both paths of a path pair, writes `post_state` as `{key}` and nothing
+/// else.
+#[trace("TC-1588", "FSpec-FR-393-AC-1")]
+#[test]
+fn graph_counterexample_steps_name_their_states_by_key_alone() {
+    let trap = run("sg-trap-keys", json!([{"claim": "BackToZero"}])).item(0);
+    let unique = analyze(&staying_counter_request(
+        &Workspace::new("sg-unique-keys"),
+        "unique path Twice using v over (c: M::Counter) \
+         from (c.value = 0) to (c.value = 3);\n",
+        json!([{"claim": "Twice"}]),
+    ))
+    .item(0);
+    assert_eq!(trap["counterexample"]["arm"], "trap", "{trap}");
+    assert_eq!(unique["counterexample"]["arm"], "path-pair", "{unique}");
+    let paths = [
+        &trap["counterexample"]["stem"],
+        &unique["counterexample"]["stem"],
+        &unique["counterexample"]["first"],
+        &unique["counterexample"]["second"],
+    ];
+    let mut checked = 0;
+    for path in paths {
+        // A path pair writes its paths as step lists or as `{steps}`.
+        let steps = path.as_array().or_else(|| path["steps"].as_array());
+        for step in steps.into_iter().flatten() {
+            let post = step["post_state"].as_object().expect("a state locus");
+            assert_eq!(post.keys().collect::<Vec<_>>(), ["key"], "{step}");
+            checked += 1;
+        }
+    }
+    assert!(checked >= 3, "{trap}\n{unique}");
+}
+
 /// FSpec FR-390: negotiation routes a state-graph item only to a backend whose
 /// manifest lists the claim's form, so a backend that lists none is
 /// `unsupported`.
