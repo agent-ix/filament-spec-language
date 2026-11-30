@@ -9,7 +9,6 @@ use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 
 use crate::identity::{DeclaredDomain, ProfileSelection};
-use crate::witness::FamilyPayload;
 use filament_exact::{NodeKey, ObjectReference, ScalarLimits};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_eval::simulation::SampleProvenance;
@@ -423,6 +422,16 @@ pub struct GraphUndefined {
     pub locus: Option<Location>,
     /// The catalogued reason.
     pub cause: UndefinedCause,
+}
+
+impl GraphUndefined {
+    /// Whether `found` is this evaluation's cause. FSpec FR-391 writes a cause
+    /// as its catalogued reason only, so two causes agree when their reasons
+    /// do; a family record's `fields` are not on the wire.
+    #[must_use]
+    pub fn has_cause(&self, found: &UndefinedCause) -> bool {
+        crate::outcome::undefined_reason(&self.cause) == crate::outcome::undefined_reason(found)
+    }
 }
 
 /// FR-168's decision for one state-graph item instance, or its item-level

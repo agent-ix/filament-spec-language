@@ -11,6 +11,8 @@ use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{
     ModelSystem, ModelTerminalDeclaration, PackageModelInput, TerminalWhen,
 };
+use fsl_eval::simulation::TransitionSystem;
+use fsl_eval::temporal::{InsufficientData, UndefinedCause};
 use fsl_semantics::check::PredicateRole;
 use ix_trace_rs::implements;
 use serde_json::Value;
@@ -440,15 +442,26 @@ fn undefined(
             return Err(invalid("/undefined/where/transition"))
         }
     };
-    let cause = crate::spine::undefined_cause(&written.cause)
-        .ok_or_else(|| invalid("/undefined/cause"))?;
+    let cause = if written.cause == "insufficient-data" {
+        UndefinedCause::InsufficientData(InsufficientData {
+            count: 0,
+            min_count: 0,
+        })
+    } else {
+        match crate::spine::undefined_cause(&written.cause)
+            .ok_or_else(|| invalid("/undefined/cause"))?
+        {
+            crate::spine::TemporalUndefinedCause::Kernel(kernel) => UndefinedCause::Kernel(kernel),
+            crate::spine::TemporalUndefinedCause::Family(record) => UndefinedCause::Family(record),
+            crate::spine::TemporalUndefinedCause::InsufficientData {
+                count, min_count, ..
+            } => UndefinedCause::InsufficientData(InsufficientData { count, min_count }),
+        }
+    };
     let locus = if at.locus == WireLocus::of(subject.claim) {
         None
     } else {
-        Some(
-            location_of(&at.locus, subject)
-                .ok_or_else(|| invalid("/undefined/where/locus"))?,
-        )
+        Some(location_of(&at.locus, subject).ok_or_else(|| invalid("/undefined/where/locus"))?)
     };
     Ok(GraphUndefined {
         predicate,

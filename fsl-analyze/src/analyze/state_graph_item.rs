@@ -253,11 +253,8 @@ fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
     let (Some(record), Some(instance)) = (records.get(chosen), instances.get(chosen)) else {
         return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
     };
-    let property = property_form(claim.form());
-    let parameter = claim.over().map(|over| over.name.as_str());
-    let spelled = evidence_of(&system, claim, instance).map(|evidence| {
-        evidence_wire(read, &evidence, instance.over.as_ref())
-    });
+    let spelled = evidence_of(&system, claim, instance)
+        .map(|evidence| evidence_wire(read, &evidence, instance.over.as_ref()));
     let refuted = matches!(record.value, TerminalValue::Refuted);
     // A refuted record and a proof by witnesses (FR-628 Outputs) each carry
     // their evidence; one that cannot be spelled is a fault of the engine, never
@@ -362,10 +359,9 @@ fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         Ok(graph) => graph,
         Err(limit) => return graph_limit_refusal(limit, cancel),
     };
-    let occurrence = match read.claim.occurrence() {
-        Some(occurrence) => occurrence.clone(),
-        None => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
-    };
+    if read.claim.occurrence().is_none() {
+        return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
+    }
     let mut fold = match instance_report_fold(instances.len()) {
         Ok(fold) => fold,
         Err(report) => return *report,
@@ -559,9 +555,7 @@ fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         }
         let wire = evidence
             .as_ref()
-            .map(|evidence| {
-                evidence_wire(read, evidence, over.as_ref())
-            })
+            .map(|evidence| evidence_wire(read, evidence, over.as_ref()))
             .transpose();
         let wire = match wire {
             Ok(wire) => wire,
@@ -1395,9 +1389,7 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         }
         let wire = evidence
             .as_ref()
-            .map(|evidence| {
-                evidence_wire(read, evidence, over.as_ref())
-            })
+            .map(|evidence| evidence_wire(read, evidence, over.as_ref()))
             .transpose();
         let wire = match wire {
             Ok(wire) => wire,
@@ -1776,11 +1768,9 @@ fn evidence_wire(
         Source::Checked { package, .. } => {
             fsl_replay::graph_undefined_occurrence(package, evidence, read.claim.occurrence())
         }
-        Source::Bytes { input, .. } => fsl_replay::package_graph_undefined_occurrence(
-            input,
-            evidence,
-            read.claim.occurrence(),
-        ),
+        Source::Bytes { input, .. } => {
+            fsl_replay::package_graph_undefined_occurrence(input, evidence, read.claim.occurrence())
+        }
     };
     fsl_replay::graph_evidence_wire(
         evidence,

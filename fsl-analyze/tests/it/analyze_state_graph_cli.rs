@@ -131,7 +131,10 @@ fn graph_evidence_under_the_default_witness_samples_validates() {
     let proved = run.item(0);
     assert_eq!(label(&proved), "proved", "{proved}");
     let evidence = &proved["record"]["evidence"];
-    assert_eq!(evidence["paths"][0]["source"]["type"], "sampled", "{evidence}");
+    assert_eq!(
+        evidence["paths"][0]["source"]["type"], "sampled",
+        "{evidence}"
+    );
     crate::provider_schema_support::assert_valid(&compiled, evidence, "the witness evidence");
     for index in [1, 2] {
         let refuted = run.item(index);

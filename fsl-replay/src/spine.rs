@@ -318,12 +318,12 @@ pub use native_result::{
     CallOrigin, ClauseRunRecord, ClosureRead, CommandErrorRecord, CounterexampleRead,
     DimensionRead, EffectiveIdRead, FairnessGranularityRead, FairnessKindRead,
     FairnessOperationRead, FairnessRead, GuardRead, IndeterminateReasonRead, ItemRunOutcome,
-    Located, ModelBindingRead, ModelStepRead, ModelTransitionRead, NativeRunLimits, StepTag,
+    Located, ModelBindingRead, ModelStepRead, ModelTransitionRead, NativeRunLimits,
     NativeRunOutcome, NativeRunReadError, NativeRunResult, NativeRunResultError,
     OutcomeDiagnosticRead, ProgressValueRead, ProtocolAnalysisKind, ProtocolAnalysisRecord,
     ProtocolIncompleteCause, ProtocolInconclusiveCause, ProtocolProofBasis, ProtocolRecordError,
-    ProtocolSettlementEntry, RefusalLocus, RunPosition, RunSpan, SourceRef, TemporalRecord,
-    UndefinedLocusRead, UnsupportedDiagnostic,
+    ProtocolSettlementEntry, RefusalLocus, RunPosition, RunSpan, SourceRef, StepTag,
+    TemporalRecord, UndefinedLocusRead, UnsupportedDiagnostic,
 };
 pub(crate) use native_result::{replay_locus_wire, replay_outcome_wire};
 pub use native_result::{

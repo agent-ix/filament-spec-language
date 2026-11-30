@@ -240,10 +240,7 @@ fn replay(root: &DependencyArtifact, dependencies: &[DependencyArtifact]) -> Rep
         limits,
         Vec::new(),
         BackendId::new("test-backend".to_owned()),
-        GraphEvidence::Witness {
-            paths: Vec::new(),
-            over: Vec::new(),
-        },
+        Vec::new(),
     );
     let wire = ReplayRequestWire {
         certificate: None,

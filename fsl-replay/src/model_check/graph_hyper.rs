@@ -432,7 +432,7 @@ fn replay_undefined(
                 .any(|contract| {
                     contract.clause == clause_name
                         && contract.guard_of.as_ref() == undefined.transition.as_ref()
-                        && contract.cause == undefined.cause
+                        && undefined.has_cause(&contract.cause)
                 });
             if matched {
                 return Ok(index + 1 == positions.len());
@@ -470,7 +470,7 @@ fn replay_undefined(
             };
             if let AtomReading::Undefined(cause) = reading {
                 return Ok(position_index + 1 == positions.len()
-                    && cause == undefined.cause
+                    && undefined.has_cause(&cause)
                     && location == expected_locus);
             }
         }

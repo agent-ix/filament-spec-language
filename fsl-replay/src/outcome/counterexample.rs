@@ -30,11 +30,11 @@ use crate::shared_wire::graph_evidence::{
     GraphUndefinedDocument, GraphWhereDocument, GraphWitnessDocument, ModelPathDocument,
     ModelPathTag, PredicateLetter, UndefinedEvaluationTag,
 };
-use crate::spine::{ModelStepRead, ModelTransitionRead, StepTag};
 use crate::shared_wire::{
     write_reference_identities, ProbabilisticBound, StateLocus, TransitionIdentity, WireDefect,
     WireDefectKind,
 };
+use crate::spine::{ModelStepRead, ModelTransitionRead, StepTag};
 
 /// Why a counterexample has no wire spelling here.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -2441,9 +2441,7 @@ pub fn probabilistic_undefined_wire(
     Ok(written)
 }
 
-fn graph_step(
-    step: &crate::model_check::counterexample::ModelStep,
-) -> ModelStepRead {
+fn graph_step(step: &crate::model_check::counterexample::ModelStep) -> ModelStepRead {
     ModelStepRead {
         kind: Some(StepTag::Step),
         transition: ModelTransitionRead::Transition(step.transition.clone()),
@@ -2497,8 +2495,7 @@ pub fn graph_evidence_wire(
     over: Option<&ObjectReference>,
     locus: Option<&OccurrenceKey>,
 ) -> Result<Json, CounterexampleWireError> {
-    let instance =
-        GraphInstanceDocument::Single(super::StateGraphInstance::new(parameter, over)?);
+    let instance = GraphInstanceDocument::Single(super::StateGraphInstance::new(parameter, over)?);
     graph_evidence_wire_with_instance(evidence, form, instance, locus)
 }
 
@@ -2700,8 +2697,7 @@ fn graph_evidence_wire_with_instance(
             });
         }
     }
-    serde_json::to_value(written)
-        .map_err(|_| CounterexampleWireError::Unspelled("graph evidence"))
+    serde_json::to_value(written).map_err(|_| CounterexampleWireError::Unspelled("graph evidence"))
 }
 
 /// FSpec FR-331's `TransitionIdentity` spelling of one task-derived
@@ -2881,7 +2877,7 @@ mod tests {
         found.delay = Some(rational(3, 2));
 
         assert_eq!(
-            graph_step(&found).expect("spelled"),
+            serde_json::to_value(graph_step(&found)).expect("spelled"),
             json!({
                 "type": "step",
                 "transition": {"type": "transition", "operation": r#"{"name":"s1"}"#, "receiver": null, "arguments": []},

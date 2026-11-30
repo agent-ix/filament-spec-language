@@ -6,9 +6,9 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::ObjectReference;
-use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{
     ModelSimState, ModelSimulationRequest, ModelSystem, PredicateReading, TerminalClass,
     TimedSystem,
@@ -1024,7 +1024,7 @@ fn replay_claim_undefined(
                 .any(|contract| {
                     contract.clause == clause
                         && contract.guard_of.as_ref() == Some(transition)
-                        && contract.cause == undefined.cause
+                        && undefined.has_cause(&contract.cause)
                 });
             if matched {
                 return Ok(index + 1 == positions.len());
@@ -1049,7 +1049,7 @@ fn replay_claim_undefined(
                     .terminal_class(state, has_successor)
                     .map_err(|_| fault("state-graph-undefined-terminal"))?
                 {
-                    if model == terminal && cause == undefined.cause {
+                    if model == terminal && undefined.has_cause(&cause) {
                         return Ok(index + 1 == positions.len());
                     }
                 }
@@ -1058,7 +1058,7 @@ fn replay_claim_undefined(
                 locus_resolved = true;
                 match system.constraint_value(state, &constraint) {
                     Ok(fsl_eval::simulation::ConstraintValue::Undefined { cause, .. })
-                        if cause == undefined.cause =>
+                        if undefined.has_cause(&cause) =>
                     {
                         return Ok(index + 1 == positions.len());
                     }
@@ -1085,7 +1085,7 @@ fn replay_claim_undefined(
                 read_predicate(system, predicate, state, over)?
             {
                 return Ok(index + 1 == positions.len()
-                    && cause == undefined.cause
+                    && undefined.has_cause(&cause)
                     && location == undefined.locus);
             }
         }
