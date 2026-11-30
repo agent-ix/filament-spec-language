@@ -398,6 +398,7 @@ fn operations(
         ProductAction::Identity(schedule) => {
             let Some(action) = &step.action else {
                 // A race's delay alone, to a decided or a tie decision state.
+                eprintln!("identity replay has no action: running={running}, delays={}", !system.input().probabilistic.delays().is_empty());
                 return quiet(running && !system.input().probabilistic.delays().is_empty());
             };
             if !running {
@@ -407,7 +408,9 @@ fn operations(
             // is taken with its operation.
             let given = discrete_delay(system, &action.operation).is_some();
             let raced = drew(system, &action.operation, &step.elapsed);
-            if !(raced || (instant && schedules(system, schedule, action))) || !(given || instant) {
+            let scheduled = schedules(system, schedule, action);
+            if !(raced || (instant && scheduled)) || !(given || instant) {
+                eprintln!("identity replay rejected: elapsed={}, instant={instant}, given={given}, raced={raced}, scheduled={scheduled}, workload={workload}, action={action:?}");
                 return None;
             }
             Some(if workload && raced {
