@@ -194,7 +194,7 @@ impl ModelLetters for FieldLetters {
             .state()
             .populations
             .get(&self.population)
-            .and_then(|objects| objects.get(&instance.key))
+            .and_then(|objects| objects.get(instance.key.as_str()))
             .and_then(|object| object.fields.get(&self.field));
         match value {
             Some(filament_exact::Value::Integer(integer)) => {
