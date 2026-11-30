@@ -1598,7 +1598,20 @@ fn candidate_writes_share_unchanged_objects_without_changing_parent_or_siblings(
         )
         .expect("parent encodes");
     let expansion = system.successors(parent).expect("both receivers expand");
-    assert_eq!(expansion.successors.len(), 2);
+    assert_eq!(
+        expansion.successors.len(),
+        2,
+        "findings: {:?}; values: {:?}",
+        expansion.findings,
+        expansion
+            .successors
+            .iter()
+            .map(|(_, child)| (
+                int_field(child.state(), "c1", "value"),
+                int_field(child.state(), "c2", "value")
+            ))
+            .collect::<Vec<_>>()
+    );
     for (_, child) in &expansion.successors {
         let first_changed = int_field(child.state(), "c1", "value") == "1";
         let changed = if first_changed { "c1" } else { "c2" };
