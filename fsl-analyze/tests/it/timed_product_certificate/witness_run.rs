@@ -209,15 +209,26 @@ fn has_operation(witness: &ProbabilisticCounterexample, name: &str) -> bool {
     })
 }
 
-fn measure_key(key: &fsl_replay::ProbabilityProductKey) -> (u64, String) {
+#[derive(Debug, Eq, PartialEq)]
+enum StepCountKey {
+    Exact(u64),
+    AboveBound,
+}
+
+fn measure_key(key: &fsl_replay::ProbabilityProductKey) -> (StepCountKey, String) {
     let value: serde_json::Value =
         serde_json::from_slice(key.as_bytes()).expect("a canonical product key");
-    eprintln!("measure key: {value:#}");
-    let count = value[6][2]
-        .as_str()
-        .expect("a step-count accumulator")
-        .parse()
-        .expect("an integer step count");
+    let count = match &value[6][2] {
+        value if value.as_str().is_some() => StepCountKey::Exact(
+            value
+                .as_str()
+                .expect("an exact step count")
+                .parse()
+                .expect("an integer step count"),
+        ),
+        value if value == &serde_json::json!(["above-bound"]) => StepCountKey::AboveBound,
+        _ => panic!("a step-count accumulator: {}", value[6][2]),
+    };
     let phase = value[5][2]
         .as_str()
         .expect("a measure monitor phase")
@@ -555,7 +566,11 @@ fn timed_steps_accept_zero_and_boundary_counts_across_same_time_ties() {
         .iter()
         .find_map(|path| path.steps.last().map(|step| &step.post_key))
         .expect("the three-step refutation has a terminal key");
-    assert_eq!(measure_key(scheduler_terminal), (3, "complete".to_owned()));
+    assert_eq!(
+        measure_key(scheduler_terminal),
+        (StepCountKey::AboveBound, "complete".to_owned())
+    );
+    assert_eq!(steps(&scheduler_min).count(), 3);
 
     let (scheduler_boundary, scheduler_max_value) =
         refuted_probability(&world, "SchedulerMax", false);
@@ -567,23 +582,33 @@ fn timed_steps_accept_zero_and_boundary_counts_across_same_time_ties() {
         .iter()
         .find_map(|path| path.steps.last().map(|step| &step.post_key))
         .expect("the boundary refutation has a terminal key");
-    assert_eq!(measure_key(boundary_terminal), (2, "complete".to_owned()));
+    assert_eq!(
+        measure_key(boundary_terminal),
+        (StepCountKey::Exact(2), "complete".to_owned())
+    );
 
     let (workload_min, workload_min_value) = refuted_probability(&world, "WorkloadMin", true);
     assert_eq!(workload_min_value, ratio(1, 2));
     assert!(has_operation(&workload_min, "retry"));
     assert!(has_operation(&workload_min, "reply"));
+    assert_eq!(steps(&workload_min).count(), 3);
     let workload_terminal = workload_min
         .paths
         .iter()
         .find_map(|path| {
             path.steps
                 .last()
-                .filter(|step| measure_key(&step.post_key) == (3, "complete".to_owned()))
+                .filter(|step| {
+                    measure_key(&step.post_key)
+                        == (StepCountKey::AboveBound, "complete".to_owned())
+                })
                 .map(|step| &step.post_key)
         })
         .expect("the workload's retry-first tie is a three-step refutation");
-    assert_eq!(measure_key(workload_terminal), (3, "complete".to_owned()));
+    assert_eq!(
+        measure_key(workload_terminal),
+        (StepCountKey::AboveBound, "complete".to_owned())
+    );
 
     let (workload_boundary, workload_max_value) =
         refuted_probability(&world, "WorkloadMax", false);
@@ -595,19 +620,25 @@ fn timed_steps_accept_zero_and_boundary_counts_across_same_time_ties() {
         .find_map(|path| {
             path.steps
                 .last()
-                .filter(|step| measure_key(&step.post_key) == (2, "complete".to_owned()))
+                .filter(|step| {
+                    measure_key(&step.post_key)
+                        == (StepCountKey::Exact(2), "complete".to_owned())
+                })
                 .map(|step| &step.post_key)
         })
         .expect("the workload's reply-first tie meets the two-step boundary");
     assert_eq!(
         measure_key(workload_boundary_key),
-        (2, "complete".to_owned())
+        (StepCountKey::Exact(2), "complete".to_owned())
     );
 
     let (zero, zero_value) = refuted_probability(&world, "ZeroSteps", false);
     assert_eq!(zero_value, ratio(1, 1));
     assert!(zero.paths.iter().all(|path| path.steps.is_empty()));
-    assert_eq!(measure_key(&zero.initial_key), (0, "complete".to_owned()));
+    assert_eq!(
+        measure_key(&zero.initial_key),
+        (StepCountKey::Exact(0), "complete".to_owned())
+    );
 }
 
 #[trace("FR-204-AC-42", "FR-875-AC-9")]
