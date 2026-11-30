@@ -3564,8 +3564,8 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
     assert_eq!(shrunk.trace.initial, counterexample.trace.initial);
     assert_eq!(shrunk.trace.provenance, counterexample.trace.provenance);
     let required = system.invariant_findings_at(&roots[0]).unwrap_err();
-    assert_eq!(required.cause.code, "invalid_runtime_input");
-    assert_eq!(required.cause.cause, "missing-required-artifact");
+    assert_eq!(required.cause.code(), "invalid_runtime_input");
+    assert_eq!(required.cause.cause(), "missing-required-artifact");
 
     let disabled = failing
         .package
