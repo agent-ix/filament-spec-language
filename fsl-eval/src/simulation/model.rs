@@ -85,6 +85,7 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::operation::OperationKey;
 use filament_exact::{
     ClockPlaceReference, EffectiveId, Incomplete, Integer, IntegerDecimalBudget, IntegerInterval,
     Meter, NodeKey, ObjectReference, Refusal, Reservation, ReservationDenied, ScalarLimits,
@@ -98,7 +99,6 @@ use fsl_foundation::diagnostic::Code;
 use fsl_foundation::selection::DefinitionRef;
 use fsl_foundation::IdentityLimits;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::OperationKey;
 use fsl_semantics::family::ClassifyFailure;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::clause_observation::Observation;

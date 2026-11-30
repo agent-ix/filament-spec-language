@@ -108,12 +108,7 @@ impl<'r, 's> ProjectedProduct<'r, 's> {
                 inputs
                     .align_skip
                     .iter()
-                    .filter_map(|key| {
-                        system.operation_text_of(&fsl_semantics::check::OperationKey {
-                            declaring: key.declaring.clone(),
-                            operation: key.operation.clone(),
-                        })
-                    })
+                    .filter_map(|key| system.operation_text_of(key))
                     .map(str::to_owned)
                     .collect()
             })
