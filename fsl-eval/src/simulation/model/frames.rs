@@ -8,6 +8,7 @@
 //! choice is an odometer, so a candidate is built and dropped one at a time
 //! and a product too large to hold is never materialized.
 
+
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1111,6 +1112,7 @@ impl Run<'_, '_, '_> {
     /// The objects the frame lets this application delete: a type-wide
     /// `deletes` entry, `deletes self` for the receiver, and `deletes p` for
     /// the argument bound to `p`.
+    #[implements("FR-120-AC-3")]
     fn deletable(&self) -> Vec<&Row> {
         let system = self.walk.system;
         let effect = self.effect();
@@ -1137,6 +1139,7 @@ impl Run<'_, '_, '_> {
     /// each with the non-abstract types a created object may have: a type
     /// that conforms to a `creates` entry and to a member type of the
     /// population (FR-120 "Post-states").
+    #[implements("FR-120-AC-3")]
     fn slots(&self) -> Vec<Slot> {
         let system = self.walk.system;
         let creatable = system.creatable_types(self.effect());
@@ -1345,6 +1348,7 @@ impl Run<'_, '_, '_> {
         Ok(successors.len() > initial)
     }
 
+    #[implements("FR-120-AC-1", "FR-120-AC-3", "FR-120-AC-6", "FR-120-AC-13")]
     fn generate_candidates(
         &self,
         budget: &mut CandidateCount,
@@ -1392,6 +1396,7 @@ impl Run<'_, '_, '_> {
     /// The post-state object set for one deletion and creation choice, and
     /// every assignment of values to the fields the frame lets the operation
     /// write.
+    #[implements("FR-120-AC-1", "FR-120-AC-3", "FR-120-AC-6", "FR-120-AC-13")]
     fn fields_of_choice(
         &self,
         deleted: &BTreeSet<(&DeclarationKey, &str)>,
@@ -1550,6 +1555,7 @@ impl Run<'_, '_, '_> {
     }
 
     /// The candidate state one choice describes.
+    #[implements("FR-120-AC-3", "FR-120-AC-11")]
     fn build(
         &self,
         deleted: &BTreeSet<(&DeclarationKey, &str)>,
@@ -1781,6 +1787,7 @@ impl Run<'_, '_, '_> {
     /// Every (population, object, field) the frame lets this application
     /// write, decided by [`decide_frame`] alone: a probe state changes that
     /// one field, and the frame decision accepts or refuses it.
+    #[implements("FR-120-AC-1", "FR-120-AC-3")]
     fn writable_fields(&self) -> Result<WritableFields, ExpansionStop> {
         let system = self.walk.system;
         let pre = self.walk.state.state();
@@ -2539,6 +2546,7 @@ fn frame_objects(objects: &StateObjects) -> Vec<FrameObject<'_, &Value>> {
 
 /// Whether candidate references name present objects or declared clock places
 /// owned by those objects. The frame decision still checks each field's type.
+#[implements("FR-120-AC-3")]
 fn is_closed(
     candidate: &ModelState,
     references: &[ObjectReference],

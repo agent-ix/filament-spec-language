@@ -5435,6 +5435,7 @@ fn clock_count_stages(
 
 /// `state` under each of the combinations `stage` ranges over its holders, the
 /// first holder varying slowest, produced one at a time.
+#[implements("FR-126-AC-26")]
 fn ranged<'s>(
     state: ModelSimState,
     stage: &'s InitialStage,

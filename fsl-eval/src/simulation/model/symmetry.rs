@@ -278,6 +278,7 @@ impl ModelSystem<'_> {
 
     /// The state-only projection of [`Self::permute`], for initial recipes
     /// whose key is decided before a `ModelSimState` is materialized.
+    #[implements("FR-152-AC-2")]
     pub(super) fn permute_state(
         &self,
         state: &ModelState,

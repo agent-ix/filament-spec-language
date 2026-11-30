@@ -309,6 +309,7 @@ impl<'s, 'a> Walk<'s, 'a> {
     /// `select` admits by their checked identity: every applicable clause
     /// for a model step, the clauses an attempt's `contracts` select for a
     /// protocol attempt (ADR-027 ST-1).
+    #[implements("FR-120-AC-2", "FR-120-AC-15")]
     pub(super) fn selected<'c>(
         &'c self,
         row: &Row,
@@ -335,6 +336,7 @@ impl<'s, 'a> Walk<'s, 'a> {
     }
 
     /// Source model steps additionally read their actual operation's contracts.
+    #[implements("FR-120-AC-2")]
     pub(super) fn model_selected<'c>(
         &'c self,
         row: &Row,
@@ -354,6 +356,7 @@ impl<'s, 'a> Walk<'s, 'a> {
 
     /// Ordered clause metadata depends on type and actual operation, never on
     /// the receiver, arguments or a caller's clause selection.
+    #[implements("FR-120-AC-2", "FR-120-AC-15")]
     fn unselected(&self, row: &Row, application: &Application) -> Rc<Selected<'s>> {
         use filament_semantic_value::location::OperationClauseKind;
         if let Some(selected) = self
@@ -413,6 +416,7 @@ impl<'s, 'a> Walk<'s, 'a> {
     /// operation `name` declared by `declaring`: the clause resolves to that
     /// operation and the receiver's type conforms to the clause's context
     /// (FR-120 "Contract clauses").
+    #[implements("FR-120-AC-2")]
     pub(super) fn applicable<'c>(
         &self,
         group: &'c [ClauseInfo],
@@ -487,6 +491,7 @@ pub(crate) struct Applied {
 /// The objects of `state`, in ascending (population, key) order, with a
 /// shared native reference represented once even when several populations
 /// list that object.
+#[implements("FR-120-AC-2")]
 pub(super) fn rows_of(
     system: &ModelSystem<'_>,
     state: &fsl_semantics::model::state::ModelState,

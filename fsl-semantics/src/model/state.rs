@@ -55,6 +55,7 @@ pub type StateObjects = BTreeMap<Arc<str>, Arc<StateObject>>;
 impl ModelState {
     /// The object to write, detaching this state's population and object
     /// from the other states that share them. An absent object stays absent.
+    #[implements("FR-120-AC-11")]
     pub fn object_mut(
         &mut self,
         population: &DeclarationKey,
