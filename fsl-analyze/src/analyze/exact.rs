@@ -998,6 +998,7 @@ fn run_timed(
             targets.dedup();
             return refute_window_subsystem(
                 &system,
+                &checker,
                 claim,
                 &identity,
                 &product,
@@ -1269,6 +1270,7 @@ fn has_cycle(product: &ProbProduct) -> bool {
 #[implements("FR-204-AC-27")]
 fn refute_window_subsystem(
     system: &ModelSystem<'_>,
+    checker: &ProbabilityCheckSubject<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     identity: &fsl_package::ObligationIdentity,
     product: &ProbProduct,
@@ -1358,8 +1360,13 @@ fn refute_window_subsystem(
         if let Some(tamper) = tamper {
             tamper(&mut candidate);
         }
-        replayed =
-            replay_witness_with_work_scope(system, identity, &candidate, limits, cancel, work);
+        replayed = checker.replay_witness_with_work_scope(
+            identity,
+            &candidate,
+            limits,
+            cancel,
+            Some(work),
+        );
         witness = Some(candidate);
         // A refused replay is the document naming the other objective.
         if !matches!(replayed, Err(ProbabilityWitnessError::Refused)) {

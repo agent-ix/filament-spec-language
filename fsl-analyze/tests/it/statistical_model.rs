@@ -5347,12 +5347,10 @@ mod time_window_exact {
         document: &Json,
     ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
         let claims = world.package.graph().probabilistic_model();
-        let identity = fsl_replay::probabilistic_claim_identity(
-            claims.claim("Probe").expect("the claim checks"),
-        )
-        .expect("an identity");
-        fsl_replay::check_probability_certificate_document(
-            &world.system(),
+        let identity =
+            fsl_analyze::analyze::claim_identity(claims.claim("Probe").expect("the claim checks"))
+                .expect("an identity");
+        world.checker().check_document(
             claims.claims(),
             &identity,
             &serde_json::to_vec(document).expect("serializes"),
