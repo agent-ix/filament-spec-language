@@ -49,7 +49,7 @@ use fsl_semantics::model::state::ModelState;
 
 use super::encode::declaration_text;
 use super::state_predicate::PredicateReading;
-use super::walk::{expand_enabled_with_clock_selectors, stop};
+use super::walk::stop;
 use super::BROKEN;
 use super::{ModelSimState, ModelSystem};
 use crate::simulation::expansion::ExpansionStop;
@@ -57,6 +57,7 @@ use crate::simulation::reduction::Permutation;
 use crate::temporal::UndefinedCause;
 use crate::value::Provenance;
 
+mod guarded_memo;
 mod over_time;
 pub use over_time::{DelayInterval, ScheduledWindow, TimeLock, TimedTerminalClass};
 pub mod admission;
@@ -776,6 +777,7 @@ pub struct TimedSystem<'s, 'a> {
     task_timing_rows: Vec<TaskTimingRow>,
     /// The checked source operations that release task jobs.
     task_releases: Vec<TaskReleaseBinding>,
+    task_guarded: Option<guarded_memo::GuardedMemo>,
 }
 
 impl<'s, 'a> TimedSystem<'s, 'a> {
@@ -955,6 +957,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             holders,
             task_timing_rows: Vec::new(),
             task_releases: Vec::new(),
+            task_guarded: None,
         })
     }
 
@@ -962,6 +965,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// product lowering. Ordinary timed subjects carry no task rows.
     #[must_use]
     pub fn with_task_timing_rows(mut self, rows: Vec<TaskTimingRow>) -> Self {
+        self.task_guarded = None;
         self.task_timing_rows = rows;
         self
     }
@@ -975,6 +979,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// Attach the checked release bindings to this task-product subject.
     #[must_use]
     pub fn with_task_releases(mut self, releases: Vec<TaskReleaseBinding>) -> Self {
+        self.task_guarded = None;
         self.task_releases = releases;
         self
     }
@@ -1012,6 +1017,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             holders: Vec::new(),
             task_timing_rows: Vec::new(),
             task_releases: Vec::new(),
+            task_guarded: None,
         })
     }
 
@@ -2022,19 +2028,115 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// # Errors
     ///
     /// As [`Self::guarded_steps`], except for an undefined finding.
+    #[implements("FR-249-AC-8")]
     pub fn guarded_expansion(&self, state: &ModelSimState) -> Result<GuardedSteps, TimedStop> {
         self.within_max_clocks(state)?;
+        let Some(memo) = self.task_guarded.as_ref().filter(|_| {
+            !self.system.shares_evaluation_meter()
+                && self.system.probability_work.is_none()
+                && self.system.probability_admission().is_none()
+        }) else {
+            return self.compute_guarded_expansion(state, None);
+        };
+        self.poll_source_cancel()?;
+        let Some((key, _)) = self.system.optional_source_key(state) else {
+            return self.compute_guarded_expansion(state, None);
+        };
+        if let Some(found) = memo.find(key, state.anchor()) {
+            let mut budget = self.system.budget();
+            for _ in 0..found.candidates {
+                self.poll_source_cancel()?;
+                budget.charge()?;
+            }
+            return Ok(found.steps.clone());
+        }
+        let candidates = std::cell::Cell::new(0);
+        let steps = self.compute_guarded_expansion(state, Some(&candidates))?;
+        if steps.undefined.is_none() && steps.refused.is_none() {
+            memo.retain(self.system, key, state.anchor(), &steps, candidates.get());
+        }
+        Ok(steps)
+    }
+
+    #[implements("FR-249-AC-8")]
+    pub(super) fn with_task_source_memo(mut self) -> Self {
+        self.task_guarded = Some(guarded_memo::GuardedMemo::default());
+        self
+    }
+
+    #[implements("FR-281-AC-12")]
+    fn poll_source_cancel(&self) -> Result<(), TimedStop> {
+        let cancel = self
+            .system
+            .request_cancel
+            .lock()
+            .expect("request cancellation lock")
+            .clone();
+        if cancel.as_ref().is_some_and(filament_exact::Cancel::poll)
+            || self
+                .system
+                .probability_cancel
+                .as_ref()
+                .is_some_and(filament_exact::Cancel::poll)
+        {
+            return Err(TimedStop::Expansion(super::walk::exhausted(
+                crate::simulation::ExpansionLimit::EvaluationMeter(
+                    filament_exact::LimitKind::WorkUnits,
+                ),
+            )));
+        }
+        Ok(())
+    }
+
+    /// Raw task-source expansion attempts performed by this subject.
+    #[cfg(feature = "test-support")]
+    pub fn task_source_expansion_count(&self) -> u64 {
+        self.task_guarded.as_ref().map_or(0, |memo| {
+            memo.computed.load(std::sync::atomic::Ordering::Relaxed)
+        })
+    }
+
+    /// Stable task-source expansions currently retained by this subject.
+    #[cfg(feature = "test-support")]
+    pub fn task_source_memo_entries(&self) -> usize {
+        self.task_guarded
+            .as_ref()
+            .map_or(0, guarded_memo::GuardedMemo::len)
+    }
+
+    /// The actual candidate count attached to a retained source expansion.
+    #[cfg(feature = "test-support")]
+    pub fn task_source_cached_candidates(&self, state: &ModelSimState) -> Option<u64> {
+        let key = self.system.canonical_state_key_ref(state).ok()?;
+        self.task_guarded
+            .as_ref()?
+            .find(key, state.anchor())
+            .map(|entry| entry.candidates)
+    }
+
+    #[implements("FR-231-AC-1")]
+    fn compute_guarded_expansion(
+        &self,
+        state: &ModelSimState,
+        candidates: Option<&std::cell::Cell<u64>>,
+    ) -> Result<GuardedSteps, TimedStop> {
+        #[cfg(feature = "test-support")]
+        if let Some(memo) = &self.task_guarded {
+            memo.computed
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         if self.free_delay {
-            return self.free_delay_steps(state);
+            return self.free_delay_steps(state, candidates);
         }
         // A postcondition's `present(self.v)` reads the candidate's presence
         // bits (FSpec FR-322 `CW-05`).
         let post_presence = |candidate: &ModelState| self.place_presences(candidate);
-        let (expansion, enabled) = expand_enabled_with_clock_selectors(
+        let (expansion, enabled) = super::walk::expand_enabled_counted(
             self.system,
             state,
             Some(&post_presence),
             Some(&self.clock_selectors),
+            candidates,
         )?;
         let undefined = first_undefined(&expansion.findings);
         let refused = first_refused(&expansion.findings);
@@ -2286,12 +2388,18 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// Data-enabled steps of an untimed subject: no concrete clock guards,
     /// resets, carries or placements.
-    fn free_delay_steps(&self, state: &ModelSimState) -> Result<GuardedSteps, TimedStop> {
-        let (expansion, enabled) = expand_enabled_with_clock_selectors(
+    #[implements("FR-900-AC-5")]
+    fn free_delay_steps(
+        &self,
+        state: &ModelSimState,
+        candidates: Option<&std::cell::Cell<u64>>,
+    ) -> Result<GuardedSteps, TimedStop> {
+        let (expansion, enabled) = super::walk::expand_enabled_counted(
             self.system,
             state,
             None,
             Some(&self.clock_selectors),
+            candidates,
         )?;
         let undefined = first_undefined(&expansion.findings);
         let refused = first_refused(&expansion.findings);

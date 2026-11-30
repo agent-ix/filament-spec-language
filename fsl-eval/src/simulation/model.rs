@@ -39,6 +39,7 @@ pub use input::{
 pub use relation_input::{ModelRelationDescriptor, ModelRelationTuple};
 #[cfg(feature = "engine-probe")]
 pub mod probe;
+mod retained;
 mod sim_state;
 pub use sim_state::ModelSimState;
 mod outcome;
@@ -2451,6 +2452,19 @@ impl<'a> ModelSystem<'a> {
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// Result units admitted by this run's optional model-result retention.
+    #[cfg(feature = "test-support")]
+    pub fn optional_result_retention_units(&self) -> u64 {
+        self.transition_keys
+            .lock()
+            .expect("transition key cache lock")
+            .retained
+            .as_ref()
+            .map_or(0, |meter| {
+                meter.consumed(filament_exact::LimitKind::ResultUnits)
+            })
+    }
+
     #[cfg(feature = "engine-probe")]
     fn record_work(&self, event: probe::ModelWorkEvent, count: usize) {
         if let Some(observer) = &self.input.work_observer {
@@ -2504,7 +2518,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         transition: &ModelTransition,
     ) -> Result<std::sync::Arc<[u8]>, crate::simulation::EncodingRefusal> {
-        use filament_exact::{length_amount, Charge, ChargePoint, Meter};
+        use filament_exact::length_amount;
 
         let mut keys = self
             .transition_keys
@@ -2539,18 +2553,81 @@ impl<'a> ModelSystem<'a> {
         // Memo admission has its own meter: exhausting it recomputes a key
         // rather than stopping the caller. It retains no more than one
         // default-sized identity, and respects a smaller result allowance.
+        if self.retain_model_result(&mut keys, units) {
+            keys.entries.insert(transition.clone(), bytes.clone());
+        }
+        Ok(bytes)
+    }
+
+    #[implements("FR-277-AC-1")]
+    fn retain_model_result(&self, keys: &mut TransitionKeys, units: u64) -> bool {
+        use filament_exact::{Charge, ChargePoint, Meter};
         let retained = keys.retained.get_or_insert_with(|| {
             let mut limits = self.meter;
             limits.result_units = limits.result_units.min(identity_limits().input_bytes);
             Meter::new(limits)
         });
-        if retained
+        retained
             .charge(Charge::new(ChargePoint::GraphResultRetain).results(units))
             .is_ok()
-        {
-            keys.entries.insert(transition.clone(), bytes.clone());
-        }
-        Ok(bytes)
+    }
+
+    fn try_retain_model_result(&self, units: u64) -> bool {
+        self.retain_model_result(
+            &mut self
+                .transition_keys
+                .lock()
+                .expect("transition key cache lock"),
+            units,
+        )
+    }
+
+    fn model_result_room(&self) -> u64 {
+        let keys = self
+            .transition_keys
+            .lock()
+            .expect("transition key cache lock");
+        let cap = self.meter.result_units.min(identity_limits().input_bytes);
+        cap.saturating_sub(keys.retained.as_ref().map_or(0, |meter| {
+            meter.consumed(filament_exact::LimitKind::ResultUnits)
+        }))
+    }
+
+    /// Publish an optional source key only after the owning retention ledger
+    /// admits its new shared storage. Encoding/refusal never escapes the memo.
+    #[implements("FR-277-AC-1")]
+    fn optional_source_key<'s>(
+        &self,
+        state: &'s ModelSimState,
+    ) -> Option<(&'s crate::simulation::StateKey, u64)> {
+        let admitted = std::cell::Cell::new(0_u64);
+        let key = state
+            .memoized_key(|state| {
+                let overhead = u64::try_from(
+                    size_of::<crate::simulation::StateKey>()
+                        + 4 * size_of::<usize>()
+                        // Arc<[u8]>'s allocation layout pads its tail to the
+                        // atomic reference counts' alignment.
+                        + std::mem::align_of::<std::sync::atomic::AtomicUsize>()
+                        - 1,
+                )
+                .map_err(|_| ())?;
+                let room = self.model_result_room().checked_sub(overhead).ok_or(())?;
+                let key = self
+                    .encode_state_key(state, identity_limits().with_input_bytes(room))
+                    .map_err(|_| ())?;
+                let units = u64::try_from(key.as_bytes().len())
+                    .map_err(|_| ())?
+                    .checked_add(overhead)
+                    .ok_or(())?;
+                if !self.try_retain_model_result(units) {
+                    return Err(());
+                }
+                admitted.set(units);
+                Ok(key)
+            })
+            .ok()?;
+        Some((key, admitted.get()))
     }
 
     /// Expand an HP-1 subject with every satisfying operation result retained.
