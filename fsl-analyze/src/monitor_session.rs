@@ -264,6 +264,7 @@ fn limit_report(setting: &'static str, value: u64) -> ClauseRunReport {
         setting,
     });
     ClauseRunReport {
+        binding: None,
         basis: verdict.basis(),
         disposition: ClauseDisposition::Temporal(verdict),
         ..pending_report()
@@ -279,6 +280,7 @@ const METER_LIMIT: &str = "accounting";
 fn meter_limit_report(incomplete: filament_exact::Incomplete) -> ClauseRunReport {
     let verdict = TemporalVerdict::Incomplete(incomplete);
     ClauseRunReport {
+        binding: None,
         basis: verdict.basis(),
         disposition: ClauseDisposition::Temporal(verdict),
         ..pending_report()
@@ -1217,6 +1219,7 @@ impl<'a> MonitorSession<'a> {
             }
             let verdict = TemporalVerdict::Cancelled(cause);
             let report = ClauseRunReport {
+                binding: None,
                 basis: verdict.basis(),
                 disposition: ClauseDisposition::Temporal(verdict),
                 ..pending_report()

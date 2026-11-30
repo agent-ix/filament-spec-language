@@ -214,6 +214,7 @@ threshold; the first failure or instancing outcome is the result.
 | FR-921-AC-20 | For an elapsed `<=` claim whose ordinary route does not admit a digital product, the checker independently rebuilds the region product before accepting the `region` vacuous certificate and requires the document route to match the checked product. | Test |
 | FR-921-AC-21 | The writer serializes an elapsed-quantile document as `conditional` with `mode: "vacuous"` only when `targets`, `values`, and `ranking` are all empty. | Test |
 | FR-921-AC-22 | For a `time-window-measure` document, a rebuilt graph in which some state does not reach a terminal state with probability 1 under every choice after the lock pre-pass is refused unsupported, never accepted; a member of a zero-time end component with no exit whose time-lock value the checker did not derive is refused unsupported; a graph whose states all reach a terminal state, a cyclic one included, passes. | Test (TC-2490) |
+| FR-921-AC-23 | Each graph pass of a `time-window-measure` check (the end-component enumeration, item 5's stopping check and the best-exit value) charges the checker's meter for the edges it reads: over a hand-built product with a work budget of 0 units, each stops with the meter's work-unit refusal. | Test (TC-2490) |
 
 ## Dependencies
 

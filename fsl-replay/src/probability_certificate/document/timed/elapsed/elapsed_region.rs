@@ -1159,7 +1159,7 @@ impl Context<'_, '_, '_> {
                     names
                         .into_iter()
                         .zip(choices)
-                        .map(|(name, edges)| (vec![name], edges)),
+                        .map(|(name, (_, edges))| (vec![name], edges)),
                 );
             } else {
                 let actions = self
@@ -3008,9 +3008,10 @@ mod tests {
             ("ClosedHalf", [ratio(1, 2), one()]),
             ("StrictHalf", [zero(), ratio(1, 2)]),
         ] {
-            let claim = system
-                .input()
-                .probabilistic
+            let claim = world
+                .package
+                .graph()
+                .probabilistic_model()
                 .claims()
                 .iter()
                 .find(|claim| claim.name == name)

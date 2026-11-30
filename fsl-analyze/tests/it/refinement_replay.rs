@@ -1507,7 +1507,7 @@ fn ue6_world(contracts: &str) -> World {
 /// `UndefinedContract` with the clause (the concrete model's state conjunction
 /// and the abstract model's guard are the two replay arms), and the item
 /// settles `refuted`.
-#[trace("FR-142-AC-9")]
+#[trace("TC-554", "FR-142-AC-9")]
 #[test]
 fn an_undefined_contract_replays_and_settles_refuted() {
     for (contracts, clause) in [
@@ -1555,7 +1555,7 @@ fn an_undefined_contract_replays_and_settles_refuted() {
 /// candidates itself (`decide_step`), and an abstract guard with no value at
 /// a candidate refutes there. The failure replays and the item settles
 /// `refuted`.
-#[trace("FR-142-AC-9")]
+#[trace("TC-554", "FR-142-AC-9")]
 #[test]
 fn an_undefined_abstract_guard_under_an_any_row_replays_and_settles_refuted() {
     let contracts = "pre AbsGuard using v on Spec::Counter::inc { q(1 - self.value) >= 0 }\n\

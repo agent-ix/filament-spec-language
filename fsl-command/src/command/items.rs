@@ -615,7 +615,10 @@ pub(super) fn run_bytes(
                     fsl_replay::spine::ProgramBatchItemResult::ValueInvariants(result),
                     None,
                     None,
-                ) => ItemExecution::ValueInvariants(Ok(value_invariant_items(result)?)),
+                ) => ItemExecution::ValueInvariants(Ok(value_invariant_items(
+                    result,
+                    batch.package_id.as_ref(),
+                )?)),
                 _ => return Err(RunCause::ItemsFault),
             };
             prepared[slot].2 = execution;
@@ -917,6 +920,7 @@ fn value_invariant_items(
         fsl_replay::spine::ValueInvariantsBatchOutcome,
         fsl_replay::spine::ValueInvariantsBatchFailure,
     >,
+    package_id: Option<&filament_contract_model::ContractSourceV1>,
 ) -> Result<(Vec<Value>, u8)> {
     use fsl_semantics::model::observation::AdmissionFailure;
     match result {
@@ -932,6 +936,7 @@ fn value_invariant_items(
                         "result": item_document(
                             &fsl_replay::spine::ItemRunOutcome::Settled(result.holds()),
                             &outcome.admission_usage,
+                            package_id,
                         )?,
                     }))
                 })
@@ -956,6 +961,7 @@ fn value_invariant_items(
                     fields: record.fields,
                 },
                 &fsl_semantics::model::observation::AdmissionUsage::default(),
+                package_id,
             )?;
             Ok((vec![json!({"result": result})], exit))
         }
@@ -1192,14 +1198,17 @@ fn population_refusal(population: &str) -> Result<Value> {
             fields: std::collections::BTreeMap::from([("population", population.to_owned())]),
         },
         &fsl_semantics::model::observation::AdmissionUsage::default(),
+        None,
     )
 }
 
 fn item_document(
     outcome: &fsl_replay::spine::ItemRunOutcome,
     usage: &fsl_semantics::model::observation::AdmissionUsage,
+    package_id: Option<&filament_contract_model::ContractSourceV1>,
 ) -> Result<Value> {
-    fsl_replay::spine::item_run_result_value(outcome, usage).map_err(|_| RunCause::ItemsFault)
+    fsl_replay::spine::item_run_result_value(outcome, usage, package_id)
+        .map_err(|_| RunCause::ItemsFault)
 }
 
 fn more_severe(left: u8, right: u8) -> u8 {
@@ -1306,7 +1315,8 @@ mod tests {
             fsl_replay::spine::ValueInvariantsBatchFailure::Admission(AdmissionFailure::Refused(
                 admission_record("invalid_runtime_input", "wrong-role-mapping"),
             ));
-        let (items, exit) = value_invariant_items(Err(failure)).expect("an admit refusal item");
+        let (items, exit) =
+            value_invariant_items(Err(failure), None).expect("an admit refusal item");
         assert_eq!(exit, 20);
         let expected = json!({
             "format": LABEL,
@@ -1353,7 +1363,7 @@ mod tests {
                 "incomplete-scope",
             )),
         );
-        let (items, exit) = value_invariant_items(Err(failure)).expect("an incomplete item");
+        let (items, exit) = value_invariant_items(Err(failure), None).expect("an incomplete item");
         assert_eq!(exit, 22);
         let document = items[0]["result"].clone();
         assert_eq!(document["disposition"]["category"], "incomplete");
@@ -1380,8 +1390,12 @@ mod tests {
             objects: 2,
             values: 3,
         };
-        let document = item_document(&fsl_replay::spine::ItemRunOutcome::Settled(false), &usage)
-            .expect("document");
+        let document = item_document(
+            &fsl_replay::spine::ItemRunOutcome::Settled(false),
+            &usage,
+            None,
+        )
+        .expect("document");
         assert_eq!(
             document,
             json!({
