@@ -168,9 +168,9 @@ pub(super) fn build<'s, 'a>(
         step_weights: None,
     };
     let built = builder.run()?;
-    // FSpec FR-421 "Admitted forms" decides no long-run fraction over a timed
-    // subject. Its product is walked only so that an undefined read it reaches
-    // settles first (FR-196-AC-21); a walk that reaches none is the form's
+    // EN-5 does not yet decide a long-run fraction over a timed subject. Its
+    // product is walked only so that an undefined read it reaches settles
+    // first (FR-196-AC-21); a walk that reaches none is the form's
     // `TimedFormShape` refusal (FR-498-AC-3).
     if matches!(claim.form, ProbForm::LongRunFraction { .. })
         && matches!(built, ProbBuild::Built(_))
