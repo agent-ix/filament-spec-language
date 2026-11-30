@@ -98,7 +98,7 @@ impl QuireFenceCheckCause {
     pub fn code(&self) -> Code {
         match self {
             Self::Intake(_) | Self::MissingPackage | Self::Context(_) => Code::InvalidModelBinding,
-            Self::Source(diagnostic) => diagnostic.code(),
+            Self::Source(diagnostic) => diagnostic.code,
             Self::Extraction(error) => error.code(),
         }
     }
