@@ -310,7 +310,11 @@ fn a_stutter_step_is_paired_only_with_a_stutter_step() {
     let mut stutters = 0;
     for edge in explored.graph.edges() {
         use fsl_eval::hyper::ComponentStep::Stutter;
-        let [a, b] = &edge.transition.0[..] else {
+        let transition = explored
+            .graph
+            .transition(edge)
+            .expect("interned transition");
+        let [a, b] = &transition.0[..] else {
             panic!("a pair step");
         };
         assert_eq!(

@@ -1391,7 +1391,11 @@ where
     let limits = quire_canonical::Limits::new(u64::try_from(encode_limit).unwrap_or(u64::MAX));
     let mut transitions = Vec::with_capacity(view.transitions.len());
     for edge in &view.transitions {
-        let bytes = quire_canonical::to_vec(&edge.transition, limits)
+        let transition = view
+            .transition_identities
+            .get(edge.transition)
+            .ok_or_else(|| fault("an edge has an interned transition identity"))?;
+        let bytes = quire_canonical::to_vec(transition, limits)
             .map_err(|_| fault("a transition identity has no canonical encoding"))?;
         transitions.push(SimulationEdgeJson {
             source: edge.source.index(),
@@ -1457,12 +1461,15 @@ fn model_check_graph_json<'a>(view: &'a ModelCheckStateGraphView<'_>) -> ModelCh
         edges: view
             .transitions
             .iter()
-            .map(|edge| ModelCheckEdgeJson {
-                source: edge.source.index(),
-                target: edge.target.index(),
-                operation: edge.transition.operation(),
-                receiver: edge.transition.receiver(),
-                arguments: edge.transition.arguments(),
+            .map(|edge| {
+                let transition = &view.transition_identities[edge.transition];
+                ModelCheckEdgeJson {
+                    source: edge.source.index(),
+                    target: edge.target.index(),
+                    operation: transition.operation(),
+                    receiver: transition.receiver(),
+                    arguments: transition.arguments(),
+                }
             })
             .collect(),
         end,
@@ -1668,12 +1675,13 @@ where
         })?;
     }
     for edge in &view.transitions {
+        let transition = &view.transition_identities[edge.transition];
         writer.unit(|| {
             format!(
                 "  n{} -> n{} [label=\"{}\"];\n",
                 edge.source.index(),
                 edge.target.index(),
-                dot_escape(&format!("{:?}", edge.transition))
+                dot_escape(&format!("{:?}", transition))
             )
         })?;
     }
@@ -1691,12 +1699,13 @@ fn model_check_graph_dot(writer: &mut Writer<'_>, view: &ModelCheckStateGraphVie
         })?;
     }
     for edge in &view.transitions {
+        let transition = &view.transition_identities[edge.transition];
         writer.unit(|| {
             format!(
                 "  n{} -> n{} [label=\"{}\"];\n",
                 edge.source.index(),
                 edge.target.index(),
-                dot_escape(&format!("{:?}", edge.transition))
+                dot_escape(&format!("{:?}", transition))
             )
         })?;
     }
@@ -2508,6 +2517,7 @@ mod tests {
         let view: V<'_> = View::ModelCheckStateGraph(ModelCheckStateGraphView {
             states: nodes.iter().collect(),
             transitions: Vec::new(),
+            transition_identities: &[],
             open: &open,
             end: &end,
             partial: true,
