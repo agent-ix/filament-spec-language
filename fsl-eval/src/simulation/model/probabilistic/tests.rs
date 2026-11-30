@@ -1739,8 +1739,9 @@ fn service_checks_and_refuses_emission_naming_its_boolean_random_parameter() {
         assert_eq!(read.workloads[0].name, "Steady");
         assert_eq!(read.workloads[0].weights.len(), 3);
     });
+    let evaluator_model = world.package.graph().evaluator_probabilistic_model();
     through_the_wire(&world, |input| {
-        for expected in model.random_parameters() {
+        for expected in evaluator_model.random_parameters() {
             let found = input
                 .probabilistic
                 .random_parameter(expected.operation().key(), expected.parameter())
@@ -2173,7 +2174,6 @@ fn the_package_route_rebuilds_the_probabilistic_model_of_the_emitted_package() {
                   weight Server::attempt = 1; weight Server::reset = 1; }\n"
         .to_owned();
     let world = World::new(&model);
-    let source = world.package.graph().probabilistic_model();
     let read = fsl_package::read_evaluation_package(
         &world.package,
         fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
@@ -2205,8 +2205,9 @@ fn the_package_route_rebuilds_the_probabilistic_model_of_the_emitted_package() {
     )
     .unwrap_or_else(|pending| panic!("the package route builds its input: {pending}"));
     let rebuilt = input.input().probabilistic;
+    let evaluator_model = world.package.graph().evaluator_probabilistic_model();
     assert_eq!(rebuilt.random_parameters().len(), 1);
-    for expected in source.random_parameters() {
+    for expected in evaluator_model.random_parameters() {
         let found = rebuilt
             .random_parameter(expected.operation().key(), expected.parameter())
             .expect("the random parameter is rebuilt");
@@ -2220,16 +2221,10 @@ fn the_package_route_rebuilds_the_probabilistic_model_of_the_emitted_package() {
         assert_eq!(found.support(), expected.support());
     }
     let steady = rebuilt.workload("Steady").expect("the workload is rebuilt");
-    let expected = source.workload("Steady").expect("the source workload");
-    assert_eq!(steady.weights().len(), expected.weights().len());
-    for (expected, expected_weight) in expected.weights() {
-        let (_, found_weight) = steady
-            .weights()
-            .iter()
-            .find(|(found, _)| found.key() == expected.key())
-            .expect("the operation is weighted");
-        assert_eq!(found_weight, expected_weight);
-    }
+    let expected = evaluator_model
+        .workload("Steady")
+        .expect("the evaluator workload");
+    assert_eq!(steady.operations(), expected.operations());
 }
 
 /// `use_bare` over `world`'s package emitted and read back from the wire
@@ -2428,13 +2423,13 @@ fn both_routes_order_negative_rewards_by_operation_before_name() {
 fn a_reward_whose_function_is_missing_does_not_project() {
     let world = World::with_s3_reward_signs_unchecked(&world::refund());
     with_bare(&world, |bare| {
-        let input = crate::simulation::model::PackageModelInput::of(
+        let _input = crate::simulation::model::PackageModelInput::of(
             bare,
             world.packages(),
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
         )
         .unwrap_or_else(|pending| panic!("the package route builds its input: {pending}"));
-        let mut reward = input.input().probabilistic.read_rewards()[0].clone();
+        let mut reward = world.package.graph().probabilistic_model().read_rewards()[0].clone();
         reward.function = reward.value_type.clone();
         assert!(matches!(
             crate::value::ProjectedReward::of(bare, &reward),

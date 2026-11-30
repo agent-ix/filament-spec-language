@@ -4285,8 +4285,8 @@ fn package_window_adapter_controls(
         key.clone(),
         filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
     );
-    let clause = model
-        .temporal_run_clause(&claim, limits.checking.nodes())
+    let (source_clause, clause) = model
+        .temporal_run_clause_with_source(&claim, limits.checking.nodes())
         .unwrap();
     let source_identity = SourceIdentity::new("agent-ix", "test:s1-16:unit.native");
     let source = |identity: SourceIdentity, bytes: &[u8]| {
@@ -4338,7 +4338,7 @@ fn package_window_adapter_controls(
         .formula()
         .nodes()
         .iter()
-        .position(|node| matches!(node, fsl_semantics::check::FormulaNode::Holds { .. }))
+        .position(|node| matches!(node, filament_checked::model::temporal::FormulaNode::Holds))
         .unwrap();
     let projected = bare.project_holds(&key, first_atom).unwrap();
     let projection = projected.projection();
@@ -4419,7 +4419,7 @@ fn package_window_adapter_controls(
                 progress_capacity: capacity,
                 evaluator: (&bare).into(),
                 name: "StampedPulse",
-                clause: Some((&clause, &key)),
+                clause: Some((&source_clause, &key)),
                 types: model.input().types,
                 trace: &trace,
                 accounting,
