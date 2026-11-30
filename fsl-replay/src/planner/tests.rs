@@ -8,7 +8,8 @@ use filament_exact::{NodeKey, Origin, PathSegment, Role};
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
 };
-use fsl_foundation::source::provenance::{OccurrenceKey, RawSourceRef, SourceRegion};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
 use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};

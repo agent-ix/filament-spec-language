@@ -1101,7 +1101,11 @@ fn zone_state_graph_evidence_binds_the_admitted_member_type() {
     assert_eq!(item["certificate"]["accepted"], true, "{item}");
     assert_eq!(
         item["record"]["evidence"]["instance"],
-        json!({"type": "instance", "parameter": "c", "key": the_admitted_derived()}),
+        json!({
+            "type": "instance",
+            "parameter": "c",
+            "key": crate::model_instances::typed_key(the_admitted_derived())
+        }),
         "{item}"
     );
 }
@@ -1120,7 +1124,11 @@ fn digital_state_graph_evidence_binds_the_admitted_member_type() {
     assert_eq!(item["record"]["backend"], "en-1", "{item}");
     assert_eq!(
         item["record"]["evidence"]["instance"],
-        json!({"type": "instance", "parameter": "c", "key": the_admitted_derived()}),
+        json!({
+            "type": "instance",
+            "parameter": "c",
+            "key": crate::model_instances::typed_key(the_admitted_derived())
+        }),
         "{item}"
     );
 }
@@ -1139,7 +1147,8 @@ fn a_zone_temporal_over_binding_names_the_admitted_member_type() {
     assert_eq!(item["record"]["backend"], "en-6", "{item}");
     assert_eq!(
         item["counterexample"]["over_binding"],
-        the_admitted_derived(),
+        // FSpec FR-181: the UTF-8 byte of the key `c`.
+        crate::model_instances::with_identity(the_admitted_derived(), "63"),
         "{item}"
     );
 }
@@ -1585,7 +1594,10 @@ fn decide_listing(
             fsl_replay::CertNode {
                 state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(
                     system
-                        .state_key(&node.state, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            &node.state,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .expect("state key")
                         .0,
                 ),

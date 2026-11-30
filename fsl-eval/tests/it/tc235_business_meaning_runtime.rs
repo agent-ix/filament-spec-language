@@ -8,6 +8,7 @@
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{admit_text, TextPayload, TextProfile, TextType};
 use filament_exact::{
     CardinalityBound, CollectionKind, CollectionType, EffectiveId, FieldValue, Integer, Meter,
@@ -24,12 +25,12 @@ use fsl_eval::value::{
     QualifiedName, RuntimeValuePath, ValuePathStep, ValuePathSubject,
 };
 use fsl_forms::{BinaryOperator, ClauseKind, Expression, FunctionDeclaration, TypeForm};
-use fsl_foundation::selection::ProfileSelection;
+use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::IntakeLimits;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckCause, PackageDeclarations};
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationChargePoint};
-use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRef};
+use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::intake::{admit_unit, package_input, read_domain_package};
 use fsl_semantics::model::normalize::{normalize_with_meter, EffectiveView, NormalizeOutcome};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -538,9 +539,11 @@ fn package_with_types(
         .map(|(index, _)| {
             (
                 index,
-                ProfileSelection {
-                    alias: "text".to_owned(),
-                    identity: DefinitionRole::TextProfile.identity().to_owned(),
+                AuthoredProfileSelection {
+                    selection: filament_semantic_value::selection::ProfileSelection {
+                        alias: "text".to_owned(),
+                        identity: DefinitionRole::TextProfile.identity().to_owned(),
+                    },
                     span: fsl_foundation::Span { start: 0, end: 0 },
                     identity_span: fsl_foundation::Span { start: 0, end: 0 },
                 },
@@ -552,7 +555,7 @@ fn package_with_types(
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = types;
             declarations.functions = functions;
@@ -840,7 +843,7 @@ fn unresolved_object_reference_refuses_at_input_admission() {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = types;
             declarations
@@ -1284,7 +1287,7 @@ fn lifecycle_receiver_and_parameter_boolean_components() {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = types;
             declarations

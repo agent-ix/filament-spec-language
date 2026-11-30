@@ -36,7 +36,8 @@ use fsl_replay::{
     ReachedLimit, ResultLabel, RunEnd, SettlementBasis, StateGraphMethod, TerminalValue,
     WitnessSource,
 };
-use fsl_semantics::check::{FormulaNodeId, HyperForm};
+use filament_checked::model::temporal::FormulaNodeId;
+use fsl_semantics::check::HyperForm;
 use ix_trace_rs::trace;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -197,7 +198,10 @@ impl<'w> Expansions<'w> {
     fn node(&self, state: ModelSimState) -> Rc<Node> {
         let (bytes, _) = self
             .system
-            .state_key(&state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("a key");
         let key = fsl_eval::simulation::StateKey::from_canonical_bytes(bytes);
         Rc::new(Node { state, key })
@@ -355,8 +359,9 @@ impl<'w> Oracle<'w> {
             seams: &self.seams,
             states: positions.iter().map(|node| node.state.clone()).collect(),
         };
+        let evaluator_clause = self.world.clause.evaluator_view();
         let outcome = evaluate_tuple(
-            &self.world.clause,
+            &evaluator_clause,
             &[component],
             &mut letters,
             &mut Meter::new(UNLIMITED),
@@ -1871,11 +1876,12 @@ fn with_product<T>(world: &World, read: impl FnOnce(&HyperProduct<'_, '_>) -> T)
     let seams = world.seams();
     let cancel = Cancel::new();
     let instance = instance();
+    let evaluator_clause = world.clause.evaluator_view();
     let mut product = HyperProduct::new(HyperInputs {
         systems: vec![&system],
         instance: &instance,
-        body: world.clause.body(),
-        profile: world.clause.profile(),
+        body: evaluator_clause.formula(),
+        profile: evaluator_clause.profile(),
         sense: BodySense::Itself,
         letters: &seams,
         matcher: None,

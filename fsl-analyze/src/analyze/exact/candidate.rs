@@ -20,7 +20,7 @@ pub(super) struct CandidateBudget<'a> {
     pub(super) meter: filament_exact::Meter,
     retained: u64,
     storage_bound: u64,
-    pub(super) identity: fsl_foundation::IdentityLimits,
+    pub(super) identity: filament_semantic_value::identity_limits::IdentityLimits,
     pub(super) cancel: &'a Cancel,
     work: &'a WorkScope,
 }
@@ -35,7 +35,7 @@ impl<'a> CandidateBudget<'a> {
             meter: work.meter().with_cancel(cancel.clone()),
             retained: 0,
             storage_bound: limits.storage_bytes,
-            identity: fsl_foundation::IdentityLimits::default(),
+            identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
             cancel,
             work,
         }
@@ -64,14 +64,8 @@ impl<'a> CandidateBudget<'a> {
         let identity = self.identity;
         let cancel = self.cancel;
         let mut admission = self.admission();
-        ProbabilityProductKey::for_model_state_with_budget(
-            binding,
-            raw,
-            identity,
-            &mut admission,
-            cancel,
-        )
-        .map_err(|error| admission.refusal(error))
+        keys::model_state_key_with_budget(binding, raw, identity, &mut admission, cancel)
+            .map_err(|error| admission.refusal(error))
     }
     pub(super) fn retain_row(
         &mut self,

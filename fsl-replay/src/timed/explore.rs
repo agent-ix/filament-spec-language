@@ -17,13 +17,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::task::ClockOp;
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_eval::fairness::{components, EdgeLabel, Graph as Digraph, Identity};
 use fsl_eval::simulation::model::{
     ModelSimState, PlaceConstraint, TimedState, TimedStop, TimedSystem,
 };
 use fsl_eval::simulation::Limits;
-use fsl_semantics::check::ClockOp;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 
@@ -182,7 +182,10 @@ pub(crate) fn widen(value: usize) -> u64 {
 fn key_of(timed: &TimedSystem<'_, '_>, state: &ModelSimState) -> Result<Vec<u8>, ExploreStop> {
     timed
         .system()
-        .state_key(state, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map(|(bytes, _)| bytes)
         .map_err(|_| ExploreStop::StateKey)
 }

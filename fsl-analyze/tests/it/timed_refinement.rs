@@ -77,7 +77,7 @@ pub(crate) fn the_refinement(world: &Refining) -> &CheckedRefinement {
 /// occurrence: only a proof's certificate reads it.
 pub(crate) fn obligation(world: &Refining) -> ItemObligation<&'static str> {
     let unrecorded = || {
-        fsl_foundation::source::provenance::OccurrenceKey::new(
+        filament_semantic_value::provenance::OccurrenceKey::new(
             crate::fixture_ids::node_key([0]),
             filament_exact::Origin::new(filament_exact::Role::new("declaration"), 0),
         )
@@ -571,7 +571,7 @@ fn clock_reference_selectors_use_the_timed_profile_before_refinement_gates() {
         assert!(
             matches!(
                 &domain.member,
-                fsl_foundation::bound::DomainKey::Node { path, .. }
+                filament_semantic_value::bound::DomainKey::Node { path, .. }
                     if path.get(1) == Some(&r_field_index)
             ),
             "the domain path begins at concrete object field `r`: {domain:?}"

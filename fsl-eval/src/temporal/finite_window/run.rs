@@ -6,9 +6,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use crate::temporal::facts::ClauseFacts;
+use filament_checked::model::temporal::{Activation, CaptureSite, FormulaNodeId, TemporalProfile};
 use filament_exact::{Charge, ChargePoint, Incomplete, Meter};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_semantics::check::{Activation, CaptureSite, FormulaNodeId, TemporalProfile};
 
 use super::identity::{Block, IdentityStream};
 use super::lift::{Candidate, Cell, Lifter, Part, Poss, ScanFrame, Variant};

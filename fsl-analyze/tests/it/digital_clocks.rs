@@ -3,6 +3,7 @@
 //! §15.5's `Retx`, decided by the finite-horizon solver.
 
 use filament_exact::{Cancel, Integer, Rational};
+use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, DispositionKind, Engines, Settlement,
 };
@@ -665,7 +666,10 @@ fn not_markov_evidence_uses_the_actual_filtered_digital_posts() {
         })
         .map(|(_, post)| {
             system
-                .state_key(post, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    post,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .expect("an actual model post-state")
                 .1
         })
@@ -749,7 +753,7 @@ fn free_delays_under_a_workload_are_decided_by_minimum_and_maximum() {
 #[test]
 fn exact_timed_claims_route_to_en5_and_statistical_ones_to_en4() {
     use filament_exact::{Origin, Role};
-    use fsl_foundation::source::provenance::OccurrenceKey;
+    use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_route::request::{items_with_evidence, EvidenceSelection};
     use fsl_semantics::check::{RequirementMap, RequirementRecord};
 
@@ -1733,7 +1737,7 @@ fn timed_form_shape(
     world: &World,
     claim: &str,
 ) -> (
-    Option<fsl_foundation::source::provenance::OccurrenceKey>,
+    Option<filament_semantic_value::provenance::OccurrenceKey>,
     Option<fsl_semantics::check::ClaimMemberPath>,
 ) {
     match refusal(world, claim) {
@@ -1928,7 +1932,7 @@ fn a_bounded_nested_punctual_claim_settles_an_exact_verdict() {
         .expect("a replayed witness");
     assert_eq!(
         witness.evidence().item,
-        fsl_replay::probabilistic_claim_identity(selected).expect("an obligation identity")
+        claim_identity(selected).expect("an obligation identity")
     );
     let reported = refuted.claim.as_ref().expect("the record names its claim");
     let locus = fsl_replay::claim_locus_wire(reported).expect("a wire locus");
@@ -2140,7 +2144,7 @@ fn assert_forged_initial_values_rejected(
         .iter()
         .position(|row| row["value"] == text(&exact))
         .expect("the initial state's value");
-    let identity = fsl_replay::probabilistic_claim_identity(
+    let identity = claim_identity(
         world
             .package
             .graph()
@@ -2152,8 +2156,7 @@ fn assert_forged_initial_values_rejected(
     for value in forged {
         let mut altered = document.clone();
         altered["values"][initial_row]["value"] = text(value);
-        let checked = fsl_replay::check_probability_certificate_document(
-            &world.system(),
+        let checked = world.checker().check_document(
             world.package.graph().probabilistic_model().claims(),
             &identity,
             &serde_json::to_vec(&altered).expect("serializes"),

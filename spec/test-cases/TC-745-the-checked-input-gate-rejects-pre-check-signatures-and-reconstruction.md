@@ -33,12 +33,20 @@ otherwise.
    body calls a `fsl-cst` parse function. In `fsl-route`: one that calls
    `PackageDeclarations::check`; one that calls
    `<PackageDeclarations>::check`. In `fsl-eval`: one that calls
-   `checked_dispatch_operation(..)?.check(limits)`. In `fsl-replay`'s
-   `spine`: the same parse call.
+   `checked_dispatch_operation(..)?.check(limits)`. In `fsl-replay`
+   outside `spine`: one that calls `fsl_cst::ParserContext::parse_source`;
+   one that calls `parser.parse_source(..)` on a held `&ParserContext`;
+   with a `ParserContext` method planted in `fsl-cst` whose signature names
+   `ParsedSource` only through a `type` alias return, a `&mut` parameter, a
+   generic bound or a `where` bound (one plant each), one that names it.
+   In `fsl-replay`'s `spine`: the same parse call.
 3. In `fsl-eval`: `pub fn plant(k: StateClauseKind)`;
    `pub fn plant(l: fsl_cst::Limits)`; a `#[cfg(test)]`
    module with `fn t(e: fsl_forms::Expression)`. In `fsl-replay` outside
-   `spine`: a function that builds `fsl_cst::Limits`. Then step 1's first
+   `spine`: a function that builds `fsl_cst::Limits`; one that builds
+   `fsl_cst::ParserContext::new()`; one that calls `Limits::with_*` and
+   `FormatLimits::with_output_bytes`; one that calls an argument-free
+   `.parse()`. Then step 1's first
    two plants together.
 4. Run `cargo xtask checked-input` over the workspace. Run the command's
    entry over a copy with step 1's first item planted in `fsl-eval`.
@@ -53,9 +61,9 @@ round-trip tests also carry `FR-270-AC-5`.
 
 - Step 1: six runs, each exiting non-zero with one `signature` finding
   naming the planted file and line, the entry and the type.
-- Step 2: four `reconstruction` findings naming the function and the called
+- Step 2: ten `reconstruction` findings, one per plant, naming the function and the called
   stage function; no finding for the `spine` plant.
-- Step 3: no finding for the four look-alikes; two findings for the two
+- Step 3: no finding for the seven look-alikes; two findings for the two
   plants together.
 - Step 4: no finding and exit 0; the planted copy fails with a finding exit
   status.

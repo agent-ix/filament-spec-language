@@ -244,7 +244,7 @@ fn run_clause_file(path: &Path, request: &Value) -> Output {
 /// the same checked source and model owner as the command request.
 fn parent_order_decision_path(
     request: &ClauseRunRequest,
-) -> [fsl_foundation::source::provenance::OccurrenceKey; 2] {
+) -> [filament_semantic_value::provenance::OccurrenceKey; 2] {
     use fsl_replay::spine::{check, parse, select, ParseRequest};
     use fsl_semantics::check::{ApplicationTerm, BodyTerm, Operator};
 
@@ -302,7 +302,7 @@ fn parent_order_decision_path(
                     )
             })
             .map(|(key, origin, _)| {
-                fsl_foundation::source::provenance::OccurrenceKey::new(key.clone(), origin)
+                filament_semantic_value::provenance::OccurrenceKey::new(key.clone(), origin)
             })
             .unwrap_or_else(|| panic!("ParentOrder has an authored binary node at {path:?}"))
     })

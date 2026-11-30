@@ -12,7 +12,7 @@
 //! makes `map` no function of the concrete step.
 //!
 //! A record's members are the refinement node, the obligation and the
-//! hypotheses. Each record is written into `CheckedGraph::requirements()` as
+//! hypotheses. Each record is written into `FslCheckedGraph::requirements()` as
 //! an `operation-contract` record keyed by its occurrence (ADR-013 O-07):
 //! the refinement node, role `generated`, and ordinal 0 for `Initial` or row
 //! position + 1 for a `Step`. The hypotheses are sorted ascending by node
@@ -38,9 +38,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_exact::{EffectiveId, NodeKey, Origin, ValueType};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::location::ExpressionLocation as Location;
+use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::step_simulation::{StepObligation, StepRowRef, StepSimulationRecord};
-use fsl_forms::StateClauseKind;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::temporal::StateClauseKind;
 
 use super::claims::{wire, RequirementRecord};
 use super::family::OccurrenceRole;

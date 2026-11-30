@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 
+use filament_checked::model::probabilistic::DelayDistribution;
 use filament_exact::{Cancel, CancelCause, ValueType};
 use fsl_eval::simulation::model::{
     en5_route, workload_mean_time, ClaimForm, DelayClass, ModelSystem, PredicateReading, ReadFrom,
@@ -16,8 +17,8 @@ use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::{ObligationReductions, Reductions};
 use fsl_semantics::check::{
     BinaryTemporal, Bound, BoundedMeasure, CheckedInterval, CheckedPredicate,
-    CheckedProbabilisticClaim, CheckedTemporalFormula, ClaimActivation, DelayDistribution, Event,
-    FormulaNode, FractionMeasure, ProbForm, ProbScheduler, ReachTarget, UnaryTemporal, Weighting,
+    CheckedProbabilisticClaim, CheckedTemporalFormula, ClaimActivation, Event, FormulaNode,
+    FractionMeasure, ProbForm, ProbScheduler, ReachTarget, UnaryTemporal, Weighting,
 };
 use ix_trace_rs::implements;
 use num_traits::Zero;
@@ -121,18 +122,34 @@ fn conditions(
         },
         _ => ReadFrom::Later,
     };
+    let evaluator_claim = system
+        .input()
+        .probabilistic
+        .claims()
+        .iter()
+        .find(|candidate| candidate.name() == claim.name)?;
     Some(RouteConditions {
-        // FR-204 "Strict constraints" and FR-877 (`M < c`): the one reading
-        // the product's own scale and certificate use.
-        closed: !digital::region_route(timed, claim),
+        // FR-204 "Strict constraints" and FR-877 (`M < c`): strictness only,
+        // as the certificate checker reads it. A closed formula the region
+        // process alone reads is named by `form`.
+        closed: !digital::strict_reading(timed, claim),
         delays,
         fairness: !claim.fairness.is_empty(),
         form,
         read_from,
         takes_event_maximum,
-        workload_mean_time: workload_mean_time(claim),
+        workload_mean_time: workload_mean_time(evaluator_claim),
         workload: matches!(claim.scheduler, ProbScheduler::Workload(_)),
     })
+}
+
+/// Whether every operation of `claim`'s subject has a `discrete` delay, so
+/// that no delay is the scheduler's (FR-204 "Admission").
+pub(crate) fn every_delay_given(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+) -> bool {
+    matches!(delay_class(system, claim), Some(DelayClass::Given))
 }
 
 /// `given` when every operation of the subject has a `discrete` delay,
@@ -148,7 +165,7 @@ fn delay_class(system: &ModelSystem<'_>, claim: &CheckedProbabilisticClaim) -> O
         if !matches!(delay.distribution(), DelayDistribution::Discrete(_)) {
             return None;
         }
-        if let Some(text) = system.operation_text(operation.declaring(), operation.name()) {
+        if let Some(text) = system.operation_text(operation.declaring().clone(), operation.name()) {
             given.insert(text);
         }
     }
@@ -232,9 +249,10 @@ fn fraction_form(fraction: &FractionMeasure) -> ClaimForm {
     }
 }
 
-/// A reachability or until event over state predicates, or a deadline event
-/// `[0, D]`, and whether it is an `always`; `None` for any other formula.
-fn event_shape(formula: &CheckedTemporalFormula) -> Option<(ClaimForm, bool)> {
+/// A reachability or until event over state predicates, or a bounded
+/// deadline event, and whether it is an `always`; `None` for any other formula.
+#[implements("FR-921-AC-5")]
+pub(super) fn event_shape(formula: &CheckedTemporalFormula) -> Option<(ClaimForm, bool)> {
     let formula = formula.formula();
     let nodes = formula.nodes();
     let holds = |id: fsl_semantics::check::FormulaNodeId| {
@@ -271,6 +289,25 @@ fn event_shape(formula: &CheckedTemporalFormula) -> Option<(ClaimForm, bool)> {
         } if holds(*left) && holds(*right) => Some((shape(interval)?, false)),
         _ => None,
     }
+}
+
+/// Whether a timed formula is not one of EN-5's origin deadline-event forms.
+/// FR-204 sends every other bounded-window formula through the region route.
+#[implements("FR-921-AC-5")]
+pub(super) fn requires_region(formula: &CheckedTemporalFormula) -> bool {
+    let has_timed_interval = formula.formula().nodes().iter().any(|node| {
+        matches!(
+            node,
+            FormulaNode::Unary {
+                interval: Some(CheckedInterval::Timed(_)),
+                ..
+            } | FormulaNode::Binary {
+                interval: Some(CheckedInterval::Timed(_)),
+                ..
+            }
+        )
+    });
+    has_timed_interval && event_shape(formula).is_none()
 }
 
 /// Whether the root is a timed `eventually` or `always` whose operand is its

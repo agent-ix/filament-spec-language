@@ -34,7 +34,8 @@ use filament_semantic_value::declaration::CheckedEquality;
 use filament_semantic_value::declaration::EqualityOperand;
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_eval::execution::{PrepareFailure, PrepareMeter};
-use fsl_semantics::check::{CheckedGraph, CheckedNode};
+use fsl_semantics::check::CheckedNode;
+use fsl_semantics::CheckedGraph;
 
 use crate::exec::{Shim, Signature, ARGUMENTS_OFFSET, FAILED_OFFSET, RESULT_OFFSET};
 use fsl_eval::execution::coverage::{first_outside_body, OutsideCoverage as Outside};

@@ -30,8 +30,8 @@ ADR-013 §7 slice **S-6** builds the interfaces ADR-014 §11
 names for it. This requirement states their observable behaviour. ADR-014 is
 the design authority; this requirement adds no rule of its own.
 
-- F `bound`: `DomainKey`, `FiniteBound`, `ProofBound` and `IntervalKey`
-  (ADR-014 B-4, TR-3).
+- F `bound`: `FiniteBound`, `ProofBound` and `IntervalKey`, and SV
+  `bound`: `DomainKey` (ADR-014 B-4, TR-3).
 - The layer-3 extent of a requested item, `ClaimExtent`, computed by the
   ADR-014 §4 extent rule (`fsl_semantics::family`).
 - The O-20 request writer (`fsl_route::request`): the FR-331 extent

@@ -28,7 +28,6 @@ use fsl_replay::{
     BoundCovers, HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperOutcome, HyperStep,
     IncompleteCause, ModelCheckLimit, ModelCheckLimits, ReachedLimit, UndecidedCause,
 };
-use fsl_semantics::check::FormulaNodeId;
 use ix_trace_rs::trace;
 
 use crate::hyper_world::{
@@ -448,7 +447,7 @@ struct UndefinedWhereBHigh<'w>(crate::hyper_world::Seams<'w>);
 impl HyperLetters for UndefinedWhereBHigh<'_> {
     fn atom(
         &self,
-        atom: FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
         meter: &mut Meter,
@@ -811,7 +810,7 @@ struct UndefinedFor<'w> {
 impl HyperLetters for UndefinedFor<'_> {
     fn atom(
         &self,
-        atom: FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
         meter: &mut Meter,
@@ -909,7 +908,7 @@ struct NoLaterInstance<'w>(UndefinedFor<'w>);
 impl HyperLetters for NoLaterInstance<'_> {
     fn atom(
         &self,
-        atom: FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
         meter: &mut Meter,

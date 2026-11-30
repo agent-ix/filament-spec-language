@@ -20,7 +20,7 @@ use filament_exact::EffectiveId;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin, OperationClauseKind,
 };
-use fsl_forms::StateClauseKind;
+use filament_semantic_value::temporal::StateClauseKind;
 
 use super::observation::Observations;
 use super::refusal::SemanticCheckRefusal;
@@ -202,6 +202,43 @@ impl CheckedOperationClause {
         ),
     > {
         self.observations.iter()
+    }
+
+    /// Project the evaluator data while leaving this clause's authored
+    /// origin, member path, and source location on the FSL record.
+    pub fn evaluator_view(
+        &self,
+    ) -> filament_checked::model::operation_clause::CheckedOperationClause {
+        use filament_checked::construct;
+        use filament_checked::model::observation::Observation as EvaluatorObservation;
+
+        let observations = self
+            .reads()
+            .map(|(location, observation)| {
+                let observation = match observation {
+                    crate::model::clause_observation::Observation::Current => {
+                        EvaluatorObservation::Current
+                    }
+                    crate::model::clause_observation::Observation::Pre => EvaluatorObservation::Pre,
+                    crate::model::clause_observation::Observation::Post => {
+                        EvaluatorObservation::Post
+                    }
+                };
+                (location.clone(), observation)
+            })
+            .collect();
+        construct::checked_operation_clause(
+            self.operation.clone(),
+            self.declaring.clone(),
+            self.operation_name.clone(),
+            self.kind,
+            self.position,
+            self.parameters.clone(),
+            self.body.evaluator_view().clone(),
+            construct::observations(observations),
+            self.slots,
+            self.has_result,
+        )
     }
 }
 

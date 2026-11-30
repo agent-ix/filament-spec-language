@@ -18,7 +18,8 @@ use std::num::{NonZeroU32, NonZeroU64};
 use filament_checked::key::DeclarationKey;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, Category};
-use fsl_foundation::source::provenance::{OccurrenceKey, RawSourceRef};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
@@ -31,7 +32,7 @@ use fsl_route::{CandidateOutcome, EvidenceKind, ItemEvidence, Registry};
 use fsl_semantics::check::Capability;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
 use ix_trace_rs::implements;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use super::request::ProtocolAnalysisSelection;
@@ -175,6 +176,63 @@ pub struct RoleSelection {
     pub kind: String,
     /// The domain package identity bound to the role.
     pub selection: String,
+    /// The caller's expected external RoleSpec, independent of the assignment.
+    #[serde(default)]
+    pub expected_role_spec: Option<QuireIdentity>,
+    /// The caller's selected organizational unit/team, independent of the assignment.
+    #[serde(default)]
+    pub selected_scope: Option<QuireIdentity>,
+    /// The optional, already-classified Quire RoleAssignment used as input
+    /// provenance for this protocol role. FSL never resolves or classifies it.
+    #[serde(default)]
+    pub quire_assignment: Option<QuireRoleAssignmentSelection>,
+}
+
+/// A typed identity reference supplied by a Quire consumer.
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(deny_unknown_fields)]
+pub struct QuireIdentity {
+    /// The reference authority.
+    pub authority: String,
+    /// The reference identity.
+    pub identity: String,
+}
+
+/// PLAT-1864's result for an already-resolved RoleAssignment.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum AssignmentClassification {
+    /// The event time precedes the supplied assignment interval.
+    NotYetEffective,
+    /// The supplied PLAT-1864 result is effective.
+    Effective,
+    /// The event time follows the supplied assignment interval.
+    Expired,
+    /// The event scope is outside the supplied assignment scopes.
+    OutOfScope,
+}
+
+/// Resolved Quire declarations and PLAT-1864's classification, supplied as
+/// typed protocol-binding provenance. FSL does not interpret validity or scope.
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct QuireRoleAssignmentSelection {
+    /// RoleAssignment declaration identity.
+    pub declaration: QuireIdentity,
+    /// Principal declaration identity resolved by `assigned_principal`.
+    pub principal: QuireIdentity,
+    /// External RoleSpec identity resolved by `assigned_role`.
+    pub role_spec: QuireIdentity,
+    /// RoleAssignment's `assigned_principal` reference.
+    pub assigned_principal: QuireIdentity,
+    /// RoleAssignment's `assigned_role` reference.
+    pub assigned_role: QuireIdentity,
+    /// RoleAssignment object identity.
+    pub assignment: QuireIdentity,
+    /// Resolved organizational unit/team references from `applies_to_scope`.
+    pub applies_to_scope: Vec<QuireIdentity>,
+    /// The classification already returned by PLAT-1864.
+    pub classification: AssignmentClassification,
 }
 
 /// FSL FR-1033: the `protocol` member of a subject.
@@ -195,13 +253,88 @@ pub struct ProtocolSelection {
 }
 
 impl ProtocolSelection {
+    /// Checks that every supplied Quire identity is present and unambiguous.
+    /// Classification semantics stay with PLAT-1864 and are not recomputed.
+    #[implements("FR-1050-AC-9")]
+    pub fn validate_quire_assignments(&self) -> Result<(), &'static str> {
+        let mut declarations = BTreeSet::new();
+        let mut assignments = BTreeSet::new();
+        for role in self.roles.values() {
+            let Some(input) = &role.quire_assignment else {
+                if role.expected_role_spec.is_some() || role.selected_scope.is_some() {
+                    return Err("subject.protocol.roles expected_role_spec and selected_scope require quire_assignment");
+                }
+                continue;
+            };
+            let (Some(expected_role_spec), Some(selected_scope)) =
+                (&role.expected_role_spec, &role.selected_scope)
+            else {
+                return Err("subject.protocol.roles.quire_assignment requires independent expected_role_spec and selected_scope identities");
+            };
+            let identities = [
+                expected_role_spec,
+                selected_scope,
+                &input.declaration,
+                &input.principal,
+                &input.role_spec,
+                &input.assigned_principal,
+                &input.assigned_role,
+                &input.assignment,
+            ];
+            if identities
+                .iter()
+                .any(|reference| reference.authority.is_empty() || reference.identity.is_empty())
+            {
+                return Err("subject.protocol.roles.quire_assignment contains an empty identity");
+            }
+            if input.assigned_principal != input.principal {
+                return Err("subject.protocol.roles.quire_assignment assigned_principal does not resolve to its Principal");
+            }
+            if input.assigned_role != input.role_spec {
+                return Err("subject.protocol.roles.quire_assignment assigned_role does not resolve to its RoleSpec");
+            }
+            if input.role_spec != *expected_role_spec {
+                return Err("subject.protocol.roles.quire_assignment RoleSpec does not match expected_role_spec");
+            }
+            if input.applies_to_scope.is_empty()
+                || input.applies_to_scope.iter().any(|reference| {
+                    reference.authority.is_empty() || reference.identity.is_empty()
+                })
+            {
+                return Err("subject.protocol.roles.quire_assignment.applies_to_scope must contain resolved identities");
+            }
+            let scopes: BTreeSet<_> = input.applies_to_scope.iter().collect();
+            if scopes.len() != input.applies_to_scope.len() {
+                return Err("subject.protocol.roles.quire_assignment.applies_to_scope contains an ambiguous duplicate reference");
+            }
+            if !input.applies_to_scope.contains(selected_scope) {
+                return Err("subject.protocol.roles.quire_assignment.applies_to_scope does not include selected_scope");
+            }
+            if !declarations.insert((
+                input.declaration.authority.as_str(),
+                input.declaration.identity.as_str(),
+            )) {
+                return Err("subject.protocol.roles contains an ambiguous duplicate RoleAssignment declaration");
+            }
+            if !assignments.insert((
+                input.assignment.authority.as_str(),
+                input.assignment.identity.as_str(),
+            )) {
+                return Err("subject.protocol.roles contains an ambiguous duplicate RoleAssignment reference");
+            }
+        }
+        Ok(())
+    }
+
     /// The binding this selection states, over the request's `memory`; `None`
     /// when a capacity is no decimal count.
+    #[implements("FR-1050-AC-8")]
     pub(super) fn binding(
         &self,
         package: &CheckedPackage,
         memory: &[fsl_eval::simulation::protocol::MemorySelection],
     ) -> Option<super::request::ProtocolBinding> {
+        self.validate_quire_assignments().ok()?;
         // The selections naming this protocol's `parallel`s; another protocol's
         // change nothing here (FR-1033 "Reading `memory`").
         let memory: Vec<_> = memory
@@ -245,9 +378,29 @@ impl ProtocolSelection {
             roles: self
                 .roles
                 .iter()
+                .filter(|(_, selection)| {
+                    selection
+                        .quire_assignment
+                        .as_ref()
+                        .is_none_or(|assignment| {
+                            assignment.classification == AssignmentClassification::Effective
+                        })
+                })
                 .map(|(role, binding)| fsl_eval::model_subject::RoleBinding {
                     role: role.clone(),
                     model: binding.selection.clone(),
+                })
+                .collect(),
+            quire_assignments: self
+                .roles
+                .iter()
+                .filter_map(|(role, selection)| {
+                    Some(super::request::QuireRoleAssignmentBinding {
+                        role: role.clone(),
+                        expected_role_spec: selection.expected_role_spec.clone()?,
+                        selected_scope: selection.selected_scope.clone()?,
+                        assignment: selection.quire_assignment.clone()?,
+                    })
                 })
                 .collect(),
             capacities,
@@ -256,6 +409,7 @@ impl ProtocolSelection {
         })
     }
 
+    #[implements("FR-1050-AC-7")]
     fn wire(&self) -> Value {
         let mut member = Map::new();
         member.insert("protocol".to_owned(), json!(self.protocol));
@@ -272,10 +426,18 @@ impl ProtocolSelection {
                 self.roles
                     .iter()
                     .map(|(role, binding)| {
-                        (
-                            role.clone(),
-                            json!({"type": binding.kind, "selection": binding.selection}),
-                        )
+                        let mut value =
+                            json!({"type": binding.kind, "selection": binding.selection});
+                        if let Some(assignment) = &binding.quire_assignment {
+                            value["quire_assignment"] = json!(assignment);
+                        }
+                        if let Some(expected_role_spec) = &binding.expected_role_spec {
+                            value["expected_role_spec"] = json!(expected_role_spec);
+                        }
+                        if let Some(selected_scope) = &binding.selected_scope {
+                            value["selected_scope"] = json!(selected_scope);
+                        }
+                        (role.clone(), value)
                     })
                     .collect(),
             ),
@@ -1354,7 +1516,7 @@ fn probabilistic_item(
                 .unwrap_or("0")
                 .parse::<u64>()
                 .map_err(|_| ())?;
-            let sampler = fsl_foundation::selection::DefinitionRef::new(
+            let sampler = filament_semantic_value::selection::DefinitionRef::new(
                 "agent-ix",
                 "filament.simulation.sampler/v1",
             )
@@ -1883,15 +2045,106 @@ fn refinement_operation_contract_occurrences(
             .is_some_and(|occurrence| occurrence.node() == node)
     })?;
     if refinement.proof_eligible() {
-        Some(fsl_replay::operation_contract_simulation_occurrences(
-            node, refinement,
-        ))
+        Some(operation_contract_simulation_occurrences(node, refinement))
     } else {
         refinement
             .requirement_occurrence()
             .cloned()
             .map(|occurrence| vec![occurrence])
     }
+}
+
+/// The exact generated operation-contract occurrences owned by a refinement,
+/// in ordinal order, shared by source and admitted-package selection.
+#[implements("FR-940-AC-54")]
+fn operation_contract_simulation_occurrences(
+    owner: &filament_exact::NodeKey,
+    refinement: &dyn fsl_replay::RefinementRead,
+) -> Vec<OccurrenceKey> {
+    generated_operation_contract_occurrences(
+        owner,
+        (0..=refinement.steps().count()).filter_map(|ordinal| u64::try_from(ordinal).ok()),
+    )
+}
+
+/// The admitted occurrence keys selected for one named refinement's
+/// operation-contract item. Proof-eligible refinements return their generated
+/// simulation occurrences; a typed refinement with no generated occurrences
+/// returns its admitted declaration occurrence.
+#[implements("FR-940-AC-54")]
+#[implements("FR-940-AC-55")]
+#[implements("FR-940-AC-57")]
+fn package_operation_contract_simulation_occurrences(
+    package: &fsl_package::BarePackage<'_>,
+    declaration: &fsl_package::CheckedNodeId,
+) -> Option<Vec<OccurrenceKey>> {
+    let owner = package.node_key(declaration)?;
+    let checked_node = package
+        .package()
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| node.node_id == *declaration)?;
+    let declaration_ordinal = checked_node
+        .occurrences
+        .iter()
+        .find(|occurrence| {
+            occurrence.role == filament_contract_model::CheckedOccurrenceRole::Declaration
+        })?
+        .ordinal;
+    if !matches!(
+        package.package().term(declaration),
+        Some(filament_contract_model::CheckedTerm::Refinement { .. })
+    ) {
+        return None;
+    }
+    let generated: Vec<_> = checked_node
+        .occurrences
+        .iter()
+        .filter(|occurrence| {
+            occurrence.role == filament_contract_model::CheckedOccurrenceRole::Generated
+        })
+        .map(|occurrence| occurrence.ordinal)
+        .collect();
+    if generated.is_empty() {
+        return Some(vec![OccurrenceKey::new(
+            owner,
+            filament_exact::Origin::new(
+                filament_exact::Role::new("declaration"),
+                declaration_ordinal,
+            ),
+        )]);
+    }
+    let filament_contract_model::CheckedTerm::Refinement { steps, .. } =
+        package.package().term(declaration)?
+    else {
+        return None;
+    };
+    let expected: Vec<_> = (0..=steps.len())
+        .filter_map(|ordinal| u64::try_from(ordinal).ok())
+        .collect();
+    if generated != expected {
+        return None;
+    }
+    Some(generated_operation_contract_occurrences(&owner, generated))
+}
+
+#[implements("FR-940-AC-54")]
+fn generated_operation_contract_occurrences(
+    owner: &filament_exact::NodeKey,
+    ordinals: impl IntoIterator<Item = u64>,
+) -> Vec<OccurrenceKey> {
+    let mut generated: Vec<_> = ordinals
+        .into_iter()
+        .map(|ordinal| {
+            OccurrenceKey::new(
+                owner.clone(),
+                filament_exact::Origin::new(filament_exact::Role::new("generated"), ordinal),
+            )
+        })
+        .collect();
+    generated.sort_by_key(|occurrence| occurrence.origin().ordinal());
+    generated
 }
 
 mod composition_item;
@@ -4345,15 +4598,10 @@ pub fn settle_run_with_temporal_smt_outcomes(
         certification,
         selections,
     } = run;
-    if let Some((position, setting)) = limits.engines.conflict(selections).or_else(|| {
-        limits
-            .engines
-            .timed_conflict(package, &binding, selections.len(), &items)
-    }) {
-        return Err(AnalyzeDocumentError::Refused(
-            super::AnalyzeRefusal::EngineConflict { position, setting },
-        ));
-    }
+    limits
+        .engines
+        .admit_source_items(package, &binding, selections, &items)
+        .map_err(AnalyzeDocumentError::Refused)?;
     let source_input = fsl_eval::simulation::model::ModelCheckInput::source(package);
     let Negotiation {
         components,
@@ -4375,6 +4623,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
                     .map(str::to_owned)
             },
             family: &|kind, claim| crate::claim_family::claim_family(package, kind, claim),
+            engines: limits.engines,
         },
     )?;
     let mut indexed_evidence = BTreeMap::new();
@@ -4920,6 +5169,8 @@ struct ItemReads<'r> {
     owner: &'r dyn Fn(&OccurrenceKey) -> Option<String>,
     /// The declaration family of an item's claim (FR-507).
     family: &'r dyn Fn(ItemKind, &OccurrenceKey) -> Option<fsl_semantics::check::DeclarationFamily>,
+    /// The engine bounds the caller set, put on each item after its echo.
+    engines: super::EngineBounds,
 }
 
 /// The resolved items of a run, negotiated: the items to analyze, the
@@ -5015,6 +5266,10 @@ fn negotiate_items(
             settled.insert(item.request_index, (None, *record));
             continue;
         }
+        reads
+            .engines
+            .apply_to(&mut item)
+            .map_err(AnalyzeDocumentError::Refused)?;
         if let Err(refused) = admitted {
             let record = match refused {
                 super::reduction_item::ReductionIssue::UnknownConstraint(name) => {
@@ -5320,37 +5575,6 @@ const fn has_activation_scope(kind: Capability) -> bool {
     )
 }
 
-/// FR-621: beside each state key of a counterexample, the state it names,
-/// whose values are FSpec FR-181's typed canonical forms. A state key is the
-/// unpadded base64url spelling of the state's canonical bytes, so the state
-/// is read back from the key and nothing is recomputed.
-#[ix_trace_rs::string_edge]
-fn spell_states(value: &mut Value) {
-    use base64::Engine;
-    match value {
-        Value::Object(members) => {
-            let state = members
-                .get("key")
-                .and_then(Value::as_str)
-                .and_then(|key| {
-                    base64::engine::general_purpose::URL_SAFE_NO_PAD
-                        .decode(key)
-                        .ok()
-                })
-                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-                .filter(|state| state["type"] == "simulation-state");
-            if let Some(state) = state {
-                members.insert("state".to_owned(), state);
-            }
-            for member in members.values_mut() {
-                spell_states(member);
-            }
-        }
-        Value::Array(entries) => entries.iter_mut().for_each(spell_states),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
-    }
-}
-
 /// FSpec FR-322, FR-412, FSL FR-621: write every node id of `item` in the
 /// document-held form of the package graph the item is analyzed over,
 /// through [`held_identity::hold`]. An item over a dependency of the request
@@ -5594,9 +5818,9 @@ fn certificate_kind(document: &Value) -> &'static str {
     bound.unwrap_or(if long_run { "long-run" } else { "exact" })
 }
 
-/// Write `locus` into every `undefined-evaluation` rejection cause of a
-/// statistical `verdict`: the replay layer holds no claim, and FSpec FR-410's
-/// `where` requires its `locus`.
+/// Write `locus` into every `undefined-evaluation` rejection cause and
+/// undefined witness value of a statistical `verdict`: the replay layer holds
+/// no claim, and FSpec FR-410 gives each its expression locus.
 fn name_rejection_locus(verdict: &mut Value, locus: &Value) {
     let fill = |decision: &mut Value| {
         if let Some(at) = decision
@@ -5612,11 +5836,21 @@ fn name_rejection_locus(verdict: &mut Value, locus: &Value) {
             fill(&mut test["decision"]);
         }
     }
+    if let Some(witnesses) = verdict["witnesses"].as_array_mut() {
+        for witness in witnesses {
+            if let Some(at) = witness
+                .pointer_mut("/value/where")
+                .and_then(Value::as_object_mut)
+            {
+                at.insert("locus".to_owned(), locus.clone());
+            }
+        }
+    }
 }
 
 /// One FR-621 item from the FR-286 item `written`.
 #[ix_trace_rs::string_edge]
-#[implements("FR-191-AC-3", "FR-191-AC-4", "FR-621-AC-29")]
+#[implements("FR-191-AC-3", "FR-191-AC-4", "FR-621-AC-24", "FR-621-AC-29")]
 fn item_document(written: Value, members: ItemMembers) -> Value {
     let ItemMembers {
         claim_name,
@@ -5639,6 +5873,15 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
     let certificate_document = record.remove("certificate_document");
     let certificate = record.remove("certificate");
     let counterpart = record.remove("counterpart");
+    // FR-621 "Item notes": one array holds the record's notes and the item's
+    // own, ascending by `code`; the sort is stable, so the notes of one code
+    // keep the order their writer gave them.
+    let mut notes = match record.remove("notes") {
+        Some(Value::Array(notes)) => notes,
+        _ => Vec::new(),
+    };
+    notes.extend(smt_cross_check_disagreement);
+    notes.sort_by(|a, b| a["code"].as_str().cmp(&b["code"].as_str()));
     let mut item = Map::new();
     item.insert("request_index".to_owned(), index);
     item.insert(
@@ -5647,9 +5890,6 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
     );
     item.insert("request".to_owned(), request.unwrap_or(Value::Null));
     item.insert("category".to_owned(), category);
-    if let Some(note) = smt_cross_check_disagreement {
-        item.insert("notes".to_owned(), Value::Array(vec![note]));
-    }
     let task_search_identity = identity.clone();
     if record.get("result").and_then(Value::as_str) == Some("measured") {
         if let Some(identity) = task_search_identity.clone() {
@@ -5694,8 +5934,7 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
         }
     }
     let mut spelled = None;
-    if let Some(mut counterexample) = counterexample {
-        spell_states(&mut counterexample);
+    if let Some(counterexample) = counterexample {
         spelled = Some(counterexample.clone());
         if let Some(target) = target {
             item.insert(
@@ -5706,6 +5945,7 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
         item.insert("counterexample".to_owned(), counterexample);
     }
     for member in [
+        "instance",
         "obligations",
         "closure",
         "global",
@@ -5833,8 +6073,89 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
         record.insert("backend".to_owned(), json!(backend));
     }
     item.insert("record".to_owned(), Value::Object(record));
+    if !notes.is_empty() {
+        item.insert("notes".to_owned(), Value::Array(notes));
+    }
     if let Some(counterpart) = counterpart {
         item.insert("counterpart".to_owned(), counterpart);
     }
     Value::Object(item)
+}
+
+#[cfg(test)]
+mod verdict_locus_tests {
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    /// An undefined witness's `where` takes the claim locus, as the
+    /// rejection cause does; any other witness value is left as written.
+    #[trace("FSpec-TC-359", "FSpec-FR-408-AC-11")]
+    #[test]
+    fn an_undefined_witness_value_takes_the_claim_locus() {
+        let locus = json!({"unit": "claim"});
+        let at = json!({"test": 0, "trace_index": "3"});
+        let mut verdict = json!({
+            "decision": {"type": "rejected"},
+            "witnesses": [
+                {"value": {"type": "undefined-evaluation", "where": at}},
+                {"value": {"type": "event", "value": false}},
+            ],
+        });
+
+        super::name_rejection_locus(&mut verdict, &locus);
+
+        assert_eq!(
+            verdict["witnesses"],
+            json!([
+                {"value": {"type": "undefined-evaluation",
+                    "where": {"test": 0, "trace_index": "3", "locus": {"unit": "claim"}}}},
+                {"value": {"type": "event", "value": false}},
+            ])
+        );
+    }
+}
+
+#[cfg(test)]
+mod item_notes_tests {
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    /// FR-621 "Item notes": an item holding notes from both sources writes
+    /// every one, ascending by `code` in byte order, then each
+    /// `witness-omitted` by `test` as a number.
+    #[trace("TC-3136", "FR-621-AC-15")]
+    #[test]
+    fn an_item_keeps_every_note_in_code_order() {
+        let omitted = |test: &str| {
+            json!({"code": "witness-omitted",
+                "details": {"test": test, "trace": "3", "at": "/value"}})
+        };
+        let disagreement = json!({"code": "smt-cross-check-disagreement",
+            "details": {"tool": "z3", "primary": "proved", "cross_check": "refuted"}});
+        let written = json!({"request_index": 0, "category": "success",
+            "result": "measured", "notes": [omitted("9"), omitted("10")]});
+
+        let item = super::item_document(
+            written,
+            super::ItemMembers {
+                claim_name: None,
+                request: None,
+                identity: None,
+                target: None,
+                detail: None,
+                scoped: false,
+                axes: fsl_replay::OutcomeAxes::of_record(&fsl_replay::TerminalValue::Failed, false),
+                producer: None,
+                disposed: false,
+                smt_cross_check_disagreement: Some(disagreement.clone()),
+            },
+        );
+
+        assert_eq!(
+            item["notes"],
+            json!([disagreement, omitted("9"), omitted("10")]),
+            "{item}"
+        );
+        assert!(item["record"].get("notes").is_none(), "{item}");
+    }
 }

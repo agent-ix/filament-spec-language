@@ -30,8 +30,9 @@ use filament_semantic_value::location::{
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_forms::{BinaryOperator, Expression, FunctionDeclaration};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckCause, CheckedGraph, PackageDeclarations, SemanticCheckRefusal};
+use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 /// FR-090: `CheckedPackage::call`/`evaluate` return `Evaluation { outcome:
@@ -107,7 +108,7 @@ fn declarations(functions: Vec<FunctionDeclaration>) -> PackageDeclarations {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.functions = functions;
         declarations
@@ -122,7 +123,7 @@ fn declarations_with_source(
         let mut declarations = PackageDeclarations::new(
             source,
             "same-package".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.functions = functions;
         declarations
@@ -564,7 +565,7 @@ fn h2_a_declaration_not_callable_by_name_is_refused_like_an_undeclared_one() {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.functions = vec![
                 function_one(),

@@ -29,7 +29,7 @@ use fsl_replay::{
     ModelTraceValue, ReachedLimit, ReplayRefusal, TerminalValue, UndecidedCause,
     DEFAULT_MAX_RELATION_TUPLES, DEFAULT_MAX_WITNESS_SET,
 };
-use fsl_semantics::check::FormulaNodeId;
+use filament_checked::model::temporal::FormulaNodeId;
 use ix_trace_rs::trace;
 
 use crate::counter::ZERO;
@@ -95,7 +95,7 @@ fn the_leaky_vault_exhausts_the_witness_set_at_position_one() {
         .initial()
         .iter()
         .map(|id| {
-            let state = &explored.graph.state(*id).expect("retained").state;
+            let state = &explored.states[id.index()];
             (
                 (high(&state.components[0]), low(&state.components[0])),
                 members(state),
@@ -105,17 +105,21 @@ fn the_leaky_vault_exhausts_the_witness_set_at_position_one() {
     // `X_0` of `a = (0, 0)` holds the partner with the other secret, and of
     // `a = (1, 0)` the symmetric one.
     assert_eq!(initial, [((0, 0), vec![(1, 0)]), ((1, 0), vec![(0, 0)])]);
-    let empty = states
+    let empty = explored
+        .states
         .iter()
-        .filter(|state| members(&state.state).is_empty())
+        .filter(|state| members(state).is_empty())
         .count();
     assert_eq!(
         empty, 4,
         "after one step every member has left the automaton"
     );
-    assert!(states
+    assert!(explored
+        .graph
+        .states()
         .iter()
-        .all(|state| state.depth == 0 || members(&state.state).is_empty()));
+        .zip(&explored.states)
+        .all(|(node, state)| node.depth == 0 || members(state).is_empty()));
 
     let outcome = run(&world, ModelCheckLimits::default());
     let HyperOutcome::Violated { stats, .. } = &outcome else {
@@ -200,13 +204,10 @@ fn the_secure_vault_keeps_a_singleton_witness_set_over_four_states() {
     let states = explored.graph.states();
     assert_eq!(states.len(), 4);
     let mut seen = Vec::new();
-    for state in states {
-        let universal = (
-            high(&state.state.components[0]),
-            low(&state.state.components[0]),
-        );
+    for state in &explored.states {
+        let universal = (high(&state.components[0]), low(&state.components[0]));
         assert_eq!(
-            members(&state.state),
+            members(state),
             [(1 - universal.0, universal.1)],
             "X of {universal:?}"
         );
@@ -238,7 +239,8 @@ fn a_clause_with_no_universal_variable_holds_exactly_when_the_witness_set_never_
         .graph
         .states()
         .iter()
-        .map(|state| match &state.state.property {
+        .enumerate()
+        .map(|(index, _)| match &explored.states[index].property {
             Property::Witnesses(set) => set.members().len(),
             other => panic!("an HP-3 state holds a witness set, not {other:?}"),
         })
@@ -963,10 +965,9 @@ fn two_universal_variables_each_have_a_trace_in_the_counterexample() {
     assert_eq!(counterexample.traces[1].steps.len(), 1);
     let explored = world.explore_witness();
     assert!(explored
-        .graph
-        .states()
+        .states
         .iter()
-        .all(|state| state.state.components.len() == 2));
+        .all(|state| state.components.len() == 2));
 }
 
 /// `max_automaton_states` bounds the safety automaton of the witness product:
@@ -1039,31 +1040,27 @@ fn assert_an_existential_member_with_an_undefined_contract_refutes_the_item() {
     assert_the_member_guard_refutes(run(&world, ModelCheckLimits::default()));
 }
 
-/// μ_U refused on the fifth evaluation, the first step of the state `a = (1, 1)`
-/// whose member `(0, 1)` has the contract with no value, and held on the sixth,
-/// the second step of that state, whatever the clause says: the state's
-/// findings are then the refused `match` before the member's contract.
-struct RefuseThenHold<'w> {
+/// A `μ_U` seam that refuses the universal `step(1)` transition.
+struct RefuseStepOne<'w> {
     seams: crate::hyper_world::Seams<'w>,
-    calls: std::cell::Cell<usize>,
 }
 
-impl StepMatch for RefuseThenHold<'_> {
+impl StepMatch for RefuseStepOne<'_> {
     fn universal(
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
         meter: &mut Meter,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
-        let calls = self.calls.get() + 1;
-        self.calls.set(calls);
-        match calls {
-            5 => Ok(MatchReading::Refused {
+        let one = matches!(steps[0], StepLabel::Operation(step)
+            if step.arguments().first().is_some_and(|argument| argument.contains("\"value\":\"1\"")));
+        if one {
+            Ok(MatchReading::Refused {
                 conjunct: 0,
                 outcome: fsl_eval::simulation::model::ClauseOutcome::NotBoolean,
-            }),
-            6 => Ok(MatchReading::Holds),
-            _ => self.seams.universal(instance, steps, meter),
+            })
+        } else {
+            self.seams.universal(instance, steps, meter)
         }
     }
 
@@ -1088,9 +1085,8 @@ fn assert_a_refused_match_does_not_hide_the_undefined_contract() {
         GUARDED_CLAUSE,
         KERNEL_DIV_FUNCTION,
     );
-    let matcher = RefuseThenHold {
+    let matcher = RefuseStepOne {
         seams: world.seams(),
-        calls: std::cell::Cell::new(0),
     };
     let outcome = world
         .run_through(
@@ -1521,7 +1517,7 @@ fn an_undefined_universal_match_over_an_empty_set_is_refused_and_ranks_first() {
             .graph
             .initial()
             .iter()
-            .all(|id| members(&explored.graph.state(*id).expect("retained").state).is_empty()),
+            .all(|id| members(&explored.states[id.index()]).is_empty()),
         "X_0 is empty from the one initial state"
     );
     let refusal = world

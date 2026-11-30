@@ -307,11 +307,11 @@ fn open_upper_intervals_are_decided_by_zone_search() {
 mod interval_boundaries {
     use super::*;
     use crate::timed_world::{document, unit_text, world, DENSE, PACKAGE};
+    use filament_semantic_value::bound::InvalidTimedInterval;
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use fsl_analyze::model_check::{check_model, ModelCheckRequest};
     use fsl_eval::model_subject::ModelSubject;
     use fsl_eval::temporal::TemporalOutcome;
-    use fsl_foundation::bound::InvalidTimedInterval;
     use fsl_foundation::diagnostic::Code;
     use fsl_foundation::{SourceIdentity, Span};
     use fsl_replay::{
@@ -614,7 +614,7 @@ temporal Projection using inf over (c: M::Call) clock \"model-steps\" on origin 
                 let replayed = evaluate_model_trace(
                     &system,
                     &counterexample,
-                    node.clause(),
+                    &node.clause().evaluator_view(),
                     &letters,
                     system.meter_limits(),
                 )

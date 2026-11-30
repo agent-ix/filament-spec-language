@@ -2,6 +2,7 @@
 //! Shared helpers for the root integration-test binary.
 
 pub mod canonical_reference;
+pub mod cargo_artifacts;
 #[path = "../../examples/config-version/spine_corpus.rs"]
 pub mod config_version_spine;
 pub mod front_end;

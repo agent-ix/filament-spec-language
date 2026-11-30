@@ -322,7 +322,10 @@ fn dense_replay_rejects_incomplete_certificate_coverage() {
         .map(|node| fsl_replay::CertNode {
             state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(
                 system
-                    .state_key(&node.state, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        &node.state,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .expect("state key")
                     .0,
             ),
@@ -375,6 +378,14 @@ fn dense_replay_rejects_incomplete_certificate_coverage() {
         let obligation = fsl_package::ObligationIdentity::new(occurrence.node().clone(), None, 0);
         let envelope = fsl_replay::GraphEvidenceEnvelope::new(
             obligation.clone(),
+            ItemObligation {
+                subject: fsl_replay::SubjectIdentity::of(&fsl_eval::model_subject::ModelSubject {
+                    simulation: request.clone(),
+                    proof_bounds: Vec::new(),
+                }),
+                kind: fsl_route::deadlock::ObligationKind::StateGraphAuthored(occurrence.clone()),
+                reductions: Default::default(),
+            },
             occurrence.clone(),
             occurrence.node().clone(),
             Vec::new(),
@@ -548,7 +559,10 @@ fn initial_keys(system: &ModelSystem<'_>) -> Vec<Vec<u8>> {
         .iter()
         .map(|state| {
             system
-                .state_key(state, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .expect("a state key")
                 .0
         })
@@ -653,7 +667,10 @@ fn terminal_classes(
     let mut classes = Vec::new();
     while let Some(state) = queue.pop_front() {
         let key = system
-            .state_key(&state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("a state key")
             .0;
         if seen.contains(&key) {
@@ -785,7 +802,10 @@ fn a_package_route_input_reads_a_terminal_declaration_as_the_source_does() {
 fn reachable(system: &ModelSystem<'_>) -> Vec<(Vec<u8>, Vec<Vec<u8>>)> {
     let key = |state: &<ModelSystem<'_> as TransitionSystem>::State| {
         system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("a state key")
             .0
     };
@@ -941,9 +961,9 @@ fn the_model_checker_decides_a_package_form_clause_as_its_source_form() {
     let mut verdicts = Vec::new();
     for node in package.graph().temporal_clauses() {
         let key = node.identity();
-        let clause = input
-            .temporal_clause(
-                &fsl_foundation::source::provenance::OccurrenceKey::new(
+        let (package_source_clause, _package_evaluator_clause) = input
+            .temporal_clause_with_source(
+                &filament_semantic_value::provenance::OccurrenceKey::new(
                     key.clone(),
                     node.claim().clone(),
                 ),
@@ -952,7 +972,7 @@ fn the_model_checker_decides_a_package_form_clause_as_its_source_form() {
             .unwrap_or_else(|refusal| panic!("{}: {refusal}", node.clause().name()));
         let source_letters = source_system.clause_letters(node).expect("source letters");
         let package_letters = package_system
-            .package_clause_letters(&clause, &key)
+            .package_clause_letters(&package_source_clause, &key)
             .expect("package letters");
         let from_source = run(
             &source.simulation,
@@ -964,7 +984,7 @@ fn the_model_checker_decides_a_package_form_clause_as_its_source_form() {
         let from_package = run(
             &over_bytes,
             ModelCheckItem::Clause {
-                clause: &clause,
+                clause: &package_source_clause,
                 letters: &package_letters,
             },
         );
@@ -1428,6 +1448,14 @@ fn digital_replay_refuses_always_possible_and_unique_path() {
         let obligation = fsl_package::ObligationIdentity::new(occurrence.node().clone(), None, 0);
         let envelope = fsl_replay::GraphEvidenceEnvelope::new(
             obligation.clone(),
+            fsl_route::deadlock::ItemObligation {
+                subject: fsl_replay::SubjectIdentity::of(&fsl_eval::model_subject::ModelSubject {
+                    simulation: request.clone(),
+                    proof_bounds: Vec::new(),
+                }),
+                kind: fsl_route::deadlock::ObligationKind::StateGraphAuthored(occurrence.clone()),
+                reductions: Default::default(),
+            },
             occurrence.clone(),
             occurrence.node().clone(),
             Vec::new(),

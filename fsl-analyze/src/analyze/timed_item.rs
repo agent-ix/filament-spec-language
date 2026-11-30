@@ -9,12 +9,12 @@
 //! as the zone search, its certificate check and the replay of its
 //! counterexample (FR-237, through `replay_model_trace`'s timed reading).
 
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, TimedSubjectRefusal,
     TimedSystem, DEFAULT_MAX_CLOCKS,
 };
 use fsl_eval::simulation::NotSimulated;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{RequestIndex, Setting, SettingLimits};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
@@ -315,13 +315,21 @@ pub(super) fn zone_limits(bounds: &EngineBounds) -> ZoneCheckLimits {
 }
 
 /// The certificate checker's limits under `bounds`: its work is
-/// `zone_check.max_check_work`.
+/// `zone_check.max_check_work`, its edges and bytes are
+/// `certificate_check.max_certificate_edges` and `.max_certificate_bytes`.
+#[implements("FR-255-AC-49")]
 pub(super) fn certificate_limits(bounds: &EngineBounds) -> CertificateCheckLimits {
     let default = CertificateCheckLimits::default();
     CertificateCheckLimits {
         max_check_work: bounds
             .get(Setting::ZoneCheckMaxCheckWork)
             .unwrap_or(default.max_check_work),
+        max_certificate_edges: bounds
+            .get(Setting::CertificateCheckMaxCertificateEdges)
+            .unwrap_or(default.max_certificate_edges),
+        max_certificate_bytes: bounds
+            .get(Setting::CertificateCheckMaxCertificateBytes)
+            .unwrap_or(default.max_certificate_bytes),
         ..default
     }
 }
@@ -512,6 +520,28 @@ mod tests {
         assert_eq!(certificate_limits(&bounds).max_check_work, 3);
     }
 
+    /// FR-255-AC-49: the caller's `certificate_check.*` bounds are the ones
+    /// the certificate checker and the probability document run under.
+    #[trace("TC-721", "FR-255-AC-49")]
+    #[test]
+    fn caller_certificate_bounds_reach_the_checkers() {
+        use crate::analyze::ProbabilisticLimits;
+
+        let mut caller = EngineBounds::default();
+        assert!(caller.set(Setting::CertificateCheckMaxCertificateEdges, 11));
+        assert!(caller.set(Setting::CertificateCheckMaxCertificateBytes, 12));
+        assert!(caller.set(Setting::CertificateCheckMaxWorkingBytes, 13));
+        let checker = certificate_limits(&caller);
+        assert_eq!(checker.max_certificate_edges, 11);
+        assert_eq!(checker.max_certificate_bytes, 12);
+        let exact = ProbabilisticLimits::Exact(Default::default()).under(&caller);
+        let ProbabilisticLimits::Exact(exact) = exact else {
+            panic!("the evidence kind is unchanged");
+        };
+        assert_eq!(exact.document.bytes, 12);
+        assert_eq!(exact.document.storage_bytes, 13);
+    }
+
     /// A clock owner with no universe is a defect of the request's binding,
     /// never an engine fault; the model-intrinsic forms EN-6 does not read are
     /// unsupported; only a missing timed model, which the package rules out,
@@ -531,7 +561,7 @@ mod tests {
         .expect("a valid node key");
         let domains = fsl_semantics::family::ClaimExtent::from_domains(
             [(
-                fsl_foundation::bound::DomainKey::Node { node, path: vec![] },
+                filament_semantic_value::bound::DomainKey::Node { node, path: vec![] },
                 fsl_foundation::bound::DomainKind::Integer,
             )]
             .into(),

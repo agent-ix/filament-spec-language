@@ -20,10 +20,13 @@ use std::cell::RefCell;
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::task::Workload;
 use filament_exact::{Cancel, Identifier, Integer, ObjectReference, Rational, Value, ValueType};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::automaton::{translate_body, AutomatonError, Monitor, PropertyAutomaton, StateId};
 use fsl_eval::model_subject::{ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::{
@@ -37,7 +40,6 @@ use fsl_eval::simulation::{
     TimedRecord, TotalAboveDrawRange, TransitionSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
-use fsl_foundation::selection::DefinitionRef;
 use fsl_package::CheckedPackage;
 use fsl_replay::statistical::{
     ClaimForm, Confidence, MeasureValue, OnEachRead, RecordedReading, SampledWitness,
@@ -51,7 +53,7 @@ use fsl_replay::{
 use fsl_semantics::check::{
     Bound as CheckedBound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim,
     CheckedTemporalFormula, ClaimActivation, Event, FractionMeasure, ProbForm, ProbScheduler,
-    TemporalProfile, Weighting, Workload,
+    TemporalProfile, Weighting,
 };
 use ix_trace_rs::implements;
 
@@ -67,6 +69,7 @@ use crate::model_check::admit;
 use crate::model_check::false_extension::false_extension_rejects;
 use fsl_route::reductions::SymmetryDeclaration;
 
+pub mod idle_clock;
 mod window;
 
 use window::{ReplayHalt, Replayed};
@@ -114,11 +117,9 @@ fn read_on_each(
     claim: &CheckedProbabilisticClaim,
     cancel: &Cancel,
 ) -> OnEachRead {
-    let probabilistic = simulation.input.probabilistic;
-    let item = match fsl_replay::probabilistic_claim_identity(claim) {
-        Ok(item) => item,
-        Err(error) => return OnEachRead::Document(error.into()),
-    };
+    if let Err(error) = crate::analyze::claim_identity(claim) {
+        return OnEachRead::Document(error.into());
+    }
     let admitted = ModelSystem::new_with_cancel(simulation, cancel);
     if let Some(cause) = cancel.tripped() {
         return OnEachRead::Cancelled(cause);
@@ -127,10 +128,10 @@ fn read_on_each(
         Ok(system) => system,
         Err(failure) => return OnEachRead::Admission(Box::new(failure)),
     };
-    match fsl_replay::on_each_has_instance(&system, probabilistic.claims(), &item, cancel) {
-        Ok(fsl_replay::OnEachInstances::NoInitialState) => OnEachRead::NoInitialState,
-        Ok(fsl_replay::OnEachInstances::NoInstance) => OnEachRead::NoInstance,
-        Ok(fsl_replay::OnEachInstances::Some) => OnEachRead::Unimplemented,
+    match crate::analyze::on_each_has_instance(&system, claim, cancel) {
+        Ok(crate::analyze::OnEachInstances::NoInitialState) => OnEachRead::NoInitialState,
+        Ok(crate::analyze::OnEachInstances::NoInstance) => OnEachRead::NoInstance,
+        Ok(crate::analyze::OnEachInstances::Some) => OnEachRead::Unimplemented,
         Err(error) => OnEachRead::Document(error),
     }
 }
@@ -153,9 +154,68 @@ fn read_on_each(
 /// no universe; [`StatisticalRefusal::Workers`] for zero workers;
 /// [`StatisticalRefusal::GeneratorMismatch`]; and every refusal
 /// of [`check_sampled`].
+#[implements("FR-191-AC-8")]
 pub fn check_statistical(
     request: StatisticalRequest<'_>,
     cancel: &Cancel,
+) -> Result<StatisticalOutcome, StatisticalRefusal> {
+    check_statistical_inner(request, cancel, None)
+}
+
+/// The model-sample event visible to the test-only worker observer.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[implements("FR-191-AC-8")]
+pub enum ModelSampleEvent {
+    /// A worker began processing the named trace.
+    Started,
+    /// The model route entered the sample's evaluator before ordered charges.
+    Evaluating,
+    /// A worker finished drawing the named trace.
+    Finished,
+}
+
+#[derive(Clone, Copy)]
+#[implements("FR-191-AC-8")]
+enum WorkerSampleEvent {
+    Started,
+    Evaluating,
+    Finished,
+}
+
+type WorkerSampleObserver = Arc<dyn Fn(u64, WorkerSampleEvent) + Send + Sync>;
+
+/// Run a model claim while reporting sample-worker start and finish events.
+/// This test-support entry observes the model route's worker task lifecycle;
+/// production callers use [`check_statistical`].
+#[cfg(feature = "test-support")]
+pub fn check_statistical_with_worker_observer<F>(
+    request: StatisticalRequest<'_>,
+    cancel: &Cancel,
+    observer: F,
+) -> Result<StatisticalOutcome, StatisticalRefusal>
+where
+    F: Fn(u64, ModelSampleEvent) + Send + Sync + 'static,
+{
+    let observer = Arc::new(observer);
+    let adapter: WorkerSampleObserver = Arc::new(move |trace, event| {
+        observer(
+            trace,
+            match event {
+                WorkerSampleEvent::Started => ModelSampleEvent::Started,
+                WorkerSampleEvent::Evaluating => ModelSampleEvent::Evaluating,
+                WorkerSampleEvent::Finished => ModelSampleEvent::Finished,
+            },
+        )
+    });
+    check_statistical_inner(request, cancel, Some(adapter))
+}
+
+#[implements("FR-191-AC-8")]
+fn check_statistical_inner(
+    request: StatisticalRequest<'_>,
+    cancel: &Cancel,
+    worker_observer: Option<WorkerSampleObserver>,
 ) -> Result<StatisticalOutcome, StatisticalRefusal> {
     let StatisticalRequest {
         subject,
@@ -190,9 +250,20 @@ pub fn check_statistical(
         .source_package()
         .ok_or_else(|| fault("the-statistical-check-reads-source-forms"))?;
     let scope = filament_exact::WorkScope::new(scalar_limits);
+    let worker_reading = reading.worker_copy();
+    let worker_factory = WorkerFactory {
+        simulation: subject.simulation.clone(),
+        scope: scope.clone(),
+        package,
+        claim,
+        reading: worker_reading.into_reading(),
+        sampler: sampler.clone(),
+        timed_sampling,
+        cancel: cancel.clone(),
+    };
     let system =
-        ModelSystem::new_with_work_scope(subject.simulation, scope, cancel).map_err(|failure| {
-            match failure {
+        ModelSystem::new_with_work_scope(subject.simulation.clone(), scope.clone(), cancel)
+            .map_err(|failure| match failure {
                 fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
                     StatisticalRefusal::Admission(Box::new(failure))
                 }
@@ -201,8 +272,7 @@ pub fn check_statistical(
                 ) => StatisticalRefusal::PredicateRefused(
                     fsl_eval::simulation::model::ClauseOutcome::Incomplete(incomplete),
                 ),
-            }
-        })?;
+            })?;
     let group = if symmetry.is_empty() {
         None
     } else {
@@ -222,9 +292,12 @@ pub fn check_statistical(
     }
     let mut model = ModelSampler {
         shared: Rc::new(RefCell::new(shared)),
+        worker_observer,
+        workers,
+        worker_factory,
     };
     let clause_meter = system.fresh_meter().with_cancel(cancel.clone());
-    check_sampled_with_meter(
+    let mut outcome = check_sampled_with_meter(
         SampledRequest {
             claim: &statistical,
             tests: &tests,
@@ -239,14 +312,30 @@ pub fn check_statistical(
         &mut model,
         cancel,
         clause_meter,
-    )
+    )?;
+    if let StatisticalOutcome::Completed(verdict) = &mut outcome {
+        // A witness's values are spelled here, where the subject's
+        // declarations are held.
+        use fsl_replay::WitnessDeclarations;
+        let spelling = fsl_replay::SampledSpelling::new(&system);
+        for test in &mut verdict.provenance.tests {
+            test.binding_wire = test.reference.as_ref().and_then(|reference| {
+                spelling.typed_value(&filament_exact::Value::Reference(reference.clone()))
+            });
+        }
+        for witness in &mut verdict.witnesses {
+            witness.wire = Some(fsl_replay::sampled_witness_wire(witness, &spelling));
+        }
+    }
+    Ok(outcome)
 }
 
 /// The sampler state over an admitted `system`, and the claim's tests in
 /// subject order: one per (initial state, `over` binding) pair.
+#[implements("FR-191-AC-8")]
 fn open<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
-    package: &'s CheckedPackage,
+    _package: &'s CheckedPackage,
     claim: &'c CheckedProbabilisticClaim,
     reading: Reading<'c>,
     sampler: &DefinitionRef,
@@ -256,9 +345,9 @@ fn open<'s, 'a, 'c>(
     let ProbScheduler::Workload(name) = &claim.scheduler else {
         return Err(fault("a-statistical-claim-is-under-a-workload"));
     };
-    let workload = package
-        .graph()
-        .probabilistic_model()
+    let workload = system
+        .input()
+        .probabilistic
         .workload(name)
         .ok_or_else(|| fault("claim-workload-is-declared"))?;
     let timed_system = if TemporalProfile::from_identity(claim.profile.identity())
@@ -333,7 +422,10 @@ fn block_key(
             .permute(canonical.0, &swap)
             .map_err(|_| fault("a-canonical-state-permutes"))?;
         let swapped = system
-            .state_key(&swapped, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &swapped,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| fault("a-permuted-state-has-a-key"))?;
         if swapped.0 == canonical.1 {
             return Ok(member.clone());
@@ -367,7 +459,10 @@ fn orbit_representatives(
             .ok_or_else(|| fault("a-test-starts-at-an-initial-state"))?;
         let key_of = |state: &ModelSimState| {
             system
-                .state_key(state, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map(|(key, _)| key)
                 .map_err(|_| fault("an-initial-state-has-a-key"))
         };
@@ -489,6 +584,96 @@ enum Reading<'c> {
     },
 }
 
+impl<'c> Reading<'c> {
+    #[implements("FR-191-AC-8")]
+    fn worker_copy(&self) -> WorkerReading<'c> {
+        match self {
+            Self::Formula {
+                formula,
+                profile,
+                horizon,
+                timed_horizon,
+                ..
+            } => WorkerReading::Formula {
+                formula,
+                profile: *profile,
+                horizon: *horizon,
+                timed_horizon: timed_horizon.clone(),
+            },
+            Self::Measure { measure, judge } => WorkerReading::Measure {
+                measure: Measure {
+                    reward: measure.reward,
+                    from: measure.from,
+                    until: measure.until,
+                    within: measure.within,
+                    timed_within: measure.timed_within.clone(),
+                    elapsed: measure.elapsed,
+                },
+                judge: match judge {
+                    MeasureJudge::Compare { threshold, claim } => MeasureJudge::Compare {
+                        threshold: threshold.clone(),
+                        claim: *claim,
+                    },
+                    MeasureJudge::Quantile(event) => MeasureJudge::Quantile(event.clone()),
+                },
+            },
+            Self::Fraction { fraction, event } => WorkerReading::Fraction {
+                fraction,
+                event: event.clone(),
+            },
+            Self::LongRun { predicate, weight } => WorkerReading::LongRun {
+                predicate,
+                weight: *weight,
+            },
+        }
+    }
+}
+
+/// Transferable description from which a worker builds its private reading.
+enum WorkerReading<'c> {
+    Formula {
+        formula: &'c CheckedTemporalFormula,
+        profile: TemporalProfile,
+        horizon: u64,
+        timed_horizon: Option<Rational>,
+    },
+    Measure {
+        measure: Measure<'c>,
+        judge: MeasureJudge,
+    },
+    Fraction {
+        fraction: &'c FractionMeasure,
+        event: Option<CheckedBound>,
+    },
+    LongRun {
+        predicate: &'c CheckedPredicate,
+        weight: Option<&'c Weighting>,
+    },
+}
+
+impl<'c> WorkerReading<'c> {
+    #[implements("FR-191-AC-8")]
+    fn into_reading(self) -> Reading<'c> {
+        match self {
+            Self::Formula {
+                formula,
+                profile,
+                horizon,
+                timed_horizon,
+            } => Reading::Formula {
+                formula,
+                profile,
+                horizon,
+                timed_horizon,
+                compiled: None,
+            },
+            Self::Measure { measure, judge } => Reading::Measure { measure, judge },
+            Self::Fraction { fraction, event } => Reading::Fraction { fraction, event },
+            Self::LongRun { predicate, weight } => Reading::LongRun { predicate, weight },
+        }
+    }
+}
+
 /// A bounded event's FR-126 monitor, and the predicate of each of its atoms
 /// in letter order.
 struct Compiled<'c> {
@@ -532,15 +717,28 @@ fn compile<'c>(
     formula: &'c CheckedTemporalFormula,
     profile: TemporalProfile,
 ) -> Result<Compiled<'c>, SampleHalt> {
-    let automaton = translate_body(formula.formula(), profile, DEFAULT_MAX_AUTOMATON_STATES)
-        .map_err(automaton_halt)?;
+    let evaluator_formula = formula.formula().evaluator_view();
+    let evaluator_profile = fsl_semantics::evaluator::temporal_profile(profile);
+    let automaton = translate_body(
+        &evaluator_formula,
+        evaluator_profile,
+        DEFAULT_MAX_AUTOMATON_STATES,
+    )
+    .map_err(automaton_halt)?;
     let reads = automaton
         .atoms()
         .iter()
         .map(|atom| {
             formula
                 .condition(atom.index())
-                .map(|predicate| (UndefinedLocus::Atom(*atom), predicate))
+                .map(|predicate| {
+                    (
+                        UndefinedLocus::Atom(
+                            fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()),
+                        ),
+                        predicate,
+                    )
+                })
                 .ok_or_else(broken)
         })
         .collect::<Result<_, _>>()?;
@@ -775,6 +973,25 @@ struct Shared<'s, 'a, 'c> {
 /// layer-5 evaluator.
 struct ModelSampler<'s, 'a, 'c> {
     shared: Rc<RefCell<Shared<'s, 'a, 'c>>>,
+    worker_observer: Option<WorkerSampleObserver>,
+    workers: usize,
+    worker_factory: WorkerFactory<'a, 'c>,
+}
+
+#[implements("FR-191-AC-8")]
+fn model_worker_ceiling() -> usize {
+    std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
+}
+
+struct WorkerFactory<'a, 'c> {
+    simulation: ModelSimulationRequest<'a>,
+    scope: filament_exact::WorkScope,
+    package: &'a CheckedPackage,
+    claim: &'c CheckedProbabilisticClaim,
+    reading: Reading<'c>,
+    sampler: DefinitionRef,
+    timed_sampling: TimedSampling,
+    cancel: Cancel,
 }
 
 /// A predicate reading at a position: the truths, in read order, or the
@@ -892,6 +1109,7 @@ impl Shared<'_, '_, '_> {
     }
 
     /// Take `cursor`'s next step, after polling the cancellation handle.
+    #[implements("FR-191-AC-8")]
     fn advance(&mut self, cursor: &mut Cursor) -> Result<(), Ended> {
         if let Some(cause) = self.cancel.cause() {
             return Err(SampleHalt::Cancelled(cause).into());
@@ -912,7 +1130,12 @@ impl Shared<'_, '_, '_> {
             trace: cursor.trace,
             step,
         };
-        let (position, taken) = self.generator.step(&cursor.position, at)?;
+        let system = self.system;
+        let generator = &mut self.generator;
+        let step = system
+            .with_probability_admission(|| generator.step(&cursor.position, at).map_err(Box::new))
+            .map_err(|stop| Ended::from(SampleHalt::Expansion(stop)))?;
+        let (position, taken) = step.map_err(|stop| *stop)?;
         cursor.position = position;
         cursor.steps.push(taken);
         Ok(())
@@ -920,6 +1143,7 @@ impl Shared<'_, '_, '_> {
 
     /// The predicates `reads` names at `position`, with the
     /// binding `binding` bound, at the sample's position `at`.
+    #[implements("FR-191-AC-8")]
     fn read(
         &mut self,
         binding: usize,
@@ -939,9 +1163,12 @@ impl Shared<'_, '_, '_> {
                     .iter()
                     .map(|(_, predicate)| (*predicate, over))
                     .collect();
-                let readings = self
-                    .system
-                    .state_predicates(position.state(), &predicates)
+                let system = self.system;
+                let readings = system
+                    .with_probability_admission(|| {
+                        system.state_predicates(position.state(), &predicates)
+                    })
+                    .map_err(SampleHalt::Expansion)?
                     .map_err(SampleHalt::Expansion)?;
                 self.truths.insert(key, readings.clone());
                 readings
@@ -1029,11 +1256,19 @@ fn undecided() -> Drawn {
 
 impl<'c> Shared<'_, '_, 'c> {
     /// Draw and read one sample of `test` at `trace` (FR-189 "Per sample").
-    fn sample(&mut self, test: &TestSubject, seed: u64, trace: u64) -> Result<Drawn, SampleHalt> {
+    #[implements("FR-191-AC-8")]
+    fn sample(
+        &mut self,
+        test: &TestSubject,
+        seed: u64,
+        trace: u64,
+        evaluating: &mut dyn FnMut(),
+    ) -> Result<Drawn, SampleHalt> {
         let (binding, start) = self.start(test)?;
         // A timed formula, measure or delay-weighted fraction reads a time
         // window.
         if let Some(window) = self.timed_window() {
+            evaluating();
             return self.timed_sample(test, binding, seed, trace, &window);
         }
         let mut cursor = match self.cursor(start, seed, trace) {
@@ -1041,6 +1276,7 @@ impl<'c> Shared<'_, '_, 'c> {
             Err(Ended::Halt(halt)) => return Err(halt),
             Err(Ended::Undecided | Ended::Contract(_)) => return Err(broken()),
         };
+        evaluating();
         self.read_untimed(binding, &mut cursor)
     }
 
@@ -1312,21 +1548,284 @@ impl<'c> Shared<'_, '_, 'c> {
 impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
     type Walk = ModelWalk<'s, 'a, 'c>;
 
+    #[implements("FR-191-AC-8")]
     fn sample_batch_width(&self) -> usize {
-        1
+        self.workers.min(model_worker_ceiling())
     }
 
+    #[implements("FR-191-AC-8")]
     fn sample(&mut self, test: &TestSubject, seed: u64, trace: u64) -> Result<Drawn, SampleHalt> {
-        self.shared.borrow_mut().sample(test, seed, trace)
+        if let Some(observer) = &self.worker_observer {
+            observer(trace, WorkerSampleEvent::Started);
+        }
+        let observer = self.worker_observer.clone();
+        let mut evaluating = || {
+            if let Some(observer) = &observer {
+                observer(trace, WorkerSampleEvent::Evaluating);
+            }
+        };
+        let result = self
+            .shared
+            .borrow_mut()
+            .sample(test, seed, trace, &mut evaluating);
+        if let Some(observer) = &self.worker_observer {
+            observer(trace, WorkerSampleEvent::Finished);
+        }
+        result
     }
 
+    #[implements("FR-191-AC-8")]
     fn sample_batch(
         &mut self,
         test: &TestSubject,
         seed: u64,
         traces: &[u64],
     ) -> Vec<(u64, Result<Drawn, SampleHalt>)> {
-        super::serial_sample_batch(self, test, seed, traces)
+        let mut results = Vec::with_capacity(traces.len());
+        let cancel = self.worker_factory.cancel.clone();
+        self.sample_batch_with(test, seed, traces, &cancel, &mut |trace, result| {
+            results.push((trace, result));
+            true
+        });
+        results
+    }
+
+    #[implements("FR-191-AC-8")]
+    fn sample_batch_with(
+        &mut self,
+        test: &TestSubject,
+        seed: u64,
+        traces: &[u64],
+        cancel: &Cancel,
+        receive: &mut dyn FnMut(u64, Result<Drawn, SampleHalt>) -> bool,
+    ) {
+        if traces.is_empty() {
+            return;
+        }
+        let workers = self.sample_batch_width().min(traces.len());
+        let ordered = self.worker_factory.scope.ordered_batch(traces.len());
+        if workers == 1 {
+            for (index, trace) in traces.iter().copied().enumerate() {
+                if cancel.tripped().is_some() || self.worker_factory.cancel.tripped().is_some() {
+                    ordered.cancel();
+                    break;
+                }
+                let ticket = ordered.ticket(index);
+                let mut shared = self.shared.borrow_mut();
+                shared
+                    .system
+                    .set_probability_admission(Some(ticket.admission()));
+                if let Some(observer) = &self.worker_observer {
+                    observer(trace, WorkerSampleEvent::Started);
+                }
+                let observer = self.worker_observer.clone();
+                let mut evaluating = || {
+                    if let Some(observer) = &observer {
+                        observer(trace, WorkerSampleEvent::Evaluating);
+                    }
+                };
+                let result = shared.sample(test, seed, trace, &mut evaluating);
+                let result = match (result, cancel.cause()) {
+                    (Err(_), Some(cause)) => Err(SampleHalt::Cancelled(cause)),
+                    (result, _) => result,
+                };
+                if let Some(observer) = &self.worker_observer {
+                    observer(trace, WorkerSampleEvent::Finished);
+                }
+                let keep_going = receive(trace, result);
+                shared.system.set_probability_admission(None);
+                drop(shared);
+                drop(ticket);
+                if !keep_going {
+                    ordered.cancel();
+                    break;
+                }
+            }
+            return;
+        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let stopped = std::sync::atomic::AtomicBool::new(false);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::scope(|thread_scope| {
+            for _ in 0..workers {
+                let sender = sender.clone();
+                let simulation = self.worker_factory.simulation.clone();
+                let scope = self.worker_factory.scope.clone();
+                let package = self.worker_factory.package;
+                let claim = self.worker_factory.claim;
+                let reading = self.worker_factory.reading.worker_copy();
+                let sampler = self.worker_factory.sampler.clone();
+                let timed_sampling = self.worker_factory.timed_sampling;
+                let worker_cancel = self.worker_factory.cancel.clone();
+                let observer = self.worker_observer.clone();
+                let ordered = &ordered;
+                let next = &next;
+                let stopped = &stopped;
+                thread_scope.spawn(move || {
+                    let system = ModelSystem::new_probability_worker(
+                        simulation,
+                        scope.clone(),
+                        &worker_cancel,
+                    )
+                    .ok();
+                    let mut shared = system.as_ref().and_then(|system| {
+                        open(
+                            system,
+                            package,
+                            claim,
+                            reading.into_reading(),
+                            &sampler,
+                            timed_sampling,
+                            &worker_cancel,
+                        )
+                        .ok()
+                        .map(|(shared, _)| shared)
+                    });
+                    'work: loop {
+                        if stopped.load(std::sync::atomic::Ordering::Acquire) {
+                            break;
+                        }
+                        let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(trace) = traces.get(index).copied() else {
+                            break;
+                        };
+                        if let Some(observer) = &observer {
+                            observer(trace, WorkerSampleEvent::Started);
+                        }
+                        let ticket = ordered.ticket(index);
+                        if stopped.load(std::sync::atomic::Ordering::Acquire) {
+                            ordered.cancel();
+                            if let Some(observer) = &observer {
+                                observer(trace, WorkerSampleEvent::Finished);
+                            }
+                            break 'work;
+                        }
+                        if cancel.tripped().is_some() || worker_cancel.tripped().is_some() {
+                            if let Some(observer) = &observer {
+                                observer(trace, WorkerSampleEvent::Finished);
+                            }
+                            drop(ticket);
+                            break 'work;
+                        }
+                        if let Some(system) = &system {
+                            system.set_probability_admission(Some(ticket.admission()));
+                        }
+                        let mut evaluating = || {
+                            if let Some(observer) = &observer {
+                                observer(trace, WorkerSampleEvent::Evaluating);
+                            }
+                        };
+                        let result = match shared.as_mut() {
+                            Some(shared) => shared.sample(test, seed, trace, &mut evaluating),
+                            None => Err(broken()),
+                        };
+                        let result = match (result, cancel.cause()) {
+                            (Err(_), Some(cause)) => Err(SampleHalt::Cancelled(cause)),
+                            (result, _) => result,
+                        };
+                        if stopped.load(std::sync::atomic::Ordering::Acquire) {
+                            ordered.cancel();
+                            if let Some(system) = &system {
+                                system.set_probability_admission(None);
+                            }
+                            if let Some(observer) = &observer {
+                                observer(trace, WorkerSampleEvent::Finished);
+                            }
+                            drop(ticket);
+                            break 'work;
+                        }
+                        if let Some(observer) = &observer {
+                            observer(trace, WorkerSampleEvent::Finished);
+                        }
+                        let (acknowledge, acknowledged) = std::sync::mpsc::channel();
+                        if sender.send((index, trace, result, acknowledge)).is_err() {
+                            ordered.cancel();
+                            if let Some(system) = &system {
+                                system.set_probability_admission(None);
+                            }
+                            drop(ticket);
+                            break;
+                        }
+                        if !acknowledged.recv().unwrap_or(false) {
+                            stopped.store(true, std::sync::atomic::Ordering::Release);
+                            ordered.cancel();
+                        }
+                        if let Some(system) = &system {
+                            system.set_probability_admission(None);
+                        }
+                        drop(ticket);
+                        if stopped.load(std::sync::atomic::Ordering::Acquire) {
+                            break;
+                        }
+                    }
+                });
+            }
+            drop(sender);
+            type PendingSample = (
+                u64,
+                Result<Drawn, SampleHalt>,
+                std::sync::mpsc::Sender<bool>,
+            );
+            let mut pending = BTreeMap::<usize, PendingSample>::new();
+            let mut expected = 0;
+            while expected < traces.len() {
+                let (trace, result, acknowledge) = if let Some(sample) = pending.remove(&expected) {
+                    sample
+                } else {
+                    let Ok((index, trace, result, acknowledge)) = receiver.recv() else {
+                        break;
+                    };
+                    if index == expected {
+                        (trace, result, acknowledge)
+                    } else if index > expected
+                        && index < traces.len()
+                        && !pending.contains_key(&index)
+                    {
+                        pending.insert(index, (trace, result, acknowledge));
+                        continue;
+                    } else {
+                        stopped.store(true, std::sync::atomic::Ordering::Release);
+                        ordered.cancel();
+                        let _ = acknowledge.send(false);
+                        for (_, (_, _, acknowledge)) in std::mem::take(&mut pending) {
+                            let _ = acknowledge.send(false);
+                        }
+                        while let Ok((_, _, _, acknowledge)) = receiver.recv() {
+                            let _ = acknowledge.send(false);
+                        }
+                        break;
+                    }
+                };
+                if traces.get(expected) != Some(&trace) {
+                    stopped.store(true, std::sync::atomic::Ordering::Release);
+                    ordered.cancel();
+                    let _ = acknowledge.send(false);
+                    for (_, (_, _, acknowledge)) in std::mem::take(&mut pending) {
+                        let _ = acknowledge.send(false);
+                    }
+                    while let Ok((_, _, _, acknowledge)) = receiver.recv() {
+                        let _ = acknowledge.send(false);
+                    }
+                    break;
+                }
+                expected += 1;
+                let keep_going = receive(trace, result);
+                if !keep_going {
+                    stopped.store(true, std::sync::atomic::Ordering::Release);
+                    ordered.cancel();
+                }
+                let _ = acknowledge.send(keep_going);
+                if !keep_going {
+                    for (_, (_, _, acknowledge)) in std::mem::take(&mut pending) {
+                        let _ = acknowledge.send(false);
+                    }
+                    while let Ok((_, _, _, acknowledge)) = receiver.recv() {
+                        let _ = acknowledge.send(false);
+                    }
+                    break;
+                }
+            }
+        });
     }
 
     fn walk(&mut self, test: &TestSubject, seed: u64, trace: u64) -> Self::Walk {
@@ -1401,6 +1900,7 @@ impl ModelWalk<'_, '_, '_> {
     /// leaves it, or by 1 for an unweighted fraction. A time-lock ends the
     /// behaviour with value 0 (FSpec FR-420-AC-19).
     #[implements("FSpec-FR-420-AC-19")]
+    #[implements("FR-191-AC-8")]
     fn timed_step(&mut self) -> Result<WalkStep, Ended> {
         let mut shared = self.shared.borrow_mut();
         let Reading::LongRun { predicate, weight } = &shared.reading else {
@@ -1445,7 +1945,7 @@ impl ModelWalk<'_, '_, '_> {
         let discrete = system
             .state_key(
                 walk.state.discrete(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
             .map_err(|_| broken())?;
         let key = (walk.binding, discrete.0.to_vec());
@@ -1456,7 +1956,10 @@ impl ModelWalk<'_, '_, '_> {
                     .get(walk.binding)
                     .and_then(|(_, over)| over.as_ref());
                 let readings = system
-                    .state_predicates(walk.state.discrete(), &[(predicate, over)])
+                    .with_probability_admission(|| {
+                        system.state_predicates(walk.state.discrete(), &[(predicate, over)])
+                    })
+                    .map_err(|stop| Ended::from(SampleHalt::Expansion(stop)))?
                     .map_err(SampleHalt::Expansion)?;
                 truths.insert(key, readings.clone());
                 readings
@@ -1498,7 +2001,12 @@ impl ModelWalk<'_, '_, '_> {
                 step: u64::try_from(walk.steps.len()).map_err(|_| broken())?,
                 choice: 0,
             };
-            let advance = match advance_timed(timed, &walk.state, workload, at, timed_sampling.q) {
+            let advance = system
+                .with_probability_admission(|| {
+                    advance_timed(timed, &walk.state, workload, at, timed_sampling.q)
+                })
+                .map_err(|stop| Ended::from(SampleHalt::Expansion(stop)))?;
+            let advance = match advance {
                 Ok(advance) => advance,
                 // The behaviour ends in a time-lock and counts 0 (FR-420-AC-19).
                 Err(TimedSampleStop::TimeLockedSample { .. }) => {
@@ -1521,7 +2029,11 @@ impl ModelWalk<'_, '_, '_> {
         // Every weighting walks the timed run, so that it meets a time-lock
         // (FR-420-AC-19); an unweighted position weighs 1.
         let rewards = match &weighting {
-            Some(Weighting::Reward(_)) => step_rewards(timed, &walk.state, &leaving.transition)
+            Some(Weighting::Reward(_)) => system
+                .with_probability_admission(|| {
+                    step_rewards(timed, &walk.state, &leaving.transition)
+                })
+                .map_err(|stop| Ended::from(SampleHalt::Expansion(stop)))?
                 .map_err(|stop| match stop {
                     TimedSampleStop::Step(stop) => Ended::from(*stop),
                     other => timed_halt(other),

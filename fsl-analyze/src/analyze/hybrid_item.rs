@@ -9,7 +9,7 @@
 
 use filament_exact::LimitKind;
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_package::{CheckedPackage, EmitLimits};
 use fsl_replay::{
@@ -19,8 +19,9 @@ use fsl_replay::{
 };
 use fsl_route::Mode;
 use fsl_semantics::check::wire_id::WireGraph;
-use fsl_semantics::check::{Capability, CheckedGraph, CheckedHybridModel, DeclarationFamily};
+use fsl_semantics::check::{Capability, CheckedHybridModel, DeclarationFamily};
 use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::CheckedGraph;
 use serde_json::{Map, Value};
 
 use super::{AnalyzeItem, DeadlineSupply, EngineReport, HybridItem, Refusal};

@@ -26,8 +26,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use filament_contract_model::NativeJoinBudget;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::CatalogCode;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_package::{BarePackage, CheckedPackage, CompositionMemberValue, CompositionView};
 use fsl_replay::planner::{
@@ -65,7 +65,7 @@ pub struct CompositionClaim {
     /// `None` when negotiation settles it.
     pub settled: Option<Box<TerminalRecord>>,
     /// For a composition, each of its component-guarantee premises with the
-    /// request index of its item, as assigned by [`premise_items`]: the items
+    /// request index of its item, as assigned by `premise_items`: the items
     /// whose own settlements decide whether a provider's `proved` for the
     /// composition stands. Empty for every other claim.
     pub required: Vec<Guarantee>,

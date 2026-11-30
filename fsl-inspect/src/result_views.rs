@@ -3,9 +3,10 @@
 
 use alloc::{string::String, vec::Vec};
 use filament_exact::Cancel;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{
     diagnostic::{StageFailure, Staged},
-    source::provenance::{OccurrenceKey, SourceRegion},
+    source::provenance::SourceRegion,
 };
 
 use crate::{check_cancel, EntryBudget, InspectCause, InspectLimits, View};
@@ -227,7 +228,7 @@ pub fn inspect_trace<'a>(
 #[derive(Clone, Debug)]
 pub struct StateGraphView<'a, S, T, F> {
     /// Retained states in producer order.
-    pub states: Vec<&'a fsl_analyze::model_check::RetainedState<S, F>>,
+    pub states: Vec<RetainedNodeView<'a, S, F>>,
     /// Retained edges in producer order, including duplicates.
     pub transitions: Vec<&'a fsl_analyze::model_check::RetainedEdge<T>>,
     /// The producer's exact completion status.
@@ -236,9 +237,26 @@ pub struct StateGraphView<'a, S, T, F> {
     pub partial: bool,
 }
 
+/// The inspection-visible portion of a retained state.
+#[derive(Clone, Debug)]
+pub struct RetainedNodeView<'a, S, F> {
+    /// Live payload, when the producer has not released it.
+    pub state: Option<&'a S>,
+    /// Canonical state identity bytes.
+    pub key: &'a [u8],
+    /// Breadth-first depth.
+    pub depth: usize,
+    /// Findings recorded at this state.
+    pub findings: &'a [F],
+    /// Whether expansion completed.
+    pub expanded: bool,
+    /// First-discovery edge, absent for initial states.
+    pub parent: Option<usize>,
+}
+
 /// Inspect a graph retained by an exploration; no exploration is rerun.
-pub fn inspect_state_graph<'a, S, T, F>(
-    exploration: Option<&'a fsl_analyze::model_check::GraphExploration<S, T, F>>,
+pub fn inspect_state_graph<'a, S, T, F, R>(
+    exploration: Option<&'a fsl_analyze::model_check::GraphExploration<S, T, F, R>>,
     limits: InspectLimits,
     cancel: &Cancel,
 ) -> Result<Staged<View<'a, S, T, F>>, StageFailure<InspectCause>> {
@@ -252,7 +270,14 @@ pub fn inspect_state_graph<'a, S, T, F>(
     let mut states = Vec::with_capacity(exploration.graph.states().len());
     for state in exploration.graph.states() {
         budget.charge(cancel)?;
-        states.push(state);
+        states.push(RetainedNodeView {
+            state: state.state.as_ref(),
+            key: &state.key,
+            depth: state.depth,
+            findings: &state.findings,
+            expanded: state.expanded,
+            parent: state.parent,
+        });
     }
     let mut transitions = Vec::with_capacity(exploration.graph.edges().len());
     for edge in exploration.graph.edges() {

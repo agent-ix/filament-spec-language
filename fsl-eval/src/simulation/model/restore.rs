@@ -4,15 +4,45 @@
 use super::{ModelKeyBudget, ModelKeyError, ModelSimState, ModelSystem};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
-    ClockPlaceReference, CollectionType, FieldValue, Integer, MapType, Meter, NodeKey, Outcome,
-    Presence, Rational, UnionMember, UnionValue, Value, ValueType,
+    ClockPlaceReference, CollectionType, FieldValue, Integer, IntegerDecimalBudget, MapType, Meter,
+    NodeKey, Outcome, Presence, Rational, Reservation, ReservationDenied, UnionMember, UnionValue,
+    Value, ValueType,
 };
 use filament_semantic_value::declaration::CompositeShape;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::relationship_extent::{RelationshipInstance, RelationshipPositions};
-use fsl_foundation::IdentityLimits;
 use fsl_semantics::model::state::{ModelState, StateObject};
+use ix_trace_rs::implements;
 use quire_canonical::{Node, NodeRef};
 use std::collections::{BTreeMap, BTreeSet};
+
+struct ReconstructionBudget {
+    meter: Meter,
+}
+
+impl Reservation for ReconstructionBudget {
+    fn reserve(&mut self, _bytes: usize) -> Result<(), ReservationDenied> {
+        Ok(())
+    }
+}
+
+impl IntegerDecimalBudget for ReconstructionBudget {
+    fn work(&mut self, _units: u64) -> Result<(), ReservationDenied> {
+        Ok(())
+    }
+}
+
+impl ModelKeyBudget for ReconstructionBudget {
+    fn integer(&mut self, _value: &Integer) -> Result<(), ReservationDenied> {
+        Ok(())
+    }
+}
+
+impl ModelRestoreBudget for ReconstructionBudget {
+    fn meter(&mut self) -> &mut Meter {
+        &mut self.meter
+    }
+}
 
 /// Key construction and scalar admission share the actual caller's accounting scope.
 pub trait ModelRestoreBudget: ModelKeyBudget {
@@ -950,6 +980,27 @@ impl Restore<'_, '_, '_> {
     }
 }
 impl ModelSystem<'_> {
+    /// Restore state retained by an in-process graph without invoking its
+    /// transition or evaluation callbacks a second time. The values it
+    /// rebuilds are metered under the limits each reading of this system
+    /// starts from.
+    #[implements("FR-126-AC-32")]
+    pub fn restore_state_key_for_reconstruction(
+        &self,
+        bytes: &[u8],
+        identity: IdentityLimits,
+    ) -> Result<ModelSimState, ModelRestoreError> {
+        let mut budget = ReconstructionBudget {
+            meter: Meter::new(self.meter_limits()),
+        };
+        self.restore_state_key_with_budget(
+            bytes,
+            identity,
+            &mut budget,
+            &filament_exact::Cancel::new(),
+        )
+    }
+
     /// Restore a typed state from this owner's canonical key, with explicit
     /// absent provenance. This does not establish reachability or initial evidence.
     ///

@@ -8,15 +8,20 @@ use filament_exact::{
     Cancel, CancelCause, Integer, IntegerDecimalBudget, LimitKind, Meter, Reservation,
     ReservationDenied,
 };
+use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_analyze::analyze::{
+    admit_expected_reward_subject, admit_expected_reward_subject_with_identity, claim_binding,
+    claim_identity,
+};
 use fsl_analyze::exact_probabilistic::{
     build_product_with_key_budget, BudgetedProductError, ProbBuild,
 };
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
-use fsl_foundation::{BackendId, IdentityLimits, RequestIndex, Setting};
+use fsl_foundation::{BackendId, RequestIndex, Setting};
 use fsl_replay::{
-    check_long_run_probability_certificate_with_identity, IncompleteCause, ModelCheckLimit,
-    OutcomeItem, ProbabilityDocumentError, ProbabilityKeyAdmission, TerminalRecord,
+    IncompleteCause, ModelCheckLimit, OutcomeItem, ProbabilityDocumentError,
+    ProbabilityKeyAdmission, TerminalRecord,
 };
 use ix_trace_rs::trace;
 
@@ -56,20 +61,11 @@ fn reward_model(mut model: Model) -> Model {
 fn reward_admission_preserves_the_identity_limit_separate_from_document_limits() {
     let world = World::new(&reward_model(growth_model()));
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Growth")).unwrap();
-    let claims = world.package.graph().probabilistic_model().claims();
-    fsl_replay::admit_expected_reward_certificate_subject(
+    admit_expected_reward_subject(&system, world.claim("Growth"), limits(), &Cancel::new())
+        .unwrap();
+    let error = admit_expected_reward_subject_with_identity(
         &system,
-        claims,
-        &item,
-        limits(),
-        &Cancel::new(),
-    )
-    .unwrap();
-    let error = fsl_replay::admit_expected_reward_certificate_subject_with_identity(
-        &system,
-        claims,
-        &item,
+        world.claim("Growth"),
         limits(),
         &Cancel::new(),
         IdentityLimits { input_bytes: 0 },
@@ -91,18 +87,18 @@ fn reward_admission_preserves_the_identity_limit_separate_from_document_limits()
 fn identity_bytes_keep_their_actual_setting_and_wire_limit() {
     let world = availability();
     let bytes = produce(&world, "Lower");
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Lower")).unwrap();
-    let error = check_long_run_probability_certificate_with_identity(
-        &system,
-        world.package.graph().probabilistic_model().claims(),
-        &item,
-        &bytes,
-        limits(),
-        IdentityLimits { input_bytes: 0 },
-        &Cancel::new(),
-    )
-    .unwrap_err();
+    let subject = world.checker();
+    let item = claim_identity(world.claim("Lower")).unwrap();
+    let error = subject
+        .check_long_run_with_identity(
+            world.package.graph().probabilistic_model().claims(),
+            &item,
+            &bytes,
+            limits(),
+            IdentityLimits { input_bytes: 0 },
+            &Cancel::new(),
+        )
+        .unwrap_err();
     let ProbabilityDocumentError::KeyEncoding(fsl_eval::simulation::EncodingRefusal::Limit(
         exceeded,
     )) = error
@@ -137,7 +133,10 @@ fn producer_bounds_larger_candidate_keys_after_a_small_initial_key() {
         let system = ModelSystem::new(world.subject().simulation).unwrap();
         let initial = system.initial().pop().unwrap();
         let initial_bytes = system
-            .state_key(&initial, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &initial,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .unwrap()
             .0
             .len() as u64;
@@ -345,23 +344,22 @@ fn caller_storage_and_work_remain_cumulative_across_raw_keys() {
 fn model_representation_bits_are_distinct_from_probability_value_bits() {
     let world = growth();
     let bytes = produce(&world, "Growth");
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Growth")).unwrap();
+    let subject = world.checker();
+    let item = claim_identity(world.claim("Growth")).unwrap();
     let mut ceiling = limits();
     ceiling.scalar_bits = 2;
-    let control = fsl_replay::check_probability_certificate_document(
-        &system,
-        world.package.graph().probabilistic_model().claims(),
-        &item,
-        &bytes,
-        ceiling,
-        &Cancel::new(),
-    )
-    .unwrap();
+    let control = subject
+        .check_document(
+            world.package.graph().probabilistic_model().claims(),
+            &item,
+            &bytes,
+            ceiling,
+            &Cancel::new(),
+        )
+        .unwrap();
     assert!(matches!(control,fsl_replay::ExactProbabilityCertificateCheck::Accepted(_)),"model integer 99 needs seven representation bits while all probabilities and the threshold fit two");
     ceiling.accounting.integer_bits = 6;
-    let result = fsl_replay::check_probability_certificate_document(
-        &system,
+    let result = subject.check_document(
         world.package.graph().probabilistic_model().claims(),
         &item,
         &bytes,
@@ -379,7 +377,7 @@ fn full_product_parse_staging_and_output_share_the_raw_key_storage_scope() {
     let world = availability();
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let initial = system.initial().pop().unwrap();
-    let binding = fsl_replay::claim_binding(&system, world.claim("Lower")).unwrap();
+    let binding = claim_binding(&system, world.claim("Lower")).unwrap();
     let reference = binding.as_ref().map(|b| &b.reference);
     let cancel = Cancel::new();
     let encode = |bound: u64,
@@ -408,7 +406,10 @@ fn full_product_parse_staging_and_output_share_the_raw_key_storage_scope() {
     let key = encode(limits().storage_bytes, &mut measured).unwrap();
     assert!(measured > 0);
     let raw = system
-        .state_key(&initial, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .unwrap()
         .0;
     let expected = fsl_replay::ProbabilityProductKey::for_model_state(reference, &raw).unwrap();
@@ -468,10 +469,13 @@ fn full_product_reservation_phase_polls_actual_requested_and_deadline_causes() {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let initial = system.initial().pop().unwrap();
     let raw = system
-        .state_key(&initial, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .unwrap()
         .0;
-    let binding = fsl_replay::claim_binding(&system, world.claim("Lower")).unwrap();
+    let binding = claim_binding(&system, world.claim("Lower")).unwrap();
     let reference = binding.as_ref().map(|b| &b.reference);
     let expected = fsl_replay::ProbabilityProductKey::for_model_state(reference, &raw).unwrap();
     // Exercise both the real caller admission and a reservation provider that

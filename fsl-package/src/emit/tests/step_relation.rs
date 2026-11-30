@@ -28,7 +28,7 @@ fn relation_unit() -> String {
     )
 }
 
-pub(super) fn checked_graph() -> fsl_semantics::check::CheckedGraph {
+pub(super) fn checked_graph() -> fsl_semantics::CheckedGraph {
     let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
     assemble_with_models(relation_unit().as_bytes(), &packages)
         .expect("the unit assembles")
@@ -40,7 +40,7 @@ pub(super) fn checked_graph() -> fsl_semantics::check::CheckedGraph {
         .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"))
 }
 
-fn checked_bound_graph() -> fsl_semantics::check::CheckedGraph {
+fn checked_bound_graph() -> fsl_semantics::CheckedGraph {
     let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
     let unit = format!(
         "{}\
@@ -60,7 +60,7 @@ fn checked_bound_graph() -> fsl_semantics::check::CheckedGraph {
         .unwrap_or_else(|refusals| panic!("the bound unit checks: {refusals:?}"))
 }
 
-fn checked_bound_graph_with_state_clauses() -> fsl_semantics::check::CheckedGraph {
+fn checked_bound_graph_with_state_clauses() -> fsl_semantics::CheckedGraph {
     let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
     let unit = format!(
         "{}\
@@ -852,14 +852,14 @@ fn a_step_relation_satisfies_fr180_ac1() {
 }
 
 /// The relation unit with `bindings` declared as its abstraction relation.
-fn checked_graph_declaring(bindings: &str) -> fsl_semantics::check::CheckedGraph {
+fn checked_graph_declaring(bindings: &str) -> fsl_semantics::CheckedGraph {
     check_declaring(bindings).unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"))
 }
 
 /// The check of the unit declaring `bindings`.
 fn check_declaring(
     bindings: &str,
-) -> Result<fsl_semantics::check::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
     let unit = format!(
         "{}abstraction A using v {{\n{bindings}}}\n",
@@ -910,7 +910,7 @@ fn update_binding() -> AuthoredBinding {
 }
 
 /// The step relation's claim key and whether it has the code claim's record.
-fn step_claim(graph: &fsl_semantics::check::CheckedGraph) -> (filament_exact::NodeKey, bool) {
+fn step_claim(graph: &fsl_semantics::CheckedGraph) -> (filament_exact::NodeKey, bool) {
     use fsl_semantics::check::Capability;
 
     let [relation] = graph.step_relations() else {
@@ -1135,7 +1135,7 @@ fn checking_a_path_a_step_relation_cannot_read_refuses_with_its_cause() {
 }
 
 /// The claim node's occurrences: role, ordinal and location.
-fn claim_occurrences(graph: &fsl_semantics::check::CheckedGraph) -> Vec<(String, u64, String)> {
+fn claim_occurrences(graph: &fsl_semantics::CheckedGraph) -> Vec<(String, u64, String)> {
     let (claim, _) = step_claim(graph);
     graph
         .occurrences()

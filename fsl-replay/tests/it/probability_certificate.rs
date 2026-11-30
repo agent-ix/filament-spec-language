@@ -7,13 +7,13 @@ use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
-    check_claim_exact_reachability, check_probability_certificate_package,
-    check_probability_certificate_source, spine, ByteProvision, CertificateRole,
-    DefinitionSourceRef, ExactProbabilityCertificate, ExactProbabilityCertificateCheck,
-    ExactProbabilityGraphError, ExactProbabilityValue, ProbabilityBoundSide,
-    ProbabilityCertificateLocus, ProbabilityCertificateRejection, ProbabilityCertificateRule,
-    ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityPackageRequest,
-    ProbabilityProductKey, ProbabilitySourceError, ProbabilitySourceLimits,
+    check_probability_certificate_package, check_probability_certificate_source, spine,
+    ByteProvision, CertificateRole, DefinitionSourceRef, ExactProbabilityCertificate,
+    ExactProbabilityCertificateCheck, ExactProbabilityGraphError, ExactProbabilityValue,
+    ProbabilityBoundSide, ProbabilityCertificateLocus, ProbabilityCertificateRejection,
+    ProbabilityCertificateRule, ProbabilityCheckSubject, ProbabilityDocumentError,
+    ProbabilityDocumentLimits, ProbabilityPackageRequest, ProbabilityProductKey,
+    ProbabilitySourceError, ProbabilitySourceLimits, ProbabilitySubjectInput,
 };
 use fsl_semantics::check::{Bound, CheckedProbabilisticClaim, ProbForm, ReachTarget};
 use ix_trace_rs::trace;
@@ -97,19 +97,40 @@ fn node_of(claim: &CheckedProbabilisticClaim) -> NodeKey {
         .clone()
 }
 
-/// The model system, and its single initial state's FR-196 v1 product key.
-fn system_and_root(world: &World) -> (ModelSystem<'_>, ProbabilityProductKey) {
+/// The checker subject over the model system, and its single initial state's
+/// FR-196 v1 product key.
+fn system_and_root(world: &World) -> (ProbabilityCheckSubject<'_>, ProbabilityProductKey) {
     let mut subject = world.subject();
     subject.simulation.initial.truncate(1);
     let system = ModelSystem::new(subject.simulation.clone()).expect("model admits");
+    let simulation = subject.simulation;
+    let checker = ProbabilityCheckSubject::from_checked(
+        simulation.input.source.expect("a source-route subject"),
+        ProbabilitySubjectInput {
+            packages: simulation.packages,
+            normalization: simulation.normalization,
+            snapshots: simulation.snapshots,
+            initial: simulation.initial,
+            universes: simulation.universes,
+            observation: simulation.observation,
+            expansion: simulation.expansion,
+            meter: simulation.meter,
+            emit: simulation.emit,
+        },
+        &Cancel::new(),
+    )
+    .expect("model admits");
     let initial = system.initial().into_iter().next().expect("one initial");
     let model_key = system
-        .state_key(&initial, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .expect("model key")
         .0;
     let product = ProbabilityProductKey::for_model_state(None, &model_key)
         .expect("the owner form is embedded");
-    (system, product)
+    (checker, product)
 }
 
 fn one() -> Rational {
@@ -126,13 +147,12 @@ fn rooted(root: &ProbabilityProductKey, value: Rational) -> ExactProbabilityCert
 }
 
 fn check(
-    system: &ModelSystem<'_>,
+    subject: &ProbabilityCheckSubject<'_>,
     claims: &[CheckedProbabilisticClaim],
     node: &NodeKey,
     certificate: &ExactProbabilityCertificate,
 ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
-    check_claim_exact_reachability(
-        system,
+    subject.check_exact_reachability(
         claims,
         &ObligationIdentity::new(node.clone(), None, 0),
         certificate,
@@ -538,6 +558,40 @@ fn source_route_returns_malformed_for_a_deep_held_id_then_bad_index_on_512_kib_s
     );
 }
 
+#[trace("TC-636", "FR-1051-AC-24")]
+#[test]
+fn subject_refuses_the_claims_of_another_package_with_the_same_node() {
+    let world = world_with(UNLIKELY);
+    let twin = world_with(UNLIKELY);
+    let (subject, _) = system_and_root(&world);
+    let node = node_of(threshold(&world, at_least, 1, 4));
+    // The twin package's claim carries the same node, so only the list
+    // identity tells the two apart.
+    assert_eq!(node, node_of(threshold(&twin, at_least, 1, 4)));
+    assert!(!std::ptr::eq(claims(&world), claims(&twin)));
+    let empty = ExactProbabilityCertificate { values: Vec::new() };
+
+    assert!(
+        matches!(
+            check(&subject, claims(&world), &node, &empty),
+            Ok(ExactProbabilityCertificateCheck::Rejected(_))
+        ),
+        "the subject's own claims bind and reach the certificate"
+    );
+    assert_eq!(
+        check(&subject, claims(&twin), &node, &empty),
+        Err(ExactProbabilityGraphError::ClaimNotBound)
+    );
+
+    let item = ObligationIdentity::new(node, None, 0);
+    let cancel = Cancel::new();
+    assert!(subject.instancing(claims(&world), &item, &cancel).is_ok());
+    assert!(matches!(
+        subject.instancing(claims(&twin), &item, &cancel),
+        Err(ProbabilityDocumentError::IdentityMismatch)
+    ));
+}
+
 #[trace("TC-636")]
 #[test]
 fn binder_refuses_unbound_nodes_and_unsupported_forms() {
@@ -578,15 +632,7 @@ fn cancelled_checker_preserves_cause_before_and_during_graph_reconstruction() {
     let certificate = ExactProbabilityCertificate { values: Vec::new() };
     let item = ObligationIdentity::new(node_of(threshold(&world, at_least, 1, 4)), None, 0);
     let run = |cancel: &Cancel| {
-        check_claim_exact_reachability(
-            &system,
-            claims(&world),
-            &item,
-            &certificate,
-            128,
-            1024,
-            cancel,
-        )
+        system.check_exact_reachability(claims(&world), &item, &certificate, 128, 1024, cancel)
     };
     let live = Cancel::new();
     let _counting = live.count_charges();

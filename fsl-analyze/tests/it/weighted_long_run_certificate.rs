@@ -5,6 +5,7 @@ use super::long_run_certificate::{availability_with_claims, produce};
 use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
+use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, DispositionKind, Engines, Settlement,
 };
@@ -12,7 +13,7 @@ use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    check_probability_certificate_document, read_weighted_long_run_probability_certificate,
+    read_weighted_long_run_probability_certificate,
     write_weighted_long_run_probability_certificate, ExactProbabilityCertificateCheck,
     ModelCheckLimits, ProbabilityCertificateLocus, ProbabilityCertificateRejection,
     ProbabilityCertificateRule, ProbabilityDocumentError, ProbabilityDocumentLimits,
@@ -111,19 +112,19 @@ fn assert_forged_mixed_zero_weight_maximum_rejected(transient_at_a: bool) {
         LongRunOptimization::Minimum
     );
     forged.certificate.optimization = LongRunOptimization::Maximum;
-    forged.certificate.identity =
-        fsl_replay::probabilistic_claim_identity(world.claim("Maximum")).unwrap();
+    forged.certificate.identity = claim_identity(world.claim("Maximum")).unwrap();
     assert_eq!(forged.certificate.components.len(), 1);
 
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let target_shell = fsl_replay::weighted_long_run_probability_certificate_document(
+    let target_shell = fsl_analyze::analyze::weighted_long_run_document(
         &system,
-        world.package.graph().probabilistic_model().claims(),
+        world.claim("Maximum"),
         &forged.certificate.identity,
         vec![],
         vec![],
         limits(),
         &Cancel::new(),
+        None,
     )
     .expect("the maximum claim has a checked weighted objective");
     forged.certificate.predicate_states = target_shell.certificate.predicate_states;
@@ -219,10 +220,9 @@ fn check(
     cancel: &Cancel,
     limits: ProbabilityDocumentLimits,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let identity = fsl_replay::probabilistic_claim_identity(world.claim(name)).unwrap();
-    check_probability_certificate_document(
-        &system,
+    let subject = world.checker();
+    let identity = claim_identity(world.claim(name)).unwrap();
+    subject.check_document(
         world.package.graph().probabilistic_model().claims(),
         &identity,
         bytes,
@@ -252,8 +252,7 @@ fn rebound(
         Err(ProbabilityDocumentError::IdentityMismatch)
     );
     let mut rebound = document.clone();
-    rebound.certificate.identity =
-        fsl_replay::probabilistic_claim_identity(world.claim(name)).unwrap();
+    rebound.certificate.identity = claim_identity(world.claim(name)).unwrap();
     let bytes = write_weighted_long_run_probability_certificate(&rebound, limits(), &Cancel::new())
         .unwrap();
     let canonical =
@@ -504,13 +503,11 @@ fn reachable_zero_weight_components_take_their_unweighted_fraction() {
 #[trace("TC-1402", "FR-201-AC-34")]
 #[test]
 fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
-    use fsl_replay::{
-        check_long_run_probability_certificate_observing, LongRunProbabilityPhase as Phase,
-    };
+    use fsl_replay::{LongRunProbabilityPhase as Phase, PhaseProbe};
     let world = availability();
     let bytes = produce(&world, "Lower");
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let identity = fsl_replay::probabilistic_claim_identity(world.claim("Lower")).unwrap();
+    let subject = world.checker();
+    let identity = claim_identity(world.claim("Lower")).unwrap();
     for phase in [
         Phase::Admission,
         Phase::Key,
@@ -522,40 +519,36 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
         Phase::Membership,
         Phase::Arithmetic,
     ] {
-        let mut reached = false;
+        let mut probe = PhaseProbe::watching();
         assert!(matches!(
-            check_long_run_probability_certificate_observing(
-                &system,
-                world.package.graph().probabilistic_model().claims(),
-                &identity,
-                &bytes,
-                limits(),
-                &Cancel::new(),
-                &mut |p| reached |= p == phase
-            )
-            .unwrap(),
+            subject
+                .check_long_run_observing(
+                    world.package.graph().probabilistic_model().claims(),
+                    &identity,
+                    &bytes,
+                    limits(),
+                    &Cancel::new(),
+                    &mut probe
+                )
+                .unwrap(),
             ExactProbabilityCertificateCheck::Accepted(_)
         ));
-        assert!(reached, "{phase:?}");
+        assert!(probe.has_reached(phase), "{phase:?}");
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
-            let mut reached = false;
+            let mut probe = PhaseProbe::stopping_at(phase, cause);
             assert_eq!(
-                check_long_run_probability_certificate_observing(
-                    &system,
+                subject.check_long_run_observing(
                     world.package.graph().probabilistic_model().claims(),
                     &identity,
                     &bytes,
                     limits(),
                     &cancel,
-                    &mut |p| if p == phase {
-                        reached = true;
-                        cancel.cancel(cause);
-                    }
+                    &mut probe
                 ),
                 Err(ProbabilityDocumentError::Cancelled(cause))
             );
-            assert!(reached);
+            assert!(probe.has_reached(phase));
         }
     }
     // The row-sum phase must be observed after component membership, rather
@@ -566,27 +559,19 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
         Some(CancelCause::Deadline),
     ] {
         let cancel = Cancel::new();
-        let mut membership = false;
-        let mut reached = false;
-        let result = check_long_run_probability_certificate_observing(
-            &system,
+        let mut probe = match cause {
+            Some(cause) => PhaseProbe::stopping_after(Phase::Membership, Phase::Arithmetic, cause),
+            None => PhaseProbe::watching(),
+        };
+        let result = subject.check_long_run_observing(
             world.package.graph().probabilistic_model().claims(),
             &identity,
             &bytes,
             limits(),
             &cancel,
-            &mut |phase| {
-                if phase == Phase::Membership {
-                    membership = true;
-                }
-                if membership && phase == Phase::Arithmetic {
-                    reached = true;
-                    if let Some(cause) = cause {
-                        cancel.cancel(cause);
-                    }
-                }
-            },
+            &mut probe,
         );
+        let reached = probe.has_reached_after(Phase::Membership, Phase::Arithmetic);
         assert!(reached);
         match cause {
             Some(cause) => assert_eq!(result, Err(ProbabilityDocumentError::Cancelled(cause))),
@@ -724,6 +709,35 @@ fn global_negative_admission_precedes_proofs_and_zero_binding_invents_nothing() 
     assert!(records[0].exact_probabilistic.is_none());
 }
 
+/// The checker's reading of the producer's empty weighted document for
+/// `name`: the checker rereads the subject with its own code.
+fn checker_reading(
+    world: &World,
+    name: &str,
+    system: &ModelSystem<'_>,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let item = claim_identity(world.claim(name)).unwrap();
+    let document = fsl_analyze::analyze::weighted_long_run_document(
+        system,
+        world.claim(name),
+        &item,
+        vec![],
+        vec![],
+        limits(),
+        &Cancel::new(),
+        None,
+    )?;
+    let bytes =
+        write_weighted_long_run_probability_certificate(&document, limits(), &Cancel::new())?;
+    world.checker().check_document(
+        world.package.graph().probabilistic_model().claims(),
+        &item,
+        &bytes,
+        limits(),
+        &Cancel::new(),
+    )
+}
+
 fn deferred_reward_model(transient: bool, undefined: bool) -> Model {
     let mut model = periodic_model(if transient { 2 } else { 0 }, "1: 1, 3: 1", "1", false);
     let operation = if transient { 2 } else { 0 };
@@ -758,17 +772,10 @@ fn admitted_object_parameter_draws_do_not_coerce_negative_weight_to_zero() {
         let world = World::new(&deferred_reward_model(transient, false));
         let system = ModelSystem::new(world.subject().simulation)
             .expect("object-domain reward is deferred by FR187 admission");
-        let identity = fsl_replay::probabilistic_claim_identity(world.claim("Fraction")).unwrap();
+        // The producer writes the objective it reads; the checker's own
+        // subject refuses the negative reachable weight.
         assert_eq!(
-            fsl_replay::weighted_long_run_probability_certificate_document(
-                &system,
-                world.package.graph().probabilistic_model().claims(),
-                &identity,
-                vec![],
-                vec![],
-                limits(),
-                &Cancel::new()
-            ),
+            checker_reading(&world, "Fraction", &system),
             Err(ProbabilityDocumentError::Unsupported)
         );
         let records = analyze_items(
@@ -799,17 +806,9 @@ fn undefined_actual_weights_and_predicates_preserve_typed_nonacceptance() {
         );
         let system = ModelSystem::new(world.subject().simulation)
             .expect("object-domain reward is deferred by FR187 admission");
-        let identity = fsl_replay::probabilistic_claim_identity(world.claim("Fraction")).unwrap();
+        // The checker's own subject keeps the undefined weight's typed stop.
         assert!(matches!(
-            fsl_replay::weighted_long_run_probability_certificate_document(
-                &system,
-                world.package.graph().probabilistic_model().claims(),
-                &identity,
-                vec![],
-                vec![],
-                limits(),
-                &Cancel::new()
-            ),
+            checker_reading(&world, "Fraction", &system),
             Err(ProbabilityDocumentError::Build(_))
         ));
         let records = analyze_items(
@@ -830,9 +829,9 @@ fn undefined_actual_weights_and_predicates_preserve_typed_nonacceptance() {
     let source = "reward duration on Coin::drop = 1;\nprobabilistic Fraction using inf on M over (c: M::Coin) under Even on origin { long_run_fraction holds(c.v = 0) weighted by duration >= rational(1,2) }\n";
     let world = World::new(&prob_world::coin(source));
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let identity = fsl_replay::probabilistic_claim_identity(world.claim("Fraction")).unwrap();
+    let identity = claim_identity(world.claim("Fraction")).unwrap();
     assert!(
-        matches!(fsl_replay::weighted_long_run_probability_certificate_document(&system,world.package.graph().probabilistic_model().claims(),&identity,vec![],vec![],limits(),&Cancel::new()),Err(ProbabilityDocumentError::UndefinedPredicate(fsl_eval::temporal::UndefinedCause::Family(ref cause))) if cause.reason==filament_semantic_value::catalog::UndefinedReason::AbsentKey)
+        matches!(fsl_analyze::analyze::weighted_long_run_document(&system,world.claim("Fraction"),&identity,vec![],vec![],limits(),&Cancel::new(),None),Err(ProbabilityDocumentError::UndefinedPredicate(fsl_eval::temporal::UndefinedCause::Family(ref cause))) if cause.reason==filament_semantic_value::catalog::UndefinedReason::AbsentKey)
     );
 }
 

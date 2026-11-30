@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The package-bound boundary between native and backend reference identities.
 
-use crate::shared_wire::TransitionIdentity;
+use crate::shared_wire::{identity_digits, identity_octets, TransitionIdentity};
 use crate::written_operation::WrittenOperation;
 use filament_exact::{
     Cancel, EffectiveId, IdentityCopyError, IntegerDecimalBudget, ObjectId, ObjectReference,
@@ -605,10 +605,11 @@ impl Scope<'_, '_> {
             .ok_or_else(|| self.fail(ReferenceFailure::MalformedWire))
     }
 
+    /// The shared identity spelling, admitted against this scope's budget.
     fn hex_encode(&mut self, input: &str) -> Result<String, ReferenceCodecError> {
-        if input.is_empty() {
+        let Some(digits) = identity_digits(input) else {
             return Err(self.fail(ReferenceFailure::InvalidIdentity));
-        }
+        };
         let len = input
             .len()
             .checked_mul(2)
@@ -618,39 +619,22 @@ impl Scope<'_, '_> {
         let mut out = String::new();
         out.try_reserve_exact(len)
             .map_err(|_| self.allocation(len))?;
-        const HEX: &[u8; 16] = b"0123456789abcdef";
-        for byte in input.bytes() {
-            out.push(char::from(HEX[usize::from(byte >> 4)]));
-            out.push(char::from(HEX[usize::from(byte & 15)]));
-        }
+        out.extend(digits);
         Ok(out)
     }
 
+    /// The shared identity reader, admitted against this scope's budget.
     fn hex_decode(&mut self, input: &str) -> Result<String, ReferenceCodecError> {
         self.work(input.len())?;
-        if input.is_empty()
-            || !input.len().is_multiple_of(2)
-            || !input
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
+        let Some(octets) = identity_octets(input) else {
             return Err(self.fail(ReferenceFailure::InvalidIdentity));
-        }
+        };
         self.reserve(input.len() / 2)?;
         let mut bytes = Vec::new();
         bytes
             .try_reserve_exact(input.len() / 2)
             .map_err(|_| self.allocation(input.len() / 2))?;
-        let nibble = |b: u8| {
-            if b.is_ascii_digit() {
-                b - b'0'
-            } else {
-                b - b'a' + 10
-            }
-        };
-        for pair in input.as_bytes().as_chunks::<2>().0 {
-            bytes.push((nibble(pair[0]) << 4) | nibble(pair[1]));
-        }
+        bytes.extend(octets);
         String::from_utf8(bytes).map_err(|_| self.fail(ReferenceFailure::InvalidIdentity))
     }
 
@@ -1774,7 +1758,7 @@ impl<'a> Admission<'a> {
             quire_canonical::Error::ReservationDenied { .. } => ModelKeyError::Denied,
             error => ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::of(
                 &error,
-                fsl_foundation::IdentityLimits {
+                filament_semantic_value::identity_limits::IdentityLimits {
                     input_bytes: limits.max_bytes(),
                 },
             )),

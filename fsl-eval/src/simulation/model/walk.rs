@@ -9,6 +9,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::model::object_environment::PlacePresences;
 use fsl_semantics::model::observation::Observation;
 use fsl_semantics::model::state::ModelState;
+use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 
 use super::footprints::Enforcement;
@@ -388,8 +389,8 @@ impl Walk<'_, '_> {
 pub(super) struct Selected<'c> {
     pub(super) preconditions: Vec<&'c ClauseInfo>,
     pub(super) postconditions: Vec<&'c ClauseInfo>,
-    pub(super) operation_preconditions: Vec<&'c fsl_semantics::check::CheckedOperationClause>,
-    pub(super) operation_postconditions: Vec<&'c fsl_semantics::check::CheckedOperationClause>,
+    pub(super) operation_preconditions: Vec<&'c fsl_semantics::source::CheckedOperationClause>,
+    pub(super) operation_postconditions: Vec<&'c fsl_semantics::source::CheckedOperationClause>,
 }
 
 /// A contract finding with the keys its position among its siblings follows:
@@ -670,6 +671,7 @@ struct ExpansionSelection<'s> {
     omitted_clause: Option<&'s filament_exact::NodeKey>,
 }
 
+#[implements("FR-120-AC-5")]
 fn expand<'s>(
     system: &'s ModelSystem<'_>,
     state: &'s ModelSimState,
@@ -757,6 +759,14 @@ fn expand<'s>(
             findings.extend(contract.into_iter().map(|entry| entry.finding));
         }
         None => findings.extend(sorted_contract_findings(contract)),
+    }
+    #[cfg(feature = "engine-probe")]
+    {
+        system.record_work(super::probe::ModelWorkEvent::ModelExpansion, 1);
+        system.record_work(
+            super::probe::ModelWorkEvent::GeneratedSuccessor,
+            successors.len(),
+        );
     }
     Ok(Expansion {
         successors: successors

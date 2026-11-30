@@ -19,9 +19,9 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2, ClaimNameRow, TemporalClauseName};
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::model::domain_package::DomainPackageRef;
 
 use crate::checked_views::{self, TemporalSubjectView, ViewRefusal};
 use crate::{AdmittedPackageRead, BarePackage};
@@ -180,7 +180,7 @@ pub trait AnalysisView: sealed::Sealed {
     ///
     /// # Errors
     ///
-    /// [`protocol_view::ViewRefusal`] when the clause or one of its controls
+    /// `protocol_view::ViewRefusal` when the clause or one of its controls
     /// lacks a readable package form.
     fn protocol_execution(
         &self,

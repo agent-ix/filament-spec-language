@@ -34,11 +34,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_semantic_value::protocol::AccessOrdering;
 use fsl_eval::simulation::protocol::{
     AccessRecord, ProtocolTransition, SendOutcome, StepKind, ThreadPath,
 };
 use fsl_eval::simulation::Location;
-use fsl_semantics::check::AccessOrdering;
 
 use crate::model_check::counterexample::Race;
 

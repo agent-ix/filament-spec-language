@@ -3,6 +3,7 @@
 //! in coverage; clauses with outside constructs are listed unsupported.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_eval::ExecutionBackendChoice;
 use filament_eval::{FamilyOutcome, UnsupportedCause, UntranslatableConstruct};
 use filament_exact::{
@@ -23,10 +24,11 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, Extent, FieldMemberRecord, Multiplicity,
-    ObjectTypeRecord, PopulationRecord, RelationshipDirection, RelationshipEnd, RelationshipRecord,
-    ScalarTypeRecord, ScalarValueDomain, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
+    PopulationRecord, RelationshipDirection, RelationshipEnd, RelationshipRecord, ScalarTypeRecord,
+    ScalarValueDomain, ValueTypeRef,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{AdmittedObservations, DocumentRef, Observation, SelfKind};

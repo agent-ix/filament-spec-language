@@ -157,7 +157,7 @@ temporal Stable using inf over (c: M::Call) clock "model-steps" on origin {{ alw
         let mut letters = BehaviourLetters::new(&letters, &instance, &behaviour);
         assert_eq!(
             evaluate_at(
-                node.clause(),
+                &node.clause().evaluator_view(),
                 trace,
                 TemporalPosition::new(0),
                 &mut letters,

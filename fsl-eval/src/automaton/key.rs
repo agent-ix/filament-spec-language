@@ -39,14 +39,14 @@
 //! acceptance membership (`key_state.rs`), which it writes sorted and admits
 //! by resolving every member in the clause's formula.
 
+use filament_checked::model::temporal::{
+    Activation, CheckedTemporalClause, FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
+};
 use filament_exact::{NodeKey, Value};
 use filament_semantic_value::fairness::PropertyForm;
-use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_foundation::IdentityLimits;
-use fsl_semantics::check::{
-    Activation, CheckedTemporalClause, FormulaNode, FormulaNodeId, ProtocolNodeId, TemporalProfile,
-    UnaryTemporal,
-};
+use filament_semantic_value::identity_limits::IdentityLimits;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_semantics::source::{ProtocolNodeId, TemporalClauseNode};
 use quire_canonical::{Limits, Node, NodeRef};
 
 use super::key_state::{safety_enc, Configuration, FormulaShape, Polarity, Reader};
@@ -292,12 +292,37 @@ impl StateContext {
         occurrence: OccurrenceKey,
         binding: Vec<ContextBinding>,
     ) -> Self {
+        Self::clause_with_property_form(clause, occurrence, binding, None)
+    }
+
+    /// The context of an FSL source clause, retaining its checked source
+    /// property classification alongside the provider evaluator projection.
+    pub fn clause_from_source(
+        node: &TemporalClauseNode,
+        occurrence: OccurrenceKey,
+        binding: Vec<ContextBinding>,
+    ) -> Self {
+        let clause = node.clause().evaluator_view();
+        Self::clause_with_property_form(
+            &clause,
+            occurrence,
+            binding,
+            fsl_semantics::source::temporal_property_form(node),
+        )
+    }
+
+    fn clause_with_property_form(
+        clause: &CheckedTemporalClause,
+        occurrence: OccurrenceKey,
+        binding: Vec<ContextBinding>,
+        property_form: Option<PropertyForm>,
+    ) -> Self {
         let profile = clause.profile();
         // An unguarded infinite-trace TP-4 `on each` clause is keyed under
         // "each" (`["each-buchi", phase, branch]`).
         let each_buchi = profile == TemporalProfile::InfiniteTrace
             && clause.activation() == (Activation::Each { guarded: false })
-            && is_tp4(clause);
+            && is_tp4_with_property_form(clause, property_form);
         let activation = match (profile.is_bounded(), clause.activation()) {
             (_, Activation::Each { guarded: true }) => ContextActivation::EachWhen,
             (false, _) if each_buchi => ContextActivation::Each,
@@ -780,10 +805,11 @@ pub(super) fn admit_envelope<T>(
     Ok((AutomatonStateKey(octets.to_vec()), state))
 }
 
-/// Whether `clause` is a TP-4 (liveness) clause: its checked property form
-/// when it has one, else its formula's shape.
-pub(super) fn is_tp4(clause: &CheckedTemporalClause) -> bool {
-    clause.property_form().map_or_else(
+fn is_tp4_with_property_form(
+    clause: &CheckedTemporalClause,
+    property_form: Option<PropertyForm>,
+) -> bool {
+    property_form.map_or_else(
         || {
             FormulaShape::of(clause.formula(), Polarity::Positive)
                 .is_some_and(|shape| shape.is_liveness())
@@ -797,7 +823,16 @@ pub(super) fn is_tp4(clause: &CheckedTemporalClause) -> bool {
 /// bound. A TP-4 clause is keyed by [`BuchiStates`](super::BuchiStates)
 /// instead.
 fn safety_shape(clause: &CheckedTemporalClause) -> Option<FormulaShape> {
-    if clause.profile() != TemporalProfile::InfiniteTrace || is_tp4(clause) {
+    safety_shape_with_property_form(clause, None)
+}
+
+fn safety_shape_with_property_form(
+    clause: &CheckedTemporalClause,
+    property_form: Option<PropertyForm>,
+) -> Option<FormulaShape> {
+    if clause.profile() != TemporalProfile::InfiniteTrace
+        || is_tp4_with_property_form(clause, property_form)
+    {
         return None;
     }
     FormulaShape::of(clause.formula(), Polarity::Positive)
@@ -807,6 +842,14 @@ fn safety_shape(clause: &CheckedTemporalClause) -> Option<FormulaShape> {
 /// of its profile.
 pub fn is_safety_translated(clause: &CheckedTemporalClause) -> bool {
     safety_shape(clause).is_some()
+}
+
+/// Whether the source clause's evaluator projection translates as safety,
+/// retaining the FSL-owned property-form classification when present.
+pub fn is_safety_translated_from_source(node: &TemporalClauseNode) -> bool {
+    let clause = node.clause().evaluator_view();
+    safety_shape_with_property_form(&clause, fsl_semantics::source::temporal_property_form(node))
+        .is_some()
 }
 
 /// The kind of subject a clause ranges over: FR-338 fixes its past-window
@@ -852,11 +895,37 @@ impl SafetyStates {
         context: &StateContext,
         subject: SubjectKind,
     ) -> Result<Self, TranslationRefusal> {
+        Self::clause_with_property_form(clause, context, subject, None)
+    }
+
+    /// Build safety states from the paired FSL source clause so its checked
+    /// property-form classification remains authoritative.
+    pub fn clause_from_source(
+        node: &TemporalClauseNode,
+        context: &StateContext,
+        subject: SubjectKind,
+    ) -> Result<Self, TranslationRefusal> {
+        let clause = node.clause().evaluator_view();
+        Self::clause_with_property_form(
+            &clause,
+            context,
+            subject,
+            fsl_semantics::source::temporal_property_form(node),
+        )
+    }
+
+    fn clause_with_property_form(
+        clause: &CheckedTemporalClause,
+        context: &StateContext,
+        subject: SubjectKind,
+        property_form: Option<PropertyForm>,
+    ) -> Result<Self, TranslationRefusal> {
         let not_translated = || TranslationRefusal::NotTranslated(NotTranslated);
         if context.profile != clause.profile() {
             return Err(not_translated());
         }
-        let shape = safety_shape(clause).ok_or_else(not_translated)?;
+        let shape =
+            safety_shape_with_property_form(clause, property_form).ok_or_else(not_translated)?;
         let max_bytes = IdentityLimits::default().input_bytes;
         let (context, context_octets) = context
             .encoded(max_bytes)

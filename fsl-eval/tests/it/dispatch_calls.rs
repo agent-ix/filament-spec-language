@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use ix_trace_rs::trace;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_eval::{CallFailure, Evaluation};
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::EffectiveId;
@@ -29,13 +30,14 @@ use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
 use filament_semantic_value::object_closure::ObjectClosure;
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_forms::{
     BinaryOperator, ClauseKind, DeclarationSpans, DeclaredClauseKind, Expression, ExpressionSpans,
-    FunctionDeclaration, StateClauseKind, TypeForm,
+    FunctionDeclaration, TypeForm,
 };
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::selection::ProfileSelection;
+use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::Span;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
@@ -51,10 +53,11 @@ use fsl_semantics::family::FamilyKind;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::dispatch::GeneralizationClosure;
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, FieldMemberRecord, Multiplicity,
-    NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord, OperationResult,
-    ProcessRecord, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, NativeValueType,
+    ObjectTypeRecord, OperationEffect, OperationMemberRecord, OperationResult, ProcessRecord,
+    ValueTypeRef,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::normalize::{
     normalize, EffectiveView, ModelRefusalCause, NormalizeOutcome,
 };
@@ -106,10 +109,8 @@ fn view_type(view: &EffectiveView, label: &str) -> EffectiveId {
     let original = DeclarationKey::fixture(label);
     view.declarations()
         .iter()
-        .find(|entry| {
-            entry.preimage.owner_effective_type.is_none() && entry.preimage.original == original
-        })
-        .map(|entry| entry.effective_id.clone())
+        .find(|entry| entry.owner_effective_type().is_none() && *entry.original() == original)
+        .map(|entry| entry.effective_id())
         .unwrap_or_else(|| panic!("{label} has a type-level effective declaration"))
 }
 
@@ -293,7 +294,7 @@ fn one_candidate_package(
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types(receiver_type.clone());
         declarations.functions = functions;
@@ -920,7 +921,7 @@ fn checked_package_call_refuses_a_non_callable_by_name_function_found_by_lookup(
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.functions = vec![FunctionDeclaration::clause(
             "internal_guard",
@@ -1280,7 +1281,7 @@ fn ab_bridge_declarations(
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut meter,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .unwrap_or_else(|refusal| {
         panic!("expected a linked, checked dispatch family, got {refusal:?}")
@@ -1524,7 +1525,7 @@ fn d06_two_operations_sharing_one_table_report_the_operation_actually_dispatched
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types(receiver_type.clone());
         declarations.functions = functions;
@@ -1920,7 +1921,7 @@ fn d06_bridge_ancestor_let_binder_colliding_with_descendant_parameter_does_not_c
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut meter,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .unwrap_or_else(|refusal| {
         panic!("expected a linked, checked dispatch family, got {refusal:?}")
@@ -2116,8 +2117,8 @@ fn type_identities_hold_only_type_level_declarations() {
     let members: Vec<&DeclarationKey> = view
         .declarations()
         .iter()
-        .filter(|entry| entry.preimage.owner_effective_type.is_some())
-        .map(|entry| &entry.preimage.original)
+        .filter(|entry| entry.owner_effective_type().is_some())
+        .map(|entry| entry.original())
         .collect();
     assert!(!members.is_empty(), "the fixture must declare a member");
     for member in members {
@@ -2186,7 +2187,7 @@ fn bridge_links_a_real_family_and_evaluates_through_the_built_table() {
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut meter,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .unwrap_or_else(|refusal| {
         panic!("expected a linked, checked dispatch family, got {refusal:?}")
@@ -2279,7 +2280,7 @@ fn bridge_environment_admits_a_subtype_argument_at_a_supertype_parameter() {
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut meter,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .unwrap_or_else(|refusal| panic!("expected a linked dispatch family, got {refusal:?}"));
     let conforms = declarations.types.conforms(b_type.clone(), a_type.clone());
@@ -2377,7 +2378,7 @@ fn bridge_links_an_object_type_specializing_a_process() {
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut meter,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .unwrap_or_else(|refusal| panic!("expected a linked dispatch family, got {refusal:?}"));
     declarations
@@ -2476,7 +2477,7 @@ fn d01_runtime_dispatches_d_and_c_receivers_and_observes_the_work_limit() {
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut normalization_meter,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .unwrap_or_else(|refusal| panic!("expected D01's linked dispatch family, got {refusal:?}"));
     let types = declarations_a.types.clone();
@@ -2507,9 +2508,11 @@ fn d01_runtime_dispatches_d_and_c_receivers_and_observes_the_work_limit() {
         source_owner: None,
         name_span: Span { start: 0, end: 0 },
         authored_operation: None,
-        selection: ProfileSelection {
-            alias: "v".to_owned(),
-            identity: profile_identity.clone(),
+        selection: AuthoredProfileSelection {
+            selection: filament_semantic_value::selection::ProfileSelection {
+                alias: "v".to_owned(),
+                identity: profile_identity.clone(),
+            },
             span: Span { start: 0, end: 0 },
             identity_span: Span { start: 0, end: 0 },
         },
@@ -2787,7 +2790,7 @@ fn bridge_exposes_dispatch_through_an_inherited_static_type_that_never_redefines
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut meter,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .unwrap_or_else(|refusal| {
         panic!("expected a linked, checked dispatch family, got {refusal:?}")
@@ -2884,7 +2887,7 @@ fn not_a_query_refusal(domain_package: &DomainPackage) -> DispatchBridgeRefusal 
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut meter,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .expect_err("a non-query dispatch target must refuse, not link")
 }
@@ -3088,7 +3091,7 @@ fn checked_dispatch_operation_checks_root_key_first_not_record_order() {
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut meter,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .expect_err("neither candidate declares a result: the family must refuse, not link");
     match refusal {
@@ -3215,7 +3218,7 @@ fn money_bridge(root_at_b: bool) -> MoneyBridge {
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut meter,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .unwrap_or_else(|refusal| panic!("expected a linked dispatch family, got {refusal:?}"));
     let package = CheckedPackage::link(

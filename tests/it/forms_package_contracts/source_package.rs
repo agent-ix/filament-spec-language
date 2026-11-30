@@ -4,8 +4,9 @@
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_package::{CheckedPackage, EmitLimits, V2ReadLimits};
-use fsl_semantics::check::{CheckedGraph, PackageDeclarations};
+use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::library::LibraryName;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 fn check(declarations: &str) -> CheckedGraph {

@@ -16,9 +16,9 @@ use fsl_replay::{
 use fsl_route::request::items_from_requirements;
 use fsl_route::Registry;
 use fsl_semantics::check::{
-    BindingValue, BodyTerm, CheckedGraph, LeafTerm, LiteralValue, MemberTerm, NodeTag,
-    PackageDeclarations,
+    BindingValue, BodyTerm, LeafTerm, LiteralValue, MemberTerm, NodeTag, PackageDeclarations,
 };
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use std::collections::BTreeMap;
 
@@ -476,7 +476,7 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
         let wire = run
             .context()
             .request(
-                run.package_id(),
+                run.context().run_token(),
                 member.request_index(),
                 item.proof_bounds(),
                 &plugin,

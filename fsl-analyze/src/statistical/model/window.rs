@@ -3,15 +3,16 @@
 //! run, and each formula and measure is read from its positions by the
 //! reference evaluator (ADR-038 RL-1).
 
+use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_exact::{Integer, Meter, ObjectReference, Rational};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::{
-    sample_timed_from, PredicateReading, TimedPosition, TimedRaceStop, TimedSample,
-    TimedSampleStop, TimedState, TimedStop,
+    sample_timed_from, ClockValuation, ModelSystem, PredicateReading, TimedRaceStop, TimedReading,
+    TimedSample, TimedSampleStop, TimedState, TimedStop, TimedSystem, WindowStart,
 };
 use fsl_eval::simulation::{
-    replay_timed_record, ChoicePoint, SampleEnd, SampledDisagreement, SampledReplayRefusal,
-    SampledStep, TimedRecord, TimedReplay,
+    replay_timed_record, ChoicePoint, ExpansionStop, SampleEnd, SampledDisagreement,
+    SampledReplayRefusal, SampledStep, TimedRecord, TimedReplay,
 };
 use fsl_eval::temporal::{
     evaluate_timed_formula_at, idle_tail_fraction, idle_tail_stutters, timed_accumulate,
@@ -27,6 +28,7 @@ use fsl_semantics::check::{
 };
 use ix_trace_rs::implements;
 
+use super::idle_clock::{activated_reading, monotone, settled_over, Monotone};
 use super::{broken, compares, judged, magnitude, undecided, Ended, Reading, Shared, Truths};
 use crate::statistical::{Drawn, Sample, SampleHalt, TestSubject, UnitFraction};
 
@@ -73,10 +75,10 @@ fn zero() -> Rational {
 /// The atoms of a claim formula, each read by `read`.
 struct FormulaLetters<F>(F);
 
-impl<F: FnMut(FormulaNodeId, usize) -> AtomReading> TemporalLetters for FormulaLetters<F> {
+impl<F: FnMut(EvaluatorFormulaNodeId, usize) -> AtomReading> TemporalLetters for FormulaLetters<F> {
     fn atom(
         &mut self,
-        atom: FormulaNodeId,
+        atom: EvaluatorFormulaNodeId,
         position: TemporalPosition,
         _meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
@@ -103,6 +105,60 @@ impl<F: FnMut(FormulaNodeId, usize) -> AtomReading> TemporalLetters for FormulaL
 pub(super) struct TimedWindow<'c> {
     pub(super) within: Rational,
     pub(super) starts: Option<&'c CheckedPredicate>,
+}
+
+/// A timed claim's window start (FSpec FR-420 "Windows on an idle tail"):
+/// its start predicate under its `over` binding, read at each position's
+/// clocks, and the first stop a reading met, which ends the sample.
+struct ClaimStart<'r, 's, 'a> {
+    system: &'r ModelSystem<'s>,
+    timed: &'r TimedSystem<'s, 'a>,
+    predicate: Option<&'r CheckedPredicate>,
+    over: Option<&'r ObjectReference>,
+    stopped: Option<ExpansionStop>,
+}
+
+impl ClaimStart<'_, '_, '_> {
+    #[implements("FR-191-AC-8")]
+    fn reading(
+        &mut self,
+        predicate: &CheckedPredicate,
+        state: &TimedState,
+    ) -> Option<TimedReading> {
+        match self.system.with_probability_admission(|| {
+            self.timed.claim_readings(state, &[(predicate, self.over)])
+        }) {
+            Ok(Ok(mut readings)) => readings.pop(),
+            Ok(Err(stop)) | Err(stop) => {
+                self.stopped.get_or_insert(stop);
+                None
+            }
+        }
+    }
+}
+
+impl WindowStart for ClaimStart<'_, '_, '_> {
+    /// A position where the predicate has no truth value starts the window:
+    /// the reading stops there.
+    fn starts(&mut self, state: &TimedState) -> bool {
+        let Some(predicate) = self.predicate else {
+            return true;
+        };
+        self.reading(predicate, state)
+            .is_none_or(|reading| reading.at(state.clocks()) != PredicateReading::False)
+    }
+
+    fn can_start_on_idle_tail(&mut self, state: &TimedState) -> bool {
+        let Some(predicate) = self.predicate else {
+            return true;
+        };
+        if !predicate.reads_clock() {
+            return false;
+        }
+        self.reading(predicate, state)
+            .and_then(|reading| reading.holds_after(state.clocks()))
+            .is_some_and(|delays| !delays.is_empty())
+    }
 }
 
 /// What replaying a recorded timed run gives: the claim read on the replayed
@@ -166,42 +222,59 @@ impl Shared<'_, '_, '_> {
     }
 
     /// Run `run` with the rule that starts `window` at the first position
-    /// where its predicate holds under `binding`, or has no truth value, or
-    /// at the first position where there is no predicate. The writer and the
-    /// replayer of a timed run share this one rule.
+    /// where its predicate holds under `binding`, at that position's clocks,
+    /// or has no truth value, or at the first position where there is no
+    /// predicate; on an idle tail reached before the window started, a
+    /// predicate that reads a clock can still start it where it holds after
+    /// some delay. The writer and the replayer of a timed run share this one
+    /// rule.
+    #[implements("FR-191-AC-8")]
     fn with_window_start<R>(
         &self,
         binding: usize,
         window: &TimedWindow<'_>,
-        run: impl FnOnce(&mut dyn FnMut(&TimedState) -> bool) -> R,
+        run: impl FnOnce(&mut dyn WindowStart) -> R,
     ) -> Result<R, SampleHalt> {
-        let over = self
-            .bindings
-            .get(binding)
-            .and_then(|(_, over)| over.as_ref());
-        let mut stopped = None;
-        // A position where the predicate has no truth value starts the
-        // window: the reading stops there.
-        let mut starts_here = |state: &TimedState| {
-            let Some(predicate) = window.starts else {
-                return true;
-            };
-            match self
-                .system
-                .state_predicates(state.discrete(), &[(predicate, over)])
-            {
-                Ok(readings) => !matches!(readings.first(), Some(PredicateReading::False)),
-                Err(stop) => {
-                    stopped = Some(stop);
-                    true
-                }
-            }
+        let timed = self.timed_system.as_ref().ok_or_else(broken)?;
+        let mut start = ClaimStart {
+            system: self.system,
+            timed,
+            predicate: window.starts,
+            over: self.over(binding),
+            stopped: None,
         };
-        let ran = run(&mut starts_here);
-        match stopped {
+        let ran = run(&mut start);
+        match start.stopped {
             Some(stop) => Err(SampleHalt::Expansion(stop)),
             None => Ok(ran),
         }
+    }
+
+    /// The `over` binding of `binding`, `None` for a claim with no `over`.
+    fn over(&self, binding: usize) -> Option<&ObjectReference> {
+        self.bindings
+            .get(binding)
+            .and_then(|(_, over)| over.as_ref())
+    }
+
+    /// Each of `predicates` at `state`, at its own clocks.
+    #[implements("FR-191-AC-8")]
+    fn readings_at(
+        &self,
+        state: &TimedState,
+        binding: usize,
+        predicates: &[&CheckedPredicate],
+    ) -> Result<Vec<TimedReading>, SampleHalt> {
+        let timed = self.timed_system.as_ref().ok_or_else(broken)?;
+        let over = self.over(binding);
+        let predicates: Vec<_> = predicates
+            .iter()
+            .map(|predicate| (*predicate, over))
+            .collect();
+        self.system
+            .with_probability_admission(|| timed.claim_readings(state, &predicates))
+            .map_err(SampleHalt::Expansion)?
+            .map_err(SampleHalt::Expansion)
     }
 
     /// Sample `test`'s timed run at `trace` through `window`. `None` where a
@@ -351,7 +424,10 @@ impl Shared<'_, '_, '_> {
             position: u64::try_from(position).map_err(|_| broken())?,
             state_key: self
                 .system
-                .state_key(state.discrete(), fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    state.discrete(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map_err(|_| broken())?
                 .1,
             locus,
@@ -373,18 +449,11 @@ impl Shared<'_, '_, '_> {
     ) -> Result<Truths, SampleHalt> {
         let at = run.run.positions().get(position).ok_or_else(broken)?;
         let (state, stamp) = (at.state(), at.stamp());
-        let over = self
-            .bindings
-            .get(binding)
-            .and_then(|(_, over)| over.as_ref());
-        let predicates: Vec<_> = reads.iter().map(|(_, read)| (*read, over)).collect();
-        let readings = self
-            .system
-            .state_predicates(state.discrete(), &predicates)
-            .map_err(SampleHalt::Expansion)?;
+        let predicates: Vec<_> = reads.iter().map(|(_, read)| *read).collect();
+        let readings = self.readings_at(state, binding, &predicates)?;
         let mut truths = Vec::with_capacity(readings.len());
         for ((locus, _), reading) in reads.iter().zip(readings) {
-            match reading {
+            match reading.at(state.clocks()) {
                 PredicateReading::True => truths.push(true),
                 PredicateReading::False => truths.push(false),
                 PredicateReading::Undefined { cause, .. } => {
@@ -402,10 +471,12 @@ impl Shared<'_, '_, '_> {
     }
 
     /// An `accumulate`, `steps` or `elapsed` measure within a time horizon
-    /// (FSpec FR-407 "Time windows" and "Elapsed"). A stutter position
-    /// changes no predicate and has reward 0, so every completion of a dense
-    /// idle tail gives the same reading, and a measure a time-lock leaves
-    /// uncompleted is censored.
+    /// (FSpec FR-407 "Time windows" and "Elapsed"). A stutter position has
+    /// reward 0 and changes no predicate over the discrete state, so with
+    /// such predicates every completion of a dense idle tail gives the same
+    /// reading; one that reads a clock is read over every completion by
+    /// [`Self::clock_tail_measure`]. A measure a time-lock leaves uncompleted
+    /// is censored.
     #[implements("FR-254-AC-3")]
     #[implements("FR-254-AC-4")]
     #[implements("FR-254-AC-7")]
@@ -487,6 +558,17 @@ impl Shared<'_, '_, '_> {
                 read.map_err(|_| broken())?
             }
         };
+        if undefined.is_none()
+            && run.end == SampleEnd::DenseIdleTail
+            && (measure.from.reads_clock() || measure.until.reads_clock())
+            && !matches!(reading, MeasureReading::Value(_))
+        {
+            if let Some(sample) =
+                self.clock_tail_measure(&run, binding, horizon, from.contains(&true))?
+            {
+                return Ok(drawn(run, sample));
+            }
+        }
         let sample = match (reading, undefined) {
             (MeasureReading::Value(value), _) => {
                 judged(judge, Some(MeasureValue::Value(value)), true)
@@ -503,6 +585,101 @@ impl Shared<'_, '_, '_> {
             ) => return Err(broken()),
         };
         Ok(drawn(run, sample))
+    }
+
+    /// FSpec FR-420 "Windows on an idle tail" for a measure whose `A` or
+    /// `B` reads a clock and that the sampled positions leave unfinished:
+    /// its reading over every completion of the dense idle tail, or `None`
+    /// where every completion reads as the sampled positions do. `started`
+    /// is whether `A` held at a sampled position.
+    ///
+    /// With `A` not yet held, a completion activates at its first stutter
+    /// position where `A` holds, a delay of `D`: `A`'s delays from the
+    /// tail's first position, within the window's end for a `steps` or
+    /// `accumulate` measure, whose window starts at the first position. An
+    /// empty `D` is not activated on every completion. Otherwise, with `B`
+    /// over the discrete state, `B` is constant on the tail, so every
+    /// activated completion reads the same: the value 0 where `B` holds (no
+    /// time passes, no step is taken and a stutter has reward 0), censored
+    /// where it does not. That reading and the empty completion's,
+    /// not activated, decide the sample, or differ and the run is not
+    /// stochastic on its idle tail.
+    ///
+    /// With `B` reading a clock and holding after no delay of the window,
+    /// every completion is censored as the sampled positions read it; where
+    /// it holds after some, the reading is not decided yet (FR-254
+    /// "Undecided completions").
+    fn clock_tail_measure(
+        &self,
+        run: &TimedSample,
+        binding: usize,
+        horizon: &Rational,
+        started: bool,
+    ) -> Result<Option<Sample>, SampleHalt> {
+        let Reading::Measure { measure, judge } = &self.reading else {
+            return Err(broken());
+        };
+        let last = run.run.last();
+        let (tail, clocks) = (last.state(), last.state().clocks());
+        let readings = self.readings_at(tail, binding, &[measure.from, measure.until])?;
+        let [from, until] = &readings[..] else {
+            return Err(broken());
+        };
+        // The delays from the tail's first position the window still holds.
+        let window = match (&run.window_end, measure.elapsed) {
+            (Some(end), _) => Some(end.sub(last.stamp())),
+            (None, false) => Some(horizon.sub(last.stamp())),
+            (None, true) => None,
+        };
+        let undecided = || {
+            Ok(SampleHalt::IdleTailUndecided(IdleTailUndecided {
+                state: self.tail_state(run)?,
+                reason: IdleTailReason::ClockPredicate,
+            }))
+        };
+        if started {
+            if !measure.until.reads_clock() {
+                return Ok(None);
+            }
+            let meets = until
+                .holds_after(clocks)
+                .ok_or_else(broken)?
+                .up_to(window.as_ref());
+            if meets.is_empty() {
+                return Ok(None);
+            }
+            return Err(undecided()?);
+        }
+        let activates = from
+            .holds_after(clocks)
+            .ok_or_else(broken)?
+            .up_to(window.as_ref());
+        if activates.is_empty() {
+            return Ok(Some(judged(judge, None, false)));
+        }
+        if measure.until.reads_clock() {
+            return Err(undecided()?);
+        }
+        let activated = match until.at(clocks) {
+            PredicateReading::True => activated_reading(judge, true),
+            PredicateReading::False => activated_reading(judge, false),
+            // An activated completion reads `B` undefined where the empty
+            // one reads nothing: the two differ.
+            PredicateReading::Undefined { .. } => {
+                return Err(SampleHalt::NotStochasticIdleTail {
+                    state: self.tail_state(run)?,
+                });
+            }
+            PredicateReading::Refused(outcome) => {
+                return Err(SampleHalt::PredicateRefused(outcome));
+            }
+        };
+        match settled_over(judge, activated) {
+            Some(sample) => Ok(Some(sample)),
+            None => Err(SampleHalt::NotStochasticIdleTail {
+                state: self.tail_state(run)?,
+            }),
+        }
     }
 
     /// A fraction over the positions of a time window (FSpec FR-407
@@ -537,15 +714,39 @@ impl Shared<'_, '_, '_> {
         let timed = run.timed_trace().map_err(|_| broken())?;
         let origin = TemporalPosition::new(0);
         let mut meter = self.reading_meter();
+        // The predicate's one truth on the stutter positions of a dense idle
+        // tail inside the window: its truth at the tail's first position for
+        // a predicate over the discrete state, its truth after every delay
+        // of the window for one that reads a clock, `None` where that
+        // changes over the window.
+        let tail = match (run.end == SampleEnd::DenseIdleTail, locked) {
+            (true, false) => self.tail_truth(&run, binding, horizon, &holds)?,
+            _ => None,
+        };
+        let undecided = || {
+            Ok(SampleHalt::IdleTailUndecided(IdleTailUndecided {
+                state: self.tail_state(&run)?,
+                reason: IdleTailReason::ClockPredicate,
+            }))
+        };
+        let clocked = fraction.predicate.reads_clock() && run.end == SampleEnd::DenseIdleTail;
         let reading = match &fraction.weight {
             // A locked run counts 0 in numerator and denominator under every
             // weighting (FR-420-AC-19).
             _ if locked => Ok(MeasureReading::Value(zero())),
+            // A stutter weighs its delay: with a clock-reading predicate
+            // the reading is decided only where the predicate is one truth
+            // from the tail's first position on.
+            Some(Weighting::Delay) if clocked && tail != holds.last().copied() => {
+                return Err(undecided()?);
+            }
             None if run.end == SampleEnd::DenseIdleTail => {
                 let held = holds.iter().filter(|held| **held).count();
                 let held = u64::try_from(held).map_err(|_| broken())?;
                 let positions = u64::try_from(holds.len()).map_err(|_| broken())?;
-                let tail = holds.last().copied().ok_or_else(broken)?;
+                let Some(tail) = tail else {
+                    return Err(undecided()?);
+                };
                 match idle_tail_fraction(held, positions, tail, event.as_ref()) {
                     Some(value) => Ok(MeasureReading::Value(value)),
                     None => {
@@ -608,6 +809,35 @@ impl Shared<'_, '_, '_> {
         Ok(drawn(run, sample))
     }
 
+    /// The truth of the fraction's predicate at every stutter position of
+    /// `run`'s dense idle tail inside the window `[0, horizon]`: the last
+    /// sampled position's, `holds`' last, for a predicate over the discrete
+    /// state; for one that reads a clock, its one truth after every delay
+    /// of `(0, horizon - t0]`, `t0` the tail's first stamp, or `None` where
+    /// a clock bound cuts that interval. The tail's first position itself is
+    /// a sampled position, read at its own clocks.
+    fn tail_truth(
+        &self,
+        run: &TimedSample,
+        binding: usize,
+        horizon: &Rational,
+        holds: &[bool],
+    ) -> Result<Option<bool>, SampleHalt> {
+        let Reading::Fraction { fraction, .. } = &self.reading else {
+            return Err(broken());
+        };
+        if !fraction.predicate.reads_clock() {
+            return holds.last().copied().map(Some).ok_or_else(broken);
+        }
+        let last = run.run.last();
+        let window = horizon.sub(last.stamp());
+        let readings = self.readings_at(last.state(), binding, &[&fraction.predicate])?;
+        Ok(readings
+            .first()
+            .ok_or_else(broken)?
+            .constant_after(last.state().clocks(), Some(&window)))
+    }
+
     /// The timed state at the first position of `run`'s idle tail.
     fn tail_state(&self, run: &TimedSample) -> Result<fsl_eval::simulation::StateKey, SampleHalt> {
         let timed = self.timed_system.as_ref().ok_or_else(broken)?;
@@ -620,7 +850,13 @@ impl Shared<'_, '_, '_> {
     /// position (FSpec FR-421, FR-416), so only a stutter position can follow
     /// the sampled ones; on a dense idle tail the sample is read over every
     /// completion of the tail (FSpec FR-420 "Windows on an idle tail"). A
-    /// run that ends time-locked is read over the positions it has.
+    /// formula with a `holds` atom that reads a clock is decided on the tail
+    /// only where the sampled positions fix it: a formula whose temporal
+    /// operators are all `eventually` under `and` and `or` that holds on
+    /// them, or all `always` that fails on them, since a later position
+    /// only adds a witness, or a counterexample. Otherwise it is not decided
+    /// yet (FR-254 "Undecided completions"). A run that ends time-locked is
+    /// read over the positions it has.
     #[implements("FR-254-AC-4")]
     #[implements("FR-254-AC-7")]
     #[implements("FR-254-AC-8")]
@@ -633,6 +869,28 @@ impl Shared<'_, '_, '_> {
         if run.end != SampleEnd::DenseIdleTail {
             let sample = self.completion(&run, binding, formula, &[])?;
             return Ok(drawn(run, sample));
+        }
+        let reads_clock = formula
+            .formula()
+            .nodes()
+            .iter()
+            .enumerate()
+            .filter_map(|(node, _)| formula.condition(node))
+            .any(CheckedPredicate::reads_clock);
+        if reads_clock {
+            let sample = self.completion(&run, binding, formula, &[])?;
+            let fixed = matches!(
+                (monotone(formula.formula()), &sample),
+                (Some(Monotone::Rising), Sample::Event(true))
+                    | (Some(Monotone::Falling), Sample::Event(false))
+            );
+            if fixed {
+                return Ok(drawn(run, sample));
+            }
+            return Err(SampleHalt::IdleTailUndecided(IdleTailUndecided {
+                state: self.tail_state(&run)?,
+                reason: IdleTailReason::ClockPredicate,
+            }));
         }
         // With no temporal operator inside another, a completion reads as the
         // choice of which interval pieces hold a stutter position.
@@ -844,7 +1102,9 @@ impl Shared<'_, '_, '_> {
 
     /// `formula` over `run`'s positions followed by stutter positions at
     /// `stutters`, in ascending order, read by the reference evaluator as a
-    /// trace complete through the window's end.
+    /// trace complete through the window's end. Each position's atoms are
+    /// read at its own clocks; a stutter position's are the idle tail's
+    /// first clocks advanced to its stamp.
     fn completion(
         &self,
         run: &TimedSample,
@@ -856,10 +1116,6 @@ impl Shared<'_, '_, '_> {
             return Err(broken());
         }
         let timed = run.completion(stutters).map_err(|_| broken())?;
-        let over = self
-            .bindings
-            .get(binding)
-            .and_then(|(_, over)| over.as_ref());
         let mut failure = None;
         let mut first_undefined = None;
         // A reading that fails stops the sample below, whatever it returns
@@ -869,31 +1125,39 @@ impl Shared<'_, '_, '_> {
                 filament_exact::Undefined::DivisionByZero,
             ))
         };
-        let mut letters = FormulaLetters(|atom: FormulaNodeId, position: usize| {
-            let state = run
-                .run
-                .positions()
-                .get(position)
-                .map_or_else(|| run.run.last().state(), TimedPosition::state);
+        let last = run.run.last();
+        let mut letters = FormulaLetters(|atom: EvaluatorFormulaNodeId, position: usize| {
+            let (state, clocks) = match run.run.positions().get(position) {
+                Some(at) => (at.state(), None),
+                None => {
+                    let Some(stamp) = timed.stamps().get(position) else {
+                        failure = Some(broken());
+                        return unread();
+                    };
+                    (
+                        last.state(),
+                        Some(last.state().clocks().delayed(&stamp.sub(last.stamp()))),
+                    )
+                }
+            };
             let Some(predicate) = formula.condition(atom.index()) else {
                 failure = Some(broken());
                 return unread();
             };
-            let readings = match self
-                .system
-                .state_predicates(state.discrete(), &[(predicate, over)])
-            {
+            let readings = match self.readings_at(state, binding, &[predicate]) {
                 Ok(readings) => readings,
-                Err(stop) => {
-                    failure = Some(SampleHalt::Expansion(stop));
+                Err(halt) => {
+                    failure = Some(halt);
                     return unread();
                 }
             };
-            match readings.first() {
+            let clocks: &ClockValuation = clocks.as_ref().unwrap_or_else(|| state.clocks());
+            match readings.first().map(|reading| reading.at(clocks)).as_ref() {
                 Some(PredicateReading::True) => AtomReading::True,
                 Some(PredicateReading::False) => AtomReading::False,
                 Some(PredicateReading::Undefined { cause, .. }) => {
-                    first_undefined.get_or_insert((position, atom));
+                    first_undefined
+                        .get_or_insert((position, FormulaNodeId::from_arena_index(atom.index())));
                     AtomReading::Undefined(cause.clone())
                 }
                 Some(PredicateReading::Refused(outcome)) => {
@@ -906,8 +1170,9 @@ impl Shared<'_, '_, '_> {
                 }
             }
         });
+        let evaluator_formula = formula.formula().evaluator_view();
         let outcome = evaluate_timed_formula_at(
-            formula.formula(),
+            &evaluator_formula,
             &timed,
             TemporalPosition::new(0),
             &mut letters,

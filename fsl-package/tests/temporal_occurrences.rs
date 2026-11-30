@@ -38,17 +38,14 @@ fn declared(name: &str, body: &str) -> String {
     )
 }
 
-fn graph(source_text: &str) -> fsl_semantics::check::CheckedGraph {
+fn graph(source_text: &str) -> fsl_semantics::CheckedGraph {
     graph_with_model(
         source_text,
         include_bytes!("fixtures/verification-plan-model.semantic-ir.json"),
     )
 }
 
-fn graph_with_model(
-    source_text: &str,
-    model_document: &[u8],
-) -> fsl_semantics::check::CheckedGraph {
+fn graph_with_model(source_text: &str, model_document: &[u8]) -> fsl_semantics::CheckedGraph {
     declarations_with_model(source_text, model_document)
         .check(
             CheckMode::Linked,
@@ -135,7 +132,7 @@ fn timestamp_clock(name: &str) -> ClockConfiguration {
 }
 
 fn selections(
-    checked: &fsl_semantics::check::CheckedGraph,
+    checked: &fsl_semantics::CheckedGraph,
     clocks: impl Fn(&str) -> Option<ClockConfiguration>,
 ) -> Vec<TemporalClockSelection> {
     checked

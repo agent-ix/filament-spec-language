@@ -334,24 +334,29 @@ fn a_two_task_set_lowers_with_its_declared_periods_and_deadlines() {
     let plan = product.plan();
     let lowered: Vec<_> = plan
         .task_set
-        .tasks
+        .tasks()
         .iter()
         .zip(&plan.tasks)
         .map(|(task, slots)| {
-            let (kind, interarrival) = match &task.arrival {
-                fsl_semantics::check::Arrival::Periodic { period } => ("periodic", period.clone()),
-                fsl_semantics::check::Arrival::Sporadic { min_interarrival } => {
+            let (kind, interarrival) = match task.arrival() {
+                filament_checked::model::task::Arrival::Periodic { period } => {
+                    ("periodic", period.clone())
+                }
+                filament_checked::model::task::Arrival::Sporadic { min_interarrival } => {
                     ("sporadic", min_interarrival.clone())
                 }
             };
             (
-                plan.task_set.name.clone(),
-                task.name.clone(),
+                plan.task_set.name().to_owned(),
+                task.name().to_owned(),
                 kind,
                 interarrival,
-                task.deadline.clone(),
-                task.jitter.clone(),
-                task.fixed_work().cloned(),
+                task.deadline().clone(),
+                task.jitter().clone(),
+                match task.wcet() {
+                    filament_checked::model::task::Wcet::Single(work) => Some(work.clone()),
+                    filament_checked::model::task::Wcet::Dual { lo, .. } => Some(lo.clone()),
+                },
                 slots.max_jobs,
             )
         })

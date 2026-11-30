@@ -6,10 +6,11 @@ use std::collections::BTreeMap;
 use filament_exact::Meter;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedModelRelation, OperationKey};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::source::OperationKey;
+use fsl_semantics::source::{self, CheckedModelRelation};
 
 /// The admitted identity and ordered execution facts of an HP-1 model claim.
 ///
@@ -195,11 +196,7 @@ impl ModelRelationDescriptor {
         &self,
         package: &'a CheckedPackage,
     ) -> Result<&'a CheckedModelRelation, InternalFault> {
-        package
-            .graph()
-            .step_relations()
-            .iter()
-            .find(|relation| relation.occurrence() == Some(&self.occurrence))
+        source::step_relation(package.graph(), &self.occurrence)
             .ok_or_else(|| InternalFault::new("S6a", "relation-evaluator-owns-occurrence"))
     }
 }

@@ -173,7 +173,7 @@ pub fn replay_request(
         obligation_identity: site.site.obligation_identity().clone(),
         backend: "fsl-bench".to_owned(),
         state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
-        accounting_limits: crate::world::UNLIMITED,
+        accounting_limits: crate::world::AMPLE,
         stage_limits: std::collections::BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -342,7 +342,7 @@ impl ReplayProbeArtifact {
             .collect::<Result<Vec<_>, _>>()?;
         let function = fsl_replay::QualifiedName::new(function)
             .map_err(|error| format!("rebuild replay probe qualified name: {error:?}"))?;
-        let occurrence = fsl_foundation::source::provenance::OccurrenceKey::new(
+        let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
             self.occurrence.node.into_key()?,
             filament_exact::Origin::new(
                 filament_exact::Role::new(self.occurrence.role),
@@ -371,7 +371,7 @@ impl ReplayProbeArtifact {
             obligation_identity: obligation,
             backend: "fsl-bench".to_owned(),
             state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
-            accounting_limits: crate::world::UNLIMITED,
+            accounting_limits: crate::world::AMPLE,
             stage_limits: std::collections::BTreeMap::new(),
             supplied_limits: None,
             object_environment: None,

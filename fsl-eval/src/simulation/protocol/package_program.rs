@@ -8,12 +8,12 @@ use std::collections::BTreeMap;
 
 use filament_eval::CallFailure;
 use filament_exact::{Meter, NodeKey};
-use fsl_foundation::MemoryModelName;
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::protocol::{ChannelCapacity, ChannelDelivery, ChannelOverflow};
 use fsl_package::protocol_view::{
     self, ChannelOrdering, ControlBody, ControlOperation, Delivery, Overflow, ParallelJoinPolicy,
     ProtocolExecutionView, ProtocolNodeId, QueueCapacity,
 };
-use fsl_semantics::check::{ChannelCapacity, ChannelDelivery, ChannelOverflow, LossSelector};
 
 use super::{MemorySelection, MemorySelectionRefusal, ResolvedMemory};
 use crate::simulation::model::{ModelCheckInput, ModelEvaluator, OperationRef, ProtocolDefinition};
@@ -81,7 +81,7 @@ pub struct PackageControl {
     /// The admitted send selected by a receive's `of` member.
     pub(super) from: Option<ProtocolNodeId>,
     /// The attempt's explicit memory ordering.
-    pub ordering: Option<fsl_semantics::check::AccessOrdering>,
+    pub ordering: Option<filament_semantic_value::protocol::AccessOrdering>,
     /// The state clauses selected by the operation call's `contracts` member.
     pub contracts: Vec<fsl_package::CheckedNodeId>,
     /// The FR-531 identities of the selected state clauses.
@@ -90,9 +90,9 @@ pub struct PackageControl {
 
 #[derive(Clone, Debug)]
 pub(super) struct PackageJoin {
-    pub(super) policy: fsl_semantics::check::CheckedJoinPolicy,
+    pub(super) policy: fsl_semantics::source::CheckedJoinPolicy,
     pub(super) joined: Vec<String>,
-    pub(super) outstanding: Option<fsl_semantics::check::CheckedOutstanding>,
+    pub(super) outstanding: Option<fsl_semantics::source::CheckedOutstanding>,
 }
 
 /// An admitted channel and its queue premises, before subject binding.
@@ -147,7 +147,7 @@ pub struct PackageAttemptContext {
     /// The branch label within that parallel.
     pub branch: String,
     /// The attempt's explicit ordering.
-    pub ordering: Option<fsl_semantics::check::AccessOrdering>,
+    pub ordering: Option<filament_semantic_value::protocol::AccessOrdering>,
 }
 
 /// The package-native protocol program needed by selection and execution.
@@ -281,11 +281,7 @@ fn channels(
         let overflow = match protocol_view::queue_overflow(queue).map_err(|_| absent())? {
             Overflow::Reject => ChannelOverflow::Reject,
             Overflow::Block => ChannelOverflow::Block,
-            Overflow::Loss(selector) => ChannelOverflow::Loss(match selector {
-                protocol_view::LossSelector::Head => LossSelector::Head,
-                protocol_view::LossSelector::Tail => LossSelector::Tail,
-                protocol_view::LossSelector::New => LossSelector::New,
-            }),
+            Overflow::Loss(selector) => ChannelOverflow::Loss(selector),
         };
         let delivery = match protocol_view::delivery(channel).map_err(|_| absent())? {
             Delivery::Unknown => ChannelDelivery::Unknown,
@@ -807,7 +803,7 @@ impl<'a> PackageProtocolProgram<'a> {
             };
             let join = match &control.body {
                 ControlBody::Parallel { join, .. } => {
-                    use fsl_semantics::check::{CheckedJoinPolicy, CheckedOutstanding};
+                    use fsl_semantics::source::{CheckedJoinPolicy, CheckedOutstanding};
                     let policy = match join.policy {
                         ParallelJoinPolicy::All => CheckedJoinPolicy::All,
                         ParallelJoinPolicy::Any => CheckedJoinPolicy::Any,
@@ -1042,6 +1038,7 @@ impl<'a> PackageProtocolProgram<'a> {
                 }
                 _ => return Err(PackageProgramRefusal::Unsupported(control.operation)),
             };
+            let ordering = ordering.map(fsl_semantics::evaluator::access_ordering);
             let constraint = if control.operation == ControlOperation::Repeat
                 || matches!(
                     &control.body,

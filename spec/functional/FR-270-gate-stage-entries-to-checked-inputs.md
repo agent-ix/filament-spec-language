@@ -53,7 +53,7 @@ and only a stage constructor produces one. The gate is a prerequisite of
   - every type defined in `filament-contract-model` except its addressing
     values.
 - The gate SHALL treat a fieldless enum from `fsl-source`, `fsl-cst` or
-  `fsl-forms` (such as `StateClauseKind`) as closed vocabulary that S3
+  `fsl-forms` (such as `QuantifierKind`) as closed vocabulary that S3
   carries forward; it is outside the set.
 - The gate SHALL treat as an addressing value, outside the set, a
   `filament-contract-model` identity key or clock row that a stage entry
@@ -77,10 +77,27 @@ and only a stage constructor produces one. The gate is a prerequisite of
   re-exports of the workspace crates the stage crates depend on, then the
   gate SHALL report a `signature` finding.
 - If a shipped function in `fsl-eval`, `fsl-route`, or `fsl-replay` outside
-  `spine` names a `pub` function of `fsl-source`, `fsl-cst` or `fsl-forms`,
-  or the S3 stage constructor (also as `<PackageDeclarations>::check`),
-  then the gate SHALL report a `reconstruction` finding, whatever the
-  function's own signature.
+  `spine` names a `pub` function or `pub` inherent method of `fsl-source`,
+  `fsl-cst` or `fsl-forms`, or the S3 stage constructor (also as
+  `<PackageDeclarations>::check`), then the gate SHALL report a
+  `reconstruction` finding, whatever the function's own signature.
+- The gate SHALL treat as configuration construction, outside the
+  reconstruction rule, a `pub` inherent method of a configuration type
+  whose signature names no pre-check representation in its non-receiver
+  parameters, its return type, or its generic and `where` bounds, with
+  `type` aliases seen through (such as `fsl_cst::ParserContext::new`,
+  which builds the caller-owned default grammar tables of NFR-141-AC-10,
+  and `fsl_cst::Limits::with_tokens`). A method of a configuration type
+  whose signature names one (such as `fsl_cst::ParserContext::parse_source`,
+  or one taking `&mut ParsedSource`) stays a stage function.
+- If such a function calls, by method-call syntax with at least one
+  argument, a method named like a configuration type's stage method (such
+  as `parser.parse_source(..)`), then the gate SHALL report a
+  `reconstruction` finding, whatever the receiver's type, since a
+  configuration value may be held. Where several configuration types have a
+  stage method of that name and the receiver is a parameter, not rebound in
+  the body, whose declared type is one of them, the finding names that
+  type's method only; otherwise the gate names each.
 - If such a function calls a method named like the S3 stage constructor
   (`.check(..)`), then the gate SHALL report a `reconstruction` finding,
   whatever the receiver's type, since a `pub` function can hand back the S3
@@ -94,8 +111,8 @@ and only a stage constructor produces one. The gate is a prerequisite of
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | FR-270-AC-1 | Planted signatures fail the gate: over a copy of the workspace's scanned trees with one planted item each, a `pub fn` in `fsl-eval` taking `&fsl_forms::Expression`; the same through `use fsl_forms::Expression as Expr`; the same through a `type` alias of a CST node; the same through a `pub use` of `fsl_forms::Expression` in `fsl-semantics`; a `pub` method in `fsl-route` taking `Option<Vec<&PackageDeclarations>>`; and a `pub fn` in `fsl-replay` outside `spine` taking a `filament-contract-model` package; and a `pub fn` in `fsl-eval` taking `&CheckedNodeId` beside a `&ContractPackage`, which gives exactly one finding naming `ContractPackage`, each make the gate exit non-zero with one `signature` finding naming the planted file and line, the entry and the type. | Test (TC-745) |
-| FR-270-AC-2 | Planted reconstruction fails the gate: a private function in `fsl-eval` with a checked-only signature that calls a `fsl-cst` parse function, one in `fsl-route` that calls `PackageDeclarations::check`, one there that calls `<PackageDeclarations>::check`, and one in `fsl-eval` that calls `.check(..)` on the result of `checked_dispatch_operation(..)?`, each give one `reconstruction` finding naming the file, line, function and the called stage function. The same parse call planted in `fsl-replay`'s `spine` module gives no finding. | Test (TC-745) |
-| FR-270-AC-3 | No false findings: a `pub fn` in `fsl-eval` taking `StateClauseKind`, a function in `fsl-replay` outside `spine` that constructs `fsl_cst::Limits`, a `pub fn` in `fsl-eval` taking `fsl_cst::Limits`, a `pub fn` in `fsl-eval` taking `filament_contract_model::CheckedNodeId`, a `pub fn` in `fsl-replay` outside `spine` taking `filament_contract_model::SourceIdentity`, and a `#[cfg(test)]` module in `fsl-eval` that takes a `fsl_forms::Expression`, give no finding. Two planted signatures in one run give two findings. | Test (TC-745) |
+| FR-270-AC-2 | Planted reconstruction fails the gate: a private function in `fsl-eval` with a checked-only signature that calls a `fsl-cst` parse function, one in `fsl-route` that calls `PackageDeclarations::check`, one there that calls `<PackageDeclarations>::check`, one in `fsl-eval` that calls `.check(..)` on the result of `checked_dispatch_operation(..)?`, one in `fsl-replay` outside `spine` that names `fsl_cst::ParserContext::parse_source`, one there that calls `parser.parse_source(..)`, and one there that names a `ParserContext` method planted in `fsl-cst` whose signature names `ParsedSource` only through a `type` alias return, a `&mut` parameter, a generic bound or a `where` bound, each give one `reconstruction` finding naming the file, line, function and the called stage function. The same parse call planted in `fsl-replay`'s `spine` module gives no finding. | Test (TC-745) |
+| FR-270-AC-3 | No false findings: a `pub fn` in `fsl-eval` taking `StateClauseKind`, a function in `fsl-replay` outside `spine` that constructs `fsl_cst::Limits`, one there that constructs `fsl_cst::ParserContext::new()`, one there that calls `Limits::with_*` and `FormatLimits::with_output_bytes`, one there that calls an argument-free `.parse()`, a `pub fn` in `fsl-eval` taking `fsl_cst::Limits`, a `pub fn` in `fsl-eval` taking `filament_contract_model::CheckedNodeId`, a `pub fn` in `fsl-replay` outside `spine` taking `filament_contract_model::SourceIdentity`, and a `#[cfg(test)]` module in `fsl-eval` that takes a `fsl_forms::Expression`, give no finding. Two planted signatures in one run give two findings. | Test (TC-745) |
 | FR-270-AC-4 | Over the FSL workspace as it is, `cargo xtask checked-input` reports nothing and exits 0, and with one FR-270-AC-1 signature planted in a copy of `fsl-eval`'s shipped code the command fails with a finding exit status. | Test (TC-745) |
 | FR-270-AC-5 | The representative outcome-and-witness round-trip gate is these tests, which `make ci` runs through `ci-default-features`: the witness envelope's build, `to_packet` and `reconstruct` round trip, which fails when the reconstructed envelope differs from the built one (TC-182, FR-070-AC-3); the `/2` run-result frame change and grant write and read round trip, which fails when the value read back differs from the value written (TC-514, FR-267-AC-11); and the `filament-outcome/1` document a driver writes through the `fsl_replay` root, which has a writer and no reader, so its test fails when a written field differs from the expected one (TC-770). | Test (TC-745) |
 

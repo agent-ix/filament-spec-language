@@ -10,7 +10,7 @@
 //! wrong row is a specification defect. The one exception is
 //! [`workload_mean_time`], read from the claim shape by both sides.
 
-use fsl_semantics::check::{CheckedProbabilisticClaim, ProbForm, ProbScheduler};
+use filament_checked::model::probabilistic::{CheckedProbabilisticClaim, ProbForm, ProbScheduler};
 use ix_trace_rs::implements;
 
 /// Whether `claim` is an expected elapsed time under a workload, the one
@@ -20,8 +20,8 @@ use ix_trace_rs::implements;
 /// every other condition each side still reads for itself.
 #[implements("FR-204-AC-24")]
 pub fn workload_mean_time(claim: &CheckedProbabilisticClaim) -> bool {
-    matches!(claim.form, ProbForm::MeanTime { .. })
-        && matches!(claim.scheduler, ProbScheduler::Workload(_))
+    matches!(claim.form(), ProbForm::MeanTime { .. })
+        && matches!(claim.scheduler(), ProbScheduler::Workload(_))
 }
 
 /// How a subject's delays are given.
@@ -306,7 +306,7 @@ pub fn en5_admission(conditions: RouteConditions) -> Admission {
         // QSL-3324: the grid walk reads a nested window's monitor at every
         // tick inside a delay, which FR-196 makes no predicate position, so
         // a strict nested window keeps its closed outcome (no verdict) until
-        // the window monitor is built.
+        // the window monitor is built (QSL-3820).
         Admission::Region(_) if conditions.form == ClaimForm::NestedWindow => open,
         Admission::Region(cause) if walks(cause) => Admission::Region(RegionCause::Strict),
         Admission::Region(_) => open,
@@ -598,7 +598,7 @@ mod tests {
     /// a time-lock, another formula, another elapsed measure). Every other
     /// second cause (mixed delays, fairness, an unweighted fraction, a delay
     /// weight, a later position) takes its own outcome.
-    #[trace("FSpec-FR-421-AC-10", "FSpec-FR-421-AC-13")]
+    #[trace("FSpec-FR-421-AC-10", "FSpec-FR-421-AC-13", "FR-921-AC-5")]
     #[test]
     fn strictness_is_read_after_every_other_cause() {
         let strict = |conditions: RouteConditions| RouteConditions {

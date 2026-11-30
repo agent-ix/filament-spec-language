@@ -6,7 +6,9 @@ use filament_semantic_value::catalog::Category;
 use std::collections::BTreeMap;
 
 use filament_exact::{Identifier, Integer, ScalarLimits};
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
+use filament_semantic_value::bound::DomainKey;
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{Code, Setting, SettingLimits, SourceIdentity};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::package_input;
@@ -1978,6 +1980,7 @@ fn every_received_kernel_cause_survives_both_replay_fault_adapters() {
 #[trace("TC-136", "FR-049-AC-2")]
 fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_replay() {
     use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use filament_exact::{
         ChargePoint, FieldValue, Integer, IntegerInterval, Meter, Value, ValueType,
     };
@@ -1991,8 +1994,9 @@ fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_rep
     use fsl_semantics::check::{AdmittedModel, PackageDeclarations};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::domain_package::{
-        DomainPackage, DomainPackageRecord, DomainPackageRef, ObjectTypeRecord,
+        DomainPackage, DomainPackageRecord, ObjectTypeRecord,
     };
+    use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
     use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     let owner_key = DeclarationKey::fixture("model.A");
@@ -2037,7 +2041,7 @@ fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_rep
     let mut declarations = PackageDeclarations::new(
         fsl_semantics::check::fixture_source(),
         "fixture",
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     declarations.types = types(ValueType::Int(
         IntegerInterval::new(Integer::zero(), Integer::from(9_i64)).unwrap(),
@@ -2133,6 +2137,7 @@ fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_rep
 #[trace("TC-919", "FR-090-AC-13", "FR-096-AC-19")]
 fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_failure() {
     use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use filament_exact::{ChargePoint, Meter, Value, ValueType};
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use filament_semantic_value::declaration::{ObjectTypeDeclaration, TypeEnvironment};
@@ -2142,9 +2147,9 @@ fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_fail
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::domain_package::{
-        DomainPackage, DomainPackageRecord, DomainPackageRef, Extent, ObjectTypeRecord,
-        PopulationRecord,
+        DomainPackage, DomainPackageRecord, Extent, ObjectTypeRecord, PopulationRecord,
     };
+    use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
     use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     use fsl_semantics::model::population::{
@@ -2211,7 +2216,7 @@ fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_fail
     let mut declarations = PackageDeclarations::new(
         fsl_semantics::check::fixture_source(),
         "fixture",
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     declarations.types =
         TypeEnvironment::new([], [ObjectTypeDeclaration::new(owner, "M::A", vec![])]).unwrap();
@@ -2300,7 +2305,7 @@ fn actual_public_package_comparator_fault_keeps_the_nested_cause_in_replay() {
         AdmittedEnumDeclaration, EnumDeclarationPreimage, EnumMemberPreimage,
     };
     use fsl_semantics::value::{NodeOwner, OwnerSelection, OwnerSubject};
-    let limits = fsl_foundation::IdentityLimits::default();
+    let limits = filament_semantic_value::identity_limits::IdentityLimits::default();
     let owner = NodeOwner::Definition(OwnerSubject {
         authority: "test".to_owned(),
         identity: "nested-cause".to_owned(),

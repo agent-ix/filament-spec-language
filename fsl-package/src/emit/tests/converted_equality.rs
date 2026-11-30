@@ -17,7 +17,7 @@ const DEC2: &str = "Decimal[-100,100;0,2;nearest-even]";
 const RAT: &str = "Rational[-100, 100; 1, 1]";
 
 /// `declarations` through S1 to S4 and the v2 emitter, with nothing omitted.
-pub(super) fn checked_graph(declarations: &str) -> fsl_semantics::check::CheckedGraph {
+pub(super) fn checked_graph(declarations: &str) -> fsl_semantics::CheckedGraph {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{HEADER}{declarations}\n");
     let parsed = fsl_cst::parse(
@@ -1567,8 +1567,11 @@ fn a_converted_quantity_equality_converts_the_quantity_operand() {
             None,
             Expression::binary(operator, left, right),
         );
-        let mut declarations =
-            PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+        let mut declarations = PackageDeclarations::new(
+            source(),
+            "pkg",
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        );
         declarations.types = TypeEnvironment::default().with_units(units.clone());
         declarations.aliases = vec![
             ("Length".to_owned(), metre.clone()),

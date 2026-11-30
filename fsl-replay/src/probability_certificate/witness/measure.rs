@@ -57,7 +57,7 @@ fn key(
         system
             .state_key_bytes_with_budget(
                 state,
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut admission,
                 cancel,
             )
@@ -110,7 +110,7 @@ fn residual_choice(
     let actions = system
         .actions_with_budget(
             state,
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut admission,
             cancel,
         )
@@ -134,7 +134,7 @@ fn residual_choice(
     let raw = system
         .state_key_bytes_with_budget(
             state,
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut admission,
             cancel,
         )
@@ -143,7 +143,7 @@ fn residual_choice(
         .pending_key_bytes_with_budget(
             identity,
             draw,
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut admission,
             cancel,
         )
@@ -703,7 +703,10 @@ pub(super) fn replay_undefined(
             cancel,
         )?;
         let (_, state_key) = system
-            .state_key(&state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
         if position > 0 && !selected.control.reads_post(Some(control)) {
             match selected.control.step(
@@ -930,6 +933,13 @@ pub(super) fn replay_subsystem(
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     if !matches!(claim.form, ProbForm::MeanOfFraction { .. }) || !witness.paths.is_empty() {
         return Err(ProbabilityWitnessError::Refused);
+    }
+    // A time-window fraction over a timed subject is certified on the timed
+    // product (FR-204 "Time-window measures").
+    if super::super::document::is_timed_witness_claim(system, claim) {
+        return super::super::document::replay_window_subsystem(
+            system, claim, witness, limits, cancel, work,
+        );
     }
     let subsystem = witness
         .subsystem

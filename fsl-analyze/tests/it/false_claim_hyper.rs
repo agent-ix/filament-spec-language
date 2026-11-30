@@ -10,10 +10,10 @@
 //! acceptance set is rejected by the check entry.
 
 use filament_exact::Cancel;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::hyper::{BodySense, HyperInputs, HyperProduct};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::{Limits, TransitionSystem};
-use fsl_foundation::IdentityLimits;
 use fsl_replay::{
     check_product_closure, product_state_key, CertificateRule, Component, ComponentWitness,
     HyperOutcome, ModelCheckLimits, ProductClosure, ProductClosureCertificate, ProductClosureCheck,
@@ -59,11 +59,12 @@ fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_reject
     let seams = world.seams();
     let cancel = Cancel::new();
     let instance = instance();
+    let evaluator_clause = world.clause.evaluator_view();
     let mut product = HyperProduct::new(HyperInputs {
         systems: vec![&system; world.clause.quantifiers().len()],
         instance: &instance,
-        body: world.clause.body(),
-        profile: world.clause.profile(),
+        body: evaluator_clause.formula(),
+        profile: evaluator_clause.profile(),
         sense: BodySense::Negated,
         letters: &seams,
         matcher: None,
@@ -91,7 +92,17 @@ fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_reject
         .graph
         .states()
         .iter()
-        .map(|member| product_state_key(&product.key(&member.state)).expect("a product key"))
+        .enumerate()
+        .map(|(index, _)| {
+            let state = explored
+                .graph
+                .state_at(
+                    &product,
+                    fsl_analyze::model_check::ProductStateId::from_index(index),
+                )
+                .expect("the retained product path replays");
+            product_state_key(&product.key(&state)).expect("a product key")
+        })
         .collect::<Vec<_>>();
     members.sort();
     let forged = ProductClosureCertificate {

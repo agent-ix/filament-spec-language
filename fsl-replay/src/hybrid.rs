@@ -29,7 +29,8 @@ use crate::proof_result::{
 };
 use crate::result::{DisagreementCause, HybridTraceDisagreement};
 use filament_exact::LimitKind;
-use fsl_semantics::check::{CheckedGraph, CheckedHybridClaim, HybridClock, HybridHorizon};
+use fsl_semantics::check::{CheckedHybridClaim, HybridClock, HybridHorizon};
+use fsl_semantics::CheckedGraph;
 
 mod locus;
 mod process_request;
@@ -886,12 +887,8 @@ impl SolverBudget {
         steps: Option<u64>,
     ) -> Result<Self, BudgetRefusal> {
         let time_seconds = time.map(Self::round_up_seconds).transpose()?;
-        match steps {
-            Some(0) => return Err(BudgetRefusal::NotPositive(STEPS_MEMBER)),
-            Some(count) if count > MAX_COUNT => {
-                return Err(BudgetRefusal::OutOfDomain(STEPS_MEMBER))
-            }
-            _ => {}
+        if let Some(count) = steps {
+            Self::admit_count(count, STEPS_MEMBER)?;
         }
         Ok(Self {
             time_seconds,
@@ -915,6 +912,40 @@ impl SolverBudget {
             .to_u64()
             .filter(|seconds| *seconds <= MAX_COUNT)
             .ok_or(BudgetRefusal::OutOfDomain(TIME_MEMBER))
+    }
+
+    /// `count`, when it is a `PositiveCount` the member `member` can carry.
+    fn admit_count(count: u64, member: &'static str) -> Result<u64, BudgetRefusal> {
+        match count {
+            0 => Err(BudgetRefusal::NotPositive(member)),
+            count if count > MAX_COUNT => Err(BudgetRefusal::OutOfDomain(member)),
+            count => Ok(count),
+        }
+    }
+
+    /// The budget with each member the request leaves unset taking the
+    /// caller's bound.
+    ///
+    /// # Errors
+    ///
+    /// [`BudgetRefusal`] naming the member whose caller bound is 0 or above
+    /// the `PositiveCount` maximum; no bound is changed to fit.
+    #[implements("FR-255-AC-49")]
+    pub fn under_caller(
+        self,
+        time_seconds: Option<u64>,
+        steps: Option<u64>,
+    ) -> Result<Self, BudgetRefusal> {
+        let time_seconds = time_seconds
+            .map(|bound| Self::admit_count(bound, TIME_MEMBER))
+            .transpose()?;
+        let steps = steps
+            .map(|bound| Self::admit_count(bound, STEPS_MEMBER))
+            .transpose()?;
+        Ok(Self {
+            time_seconds: self.time_seconds.or(time_seconds),
+            steps: self.steps.or(steps),
+        })
     }
 
     /// The step budget the request sets.
@@ -1049,7 +1080,8 @@ mod tests {
     use filament_semantic_value::checking::CheckMode;
     use filament_semantic_value::checking::CheckingLimits;
     use fsl_foundation::{RequestIndex, SourceIdentity};
-    use fsl_semantics::check::{CheckedGraph, CheckedHybridClaim, PackageDeclarations};
+    use fsl_semantics::check::{CheckedHybridClaim, PackageDeclarations};
+    use fsl_semantics::CheckedGraph;
     use ix_trace_rs::trace;
     use serde_json::json;
 

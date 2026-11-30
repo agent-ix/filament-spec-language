@@ -160,9 +160,7 @@ impl ExecutionBackend for Stub {
         let unsupported = entries
             .iter()
             .filter_map(|entry| {
-                let Some(function) = entry.name() else {
-                    return None;
-                };
+                let function = entry.name()?;
                 self.unsupported
                     .iter()
                     .find(|(listed, _)| listed == function)
@@ -869,7 +867,7 @@ impl Translator {
     /// The first construct, in node order, this backend does not translate.
     fn refusal(
         &self,
-        graph: &fsl_semantics::check::CheckedGraph,
+        graph: &fsl_semantics::CheckedGraph,
         node: fsl_semantics::check::CheckedNode<'_>,
     ) -> Option<UntranslatableConstruct> {
         use filament_checked::node::NodeKind;

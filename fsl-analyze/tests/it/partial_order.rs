@@ -10,18 +10,19 @@
 //! product counts come from `check_model`, which runs every instance of the
 //! claim.
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{
     Cancel, EffectiveId, ObjectId, ObjectReference, OriginalDeclarationKey, UniverseId,
 };
 use filament_semantic_value::catalog::Category;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_analyze::model_check::{retain_reduced, Ample, Atoms, Choice, Por};
+use fsl_analyze::model_check::{retain_reduced, Ample, Atoms, Choice, Por, ProductStateId};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState, ModelSystem};
 use fsl_eval::simulation::{
     ExpansionStop, Limits, Location, SymmetryClass, SymmetryGroup, TransitionSystem,
 };
-use fsl_foundation::IdentityLimits;
 use fsl_replay::{
     settle_model_check, AppliedReduction, CertificateRequest, Certification, CounterexampleKind,
     IncompleteCause, InconclusiveCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
@@ -30,6 +31,7 @@ use fsl_replay::{
 };
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
 use fsl_semantics::check::footprint::{FootprintObject, SymbolicLocation};
+use fsl_semantics::check::FormulaNodeId as SourceFormulaNodeId;
 use ix_trace_rs::trace;
 
 use crate::por_world::{self, gate, gate_state, gate_with, ring, ring_state, Fixture, Guard};
@@ -38,6 +40,13 @@ use crate::reduction_world::{
 };
 
 const KEYS: [&str; 3] = ["a", "b", "c"];
+
+fn source_formula_nodes(nodes: &[FormulaNodeId]) -> Vec<SourceFormulaNodeId> {
+    nodes
+        .iter()
+        .map(|node| SourceFormulaNodeId::from_arena_index(node.index()))
+        .collect()
+}
 
 /// §7.2's `bump`: below 2, advance by one.
 const BUMPS: &str = "pre Below using v on M::Counter::bump { self.v < 2 }\n\
@@ -148,17 +157,22 @@ fn ample_sets<'a, S: Clone>(
         .states()
         .iter()
         .enumerate()
-        .map(|(index, state)| {
+        .map(|(index, _state)| {
+            let source_state = graph
+                .state_at(system, ProductStateId::from_index(index))
+                .expect("retained metadata restores the source state");
             let operations = graph
                 .edges()
                 .iter()
                 .filter(|edge| edge.source.index() == index)
                 .map(|edge| {
-                    let target = graph.state(edge.target).expect("a target");
-                    label(&state.state, &target.state, &edge.transition)
+                    let target = graph
+                        .state_at(system, edge.target)
+                        .expect("retained metadata restores the target state");
+                    label(&source_state, &target, &edge.transition)
                 })
                 .collect();
-            (summarise(&state.state), operations)
+            (summarise(&source_state), operations)
         })
         .collect();
     (states, graph.edges().len())
@@ -167,10 +181,7 @@ fn ample_sets<'a, S: Clone>(
 fn counters_por<'r, 'a>(
     world: &'r World,
     system: &'r ModelSystem<'a>,
-    letters: &'r (
-        crate::reduction_world::Letters,
-        Vec<fsl_semantics::check::FormulaNodeId>,
-    ),
+    letters: &'r (crate::reduction_world::Letters, Vec<SourceFormulaNodeId>),
     instances: &'r [ModelInstance],
 ) -> Por<'r, 'a> {
     Por::new(
@@ -226,13 +237,18 @@ fn bumped(source: &ModelSimState, target: &ModelSimState, _: &ModelTransition) -
 fn ample_sets_reduce_independent_bumps_to_one_interleaving() {
     let world = reaches_two();
     let system = world.system();
-    let letters = world.letters(0, vec![atom(|v| Some(v == 2))]);
+    let (letters, provider_nodes) = world.letters(0, vec![atom(|v| Some(v == 2))]);
+    let source_nodes = source_formula_nodes(&provider_nodes);
+    let letters_with_nodes = (letters, source_nodes);
     let instances = counter_instance("a");
-    let por = counters_por(&world, &system, &letters, &instances);
+    let por = counters_por(&world, &system, &letters_with_nodes, &instances);
 
     // S3 derives the atom's read footprint with `over` symbolic: `x.v`.
     assert_eq!(
-        letters.0.reads(letters.1[0]).expect("a footprint"),
+        letters_with_nodes
+            .0
+            .reads(provider_nodes[0])
+            .expect("a footprint"),
         [SymbolicLocation::Field {
             object: FootprintObject::Receiver,
             field: counter_field(),
@@ -395,16 +411,17 @@ fn done() -> Vec<por_world::Atom> {
 struct GatePor<'f> {
     fixture: &'f Fixture,
     system: ModelSystem<'f>,
-    letters: (por_world::Letters, Vec<fsl_semantics::check::FormulaNodeId>),
+    letters: (por_world::Letters, Vec<SourceFormulaNodeId>),
     instances: [ModelInstance; 1],
 }
 
 impl<'f> GatePor<'f> {
     fn new(fixture: &'f Fixture, clause: usize) -> Self {
+        let (letters, nodes) = fixture.letters(clause, done());
         Self {
             fixture,
             system: fixture.system(),
-            letters: fixture.letters(clause, done()),
+            letters: (letters, source_formula_nodes(&nodes)),
             instances: [ModelInstance {
                 population: por_world::key("gates"),
                 key: "g".to_owned(),
@@ -849,7 +866,8 @@ pub(crate) fn below_two() -> Vec<por_world::Atom> {
 fn the_breadth_first_proviso_prevents_ignoring_a_visible_transition() {
     let fixture = ring(&["always holds(x.v < 2)"]);
     let system = fixture.system();
-    let letters = fixture.letters(0, below_two());
+    let (letters, nodes) = fixture.letters(0, below_two());
+    let nodes = source_formula_nodes(&nodes);
     let instances = [ModelInstance {
         population: por_world::key("counters"),
         key: "q".to_owned(),
@@ -857,8 +875,8 @@ fn the_breadth_first_proviso_prevents_ignoring_a_visible_transition() {
     let por = Por::new(
         &system,
         Some(Atoms {
-            letters: &letters.0,
-            nodes: &letters.1,
+            letters: &letters,
+            nodes: &nodes,
             guarded: false,
         }),
         &instances,
@@ -1070,7 +1088,8 @@ fn both() -> Reductions {
 fn symmetry_and_partial_order_reduce_together_on_canonical_states() {
     let world = symmetric_bumps();
     let system = world.system();
-    let letters = world.letters(0, vec![atom(|v| Some(v == 2))]);
+    let (letters, nodes) = world.letters(0, vec![atom(|v| Some(v == 2))]);
+    let letters = (letters, source_formula_nodes(&nodes));
     let instances = counter_instance("a");
     let por = counters_por(&world, &system, &letters, &instances);
     let stabiliser = SymmetryGroup {
@@ -1097,7 +1116,14 @@ fn symmetry_and_partial_order_reduce_together_on_canonical_states() {
         graph
             .states()
             .iter()
-            .map(|state| values(&state.state))
+            .enumerate()
+            .map(|(index, _)| {
+                values(
+                    &graph
+                        .state_at(&system, ProductStateId::from_index(index))
+                        .expect("metadata restores each state"),
+                )
+            })
             .collect::<Vec<_>>(),
         [
             (0, 0, 0),
@@ -1113,7 +1139,11 @@ fn symmetry_and_partial_order_reduce_together_on_canonical_states() {
     assert_eq!(graph.edges(), again.edges());
     // Every target is canonical: a concrete successor sorts its `b` and `c`.
     for edge in graph.edges() {
-        let (_, b, c) = values(&graph.state(edge.target).expect("a target").state);
+        let (_, b, c) = values(
+            &graph
+                .state_at(&system, edge.target)
+                .expect("metadata restores each target"),
+        );
         assert!(b <= c, "{b} <= {c}");
     }
 
@@ -1481,7 +1511,8 @@ fn a_guards_footprint_makes_the_transitions_it_reads_visible() {
         formula: "eventually holds(true)",
     }]);
     let system = world.system();
-    let (letters, nodes) = world.letters(0, vec![atom(|_| Some(true))]);
+    let (letters, provider_nodes) = world.letters(0, vec![atom(|_| Some(true))]);
+    let nodes = source_formula_nodes(&provider_nodes);
     let letters = letters.guarded(
         atom(|v| Some(v >= 1)),
         Ok([SymbolicLocation::Field {

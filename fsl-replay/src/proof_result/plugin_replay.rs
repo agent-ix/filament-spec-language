@@ -27,8 +27,8 @@ use crate::spine::{AdmittedModels, CheckedUnit, EmittedUnit};
 use crate::witness::{CanonicalAssignment, ReplaySource};
 use filament_exact::{Identifier, Origin, Role, ScalarLimits, ValueType};
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::bound::ProofBound;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::source::{Source, SourceLabel};
 use fsl_foundation::{BackendId, Code, RequestIndex, SettingLimits};
 use fsl_semantics::check::Capability;
@@ -87,10 +87,6 @@ fn source_reference(source: &Source) -> DefinitionSourceRef {
 }
 
 impl PluginReplayContext {
-    pub(crate) fn package_bytes(&self) -> &[u8] {
-        &self.package
-    }
-
     /// The context of the package `checked` and `emitted`, compiled with
     /// `models` under `limits`: the `CheckedUnit` from `check`, the
     /// `EmittedUnit` that `package` emitted from it, the `AdmittedModels`
@@ -377,13 +373,13 @@ pub enum PluginReplayRefusal {
         /// The request index.
         request_index: RequestIndex,
     },
-    /// The pairing key belongs to a different compiled package.
-    #[error("invalid-request: package id {received} does not match run package id {run}")]
+    /// The replay pairing key belongs to a different run.
+    #[error("invalid-request: run token {received:?} does not match run token {run:?}")]
     ForeignRun {
-        /// The package id received with the item.
-        received: crate::call_replay_context::PackageId,
-        /// The package id that produced this context.
-        run: crate::call_replay_context::PackageId,
+        /// The run token received with the item.
+        received: crate::call_replay_context::ReplayRunToken,
+        /// The run token that produced this context.
+        run: crate::call_replay_context::ReplayRunToken,
     },
     /// An invariant of the checked package failed: consistent inputs never
     /// reach it. The item settles `failed`.

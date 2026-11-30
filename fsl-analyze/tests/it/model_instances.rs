@@ -16,7 +16,9 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{UndefinedReason, UndefinedRecord};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_analyze::model_check::{
@@ -31,7 +33,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::{NotSimulated, RequiresBound};
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
-use fsl_foundation::bound::{DomainKey, DomainKind};
+use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
 use fsl_replay::{check_closure, CertificateRequest, ClosureCertificate, ClosureRefusal};
@@ -41,7 +43,7 @@ use fsl_replay::{
 };
 use fsl_replay::{CounterexampleKind, ModelCheckItem, ModelCheckLimits};
 use fsl_replay::{ModelCheckOutcome, UndecidedCause};
-use fsl_semantics::check::{CheckedTemporalClause, FormulaNode, FormulaNodeId};
+use fsl_semantics::check::{CheckedTemporalClause, FormulaNode};
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{meaning, package_input};
@@ -761,21 +763,27 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
     );
     let clauses = package.graph().hyper_clauses();
     assert_eq!(clauses.len(), 2);
-    let thing_index = clauses[0]
-        .body()
+    let thing_clause = clauses[0].evaluator_view();
+    let thing_index = thing_clause
+        .formula()
         .nodes()
         .iter()
-        .position(|node| matches!(node, FormulaNode::Holds { .. }))
+        .position(|node| {
+            matches!(
+                node,
+                filament_checked::model::temporal::FormulaNode::Holds { .. }
+            )
+        })
         .expect("Thing has one holds atom");
-    let thing_atom = clauses[0]
-        .body()
+    let thing_atom = thing_clause
+        .formula()
         .node_id(thing_index)
         .expect("Thing atom has an id");
     let binding = [ParameterBinding {
         parameter: "v".to_owned(),
         instance: instance("P1", "s"),
     }];
-    let thing_letters = CheckedHyperLetters::new(&package, &clauses[0], vec![&system])
+    let thing_letters = CheckedHyperLetters::new(&package, &thing_clause, vec![&system])
         .expect("Thing hyper letters");
     assert_eq!(
         thing_letters
@@ -783,18 +791,24 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
             .expect("the held Switch reference is read"),
         AtomReading::True,
     );
-    let lamp_index = clauses[1]
-        .body()
+    let lamp_clause = clauses[1].evaluator_view();
+    let lamp_index = lamp_clause
+        .formula()
         .nodes()
         .iter()
-        .position(|node| matches!(node, FormulaNode::Holds { .. }))
+        .position(|node| {
+            matches!(
+                node,
+                filament_checked::model::temporal::FormulaNode::Holds { .. }
+            )
+        })
         .expect("Lamp has one holds atom");
-    let lamp_atom = clauses[1]
-        .body()
+    let lamp_atom = lamp_clause
+        .formula()
         .node_id(lamp_index)
         .expect("Lamp atom has an id");
-    let lamp_letters =
-        CheckedHyperLetters::new(&package, &clauses[1], vec![&system]).expect("Lamp hyper letters");
+    let lamp_letters = CheckedHyperLetters::new(&package, &lamp_clause, vec![&system])
+        .expect("Lamp hyper letters");
     let absent = lamp_letters
         .atom(lamp_atom, &binding, &[state], &mut Meter::new(UNLIMITED))
         .expect("an absent key is undefined, not a refusal");
@@ -1396,7 +1410,7 @@ impl World {
         (0..formula.nodes().len())
             .filter(|index| matches!(formula.nodes()[*index], FormulaNode::Holds { .. }))
             .map(|index| {
-                let atom = formula.node_id(index).expect("a node");
+                let atom = FormulaNodeId::from_arena_index(index);
                 instances
                     .iter()
                     .map(|instance| {
@@ -1614,8 +1628,8 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
     // Read the same Cat-under-Dog instance through authenticated package
     // bytes, including the activation's distinct Over and Trigger slots.
     let parity = |activation: &str, formula: &str, expected: &[AtomReading], guard: bool| {
+        use filament_semantic_value::provenance::OccurrenceKey;
         use fsl_eval::simulation::model::PackageModelInput;
-        use fsl_foundation::source::provenance::OccurrenceKey;
         use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
 
         let package = world.clause_text("M::Dog", activation, formula);
@@ -1652,31 +1666,34 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
         let bytes_system = ModelSystem::new(bytes.simulation.clone()).expect("package admits");
         let node = &package.graph().temporal_clauses()[0];
         let key = node.identity();
-        let clause = input
-            .temporal_clause(
+        let (package_source_clause, package_evaluator_clause) = input
+            .temporal_clause_with_source(
                 &OccurrenceKey::new(key.clone(), node.claim().clone()),
                 CheckingLimits::default().nodes(),
             )
             .expect("the package clause rebuilds");
         let source_letters = source_system.clause_letters(node).expect("source letters");
         let bytes_letters = bytes_system
-            .package_clause_letters(&clause, &key)
+            .package_clause_letters(&package_source_clause, &key)
             .expect("package letters");
-        let read = |route: &str,
-                    letters: &dyn ModelLetters,
-                    system: &ModelSystem<'_>,
-                    clause: &CheckedTemporalClause| {
-            let atom = clause
-                .formula()
-                .nodes()
-                .iter()
-                .position(|node| matches!(node, FormulaNode::Holds { .. }))
-                .expect("a holds atom");
-            let atom = clause
-                .formula()
-                .node_id(atom)
-                .expect("the atom belongs to the formula");
-            instances
+        let read =
+            |route: &str,
+             letters: &dyn ModelLetters,
+             system: &ModelSystem<'_>,
+             clause: &filament_checked::model::temporal::CheckedTemporalClause| {
+                let atom = clause
+                    .formula()
+                    .nodes()
+                    .iter()
+                    .position(|node| {
+                        matches!(
+                            node,
+                            filament_checked::model::temporal::FormulaNode::Holds { .. }
+                        )
+                    })
+                    .expect("a holds atom");
+                let atom = FormulaNodeId::from_arena_index(atom);
+                instances
                 .iter()
                 .map(|instance| {
                     let mut meter = Meter::new(UNLIMITED);
@@ -1696,9 +1713,15 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
                     (reading, charges)
                 })
                 .collect::<Vec<_>>()
-        };
-        let from_source = read("source", &source_letters, &source_system, node.clause());
-        let from_bytes = read("package", &bytes_letters, &bytes_system, &clause);
+            };
+        let source_clause = node.clause().evaluator_view();
+        let from_source = read("source", &source_letters, &source_system, &source_clause);
+        let from_bytes = read(
+            "package",
+            &bytes_letters,
+            &bytes_system,
+            &package_evaluator_clause,
+        );
         assert_eq!(
             from_bytes, from_source,
             "readings and charges: {activation} {formula}"
@@ -1728,7 +1751,7 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
             .expect("the model check runs")
         };
         let from_source = run(source, node.clause(), &source_letters);
-        let from_bytes = run(bytes, &clause, &bytes_letters);
+        let from_bytes = run(bytes, &package_source_clause, &bytes_letters);
         assert_eq!(
             from_bytes, from_source,
             "outcome, instance, position and cause: {activation} {formula}"
@@ -2112,7 +2135,7 @@ fn holds_atom(node: &fsl_semantics::check::TemporalClauseNode) -> FormulaNodeId 
     let index = (0..formula.nodes().len())
         .find(|index| matches!(formula.nodes()[*index], FormulaNode::Holds { .. }))
         .expect("a holds atom");
-    formula.node_id(index).expect("a node")
+    FormulaNodeId::from_arena_index(index)
 }
 
 /// QSL-1039: an atom id that is no `holds` atom of the clause is a typed
@@ -2136,7 +2159,7 @@ fn an_atom_that_is_no_holds_atom_of_the_clause_is_a_fault() {
         .expect("the `always` node");
     let start = system.initial_states()[0].clone();
     let read = letters.atom(
-        formula.node_id(not_holds).expect("a node"),
+        FormulaNodeId::from_arena_index(not_holds),
         &instance("P1", "l"),
         &start,
         &mut Meter::new(UNLIMITED),
@@ -2428,11 +2451,13 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
     let limits = ModelCheckLimits::default();
     let system =
         ModelSystem::new(world.subject(&package, both()).simulation).expect("the subject admits");
-    let letters =
-        CheckedHyperLetters::new(&package, clause, vec![&system]).expect("the letters build");
+    let evaluator_clause = clause.evaluator_view();
+    let letters = CheckedHyperLetters::new(&package, &evaluator_clause, vec![&system])
+        .expect("the letters build");
     let run = check_single_existential(
         SingleExistentialRequest {
             clause,
+            evaluator_clause: &evaluator_clause,
             subject: world.subject(&package, both()),
             letters: &letters,
             limits,
@@ -2495,6 +2520,12 @@ fn analyze_over_pets(name: &str, body: &str, item: Json) -> crate::analyze_cli_s
     ))
 }
 
+/// `reference` with `identity` as its written identity.
+pub(crate) fn with_identity(mut reference: Json, identity: &str) -> Json {
+    reference["identity"] = json!(identity);
+    reference
+}
+
 /// FR-125 "Instancing"'s written binding of the key `l`: `Thing`'s universe,
 /// the admitted type `Lamp` and the key.
 pub(crate) fn the_admitted_lamp() -> Json {
@@ -2513,6 +2544,19 @@ pub(crate) fn the_admitted_lamp() -> Json {
     })
 }
 
+/// `reference` as graph evidence writes it: FSpec FR-181 typed canonical
+/// form, whose identity is the lowercase hex of the key's UTF-8 bytes.
+pub(crate) fn typed_key(mut reference: Json) -> Json {
+    let identity = reference["identity"].as_str().expect("an identity");
+    reference["identity"] = json!(hex_key(identity));
+    reference
+}
+
+/// The lowercase hex of `key`'s UTF-8 bytes.
+pub(crate) fn hex_key(key: &str) -> String {
+    key.bytes().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// FR-125 "Instancing", FR-181: the HP-5 witness of `v: M::Thing` names the
 /// admitted `Lamp`, neither the declared type `Thing` nor the population's
 /// least member type `Dog`.
@@ -2528,7 +2572,7 @@ fn an_hp5_witness_binds_the_admitted_member_type() {
     assert_eq!(label(&run.item(0)), "proved", "{}", run.document());
     assert_eq!(
         run.item(0)["record"]["evidence"][0]["instance"],
-        json!({"type": "instance", "parameter": "v", "key": the_admitted_lamp()}),
+        json!({"type": "instance", "parameter": "v", "key": typed_key(the_admitted_lamp())}),
         "{}",
         run.document()
     );
@@ -2547,10 +2591,40 @@ fn state_graph_evidence_binds_the_admitted_member_type() {
     assert_eq!(label(&run.item(0)), "proved", "{}", run.document());
     assert_eq!(
         run.item(0)["record"]["evidence"]["instance"],
-        json!({"type": "instance", "parameter": "x", "key": the_admitted_lamp()}),
+        json!({"type": "instance", "parameter": "x", "key": typed_key(the_admitted_lamp())}),
         "{}",
         run.document()
     );
+}
+
+/// FSpec FR-393: the evidence of a clause with no object parameter carries
+/// `parameter` and `key` both `null` and is one `ItemEvidence` entry, which
+/// the schema refuses with exactly one of the two `null`.
+#[trace("FSpec-FR-393-AC-8")]
+#[test]
+fn graph_evidence_of_a_clause_with_no_object_parameter_validates() {
+    let run = analyze_over_pets(
+        "instances-state-graph-no-object-parameter",
+        "possible P using v { true }\n",
+        json!({"claim": "P", "temporal": {"witness_samples": 0}}),
+    );
+    assert_eq!(label(&run.item(0)), "proved", "{}", run.document());
+    let evidence = run.item(0)["record"]["evidence"].clone();
+    let none = json!({"type": "instance", "parameter": null, "key": null});
+    assert_eq!(evidence["instance"], none, "{}", run.document());
+    let compiled = crate::provider_schema_support::provider_definition("ItemEvidence");
+    crate::provider_schema_support::assert_valid(&compiled, &json!([evidence]), "the evidence");
+    for (member, value) in [
+        ("parameter", json!("x")),
+        ("key", typed_key(the_admitted_lamp())),
+    ] {
+        let mut half = evidence.clone();
+        half["instance"][member] = value;
+        assert!(
+            !compiled.is_valid(&json!([half])),
+            "only {member} bound: {half}"
+        );
+    }
 }
 
 /// FR-125 "Instancing": a refuted temporal `over_binding` of
@@ -2568,7 +2642,8 @@ fn a_refuted_over_binding_names_the_admitted_member_type() {
     assert_eq!(label(&run.item(0)), "refuted", "{}", run.document());
     assert_eq!(
         run.item(0)["counterexample"]["over_binding"],
-        the_admitted_lamp(),
+        // FSpec FR-181: the UTF-8 byte of the key `l`.
+        with_identity(the_admitted_lamp(), "6c"),
         "{}",
         run.document()
     );

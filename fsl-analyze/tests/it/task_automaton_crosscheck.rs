@@ -161,11 +161,11 @@ fn concrete_rank(
     task: &str,
     slot: u64,
 ) -> u64 {
-    let tasks = &product.plan().task_set.tasks;
+    let tasks = product.plan().task_set.tasks();
     let mut same: Vec<_> = state
         .jobs()
         .iter()
-        .filter(|job| tasks[job.task_index].name == task)
+        .filter(|job| tasks[job.task_index].name() == task)
         .collect();
     same.sort_by(|a, b| {
         a.activated_at
