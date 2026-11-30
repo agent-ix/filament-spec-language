@@ -236,7 +236,7 @@ pub fn checked_in_locations() -> BTreeSet<SeamLocation> {
         },
         SeamLocation {
             file: "fsl-replay/src/execute.rs".to_owned(),
-            item: "replay_with_cancel_and_temporal_selections".to_owned(),
+            item: "replay_with_cancel_temporal_selections_and_counter".to_owned(),
         },
         // FR-100: `fsl_replay::spine::run`'s own seam over
         // `FamilyOutcome`, mirroring `execute::replay`'s above.
@@ -251,6 +251,12 @@ pub fn checked_in_locations() -> BTreeSet<SeamLocation> {
             file: "fsl-replay/src/spine/clause/temporal.rs".to_owned(),
             item: "decisive_over".to_owned(),
         },
+        // The package route's decisive-atom reader, mirroring the compiled
+        // route's `decisive_over` above.
+        SeamLocation {
+            file: "fsl-replay/src/spine/clause/temporal/package_selection.rs".to_owned(),
+            item: "decisive_over".to_owned(),
+        },
         // FR-337: the temporal letter reader's `match` over `FamilyOutcome`
         // (`ObservedLetters::reading`, shared by `atom` and `activation`), mirroring `execute::replay`'s above.
         SeamLocation {
@@ -262,6 +268,22 @@ pub fn checked_in_locations() -> BTreeSet<SeamLocation> {
         SeamLocation {
             file: "fsl-eval/src/temporal/observed_window.rs".to_owned(),
             item: "ObservedWindowSource::read".to_owned(),
+        },
+        // The aggregate-expression reader's `match` over `FamilyOutcome`,
+        // mirroring `ObservedLetters::reading`.
+        SeamLocation {
+            file: "fsl-eval/src/temporal/observed_aggregate.rs".to_owned(),
+            item: "read".to_owned(),
+        },
+        // The protocol simulation's two readers of `FamilyOutcome`: the
+        // loop-proof value and the value route's outcome.
+        SeamLocation {
+            file: "fsl-eval/src/simulation/protocol.rs".to_owned(),
+            item: "ProtocolSystem::evaluate_loop_value".to_owned(),
+        },
+        SeamLocation {
+            file: "fsl-eval/src/simulation/protocol.rs".to_owned(),
+            item: "value_outcome".to_owned(),
         },
         // FR-357: `replay_value_parity`'s own seam over `FamilyOutcome`,
         // mirroring `execute::replay`'s above.
@@ -467,18 +489,17 @@ fn offline_registry_unavailable(stderr: &str) -> bool {
 /// own seam, and then the root crate under `--cfg seam_probe --cfg
 /// seam_probe_downstream`, where the downstream cfg gives each lower crate's
 /// own seam its probe arm so that crate compiles and the root crate's seams
-/// are reached. `fsl-route` gets a downstream build of its own:
-/// the root crate names it only as a dev dependency, so building the root
-/// crate's `--lib` never compiles it. `fsl-eval` gets one for
-/// the same reason: the root crate does not depend on it at all, so its
-/// S6a seams (`value::expression`) are reached only by a build of its own.
-/// **Layered downstream cfgs.** `fsl-replay` depends on `fsl-eval`,
-/// and the root crate on `fsl-replay`, so each of those crates' seams needs a
-/// probe arm in the builds of the crates above it: `seam_probe_eval_downstream`
-/// gives `fsl-eval`'s seams theirs, and `seam_probe_replay_downstream` gives
-/// `fsl-replay`'s its own. `fsl-eval`'s build sets neither, so it still
-/// reports its own seams; `fsl-replay`'s build sets the first, so it
-/// compiles `fsl-eval` and reports its own seam; the root crate's sets both.
+/// are reached. `fsl-route` and `fsl-eval` each get a downstream build of
+/// their own, which reports that crate's seams.
+/// **Layered downstream cfgs.** `fsl-replay` depends on `fsl-eval` and
+/// `fsl-route`, and the root crate on `fsl-replay`, so each of those crates'
+/// seams needs a probe arm in the builds of the crates above it:
+/// `seam_probe_route_downstream` and `seam_probe_eval_downstream` give
+/// `fsl-route`'s and `fsl-eval`'s seams theirs, and
+/// `seam_probe_replay_downstream` gives `fsl-replay`'s its own.
+/// `fsl-route`'s and `fsl-eval`'s builds set none, so each still reports its
+/// own seams; `fsl-replay`'s build sets the first two, so it compiles the
+/// crates below and reports its own seams; the root crate's sets all three.
 /// Each build must fail; together they must report exactly the checked-in
 /// list.
 const PROBE_BUILDS: [(&str, &str); 6] = [
@@ -486,14 +507,15 @@ const PROBE_BUILDS: [(&str, &str); 6] = [
     ("fsl-semantics", "--cfg seam_probe"),
     (
         "filament-spec-language",
-        "--cfg seam_probe --cfg seam_probe_downstream --cfg seam_probe_eval_downstream \
-         --cfg seam_probe_replay_downstream",
+        "--cfg seam_probe --cfg seam_probe_downstream --cfg seam_probe_route_downstream \
+         --cfg seam_probe_eval_downstream --cfg seam_probe_replay_downstream",
     ),
     ("fsl-route", "--cfg seam_probe --cfg seam_probe_downstream"),
     ("fsl-eval", "--cfg seam_probe --cfg seam_probe_downstream"),
     (
         "fsl-replay",
-        "--cfg seam_probe --cfg seam_probe_downstream --cfg seam_probe_eval_downstream",
+        "--cfg seam_probe --cfg seam_probe_downstream --cfg seam_probe_route_downstream \
+         --cfg seam_probe_eval_downstream",
     ),
 ];
 
