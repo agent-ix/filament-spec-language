@@ -470,7 +470,7 @@ impl Exploration<'_, '_, '_> {
             expansion.successors,
             self.workers,
             |(transition, state)| {
-                let result = (|| {
+                let result: Result<Result<_, ExpansionStop>, ModelCheckRefusal> = (|| {
                     let order = self.system.transition_key(transition)?;
                     let (state, permutation) = match self.system.canonicalise(state, self.symmetry)
                     {
@@ -479,7 +479,8 @@ impl Exploration<'_, '_, '_> {
                     };
                     let key = self.system.canonical_state_key(&state)?;
                     Ok(Ok((order, key, (*transition).clone(), state, permutation)))
-                })();
+                })(
+                );
                 result
             },
         );
