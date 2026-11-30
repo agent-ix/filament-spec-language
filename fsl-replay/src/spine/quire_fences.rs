@@ -297,6 +297,7 @@ fn synthetic_invariant(
     let mut unit = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nmodel {alias} = {package:?};\n"
     );
+    unit.push_str("type QuireFenceCount = Integer;\n");
     unit.push_str(&format!(
         "invariant QuireFence{index} using v on {alias}::{object_type} at current {{\n"
     ));

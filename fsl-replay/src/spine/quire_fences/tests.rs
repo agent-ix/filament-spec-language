@@ -172,7 +172,7 @@ fn enumeration_references_are_checked_against_the_bundle() {
     ));
     source_clauses.push((
         "unsupported_sequence_query",
-        "count<Integer>(x in ints(sequence[1]): true) = 1",
+        "count<QuireFenceCount>(x in ints(sequence[1]): true) = 1",
     ));
     let entries = inventory(account(&source_clauses, false), Some(tier()));
     let report = run(&entries, CheckLimits::default(), &Cancel::new()).expect("inventory intake");
