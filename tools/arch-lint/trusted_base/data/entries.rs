@@ -695,7 +695,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     call(
         "P-9",
-        "fsl_replay::certificate::task_product::TaskQueueBound::from_checked_task_set",
+        "fsl_replay::certificate::task_product::TaskQueueBound::from_evaluator_task_set",
         2,
     ),
     call(
@@ -721,7 +721,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     call(
         "P-10",
         "fsl_replay::certificate::product::product_state_key",
-        3,
+        2,
     ),
     call(
         "P-11",

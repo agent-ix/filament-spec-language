@@ -2277,7 +2277,8 @@ impl Offer<'_> {
     "FR-1042-AC-33",
     "FR-201-AC-66",
     "FR-201-AC-67",
-    "FR-201-AC-68"
+    "FR-201-AC-68",
+    "FR-1051-AC-24"
 )]
 fn check_document_bytes(
     system: &ModelSystem<'_>,
@@ -2309,7 +2310,7 @@ fn check_document_bytes(
         Ok(identity) => identity,
         Err(error) => return document_admission_error(error),
     };
-    if identity != *item {
+    if identity != *item || !super::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
     if let Some(outcome) = instancing_outcome(system, bind_claim(claims, item, cancel)?)? {

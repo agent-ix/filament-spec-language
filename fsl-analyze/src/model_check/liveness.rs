@@ -207,13 +207,12 @@ pub(super) fn check(
     // refuses.
     let simulation = &request.subject.simulation;
     let identity = match (simulation.source_package(), simulation.admitted_package()) {
-        (Some(package), _) => ClauseIdentity::resolve(
+        (Some(package), _) => ClauseIdentity::resolve_for_run(
+            simulation,
             package,
-            simulation.packages,
             clause,
             request.temporal_clock_selections,
             cancel,
-            simulation.emit,
         ),
         (None, Some(admitted)) => ClauseIdentity::of_admitted(
             &fsl_package::BarePackage::new(admitted),
@@ -371,13 +370,12 @@ where
     let package = simulation
         .source_package()
         .ok_or_else(|| fault("liveness-reads-source-forms"))?;
-    let root_cancelled = match ClauseIdentity::resolve(
+    let root_cancelled = match ClauseIdentity::resolve_for_run(
+        simulation,
         package,
-        simulation.packages,
         clause,
         temporal_clock_selections,
         cancel,
-        simulation.emit,
     ) {
         Ok(_) => None,
         Err(ClauseRootRefusal::Cancelled(cause)) => Some(cause),
