@@ -410,7 +410,7 @@ fn operations(
             let raced = drew(system, &action.operation, &step.elapsed);
             let scheduled = schedules(system, schedule, action);
             if !(raced || (instant && scheduled)) || !(given || instant) {
-                eprintln!("identity replay rejected: elapsed={}, instant={instant}, given={given}, raced={raced}, scheduled={scheduled}, workload={workload}, action={action:?}");
+                eprintln!("identity replay rejected: elapsed={}, instant={instant}, given={given}, raced={raced}, scheduled={scheduled}, workload={workload}, action={action:?}", step.elapsed);
                 return None;
             }
             Some(if workload && raced {
