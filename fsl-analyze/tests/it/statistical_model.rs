@@ -5755,6 +5755,53 @@ mod time_window_exact {
         );
     }
 
+    /// FR-204-AC-37: with a fairness set, with mixed given and free delays,
+    /// and over a free subject that can time-lock, the region process is not
+    /// built: each window claim settles `incomplete`, route unavailable,
+    /// never `unsupported`.
+    #[trace("TC-709", "FR-204-AC-37")]
+    #[test]
+    fn exact_window_forms_without_a_built_region_are_route_unavailable() {
+        for (route, world) in [
+            (
+                "fairness set",
+                send_under(
+                    Some("10 ms: 1"),
+                    "",
+                    "every scheduler fair weak Call::send",
+                    W1,
+                ),
+            ),
+            (
+                "mixed delays",
+                send_under(
+                    None,
+                    "delay M::Call::send ~ discrete { 2 ms: 1 };\n",
+                    "every scheduler",
+                    W1,
+                ),
+            ),
+            (
+                "free delays with a time-lock",
+                send_under(
+                    None,
+                    "time invariant Done when { self.phase = 2 } { self.x <= 9 ms }\n",
+                    "every scheduler",
+                    W1,
+                ),
+            ),
+        ] {
+            let record = settle(&world);
+            assert_eq!(
+                record.terminal().map(|terminal| terminal.value()),
+                Some(&TerminalValue::Incomplete(
+                    fsl_replay::IncompleteCause::RouteUnavailableRegionMdp
+                )),
+                "{route}: {record:#?}"
+            );
+        }
+    }
+
     /// FR-204-AC-37: with `retry` at cost 1 on the leaky cycle each retry
     /// adds weight 1 at `phase = 1`, the sums grow without bound, and the
     /// build stops `incomplete` at `max_states`.

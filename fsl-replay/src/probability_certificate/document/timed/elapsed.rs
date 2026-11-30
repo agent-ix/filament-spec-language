@@ -195,6 +195,7 @@ pub(super) fn check(
         &activated,
         super::super::super::TerminalOrder::Topological,
         cancel,
+        &mut super::super::super::GraphWork::default(),
     )
     .map_err(ProbabilityDocumentError::Graph)?;
     if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut checked {
@@ -302,6 +303,7 @@ pub(super) fn check_event(
         &activated,
         super::super::super::TerminalOrder::Topological,
         cancel,
+        &mut super::super::super::GraphWork::default(),
     )
     .map_err(ProbabilityDocumentError::Graph)?;
     if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut checked {

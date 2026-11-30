@@ -301,6 +301,7 @@ pub(super) fn check(
         super::super::GraphCycles::CollapseNonprogressive,
         relation,
         cancel,
+        &mut super::super::GraphWork::default(),
     )
     .map_err(ProbabilityDocumentError::Graph)?;
     if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut checked {
@@ -734,8 +735,12 @@ fn check_mean_time_values(
             .unwrap_or_else(|| graph.initial.clone());
         return Ok(rejected(ProbabilityCertificateRule::RankMissing, at));
     }
-    let components =
-        super::super::nonprogressive_end_components_by_kind(graph, cancel, Some(costs))?;
+    let components = super::super::nonprogressive_end_components_by_kind(
+        graph,
+        cancel,
+        Some(costs),
+        &mut super::super::GraphWork::default(),
+    )?;
     let mut component_of = BTreeMap::new();
     for (component, (_, members)) in components.iter().enumerate() {
         for key in members {
@@ -2887,7 +2892,7 @@ struct RegionState {
     reason = "timed certificate checks bind the subject and claim with independent scale, accounting, storage, and cancellation limits"
 )]
 #[implements("FR-204-AC-21")]
-#[implements("FR-921-AC-16", "FR-924-AC-5")]
+#[implements("FR-921-AC-16", "FR-924-AC-5", "FR-204-AC-31")]
 fn enumerate_digital_deadline(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,

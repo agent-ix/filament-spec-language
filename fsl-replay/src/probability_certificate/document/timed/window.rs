@@ -366,7 +366,7 @@ use crate::probability_certificate::document::{
 use crate::probability_certificate::{
     end_components, nonprogressive_end_components, stops_for_every_scheduler, CertificateRole,
     CheckerGraph, CheckerState, ComponentKind, ExactProbabilityCertificate,
-    ExactProbabilityCertificateCheck, ExactProbabilityGraphError, ProbabilityBoundSide,
+    ExactProbabilityCertificateCheck, ExactProbabilityGraphError, GraphWork, ProbabilityBoundSide,
     ProbabilityCertificateLocus, ProbabilityCertificateRejection, ProbabilityCertificateRule,
     ProbabilityObjective, ProbabilityProductKey, RewardValues, SubsystemBoundKind, ValueRelation,
 };
@@ -633,6 +633,7 @@ impl WindowWatch<'_> {
     }
 
     /// The discrete step to `post` whose draw has `rewards`.
+    #[implements("FR-204-AC-31")]
     pub(super) fn fire(
         &self,
         system: &ModelSystem<'_>,
@@ -765,9 +766,10 @@ fn lock_closed_zero_time_classes(
     watch: &WindowWatch<'_>,
     terminals: &mut BTreeMap<ProbabilityProductKey, (Rational, bool)>,
     cancel: &Cancel,
+    work: &mut GraphWork<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
-    let components =
-        end_components(graph, cancel, None, ComponentKind::ZeroTime).map_err(unsupported_graph)?;
+    let components = end_components(graph, cancel, None, ComponentKind::ZeroTime, work)
+        .map_err(|error| graph_failure(work, error))?;
     let open = watch.open.borrow();
     for members in components {
         let inside = members.iter().collect::<BTreeSet<_>>();
@@ -889,6 +891,18 @@ fn unsupported_graph(error: ExactProbabilityGraphError) -> ProbabilityDocumentEr
     }
 }
 
+/// A graph pass's failure, with the meter's own refusal where a charge
+/// stopped it.
+fn graph_failure(
+    work: &mut GraphWork<'_>,
+    error: ExactProbabilityGraphError,
+) -> ProbabilityDocumentError {
+    work.spent.take().map_or_else(
+        || unsupported_graph(error),
+        ProbabilityDocumentError::Accounting,
+    )
+}
+
 /// The checker's own graph of a time-window measure under its scheduler,
 /// after the lock pre-pass, with each terminal's payoff.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -932,7 +946,13 @@ pub(super) fn rebuild(
         &mut terminals,
         &mut BTreeSet::new(),
     )?;
-    lock_closed_zero_time_classes(&mut graph, &measure.watch, &mut terminals, cancel)?;
+    lock_closed_zero_time_classes(
+        &mut graph,
+        &measure.watch,
+        &mut terminals,
+        cancel,
+        &mut GraphWork::metered(meter),
+    )?;
     Ok((graph, terminals))
 }
 
@@ -1020,7 +1040,7 @@ fn induced_chain(
 /// is checked on the chain the witness induces; `None` means the witness
 /// induces no chain that reaches a terminal state with probability 1.
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-204-AC-30", "FR-204-AC-33", "FR-204-AC-34")]
+#[implements("FR-204-AC-30", "FR-204-AC-33", "FR-204-AC-34", "FR-921-AC-9")]
 pub(super) fn check_with(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -1126,13 +1146,15 @@ pub(super) fn check_with(
             )
         }
     };
+    // Every graph pass of the value check charges the meter.
+    let mut work = GraphWork::metered(meter);
     // An event's check collapses components itself; whether every scheduler
     // then stops is this check's.
     if every && witness.is_none() && !measure.mean {
-        let components =
-            nonprogressive_end_components(&graph, cancel, None).map_err(unsupported_graph)?;
-        if stops_for_every_scheduler(&graph, &components, cancel)
-            .map_err(unsupported_graph)?
+        let components = nonprogressive_end_components(&graph, cancel, None, &mut work)
+            .map_err(|error| graph_failure(&mut work, error))?;
+        if stops_for_every_scheduler(&graph, &components, cancel, &mut work)
+            .map_err(|error| graph_failure(&mut work, error))?
             .is_some()
         {
             return Err(ProbabilityDocumentError::Unsupported);
@@ -1164,6 +1186,7 @@ pub(super) fn check_with(
             &BTreeSet::new(),
             order,
             cancel,
+            &mut work,
         )
     } else {
         crate::probability_certificate::check_reachability_values(
@@ -1174,9 +1197,12 @@ pub(super) fn check_with(
             crate::probability_certificate::GraphCycles::CollapseNonprogressive,
             relation,
             cancel,
+            &mut work,
         )
     };
-    checked.map(Some).map_err(unsupported_graph)
+    checked
+        .map(Some)
+        .map_err(|error| graph_failure(&mut work, error))
 }
 
 /// FR-923's path-set replay of a refuted time-window event (`probability op
@@ -2036,7 +2062,13 @@ mod tests {
         };
         let mut terminals = BTreeMap::new();
         assert_eq!(
-            lock_closed_zero_time_classes(&mut graph(), &watch, &mut terminals, &Cancel::new()),
+            lock_closed_zero_time_classes(
+                &mut graph(),
+                &watch,
+                &mut terminals,
+                &Cancel::new(),
+                &mut GraphWork::default(),
+            ),
             Err(ProbabilityDocumentError::Unsupported)
         );
         watch
@@ -2044,8 +2076,14 @@ mod tests {
             .borrow_mut()
             .insert(locked.clone(), Payoff::Value(int(0)));
         let mut rebuilt = graph();
-        lock_closed_zero_time_classes(&mut rebuilt, &watch, &mut terminals, &Cancel::new())
-            .expect("the lock is valued");
+        lock_closed_zero_time_classes(
+            &mut rebuilt,
+            &watch,
+            &mut terminals,
+            &Cancel::new(),
+            &mut GraphWork::default(),
+        )
+        .expect("the lock is valued");
         assert_eq!(rebuilt.states[&locked].terminal, Some(false));
         assert!(rebuilt.states[&locked].choices.is_empty());
         assert_eq!(terminals.get(&locked), Some(&(int(0), false)));
