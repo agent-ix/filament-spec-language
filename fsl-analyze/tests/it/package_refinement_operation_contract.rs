@@ -708,10 +708,17 @@ fn package_refinement_extent_includes_unmapped_concrete_invariant_contexts() {
     let refinement_view =
         fsl_package::AnalysisView::operation_contract_refinement_view(&bare, &refinement_node)
             .expect("the admitted refinement view");
-    let package_refinement = fsl_replay::PackageRefinement::read_with_position_limit(
+    let package_refinement = fsl_replay::PackageRefinement::read(
         refinement_view,
         &bare,
         &input,
+        fsl_replay::OpenArgumentRows::Admit,
+    )
+    .expect("the package refinement reads");
+    let extents = fsl_analyze::analyze::document::simulation_extents(
+        refinement_view,
+        &input,
+        &package_refinement,
         u64::MAX,
     )
     .expect("the package refinement reads");
@@ -747,8 +754,8 @@ fn package_refinement_extent_includes_unmapped_concrete_invariant_contexts() {
     let unmapped_domain = model
         .population_domain_key(&unmapped_population)
         .expect("the population domain key");
-    let extent = package_refinement
-        .simulation_extent(0)
+    let extent = extents
+        .first()
         .expect("the initial generated occurrence extent");
     let fsl_semantics::family::ClaimExtent::Unbounded(domains) = extent else {
         panic!("the open invariant population makes the package extent unbounded: {extent:?}");

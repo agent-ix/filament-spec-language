@@ -665,7 +665,7 @@ impl ModelStateView {
     fn objects(&self) -> Vec<&str> {
         self.0.populations[&counters()]
             .keys()
-            .map(String::as_str)
+            .map(|key| key.as_ref())
             .collect()
     }
 }
@@ -1581,6 +1581,80 @@ fn expansion_leaves_its_inputs_unchanged() {
     assert_eq!(int_field(system.initial()[0].state(), "c1", "value"), "0");
 }
 
+#[trace("TC-473", "FR-120-AC-11")]
+#[test]
+fn candidate_writes_isolate_parent_and_siblings_and_share_unchanged_keys() {
+    use std::sync::Arc;
+
+    let mut world = world(vec![increment()], &clauses(&[CAN_INC, INC]));
+    let start = world.start("start", &[Obj("c1", 0, 0, None), Obj("c2", 0, 0, None)]);
+    let system = self::system(&world, vec![start], &["c1", "c2"], UNLIMITED);
+    let initial = system.initial();
+    let parent = &initial[0];
+    let parent_key = system
+        .state_key(
+            parent,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .expect("parent encodes");
+    let expansion = system.successors(parent).expect("both receivers expand");
+    // The declaration frame grants Counter.value across this population,
+    // so each receiver leaves the other object's value free to range.
+    assert!(expansion.findings.is_empty(), "{:?}", expansion.findings);
+    assert_eq!(expansion.successors.len(), 6);
+    let child_at = |first: &str, second: &str| {
+        &expansion
+            .successors
+            .iter()
+            .find(|(_, child)| {
+                int_field(child.state(), "c1", "value") == first
+                    && int_field(child.state(), "c2", "value") == second
+            })
+            .expect("the independently written state is a successor")
+            .1
+    };
+    let first = child_at("1", "0");
+    let sibling = child_at("0", "1");
+    for (child, changed, unchanged) in [(first, "c1", "c2"), (sibling, "c2", "c1")] {
+        assert_eq!(int_field(child.state(), changed, "value"), "1");
+        assert_eq!(int_field(child.state(), unchanged, "value"), "0");
+        assert!(!Arc::ptr_eq(
+            &parent.state().populations[&counters()][changed],
+            &child.state().populations[&counters()][changed]
+        ));
+        for object in ["c1", "c2"] {
+            let (parent_key, _) = parent.state().populations[&counters()]
+                .get_key_value(object)
+                .expect("parent key");
+            let (child_key, _) = child.state().populations[&counters()]
+                .get_key_value(object)
+                .expect("child key");
+            assert!(Arc::ptr_eq(parent_key, child_key));
+            assert_eq!(int_field(child.state(), object, "label"), "0");
+        }
+        assert_ne!(
+            system
+                .state_key(
+                    child,
+                    filament_semantic_value::identity_limits::IdentityLimits::default()
+                )
+                .expect("child encodes"),
+            parent_key
+        );
+    }
+    assert_eq!(int_field(parent.state(), "c1", "value"), "0");
+    assert_eq!(int_field(parent.state(), "c2", "value"), "0");
+    assert_eq!(
+        system
+            .state_key(
+                parent,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
+            .expect("parent memo remains valid"),
+        parent_key
+    );
+}
+
 /// FR-120-AC-12 (TC-473): the forms that read ambient state outside their
 /// anchor refuse at S3, so no package reaches the simulator.
 #[trace("TC-473", "FR-120-AC-12")]
@@ -2469,7 +2543,7 @@ fn bounded_raw_model_key_refuses_large_initial_and_post_state_growth() {
             .iter()
             .flat_map(|action| &action.draws)
             .flat_map(|draw| &draw.successors)
-            .any(|(_, post)| post.state().populations[&counters()].contains_key(&large)),
+            .any(|(_, post)| post.state().populations[&counters()].contains_key(large.as_str())),
         "ordinary semantic expansion must reach a genuinely larger post state"
     );
     let limit = small.storage * 2;

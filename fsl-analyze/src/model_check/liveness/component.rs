@@ -18,7 +18,7 @@
 
 use super::*;
 
-use fsl_eval::fairness::{is_live, Outcome as Found};
+use fsl_eval::fairness::{is_live, GraphView, Outcome as Found};
 use fsl_replay::{
     ClosureCertificate, Component, ComponentCertificate, ComponentWitness, ProductStateRef,
     Translation,
@@ -60,7 +60,7 @@ impl<S: LiveSubject> Run<'_, S> {
         let mut components = Vec::new();
         for (run, refs) in explored.iter().zip(&refs) {
             let graph = FairModel::graph(run, &identity)?;
-            let all: BTreeSet<Vertex> = graph.vertices().collect();
+            let all: BTreeSet<Vertex> = (0..graph.vertex_count()).map(Vertex::new).collect();
             let analyses = match analyze(&graph, &all, &constraints, self.cancel) {
                 Ok(analyses) => analyses,
                 Err(FairnessError::Cancelled) => {
@@ -125,7 +125,7 @@ impl<S: LiveSubject> Run<'_, S> {
             let edges = graph
                 .edges()
                 .iter()
-                .filter_map(|edge| match &edge.transition {
+                .filter_map(|edge| match graph.transition(edge)? {
                     ProductTransition::Model(transition) => Some(transition),
                     ProductTransition::TerminalStutter | ProductTransition::StutterClosure => None,
                 });
@@ -153,8 +153,8 @@ impl<S: LiveSubject> Run<'_, S> {
 
     /// `analyses` as FR-126 AC-18's component list: each component's states
     /// ascending, the components in topological order.
-    fn listed(
-        graph: &Graph,
+    fn listed<G: GraphView>(
+        graph: &G,
         analyses: &[Analysis],
         refs: &Refs,
     ) -> Result<Vec<Component>, ModelCheckRefusal> {
@@ -181,7 +181,7 @@ impl<S: LiveSubject> Run<'_, S> {
                         };
                         if target != index
                             && scope.contains(&edge.target)
-                            && is_live(edge, removed)
+                            && is_live(&edge, removed)
                             && successors[index].insert(target)
                         {
                             waiting[target] += 1;
@@ -219,8 +219,8 @@ impl<S: LiveSubject> Run<'_, S> {
         Ok(listed)
     }
 
-    fn component(
-        graph: &Graph,
+    fn component<G: GraphView>(
+        graph: &G,
         analysis: &Analysis,
         refs: &Refs,
     ) -> Result<Component, ModelCheckRefusal> {

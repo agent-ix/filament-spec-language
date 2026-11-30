@@ -329,7 +329,7 @@ impl ModelLetters for ReadOne {
             .state()
             .populations
             .get(&instance.population)
-            .and_then(|population| population.get(&instance.key))
+            .and_then(|population| population.get(instance.key.as_str()))
             .and_then(|object| object.fields.get(&field_key))
             .ok_or_else(|| {
                 AtomStop::Fault(InternalFault::new("tso-certificate", "missing-core-r1"))

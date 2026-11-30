@@ -1,0 +1,14 @@
+# l0: c.inflight=false c.late=false c.phase=0 c.retried=false
+# l1: c.inflight=false c.late=false c.phase=0 c.retried=true
+# l2: c.inflight=false c.late=true c.phase=0 c.retried=true
+system:oracle
+event:first
+event:second
+process:model
+clock:1:x
+location:model:l0{initial:  : invariant: x<=3}
+location:model:l1{invariant: x<=3}
+location:model:l2{invariant: x<=3 : labels: target}
+edge:model:l0:l1:first{provided: x>=2 : do: x=0}
+edge:model:l1:l2:second{provided: x<=1}
+edge:model:l2:l2:second{provided: x<=1}

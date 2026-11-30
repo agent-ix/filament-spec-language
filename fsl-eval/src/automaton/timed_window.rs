@@ -250,7 +250,7 @@ impl WindowClaim {
             .nodes()
             .iter()
             .enumerate()
-            .filter(|(_, node)| matches!(node, FormulaNode::Holds { .. }))
+            .filter(|(_, node)| matches!(node, FormulaNode::Holds))
             .filter_map(|(index, _)| formula.node_id(index))
             .collect();
         Ok(Self {
@@ -646,8 +646,8 @@ fn top(
     let mut recurse = |child: FormulaNodeId| top(formula, child, obligations);
     Ok(match form {
         FormulaNode::Constant(value) => Expr::Constant(*value),
-        FormulaNode::Holds { .. } => origin(obligations, Expr::Atom(node)),
-        FormulaNode::Aggregate { .. } => return Err(WindowRefusal::UnsupportedForm),
+        FormulaNode::Holds => origin(obligations, Expr::Atom(node)),
+        FormulaNode::Aggregate => return Err(WindowRefusal::UnsupportedForm),
         FormulaNode::Not(inner) => Expr::Not(Box::new(recurse(*inner)?)),
         FormulaNode::And(left, right) => {
             Expr::And(Box::new(recurse(*left)?), Box::new(recurse(*right)?))
@@ -756,8 +756,8 @@ fn state(formula: &CheckedFormula, node: FormulaNodeId) -> Result<Expr, WindowRe
     let recurse = |child: FormulaNodeId| state(formula, child);
     Ok(match form {
         FormulaNode::Constant(value) => Expr::Constant(*value),
-        FormulaNode::Holds { .. } => Expr::Atom(node),
-        FormulaNode::Aggregate { .. } => return Err(WindowRefusal::UnsupportedForm),
+        FormulaNode::Holds => Expr::Atom(node),
+        FormulaNode::Aggregate => return Err(WindowRefusal::UnsupportedForm),
         FormulaNode::Not(inner) => Expr::Not(Box::new(recurse(*inner)?)),
         FormulaNode::And(left, right) => {
             Expr::And(Box::new(recurse(*left)?), Box::new(recurse(*right)?))

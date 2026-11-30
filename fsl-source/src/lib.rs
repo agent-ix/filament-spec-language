@@ -437,6 +437,7 @@ pub struct QuireFence {
 /// verified against that source before a caller can translate diagnostic
 /// offsets. Other clause languages are intentionally omitted.
 #[implements("FR-355-AC-4", "FR-355-AC-5", "FR-355-AC-8")]
+#[ix_trace_rs::string_edge]
 pub fn extract_quire_fences(
     original: &Source,
     context: &SemanticContext,

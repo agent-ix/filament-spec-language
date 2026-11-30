@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-120: the complete initial-state domain over supplied population keys.
 
-use std::{collections::BTreeMap, rc::Rc};
+use std::{collections::BTreeMap, rc::Rc, sync::Arc};
 
 use crate::simulation::choice::{choose_integer, ChoicePoint};
 use filament_checked::key::DeclarationKey;
@@ -42,14 +42,14 @@ pub(super) fn basis(
                     )
                 })?;
             objects.insert(
-                key.clone(),
-                StateObject {
+                Arc::from(key.as_str()),
+                Arc::new(StateObject {
                     type_identity: type_identity.clone(),
                     fields: BTreeMap::new(),
-                },
+                }),
             );
         }
-        states.insert(population.key.clone(), objects);
+        states.insert(population.key.clone(), Arc::new(objects));
     }
     Ok(ModelSimState::restored(ModelState {
         populations: states,
@@ -83,7 +83,7 @@ fn prepared(system: &ModelSystem<'_>) -> Option<(ModelSimState, Vec<Field>)> {
         })
         .collect();
     for (population, objects) in &base.state().populations {
-        for (object, row) in objects {
+        for (object, row) in objects.iter() {
             for field in system.fields.get(&row.type_identity).into_iter().flatten() {
                 let ty = if field.optional {
                     ValueType::option(field.value_type.clone())
@@ -93,7 +93,7 @@ fn prepared(system: &ModelSystem<'_>) -> Option<(ModelSimState, Vec<Field>)> {
                 let values = system.value_domain(&ty, &references)?;
                 fields.push(Field {
                     population: population.clone(),
-                    object: object.clone(),
+                    object: object.to_string(),
                     field: field.key.clone(),
                     optional: field.optional,
                     values,
@@ -108,9 +108,7 @@ fn prepared(system: &ModelSystem<'_>) -> Option<(ModelSimState, Vec<Field>)> {
 fn assign(state: &mut ModelSimState, field: &Field, value: Value) -> Option<()> {
     let row = state
         .state_mut()
-        .populations
-        .get_mut(&field.population)?
-        .get_mut(&field.object)?;
+        .object_mut(&field.population, &field.object)?;
     if field.optional {
         let Value::Option(value) = value else {
             return None;
@@ -148,14 +146,15 @@ impl Recipe {
             } else {
                 value
             };
-            let object = self
-                .base
+            self.base
                 .state()
                 .populations
                 .get(&field.population)?
-                .get(&field.object)?;
+                .get(field.object.as_str())?;
             overrides
-                .entry(object as *const _ as usize)
+                .entry(field.population.clone())
+                .or_default()
+                .entry(field.object.clone())
                 .or_default()
                 .insert(field.field.clone(), value.clone());
         }
@@ -222,4 +221,85 @@ pub(super) fn draw(system: &ModelSystem<'_>, point: ChoicePoint) -> Option<Model
         index = quotient;
     }
     Some(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::simulation::model::ModelCheckInput;
+    use crate::simulation::sampled::world::{Model, World};
+    use crate::simulation::subject::InitialStateRefusal;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    #[test]
+    #[trace("FR-120-AC-37", "FR-126-AC-26")]
+    fn shared_object_storage_keeps_initial_assignments_and_budget_prefix_distinct() {
+        let package = "test/shared-initial-domain";
+        let world = World::new(&Model {
+            package,
+            object: "Cell",
+            population: "cells",
+            key: "a",
+            integers: vec![("Level", 0, 1)],
+            fields: vec![("value", format!("ix://{package}/Level"))],
+            operations: Vec::new(),
+            body: "invariant Safe using v on M::Cell at current { true }".to_owned(),
+            initial: json!({"value": {"integer": "0"}}),
+        })
+        .with_universe_keys(&["a", "b"]);
+        let mut request = world.request_input(ModelCheckInput::source(&world.package), 1_000);
+        request.initial.clear();
+        let mut system = ModelSystem::new_for_initial_domain(request).expect("initial domain");
+        let base = system.initial_base.first_mut().expect("skeletal base");
+        let objects = base
+            .state_mut()
+            .populations
+            .values_mut()
+            .next()
+            .expect("cells");
+        let shared = objects.get("a").expect("a").clone();
+        Arc::make_mut(objects).insert(Arc::<str>::from("b"), shared);
+        assert!(Arc::ptr_eq(&objects["a"], &objects["b"]));
+        let states: Vec<_> = system
+            .generated_initial_for_check(4, None)
+            .collect::<Result<_, _>>()
+            .expect("all four assignments fit");
+        let value = |state: &ModelSimState, key: &str| {
+            let objects = state.state().populations.values().next().expect("cells");
+            let Value::Integer(value) = objects[key].fields.values().next().expect("value") else {
+                panic!("integer value")
+            };
+            value.to_string()
+        };
+        assert_eq!(
+            states
+                .iter()
+                .map(|state| (value(state, "a"), value(state, "b")))
+                .collect::<Vec<_>>(),
+            [("0", "0"), ("0", "1"), ("1", "0"), ("1", "1")]
+                .map(|(a, b)| (a.to_owned(), b.to_owned()))
+        );
+        let limited: Vec<_> = system.generated_initial_for_check(3, None).collect();
+        assert_eq!(limited.len(), 4);
+        for (entry, full) in limited.iter().take(3).zip(&states) {
+            let state = entry.as_ref().expect("admitted prefix");
+            assert_eq!(
+                (value(state, "a"), value(state, "b")),
+                (value(full, "a"), value(full, "b"))
+            );
+        }
+        assert!(matches!(
+            limited.last(),
+            Some(Err(InitialStateRefusal::OverBudget(3)))
+        ));
+        let objects = system.initial_base[0]
+            .state()
+            .populations
+            .values()
+            .next()
+            .expect("base cells");
+        assert!(Arc::ptr_eq(&objects["a"], &objects["b"]));
+        assert!(objects["a"].fields.is_empty());
+    }
 }

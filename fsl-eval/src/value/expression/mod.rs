@@ -1916,8 +1916,8 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
     /// atom `atom` of the hyper clause `clause`, with slot `k` bound from
     /// `slots[k]`, one per [`filament_checked::model::hyper::CheckedHyperClause::atom_slots`] entry. Each model
     /// read observes the component environment `components[r]`, `r` being the
-    /// component that [`filament_checked::model::hyper::CheckedHyperClause::component_reads`] records for the
-    /// read. A slot bound `HyperSlot::Absent` reads as the absent-key reading
+    /// component recorded for the read by the checked hyper-clause's
+    /// component environment. A slot bound `HyperSlot::Absent` reads as the absent-key reading
     /// of FR-125 Instancing; any number of slots may be absent.
     ///
     /// A `slots` or `components` of the wrong length, or a node that is no

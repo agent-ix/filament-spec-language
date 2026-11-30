@@ -519,7 +519,9 @@ fn find_declared<'a>(request: &ModelSimulationRequest<'a>, name: &str) -> Option
         }
         AnalysisView::refinement(bare, &node.node_id)
             .ok()
-            .and_then(|view| PackageRefinement::read(view, bare, owner).ok())
+            .and_then(|view| {
+                PackageRefinement::read(view, bare, owner, crate::OpenArgumentRows::Refuse).ok()
+            })
             .map(|refinement| Declared::Package(owner, refinement))
     })
 }

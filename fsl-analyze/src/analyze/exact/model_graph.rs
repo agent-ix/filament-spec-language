@@ -381,16 +381,6 @@ pub(super) fn build(
             choices.push(choice);
         }
         reading.reserve(scope, entry)?;
-        // The scheduled action of each choice, retained beside the state.
-        let hints = choices
-            .len()
-            .saturating_mul(std::mem::size_of::<Option<fsl_replay::Schedule>>())
-            .saturating_add(std::mem::size_of::<(
-                fsl_replay::ProbabilityProductKey,
-                Vec<Option<fsl_replay::Schedule>>,
-            )>())
-            .saturating_add(key.len());
-        reading.reserve(scope, hints)?;
         states.insert(key, Node { terminal, choices });
     }
     Ok(Graph {

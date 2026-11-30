@@ -8,8 +8,8 @@
 //! (FR-487); these tests' letter still reads each atom from its source text
 //! over the components' observations, as it did before the lowering.
 
-use filament_exact::{Cancel, CancelCause, LimitKind, Meter, ScalarLimits, Undefined};
 use filament_checked::model::temporal::FormulaNodeId;
+use filament_exact::{Cancel, CancelCause, LimitKind, Meter, ScalarLimits, Undefined};
 use fsl_eval::smt::{MonitorTable, SmtEncodingLimits};
 use fsl_eval::temporal::{
     evaluate_projected_prefix, evaluate_tuple, AtomReading, ComponentPosition, ComponentTrace,
@@ -190,11 +190,7 @@ impl TupleLetters for Letters<'_> {
             components.iter().map(|c| c.stutter).collect(),
         ));
         let Some(FormulaNode::Holds { span }) =
-            self.fixture
-                .source_clause
-                .body()
-                .nodes()
-                .get(atom.index())
+            self.fixture.source_clause.body().nodes().get(atom.index())
         else {
             panic!("the letter reads only holds atoms");
         };

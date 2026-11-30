@@ -224,7 +224,7 @@ fn an_initial_snapshot_admits_into_typed_objects_and_its_initialization_anchor()
     );
     let objects = &state.populations[&population_key()];
     assert_eq!(
-        objects.keys().map(String::as_str).collect::<Vec<_>>(),
+        objects.keys().map(|key| key.as_ref()).collect::<Vec<_>>(),
         ["a", "b"]
     );
     let a = &objects["a"];
@@ -421,9 +421,7 @@ fn a_changed_state_observes_its_changed_field() {
     let (mut state, _) =
         admit(&fixture, "current", initial_anchor(), true, two_objects()).expect("admits");
     state
-        .populations
-        .get_mut(&population_key())
-        .and_then(|objects| objects.get_mut("a"))
+        .object_mut(&population_key(), "a")
         .expect("a")
         .fields
         .insert(field("versionNumber"), integer(5));
@@ -455,9 +453,7 @@ fn a_state_that_lacks_a_required_field_has_no_observation() {
     let (mut state, _) =
         admit(&fixture, "current", initial_anchor(), true, two_objects()).expect("admits");
     state
-        .populations
-        .get_mut(&population_key())
-        .and_then(|objects| objects.get_mut("a"))
+        .object_mut(&population_key(), "a")
         .expect("a")
         .fields
         .clear();
