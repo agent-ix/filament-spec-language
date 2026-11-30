@@ -3,7 +3,7 @@
 
 use fsl_semantics::check::ClockOp;
 use ix_trace_rs::implements;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::ObjectReference;
 use filament_semantic_value::catalog::Category;
@@ -13,7 +13,7 @@ use fsl_eval::simulation::model::{
     TimedSystem,
 };
 use fsl_eval::simulation::{StateKey, TransitionSystem};
-use fsl_route::deadlock::{ItemObligation, ObligationKind};
+use fsl_route::deadlock::ObligationKind;
 use fsl_semantics::check::{
     CheckedStateGraphClaim, CheckedStatePredicate, PredicateRole, StateGraphForm,
 };
@@ -32,8 +32,9 @@ use crate::model_check::replay::{
     fault, handoff_identities_refusal, handoff_join_refusal, refused, ModelTraceRefusal,
 };
 use crate::model_check::replay::{ModelTraceSubject, TimedReplay};
-use crate::model_check::state_graph::{GraphEvidence, ModelPath, TrapClosure, WitnessPath};
-use crate::model_check::subject_identity::SubjectIdentity;
+use crate::model_check::state_graph::{
+    GraphEvidence, GraphEvidenceEnvelope, ModelPath, TrapClosure, WitnessPath,
+};
 use crate::request::{ReplayRequest, ReplayRequestWire};
 use crate::result::{DisagreementCause, Verdict};
 use crate::witness::ReplaySource;
@@ -199,11 +200,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
     };
     let system = ModelSystem::new(simulation.clone()).map_err(ReplayRefusal::Admission)?;
     if claim.is_some() {
-        admit_subject_part(
-            envelope.subject_obligation(),
-            envelope.occurrence_key(),
-            &simulation,
-        )?;
+        admit_subject_part(envelope, &simulation)?;
         admit_graph_reading(
             !simulation.input.time_sources.is_empty(),
             subject.timed.as_ref(),
@@ -442,11 +439,7 @@ pub fn replay_model_graph_from_package(
         emit: caller.spine.package.emit().with_read(caller.spine.imports),
     };
     let system = ModelSystem::new(simulation.clone()).map_err(ReplayRefusal::Admission)?;
-    admit_subject_part(
-        envelope.subject_obligation(),
-        envelope.occurrence_key(),
-        &simulation,
-    )?;
+    admit_subject_part(envelope, &simulation)?;
     admit_graph_reading(
         !input.input().time_sources.is_empty(),
         subject.timed.as_ref(),
@@ -526,15 +519,37 @@ pub(super) type Position = (ModelSimState, StateKey);
 
 /// A state-graph envelope's subject part names the claim's occurrence and the
 /// subject the replay rebuilds, so evidence over one subject is never read as
-/// evidence over another.
+/// evidence over another. The initial states, universes and packages are
+/// derived here from the replay's own input, apart from the producer's
+/// derivation (FR-1051); proof bounds are no replay input.
 #[implements("FR-170-AC-11")]
 fn admit_subject_part(
-    part: &ItemObligation<SubjectIdentity>,
-    occurrence: &fsl_foundation::source::provenance::OccurrenceKey,
+    envelope: &GraphEvidenceEnvelope,
     simulation: &ModelSimulationRequest<'_>,
 ) -> Result<(), ReplayRefusal> {
-    if part.kind != ObligationKind::StateGraphAuthored(occurrence.clone())
-        || !part.subject.is_replayed_by(simulation)
+    let part = envelope.subject_obligation();
+    let initial: BTreeSet<_> = simulation
+        .initial
+        .iter()
+        .map(|document| (document.authority.clone(), document.identity.clone()))
+        .collect();
+    let mut universes = BTreeMap::new();
+    for universe in &simulation.universes {
+        universes
+            .entry(universe.population.clone())
+            .or_insert_with(Vec::new)
+            .extend(universe.keys.iter().cloned());
+    }
+    let packages: BTreeSet<_> = simulation
+        .input
+        .model_selections
+        .iter()
+        .map(|selection| selection.identity.clone())
+        .collect();
+    if part.kind != ObligationKind::StateGraphAuthored(envelope.occurrence_key().clone())
+        || *part.subject.initial_labels() != initial
+        || *part.subject.universes() != universes
+        || *part.subject.packages() != packages
     {
         return Err(ReplayRefusal::ModelGraphMismatch {
             member: "obligation_identity",

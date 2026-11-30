@@ -675,7 +675,7 @@ impl DocumentLocus {
             node: NodeId(node.clone()),
             occurrence: DocumentOccurrence {
                 role: origin.role().to_string(),
-                ordinal: u64::from(origin.ordinal()),
+                ordinal: origin.ordinal(),
             },
         }
     }

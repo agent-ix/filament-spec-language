@@ -184,7 +184,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     shared("S-5", "fsl_eval::hyper::product::HyperKey", 4),
     shared("S-5", "fsl_eval::hyper::product::HyperProduct", 7),
     shared("S-5", "fsl_eval::hyper::product::HyperProduct::new", 2),
-    shared("S-5", "fsl_eval::hyper::product::HyperState", 16),
+    shared("S-5", "fsl_eval::hyper::product::HyperState", 15),
     shared("S-5", "fsl_eval::hyper::product::HyperTransition", 11),
     shared("S-5", "fsl_eval::hyper::product::Property", 18),
     shared("S-5", "fsl_eval::hyper::projected::ProjectedInputs", 2),

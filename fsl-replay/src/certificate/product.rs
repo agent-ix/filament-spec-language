@@ -1454,28 +1454,22 @@ fn fairness_graph(
         )
             .map_err(|_| ProductClosureRefusal::Recompute("witness-acceptance"))?;
     } else if matches!(clause.form(), Some(HyperForm::Universal)) {
-        if automaton.acceptance_set_count() == 0 {
-            graph
-                .add_acceptance_set(
-                    members
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, (_, property, _))| matches!(property, Property::After(_)))
-                        .map(|(index, _)| vertices[index]),
-                )
-                .map_err(|_| ProductClosureRefusal::Recompute("live-acceptance"))?;
-        }
-        for set in 0..automaton.acceptance_set_count() {
+        // Without an acceptance set of the automaton, every live member is
+        // accepting.
+        let sets = automaton.acceptance_set_count();
+        for set in 0..sets.max(1) {
             graph.add_acceptance_set(
                 members
                     .iter()
                     .enumerate()
                     .filter(|(_, (_, property, _))| {
-                        matches!(property, Property::After(at) if automaton.is_accepting_in(set, *at))
+                        matches!(property, Property::After(at) if sets == 0 || automaton.is_accepting_in(set, *at))
                     })
                     .map(|(index, _)| vertices[index]),
             )
-                .map_err(|_| ProductClosureRefusal::Recompute("automaton-acceptance"))?;
+                .map_err(|_| ProductClosureRefusal::Recompute(
+                    if sets == 0 { "live-acceptance" } else { "automaton-acceptance" },
+                ))?;
         }
     }
     Ok((graph, constraints))

@@ -112,7 +112,7 @@ pub struct HyperState {
 /// Compact data retained by EN-1 after releasing a product state's live model
 /// components. The witness/property payload remains exact, including partner
 /// provenance needed for counterexample reconstruction. The property key is
-/// not retained: [`Self::restore`] derives it again from the product's
+/// not retained: `restore` derives it again from the product's
 /// automaton.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HyperReconstruction {

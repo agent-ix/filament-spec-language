@@ -137,11 +137,8 @@ where
         }
         Ok::<(), String>(())
     })();
-    let cleanup = if temp.close().is_ok() {
-        "passed"
-    } else {
-        "failed"
-    };
+    let cleaned = temp.close().is_ok();
+    let cleanup = if cleaned { "passed" } else { "failed" };
     let mut report = lines.join("\n");
     if !report.is_empty() {
         report.push('\n');
@@ -150,7 +147,7 @@ where
         "step 7 (temporary directory cleanup): {cleanup}\n"
     ));
     match result {
-        Ok(()) if cleanup == "passed" => Outcome {
+        Ok(()) if cleaned => Outcome {
             stdout: report,
             code: 0,
         },
@@ -273,6 +270,43 @@ fn repository_alias_only(path: &Path) -> Result<bool, String> {
         && aliases.get("xtask").and_then(toml::Value::as_str) == Some("run --locked -p xtask --"))
 }
 
+/// Where Cargo says a package comes from, when step 4 accepts it.
+enum PackageSource<'a> {
+    /// A path package, which must lie inside the clone.
+    Path,
+    CratesIo,
+    AgentIxGit {
+        url: &'a str,
+        revision: &'a str,
+    },
+}
+
+/// Converts the `source` member of one `cargo metadata` package.
+#[implements("NFR-017-AC-1", "NFR-017-AC-3")]
+#[ix_trace_rs::string_edge]
+fn package_source<'a>(name: &str, source: Option<&'a str>) -> Result<PackageSource<'a>, String> {
+    let Some(source) = source else {
+        return Ok(PackageSource::Path);
+    };
+    if source.starts_with("registry+") {
+        if source == "registry+https://github.com/rust-lang/crates.io-index" {
+            return Ok(PackageSource::CratesIo);
+        }
+        return Err(format!("package {name} uses non-crates.io source {source}"));
+    }
+    let url = source
+        .strip_prefix("git+")
+        .and_then(|value| value.split('?').next())
+        .ok_or_else(|| format!("package {name} uses unsupported source {source}"))?;
+    if !url.starts_with("https://github.com/agent-ix/") {
+        return Err(format!("package {name} uses non-agent-ix git source {url}"));
+    }
+    let revision = source
+        .rsplit_once('#')
+        .map_or("unknown revision", |(_, revision)| revision);
+    Ok(PackageSource::AgentIxGit { url, revision })
+}
+
 #[implements("NFR-017-AC-1", "NFR-017-AC-3")]
 fn check_sources(clone: &Path, metadata: &[u8]) -> Result<String, String> {
     let value: serde_json::Value = serde_json::from_slice(metadata)
@@ -292,54 +326,35 @@ fn check_sources(clone: &Path, metadata: &[u8]) -> Result<String, String> {
         let manifest = package["manifest_path"]
             .as_str()
             .ok_or_else(|| format!("metadata package {name} has no manifest path"))?;
-        let source = package["source"].as_str();
-        if source.is_none() {
-            let path = Path::new(manifest)
-                .canonicalize()
-                .map_err(|error| format!("cannot resolve {name} manifest: {error}"))?;
-            if !path.starts_with(&root) {
-                return Err(format!(
-                    "path dependency {name} is outside the clone: {}",
-                    path.display()
-                ));
+        match package_source(name, package["source"].as_str())? {
+            PackageSource::Path => {
+                let path = Path::new(manifest)
+                    .canonicalize()
+                    .map_err(|error| format!("cannot resolve {name} manifest: {error}"))?;
+                if !path.starts_with(&root) {
+                    return Err(format!(
+                        "path dependency {name} is outside the clone: {}",
+                        path.display()
+                    ));
+                }
             }
-            checked += 1;
-            continue;
-        }
-        let source = source.unwrap_or_default();
-        if source.starts_with("registry+") {
-            if source == "registry+https://github.com/rust-lang/crates.io-index" {
-                checked += 1;
-                continue;
-            }
-            return Err(format!("package {name} uses non-crates.io source {source}"));
-        }
-        let git_url = source
-            .strip_prefix("git+")
-            .and_then(|value| value.split('?').next())
-            .ok_or_else(|| format!("package {name} uses unsupported source {source}"))?;
-        if !git_url.starts_with("https://github.com/agent-ix/") {
-            return Err(format!(
-                "package {name} uses non-agent-ix git source {git_url}"
-            ));
-        }
-        if anonymously_checked.insert(git_url.to_owned()) {
-            let revision = source
-                .rsplit_once('#')
-                .map(|(_, revision)| revision)
-                .unwrap_or("unknown revision");
-            let output = Command::new("git")
-                .args(["-c", "credential.helper=", "ls-remote", git_url, "HEAD"])
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_TERMINAL_PROMPT", "0")
-                .stdin(Stdio::null())
-                .output()
-                .map_err(|error| format!("cannot check anonymous source {git_url}: {error}"))?;
-            if !output.status.success() || output.stdout.is_empty() {
-                return Err(format!(
-                    "package {name} revision {revision} is not anonymously readable at {git_url}"
-                ));
+            PackageSource::CratesIo => {}
+            PackageSource::AgentIxGit { url, revision } => {
+                if anonymously_checked.insert(url.to_owned()) {
+                    let output = Command::new("git")
+                        .args(["-c", "credential.helper=", "ls-remote", url, "HEAD"])
+                        .env("GIT_CONFIG_NOSYSTEM", "1")
+                        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                        .env("GIT_TERMINAL_PROMPT", "0")
+                        .stdin(Stdio::null())
+                        .output()
+                        .map_err(|error| format!("cannot check anonymous source {url}: {error}"))?;
+                    if !output.status.success() || output.stdout.is_empty() {
+                        return Err(format!(
+                            "package {name} revision {revision} is not anonymously readable at {url}"
+                        ));
+                    }
+                }
             }
         }
         checked += 1;
