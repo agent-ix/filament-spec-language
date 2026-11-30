@@ -71,6 +71,7 @@ pub(crate) const ELAPSED_REWARD: &str = "qsl_elapsed_time";
 #[implements("FR-204-AC-1")]
 #[implements("FR-125-AC-9")]
 #[implements("FR-940-AC-39")]
+#[implements("FR-498-AC-3")]
 pub(super) fn build<'s, 'a>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
@@ -166,7 +167,21 @@ pub(super) fn build<'s, 'a>(
         window_reward,
         step_weights: None,
     };
-    builder.run()
+    let built = builder.run()?;
+    // FSpec FR-421 "Admitted forms" decides no long-run fraction over a timed
+    // subject. Its product is walked only so that an undefined read it reaches
+    // settles first (FR-196-AC-21); a walk that reaches none is the form's
+    // `TimedFormShape` refusal (FR-498-AC-3).
+    if matches!(claim.form, ProbForm::LongRunFraction { .. })
+        && matches!(built, ProbBuild::Built(_))
+    {
+        return Err(ProductRefusal::TimedFormShape {
+            span: claim.span,
+            claim: claim.occurrence().cloned(),
+            member: claim.timed_form_member_path(),
+        });
+    }
+    Ok(built)
 }
 
 /// A free identity resolved immediately under the existing workload rule.
