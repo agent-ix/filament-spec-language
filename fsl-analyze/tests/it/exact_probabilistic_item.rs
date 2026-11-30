@@ -222,18 +222,22 @@ fn assert_work_limit(record: &fsl_analyze::analyze::AnalyzeRecord, bound: u64) {
 }
 
 // Hand-counted fixed work totals from the deterministic Coin charge paths:
-// AC-29 P=14,364/Cprod=5,129. Certificate production charges one work unit
+// AC-29 P=14,364/Cprod=5,131. Certificate production charges one work unit
 // per byte of each model key it encodes, plus one (fsl-replay key.rs
 // `budget.work(model_bytes.len() + 1)`), and the Coin model's key text carries
 // the read form of its field read. FSpec FR-322-AC-546 spells that read form
 // `bare`, which is 4 bytes where the earlier spelling `false` was 5, so the
-// hand count is 5,130 - 1 = 5,129; AC-30 Ccheck=4; AC-31 Wprod=7; AC-32 Wreplay=8;
+// key count is 5,130 - 1 = 5,129. FR-203 "Certificate-production charges"
+// adds one unit for each state and each document row the bounded document
+// takes up: `always[0,0]` decides the initial state, so the product has one
+// state and the certificate one row, 5,129 + 1 + 1 = 5,131; AC-30 Ccheck=4;
+// AC-31 Wprod=7; AC-32 Wreplay=8;
 // AC-33 P=35,976/R=52/materialization=2/replay=7. Checkpoints verify these
 // totals; the tests use these constants, never totals measured from a run.
 #[cfg(feature = "test-support")]
 const COIN_PRODUCT_WORK: u64 = 14_364;
 #[cfg(feature = "test-support")]
-const COIN_CERTIFICATE_PRODUCTION_WORK: u64 = 5_129;
+const COIN_CERTIFICATE_PRODUCTION_WORK: u64 = 5_131;
 #[cfg(feature = "test-support")]
 const COIN_CERTIFICATE_CHECK_WORK: u64 = 4;
 #[cfg(feature = "test-support")]
