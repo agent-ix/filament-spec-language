@@ -195,7 +195,7 @@ fn enumeration_references_are_checked_against_the_bundle() {
 #[trace("TC-901", "FR-355-AC-4")]
 fn multiline_refusal_maps_through_lf_and_crlf_source_maps() {
     for crlf in [false, true] {
-        let source = account(&[("broken", "true and\n  present(self.verified)")], crlf);
+        let source = account(&[("broken", "true implies\n  self.account_id")], crlf);
         let original = String::from_utf8(source.bytes.clone()).expect("fixture utf-8");
         let report = run(
             &inventory(source, None),
@@ -213,7 +213,7 @@ fn multiline_refusal_maps_through_lf_and_crlf_source_maps() {
         assert_eq!(file, "spec/functional/account.md");
         assert_eq!(
             span.start.line,
-            original[..original.find("present(").unwrap()]
+            original[..original.find("self.account_id").unwrap()]
                 .matches('\n')
                 .count()
                 + 1,
@@ -271,11 +271,9 @@ fn inventory_extraction_and_check_limits_are_whole_operation_failures() {
         .expect("fixture utf-8")
         .replace("object: entity", "object: gadget")
         .into_bytes();
-    let extraction = run(
-        &inventory(repeated, None),
-        CheckLimits::default(),
-        &Cancel::new(),
-    );
+    let mut extraction_entries = inventory(account(&clauses(), false), None);
+    extraction_entries.push(repeated);
+    let extraction = run(&extraction_entries, CheckLimits::default(), &Cancel::new());
     assert!(
         matches!(
             &extraction,

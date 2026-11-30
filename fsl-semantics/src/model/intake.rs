@@ -426,7 +426,7 @@ pub struct InventoryArtifact {
 /// explicit caller inputs; no bundle directory or ambient module search is
 /// consulted. The resulting package is admitted through FR-056's existing
 /// `package_input` path.
-#[implements("FR-355-AC-1", "FR-355-AC-5")]
+#[implements("FR-355-AC-1", "FR-355-AC-2", "FR-355-AC-3", "FR-355-AC-5")]
 pub fn package_input_from_inventory(
     root: &Path,
     inventory: &[ArtifactInput<'_>],
@@ -477,11 +477,17 @@ pub fn package_input_from_inventory(
     let resolutions = resolve(&lowering_bundle, &extractions);
     let limits = agent_ix_extraction_frontend::Limits::declared()
         .map_err(InventoryPackageFailure::Limits)?;
-    let lowered = lower_bundle(&lowering_bundle, &extractions, &resolutions, &limits);
+    let mut lowered = lower_bundle(&lowering_bundle, &extractions, &resolutions, &limits);
     let mut diagnostics = extractions.diagnostics;
     diagnostics.extend(lowered.diagnostics);
     if is_blocked(&diagnostics) {
         return Err(InventoryPackageFailure::Lowering(diagnostics));
+    }
+    // The Quire fence operation checks each extracted body independently.
+    // Keeping FCD's artifact-level clauses here would make each synthetic
+    // invariant selection parse unrelated original clause bodies first.
+    for definition in &mut lowered.types {
+        definition.clauses = None;
     }
     let manifests: Vec<_> = lowering_bundle
         .semantic_modules()
