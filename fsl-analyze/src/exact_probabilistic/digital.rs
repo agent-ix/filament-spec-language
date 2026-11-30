@@ -2845,7 +2845,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// then the steps whose post-states read `letters`, each weighed by its
     /// own reward in `weights`, then entry into the idle tail where `reached`
     /// enters it (FR-920's monitor rules). A pure delay reads no position.
-    #[implements("FR-204-AC-27")]
+    #[implements("FR-204-AC-27", "FR-875-AC-9")]
     fn window_after(
         &self,
         source: &DState,
@@ -2886,14 +2886,22 @@ impl<'c> Builder<'_, '_, 'c> {
         } else {
             letters
         };
-        let weights = weights.unwrap_or(&[]);
-        if steps.len() != weights.len() {
-            return Err(fault("each-window-step-has-its-reward").into());
-        }
-        for (truths, weight) in steps.iter().zip(weights) {
-            window
-                .measure
-                .step(&mut state, weight, window.reading(truths));
+        if let Some(weights) = weights {
+            if steps.len() != weights.len() {
+                return Err(fault("each-window-step-has-its-reward").into());
+            }
+            for (truths, weight) in steps.iter().zip(weights) {
+                window
+                    .measure
+                    .step(&mut state, weight, window.reading(truths));
+            }
+        } else {
+            let no_reward = zero();
+            for truths in steps {
+                window
+                    .measure
+                    .step(&mut state, &no_reward, window.reading(truths));
+            }
         }
         if reached.tail == Tail::IdleDelayed && source.tail == Tail::Running {
             window.measure.enter_tail(&mut state);
