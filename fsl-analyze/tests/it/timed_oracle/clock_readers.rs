@@ -437,7 +437,7 @@ fn a_clock_start_measure_that_differs_between_completions_is_not_stochastic() {
 ///   1 against `<= 0.5`, rejected.
 /// - T9: `phase = 1` until `x >= 2 ms`: the window starts at 1 ms and `B`
 ///   can still hold in it, at a stutter from 2 ms: undecided.
-#[trace("TC-709")]
+#[trace("TC-709", "FR-254-AC-12")]
 #[test]
 fn clock_reading_elapsed_measures_read_over_every_completion() {
     let world = wake();
@@ -651,7 +651,7 @@ fn a_clock_start_steps_measure_reads_only_inside_its_window() {
 ///   false and 1 ms to 4 ms true: 3/4, rejected.
 /// - `weighted by cost`: a stutter weighs 0, so the value is `go`'s weight on
 ///   the first position, where `x >= 2 ms` is false: 0, accepted.
-#[trace("TC-709")]
+#[trace("TC-709", "FR-254-AC-12")]
 #[test]
 fn clock_reading_fractions_read_their_tail_truth() {
     let world = wake();
