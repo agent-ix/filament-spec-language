@@ -4858,14 +4858,6 @@ enum Status {
         remainder: &'static str,
         owner: &'static str,
     },
-    /// The compiler disagrees with the row: `source` is refused with `code`
-    /// and `cause` today.
-    Deviation {
-        source: &'static str,
-        code: &'static str,
-        cause: &'static str,
-        owner: &'static str,
-    },
     /// No test runs the row.
     NotRun {
         reason: &'static str,
@@ -5635,26 +5627,6 @@ fn every_published_vector_has_an_explicit_source_qualification_status() {
                 );
                 failures.extend(missing_evidence(&identity, evidence));
                 short.push(format!("{identity} partial [{owner}]: {remainder}"));
-            }
-            Some(Status::Deviation {
-                source,
-                code,
-                cause,
-                owner,
-            }) => {
-                assert!(!runs_here, "{identity}: a deviating row has an adapter");
-                let recorded = Expected::Refused {
-                    code: (*code).to_owned(),
-                    cause: Some((*cause).to_owned()),
-                };
-                let probe = program((*source).to_owned(), recorded);
-                let actual = observed(&probe).result;
-                if actual != probe.expected {
-                    failures.push(format!(
-                        "{identity}: the recorded deviation no longer occurs: {actual:?}"
-                    ));
-                }
-                short.push(format!("{identity} deviates [{owner}]"));
             }
             Some(Status::NotRun { reason, owner }) => {
                 assert!(!runs_here, "{identity}: a row not run has an adapter");
