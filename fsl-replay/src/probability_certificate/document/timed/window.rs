@@ -1140,7 +1140,9 @@ pub(in crate::probability_certificate) fn replay(
         route,
         grid: scale,
         bound: measure.watch.query.horizon,
-        steps: super::run::steps_watch(claim),
+        // The window monitor is already checked as part of each priced key;
+        // `run`'s `StepsWatch` is a different monitor member.
+        steps: None,
     };
     if !super::run::paths_run(&subject, witness, &kept, cancel, &mut meter)
         .map_err(from_document)?
