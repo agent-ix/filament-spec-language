@@ -381,7 +381,10 @@ fn a_state_and_its_swapped_image_canonicalise_equal() {
         canonical_symbolic_state(&timed, &group, second.post(), &image).expect("canonical");
     let key = |state| {
         system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("a key")
             .0
     };

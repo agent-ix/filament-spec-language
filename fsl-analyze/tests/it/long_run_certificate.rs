@@ -50,11 +50,11 @@ fn scheduler_long_run_dense_working_bytes_limit_settles_incomplete() {
 }
 
 fn assert_long_run_dense_limit(name: &str) {
+    use filament_semantic_value::identity_limits::IdentityLimits;
     use fsl_analyze::exact_probabilistic::{
         build_product_with_key_budget, decide_long_run_mdp, decide_long_run_workload, ProbBuild,
         UnboundedError, UnboundedObjective,
     };
-    use fsl_foundation::IdentityLimits;
     use fsl_replay::ProbabilityKeyAdmission;
 
     const PACKAGE: &str = "test/longrun-dense";
@@ -1124,7 +1124,10 @@ fn product_key(
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let binding = claim_binding(&system, world.claim(name)).unwrap().unwrap();
     let raw = system
-        .state_key(state, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .unwrap()
         .0;
     fsl_replay::ProbabilityProductKey::for_model_state(Some(&binding.reference), &raw).unwrap()

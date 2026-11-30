@@ -178,11 +178,11 @@ fn decimal_timed_magnitude_builds_and_invalid_meanings_refuse_only_at_s3() {
     for (formula, expected_reason) in [
         (
             "eventually(2 ms, 2 ms] holds(true)",
-            fsl_foundation::bound::InvalidTimedInterval::EmptyOpenEnd,
+            filament_semantic_value::bound::InvalidTimedInterval::EmptyOpenEnd,
         ),
         (
             "eventually[3 ms, 2 ms] holds(true)",
-            fsl_foundation::bound::InvalidTimedInterval::Inverted,
+            filament_semantic_value::bound::InvalidTimedInterval::Inverted,
         ),
     ] {
         let text = source(formula);

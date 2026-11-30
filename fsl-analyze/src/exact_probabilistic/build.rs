@@ -3,10 +3,10 @@
 //! "Behavior"): the product, its state numbering and its edge order are
 //! functions of the subject, the claim and the limits.
 
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{
     ModelKeyBudget, ModelKeyError, ModelKeyExpansionError, UndecidedSuccessor,
 };
-use fsl_foundation::IdentityLimits;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -14,6 +14,7 @@ use filament_exact::{
     Cancel, Identifier, Integer, ObjectReference, Rational, Value, ValueType, WorkScope,
 };
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{AutomatonError, Monitor, PropertyAutomaton};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{
@@ -24,7 +25,6 @@ use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_replay::ModelCheckLimit;
 use fsl_semantics::check::{CheckedPredicate, Workload};
 use ix_trace_rs::implements;
@@ -433,7 +433,7 @@ mod tests {
         assert_eq!(actual, span);
 
         // The plan path carries the selected claim's identity.
-        let key = fsl_foundation::source::provenance::OccurrenceKey::generated(
+        let key = filament_semantic_value::provenance::OccurrenceKey::generated(
             filament_exact::NodeKey::new(
                 "p",
                 vec![filament_exact::PathSegment::Text("k".into())],
@@ -922,7 +922,10 @@ impl Builder<'_, '_, '_, '_> {
                 .map_err(Halt::Key),
             None => self
                 .system
-                .state_key(state, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map(|(bytes, _)| bytes)
                 .map_err(|_| fault("state-key-encodes").into()),
         }
@@ -954,7 +957,10 @@ impl Builder<'_, '_, '_, '_> {
         } else {
             let (model, key) = self
                 .system
-                .state_key(state, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map_err(|_| fault("state-key-encodes"))?;
             (model, Some(key))
         };
@@ -1163,6 +1169,7 @@ impl Builder<'_, '_, '_, '_> {
                 action: step.action.clone(),
                 draw: step.draw.clone(),
                 probability: step.probability.clone(),
+                elapsed: Rational::from_integer(Integer::zero()),
                 target: Box::new(key.clone()),
                 resolved: None,
             })
@@ -1171,9 +1178,11 @@ impl Builder<'_, '_, '_, '_> {
         let mut chosen = resolved;
         let mut cursor = parent;
         let mut initial = initial;
+        let mut initial_key = None;
         while let Some(at) = cursor {
             initial = self.nodes[at].initial;
             let Some((before, taken)) = &self.nodes[at].parent else {
+                initial_key = Some(self.nodes[at].key.clone());
                 break;
             };
             match taken {
@@ -1183,6 +1192,7 @@ impl Builder<'_, '_, '_, '_> {
                         action: taken.action.clone(),
                         draw: taken.draw.clone(),
                         probability: taken.probability.clone(),
+                        elapsed: Rational::from_integer(Integer::zero()),
                         target: Box::new(
                             resolution
                                 .clone()
@@ -1198,6 +1208,7 @@ impl Builder<'_, '_, '_, '_> {
             cursor = Some(*before);
         }
         steps.reverse();
+        let initial_key = initial_key.unwrap_or_else(|| key.clone());
         let probability = steps
             .iter()
             .fold(Rational::from_integer(Integer::one()), |total, step| {
@@ -1205,6 +1216,7 @@ impl Builder<'_, '_, '_, '_> {
             });
         Halt::Undefined(Box::new(UndefinedPath {
             initial,
+            initial_key: Box::new(initial_key),
             binding: key.binding.clone(),
             position: u64::try_from(steps.len()).unwrap_or(u64::MAX),
             steps,
@@ -1447,6 +1459,7 @@ impl Builder<'_, '_, '_, '_> {
     /// The undefined path to the contract conjunction found at swept state
     /// `last`: the path to decided node `root`, then the model steps the
     /// sweep took, which carry the decided control unchanged.
+    #[implements("FR-196-AC-21")]
     fn swept_path(
         &self,
         root: usize,
@@ -1480,6 +1493,7 @@ impl Builder<'_, '_, '_, '_> {
                 action: taken.action,
                 draw: taken.draw,
                 probability: taken.probability,
+                elapsed: Rational::from_integer(Integer::zero()),
                 target: Box::new(target),
                 resolved: None,
             });

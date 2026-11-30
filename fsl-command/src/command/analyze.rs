@@ -1550,7 +1550,7 @@ fn witness_refusal(file: &str, cause: &str, detail: &str) -> RunCause {
 fn read_memory(
     entries: &[serde_json::Value],
 ) -> Result<Vec<fsl_eval::simulation::protocol::MemorySelection>> {
-    use fsl_foundation::MemoryModelName;
+    use filament_semantic_value::memory::MemoryModelName;
 
     entries
         .iter()

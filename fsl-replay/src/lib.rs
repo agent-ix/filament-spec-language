@@ -156,7 +156,7 @@ pub use build_inventory::{
     build_inventory, Advertisement, Application, BuildInventory, Consumer, Family, Profile,
 };
 pub use call_replay_context::{
-    run_with_replay_context, CallReplayContext, PackageId, RunWithReplayContext,
+    run_with_replay_context, CallReplayContext, PackageId, ReplayRunToken, RunWithReplayContext,
 };
 pub use call_requirements::{
     call_requirements_for, run_with_requirements, run_with_requirements_reading,
@@ -480,16 +480,17 @@ pub use outcome::{
     read_task_temporal_counterexample, read_task_temporal_document, read_temporal_counterexample,
     replay_model_trace_document, replay_task_product_trace, sampled_witness_wire, state_key_wire,
     task_product_transition_wire, task_source_transition_wire, task_temporal_wire,
-    task_temporal_wire_with_queue_growth, task_transition_wire, temporal_wire, ClauseRunNotAnItem,
-    ConformanceClosureOutput, ConformanceGlobalOutput, ConformanceMessageBoundOutput,
-    ConformanceObligationOutput, ConformancePrefixOutput, ConformanceProjectionOutput,
-    ConformanceRecordingIdentity, ConformanceReplayOutput, CounterexampleWireError, ExecuteResult,
-    ItemCause, ItemLabel, OmittedWitness, Operation, OutcomeDiagnostic, OutcomeDiagnosticRead,
-    OutcomeDocument, OutcomeDocumentRead, OutcomeItem, OutcomeItemError, OutcomeLocus,
-    OutcomeReadError, OutcomeStage, OutcomeWriteError, ParityReason, ProbabilisticValueSchema,
-    ProtocolConformanceOutput, ProtocolWire, ReadCounterexample, ResultLimit, ResultValue,
-    TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
-    TemporalCounterexampleReadRefusal, TraceAlphabet, WitnessOmission, OUTCOME_FORMAT,
+    task_temporal_wire_with_queue_growth, task_transition_wire, temporal_wire, test_trace_wire,
+    ClauseRunNotAnItem, ConformanceClosureOutput, ConformanceGlobalOutput,
+    ConformanceMessageBoundOutput, ConformanceObligationOutput, ConformancePrefixOutput,
+    ConformanceProjectionOutput, ConformanceRecordingIdentity, ConformanceReplayOutput,
+    CounterexampleWireError, ExecuteResult, ItemCause, ItemLabel, OmittedWitness, Operation,
+    OutcomeDiagnostic, OutcomeDiagnosticRead, OutcomeDocument, OutcomeDocumentRead, OutcomeItem,
+    OutcomeItemError, OutcomeLocus, OutcomeReadError, OutcomeStage, OutcomeWriteError,
+    ParityReason, ProbabilisticValueSchema, ProtocolConformanceOutput, ProtocolWire,
+    ReadCounterexample, ResultLimit, ResultValue, TaskProductCounterexampleDocument,
+    TaskProductTraceReplayRefusal, TemporalCounterexampleReadRefusal, TraceAlphabet,
+    WitnessOmission, OUTCOME_FORMAT,
 };
 pub use planner::{
     read_premise_item, read_result_entry, read_settlement_request, Budget, PlannerDeclaration,
@@ -577,7 +578,8 @@ pub use spine::{InvalidClock, RequestClocks};
 // and the `Origin` re-exported below; a source region's constructor inputs
 // (`fsl_foundation`'s `RawSourceRef`, `Revision` and `InvalidProvenance`)
 // are not re-exported, so CG builds no source region.
-pub use fsl_foundation::source::provenance::{OccurrenceKey, SourceRegion};
+pub use filament_semantic_value::provenance::OccurrenceKey;
+pub use fsl_foundation::source::provenance::SourceRegion;
 // The kernel identity types a `ReplayRequestWire`'s or a frame
 // counterexample's members are built from -- `filament_exact`'s identifier,
 // occurrence origin and role, and value-accounting limits -- re-exported so
@@ -627,9 +629,9 @@ pub use filament_semantic_value::call::InputRefusal;
 // constructor (ADR-011 §3 FB-05).
 pub use execute::{ObjectEnvironmentFailure, Unresolved};
 pub use filament_exact::{EmptyInterval, Incomplete, Integer, IntegerInterval};
+pub use filament_semantic_value::bound::DomainKey;
 pub use fsl_foundation::bound::{
-    DomainKey, DomainKind, EmptyFiniteBound, FiniteBound, FiniteBoundKind, ProofBound,
-    ProofBoundRefusal,
+    DomainKind, EmptyFiniteBound, FiniteBound, FiniteBoundKind, ProofBound, ProofBoundRefusal,
 };
 pub use fsl_semantics::model::accounting::ModelNormalizationLimits;
 pub use fsl_semantics::model::domain_package::DomainPackageRef;
@@ -695,7 +697,7 @@ pub use fsl_semantics::model::observation::{
 // refusal names, re-exported so CG can name and build them through this
 // crate (ADR-011 FB-05).
 pub use execute::{replay_state_clause, ClauseIdentityMismatch, StateClauseReplayResult};
-pub use fsl_forms::StateClauseKind;
+pub use filament_semantic_value::temporal::StateClauseKind;
 pub use fsl_semantics::model::observation::{
     AnchorKind, ClauseSelectionInput, ObservationForm, ObservationLimits, SelectedAnchor,
     SnapshotValue,

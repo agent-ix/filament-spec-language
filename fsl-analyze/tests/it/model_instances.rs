@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Cancel, Meter};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{UndefinedReason, UndefinedRecord};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_analyze::model_check::{
@@ -31,7 +32,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::{NotSimulated, RequiresBound};
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
-use fsl_foundation::bound::{DomainKey, DomainKind};
+use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
 use fsl_replay::{check_closure, CertificateRequest, ClosureCertificate, ClosureRefusal};
@@ -1614,8 +1615,8 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
     // Read the same Cat-under-Dog instance through authenticated package
     // bytes, including the activation's distinct Over and Trigger slots.
     let parity = |activation: &str, formula: &str, expected: &[AtomReading], guard: bool| {
+        use filament_semantic_value::provenance::OccurrenceKey;
         use fsl_eval::simulation::model::PackageModelInput;
-        use fsl_foundation::source::provenance::OccurrenceKey;
         use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
 
         let package = world.clause_text("M::Dog", activation, formula);
@@ -2495,6 +2496,12 @@ fn analyze_over_pets(name: &str, body: &str, item: Json) -> crate::analyze_cli_s
     ))
 }
 
+/// `reference` with `identity` as its written identity.
+pub(crate) fn with_identity(mut reference: Json, identity: &str) -> Json {
+    reference["identity"] = json!(identity);
+    reference
+}
+
 /// FR-125 "Instancing"'s written binding of the key `l`: `Thing`'s universe,
 /// the admitted type `Lamp` and the key.
 pub(crate) fn the_admitted_lamp() -> Json {
@@ -2611,7 +2618,8 @@ fn a_refuted_over_binding_names_the_admitted_member_type() {
     assert_eq!(label(&run.item(0)), "refuted", "{}", run.document());
     assert_eq!(
         run.item(0)["counterexample"]["over_binding"],
-        the_admitted_lamp(),
+        // FSpec FR-181: the UTF-8 byte of the key `l`.
+        with_identity(the_admitted_lamp(), "6c"),
         "{}",
         run.document()
     );

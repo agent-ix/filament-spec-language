@@ -254,7 +254,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
         &self,
         reconstruction: &super::HyperReconstruction,
     ) -> Result<HyperState, ModelRestoreError> {
-        reconstruction.restore(&self.joint.systems)
+        reconstruction.restore(&self.joint.systems, &self.automaton())
     }
 
     /// Translate the body to its safety automaton and bind the product to its

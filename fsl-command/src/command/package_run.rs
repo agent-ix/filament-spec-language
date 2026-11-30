@@ -597,7 +597,7 @@ fn execute_clause(
 
 /// FR-1039, FR-267 "Run identity wire": the binding of a clause run of `name`
 /// over the admitted `package`, as the source route writes it.
-#[implements("FR-267-AC-41")]
+#[implements("FR-267-AC-42")]
 fn package_binding(
     package: &filament_contract_model::CheckedPackageV2,
     name: &str,
@@ -612,7 +612,7 @@ fn package_binding(
                 .ok()
                 .and_then(|subject| subject.declaration_key())
                 .ok_or_else(|| RunCause::TlFault("an admitted clause node has a key".to_owned()))?;
-            Ok::<_, RunCause>(fsl_foundation::source::provenance::OccurrenceKey::new(
+            Ok::<_, RunCause>(filament_semantic_value::provenance::OccurrenceKey::new(
                 key,
                 filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
             ))
@@ -1430,7 +1430,7 @@ fn settle_value_call(
                 format!("unsupported requirement kind: {:?}", row.kind),
             ));
         }
-        let claim = fsl_foundation::source::provenance::OccurrenceKey::new(
+        let claim = filament_semantic_value::provenance::OccurrenceKey::new(
             bare.node_key(&row.claim).ok_or_else(|| RunCause::AnalyzePackage {
                 code: fsl_foundation::Code::UnsupportedConstruct,
                 cause: Some("not-yet-implemented".to_owned()),

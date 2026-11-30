@@ -223,7 +223,7 @@ impl KernelCase {
         let mut declarations = PackageDeclarations::new(
             source(),
             "fsl-bench",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.functions = vec![declaration];
         if kind == KernelKind::CollectionFold {

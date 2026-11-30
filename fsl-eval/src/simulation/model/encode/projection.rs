@@ -1700,7 +1700,7 @@ mod tests {
         let state_key = |value: &Enc| {
             crate::simulation::key::canonical_state_key(
                 value,
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
             .expect("a typed clock reference has a state key")
         };

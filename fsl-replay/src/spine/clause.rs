@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 
 use filament_exact::{Cancel, Identifier, Meter, ScalarLimits, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::Source;
 use fsl_foundation::source_map::NativeLanguage;
 use fsl_foundation::SourceIdentity;
@@ -1541,7 +1541,7 @@ pub struct RunBinding {
 impl RunBinding {
     /// The binding of a run of `selection` over the compiled `package`,
     /// emitted as `emitted`.
-    #[implements("FR-267-AC-37", "FR-267-AC-38")]
+    #[implements("FR-267-AC-38", "FR-267-AC-39")]
     fn of(
         package: &fsl_package::CheckedPackage,
         emitted: &fsl_package::EmittedPackage,
@@ -1568,7 +1568,7 @@ impl RunBinding {
 
 /// The claim occurrence of the temporal clause `name`, when `package`
 /// declares one.
-#[implements("FR-267-AC-37")]
+#[implements("FR-267-AC-38")]
 fn temporal_claim(package: &fsl_package::CheckedPackage, name: &str) -> Option<OccurrenceKey> {
     package
         .graph()
@@ -2747,7 +2747,7 @@ fn compile_program_parts(
     })
 }
 
-#[implements("FR-267-AC-37")]
+#[implements("FR-267-AC-38")]
 fn run_compiled_clause_selection(
     compiled: &CompiledClauseProgram,
     request: &ClauseRunRequest,

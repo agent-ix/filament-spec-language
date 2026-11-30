@@ -25,7 +25,7 @@
 
 use filament_exact::{NodeKey, Origin, Role};
 use filament_semantic_value::fairness::PropertyForm;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::{
     Capability, CheckedComposition, CheckedGraph, CheckedImplementationGuarantee,
     ComponentGuaranteeKey, CompositionRule, CompositionSlot, CompositionSlotKey, Correspondence,

@@ -7,7 +7,7 @@
 use std::collections::VecDeque;
 
 use filament_exact::{Integer, Rational, Value};
-use fsl_foundation::bound::TemporalUpper;
+use filament_semantic_value::bound::TemporalUpper;
 use fsl_semantics::check::{
     BinaryTemporal, Bound, CheckedGraph, CheckedInterval, CheckedProbabilisticClaim,
     CheckedStateGraphClaim, CheckedStatePredicate, Event, FormulaNode, FormulaNodeId, ProbForm,

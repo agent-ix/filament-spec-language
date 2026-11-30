@@ -18,7 +18,7 @@ use std::rc::Rc;
 
 use filament_exact::{Cancel, CancelCause, Identifier, Integer, Rational, Value};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::selection::DefinitionRef;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_semantics::check::Workload;
 use ix_trace_rs::implements;
 

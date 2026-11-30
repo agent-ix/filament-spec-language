@@ -3550,7 +3550,7 @@ fn with_counterexample(
 /// FR-364's observed arm carries none.
 pub(super) fn step_interval(
     clause: &fsl_semantics::check::CheckedTemporalClause,
-) -> Option<fsl_foundation::bound::TemporalInterval> {
+) -> Option<filament_semantic_value::bound::TemporalInterval> {
     clause
         .operators()
         .iter()

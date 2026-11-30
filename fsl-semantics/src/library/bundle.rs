@@ -14,9 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use std::sync::Arc;
 
-use fsl_foundation::selection::{
-    DefinitionRef, InvalidDefinitionComponent, MAX_SELECTED_DEFINITIONS,
-};
+use filament_semantic_value::selection::{DefinitionRef, InvalidDefinitionComponent};
+use fsl_foundation::selection::MAX_SELECTED_DEFINITIONS;
 use fsl_foundation::{Code, Setting, SettingLimits};
 
 /// Unforgeable crate-issued proof that typed definition parts came from

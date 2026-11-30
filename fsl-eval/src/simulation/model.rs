@@ -40,27 +40,30 @@ mod sim_state;
 pub use sim_state::ModelSimState;
 mod outcome;
 pub use outcome::{
-    admitted_refutation, admitted_start, claim_start, states_non_zeno, TimedVacuity,
-    LOCKED_RUN_TERMINAL,
+    admitted_refutation, admitted_start, claim_start, states_non_zeno, TimedVacuity, WindowLock,
+    WindowLockValue, LOCKED_RUN_TERMINAL, LOCKED_WINDOW_MEASURE,
 };
 mod operation_coverage;
 pub use operation_coverage::{
-    model_operation_coverage, ModelOperation, ModelOperationCase, ModelOperationCoverage,
-    ModelOperationCoverageEntry, ModelOperationCoverageLimit, ModelOperationCoverageLimits,
-    ModelOperationCoverageReason, ModelOperationCoverageReasonKind, ModelOperationCoverageStatus,
-    ModelOperationCoverageSummaryStatus,
+    model_operation_coverage, ModelCancelSource, ModelEnabledAt, ModelOperation,
+    ModelOperationCase, ModelOperationCoverage, ModelOperationCoverageEntry,
+    ModelOperationCoverageLimit, ModelOperationCoverageLimits, ModelOperationCoverageReason,
+    ModelOperationCoverageReasonKind, ModelOperationCoverageStatus,
+    ModelOperationCoverageSummaryStatus, ModelStoppedBy,
 };
 mod model_based_test;
 pub use model_based_test::{
     read_clause, run_model_based_state_invariant, run_model_based_state_invariant_with_value_bits,
     run_model_based_test, run_model_based_test_with_system, run_model_based_test_with_value_bits,
-    ClauseReading, ModelBasedCaseProvenance, ModelBasedCounterexample, ModelBasedCoverage,
-    ModelBasedPartitionCoverage, ModelBasedProvenance, ModelBasedRunLimits,
-    ModelBasedSizeBoundedRoot, ModelBasedTestCause, ModelBasedTestChecks, ModelBasedTestCounts,
-    ModelBasedTestDefect, ModelBasedTestDiscardCount, ModelBasedTestDiscardReason,
-    ModelBasedTestError, ModelBasedTestEvidence, ModelBasedTestRecord, ModelBasedTestRefusal,
-    ModelBasedTestRequest, ModelBasedTestResult, ModelBasedTestSubject, ModelBasedValueBoundCut,
-    ModelBasedValueBoundCuts, NativeAdmission, RootAdmission,
+    ClauseReading, ModelBasedAssignedValue, ModelBasedCaseProvenance, ModelBasedContractEvidence,
+    ModelBasedCounterexample, ModelBasedCoverage, ModelBasedFirstValueBoundCut,
+    ModelBasedPartitionCoverage, ModelBasedProvenance, ModelBasedRetainedDisposition,
+    ModelBasedRunLimits, ModelBasedSizeBoundedRoot, ModelBasedTestCause, ModelBasedTestChecks,
+    ModelBasedTestCounts, ModelBasedTestDefect, ModelBasedTestDiscardCount,
+    ModelBasedTestDiscardReason, ModelBasedTestError, ModelBasedTestEvidence, ModelBasedTestRecord,
+    ModelBasedTestRefusal, ModelBasedTestRequest, ModelBasedTestResult, ModelBasedTestSubject,
+    ModelBasedTraceEvidence, ModelBasedUndefined, ModelBasedValueBoundCut,
+    ModelBasedValueBoundCuts, NativeAdmission, RootAdmission, MAX_CASES_COUNT,
 };
 mod key_budget;
 mod letters;
@@ -90,13 +93,15 @@ use filament_exact::{
     Meter, NodeKey, ObjectReference, Refusal, Reservation, ReservationDenied, ScalarLimits,
     Undefined, UniverseId, ValueType,
 };
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::declaration::TypeEnvironment;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
+use filament_semantic_value::selection::DefinitionRef;
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::selection::DefinitionRef;
-use fsl_foundation::IdentityLimits;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::OperationKey;
 use fsl_semantics::family::ClassifyFailure;
@@ -767,10 +772,8 @@ pub enum ModelPartitionUncoveredReason {
     NotGenerated,
     /// Reachability stopped at the named exploration limit.
     Undetermined {
-        /// The FR-461 limit that stopped exploration.
-        limit: String,
-        /// The value charged against that limit.
-        value: u128,
+        /// The FR-331 cause that stopped exploration.
+        stopped_by: ModelStoppedBy,
     },
 }
 
@@ -967,6 +970,9 @@ pub struct ModelSystem<'a> {
     proof_integer_ranges: BTreeMap<DomainKey, IntegerInterval>,
     /// FR-752: value-bound cuts observed while building this run's successors.
     value_bound_cuts: std::sync::Mutex<Vec<ModelBasedValueBoundCut>>,
+    /// The transitions whose application was cut, in the order met, while a
+    /// first-cut search is capturing them.
+    cut_capture: std::sync::Mutex<Option<Vec<ModelTransition>>>,
     /// The canonical writer of this system's keys, with the identities it
     /// has already encoded.
     canonical: encode::Canonicalizer,
@@ -2051,6 +2057,7 @@ impl<'a> ModelSystem<'a> {
             max_value_bits: std::sync::atomic::AtomicU8::new(0),
             proof_integer_ranges: BTreeMap::new(),
             value_bound_cuts: std::sync::Mutex::new(Vec::new()),
+            cut_capture: std::sync::Mutex::new(None),
             canonical: encode::Canonicalizer::default(),
             probabilistic,
             member_bounds,
@@ -2242,6 +2249,53 @@ impl<'a> ModelSystem<'a> {
         cancel: &filament_exact::Cancel,
     ) -> Result<Vec<u8>, ModelKeyError> {
         encode::bounded::pending_bytes(scheduled, random, self.typing(), identity, budget, cancel)
+    }
+
+    /// FSpec FR-485 "Counterexample": the FR-181 typed `record` value of the
+    /// object `receiver` of `state`, named by its context's declaration
+    /// identity, its fields the object's fields. With no receiver the state
+    /// must hold exactly one object. `None` when no one object is named or it
+    /// has no canonical form.
+    pub fn contract_state_record(
+        &self,
+        state: &fsl_semantics::model::state::ModelState,
+        receiver: Option<&ObjectReference>,
+    ) -> Option<serde_json::Value> {
+        let mut objects = state.populations.values();
+        let object = match receiver {
+            Some(receiver) => objects.find_map(|keys| keys.get(receiver.object().as_str()))?,
+            None => {
+                let mut all = objects.flat_map(|keys| keys.values());
+                all.next().filter(|_| all.next().is_none())?
+            }
+        };
+        encode::canonical_json(&encode::object_enc(
+            &self.model,
+            object,
+            self.typing(),
+            &|_| None,
+        ))
+    }
+
+    /// The object a transition applies to, when it names one.
+    pub fn transition_receiver(transition: &ModelTransition) -> Option<ObjectReference> {
+        transition.receiver().and_then(encode::parse_reference)
+    }
+
+    /// The declaration identity text of each parameter of the operation
+    /// `name` declared by `declaring`, in declaration order.
+    pub fn operation_parameter_identities(
+        &self,
+        declaring: &EffectiveId,
+        name: &str,
+    ) -> Option<Vec<String>> {
+        let owner = self.model.type_key(declaring.clone())?;
+        self.model
+            .operation_declaration(owner, name)?
+            .parameters
+            .iter()
+            .map(|parameter| encode::declaration_identity_text(&parameter.key))
+            .collect()
     }
 
     /// FR-196's canonical `schedule` `[operation,receiver,arguments]` of
@@ -2469,7 +2523,32 @@ impl<'a> ModelSystem<'a> {
         }
     }
 
-    pub(super) fn record_value_bound_cut(&self, operation: &str, state: &str) {
+    /// Start (or stop, with `false`) capturing the transitions of cut
+    /// applications, returning those captured so far.
+    pub(super) fn capture_cut_transitions(&self, on: bool) -> Vec<ModelTransition> {
+        self.cut_capture
+            .lock()
+            .map(|mut capture| {
+                let taken = capture.take().unwrap_or_default();
+                if on {
+                    *capture = Some(Vec::new());
+                }
+                taken
+            })
+            .unwrap_or_default()
+    }
+
+    pub(super) fn record_value_bound_cut(
+        &self,
+        operation: &str,
+        state: &str,
+        transition: &ModelTransition,
+    ) {
+        if let Ok(mut capture) = self.cut_capture.lock() {
+            if let Some(captured) = capture.as_mut() {
+                captured.push(transition.clone());
+            }
+        }
         let entry = ModelBasedValueBoundCut {
             operation: operation.to_owned(),
             state: state.to_owned(),
@@ -3697,7 +3776,7 @@ pub(super) fn clock_reference_domains(
     roots: &[(NodeKey, Vec<u32>, ValueType)],
     selectors: Option<&domain::ClockSelectorMaxima>,
 ) -> Vec<crate::simulation::ClockReferenceDomain> {
-    use fsl_foundation::bound::DomainKey;
+    use filament_semantic_value::bound::DomainKey;
     // Use original member types: finite composite roots may have been reduced
     // to Boolean by the ordinary classifier, while still carrying references.
     let generated = system.generation_domains();
@@ -4049,7 +4128,10 @@ fn rebuild_model_trace(
                 let state_findings = system.findings_at_stop(&current);
                 if !state_findings.is_empty() {
                     let (_, state_key) = system
-                        .state_key(&current, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            &current,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .map_err(|refusal| {
                             ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
                         })?;
@@ -4065,7 +4147,10 @@ fn rebuild_model_trace(
         };
         if !at_state.is_empty() {
             let (_, state_key) = system
-                .state_key(&current, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &current,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map_err(|refusal| {
                     ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
                 })?;

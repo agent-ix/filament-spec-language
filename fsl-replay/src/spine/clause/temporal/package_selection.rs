@@ -547,6 +547,7 @@ fn run_model(
             None,
         ));
     }
+    let undefined = super::super::model_trace::undefined_evaluation(&outcome, undefined);
     let (disposition, _) = super::package_disposition(None, outcome, false);
     let violated = matches!(
         disposition,
@@ -604,6 +605,8 @@ fn decisive_fault(invariant: &'static str) -> Box<ClauseDisposition> {
 /// Re-evaluate the selected false atom with the witness channel, then follow
 /// the actual short-circuit decisions through its admitted expression.
 #[allow(clippy::too_many_arguments)]
+#[deny(clippy::wildcard_enum_match_arm)]
+#[implements("FR-063-AC-7")]
 pub(super) fn decisive_over(
     package: &fsl_package::BarePackage<'_>,
     clause: &CheckedTemporalClause,

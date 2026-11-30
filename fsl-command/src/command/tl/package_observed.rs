@@ -11,8 +11,8 @@
 
 use std::collections::BTreeMap;
 
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{PackageModelInput, PendingClauseForm, PendingPackageForm};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::BarePackage;
 use fsl_replay::spine::{
     read_clause_selection, ClauseDisposition, ClauseRunReport, ClauseRunSelection,

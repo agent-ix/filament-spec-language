@@ -465,8 +465,8 @@ impl SampledWitness {
 #[cfg(test)]
 mod tests {
     use filament_exact::{CancelCause, ObjectId, ObjectReference};
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_eval::simulation::model::{NotMarkov, ScheduledIdentity};
-    use fsl_foundation::selection::DefinitionRef;
 
     use super::*;
 

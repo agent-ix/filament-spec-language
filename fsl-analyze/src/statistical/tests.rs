@@ -12,9 +12,9 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::simulation::{weighted_choice, ChoicePoint, TotalAboveDrawRange, WeightsRefusal};
 use fsl_eval::temporal::UndefinedCause;
-use fsl_foundation::selection::DefinitionRef;
 use fsl_replay::statistical::{
     BoundComparison, ClaimForm, Confidence, Coverage, Decision, MeasureValue, StatisticalLimit,
     StatisticalLimits, StatisticalMethod, StatisticalOutcome, StatisticalRefusal, StatisticalStop,

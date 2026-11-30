@@ -10,6 +10,7 @@ use std::num::NonZeroU64;
 
 use filament_exact::{length_amount, Cancel, Charge, ChargePoint, Incomplete, Meter};
 use filament_semantic_value::catalog::{CatalogCode, Category};
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::simulation::model::{
     enumerate_model, sample_model_runs, ClauseOutcome, ModelFinding, ModelSystem, SampledRuns,
 };
@@ -17,7 +18,6 @@ use fsl_eval::simulation::{
     Coverage, EnumerationBounds, EnumerationEnd, ExpansionLimit, NotSimulated, StateKey,
     StopReason, BOUND_POSITIONS,
 };
-use fsl_foundation::selection::DefinitionRef;
 use fsl_foundation::{RequestIndex, Setting};
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
@@ -132,7 +132,7 @@ impl SimulationSelection {
 
     fn max_state_key_bytes(&self) -> u64 {
         self.max_state_key_bytes.map_or(
-            fsl_foundation::IdentityLimits::default().input_bytes,
+            filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
             NonZeroU64::get,
         )
     }
@@ -505,6 +505,7 @@ fn enumerate(
 /// FR-634 "Invariant findings": the entry for one `finding` seen at
 /// `position` of trace `trace`, `None` for a finding that is not an
 /// invariant's.
+#[implements("FR-634-AC-6")]
 fn finding_value(
     finding: &ModelFinding,
     trace: usize,
@@ -536,7 +537,7 @@ fn finding_value(
     entry.insert("invariant".to_owned(), json!(clause));
     entry.insert(
         "self".to_owned(),
-        serde_json::from_str(&text).map_err(|_| SimulationFault::Fault)?,
+        fsl_replay::shared_wire::typed_value_wire(&text).map_err(|_| SimulationFault::Fault)?,
     );
     entry.insert("trace".to_owned(), json!(trace.to_string()));
     entry.insert("position".to_owned(), json!(position.to_string()));

@@ -33,7 +33,7 @@ fn world() -> World {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
             [crate::test_ids::declared_type()],

@@ -100,14 +100,14 @@ fn assert_bound(report: &ClauseRunReport, wire: &Json, rows: &str, clause: &str)
     assert!(record.claim().is_some());
 }
 
-#[trace("FR-267-AC-37")]
+#[trace("FR-267-AC-38")]
 #[test]
 fn a_state_clause_run_names_its_package_and_claim() {
     let (report, wire) = run(state_request());
     assert_bound(&report, &wire.expect("emitted"), "claim_names", "NoCycle");
 }
 
-#[trace("FR-267-AC-37")]
+#[trace("FR-267-AC-38")]
 #[test]
 fn a_temporal_clause_run_names_its_package_and_claim() {
     let request = temporal::finite(temporal::Unit::Infinite, "Reaches", &[0, 1, 2]);
@@ -121,7 +121,7 @@ fn a_temporal_clause_run_names_its_package_and_claim() {
     );
 }
 
-#[trace("FR-267-AC-38")]
+#[trace("FR-267-AC-39")]
 #[test]
 fn a_run_that_drives_no_claim_writes_none_and_a_refused_compile_writes_neither() {
     let mut function = state_request();
@@ -168,7 +168,7 @@ fn a_run_that_drives_no_claim_writes_none_and_a_refused_compile_writes_neither()
     assert_eq!((record.package_id(), record.claim()), (None, None));
 }
 
-#[trace("FR-267-AC-39")]
+#[trace("FR-267-AC-40")]
 #[test]
 fn the_strict_reader_refuses_a_defective_identity_member() {
     let good = document(&run(state_request()).0);
@@ -248,7 +248,7 @@ fn the_strict_reader_refuses_a_defective_identity_member() {
     }
 }
 
-#[trace("FR-267-AC-40")]
+#[trace("FR-267-AC-41")]
 #[test]
 fn a_value_invariant_item_names_its_package_and_no_claim() {
     let binding = run(state_request())

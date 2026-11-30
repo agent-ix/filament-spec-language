@@ -18,8 +18,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::{Cancel, Meter, ObjectReference, Rational, WorkScope};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, PredicateReading};
-use fsl_foundation::IdentityLimits;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
     assemble_probability_proof_document, ExactProbBuildIssue, ExactProbabilityCertificate,

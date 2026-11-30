@@ -578,7 +578,7 @@ pub(crate) fn package_without_protocol_profile_selection(body: &str) -> CheckedP
     .expect("the unit assembles");
     declarations
         .profile_selections
-        .retain(|selection| selection.alias != "pp");
+        .retain(|selection| selection.selection.alias != "pp");
     declarations.protocol_profile = None;
     let graph = declarations
         .with_unwritten_refinements()

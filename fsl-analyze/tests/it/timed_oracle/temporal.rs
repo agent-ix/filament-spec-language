@@ -8,12 +8,12 @@
 use std::cell::Cell;
 
 use filament_exact::{Cancel, Meter, Undefined};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_analyze::model_check::digital::{check_digital, DigitalLimits, DigitalRequest};
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, TimedState, TimedSystem};
 use fsl_eval::simulation::StateKey;
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
-use fsl_foundation::IdentityLimits;
 use fsl_replay::ModelCheckOutcome;
 use fsl_semantics::check::FormulaNodeId;
 use ix_trace_rs::trace;

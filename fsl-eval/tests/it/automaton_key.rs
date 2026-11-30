@@ -15,13 +15,13 @@
 //! refused until the spec rulings R-5 and R-2.
 
 use filament_exact::{Origin, Role};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
     Atom, BuchiPhase, BuchiState, BuchiStates, Configuration, ContextActivation, DistanceBucket,
     HistoryOperand, KeyRefusal, Letter, Monitor, Obligation, Occurrence, PastMemory, PastOperator,
     Polarity, SafetyState, SafetyStates, SafetyTranslation, StateContext, SubjectKind,
     TranslationRefusal, Window,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_semantics::check::ProtocolNodeId;
 use ix_trace_rs::trace;
 use std::collections::{BTreeMap, BTreeSet};

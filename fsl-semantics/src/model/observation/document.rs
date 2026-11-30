@@ -1477,7 +1477,7 @@ impl<'a> References<'a> {
                     .with("reason", "missing-route-neutral-place-identity"),
             );
         };
-        let limits = fsl_foundation::IdentityLimits::default();
+        let limits = filament_semantic_value::identity_limits::IdentityLimits::default();
         let identity = super::decode_clock_identity(&reference.key, limits)?;
         let (Some(node), Some(declaration)) = (
             self.population_nodes.get(&reference.population),

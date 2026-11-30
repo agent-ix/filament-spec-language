@@ -10,8 +10,8 @@
 //! same scan over negated operands with a negated result. Every walk here
 //! runs over the arena in index order, forward or reverse, so none recurses.
 
+use filament_semantic_value::bound::TemporalUpper;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::bound::TemporalUpper;
 use fsl_semantics::check::{
     BinaryTemporal, CheckedFormula, CheckedInterval, FormulaNode, UnaryTemporal,
 };
@@ -356,7 +356,7 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use filament_exact::{Integer, Rational};
-    use fsl_foundation::bound::{TemporalInterval, TemporalUpper, TimedInterval};
+    use filament_semantic_value::bound::{TemporalInterval, TemporalUpper, TimedInterval};
     use fsl_semantics::check::CheckedInterval;
 
     use super::Window;

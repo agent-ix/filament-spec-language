@@ -14,13 +14,13 @@ use crate::graph_world::{config_version, World, CONFIG_CONTRACT, REACHES_TWO};
 use crate::provider_test_support::CountingUnknownProvider;
 use filament_exact::{Cancel, NodeKey, Origin, Role};
 use filament_semantic_value::catalog::CatalogCode;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
     analyze, analyze_items, AnalyzeItem, AnalyzeLimits, AnalyzeRecord, AnalyzeRequest, BackendTool,
     ClaimItem, DeadlineSupply, Diagnostic, DispositionKind, Engine, Engines, ItemForm, ItemOptions,
     NegotiatedItem, Payload, Settlement, SubjectBinding, TemporalItem,
 };
 use fsl_analyze::claim_family::claim_family;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{DeclineCode, ProofRefusalCause, TerminalValue};

@@ -445,7 +445,10 @@ fn clock_reference_values_restore_from_state_key_with_equality() {
     .expect("the Source ModelSystem admits ordinary owners");
     let original = &system.initial_states()[0];
     let (initial_bytes, _) = system
-        .state_key(original, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            original,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .expect("state key encodes");
     let mut encoded: Json = serde_json::from_slice(&initial_bytes).expect("canonical state key");
     let clock_set = json!({
@@ -464,13 +467,16 @@ fn clock_reference_values_restore_from_state_key_with_equality() {
     let restored = system
         .restore_state_key_with_budget(
             &bytes,
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut budget,
             &filament_exact::Cancel::new(),
         )
         .expect("clock-reference state key restores");
     let (restored_bytes, _) = system
-        .state_key(&restored, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &restored,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .expect("restored key encodes");
     assert_eq!(restored_bytes, bytes);
 

@@ -9,13 +9,13 @@ use filament_exact::{
 };
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::declaration::CompositeShape;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::temporal::{
     AggregateAtom, AtomReading, CaptureReading, FirstUndefined, LetterStop, LetterTape,
     ObservedLocus, TapeEntry, TapeLetter, TapeReading, TemporalLetters, TemporalOutcome,
     TemporalPosition, TemporalTrace, UndefinedCause, WindowRead, WindowSource, WindowTrace,
     DEFAULT_MAX_WINDOW_VALUES,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::source_map::NativeLanguage;
 use fsl_semantics::check::{
     CheckedAggregateConditionsRef, CheckedInterval, CheckedNode, FormulaNode, FormulaNodeId,
@@ -712,7 +712,9 @@ pub(crate) fn decisive_reach(node: &TemporalClauseNode) -> Option<(u64, u64)> {
             interval: Some(CheckedInterval::Steps(interval)),
             ..
         } => match interval.upper() {
-            fsl_foundation::bound::TemporalUpper::Finite(upper) => Some((interval.lower(), upper)),
+            filament_semantic_value::bound::TemporalUpper::Finite(upper) => {
+                Some((interval.lower(), upper))
+            }
             _ => None,
         },
         _ => None,
@@ -736,7 +738,8 @@ fn decisive_aggregate(
             interval: Some(CheckedInterval::Steps(interval)),
             operand,
         } => {
-            let fsl_foundation::bound::TemporalUpper::Finite(upper) = interval.upper() else {
+            let filament_semantic_value::bound::TemporalUpper::Finite(upper) = interval.upper()
+            else {
                 return None;
             };
             let start = at.index().checked_add(interval.lower())?;
@@ -907,8 +910,8 @@ fn temporal_clock_selections(
             };
             let selected = profiles
                 .iter()
-                .find(|profile| profile.alias == clause.profile.alias)?;
-            let profile = TemporalProfile::from_identity(&selected.identity)?;
+                .find(|profile| profile.selection.alias == clause.profile.alias)?;
+            let profile = TemporalProfile::from_identity(&selected.selection.identity)?;
             let clock = match profile {
                 TemporalProfile::EventPositionFalseExtension => ClockConfiguration::EventPosition {
                     sequence_authority: "caller-supplied-trace".into(),
@@ -1823,7 +1826,7 @@ mod tests {
         ));
     }
 
-    #[ix_trace_rs::trace("TC-840", "FR-330-AC-17", "FR-267-AC-37")]
+    #[ix_trace_rs::trace("TC-840", "FR-330-AC-17", "FR-267-AC-38")]
     #[test]
     fn trace_subject_evaluates_record_clauses_without_aggregates() {
         let (counter, _) = checked_types();

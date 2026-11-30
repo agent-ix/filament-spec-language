@@ -3,7 +3,7 @@
 //! TC-883 steps 1 to 4; FSpec FR-467).
 use std::collections::BTreeSet;
 
-use fsl_foundation::selection::DefinitionRef;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_foundation::Code;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};

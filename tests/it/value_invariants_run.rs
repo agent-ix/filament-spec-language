@@ -173,8 +173,8 @@ fn items_document(output: &Output) -> Value {
 /// FR-702-AC-3: a negative `amount_minor` makes the `NonNegative` item a
 /// violation naming the invariant and the path, and the document a
 /// violation, exit 10; a non-negative one gives success, exit 0.
-/// FR-267-AC-40: each item document names the compiled package, and no claim.
-#[trace("TC-1908", "FR-702-AC-3", "FR-267-AC-40")]
+/// FR-267-AC-41: each item document names the compiled package, and no claim.
+#[trace("TC-1908", "FR-702-AC-3", "FR-267-AC-41")]
 #[test]
 fn a_false_type_invariant_is_a_violation_through_run() {
     let directory = tempfile::tempdir().unwrap();
