@@ -2735,6 +2735,7 @@ impl TerminalRecord {
     }
 
     /// The non-semantic FR-331 warnings, including an absent cross-check.
+    #[implements("FR-226-AC-6")]
     pub fn warnings(&self) -> impl Iterator<Item = RecordedWarning> + '_ {
         self.warnings
             .iter()
@@ -2743,6 +2744,7 @@ impl TerminalRecord {
     }
 
     /// Retain the warnings established by the model-check settlement.
+    #[implements("FR-226-AC-6")]
     pub(crate) fn with_warnings(mut self, warnings: Vec<RecordedWarning>) -> Self {
         self.warnings = warnings;
         self

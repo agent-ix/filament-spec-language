@@ -26,6 +26,7 @@ use filament_semantic_value::protocol::AccessOrdering;
 use fsl_semantics::source::{
     CheckedBody, CheckedJoinPolicy, CheckedOutstanding, ControlStep, ProtocolNodeId,
 };
+use ix_trace_rs::implements;
 
 use super::access::{
     cell_unchanged, effective_access, effective_ordering, EnabledApplication, EnabledReader,
@@ -2598,6 +2599,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// enabled footprints in `accesses`. A currently local application can
     /// still need the reserved message/store-buffer representation so that a
     /// later enabled application can observe it.
+    #[implements("FR-229-AC-3", "FR-220-AC-14")]
     fn memory_access<'a>(
         &'a self,
         node: ProtocolNodeId,
@@ -2820,6 +2822,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         clippy::too_many_arguments,
         reason = "mirrors the existing wide signature; a parameter struct is a separate refactor"
     )]
+    #[implements("FR-229-AC-3", "FR-220-AC-14")]
     fn access<'s>(
         &'s self,
         state: &ProtocolState<M>,

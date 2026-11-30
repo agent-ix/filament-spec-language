@@ -28,6 +28,7 @@ use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::protocol::AccessOrdering;
 use fsl_semantics::source::{CheckedProtocol, ControlStep, ProtocolNodeId};
+use ix_trace_rs::implements;
 
 use super::identity::ThreadPath;
 use super::program::Program;
@@ -398,6 +399,7 @@ impl WeakAccesses {
     /// Union classifications made for each value of a finite protocol
     /// `over` input. Access is state-free with respect to that binder, but a
     /// guard may select different applications for different values.
+    #[implements("FR-226-AC-4")]
     pub(crate) fn extend(&mut self, other: Self) {
         for (node, alternatives) in other.warning_attempts {
             self.warning_attempts
@@ -579,6 +581,7 @@ struct WarningApplication {
 }
 
 /// Restrict an ordering to the access kind that takes it (FR-902).
+#[implements("FR-220-AC-14")]
 pub(super) fn effective_ordering(
     class: AccessClass,
     ordering: Option<AccessOrdering>,
@@ -593,6 +596,7 @@ pub(super) fn effective_ordering(
 }
 
 /// An unchanged shared RMW application reads with its load ordering (MA-5).
+#[implements("FR-226-AC-4", "FR-229-AC-3")]
 pub(super) fn effective_access(
     class: AccessClass,
     ordering: Option<AccessOrdering>,
@@ -607,6 +611,7 @@ pub(super) fn effective_access(
 }
 
 /// Compare the shared cell's canonical values in one real application.
+#[implements("FR-226-AC-4", "FR-229-AC-3")]
 pub(super) fn cell_unchanged(
     model: &ModelSystem<'_>,
     observed: &ModelSimState,
@@ -706,6 +711,7 @@ enum ClassificationSource<'a> {
     },
 }
 
+#[implements("FR-226-AC-4", "FR-220-AC-11")]
 fn classify_with(
     model: &ModelSystem<'_>,
     source: ClassificationSource<'_>,
@@ -1451,6 +1457,7 @@ impl Walk<'_, '_> {
     /// Walk `node` with the loads `pending` before it; the loads pending
     /// after it, over every path through it. Shapes found are added to
     /// `found` when `ra` governs.
+    #[implements("FR-226-AC-5")]
     fn node(
         &self,
         node: ProtocolNodeId,
@@ -1526,6 +1533,7 @@ impl Walk<'_, '_> {
     /// instances: an acquire load clears them, a relaxed or non-atomic load
     /// of a shared location joins them, and a store to a shared location is
     /// a shape with each pending load of another location.
+    #[implements("FR-226-AC-4")]
     fn attempt(
         &self,
         node: ProtocolNodeId,

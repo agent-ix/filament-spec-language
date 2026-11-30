@@ -256,6 +256,7 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
     /// [`TerminalRecordRefusal::RefutedWithoutCounterexample`] for a
     /// `refuted` value with no counterexample: the settlement keeps one only
     /// when replay reproduced it.
+    #[implements("FR-226-AC-6")]
     pub fn to_terminal(
         &self,
         request_index: RequestIndex,

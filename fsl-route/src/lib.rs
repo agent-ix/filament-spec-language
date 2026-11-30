@@ -73,6 +73,7 @@ use fsl_foundation::{BackendId, ReductionKind};
 #[cfg(test)]
 use fsl_foundation::{Code, EmptyBackendIdentity};
 use fsl_semantics::check::Capability;
+use ix_trace_rs::implements;
 pub use fsl_semantics::check::{NegotiationCause, NegotiationOutcome};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -350,6 +351,7 @@ pub struct ManifestMembers<'a> {
 /// For a probabilistic backend an absent or empty set, or a label that is
 /// not byte-equal to `statistical` or `exact`, refuses
 /// `unknown-evidence-kind` (FR-075-AC-11); a repeated label is one member.
+#[implements("FR-075-AC-24")]
 pub fn descriptor_from_manifest<'a>(
     backend: Candidate,
     origin: ProviderOrigin,
@@ -447,6 +449,7 @@ fn admit_reductions(member: Option<&[&str]>) -> Result<BTreeSet<ReductionKind>, 
 
 /// FR-331-AC-30: a `memory_models` member is a nonempty, duplicate-free list
 /// on a temporal descriptor only; an absent member is the empty set.
+#[implements("FR-075-AC-24")]
 fn admit_memory_models(
     member: Option<&[MemoryModelName]>,
     temporal: bool,
@@ -1330,6 +1333,7 @@ pub enum RegistrationCause {
 
 impl RegistrationCause {
     /// The catalog cause under `invalid_capability`.
+    #[implements("FR-075-AC-24")]
     pub const fn as_str(&self) -> &'static str {
         match self {
             Self::DuplicateBackend => "duplicate-backend",
@@ -1378,6 +1382,7 @@ impl RegistrationRefusal {
     }
 
     /// `invalid_capability` with this refusal's cause.
+    #[implements("FR-075-AC-24")]
     pub fn catalog_code(&self) -> CatalogCode {
         CatalogCode::new("invalid_capability", self.cause.as_str())
     }

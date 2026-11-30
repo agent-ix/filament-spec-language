@@ -1427,6 +1427,7 @@ impl OutcomeItem {
     #[implements("FR-290-AC-16")]
     #[implements("FSpec-FR-331-AC-39")]
     #[implements("FSpec-FR-331-AC-74")]
+    #[implements("FR-226-AC-6")]
     pub fn from_terminal(record: &TerminalRecord) -> Self {
         let value = record.value();
         let result = ItemLabel::of(value);

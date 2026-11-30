@@ -1457,6 +1457,7 @@ pub fn classify_accesses(
 /// # Errors
 ///
 /// As [`classify_accesses`].
+#[implements("FR-226-AC-4", "FR-220-AC-11")]
 pub fn load_buffering_shapes(
     model: &ModelSystem<'_>,
     protocol: &CheckedProtocol,
@@ -1526,6 +1527,7 @@ pub fn classify_package_accesses(
 /// FR-226, FR-940: load-buffering shapes of an admitted package protocol
 /// under `ra`, preserving the same access and program-order rules as source.
 #[implements("FR-882-AC-3")]
+#[implements("FR-226-AC-4", "FR-220-AC-11")]
 pub fn package_load_buffering_shapes(
     model: &ModelSystem<'_>,
     program: &PackageProtocolProgram<'_>,
