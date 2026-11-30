@@ -11,7 +11,7 @@ pub mod request;
 use std::path::Path;
 
 use fsl_analyze::analyze::document::SubjectSelection;
-use fsl_analyze::analyze::SourceProvision;
+use fsl_analyze::analyze::{GraphUnavailable, SourceProvision};
 use fsl_analyze::plan::{execute_plan, plan_consumers, PlanInputs, PlanRefusal};
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::Code;
@@ -186,7 +186,9 @@ pub(super) fn run_bytes(
         None,
         |intake, checked, _, _, packages, units, _, _, _, _, _| {
             let package = checked.package();
-            let plans = emit_verification_plans(package);
+            let plans = emit_verification_plans(package).map_err(|refusal| {
+                RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(Box::new(refusal)))
+            })?;
             let plan = select(&plans, plan_request.plan.as_deref())?;
             let mut provision = SourceProvision::default();
             for unit in std::iter::once(&source).chain(units) {

@@ -6,6 +6,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Condvar, Mutex};
+use std::{collections::HashMap, thread::ThreadId};
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Cancel, Integer, Rational, Value};
@@ -1054,6 +1055,96 @@ fn model_route_overlaps_four_owned_sample_evaluators() {
     );
 }
 
+/// FR-191-AC-8: parallel model workers are reused across ordered sample batches.
+#[trace("FR-191-AC-8", "TC-1417")]
+#[test]
+fn parallel_model_workers_are_reused_across_sample_batches() {
+    let world = service();
+    let starts_by_worker = Arc::new(Mutex::new(HashMap::<ThreadId, usize>::new()));
+    let observed_starts = Arc::clone(&starts_by_worker);
+    let outcome = fsl_analyze::statistical::check_statistical_with_worker_observer(
+        StatisticalRequest {
+            subject: world.subject(),
+            claim: world.claim("P95"),
+            method: StatisticalMethod::Sprt,
+            seed: 7,
+            workers: 4,
+            sampler: sampler(),
+            limits: StatisticalLimits {
+                max_samples: 100,
+                ..StatisticalLimits::default()
+            },
+            max_witnesses: 0,
+            symmetry: Vec::new(),
+            timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+        },
+        &Cancel::new(),
+        move |_, event| {
+            if matches!(event, fsl_analyze::statistical::ModelSampleEvent::Started) {
+                let mut starts = observed_starts.lock().expect("sample observer lock");
+                *starts.entry(std::thread::current().id()).or_default() += 1;
+            }
+        },
+    )
+    .expect("the four-worker model run is admitted");
+
+    assert!(matches!(
+        outcome,
+        StatisticalOutcome::Completed(_) | StatisticalOutcome::Stopped { .. }
+    ));
+    let starts = starts_by_worker.lock().expect("sample observer lock");
+    assert_eq!(starts.len(), 4, "all four persistent workers sampled");
+    assert!(
+        starts.values().any(|count| *count > 1),
+        "at least one worker must handle samples from multiple batches: {starts:?}"
+    );
+}
+
+/// FR-191-AC-8: a worker panic disconnects only that worker and ends the
+/// ordered batch instead of waiting for the remaining workers' senders.
+#[trace("FR-191-AC-8", "TC-1417")]
+#[test]
+fn model_worker_panic_terminates_the_ordered_batch() {
+    let (finished, result) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let world = service();
+        let outcome = fsl_analyze::statistical::check_statistical_with_worker_observer(
+            StatisticalRequest {
+                subject: world.subject(),
+                claim: world.claim("P95"),
+                method: StatisticalMethod::Sprt,
+                seed: 7,
+                workers: 4,
+                sampler: sampler(),
+                limits: StatisticalLimits {
+                    max_samples: 16,
+                    ..StatisticalLimits::default()
+                },
+                max_witnesses: 0,
+                symmetry: Vec::new(),
+                timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            },
+            &Cancel::new(),
+            |trace, event| {
+                if trace == 0
+                    && matches!(event, fsl_analyze::statistical::ModelSampleEvent::Started)
+                {
+                    panic!("injected model worker panic before result delivery");
+                }
+            },
+        );
+        let _ = finished.send(outcome);
+    });
+
+    let outcome = result
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("a panicked worker must not block ordered result collection");
+    assert!(
+        matches!(outcome, Ok(StatisticalOutcome::Stopped { .. })),
+        "worker loss stops sampling with a result: {outcome:?}"
+    );
+}
+
 /// FR-191-AC-8: model-worker cancellation returns exactly the acknowledged
 /// logical prefix, independent of the number of started workers.
 #[trace("FR-191-AC-8", "TC-1417")]
@@ -1210,9 +1301,9 @@ fn concurrent_cancellation_discards_unmerged_higher_traces() {
 #[trace("TC-626", "FR-191-AC-3")]
 #[test]
 fn source_seed_changes_leave_the_p95_obligation_identity_unchanged() {
-    let first = source_p95_item("fr191-ac3-seed-seven", &["s"], "sprt", 7);
-    let repeated = source_p95_item("fr191-ac3-repeat-seven", &["s"], "sprt", 7);
-    let reseeded = source_p95_item("fr191-ac3-seed-eight", &["s"], "sprt", 8);
+    let first = source_p95_item("fr191-ac3-seed-seven", &["s"], "sprt", 7, "0.01");
+    let repeated = source_p95_item("fr191-ac3-repeat-seven", &["s"], "sprt", 7, "0.01");
+    let reseeded = source_p95_item("fr191-ac3-seed-eight", &["s"], "sprt", 8, "0.01");
 
     assert_eq!(first["record"]["result"], "measured", "{first}");
     assert_eq!(repeated["record"]["result"], "measured", "{repeated}");
@@ -1328,8 +1419,10 @@ fn sampled_two_test_provenance_keeps_bindings_and_method() {
 #[trace("TC-626", "FR-191-AC-4")]
 #[test]
 fn source_two_test_p95_provenance_keeps_identity_across_methods() {
-    let okamoto = source_p95_item("fr191-ac4-okamoto", &["a", "b"], "okamoto", 7);
-    let sprt = source_p95_item("fr191-ac4-sprt", &["a", "b"], "sprt", 7);
+    // AC-4 constrains provenance, not the confidence width or sample count.
+    // The 1/40 band around 19/20 stays strictly inside (0, 1).
+    let okamoto = source_p95_item("fr191-ac4-okamoto", &["a", "b"], "okamoto", 7, "0.025");
+    let sprt = source_p95_item("fr191-ac4-sprt", &["a", "b"], "sprt", 7, "0.025");
 
     assert_eq!(okamoto["record"]["result"], "measured", "{okamoto}");
     assert_eq!(sprt["record"]["result"], "measured", "{sprt}");
@@ -1343,9 +1436,8 @@ fn source_two_test_p95_provenance_keeps_identity_across_methods() {
             .as_array()
             .expect("the source verdict records test provenance");
         assert_eq!(tests.len(), 2, "{result}");
-        // FSpec FR-181 writes a reference's identity as the lowercase hex of
-        // its bytes: `a` is `61`, `b` is `62`.
-        for (index, key) in ["61", "62"].into_iter().enumerate() {
+        // FSpec FR-181 spells reference identities as lowercase UTF-8 hex.
+        for (index, identity) in ["61", "62"].into_iter().enumerate() {
             let test = &tests[index];
             assert_eq!(
                 test["index"],
@@ -1353,7 +1445,7 @@ fn source_two_test_p95_provenance_keeps_identity_across_methods() {
                 "{test}"
             );
             assert_eq!(test["initial_state"], 0, "{test}");
-            assert_eq!(test["binding"]["identity"], key, "{test}");
+            assert_eq!(test["binding"]["identity"], identity, "{test}");
             assert_eq!(test["first_trace_index"], index.to_string(), "{test}");
             let first = test["first_trace_index"]
                 .as_str()
@@ -1532,8 +1624,15 @@ fn service() -> World {
 
 /// Runs the actual EN-4 source route over the service model with one binding
 /// test for each live server key, returning the emitted P95 item.
-fn source_p95_item(name: &str, keys: &[&str], method: &str, seed: u64) -> serde_json::Value {
-    let model = prob_world::service(&p95("P95", 5));
+fn source_p95_item(
+    name: &str,
+    keys: &[&str],
+    method: &str,
+    seed: u64,
+    indifference: &str,
+) -> serde_json::Value {
+    let claim = p95("P95", 5).replace("indifference 0.01", &format!("indifference {indifference}"));
+    let model = prob_world::service(&claim);
     let (unit, package) = model.unit_and_receiver_scoped_document();
     let snapshot = json!({
         "format": "filament.state.snapshot/v1",
@@ -1557,11 +1656,13 @@ fn source_p95_item(name: &str, keys: &[&str], method: &str, seed: u64) -> serde_
         &unit,
         &package,
         &[snapshot.to_string().into_bytes()],
+        // The source fixtures check completed provenance under their explicit
+        // confidence settings, with a finite work budget for real sampling.
         json!({"items": [{"claim": "P95", "probabilistic": {
             "evidence": "statistical",
             "method": {"type": method},
             "seed": seed.to_string(),
-        }}]}),
+        }}], "limits": {"accounting": {"work_units": 100_000_000}}}),
     );
     let document = analyze_source(&request).document();
     let [item] = document["items"]

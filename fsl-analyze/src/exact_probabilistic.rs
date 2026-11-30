@@ -152,17 +152,18 @@ pub use rows::free_delays_choice;
 pub use settle::settle_product_refusal;
 #[cfg(feature = "test-support")]
 pub use unbounded::polling_dense_elimination;
+pub(crate) use unbounded::same_action;
 pub use unbounded::{
     avoiding_policy, decide_always, decide_expected_reward, decide_long_run_mdp,
     decide_long_run_workload, decide_reachability, decide_reachability_threshold, decide_until,
     decide_until_threshold, ComponentValue, ExtRational, GainBias, LongRunResult, UnboundedError,
     UnboundedObjective, UnboundedOutcome, UnboundedResult,
 };
-pub(crate) use witness::ProducedRandomizedWitness;
 pub use witness::{
     action_steps, entry_choice, induced_chain, policy_action, produce_witness, witness_scheduler,
     EntryChoice, ProducedPath, ProducedStep, ProducedWitness, WitnessError, WitnessScope,
 };
+pub(crate) use witness::{choices_at, ProducedRandomizedWitness};
 pub(crate) use witness::{
     produce_quantile_witness, produce_randomized_witness, produce_witness_stopping, WitnessWork,
 };

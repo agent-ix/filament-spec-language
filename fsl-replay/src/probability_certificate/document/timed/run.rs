@@ -846,6 +846,29 @@ fn follow(
     Ok(matching)
 }
 
+/// Whether no execution is a run of both `left` and `right`: at some step both
+/// state an operation, transition or draw and the two differ. [`paths_run`]
+/// holds each stated one to the run's first operation at the step, so a path
+/// that tells itself apart by a value its run does not take is not a run. A
+/// value one path leaves out tells nothing apart, and the delay, the choice's
+/// spelling and the post-state do not.
+#[implements("FR-204-AC-38")]
+pub(super) fn apart(
+    left: &super::super::super::ProbabilityWitnessPath,
+    right: &super::super::super::ProbabilityWitnessPath,
+) -> bool {
+    fn differ<T>(left: &Option<T>, right: &Option<T>, same: impl Fn(&T, &T) -> bool) -> bool {
+        matches!((left, right), (Some(left), Some(right)) if !same(left, right))
+    }
+    left.steps.iter().zip(&right.steps).any(|(left, right)| {
+        differ(&left.action, &right.action, PartialEq::eq)
+            || differ(&left.transition, &right.transition, PartialEq::eq)
+            || differ(&left.draw, &right.draw, |left, right| {
+                same_values(left, right)
+            })
+    })
+}
+
 /// Whether every path of `witness` named by `kept` is a run of the subject
 /// with the delays it states, taking the operations and reaching the
 /// post-states its steps record. A delay the invariants or an operation's

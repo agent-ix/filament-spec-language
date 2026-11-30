@@ -17,9 +17,14 @@ use fsl_semantics::check::{ProbScheduler, Reward, RewardEvaluationFailure, Rewar
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
+mod export_prism;
+mod export_tchecker;
 mod fragment;
 mod interpreter;
 mod model;
+mod weighted;
+pub use export_prism::{export_prism, ReferencePrismExport};
+pub use export_tchecker::{export_tchecker, ReferenceTcheckerExport, ReferenceTimedClaim};
 pub use fragment::validate_tiny_fragment;
 pub use interpreter::{
     checked_random_operation_mdp, checked_support_expected_reward, checked_support_probability,
@@ -31,6 +36,7 @@ pub use model::{
     can_reach_target, decide_bounded_probability_claim, has_exactly_one_path, ReferenceModel,
     ReferenceObject, ReferenceOperation,
 };
+pub use weighted::{ReferenceAction, ReferenceWeightedModel};
 
 /// Maximum horizon enumerated by the reference's finite-horizon solver.
 pub const MAX_HORIZON_STEPS: usize = 256;

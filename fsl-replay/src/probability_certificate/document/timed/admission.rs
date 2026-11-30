@@ -565,12 +565,25 @@ struct RegionEdge {
 /// the greatest set from whose states a tick back into the set is reachable.
 /// The regions are the checker's own [`CheckerRegion`].
 #[implements("FR-921-AC-5")]
+#[implements("FR-1042-AC-11", "FR-921-AC-5")]
 fn time_lock_reachable(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<bool, ProbabilityDocumentError> {
+    poll(cancel)?;
+    // This is a fact of the checked declarations, independent of the
+    // producer's product and of the goal or offered numerical rows.
+    if timed.timed_model().is_some_and(|model| {
+        matches!(
+            timed.source().source,
+            fsl_semantics::check::TimeSourceKind::Dense
+        ) && model.invariants().is_empty()
+            && model.urgency().is_empty()
+    }) {
+        return Ok(false);
+    }
     let grid = Grid::of(timed)?;
     let zero = Rational::from_integer(Integer::from(0_i64));
     let mut index = BTreeMap::<(Vec<u8>, String), usize>::new();

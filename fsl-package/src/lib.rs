@@ -250,11 +250,11 @@ pub use reader_protocol_projection::{
 };
 #[cfg(feature = "std")]
 pub use verification_plan::{
-    emit_verification_plans, read_verification_plan, VerificationPlan, VerificationPlanClaim,
-    VerificationPlanDeclarationKey, VerificationPlanEdge, VerificationPlanIdentity,
-    VerificationPlanMethod, VerificationPlanNode, VerificationPlanNodeIdentity,
-    VerificationPlanPathSegment, VerificationPlanRefusal, VerificationPlanSource,
-    VerificationPlanSourceLocation, VERIFICATION_PLAN_FORMAT,
+    clock_claim_unnamed, emit_verification_plans, read_verification_plan, VerificationPlan,
+    VerificationPlanClaim, VerificationPlanDeclarationKey, VerificationPlanEdge,
+    VerificationPlanIdentity, VerificationPlanMethod, VerificationPlanNode,
+    VerificationPlanNodeIdentity, VerificationPlanPathSegment, VerificationPlanRefusal,
+    VerificationPlanSource, VerificationPlanSourceLocation, VERIFICATION_PLAN_FORMAT,
 };
 
 #[cfg(feature = "std")]

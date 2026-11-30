@@ -30,6 +30,7 @@ use filament_semantic_value::declaration::CompositeShape;
 use fsl_eval::simulation::model::{ClauseOutcome, ModelSystem, RowReading, StateObservation};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_semantics::model::state::{ModelState, StateField, StateObject};
+use ix_trace_rs::implements;
 
 use crate::refinement::history::HistoryValues;
 
@@ -212,6 +213,7 @@ impl Outcomes {
 /// evaluates undefined, else [`MappingFailure::Undetermined`] for the first
 /// that is refused or incomplete, in the reading order above. Neither
 /// returns a partial state.
+#[implements("FR-140-AC-1")]
 #[allow(
     clippy::result_large_err,
     reason = "FR-140 fixes MappingFailure's shape: a row, an object and the evaluator's cause"
@@ -239,11 +241,11 @@ pub fn map_state(
             .populations
             .get(row.concrete_population())
             .into_iter()
-            .flatten()
+            .flat_map(|objects| objects.iter())
         {
             let at = ObjectKey {
                 population: row.concrete_population().clone(),
-                key: key.clone(),
+                key: key.to_string(),
             };
             // Of the rows that name the object's type, the first whose
             // abstract type the abstract population admits (ADR-020 RM-2,
@@ -307,17 +309,18 @@ pub fn map_state(
                     hidden.push(HiddenSlot {
                         object: ObjectKey {
                             population: row.abstract_population().clone(),
-                            key: key.clone(),
+                            key: key.to_string(),
                         },
                         field: field.clone(),
                     });
                 }
-                image.insert(key.clone(), mapped);
+                image.insert(key.clone(), std::sync::Arc::new(mapped));
             }
         }
-        visible
-            .populations
-            .insert(row.abstract_population().clone(), image);
+        visible.populations.insert(
+            row.abstract_population().clone(),
+            std::sync::Arc::new(image),
+        );
     }
     if let Some(failure) = outcomes.first() {
         return Err(failure);

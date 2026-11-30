@@ -1419,7 +1419,7 @@ fn discrete_delay_applies_over_every_scheduler() {
 
 /// FR-204-AC-16 (TC-2175): a zero-delay cycle is decided with time
 /// divergence instead of refused.
-#[trace("TC-2175", "FR-204-AC-16")]
+#[trace("TC-2175", "FR-204-AC-16", "FR-203-AC-16")]
 #[test]
 fn zero_delay_cycle_is_decided_with_time_divergence() {
     let world = every("", false);
@@ -1439,7 +1439,7 @@ fn zero_delay_cycle_is_decided_with_time_divergence() {
 /// `send` delivers with 9/10 and repeats with 1/10, and at `x = 2 ms` the
 /// component's only exit is `send`, worth `(9/10) / (1 - 1/10) = 1`. So the
 /// minimum and maximum are both 1.
-#[trace("TC-2175", "FR-204-AC-16")]
+#[trace("TC-2175", "FR-204-AC-16", "FR-203-AC-16")]
 #[test]
 fn zero_delay_loop_beside_an_end_component_is_decided() {
     let world = retx_with(

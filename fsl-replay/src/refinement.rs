@@ -41,7 +41,7 @@ pub use map::{
     MappingUndetermined, ObjectKey, StepArgument,
 };
 pub use outcome::{LivenessHalf, RefinementOutcome, SafetyOutcome, SafetyUndecided};
-pub use package::{PackageRefinement, PackageRefinementRefusal};
+pub use package::{OpenArgumentRows, PackageRefinement, PackageRefinementRefusal};
 pub(crate) use protocol_system::ReplayStop;
 pub use protocol_system::{
     AbstractProtocolSystem, ProtocolAssumptionFairness, ProtocolCandidate, RequiredTemporalFairness,

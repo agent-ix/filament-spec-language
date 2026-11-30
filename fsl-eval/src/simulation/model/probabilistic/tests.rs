@@ -1441,7 +1441,7 @@ fn model_state_key_memo_tracks_clones_and_cell_mutation() {
     let (field, _) = object.fields.iter().next().expect("one field");
     let cell = super::super::Cell {
         population: population.clone(),
-        key: key.clone(),
+        key: key.to_string(),
         field: field.clone(),
         name: "memo-test".to_owned(),
     };

@@ -493,6 +493,73 @@ fn an_exact_item_settles_proved_with_its_certificate() {
     assert!(text.contains("391") && text.contains("400"), "{text}");
 }
 
+/// FR-203-AC-4 (TC-638): two exact proofs are counted as two proved items;
+/// claim confidence parameters participate in the source occurrence identity,
+/// while changing the exact solver precision leaves the same claim identity.
+#[trace("TC-638", "FR-203-AC-4")]
+#[test]
+fn exact_proof_summary_and_obligation_identity_follow_the_claim() {
+    let second_proof = EVENTUALLY.replace("Eventually", "SecondProof");
+    let claims = format!("{EVENTUALLY}\n{second_proof}");
+    let request = run(
+        "exact-proof-summary",
+        &claims,
+        json!([
+            {"claim": "Eventually", "probabilistic": {"evidence": "exact"}},
+            {"claim": "SecondProof", "probabilistic": {"evidence": "exact"}}
+        ]),
+    );
+    let proved = request["items"]
+        .as_array()
+        .expect("the request has item results")
+        .iter()
+        .filter(|item| label(item) == "proved")
+        .count();
+    assert_eq!(
+        proved, 2,
+        "both exact proofs count in the request: {request}"
+    );
+
+    let confidence_claim = |confidence: &str| {
+        format!(
+            "probabilistic P95 using inf on M over (m: M::Msg) under Even on origin {confidence} \
+             {{ probability >= rational(9, 10) [ eventually holds(m.delivered) ] }}"
+        )
+    };
+    let with_confidence = World::new(&prob_world::link(&confidence_claim(
+        "with alpha 0.01, beta 0.01, indifference 0.05",
+    )));
+    let without_confidence = World::new(&prob_world::link(&confidence_claim("")));
+    assert_ne!(
+        claim_identity(with_confidence.claim("P95")).expect("claim identity"),
+        claim_identity(without_confidence.claim("P95")).expect("claim identity"),
+        "confidence parameters change the obligation identity",
+    );
+
+    let precision_results = run(
+        "exact-precision-identity",
+        EVENTUALLY,
+        json!([
+            {"claim": "Eventually", "probabilistic": {
+                "evidence": "exact", "limits": {"precision_bits": 32}}},
+            {"claim": "Eventually", "probabilistic": {
+                "evidence": "exact", "limits": {"precision_bits": 64}}}
+        ]),
+    );
+    let precision_items = precision_results["items"]
+        .as_array()
+        .expect("both exact requests have item results");
+    assert!(
+        precision_items.iter().all(|item| label(item) == "proved"),
+        "both precision variants prove: {precision_results}"
+    );
+    assert_eq!(
+        precision_items[0]["certificate"]["identity"],
+        precision_items[1]["certificate"]["identity"],
+        "changing exact precision does not change the obligation identity",
+    );
+}
+
 /// Exact source routing covers bounded reachability, unbounded until, bounded
 /// always, and expected rewards. Each proved result carries its exact value in
 /// the accepted certificate document.
@@ -541,6 +608,7 @@ fn probability_refuted_from_source() {
 
 /// The path set emitted by `fsl analyze` is the same source-backed witness
 /// that `fsl-replay` independently accepts against the checked package.
+#[trace("FR-202-AC-9", "FR-286-AC-14")]
 #[test]
 fn probabilistic_witness_replays() {
     let document = run(
@@ -549,7 +617,7 @@ fn probabilistic_witness_replays() {
         json!([{"claim": "TooLikely", "probabilistic": {"evidence": "exact"}}]),
     );
     let emitted = document["items"][0]["counterexample"].clone();
-    assert_eq!(emitted["type"], "probabilistic", "{emitted}");
+    assert!(emitted.get("type").is_none(), "{emitted}");
     assert_eq!(emitted["evidence"]["type"], "path-set", "{emitted}");
 
     let world = World::new(&prob_world::link(TOO_LIKELY));
@@ -656,8 +724,8 @@ fn probabilistic_on_each_settles_per_instance() {
     let (each, origin) = (entry(item), entry(&document["items"][1]));
     assert_eq!(each["value"], origin["value"], "{document}");
     assert_eq!(each["binding"], Value::Null, "{each}");
-    assert_eq!(each["instance"]["identity"], "m", "{each}");
-    assert_eq!(origin["binding"]["identity"], "m", "{origin}");
+    assert_eq!(each["instance"]["identity"], "6d", "{each}");
+    assert_eq!(origin["binding"]["identity"], "6d", "{origin}");
     assert_eq!(origin["instance"], Value::Null, "{origin}");
     assert!(each["value"].to_string().contains("391"), "{each}");
 }
@@ -742,7 +810,7 @@ fn probabilistic_on_each_never_activating_instance_is_vacuous() {
     let item = &refuted["items"][0];
     assert_eq!(label(item), "refuted", "{item}");
     assert_eq!(
-        item["counterexample"]["instance"]["identity"], "m",
+        item["counterexample"]["instance"]["identity"], "6d",
         "{item}"
     );
 }
@@ -764,7 +832,7 @@ fn probabilistic_on_each_names_first_failing_instance() {
     let item = &first["items"][0];
     assert_eq!(label(item), "refuted", "{item}");
     assert_eq!(
-        item["counterexample"]["instance"]["identity"], "a",
+        item["counterexample"]["instance"]["identity"], "61",
         "{item}"
     );
     assert_eq!(item, &once()["items"][0], "a rerun names the same instance");
@@ -794,7 +862,7 @@ fn probabilistic_on_each_reports_conditional_certificate_and_instance() {
         .as_array()
         .expect("entries");
     assert_eq!(entries.len(), 1, "{item}");
-    assert_eq!(entries[0]["instance"]["identity"], "m", "{item}");
+    assert_eq!(entries[0]["instance"]["identity"], "6d", "{item}");
     assert_eq!(entries[0]["binding"], Value::Null, "{item}");
     assert!(entries[0]["value"].to_string().contains("391"), "{item}");
     // `m` activates at position 0, so at its initial key the numerator is the
@@ -826,10 +894,7 @@ fn probabilistic_on_each_reports_conditional_certificate_and_instance() {
     assert_eq!(label(item), "refuted", "{item}");
     let counterexample = &item["counterexample"];
     assert_eq!(counterexample["binding"], Value::Null, "{item}");
-    assert!(
-        counterexample["instance"].to_string().contains("\"m\""),
-        "{item}"
-    );
+    assert_eq!(counterexample["instance"]["identity"], "6d", "{item}");
 }
 
 /// FR-196-AC-15 (TC-3060): the checked two-object Link source emits the
@@ -1989,8 +2054,8 @@ fn measured_and_proved_items_validate_against_the_backend_provider_schema() {
     );
     let item = &measured["items"][0];
     assert_eq!(label(item), "measured", "{item}");
-    // The `over` binding and each witness's transition receivers are the
-    // schema's `TypedValue` references.
+    // The schema sees every actual admitted reference, including its type,
+    // universe and canonical UTF-8 identity; no binding is replaced by null.
     let verdict = &item["verdict"];
     for test in verdict["provenance"]["tests"]
         .as_array()
@@ -2948,7 +3013,7 @@ fn assert_admitted_msg_reference(binding: &Value) {
         "{binding}"
     );
     assert_eq!(binding["type"], "reference", "{binding}");
-    assert_eq!(binding["identity"], "m", "{binding}");
+    assert_eq!(binding["identity"], "6d", "{binding}");
     assert_eq!(
         binding["object_type"]["original"],
         json!({"node": "ix://test/link/Msg", "package": "test/link"}),
