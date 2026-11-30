@@ -6,7 +6,7 @@
 //! it is keyed, and each retained edge keeps the permutation its target was
 //! canonicalised by: the annotated quotient (AQ-1).
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
@@ -721,7 +721,7 @@ where
             let target = if let Some(id) = known.find(&key, |index, key| {
                 graph.states[index].key.as_slice() == key.as_slice()
             }) {
-                id
+                ProductStateId(id)
             } else {
                 if graph.states.len() >= limits.max_states {
                     let mut frontier = graph.frontier(source, &queue);

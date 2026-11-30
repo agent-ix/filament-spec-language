@@ -1643,7 +1643,7 @@ impl ProtocolRun<'_> {
             nodes: Vec::new(),
             canonical: Vec::new(),
             atom_readings: BTreeMap::new(),
-            known: BTreeMap::new(),
+            known: SeenIndex::default(),
             uncounted_edges: Vec::new(),
             enabled: BTreeMap::new(),
             queue: VecDeque::new(),
@@ -1894,7 +1894,7 @@ fn check_reduced(
             nodes: Vec::new(),
             canonical: Vec::new(),
             atom_readings: BTreeMap::new(),
-            known: BTreeMap::new(),
+            known: SeenIndex::default(),
             uncounted_edges: Vec::new(),
             enabled: BTreeMap::new(),
             queue: VecDeque::new(),
@@ -3484,7 +3484,7 @@ where
             return Ok(vec![None; steps.len()]);
         };
         let mut enabled: Vec<S::TransitionId> = Vec::new();
-        for transition in steps.iter().filter_map(|step| step.3.as_ref()) {
+        for transition in steps.iter().filter_map(|step| step.2.as_ref()) {
             if !enabled.contains(transition) {
                 enabled.push(transition.clone());
             }
@@ -3518,7 +3518,7 @@ where
             steps
                 .iter()
                 .zip(&fresh)
-                .any(|(step, fresh)| step.3.as_ref() == Some(transition) && !fresh)
+                .any(|(step, fresh)| step.2.as_ref() == Some(transition) && !fresh)
         };
         let chosen = chooser
             .choose(state, &enabled, &|transition| !reaches_known(transition))
@@ -3526,7 +3526,7 @@ where
         let kept: Vec<bool> = steps
             .iter()
             .map(|step| {
-                step.3
+                step.2
                     .as_ref()
                     .is_none_or(|transition| chosen.contains(transition))
             })
@@ -3902,7 +3902,7 @@ where
                 }
             }
         }
-        self.retain(&product, &node)?;
+        self.retain(&product)?;
         #[cfg(feature = "engine-probe")]
         if let Some(probe) = self.probe {
             probe.product_state();
@@ -3931,11 +3931,7 @@ where
     /// bytes"): the fixed overhead of an EN-1 state, then the key and product
     /// fields retained by the node.
     #[implements("FR-255-AC-40")]
-    fn retain(
-        &self,
-        (key, monitor, _, canonical_key): &ProductKey<'_>,
-        node: &Node<S::State, S::TransitionId>,
-    ) -> Step<()> {
+    fn retain(&self, (key, monitor, _, canonical_key): &ProductKey<'_>) -> Step<()> {
         let sequence = |len: usize, element: usize| widen(len).saturating_mul(widen(element));
         let bytes = [
             sequence(key.len(), 1),

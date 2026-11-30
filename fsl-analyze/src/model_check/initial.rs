@@ -115,13 +115,14 @@ mod tests {
     #[trace("TC-521", "FR-126-AC-26")]
     fn equal_keys_coalesce_into_the_first_state() {
         let source = [3_u8, 1, 3, 1].map(Ok::<_, Infallible>);
-        let admitted = admit_initial(source, 2, |index, state| -> Result<_, ()> {
+        let admitted = admit_initial_with_indices(source, 2, |index, state| -> Result<_, ()> {
             Ok((vec![state], index))
         });
-        let Ok(admitted) = admitted else {
+        let Ok((admitted, source_to_first)) = admitted else {
             panic!("two distinct keys fit a budget of two");
         };
         assert_eq!(admitted, vec![(vec![1], 1, 1), (vec![3], 0, 0)]);
+        assert_eq!(source_to_first, vec![0, 1, 0, 1]);
     }
 
     /// FR-126-AC-26: a keying failure before the budget is exceeded is

@@ -30,7 +30,7 @@
 //! with the canonical breadth-first path to it.
 
 use ix_trace_rs::implements;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 use filament_exact::Cancel;
 use filament_semantic_value::location::ExpressionLocation;
@@ -89,7 +89,7 @@ impl Initial {
         budgets: Budgets,
     ) -> Result<Result<Self, Halt>, ModelCheckRefusal> {
         let mut starts = Vec::new();
-        let (nodes, source_to_first) = admit_initial_with_indices(
+        let admitted = admit_initial_with_indices(
             system.initial_for_check_with_symmetry(max_states, symmetry),
             max_states,
             |_, start| {
@@ -110,8 +110,8 @@ impl Initial {
                 Ok((key, state))
             },
         );
-        match nodes {
-            Ok(nodes) => Ok(Ok(Self {
+        match admitted {
+            Ok((nodes, source_to_first)) => Ok(Ok(Self {
                 nodes,
                 source_to_first,
                 starts,
