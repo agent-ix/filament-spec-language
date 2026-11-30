@@ -506,7 +506,10 @@ fn time_lock_reachable(
                      states: &mut Vec<(ModelSimState, CheckerRegion)>|
      -> Result<usize, ProbabilityDocumentError> {
         let key = system
-            .state_key(discrete, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                discrete,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(ProbabilityDocumentError::KeyEncoding)?
             .0;
         let node = (key.to_vec(), format!("{:?}", region.places()));

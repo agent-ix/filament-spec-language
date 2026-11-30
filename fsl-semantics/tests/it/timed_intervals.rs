@@ -10,8 +10,8 @@
 //! `holds` conditions (the package check does, FR-337), so atoms are text.
 
 use filament_exact::{Integer, Rational};
+use filament_semantic_value::bound::{InvalidTimedInterval, TimedInterval};
 use filament_semantic_value::checking::CheckMode;
-use fsl_foundation::bound::{InvalidTimedInterval, TimedInterval};
 use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_foundation::Span;
 use fsl_semantics::check::{
@@ -321,7 +321,7 @@ fn a_punctual_interval_is_unsupported_outside_a_bounded_window() {
         .requirements(
             fixture_key(1),
             &[fixture_key(2)],
-            &[fsl_foundation::bound::DomainKey::Population {
+            &[filament_semantic_value::bound::DomainKey::Population {
                 member_type: fixture_key(3),
                 ordinal: 0,
             }],

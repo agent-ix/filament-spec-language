@@ -545,7 +545,7 @@ fn subtype_fixture_diagnostics(graph: &fsl_semantics::check::CheckedGraph, sourc
     assert_eq!(domains.len(), 1, "one original covering population");
     let (domain, kind) = domains.iter().next().unwrap();
     assert_eq!(kind, fsl_foundation::bound::DomainKind::Population);
-    let fsl_foundation::bound::DomainKey::Population { member_type, .. } = domain else {
+    let filament_semantic_value::bound::DomainKey::Population { member_type, .. } = domain else {
         panic!("the requirement names its population's own member type");
     };
     let member = member_type.clone();

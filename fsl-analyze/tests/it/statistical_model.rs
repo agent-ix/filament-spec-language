@@ -9,6 +9,7 @@ use std::sync::{Arc, Barrier, Condvar, Mutex};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Cancel, Integer, Rational, Value};
 use filament_semantic_value::catalog::UndefinedReason;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::statistical::{
     check_sampled, check_statistical, witness_reader, witness_reader_with_timed_sampling,
     BehaviourSampler, Drawn, QuantileComparison, RegenerationWalk, Sample, SampleHalt,
@@ -21,7 +22,6 @@ use fsl_eval::simulation::model::{ExpansionLimits, TimedSystem};
 use fsl_eval::simulation::{Draw, DrawValue, SampleEnd, SampledDisagreement};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::selection::DefinitionRef;
 use fsl_replay::statistical::{
     replay_sampled_witness, Confidence, Decision, MeasureValue, SampledParity,
     SampledWitnessReplay, StatisticalLimit, StatisticalLimits, StatisticalMethod,
@@ -5076,14 +5076,18 @@ mod time_window_exact {
     };
     use serde_json::{json, Value as Json};
 
-    const W1: &str = "mean of (fraction holds(c.phase = 1) over [0, 5 ms] weighted by cost) <= 0.25";
+    const W1: &str =
+        "mean of (fraction holds(c.phase = 1) over [0, 5 ms] weighted by cost) <= 0.25";
     const STEPS_5: &str =
         "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2]";
 
     fn request(
         world: &crate::timed_world::World,
     ) -> fsl_analyze::exact_probabilistic::ProductRequest<'_> {
-        request_with(world, fsl_analyze::exact_probabilistic::ExactProbLimits::default())
+        request_with(
+            world,
+            fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+        )
     }
 
     fn request_with(
@@ -5137,7 +5141,9 @@ mod time_window_exact {
             .iter()
             .find(|row| row["state"] == initial)?;
         let part = |name: &str| -> Option<Integer> {
-            Some(Integer::from(row["value"][name].as_str()?.parse::<i64>().ok()?))
+            Some(Integer::from(
+                row["value"][name].as_str()?.parse::<i64>().ok()?,
+            ))
         };
         Rational::new(part("numerator")?, part("denominator")?).ok()
     }
@@ -5162,7 +5168,10 @@ mod time_window_exact {
         };
         let outcome = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(terminal))
             .expect("the outcome serializes");
-        let word = outcome["result"].as_str().expect("a result word").to_owned();
+        let word = outcome["result"]
+            .as_str()
+            .expect("a result word")
+            .to_owned();
         let value = if let Some(evidence) = record.exact_probabilistic.as_ref() {
             Some(evidence.value.clone())
         } else if let Some(value) = subsystem_value(&record) {
@@ -5192,7 +5201,11 @@ mod time_window_exact {
     /// given `0 ms` at cost `retry_cost`, `reply` given `reply`.
     fn retried(reply: &str, retry_cost: u32, claim: &str) -> crate::timed_world::World {
         timed_world_with(
-            &[("send", &["phase"]), ("reply", &["phase"]), ("retry", &["phase"])],
+            &[
+                ("send", &["phase"]),
+                ("reply", &["phase"]),
+                ("retry", &["phase"]),
+            ],
             &format!(
                 "pre Send using v on M::Call::send {{ self.phase = 0 }}\n\
                  post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
@@ -5266,9 +5279,8 @@ mod time_window_exact {
     #[trace("TC-709", "FR-204-AC-36")]
     #[test]
     fn exact_window_at_its_cap_keeps_the_admissible_delays() {
-        let rewards = format!(
-            "{COSTS}time invariant Early when {{ self.phase = 0 }} {{ self.x <= 9 ms }}\n"
-        );
+        let rewards =
+            format!("{COSTS}time invariant Early when {{ self.phase = 0 }} {{ self.x <= 9 ms }}\n");
         assert_eq!(exact_settled(&send(3, &rewards, W1)), refuted(ratio(3, 4)));
     }
 
@@ -5302,9 +5314,18 @@ mod time_window_exact {
     #[trace("TC-709", "FR-204-AC-28")]
     #[test]
     fn exact_tied_rows_read_each_step() {
-        assert_eq!(exact_settled(&retried("0 ms: 1", 0, W1)), refuted(ratio(3, 4)));
-        assert_eq!(exact_settled(&retried("0 ms: 1", 0, STEPS_5)), proved(ratio(1, 2)));
-        assert_eq!(exact_settled(&retried("0 ms: 1", 1, W1)), refuted(ratio(31, 40)));
+        assert_eq!(
+            exact_settled(&retried("0 ms: 1", 0, W1)),
+            refuted(ratio(3, 4))
+        );
+        assert_eq!(
+            exact_settled(&retried("0 ms: 1", 0, STEPS_5)),
+            proved(ratio(1, 2))
+        );
+        assert_eq!(
+            exact_settled(&retried("0 ms: 1", 1, W1)),
+            refuted(ratio(31, 40))
+        );
     }
 
     /// A leaky zero-delay cycle under `Even`: `reply` draws 0 or 1 ms, and on
@@ -5525,7 +5546,10 @@ mod time_window_exact {
                 .to_vec(),
         };
         let document: Json = serde_json::from_slice(&bytes).expect("a JSON document");
-        assert_eq!(document["objective"]["timed"]["form"], "time-window-measure");
+        assert_eq!(
+            document["objective"]["timed"]["form"],
+            "time-window-measure"
+        );
         document
     }
 
@@ -5590,7 +5614,10 @@ mod time_window_exact {
             slot[2] = json!((w + 1).to_string());
             true
         });
-        assert_eq!(rejected(&world, &raised), ProbabilityCertificateRule::Malformed);
+        assert_eq!(
+            rejected(&world, &raised),
+            ProbabilityCertificateRule::Malformed
+        );
         let steps_world = send(
             10,
             COSTS,
@@ -5604,12 +5631,18 @@ mod time_window_exact {
             key[5][2] = json!("censored");
             true
         });
-        assert_eq!(rejected(&steps_world, &censored), ProbabilityCertificateRule::Malformed);
+        assert_eq!(
+            rejected(&steps_world, &censored),
+            ProbabilityCertificateRule::Malformed
+        );
         for form in ["deadline", "elapsed-quantile"] {
             let mut renamed = mean.clone();
             renamed["objective"]["timed"]["form"] = json!(form);
             assert!(
-                matches!(check(&world, &renamed), Err(ProbabilityDocumentError::ObjectiveMismatch)),
+                matches!(
+                    check(&world, &renamed),
+                    Err(ProbabilityDocumentError::ObjectiveMismatch)
+                ),
                 "{form}"
             );
         }

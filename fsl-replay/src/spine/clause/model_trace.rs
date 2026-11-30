@@ -18,7 +18,7 @@ use fsl_eval::simulation::model::{
     PopulationUniverse,
 };
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
-use fsl_eval::temporal::DecisiveStop;
+use fsl_eval::temporal::{DecisiveStop, TemporalOutcome, TemporalRefusal};
 use fsl_eval::value::ObservationIdentity;
 use fsl_semantics::check::{FormulaNode, TemporalClauseNode};
 use fsl_semantics::model::observation::{admit_trace_snapshot, AdmissionUsage};
@@ -30,13 +30,28 @@ use super::trace_refusal::{ClauseSite, TraceSite};
 use super::{ClauseDisposition, ClauseRunUsage, CompiledRun};
 use crate::execute::ReplayRefusal;
 use crate::model_check::counterexample::{
-    CounterexampleKind, Lasso, TemporalCounterexample, UndefinedEvaluation,
+    CounterexampleKind, Lasso, TemporalCounterexample, UndefinedEvaluation, UndefinedSite,
 };
 use crate::model_check::limits::{meter_bound, ModelCheckLimit, ReachedLimit};
 use crate::model_check::replay::{
     evaluate_model_trace, ModelTraceEnd, ModelTraceRefusal, ModelTraceRun,
 };
 use crate::spine::{TemporalUndefinedCause, TemporalVerdict};
+
+/// The `UndefinedEvaluation` of a replayed behaviour whose `outcome` is
+/// undefined at the position of `site`, with the steps reaching it.
+#[implements("FR-330-AC-21")]
+pub(super) fn undefined_evaluation(
+    outcome: &Result<TemporalOutcome, TemporalRefusal>,
+    site: Option<(Vec<crate::ModelStep>, UndefinedSite)>,
+) -> Option<(Vec<crate::ModelStep>, UndefinedEvaluation)> {
+    let Ok(TemporalOutcome::Undefined(undefined)) = outcome else {
+        return None;
+    };
+    let (prefix, site) = site.filter(|(_, site)| site.position == undefined.at.index())?;
+    let cause = undefined.cause.clone();
+    Some((prefix, UndefinedEvaluation { site, cause }))
+}
 
 /// What a model-arm run reports besides its disposition.
 pub(super) struct ModelRun {
@@ -286,6 +301,7 @@ pub(super) fn run_model(
         mut meter,
         ..
     } = evaluated;
+    let undefined = undefined_evaluation(&outcome, undefined);
     let (disposition, _) = observed_disposition(None, outcome, run.package.graph(), run.sources);
     let violated = matches!(
         disposition,

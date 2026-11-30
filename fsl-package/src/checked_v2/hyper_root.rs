@@ -22,7 +22,7 @@ use filament_contract_model::{
 
 use filament_contract_model::CheckedNodeId;
 use filament_exact::{NodeKey, Origin, Role};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 
 use filament_semantic_value::catalog::InternalFault;
 

@@ -550,7 +550,7 @@ pub struct PackageDeclarations {
     /// FR-091-AC-22: the profile selection each source function's `using`
     /// alias resolved to, by index into [`Self::functions`]. A function
     /// with no `using` alias, or built by hand, has no entry.
-    pub function_selections: BTreeMap<usize, fsl_foundation::selection::ProfileSelection>,
+    pub function_selections: BTreeMap<usize, fsl_foundation::selection::AuthoredProfileSelection>,
     /// FR-104: the unit's state clauses in declaration order, each header
     /// name resolved by the FR-091 assembler. Clauses and functions share
     /// one selection namespace (FR-109).
@@ -617,7 +617,7 @@ pub struct PackageDeclarations {
     pub time_sources: Vec<super::temporal_clause::ModelTimeSource>,
     /// FR-110, FR-186: every header profile selection of the unit, in source
     /// order, for a `probabilistic` claim's `using` alias to resolve against.
-    pub profile_selections: Vec<fsl_foundation::selection::ProfileSelection>,
+    pub profile_selections: Vec<fsl_foundation::selection::AuthoredProfileSelection>,
     /// FR-171, FR-172: the unit's `hyper` clauses and `relation`s in
     /// declaration order, each as S2 built it, for the `TemporalTrace`
     /// family's `check`.
@@ -684,7 +684,7 @@ pub struct PackageDeclarations {
     pub selected_views: BTreeMap<String, crate::model::normalize::EffectiveView>,
     /// The byte limit every node identity of this package encodes under
     /// (`identity.input_bytes`), carried from the assembly that built it.
-    pub identity: fsl_foundation::IdentityLimits,
+    pub identity: filament_semantic_value::identity_limits::IdentityLimits,
 }
 
 impl PackageDeclarations {
@@ -791,7 +791,7 @@ impl PackageDeclarations {
     pub fn fixture_with_selected_models(
         source: fsl_foundation::source::provenance::RawSourceRef,
         package_name: impl Into<String>,
-        identity: fsl_foundation::IdentityLimits,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
         selected: crate::model::intake::SelectedModels,
     ) -> Self {
         let crate::model::intake::SelectedModelsParts {
@@ -819,7 +819,7 @@ impl PackageDeclarations {
     pub fn new(
         source: fsl_foundation::source::provenance::RawSourceRef,
         package_name: impl Into<String>,
-        identity: fsl_foundation::IdentityLimits,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Self {
         Self {
             model_inputs: None,
@@ -2872,7 +2872,7 @@ pub(crate) struct StateContext {
     pub(crate) parent_projections:
         BTreeMap<filament_semantic_value::declaration::FieldRef, (ValueType, Presence)>,
     /// The clause kind.
-    pub(crate) kind: fsl_forms::StateClauseKind,
+    pub(crate) kind: filament_semantic_value::temporal::StateClauseKind,
     /// The operation's name, for a `pre` or `post` clause.
     pub(crate) operation: Option<String>,
     /// The operation designator exactly as written in the state clause
@@ -3016,6 +3016,7 @@ fn mismatch(location: &Location) -> SemanticCheckRefusal {
     SemanticCheckRefusal::ill_typed(location, IllTypedCause::TypeMismatch)
 }
 
+#[implements("FR-495-AC-6", "FR-495-AC-9")]
 fn operand_mismatch(
     location: &Location,
     operator: fsl_forms::BinaryOperator,
@@ -4935,6 +4936,7 @@ impl<'a> Typer<'a> {
     #[implements("FR-104-AC-13")]
     #[implements("FR-104-AC-16")]
     #[implements("FSpec-FR-140-AC-7")]
+    #[implements("FR-495-AC-6", "FR-495-AC-9")]
     fn arithmetic(
         &mut self,
         operator: ArithmeticOperator,
@@ -5006,8 +5008,14 @@ impl<'a> Typer<'a> {
                         CheckCause::ProfileProhibitedOperator(BinaryOperator::Divide),
                     ));
                 }
-                Some(_) => return Err(mismatch(location)),
-                None => return Err(mismatch(location)),
+                Some(_) | None => {
+                    return Err(operand_mismatch(
+                        location,
+                        BinaryOperator::Divide,
+                        left_type,
+                        right_type,
+                    ));
+                }
             },
             (l, r, _) if is_integer(l) && is_integer(r) => {
                 // `Divide` is taken by the preceding arm; naming it here keeps

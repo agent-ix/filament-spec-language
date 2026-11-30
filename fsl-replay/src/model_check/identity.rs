@@ -14,8 +14,8 @@
 
 use filament_exact::NodeKey;
 use filament_exact::{Cancel, CancelCause};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::StageFailure;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::{
     emit_checked_with_temporal_selections_and_cancel, read_import_view, resolve_clause_root,
     resolve_hyper_root, resolve_state_graph_root, AdmittedPackages, CheckedPackage,

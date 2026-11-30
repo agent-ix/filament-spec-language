@@ -7,7 +7,7 @@ use filament_contract_model::{
     CheckedLiteralValue, CheckedOccurrenceRole, CheckedSemanticNodeV2, LiteralKind,
 };
 use filament_exact::NodeKey;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::{
     PackageStateGraphForm, PackageStateGraphKind, PackageStatePredicate, PredicateRole,
 };

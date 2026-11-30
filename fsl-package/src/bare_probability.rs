@@ -11,8 +11,8 @@ use filament_exact::{Integer, NodeKey, Rational, ValueType};
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
 };
-use fsl_foundation::selection::DefinitionRef;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_semantics::check::{
     Bound, PackageProbabilityClaimBody, PackageProbabilityClaimForm, ProbScheduler, TemporalProfile,
 };

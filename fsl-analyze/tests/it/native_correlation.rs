@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use filament_contract_model::{CheckedPackageDispatchResult, CheckedPackageReadLimits};
+use filament_semantic_value::memory::MemoryModelName;
 use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
 use fsl_eval::simulation::protocol::{
@@ -11,7 +12,6 @@ use fsl_eval::simulation::protocol::{
     ProtocolTransition, ResolvedMemory, Sc, StepKind,
 };
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
-use fsl_foundation::MemoryModelName;
 use fsl_package::{
     AnalysisView, BarePackage, BareSupply, CheckedPackage, EmitLimits, V2ReadLimits,
 };

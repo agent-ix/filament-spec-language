@@ -107,7 +107,10 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
         let key = |state: &ModelSimState| {
             timed
                 .system()
-                .state_key(state, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map(|(key, _)| key)
                 .map_err(|_| ZoneCheckRefusal::Fault("state-graph-state-key"))
         };

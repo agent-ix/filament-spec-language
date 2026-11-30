@@ -134,7 +134,7 @@ FR-273-AC-n.
 | 31 | same | root `temporal::result::Refusal` | a located temporal refusal | delete; removed with M-6c (ADR-011 §7.3) |
 | 32 | `filament_eval::Evaluation` (the S6a evaluation, O-16; FR-401 and ADR-011 X-14 place it in `filament-eval`) | root `command::output::types::Evaluation` | the evaluation status member of a run-result document | delete; removed with M-6c (ADR-011 §7.3) |
 | 33 | `filament_exact::location::Location` (O-12) | root `package::view::Location` | the serialized view of a declaration location | delete; removed with M-6c (ADR-011 §7.3) |
-| 34 | `fsl_foundation::source::provenance::OccurrenceKey` (O-07) | root `protocol_artifact::occurrence::OccurrenceKey` | a validated runtime workflow key | delete; removed with M-6d, SEAM-3 (ADR-011 §7.3) |
+| 34 | `filament_semantic_value::provenance::OccurrenceKey` (O-07) | root `protocol_artifact::occurrence::OccurrenceKey` | a validated runtime workflow key | delete; removed with M-6d, SEAM-3 (ADR-011 §7.3) |
 | 35 | `fsl_foundation::source::provenance::RawSourceRef` (O-07) | `fsl_replay::identity::RawSourceRef` | a definition-document reference | rename `DefinitionSourceRef` |
 | 36 | `filament_checked::key::DeclarationKey` (O-03) | root `linking::DeclarationKey` | a declaration path within one requirement owner (lane-private, ADR-013 §6) | delete; removed with M-6e, SEAM-2, which still imports it (ADR-011 §7.3 and the SEAM-1 row) |
 | 37 | `fsl_cst::ParsedSource` (O-15) | root `linking::composed::ParsedSource` | parsed evidence kept when namespace admission fails | delete; removed with M-6e, SEAM-2 (ADR-011 §7.3) |
@@ -145,7 +145,7 @@ FR-273-AC-n.
 | 42 | same | root `runtime::input::wire::QualifiedName` | the wire form of that selector | delete; removed with M-6c (ADR-011 §7.3) |
 | 43 | same | root `syntax::composed::QualifiedName` | a model alias and a name, with their spans | delete; removed with M-6e, SEAM-2 (ADR-011 §7.3) |
 | 44 | `fsl_semantics::value::member::Member` (the O-06 member identity) | `fsl_semantics::check::termination::Member<'a>` | what termination checking needs of one checked function | rename `TerminationSubject` |
-| 45 | `fsl_foundation::source::provenance::OccurrenceKey` (O-07) | `pub use` in `fsl-replay/src/lib.rs` | the facade path CG reaches FSL through (ADR-011 FB-05) | keep; the `pub use` names `fsl_foundation::source::provenance::OccurrenceKey` |
+| 45 | `filament_semantic_value::provenance::OccurrenceKey` (O-07) | `pub use` in `fsl-replay/src/lib.rs` | the facade path CG reaches FSL through (ADR-011 FB-05) | keep; the `pub use` names `filament_semantic_value::provenance::OccurrenceKey` |
 | 46 | `filament_exact::location::Origin` (O-07) | `pub use` in `fsl-replay/src/lib.rs` | the facade path CG reaches FSL through (ADR-011 FB-05) | keep; the `pub use` names `filament_exact::Origin`, the owner crate's public path |
 | 47 | `filament_exact::integer::Integer` (O-13) | `pub use` in `fsl-replay/src/lib.rs` | the facade path CG reaches FSL through (ADR-011 FB-05) | keep; the `pub use` names `filament_exact::Integer`, the owner crate's public path |
 | 48 | `filament_checked::key::DeclarationKey` (O-03) | `pub use` in `fsl-replay/src/lib.rs` | the facade path CG reaches FSL through (ADR-011 FB-05) | keep; the `pub use` names `filament_checked::key::DeclarationKey` |
@@ -223,7 +223,7 @@ Row n is checked by FR-273-AC-n.
 | FR-273-AC-42 | No module-level item at root `runtime::input::wire::QualifiedName` exists in the FSL workspace, and the canonical-types gate reports no `identifier` finding for `QualifiedName` at its former path. | Test (TC-748) |
 | FR-273-AC-43 | No module-level item at root `syntax::composed::QualifiedName` exists in the FSL workspace, and the canonical-types gate reports no `identifier` finding for `QualifiedName` at its former path. | Test (TC-748) |
 | FR-273-AC-44 | The item that was `fsl_semantics::check::termination::Member<'a>` is named `TerminationSubject` in its definition and every use, and the canonical-types gate over the FSL workspace reports no `identifier` finding for `Member` at it. | Test (TC-748) |
-| FR-273-AC-45 | The `pub use` of `OccurrenceKey` in `fsl-replay/src/lib.rs` names `fsl_foundation::source::provenance::OccurrenceKey` with no `as` rename, and the canonical-types gate reports no `re-export` finding for it. | Test (TC-748) |
+| FR-273-AC-45 | The `pub use` of `OccurrenceKey` in `fsl-replay/src/lib.rs` names `filament_semantic_value::provenance::OccurrenceKey` with no `as` rename, and the canonical-types gate reports no `re-export` finding for it. | Test (TC-748) |
 | FR-273-AC-46 | The `pub use` of `Origin` in `fsl-replay/src/lib.rs` names `filament_exact::Origin` with no `as` rename, and the canonical-types gate reports no `re-export` finding for it. | Test (TC-748) |
 | FR-273-AC-47 | The `pub use` of `Integer` in `fsl-replay/src/lib.rs` names `filament_exact::Integer` with no `as` rename, and the canonical-types gate reports no `re-export` finding for it. | Test (TC-748) |
 | FR-273-AC-48 | The `pub use` of `DeclarationKey` in `fsl-replay/src/lib.rs` names `filament_checked::key::DeclarationKey` with no `as` rename, and the canonical-types gate reports no `re-export` finding for it. | Test (TC-748) |

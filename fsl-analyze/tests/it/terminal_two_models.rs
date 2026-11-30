@@ -6,6 +6,7 @@
 
 use filament_exact::Cancel;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
     analyze_items, deadlock_model_item, AnalyzeLimits, DeadlineSupply, Engines,
     PackageDeadlockSubject, PackageStateGraphSubject, RunInput, SourceProvision, SubjectBinding,
@@ -18,7 +19,7 @@ use fsl_eval::simulation::model::{
     PopulationUniverse, TerminalClass,
 };
 use fsl_eval::simulation::TransitionSystem;
-use fsl_foundation::{source::provenance::OccurrenceKey, RequestIndex};
+use fsl_foundation::RequestIndex;
 use fsl_package::{BarePackage, BareSupply, CheckedPackage, EmitLimits, V2ReadLimits};
 use fsl_replay::ModelCheckLimits;
 use fsl_route::request::ItemKind;
@@ -325,7 +326,10 @@ fn classes(system: &ModelSystem<'_>) -> Vec<(Vec<u8>, TerminalClass)> {
     let mut classes = Vec::new();
     while let Some(state) = queue.pop_front() {
         let key = system
-            .state_key(&state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("a state key")
             .0;
         if seen.contains(&key) {

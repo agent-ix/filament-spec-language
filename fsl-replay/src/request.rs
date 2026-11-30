@@ -1289,7 +1289,7 @@ mod tests {
     use crate::identity::QualifiedName;
     use crate::target::ReplayTargetMembers;
     use filament_exact::Identifier;
-    use fsl_foundation::source::provenance::OccurrenceKey as OccurrenceKeyForTest;
+    use filament_semantic_value::provenance::OccurrenceKey as OccurrenceKeyForTest;
     use ix_trace_rs::trace;
 
     fn scalar_limits(seed: u64) -> ScalarLimits {

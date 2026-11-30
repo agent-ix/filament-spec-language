@@ -36,10 +36,10 @@ use std::collections::BTreeMap;
 
 use filament_exact::{Cancel, CancelCause, Integer, Meter, Rational, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ClauseOutcome, NotMarkov};
 use fsl_eval::simulation::{ExpansionStop, SampleEnd, SampledStep};
-use fsl_foundation::selection::DefinitionRef;
 use fsl_replay::statistical::{
     ClaimForm, Decision, IdleTailUndecided, MeasureValue, SampledUndefined, SampledWitness,
     StatisticalBasis, StatisticalLimit, StatisticalLimits, StatisticalMethod, StatisticalOutcome,

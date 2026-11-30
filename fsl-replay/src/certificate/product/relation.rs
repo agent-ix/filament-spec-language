@@ -220,7 +220,10 @@ fn reconstruct(
     let mut initials = BTreeMap::new();
     for state in system.initial() {
         let (_, key) = system
-            .state_key(&state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ProductClosureRefusal::Recompute("state-key"))?;
         initials.entry(key).or_insert(state);
     }
@@ -269,11 +272,16 @@ fn reconstruct(
         for (labelled, next) in expansion.successors {
             poll(cancel)?;
             let (_, target) = system
-                .state_key(&next, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &next,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map_err(|_| ProductClosureRefusal::Recompute("successor-key"))?;
             let order = quire_canonical::to_vec(
                 &labelled,
-                quire_canonical::Limits::new(fsl_foundation::IdentityLimits::default().input_bytes),
+                quire_canonical::Limits::new(
+                    filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
+                ),
             )
             .map_err(|_| ProductClosureRefusal::Recompute("transition-key"))?;
             ordered.push((order, target, labelled, next));

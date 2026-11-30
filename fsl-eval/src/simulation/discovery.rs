@@ -29,7 +29,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use filament_exact::{length_amount, Charge, ChargePoint, Incomplete, Meter};
-use fsl_foundation::IdentityLimits;
+use filament_semantic_value::identity_limits::IdentityLimits;
 
 use crate::simulation::explore::{TransitionSystem, CANCELLED_STOP};
 use crate::simulation::key::{canonical_bytes, EncodingRefusal, StateKey};

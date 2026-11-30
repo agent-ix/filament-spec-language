@@ -99,6 +99,7 @@ use std::fmt;
 
 use filament_exact::{Cancel, Integer, Meter, Rational, ValueType};
 use filament_semantic_value::model_transition::ModelTransition;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
     position_automaton, AutomatonError, ClockedEdge, Read, Stamp, WindowClaim, WindowRefusal,
 };
@@ -110,7 +111,6 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::{CheckedPackage, EmitRefusal, EmittedPackage};
 use fsl_semantics::check::{
     CheckedRefinement, CheckedStateGraphClaim, ClockOp, FormulaNodeId, StateGraphForm,
@@ -2242,7 +2242,10 @@ impl<O> Checker<'_, '_, O> {
     fn state_key(&self, state: &ModelSimState) -> Step<fsl_eval::simulation::StateKey, O> {
         self.timed
             .system()
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map(|(_, state_key)| state_key)
             .or_else(undecided)
     }

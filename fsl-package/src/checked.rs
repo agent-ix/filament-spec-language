@@ -540,7 +540,7 @@ impl CheckedPackage {
     ///     )
     ///     .expect("the fixture type has a structural key");
     ///     let mut declarations =
-    ///         PackageDeclarations::new(source, "test/package", fsl_foundation::IdentityLimits::default());
+    ///         PackageDeclarations::new(source, "test/package", filament_semantic_value::identity_limits::IdentityLimits::default());
     ///     declarations.types = TypeEnvironment::new(
     ///         [CompositeDeclaration::new(
     ///             key,
@@ -943,7 +943,7 @@ pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
         let mut declarations = PackageDeclarations::new(
             source,
             "test/package",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = TypeEnvironment::new(
             [CompositeDeclaration::new(
@@ -1094,7 +1094,7 @@ mod tests {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "test/package",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types =
             TypeEnvironment::new([], [ObjectTypeDeclaration::new(a, "M::A", vec![])])

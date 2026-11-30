@@ -622,7 +622,10 @@ impl Run<'_, '_, '_> {
         let (state_key, _) = self
             .timed
             .system()
-            .state_key(&vertex.state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &vertex.state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ZoneCheckRefusal::Fault("state-key"))?;
         let present: Vec<Rational> = self
             .timed

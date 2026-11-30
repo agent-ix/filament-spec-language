@@ -324,7 +324,10 @@ fn a_replay_over_the_budget_settles_incomplete_not_parity() {
     let (transition, reached, _) = put(&world, &systems);
     let state_key = systems
         .concrete
-        .state_key(&reached, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &reached,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .expect("a key")
         .1;
     let recorded = RefinementFailure::AbstractStepRejected {

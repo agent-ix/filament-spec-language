@@ -8,7 +8,7 @@
 //! package (FR-515 `formula()`, where equal terms share one node, FR-337)
 //! builds its [`NodeShape`]s and calls [`ClauseWork::of_shapes`].
 
-use fsl_foundation::bound::TemporalUpper;
+use filament_semantic_value::bound::TemporalUpper;
 use fsl_semantics::check::{
     BinaryTemporal, CheckedFormula, CheckedInterval, FormulaNode, UnaryTemporal,
 };

@@ -27,8 +27,9 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::Value;
-use fsl_foundation::MemoryModelName;
-use fsl_semantics::check::{AccessClass, AccessOrdering};
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::protocol::AccessOrdering;
+use fsl_semantics::check::AccessClass;
 use quire_canonical::{Encode, Error, Limits, Sink, Writer};
 
 use super::access::location_enc;

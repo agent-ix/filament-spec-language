@@ -731,8 +731,11 @@ fn a_function_naming_an_omitted_node_is_omitted_and_the_other_is_written() {
     .expect("keep spans match its body");
     let source =
         fsl_semantics::check::admitted_source(fsl_foundation::SourceIdentity::new("a", "u"), text);
-    let mut declarations =
-        PackageDeclarations::new(source, "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source,
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.enums = vec![foreign];
     declarations.functions = vec![area, keep];
     let graph = declarations

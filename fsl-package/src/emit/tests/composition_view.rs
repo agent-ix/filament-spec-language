@@ -775,7 +775,7 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
         .iter()
         .find(|clause| clause.clause().name() == "Fair")
         .expect("source clause");
-    let claim = fsl_foundation::source::provenance::OccurrenceKey::new(
+    let claim = filament_semantic_value::provenance::OccurrenceKey::new(
         source.identity(),
         filament_exact::Origin::new(filament_exact::Role::new("claim"), named.occurrence.ordinal),
     );

@@ -1624,7 +1624,10 @@ fn closed_found_key(
         return Ok(None);
     };
     system
-        .state_key(state, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map(|(_, key)| Some(key))
         .map_err(|_| fault("an-undefined-position-is-a-state"))
 }

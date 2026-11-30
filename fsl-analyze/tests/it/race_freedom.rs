@@ -18,14 +18,14 @@ use ix_trace_rs::trace;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::fairness::PropertyForm;
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelLetters;
 use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::protocol::{
     MemoryModel, MemorySelection, ProtocolTransition, Ra, StepKind, Tso,
 };
 use fsl_eval::simulation::{Location, SubjectSystem, TransitionSystem};
-use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_foundation::MemoryModelName;
 use fsl_replay::node_occurrence;
 use fsl_replay::{
     check_protocol_closure, CertificateRule, CounterexampleKind, DisagreementCause,

@@ -235,7 +235,7 @@ fn analyze_refuses_an_undeclared_population_before_running_items() {
             .expect("the counting provider registers"),
         )
         .expect("one engine");
-    let claim = fsl_foundation::source::provenance::OccurrenceKey::generated(
+    let claim = filament_semantic_value::provenance::OccurrenceKey::generated(
         package
             .graph()
             .semantic_graph()
@@ -498,7 +498,7 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
                 let (bytes, _) = system
                     .state_key(
                         &system.initial_states()[0],
-                        fsl_foundation::IdentityLimits::default(),
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
                     )
                     .expect("encodes");
                 fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
@@ -558,7 +558,7 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
         .occurrences()
         .next()
         .expect("the package holds an occurrence");
-    record.claim = Some(fsl_foundation::source::provenance::OccurrenceKey::new(
+    record.claim = Some(filament_semantic_value::provenance::OccurrenceKey::new(
         node, origin,
     ));
     let item = record
@@ -621,7 +621,7 @@ fn an_undefined_step_evaluation_settles_refuted_with_its_successor_and_transitio
         .occurrences()
         .next()
         .expect("the package holds an occurrence");
-    record.claim = Some(fsl_foundation::source::provenance::OccurrenceKey::new(
+    record.claim = Some(filament_semantic_value::provenance::OccurrenceKey::new(
         node, origin,
     ));
 
@@ -671,8 +671,8 @@ fn en1_advertises_exactly_its_temporal_and_invariant_pairs() {
 #[trace("TC-671", "FR-226-AC-2")]
 #[test]
 fn en1_advertises_the_memory_models_sc_tso_and_ra() {
+    use filament_semantic_value::memory::MemoryModelName::{Ra, Sc, Tso};
     use fsl_analyze::model_check::manifest;
-    use fsl_foundation::MemoryModelName::{Ra, Sc, Tso};
     let descriptor =
         manifest::descriptor(ProviderOrigin::Linked).expect("EN-1's own manifest is admitted");
     assert_eq!(
@@ -690,7 +690,7 @@ fn service_request<'w>(
         claim: world.claim("Two"),
         method: fsl_replay::statistical::StatisticalMethod::Okamoto,
         seed: 7,
-        sampler: fsl_foundation::selection::DefinitionRef::new(
+        sampler: filament_semantic_value::selection::DefinitionRef::new(
             "agent-ix",
             "filament.simulation.sampler/v1",
         )

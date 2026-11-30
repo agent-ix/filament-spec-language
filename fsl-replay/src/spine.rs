@@ -1651,10 +1651,16 @@ fn check_message_one(first: &SemanticCheckRefusal) -> String {
         // the operation `result` was written under.
         CheckCause::UnanchoredResult { clause, operation } => {
             let clause = match clause {
-                Some(fsl_forms::StateClauseKind::Invariant) => "an invariant",
-                Some(fsl_forms::StateClauseKind::Constraint) => "a constraint",
-                Some(fsl_forms::StateClauseKind::Precondition) => "a precondition",
-                Some(fsl_forms::StateClauseKind::Postcondition) => {
+                Some(filament_semantic_value::temporal::StateClauseKind::Invariant) => {
+                    "an invariant"
+                }
+                Some(filament_semantic_value::temporal::StateClauseKind::Constraint) => {
+                    "a constraint"
+                }
+                Some(filament_semantic_value::temporal::StateClauseKind::Precondition) => {
+                    "a precondition"
+                }
+                Some(filament_semantic_value::temporal::StateClauseKind::Postcondition) => {
                     "a postcondition of an operation with no result"
                 }
                 None => "no state clause",

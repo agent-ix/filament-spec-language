@@ -45,6 +45,7 @@ Tag the tests `#[trace("TC-742", "FR-267-AC-n")]`.
   edits refuse under the unsupported-version rule.
 - Step 3: exit 20, no result document, a refusal envelope holding exactly
   `format` `native-run-result/2`, `stage` `profile`,
-  `code` `unknown_edition`, `message`, `details` and `basis` `unavailable`,
+  `code` `unknown_edition`, `cause` `unsupported-selection`, `message`,
+  `details` and `basis` `unavailable`,
   with no `witness` member.
 - Step 4: the read-back report has an equal verdict and counterexample and no `decisive`; the written `temporal` member holds none; the edited document is refused naming the `decisive` member.

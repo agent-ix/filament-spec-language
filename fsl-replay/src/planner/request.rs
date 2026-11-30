@@ -1057,8 +1057,8 @@ mod held_slot_tests {
     //! step 1 shape checks.
 
     use filament_exact::{Origin, Role};
+    use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_foundation::node_wire::node_key_from_json;
-    use fsl_foundation::source::provenance::OccurrenceKey;
     use fsl_semantics::check::{
         ClauseRef, CompositionSlot, SlotBacking as SemBacking, SlotRole as SemRole,
     };

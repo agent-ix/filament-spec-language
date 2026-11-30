@@ -379,12 +379,13 @@ fn item_options_and_the_deadline_reach_the_process_provider() {
     );
 }
 
-/// FR-750 "Dispatch": a process provider's `proved` word is `trusted`; its
-/// entry may not claim another certification, and an FR-751-accepted
-/// certificate makes the record `certified`.
+/// FR-750 "Dispatch": a process provider's `proved` word is `trusted`, and
+/// its entry may not claim another certification. An FR-751-accepted
+/// certificate makes the record `certified`; a rejected one settles the item
+/// `inconclusive`, `certificate-rejected`, with no certification.
 #[test]
 #[trace("TC-2101", "FR-751-AC-1")]
-fn a_process_proof_is_trusted_unless_its_certificate_is_accepted() {
+fn a_process_proof_is_trusted_without_a_certificate_and_settled_by_one() {
     let unit = braking(&claim("Bounded", "always holds(h.v < 30)"));
     let inductive = |certification: &str, moving_upper: &str, certificate: bool| {
         let mut entry = json!({"result": "proved", "certification": certification,
@@ -411,7 +412,16 @@ fn a_process_proof_is_trusted_unless_its_certificate_is_accepted() {
     );
     assert_eq!(accepted["certificate"]["accepted"], true, "{accepted}");
     let rejected = settle("rejected", inductive("trusted", "19", true));
-    assert_eq!(rejected["record"]["certification"], "trusted", "{rejected}");
+    assert_eq!(rejected["record"]["result"], "inconclusive", "{rejected}");
+    assert!(
+        rejected["record"].get("certification").is_none(),
+        "{rejected}"
+    );
+    assert_eq!(
+        rejected["record"]["cause"],
+        json!({"kind": "certificate-rejected", "rule": "a", "at": "/certificate/boxes/Moving"}),
+        "{rejected}"
+    );
     assert_eq!(rejected["certificate"]["accepted"], false, "{rejected}");
     let claimed = settle("claimed", inductive("uncertified", "20", false));
     assert_eq!(claimed["record"]["result"], "failed", "{claimed}");

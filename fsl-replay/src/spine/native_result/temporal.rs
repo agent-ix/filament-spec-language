@@ -350,8 +350,10 @@ fn counterexample_wire(
             interval: counterexample.interval.map(|interval| IntervalWire {
                 lower: interval.lower().to_string(),
                 upper: match interval.upper() {
-                    fsl_foundation::bound::TemporalUpper::Finite(upper) => upper.to_string(),
-                    fsl_foundation::bound::TemporalUpper::Open => "*".to_owned(),
+                    filament_semantic_value::bound::TemporalUpper::Finite(upper) => {
+                        upper.to_string()
+                    }
+                    filament_semantic_value::bound::TemporalUpper::Open => "*".to_owned(),
                 },
             }),
             trace_position: position,
@@ -566,8 +568,10 @@ fn checked_counterexample(
                 serde_json::to_value(counterexample.interval.map(|interval| IntervalWire {
                     lower: interval.lower().to_string(),
                     upper: match interval.upper() {
-                        fsl_foundation::bound::TemporalUpper::Finite(upper) => upper.to_string(),
-                        fsl_foundation::bound::TemporalUpper::Open => "*".to_owned(),
+                        filament_semantic_value::bound::TemporalUpper::Finite(upper) => {
+                            upper.to_string()
+                        }
+                        filament_semantic_value::bound::TemporalUpper::Open => "*".to_owned(),
                     },
                 }))?;
             Ok(CounterexampleWire::Model(wire))
