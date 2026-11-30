@@ -499,11 +499,11 @@ fn matrix_solve(
             .ok_or_else(|| fault("elapsed-transient-system-nonsingular"))?;
         rows.swap(column, pivot);
         let divisor = rows[column][column].clone();
-        for entry in column..=count {
-            rows[column][entry] = rows[column][entry]
+        for entry in &mut rows[column][column..=count] {
+            *entry = entry
                 .div(&divisor)
                 .ok_or_else(|| fault("elapsed-pivot-nonzero"))?;
-            budget.value(&rows[column][entry])?;
+            budget.value(entry)?;
         }
         for row in 0..count {
             if row == column || rows[row][column].is_zero() {
@@ -656,15 +656,15 @@ pub(crate) fn solve(
         options: Vec::new(),
         reward: Some(zero()),
     });
-    for number in 0..zero_node {
+    for (number, node) in nodes.iter_mut().take(zero_node).enumerate() {
         budget.step()?;
-        if nodes[number].reward.is_some() {
+        if node.reward.is_some() {
             continue;
         }
-        let members: BTreeSet<_> = nodes[number].members.iter().copied().collect();
+        let members: BTreeSet<_> = node.members.iter().copied().collect();
         let component = number < components.len();
         let mut options = Vec::new();
-        for state in &nodes[number].members {
+        for state in &node.members {
             for choice in &graph[*state] {
                 let inside = choice
                     .edges
@@ -694,14 +694,9 @@ pub(crate) fn solve(
                 });
             }
         }
-        if component
-            && nodes[number]
-                .members
-                .iter()
-                .all(|state| !activated(product, *state))
-        {
+        if component && node.members.iter().all(|state| !activated(product, *state)) {
             let can_stay = if let Some(analysis) = analysis.filter(|analysis| analysis.region) {
-                let keys = nodes[number]
+                let keys = node
                     .members
                     .iter()
                     .map(|state| project(&product.states[*state]))
@@ -728,7 +723,7 @@ pub(crate) fn solve(
         if options.is_empty() {
             return Err(fault("elapsed-component-has-exit-or-admitted-stay"));
         }
-        nodes[number].options = options;
+        node.options = options;
     }
     let proper_graph: Vec<Vec<Choice>> = nodes
         .iter()
@@ -900,6 +895,32 @@ mod tests {
             panic!("complete product")
         };
         (product, analysis, limits, work)
+    }
+
+    #[trace("FR-877-AC-14")]
+    #[test]
+    fn signed_transient_pair_preserves_both_exact_values() {
+        let world = fixture("<= 1 ms");
+        let cancel = Cancel::new();
+        let work = WorkScope::new(world.system().meter_limits());
+        let limits = ExactProbLimits::default();
+        let mut budget = Budget {
+            meter: work.meter(),
+            cancel: &cancel,
+            bits: limits.max_rational_bits,
+            bytes: limits.document.storage_bytes,
+        };
+        // A exits to reward +1/2 or visits B, each with probability 1/2.
+        // B exits to reward -1/2 or visits A, each with probability 1/2.
+        // Thus A - B/2 = 1/4 and B - A/2 = -1/4.
+        let rows = vec![
+            vec![one(), ratio(-1, 2), ratio(1, 4)],
+            vec![ratio(-1, 2), one(), ratio(-1, 4)],
+        ];
+        assert_eq!(
+            matrix_solve(rows, &mut budget).expect("the transient chain has unique values"),
+            vec![ratio(1, 6), ratio(-1, 6)]
+        );
     }
 
     #[trace("FR-877-AC-7")]

@@ -1939,10 +1939,27 @@ fn elapsed_region_finite_reconvergent_histories_share_one_full_key_policy_row() 
 #[trace("FR-202-AC-4")]
 #[test]
 fn elapsed_region_finite_tree_storage_limit_falls_back_to_checked_compact_subsystem() {
-    const STAGES: usize = 12;
     const STORAGE_BYTES: u64 = 1 << 20;
+    const MAX_STAGES: usize = 12;
+    let step_bytes = std::mem::size_of::<fsl_analyze::exact_probabilistic::ProducedStep>();
+    let inline_tree_bytes = |stages: usize| {
+        let bytes = (1_usize << stages)
+            .checked_mul(2 * stages)
+            .and_then(|slots| slots.checked_mul(step_bytes))
+            .expect("the bounded fixture's full-tree inline byte count fits");
+        u64::try_from(bytes).expect("the lower bound fits the public byte limit")
+    };
+    let stages = (1..=MAX_STAGES)
+        .find(|stages| inline_tree_bytes(*stages) > STORAGE_BYTES)
+        .expect("a small complete path tree exceeds the fixed storage budget");
+    let full_tree_inline_lower_bound = inline_tree_bytes(stages);
+    assert!(full_tree_inline_lower_bound > STORAGE_BYTES);
+    assert!(
+        inline_tree_bytes(stages - 1) <= STORAGE_BYTES,
+        "use the smallest reconvergent fixture with a provably over-budget path set"
+    );
     let mut names = Vec::new();
-    for stage in 0..STAGES {
+    for stage in 0..stages {
         names.push(format!("draw_{stage}"));
         names.push(format!("join_{stage}"));
     }
@@ -1957,25 +1974,25 @@ fn elapsed_region_finite_tree_storage_limit_falls_back_to_checked_compact_subsys
     }
     let mut package: Value =
         serde_json::from_slice(&timed_world::document(&["x"], &operations)).expect("JSON");
-    // The shared fixture's Phase is bounded 0..3. This finite model needs
-    // 0..24; document_unbounded instead adds a non-random Integer argument.
+    // Expand the shared fixture's finite Phase bound to its last join.
+    // document_unbounded instead adds a non-random Integer argument.
     let maximum = package["types"][0]["constraints"]
         .as_array_mut()
         .expect("Phase constraints")
         .iter_mut()
         .find(|constraint| constraint["keyword"] == "max")
         .expect("Phase maximum");
-    maximum["operands"]["value"] = json!((2 * STAGES).to_string());
+    maximum["operands"]["value"] = json!((2 * stages).to_string());
     let mut body =
         String::from("time invariant Urgent when { not self.late } { self.x <= 0 ms }\n");
-    for stage in 0..STAGES {
+    for stage in 0..stages {
         let draw = format!("draw_{stage}");
         let join = format!("join_{stage}");
         parameter(&mut package, &draw, "coin", "ix://filament/native/Boolean");
         let even = stage * 2;
         let odd = even + 1;
         let next = odd + 1;
-        let completed = if stage + 1 == STAGES {
+        let completed = if stage + 1 == stages {
             " and self.late = true"
         } else {
             ""
@@ -2004,15 +2021,16 @@ fn elapsed_region_finite_tree_storage_limit_falls_back_to_checked_compact_subsys
     exact_limits.model.limits.max_states = 4096;
     exact_limits.model.limits.max_transitions = 65_536;
     exact_limits.max_iterations = 1_000_000;
-    // The real graph rejoins after each fair draw: 37 logical states,
-    // but 4096 complete paths of 24 steps. One MiB admits the graph and
-    // compact exact evidence, while bounding full-support tree extraction.
-    for max_paths in [1_000_000, 0] {
+    // The compact graph has 3*stages+1 keys; the flat complete tree needs
+    // 2^stages * (2*stages) ProducedStep slots before any heap payloads.
+    // The zero-path control first checks actual compact admission, instead
+    // of assuming that the storage allowance fits graph and replay work.
+    for max_paths in [0, 1_000_000] {
         exact_limits.max_witness_paths = max_paths;
         let record = settle_limited(&world, "Tree", |limits| *limits = exact_limits);
         assert!(
             is_refuted(&record),
-            "max_witness_paths={max_paths}: {record:#?}"
+            "stages={stages}, max_witness_paths={max_paths}, full_tree_inline_lower_bound={full_tree_inline_lower_bound}: {record:#?}"
         );
         let reproduced = record
             .probabilistic_counterexample
@@ -2027,6 +2045,11 @@ fn elapsed_region_finite_tree_storage_limit_falls_back_to_checked_compact_subsys
         let doc = subsystem(witness);
         assert_eq!(doc["kind"], "exact");
         assert_eq!(doc["objective"]["timed"]["form"], "elapsed-quantile");
+        assert_eq!(
+            doc["values"].as_array().expect("compact values").len(),
+            3 * stages + 1,
+            "one joined even state and two Boolean odd states per stage, plus the final state"
+        );
         let checked =
             world
                 .checker()
