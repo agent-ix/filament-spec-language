@@ -209,7 +209,7 @@ mod result_views;
 pub use result_views::{
     inspect_counterexample, inspect_model_check_graph, inspect_outcome, inspect_state_graph,
     inspect_trace, AssignmentView, CounterexampleView, ModelCheckStateGraphView, OutcomeView,
-    RetainedStateView, StateGraphView, TracePositionView, TraceView,
+    RetainedNodeView, StateGraphView, TracePositionView, TraceView,
 };
 
 mod render;
