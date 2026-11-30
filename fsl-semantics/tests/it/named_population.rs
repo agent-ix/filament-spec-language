@@ -11,9 +11,10 @@ use filament_exact::{
 };
 use filament_semantic_value::bound::DomainKey;
 use fsl_foundation::bound::DomainKind;
-use fsl_semantics::check::{BodyTerm, CheckedGraph, CheckedNode, LeafTerm, LiteralValue, NodeTag};
+use fsl_semantics::check::{BodyTerm, CheckedNode, LeafTerm, LiteralValue, NodeTag};
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::model::clause_observation::Observation;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 #[path = "../support/named_population.rs"]

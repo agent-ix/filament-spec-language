@@ -56,6 +56,7 @@ mod finite_window;
 mod float_callables;
 mod float_rounding;
 mod footprints;
+mod fr400_old_paths;
 mod hyper_tuple;
 mod ieee_node_charges;
 mod ieee_ordering_route_parity;

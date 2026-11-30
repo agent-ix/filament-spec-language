@@ -242,7 +242,8 @@ impl super::s6a::ReferenceEvaluation for ValueFunctionFamily {
         let function = env
             .package
             .graph()
-            .function_by_identity(checked.clone())
+            .evaluator_functions()
+            .function_by_identity(checked)
             .ok_or_else(|| InternalFault::new("S6a", "checked-identity-not-resolved-by-package"))?;
         // A second `evaluate` call on the same `env` finds its arguments
         // already taken: a broken S6a invariant (FR-090-AC-3), with its own
@@ -271,18 +272,18 @@ impl super::s6a::ReferenceEvaluation for ValueFunctionFamily {
             ));
         }
         let mut machine = super::evaluate::Machine::new(
-            env.package.graph().scope(),
+            env.package.graph().evaluator_scope(),
             env.package.graph(),
             env.objects,
             meter,
-            env.package.graph().dispatch_tables(),
+            env.package.graph().evaluator_dispatch_tables(),
         )
         .with_session_limits(env.session_limits)
-        .with_formed_units(function.formed_units);
+        .with_formed_units(function.formed_units());
         if let Some(context) = env.live_context.as_ref() {
             machine = machine.with_live_context(context.clone());
         }
-        let evaluation = machine.run_call(function.body, function.slots, arguments)?;
+        let evaluation = machine.run_call(function.body(), function.slots(), arguments)?;
         env.location = evaluation.location;
         env.losses = evaluation.losses;
         env.frame_depth = evaluation.frame_depth;

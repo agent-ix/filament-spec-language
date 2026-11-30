@@ -2,11 +2,11 @@
 //! The checked nodes the S6a [`super::Machine`] walks (FR-390 "One admitted
 //! checked-term view"): one machine over any source of checked nodes.
 
-use filament_checked::node::{CheckedLiteral, NodeKind};
+use filament_checked::node::{CheckedLiteral, CheckedNode, NodeId, NodeKind};
 use filament_exact::{Value, ValueType};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::check::{CheckedGraph, CheckedNode, NodeId};
+use fsl_semantics::CheckedGraph;
 
 /// A handle to one checked node, from which its operands and the bodies of
 /// the functions it calls are reached.
@@ -110,10 +110,13 @@ impl<'a> NodeSource<'a> for CheckedNode<'a> {
     }
 
     fn callee(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<Callee<'a, Self>> {
-        graph?.function_state(function).map(|state| Callee {
-            name: state.name,
-            body: state.body,
-            slots: state.slots,
-        })
+        graph?
+            .evaluator_functions()
+            .function_state(function)
+            .map(|state| Callee {
+                name: state.name(),
+                body: state.body(),
+                slots: state.slots(),
+            })
     }
 }

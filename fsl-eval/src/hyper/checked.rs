@@ -3,11 +3,11 @@
 //! clause, which evaluates each conjunct of `match` through the one clause
 //! evaluator (FR-107).
 
+use filament_checked::model::hyper::CheckedHyperClause;
 use filament_eval::CallFailure;
 use filament_exact::Meter;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::CheckedHyperClause;
 
 use crate::hyper::{
     MatchIncomplete, MatchPart, MatchReading, ParameterBinding, StepLabel, StepMatch,
@@ -58,7 +58,7 @@ impl<'s> CheckedStepMatch<'s> {
             .iter()
             .zip(labels)
             .filter(|(_, label)| matches!(label, StepLabel::Ended))
-            .map(|(quantifier, _)| quantifier.variable.as_str())
+            .map(|(quantifier, _)| quantifier.variable())
             .collect();
         for (conjunct, draft) in conjuncts.iter().enumerate() {
             if draft

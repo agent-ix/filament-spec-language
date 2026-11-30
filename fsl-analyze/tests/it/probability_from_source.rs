@@ -1989,22 +1989,25 @@ fn measured_and_proved_items_validate_against_the_backend_provider_schema() {
     );
     let item = &measured["items"][0];
     assert_eq!(label(item), "measured", "{item}");
-    // The `over` binding is written in the engine's reference spelling,
-    // whose `object_type` and `identity` members the schema's `TypedValue`
-    // `reference` arm spells differently (`NodeId`, hex identity): an open
-    // spelling gap shared with the counterexample's references, so it is
-    // checked as a `reference` here and validated as `null`.
-    let mut verdict = item["verdict"].clone();
+    // The `over` binding and each witness's transition receivers are the
+    // schema's `TypedValue` references.
+    let verdict = &item["verdict"];
     for test in verdict["provenance"]["tests"]
-        .as_array_mut()
+        .as_array()
         .expect("provenance tests")
     {
         assert_eq!(test["binding"]["type"], "reference", "{test}");
-        test["binding"] = Value::Null;
     }
+    assert!(
+        !verdict["witnesses"]
+            .as_array()
+            .expect("witnesses")
+            .is_empty(),
+        "{verdict}"
+    );
     assert_valid(
         &provider_definition("StatisticalVerdict"),
-        &verdict,
+        verdict,
         "the measured verdict",
     );
     let ws = Workspace::new("schema-proved");
@@ -2146,6 +2149,56 @@ fn a_partial_shifted_proof_writes_a_schema_valid_basis() {
     );
 }
 
+/// The partial cyclic reward clause of AC-11 writes a finite lower and
+/// infinite upper in the published provider definitions, without a counterpart.
+#[trace("TC-3151", "FR-1042-AC-11")]
+#[test]
+fn a_partial_cyclic_reward_proof_writes_a_schema_valid_basis() {
+    const SOURCE: &str = include_str!(
+        "../../../tools/fsl-probability-check/tests/fixtures/partial-cyclic-reward.native"
+    );
+    let ws = Workspace::new("partial-cyclic-reward-basis");
+    let request = request_over(
+        &ws,
+        SOURCE,
+        include_bytes!(
+            "../../../tools/fsl-probability-check/tests/fixtures/reward.semantic-ir.json"
+        ),
+        &[LINK_START.to_vec()],
+        json!({"items": [{"claim": "Likely", "probabilistic": {
+            "evidence": "exact", "limits": {"max_states": 1}}}]}),
+    );
+    let run = analyze(&request);
+    let document = run.document();
+    assert_eq!(
+        run.exit, 0,
+        "the partial reward request is admitted: {document}"
+    );
+    let item = &document["items"][0];
+    assert_eq!(label(item), "proved", "{item}");
+    assert_eq!(item["certificate"]["kind"], "lower", "{item}");
+    assert_eq!(item["certificate"]["accepted"], true, "{item}");
+    assert!(item.get("counterpart").is_none(), "{item}");
+    let mut basis = item["record"]["basis"]
+        .as_object()
+        .expect("a basis")
+        .clone();
+    assert_eq!(basis["exploration"], "partial", "{item}");
+    assert_eq!(basis["lower"], json!({"numerator":"2", "denominator":"1"}));
+    assert_eq!(basis["upper"], "infinity", "{item}");
+    basis.remove("entries");
+    assert_valid(
+        &provider_definition("ProofBasis"),
+        &Value::Object(basis),
+        "the partial reward basis",
+    );
+    assert_valid(
+        &provider_definition("ProbabilityCertificate"),
+        &item["certificate"]["document"],
+        "the partial cyclic reward document",
+    );
+}
+
 /// FR-322, FR-331: a real `refuted` item's claim locus is a schema-valid
 /// `Locus` whose node id holds index segments, never a nested node id.
 #[trace("TC-3154", "FR-621-AC-16")]
@@ -2163,10 +2216,7 @@ fn a_refuted_item_names_its_claim_in_the_document_held_form() {
         &item["request"]["claim"],
         "the refuted item's claim locus",
     );
-    // The counterexample's typed `reference` values spell `object_type` as an
-    // object where the schema's `TypedValue` spells a `NodeId`: the open
-    // spelling gap `measured_and_proved_items_validate_against_the_backend_provider_schema`
-    // records for a verdict's `binding`. Its node paths hold no nested id.
+    // The counterexample's node paths hold no nested id.
     assert_no_nested_node_ids(&item["counterexample"]);
     assert_no_nested_node_ids(&refuted);
     let path = item["request"]["claim"]["node"]["path"]
@@ -2183,8 +2233,8 @@ fn a_refuted_item_names_its_claim_in_the_document_held_form() {
 }
 
 /// FR-410: a `measured` verdict spells each test's `over` binding as a typed
-/// reference and its `instance` as null; no witness is written until every
-/// member of it has a schema-valid spelling.
+/// reference and its `instance` as null, and writes its first `max_witnesses`
+/// violating samples, each a sample on which the event is false.
 #[trace("TC-2066", "FR-741-AC-1")]
 #[test]
 fn a_verdict_spells_its_bindings_and_instances() {
@@ -2202,7 +2252,49 @@ fn a_verdict_spells_its_bindings_and_instances() {
         assert!(test["binding"].is_object(), "{test}");
         assert!(test["instance"].is_null(), "{test}");
     }
-    assert_eq!(verdict["witnesses"], json!([]), "{verdict}");
+    let witnesses = verdict["witnesses"].as_array().expect("witnesses");
+    assert_eq!(witnesses.len(), 8, "{verdict}");
+    for witness in witnesses {
+        assert_eq!(
+            witness["value"],
+            json!({"type": "event", "value": false}),
+            "{witness}"
+        );
+        crate::statistical_witness_wire::assert_schema_admits(witness);
+    }
+}
+
+/// FR-621 "Item notes": an `analyze` item names each kept witness its verdict
+/// does not write, as an item member beside `record`. Within one step a
+/// message is delivered or the `steps` measure is censored, and a censored
+/// measure has no horizon on the record, so every violating sample is left
+/// out for `/value`.
+#[trace("TC-3136", "FR-621-AC-15")]
+#[test]
+fn an_item_notes_each_witness_its_verdict_omits() {
+    let late = "probabilistic Late using ev on M over (m: M::Msg) under Even on origin \
+        with alpha 0.01, beta 0.01, indifference 0.01 \
+        { quantile 0.95 of (steps from holds(m.attempts = 0) \
+        until holds(m.delivered) within 1) <= 1 }";
+    let document = run(
+        "witness-omitted",
+        late,
+        json!([{"claim": "Late", "probabilistic": {
+            "evidence": "statistical", "method": {"type": "okamoto"},
+            "seed": "7", "max_witnesses": 2}}]),
+    );
+    let item = &document["items"][0];
+    assert!(item.is_object(), "{document}");
+    assert_eq!(label(item), "measured", "{item}");
+    assert_eq!(item["verdict"]["witnesses"], json!([]), "{item}");
+    assert!(item["record"].get("notes").is_none(), "{item}");
+    let notes = item["notes"].as_array().expect("notes");
+    assert_eq!(notes.len(), 2, "{item}");
+    for note in notes {
+        assert_eq!(note["code"], "witness-omitted", "{item}");
+        assert_eq!(note["details"]["test"], "0", "{item}");
+        assert_eq!(note["details"]["at"], "/value", "{item}");
+    }
 }
 
 /// FR-741 request members and FR-203 budgets: an exact item's
@@ -2931,8 +3023,21 @@ fn a_statistical_test_binding_names_the_admitted_member_type() {
         .as_array()
         .expect("provenance tests");
     assert!(!tests.is_empty(), "{document}");
+    // The verdict writes the reference as FSpec FR-181 spells it on the wire:
+    // the universe is its least root type `Base`, the object type the
+    // effective identity of the admitted `Msg`, and the key `m` is the hex
+    // byte `6d`.
+    let universe = json!({"package": "test/link", "ordinal": 0,
+        "path": ["model", "object_type", "ix://test/link/Base"]});
+    let object_type = json!({"original": {"package": "test/link",
+        "node": "ix://test/link/Msg"}, "owner_effective_type": null});
     for test in tests {
-        assert_admitted_msg_reference(&test["binding"]);
+        assert_eq!(
+            test["binding"],
+            json!({"type": "reference", "universe": universe,
+                "object_type": object_type, "identity": "6d"}),
+            "{document}"
+        );
     }
 }
 

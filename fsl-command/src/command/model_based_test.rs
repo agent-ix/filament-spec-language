@@ -221,7 +221,7 @@ fn document_locus(
         node: wire::model_based_test_result::NodeId(node.clone()),
         occurrence: DocumentOccurrence {
             role: origin.role().to_string(),
-            ordinal: u64::from(origin.ordinal()),
+            ordinal: origin.ordinal(),
         },
     }
 }

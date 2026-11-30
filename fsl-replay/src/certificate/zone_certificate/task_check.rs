@@ -918,7 +918,7 @@ fn compare_member<O>(
         return malformed(CertificateMember::TaskProduct);
     };
     let plan = automaton.product().plan();
-    let rows = TaskQueueBound::from_checked_task_set(plan.task_set);
+    let rows = TaskQueueBound::from_evaluator_task_set(plan.task_set);
     let cap = rows.as_ref().and_then(|rows| {
         rows.iter()
             .try_fold(0_u64, |sum, row| sum.checked_add(row.max_jobs))
@@ -1529,7 +1529,7 @@ pub fn recomputed_member(
     scale: &Integer,
     quotient: &TaskProductQuotient,
 ) -> Option<TaskProductCertificate> {
-    let rows = TaskQueueBound::from_checked_task_set(automaton.product().plan().task_set)?;
+    let rows = TaskQueueBound::from_evaluator_task_set(automaton.product().plan().task_set)?;
     let (ceilings, diagonals) = expected_clock_metadata(automaton, scale).ok()?;
     TaskProductCertificate::closed_finite_product(
         rows,
@@ -1575,7 +1575,7 @@ pub(super) fn route<O>(
         TaskClosureMethod::ClosedNoReleaseProduct => {
             let plan = TaskProductPlan::new(timed, &claim.name)
                 .map_err(|refusal| ZoneCertificateRefusal::TaskProductPlan(Box::new(refusal)))?;
-            let rows = TaskQueueBound::from_checked_task_set(plan.task_set);
+            let rows = TaskQueueBound::from_evaluator_task_set(plan.task_set);
             let matches = member.abstraction == TaskProductCertificate::ABSTRACTION
                 && rows.as_ref() == Some(&member.queue_bounds)
                 && !member.queue_bounds.is_empty()

@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use ix_trace_rs::trace;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_eval::{CallFailure, Evaluation};
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::EffectiveId;
@@ -52,10 +53,11 @@ use fsl_semantics::family::FamilyKind;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::dispatch::GeneralizationClosure;
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, FieldMemberRecord, Multiplicity,
-    NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord, OperationResult,
-    ProcessRecord, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, NativeValueType,
+    ObjectTypeRecord, OperationEffect, OperationMemberRecord, OperationResult, ProcessRecord,
+    ValueTypeRef,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::normalize::{
     normalize, EffectiveView, ModelRefusalCause, NormalizeOutcome,
 };
@@ -107,10 +109,8 @@ fn view_type(view: &EffectiveView, label: &str) -> EffectiveId {
     let original = DeclarationKey::fixture(label);
     view.declarations()
         .iter()
-        .find(|entry| {
-            entry.preimage.owner_effective_type.is_none() && entry.preimage.original == original
-        })
-        .map(|entry| entry.effective_id.clone())
+        .find(|entry| entry.owner_effective_type().is_none() && *entry.original() == original)
+        .map(|entry| entry.effective_id())
         .unwrap_or_else(|| panic!("{label} has a type-level effective declaration"))
 }
 
@@ -2117,8 +2117,8 @@ fn type_identities_hold_only_type_level_declarations() {
     let members: Vec<&DeclarationKey> = view
         .declarations()
         .iter()
-        .filter(|entry| entry.preimage.owner_effective_type.is_some())
-        .map(|entry| &entry.preimage.original)
+        .filter(|entry| entry.owner_effective_type().is_some())
+        .map(|entry| entry.original())
         .collect();
     assert!(!members.is_empty(), "the fixture must declare a member");
     for member in members {

@@ -552,13 +552,13 @@ fn execute_clause(
                 key.clone(),
                 filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
             );
-            let clause = model
-                .temporal_run_clause(
+            let (source_clause, _evaluator_clause) = model
+                .temporal_run_clause_with_source(
                     &claim,
                     filament_semantic_value::checking::CheckingLimits::default().nodes(),
                 )
                 .map_err(|refusal| not_read(refusal.to_string()))?;
-            Ok::<_, RunCause>((clause, key))
+            Ok::<_, RunCause>((source_clause, key))
         })
         .transpose()?;
     let report = match &work.over {

@@ -283,8 +283,9 @@ pub fn encode_hyper_query(
         meter,
         encoding,
     } = request;
+    let evaluator_clause = clause.evaluator_view();
     let script = encode_hyper_script(HyperScriptRequest {
-        clause,
+        clause: &evaluator_clause,
         subjects,
         instance,
         meter,

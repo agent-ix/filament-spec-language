@@ -23,8 +23,8 @@ impl ModelIdentity {
     }
 }
 
-impl From<&fsl_semantics::model::domain_package::DomainPackageRef> for ModelIdentity {
-    fn from(selection: &fsl_semantics::model::domain_package::DomainPackageRef) -> Self {
+impl From<&filament_checked::model::domain_package::DomainPackageRef> for ModelIdentity {
+    fn from(selection: &filament_checked::model::domain_package::DomainPackageRef) -> Self {
         Self(selection.identity.clone())
     }
 }

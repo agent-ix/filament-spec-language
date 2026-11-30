@@ -15,9 +15,10 @@ use filament_semantic_value::loss::ValueLoss;
 use filament_specification::{QualificationVector, TestCase, QUALIFICATION_VECTORS};
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{AssemblyCause, CheckedGraph, PackageDeclarations, TopologyRetained};
+use fsl_semantics::check::{AssemblyCause, PackageDeclarations, TopologyRetained};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 const UNLIMITED: ScalarLimits = ScalarLimits {

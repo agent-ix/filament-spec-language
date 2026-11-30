@@ -138,7 +138,7 @@ fn each_claim<'a>(
     item: &ObligationIdentity,
     cancel: &Cancel,
 ) -> Result<&'a CheckedProbabilisticClaim, ProbabilityDocumentError> {
-    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+    if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
     let claim = bind_claim(claims, item, cancel)?;

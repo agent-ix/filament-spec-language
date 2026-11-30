@@ -72,7 +72,7 @@ use super::{exact, exact_refusal, refusal, ProbabilisticCause, TimeTypeMismatchR
 use crate::family::CheckContext;
 use crate::family::{ClaimEvidence, ClaimExtent, Requirements};
 use crate::model::clause_observation::Observation;
-use crate::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::DomainPackageRef;
 
 /// A slot no local carries: a predicate has no `self`.
 const NO_SLOT: usize = usize::MAX;
@@ -215,6 +215,16 @@ impl CheckedPredicate {
         match &self.body {
             PredicateBody::Package { claim, .. } => Some(claim),
             PredicateBody::Source(_) => None,
+            #[cfg(feature = "test-support")]
+            PredicateBody::Clocked => None,
+        }
+    }
+
+    /// Source-free checked body used by evaluator claim projections.
+    pub fn evaluator_body(&self) -> Option<&filament_checked::CheckedBody> {
+        match &self.body {
+            PredicateBody::Source(body) => Some(body.evaluator_view()),
+            PredicateBody::Package { .. } => None,
             #[cfg(feature = "test-support")]
             PredicateBody::Clocked => None,
         }
@@ -3303,7 +3313,7 @@ mod conversion_budget_tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, OnceLock};
 
-    fn units() -> super::super::super::CheckedGraph {
+    fn units() -> super::super::super::FslCheckedGraph {
         let text = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\ndimension Time;\nunit ms : Time = rational(1,1);\nunit s : Time = rational(2,1) * ms;\n";
         declarations(text)
             .check(

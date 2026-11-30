@@ -30,8 +30,8 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::temporal::{Activation, CheckedFormula, FormulaNode};
 use filament_exact::{Integer, Rational};
-use fsl_semantics::check::{Activation, CheckedFormula, FormulaNode};
 
 use super::tick_shape::{temporal_leaves, TickShape};
 

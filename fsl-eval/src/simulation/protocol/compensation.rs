@@ -24,7 +24,7 @@
 
 use filament_eval::FamilyOutcome;
 use filament_exact::{Meter, Outcome, Value};
-use fsl_semantics::check::{CheckedBody, ProtocolNodeId};
+use fsl_semantics::source::{CheckedBody, ProtocolNodeId};
 
 use super::identity::{ProtocolTransition, StepKind, ThreadPath, WaitCause};
 use super::memory::{Access, GatedStep, MemoryModel, Written};
