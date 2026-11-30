@@ -14,7 +14,7 @@ pub(super) struct Context<'a> {
     pub(super) storage: &'a mut u64,
 }
 
-#[implements("FR-1042-AC-11")]
+#[implements("FR-1042-AC-11", "FR-201-AC-88")]
 pub(super) fn check(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,

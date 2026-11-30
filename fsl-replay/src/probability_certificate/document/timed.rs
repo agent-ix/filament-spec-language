@@ -44,7 +44,9 @@ pub use admission::timed_certificate_route;
     "FR-201-AC-81",
     "FR-201-AC-82",
     "FR-201-AC-83",
-    "FR-201-AC-84"
+    "FR-201-AC-84",
+    "FR-201-AC-88",
+    "FR-201-AC-89"
 )]
 pub(super) fn check(
     system: &ModelSystem<'_>,
@@ -1288,7 +1290,7 @@ struct MeanRegionState {
 }
 
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-1042-AC-11", "FR-201-AC-81", "FR-201-AC-82")]
+#[implements("FR-1042-AC-11", "FR-201-AC-81", "FR-201-AC-82", "FR-201-AC-88")]
 fn enumerate_region_mean_time(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -1688,6 +1690,7 @@ fn enumerate_region_mean_time(
     })
 }
 
+#[implements("FR-201-AC-88")]
 fn insert_mean_goal_hits(
     hits: &mut BTreeMap<ProbabilityProductKey, Vec<Vec<bool>>>,
     key: &ProbabilityProductKey,

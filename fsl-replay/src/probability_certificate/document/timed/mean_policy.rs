@@ -7,7 +7,7 @@ use ix_trace_rs::implements;
 
 type Policy = BTreeMap<ProbabilityProductKey, Vec<(usize, Rational)>>;
 
-#[implements("FR-1042-AC-11", "FR-202-AC-3")]
+#[implements("FR-1042-AC-11", "FR-202-AC-3", "FR-202-AC-11", "FR-201-AC-88")]
 pub(in crate::probability_certificate) fn replay(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -189,7 +189,13 @@ pub(in crate::probability_certificate) fn replay(
     )))
 }
 
-#[implements("FR-201-AC-81", "FR-201-AC-82", "FR-201-AC-83", "FR-201-AC-84")]
+#[implements(
+    "FR-201-AC-81",
+    "FR-201-AC-82",
+    "FR-201-AC-83",
+    "FR-201-AC-84",
+    "FR-201-AC-88"
+)]
 pub(super) fn check(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -201,7 +207,13 @@ pub(super) fn check(
     verify(system, claim, bytes, document, timed, cx).map(|(check, _)| check)
 }
 
-#[implements("FR-201-AC-81", "FR-201-AC-82", "FR-201-AC-83", "FR-201-AC-84")]
+#[implements(
+    "FR-201-AC-81",
+    "FR-201-AC-82",
+    "FR-201-AC-83",
+    "FR-201-AC-84",
+    "FR-201-AC-88"
+)]
 fn verify(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,

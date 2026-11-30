@@ -1456,7 +1456,7 @@ fn timed_refusal(stop: TimedStop) -> Halt {
 }
 
 impl<'c> Builder<'_, '_, 'c> {
-    #[implements("FR-1042-AC-11")]
+    #[implements("FR-1042-AC-11", "FR-201-AC-88")]
     fn run(mut self) -> Result<ProbBuild, ProductRefusal> {
         match self.explore() {
             Ok(initial) => {
@@ -2750,7 +2750,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     #[implements("FR-924-AC-5")]
-    #[implements("FR-1042-AC-11")]
+    #[implements("FR-1042-AC-11", "FR-201-AC-88")]
     fn expand(&mut self, at: usize) -> Step<()> {
         // Decided states never enter the queue. A queued state needs an edge
         // allowance before querying its successor relation.
