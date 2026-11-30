@@ -127,12 +127,16 @@ fn expected_elapsed_over_two_clock_regions() {
     );
 }
 
-/// A strict nested dual timed window stays off the grid walk until the window
-/// monitor of QSL-3324 (FR-922 interim): it settles `incomplete` with no
-/// verdict, although the dense minimum here is one.
-#[trace("FR-921-AC-5", "FSpec-FR-331-AC-74")]
+/// By hand (FSpec FR-416): on every strict two-clock behaviour `third` runs
+/// at some `t` in (1, 2) ms (the invariant `x < 1 ms` forces it while its
+/// guard holds) and sets `late`, which stays true. At the position of
+/// `third`, every position at the same instant has `late`, so
+/// `always[0 ms, 0 ms] late` holds there and `eventually[0 ms, 4 ms]` of it
+/// holds: the value is 1 on every behaviour. The window monitor reads it on
+/// both sides: `>= 0.001` is proved 1 and `<= 0.999` refuted.
+#[trace("TC-2491", "FR-922-AC-4", "FR-204-AC-21")]
 #[test]
-fn a_strict_nested_window_over_two_clocks_settles_incomplete() {
+fn nested_formula_over_two_clock_regions() {
     let claims = "probabilistic Min using ev on M over (c: M::Call) under every scheduler \
                   on origin { probability >= 0.001 [ eventually[0 ms, 4 ms] \
                   always[0 ms, 0 ms] holds(c.late) ] }\n\
@@ -142,7 +146,8 @@ fn a_strict_nested_window_over_two_clocks_settles_incomplete() {
     let world = strict_two_clock_subject(claims);
     let observed = ["Min", "Max"].map(|claim| outcome(&settle(&world, claim)));
     assert_eq!(
-        observed, ["Incomplete(RouteUnavailableRegionMdp)"; 2],
-        "no verdict is read from the grid walk for a nested window",
+        observed,
+        ["proved 1/1".to_owned(), "refuted".to_owned()],
+        "the nested minimum and complementary maximum have their hand values",
     );
 }
