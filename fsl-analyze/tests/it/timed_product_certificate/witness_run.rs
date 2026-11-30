@@ -204,6 +204,7 @@ fn steps(witness: &ProbabilisticCounterexample) -> impl Iterator<Item = &Probabi
 fn has_operation(witness: &ProbabilisticCounterexample, name: &str) -> bool {
     if name == "reply" {
         eprintln!("reply diagnostic: {:?}", steps(witness).filter_map(|step| step.action.as_ref().map(|action| action.operation.clone())).collect::<Vec<_>>());
+        eprintln!("choice diagnostic: {:?}", steps(witness).map(|step| step.choice.clone()).collect::<Vec<_>>());
     }
     steps(witness).any(|step| {
         step.action
