@@ -160,7 +160,12 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
             );
         }
         let item = exact_probabilistic_item(RequestIndex::new(0), request);
-        records.extend(analyze_items(&engines, vec![item], &Cancel::new()));
+        records.extend(analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        ));
     }
     assert_eq!(records.len(), 9);
     for (name, record) in names.iter().zip(&records) {
@@ -263,6 +268,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
         .undefined()
         .expect("Every has a checked undefined path");
     let system = fsl_eval::simulation::model::ModelSystem::new(world.request()).unwrap();
+    let subject = world.checker();
     let initial = system.initial().remove(0);
     let keep = system
         .actions_with_cancel(&initial, &Cancel::new())
@@ -278,9 +284,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
         ),
     );
     assert!(matches!(
-        fsl_replay::replay_probabilistic_undefined(
-            &world.package,
-            &system,
+        subject.replay_undefined(
             &forged_keep.path.item,
             &forged_keep,
             &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
@@ -332,11 +336,9 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
         .claim("AlreadyDecided")
         .unwrap();
     let mut forged = undefined.clone();
-    forged.path.item = fsl_replay::probabilistic_claim_identity(decided).unwrap();
+    forged.path.item = claim_identity(decided).unwrap();
     assert!(matches!(
-        fsl_replay::replay_probabilistic_undefined(
-            &world.package,
-            &system,
+        subject.replay_undefined(
             &forged.path.item,
             &forged,
             &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
@@ -348,14 +350,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
     let mut limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
     limits.max_witness_paths = 0;
     assert!(matches!(
-        fsl_replay::replay_probabilistic_undefined(
-            &world.package,
-            &system,
-            &undefined.path.item,
-            undefined,
-            &limits,
-            &Cancel::new(),
-        ),
+        subject.replay_undefined(&undefined.path.item, undefined, &limits, &Cancel::new(),),
         Err(fsl_replay::ProbabilityWitnessError::Limit {
             limit: fsl_replay::ModelCheckLimit::ExactProbMaxWitnessPaths,
             value: 0,
@@ -364,9 +359,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
     let cancelled = Cancel::new();
     cancelled.cancel(filament_exact::CancelCause::Requested);
     assert!(matches!(
-        fsl_replay::replay_probabilistic_undefined(
-            &world.package,
-            &system,
+        subject.replay_undefined(
             &undefined.path.item,
             undefined,
             &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
@@ -382,9 +375,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
     let mut forged_timed_key = undefined.clone();
     forged_timed_key.path.paths[0].steps[0].post_key = forged_timed_key.path.initial_key.clone();
     assert!(matches!(
-        fsl_replay::replay_probabilistic_undefined(
-            &world.package,
-            &system,
+        subject.replay_undefined(
             &forged_timed_key.path.item,
             &forged_timed_key,
             &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
@@ -396,9 +387,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
     let mut forged_position = undefined.clone();
     forged_position.evaluation.site.position = 0;
     assert!(matches!(
-        fsl_replay::replay_probabilistic_undefined(
-            &world.package,
-            &system,
+        subject.replay_undefined(
             &forged_position.path.item,
             &forged_position,
             &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
@@ -474,6 +463,7 @@ fn timed_undefined_replays_every_hop_of_a_tied_race() {
         &engines,
         vec![exact_probabilistic_item(RequestIndex::new(0), request)],
         &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     );
     assert_eq!(records.len(), 1);
     let record = &records[0];
@@ -675,6 +665,7 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
             },
         )],
         &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     );
     assert_eq!(records.len(), 1);
     let record = &records[0];
@@ -776,6 +767,7 @@ fn timed_region_undefined_replays_its_exact_clock_key() {
             },
         )],
         &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     );
     assert_eq!(records.len(), 1);
     let record = &records[0];
@@ -872,6 +864,7 @@ fn timed_infinite_undefined_replay_checks_repeated_product_keys() {
                 },
             )],
             &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
         );
         let record = &records[0];
         assert_eq!(record.terminal().unwrap().value(), &TerminalValue::Refuted);
@@ -901,7 +894,15 @@ fn timed_infinite_undefined_replay_checks_repeated_product_keys() {
         .into_iter()
         .find(|step| step.identity.as_ref().unwrap().operation.ends_with("/keep"))
         .expect("the zero-delay keep step returns to the complete state");
-    assert_eq!(returning.post, initial, "the step repeats the model state");
+    let identity_limits = fsl_foundation::IdentityLimits::default();
+    assert_eq!(
+        system
+            .state_key(&returning.post, identity_limits)
+            .unwrap()
+            .0,
+        system.state_key(&initial, identity_limits).unwrap().0,
+        "the step repeats the model state"
+    );
     let transition = match returning.transition {
         TransitionId::Operation(transition) => transition,
         other => panic!("expected an operation transition, got {other:?}"),
