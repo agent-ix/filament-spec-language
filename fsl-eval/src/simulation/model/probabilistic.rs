@@ -849,12 +849,7 @@ impl ModelSystem<'_> {
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
         Ok(self
-            .enabled_actions_impl(
-                state,
-                cancel,
-                key_policy,
-                SuccessorOrdering::Canonical,
-            )?
+            .enabled_actions_impl(state, cancel, key_policy, SuccessorOrdering::Canonical)?
             .map(|mut actions| {
                 actions
                     .retain(|action| action.draws.iter().any(|draw| !draw.successors.is_empty()));
@@ -869,20 +864,10 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
-        self.enabled_actions_impl(
-            state,
-            None,
-            None,
-            SuccessorOrdering::Canonical,
-        )
+        self.enabled_actions_impl(state, None, None, SuccessorOrdering::Canonical)
     }
 
-    #[implements(
-        "FR-187-AC-3",
-        "FR-187-AC-7",
-        "FR-187-AC-8",
-        "FSpec-FR-406-AC-2"
-    )]
+    #[implements("FR-187-AC-3", "FR-187-AC-7", "FR-187-AC-8", "FSpec-FR-406-AC-2")]
     fn enabled_actions_impl(
         &self,
         state: &ModelSimState,
@@ -975,12 +960,14 @@ impl ModelSystem<'_> {
             }
             if successor_ordering == SuccessorOrdering::Canonical {
                 match key_policy {
-                    Some(policy) => super::key_budget::sort(policy, &mut reached, |left, right| {
-                        let (Some(left), Some(right)) = (&left.0, &right.0) else {
-                            return Err(stop(BROKEN));
-                        };
-                        policy.compare(left.as_bytes(), right.as_bytes())
-                    })?,
+                    Some(policy) => {
+                        super::key_budget::sort(policy, &mut reached, |left, right| {
+                            let (Some(left), Some(right)) = (&left.0, &right.0) else {
+                                return Err(stop(BROKEN));
+                            };
+                            policy.compare(left.as_bytes(), right.as_bytes())
+                        })?
+                    }
                     None => reached.sort_by(|left, right| left.0.cmp(&right.0)),
                 }
             };
@@ -1048,12 +1035,7 @@ impl ModelSystem<'_> {
     /// [`Self::actions`]; `runtime_invariant`/`established-invariant-broken`
     /// when `workload` gives no weight to an enabled operation, which a
     /// workload of another model's subject does.
-    #[implements(
-        "FR-187-AC-1",
-        "FR-187-AC-2",
-        "FR-187-AC-3",
-        "FSpec-FR-406-AC-2"
-    )]
+    #[implements("FR-187-AC-1", "FR-187-AC-2", "FR-187-AC-3", "FSpec-FR-406-AC-2")]
     pub fn weighted_steps(
         &self,
         state: &ModelSimState,
