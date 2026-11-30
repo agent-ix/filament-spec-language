@@ -26,8 +26,9 @@ fn fixture_node(fill: u8) -> NodeKey {
 use filament_exact::Cancel;
 use filament_exact::{ValueType, VariantId};
 use filament_semantic_value::declaration::CompositeShape;
-use fsl_semantics::check::{CheckedGraph, NodeTag};
+use fsl_semantics::check::NodeTag;
 use fsl_semantics::value::enumeration::mint_union_variant_id;
+use fsl_semantics::CheckedGraph;
 
 const HEADER: &str =
     "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n";

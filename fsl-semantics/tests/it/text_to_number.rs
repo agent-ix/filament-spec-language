@@ -6,11 +6,12 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_forms::{build_unit, BuiltinType, Expression, TypeForm};
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_semantics::check::{
-    ApplicationTerm, AssemblyRefusal, BodyTerm, CheckedGraph, LawRole, LeafTerm, MemberTerm,
-    OperationMode, Operator, PackageDeclarations, SemanticCheckRefusal, SemanticNode,
+    ApplicationTerm, AssemblyRefusal, BodyTerm, LawRole, LeafTerm, MemberTerm, OperationMode,
+    Operator, PackageDeclarations, SemanticCheckRefusal, SemanticNode,
 };
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::value::{DefinitionRole, Member};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 const UNITS: &str =

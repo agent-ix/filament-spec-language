@@ -8,9 +8,9 @@
 //! state model, so this module is the one place the refinement reads it.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::refinement::CheckedRow;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Meter, ObjectReference, Outcome, Value};
-use fsl_semantics::check::CheckedRow;
 use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_semantics::model::state::{ModelState, StateField};
 use ix_trace_rs::implements;
@@ -81,8 +81,21 @@ impl ModelSystem<'_> {
     /// and the clock-count and presence-bit ranges, in the order
     /// [`Self::initial_states`] lists them. No state past the last one pulled is
     /// cloned or built, so an exponential set is never held.
-    #[implements("FR-126-AC-26")]
+    #[implements("FR-126-AC-26", "FR-120-AC-37", "FR-752-AC-12")]
     pub fn generated_initial(&self) -> Box<dyn Iterator<Item = ModelSimState> + '_> {
+        if self.initial_domain {
+            let states = super::initial_domain::states(self);
+            #[cfg(feature = "test-support")]
+            return Box::new(states.inspect(|_| {
+                let _ = self.generated_initial.try_update(
+                    std::sync::atomic::Ordering::Relaxed,
+                    std::sync::atomic::Ordering::Relaxed,
+                    |count| Some(count.saturating_add(1)),
+                );
+            }));
+            #[cfg(not(feature = "test-support"))]
+            return states;
+        }
         #[cfg(feature = "test-support")]
         {
             super::generated(
@@ -108,12 +121,54 @@ impl ModelSystem<'_> {
 
     /// Admit model initial-state recipes without materializing a generated
     /// `ModelSimState` delivered past the distinct-root budget.
-    #[implements("FR-126-AC-26")]
+    #[implements("FR-126-AC-26", "FR-120-AC-37")]
     pub(crate) fn generated_initial_for_check<'s>(
         &'s self,
         max_states: usize,
         symmetry: Option<&'s crate::simulation::SymmetryGroup>,
     ) -> Box<dyn Iterator<Item = Result<ModelSimState, InitialStateRefusal>> + 's> {
+        if self.initial_domain {
+            let mut recipes = super::initial_domain::recipes(self);
+            let mut admitted = std::collections::BTreeSet::new();
+            let mut done = false;
+            return Box::new(std::iter::from_fn(move || {
+                if done {
+                    return None;
+                }
+                let recipe = recipes.next()?;
+                let projected = recipe
+                    .overrides()
+                    .ok_or_else(|| InitialStateRefusal::Expansion(stop(BROKEN)))
+                    .and_then(|overrides| {
+                        self.initial_projection_key(&recipe.base, &overrides, symmetry)
+                    });
+                let key = match projected {
+                    Ok(key) => key,
+                    Err(refusal) => {
+                        done = true;
+                        return Some(Err(refusal));
+                    }
+                };
+                if !admitted.contains(&key) && admitted.len() >= max_states {
+                    done = true;
+                    return Some(Err(InitialStateRefusal::OverBudget(max_states)));
+                }
+                admitted.insert(key);
+                let Some(state) = recipe.materialize() else {
+                    done = true;
+                    return Some(Err(InitialStateRefusal::Expansion(stop(BROKEN))));
+                };
+                #[cfg(feature = "test-support")]
+                {
+                    let _ = self.generated_initial.try_update(
+                        std::sync::atomic::Ordering::Relaxed,
+                        std::sync::atomic::Ordering::Relaxed,
+                        |count| Some(count.saturating_add(1)),
+                    );
+                }
+                Some(Ok(state))
+            }));
+        }
         struct Factor {
             stage: usize,
             population: DeclarationKey,
@@ -127,7 +182,6 @@ impl ModelSystem<'_> {
             combinations: u128,
         }
 
-        let limits = identity_limits();
         let prepare = |base_index: usize| -> Result<Option<Plan>, InitialStateRefusal> {
             let base = &self.initial_base[base_index];
             let mut factors = Vec::new();
@@ -240,94 +294,7 @@ impl ModelSystem<'_> {
                         );
                 }
             }
-            let permutation = if let Some(group) = symmetry.filter(|group| !group.is_trivial()) {
-                let limits = quire_canonical::Limits::new(identity_limits().input_bytes);
-                let mut placeholders = Vec::new();
-                for class in &group.classes {
-                    let text = match encode::declaration_text(&class.population, limits) {
-                        Ok(text) => text,
-                        Err(_) => {
-                            done = true;
-                            return Some(Err(InitialStateRefusal::Expansion(stop(BROKEN))));
-                        }
-                    };
-                    placeholders.push((
-                        self.universes_of(&class.population),
-                        &class.population,
-                        &class.keys,
-                        encode::Enc::Object(vec![
-                            ("type", encode::Enc::text("symmetric")),
-                            ("population", encode::Enc::text(text)),
-                        ]),
-                    ));
-                }
-                let placeholder = |reference: &ObjectReference| {
-                    placeholders
-                        .iter()
-                        .find(|(universes, _, keys, _)| {
-                            universes.contains(reference.universe())
-                                && keys.iter().any(|key| key == reference.object().as_str())
-                        })
-                        .map(|(_, _, _, enc)| enc.clone())
-                };
-                let mut permutation = crate::simulation::Permutation::identity();
-                for class in &group.classes {
-                    let objects = base.state().populations.get(&class.population);
-                    let mut sorted = Vec::with_capacity(class.keys.len());
-                    for key in &class.keys {
-                        let Some(original) = objects.and_then(|objects| objects.get(key)) else {
-                            sorted.push((Vec::new(), key));
-                            continue;
-                        };
-                        let bytes = match quire_canonical::to_vec(
-                            &encode::initial_object_enc(
-                                &self.model,
-                                original,
-                                self.typing(),
-                                &placeholder,
-                                &overrides,
-                                &Vec::new(),
-                            ),
-                            limits,
-                        ) {
-                            Ok(bytes) => bytes,
-                            Err(_) => {
-                                done = true;
-                                return Some(Err(InitialStateRefusal::Expansion(stop(BROKEN))));
-                            }
-                        };
-                        sorted.push((bytes, key));
-                    }
-                    sorted.sort_by(|left, right| left.0.cmp(&right.0));
-                    permutation.insert(
-                        &class.population,
-                        sorted
-                            .into_iter()
-                            .zip(&class.keys)
-                            .map(|((_, from), to)| (from.clone(), to.clone())),
-                    );
-                }
-                permutation
-            } else {
-                crate::simulation::Permutation::identity()
-            };
-            let renaming: encode::InitialRenaming = permutation
-                .maps()
-                .iter()
-                .map(|(population, mapping)| (self.universes_of(population), mapping.clone()))
-                .collect();
-            let projected_key = key::state_key(
-                &encode::initial_model_key(
-                    &self.model,
-                    base.state(),
-                    self.typing(),
-                    &overrides,
-                    &renaming,
-                ),
-                limits,
-            )
-            .map(|(bytes, _)| bytes)
-            .map_err(InitialStateRefusal::Encoding);
+            let projected_key = self.initial_projection_key(base, &overrides, symmetry);
             let key = match projected_key {
                 Ok(key) => key,
                 Err(refusal) => {
@@ -392,6 +359,102 @@ impl ModelSystem<'_> {
             }
             Some(Ok(generated))
         }))
+    }
+
+    #[implements("FR-126-AC-26", "FR-120-AC-37")]
+    fn initial_projection_key(
+        &self,
+        base: &ModelSimState,
+        overrides: &encode::InitialOverrides,
+        symmetry: Option<&crate::simulation::SymmetryGroup>,
+    ) -> Result<Vec<u8>, InitialStateRefusal> {
+        let limits = identity_limits();
+        let permutation = if let Some(group) = symmetry.filter(|group| !group.is_trivial()) {
+            let limits = quire_canonical::Limits::new(identity_limits().input_bytes);
+            let mut placeholders = Vec::new();
+            for class in &group.classes {
+                let text = match encode::declaration_text(&class.population, limits) {
+                    Ok(text) => text,
+                    Err(_) => {
+                        return Err(InitialStateRefusal::Expansion(stop(BROKEN)));
+                    }
+                };
+                placeholders.push((
+                    self.universes_of(&class.population),
+                    &class.population,
+                    &class.keys,
+                    encode::Enc::Object(vec![
+                        ("type", encode::Enc::text("symmetric")),
+                        ("population", encode::Enc::text(text)),
+                    ]),
+                ));
+            }
+            let placeholder = |reference: &ObjectReference| {
+                placeholders
+                    .iter()
+                    .find(|(universes, _, keys, _)| {
+                        universes.contains(reference.universe())
+                            && keys.iter().any(|key| key == reference.object().as_str())
+                    })
+                    .map(|(_, _, _, enc)| enc.clone())
+            };
+            let mut permutation = crate::simulation::Permutation::identity();
+            for class in &group.classes {
+                let objects = base.state().populations.get(&class.population);
+                let mut sorted = Vec::with_capacity(class.keys.len());
+                for key in &class.keys {
+                    let Some(original) = objects.and_then(|objects| objects.get(key)) else {
+                        sorted.push((Vec::new(), key));
+                        continue;
+                    };
+                    let bytes = match quire_canonical::to_vec(
+                        &encode::initial_object_enc(
+                            &self.model,
+                            original,
+                            self.typing(),
+                            &placeholder,
+                            overrides,
+                            &Vec::new(),
+                        ),
+                        limits,
+                    ) {
+                        Ok(bytes) => bytes,
+                        Err(_) => {
+                            return Err(InitialStateRefusal::Expansion(stop(BROKEN)));
+                        }
+                    };
+                    sorted.push((bytes, key));
+                }
+                sorted.sort_by(|left, right| left.0.cmp(&right.0));
+                permutation.insert(
+                    &class.population,
+                    sorted
+                        .into_iter()
+                        .zip(&class.keys)
+                        .map(|((_, from), to)| (from.clone(), to.clone())),
+                );
+            }
+            permutation
+        } else {
+            crate::simulation::Permutation::identity()
+        };
+        let renaming: encode::InitialRenaming = permutation
+            .maps()
+            .iter()
+            .map(|(population, mapping)| (self.universes_of(population), mapping.clone()))
+            .collect();
+        key::state_key(
+            &encode::initial_model_key(
+                &self.model,
+                base.state(),
+                self.typing(),
+                overrides,
+                &renaming,
+            ),
+            limits,
+        )
+        .map(|(bytes, _)| bytes)
+        .map_err(InitialStateRefusal::Encoding)
     }
 
     /// Evaluate `row` over `observed`, with `bindings` for
@@ -576,14 +639,13 @@ impl ModelSystem<'_> {
     ///
     /// [`crate::simulation::EncodingRefusal`] when the key has no RFC 8785
     /// encoding.
+    #[implements("FR-140-AC-1", "FR-101-AC-2")]
     pub fn state_key_of(
         &self,
         state: &ModelState,
     ) -> Result<(Vec<u8>, crate::simulation::StateKey), crate::simulation::EncodingRefusal> {
-        key::state_key(
-            &encode::model_key(&self.model, state, self.typing()),
-            identity_limits(),
-        )
+        self.encode_state_key(state, identity_limits())
+            .map(|key| (key.as_bytes().to_vec(), key))
     }
 
     /// The reference to the object `object` of the type `type_key`.

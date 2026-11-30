@@ -4,7 +4,7 @@
 //! nothing outside it.
 //!
 //! The symbolic footprint of an operation is derived once, from its checked
-//! clauses and frame, by `fsl_semantics::check::footprint`. Instantiating it
+//! clauses and frame, by `fsl_semantics::source::footprint`. Instantiating it
 //! replaces the receiver and each reference parameter with the object the
 //! transition binds. Enforcement runs a step's clauses with a read log
 //! attached to their observations and compares the log with the footprint.
@@ -17,16 +17,16 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value, ValueType};
 use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::check::footprint::{
-    derive_attempt_footprint_fallback_with_reference_literals,
-    derive_selected_footprint_with_reference_literals, reference_literals_of, FootprintObject,
-    FootprintRefusal, SymbolicFootprint, SymbolicLocation,
-};
-use fsl_semantics::check::CheckedNode;
 use fsl_semantics::model::clause_observation::Observation;
 use fsl_semantics::model::object_environment::{ObservedRead, ReadLog};
 use fsl_semantics::model::observation::AdmittedObservations;
 use fsl_semantics::model::state::StateModel;
+use fsl_semantics::source::footprint::{
+    derive_attempt_footprint_fallback_with_reference_literals,
+    derive_selected_footprint_with_reference_literals, reference_literals_of, FootprintObject,
+    FootprintRefusal, SymbolicFootprint, SymbolicLocation,
+};
+use fsl_semantics::source::CheckedNode;
 
 use crate::model_subject::ModelInstance;
 
@@ -656,7 +656,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         name: &str,
         parameters: &[(String, ValueType)],
-        body: &fsl_semantics::check::CheckedBody,
+        body: &fsl_semantics::source::CheckedBody,
     ) -> Result<BTreeSet<Location>, FootprintError> {
         let mut symbolic =
             self.evaluator()
@@ -696,7 +696,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         name: &str,
         parameters: &[(String, ValueType)],
-        body: &fsl_semantics::check::CheckedBody,
+        body: &fsl_semantics::source::CheckedBody,
         over: Option<&ObjectReference>,
     ) -> Result<Option<BTreeSet<Location>>, FootprintError> {
         let symbolic = self
@@ -796,10 +796,10 @@ impl<'a> ModelSystem<'a> {
     /// [`FootprintRefusal`] as [`Self::atom_reads`] refuses.
     pub fn state_graph_reads(
         &self,
-        claim: &fsl_semantics::check::CheckedStateGraphClaim,
-        role: fsl_semantics::check::PredicateRole,
+        claim: &fsl_semantics::source::CheckedStateGraphClaim,
+        role: fsl_semantics::source::PredicateRole,
     ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-        use fsl_semantics::check::PredicateRole;
+        use fsl_semantics::source::PredicateRole;
         let (from, target) = claim.node_predicates();
         let predicate = match role {
             PredicateRole::From => from,

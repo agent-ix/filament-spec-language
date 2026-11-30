@@ -32,7 +32,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fsl_semantics::check::{
+use filament_checked::model::temporal::{
     Activation, CheckedFormula, CheckedTemporalClause, FormulaNode, FormulaNodeId, TemporalProfile,
 };
 

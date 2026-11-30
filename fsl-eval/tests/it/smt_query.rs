@@ -18,12 +18,11 @@ use fsl_eval::smt::{
 };
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
-    CheckedGraph, CheckedTemporalClause, PackageDeclarations, TemporalProfile,
-};
+use fsl_semantics::check::{CheckedTemporalClause, PackageDeclarations, TemporalProfile};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
@@ -2635,12 +2634,17 @@ fn the_tp3_item_table_is_the_constructors_table() {
         &["always (holds(c.value = 3) implies always holds(c.value = 3))"],
     );
     let clause = &world.clauses[0];
+    let evaluator_clause = clause.evaluator_view();
     let limits = SmtEncodingLimits::default();
-    let of = MonitorTable::of(clause, limits.max_monitor_atoms, limits.max_monitor_states)
+    let of = MonitorTable::of(
+        &evaluator_clause,
+        limits.max_monitor_atoms,
+        limits.max_monitor_states,
+    )
         .expect("tabulates");
     let over = MonitorTable::over(
-        clause.formula(),
-        clause.profile(),
+        evaluator_clause.formula(),
+        evaluator_clause.profile(),
         limits.max_monitor_atoms,
         limits.max_monitor_states,
     )

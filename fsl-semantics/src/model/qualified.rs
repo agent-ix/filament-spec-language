@@ -27,7 +27,7 @@ use crate::model::accounting::{
     Charge, NormalizationChargePoint, NormalizationIncomplete, NormalizationMeter,
 };
 use crate::model::admitted::AdmittedPackage;
-use crate::model::domain_package::{DomainPackageRecord, DomainPackageRef};
+use crate::model::domain_package::DomainPackageRecord;
 use crate::model::key::EffectiveId;
 use crate::model::normalize::{EffectiveView, ModelRefusal, ModelRefusalCause};
 use crate::model::systems::{
@@ -35,6 +35,7 @@ use crate::model::systems::{
     ConditionFailure, ConnectionCheckOutcome, ConnectionOutcome, Kind, ResolvedElement,
 };
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use fsl_foundation::diagnostic::Code;
 
 /// A model alias of the unit being checked and the selection it names.
@@ -153,11 +154,11 @@ pub fn resolve_systems(
         .declarations()
         .iter()
         .find(|entry| {
-            entry.visible
-                && entry.preimage.original == resolved.key
-                && entry.preimage.owner_effective_type == owner
+            entry.visible()
+                && *entry.original() == resolved.key
+                && entry.owner_effective_type() == owner
         })
-        .map(|entry| entry.effective_id.clone())
+        .map(|entry| entry.effective_id())
         .ok_or_else(|| unresolved(name, 1, "the view holds no effective declaration for it"))?;
     Ok(ResolvedSystemsElement {
         kind: resolved.kind,

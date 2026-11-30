@@ -13,9 +13,10 @@ use filament_exact::{planned_equality, Cancel, Meter, Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{RequestIndex, SourceIdentity};
-use fsl_semantics::check::{Capability, CheckedGraph, RequirementMap};
+use fsl_semantics::check::{Capability, RequirementMap};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::CheckedGraph;
 
 use crate::spine::{
     default_accounting, Call, CallArgument, CallOutcome, DependencyInput, ProfileCatalogInput,

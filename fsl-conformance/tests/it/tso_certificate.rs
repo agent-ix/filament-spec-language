@@ -71,7 +71,7 @@ struct ZeroReward;
 impl RewardEvaluator for ZeroReward {
     fn evaluate(
         &self,
-        _graph: &fsl_semantics::check::CheckedGraph,
+        _graph: &fsl_semantics::CheckedGraph,
         _reward: &Reward,
         _arguments: Vec<Value>,
         _meter: &mut Meter,
@@ -316,7 +316,7 @@ struct ReadOne;
 impl ModelLetters for ReadOne {
     fn atom(
         &self,
-        _atom: fsl_semantics::check::FormulaNodeId,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
         _meter: &mut Meter,
@@ -366,7 +366,7 @@ impl ModelLetters for ReadOne {
 
     fn reads(
         &self,
-        _atom: fsl_semantics::check::FormulaNodeId,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
     ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
         Ok(BTreeSet::new())
     }

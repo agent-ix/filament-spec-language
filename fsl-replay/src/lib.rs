@@ -488,9 +488,10 @@ pub use outcome::{
     OutcomeDiagnostic, OutcomeDiagnosticRead, OutcomeDocument, OutcomeDocumentRead, OutcomeItem,
     OutcomeItemError, OutcomeLocus, OutcomeReadError, OutcomeStage, OutcomeWriteError,
     ParityReason, ProbabilisticValueSchema, ProtocolConformanceOutput, ProtocolWire,
-    ReadCounterexample, ResultLimit, ResultValue, TaskProductCounterexampleDocument,
-    TaskProductTraceReplayRefusal, TemporalCounterexampleReadRefusal, TraceAlphabet,
-    WitnessOmission, OUTCOME_FORMAT,
+    ReadCounterexample, ResultLimit, ResultValue, SampledSpelling,
+    TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
+    TemporalCounterexampleReadRefusal, TraceAlphabet, UnspelledMember, WitnessDeclarations,
+    OUTCOME_FORMAT,
 };
 pub use planner::{
     read_premise_item, read_result_entry, read_settlement_request, Budget, PlannerDeclaration,
@@ -628,13 +629,13 @@ pub use filament_semantic_value::call::InputRefusal;
 // conversions -- and the refusals they return. None is a T-12-governed
 // constructor (ADR-011 §3 FB-05).
 pub use execute::{ObjectEnvironmentFailure, Unresolved};
+pub use filament_checked::model::domain_package::DomainPackageRef;
 pub use filament_exact::{EmptyInterval, Incomplete, Integer, IntegerInterval};
 pub use filament_semantic_value::bound::DomainKey;
 pub use fsl_foundation::bound::{
     DomainKind, EmptyFiniteBound, FiniteBound, FiniteBoundKind, ProofBound, ProofBoundRefusal,
 };
 pub use fsl_semantics::model::accounting::ModelNormalizationLimits;
-pub use fsl_semantics::model::domain_package::DomainPackageRef;
 pub use object_environment::{
     object_reference_witness, read_object_environment, write_object_environment, EnvironmentLabels,
     EnvironmentModel, EnvironmentObject, EnvironmentPopulation, ObjectEnvironmentDocument,

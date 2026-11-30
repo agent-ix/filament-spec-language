@@ -11,10 +11,12 @@ use filament_eval::{EvalOutcome, FamilyOutcome, FamilyResult};
 use filament_exact::{Meter, NodeKey, Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation as Location;
-use fsl_semantics::check::{CheckedGraph, CheckedStateClause, ProtocolClauseFamily};
+use fsl_semantics::check::ProtocolClauseFamily;
 use fsl_semantics::model::clause_observation::Observation;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{AdmittedInvocation, FrameVerdict, FrameWitness};
+use fsl_semantics::source::CheckedStateClause;
+use fsl_semantics::CheckedGraph;
 
 use super::super::causes::ProtocolClauseFrameRefusal;
 use super::separation::Trail;
@@ -196,17 +198,17 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
             InternalFault::new("S6a", "clause-evaluation-environment-carries-a-trail")
         })?;
         let (evaluation, trail) = super::super::evaluate::Machine::with_pre(
-            env.graph.scope(),
+            env.graph.evaluator_scope(),
             env.graph,
             current,
             pre,
             Some(&reads),
             meter,
-            env.graph.dispatch_tables(),
+            env.graph.evaluator_dispatch_tables(),
         )
         .with_reference_origins(std::mem::take(&mut env.reference_origins))
         .with_trail(trail)
-        .run_traced(clause.body(), clause.slots(), bindings)?;
+        .run_traced(clause.body().evaluator_node(), clause.slots(), bindings)?;
         env.trail = Some(trail);
         env.location = evaluation.location;
         env.losses = evaluation.losses;

@@ -15,7 +15,8 @@ use fsl_route::{
     BackendDescriptor, Candidate, CandidateOutcome, DynamicsKind, Mode, ProviderOrigin, Registry,
     SolverBounds,
 };
-use fsl_semantics::check::{Capability, CheckedGraph, PackageDeclarations};
+use fsl_semantics::check::{Capability, PackageDeclarations};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 /// FR-447's `Braking` and `SlowEnough`, and `Reaches`, a temporal claim over

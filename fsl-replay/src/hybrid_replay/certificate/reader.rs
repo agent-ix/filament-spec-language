@@ -7,7 +7,8 @@
 //! reader was given.
 
 use filament_exact::{Integer, Rational};
-use fsl_semantics::check::{CheckedGraph, CheckedHybridModel, CompareOp};
+use fsl_semantics::check::{CheckedHybridModel, CompareOp};
+use fsl_semantics::CheckedGraph;
 
 use super::super::expand::Exp;
 use super::super::flow::{poly_of, Flow};

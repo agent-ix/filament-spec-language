@@ -18,11 +18,11 @@
 use std::collections::BTreeSet;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Incomplete, Meter};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::bound::ProofBound;
-use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
-use fsl_semantics::check::FormulaNodeId;
+use fsl_semantics::source::footprint::{FootprintRefusal, SymbolicLocation};
 
 use crate::simulation::model::{ClauseOutcome, ModelSimState, ModelSimulationRequest};
 use crate::simulation::protocol::ResolvedMemory;

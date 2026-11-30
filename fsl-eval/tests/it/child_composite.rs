@@ -176,14 +176,12 @@ fn an_indexed_reference_chain_evaluates_in_its_selected_component() {
             .iter()
             .position(|node| matches!(node, FormulaNode::Holds { .. }))
             .expect("one holds atom");
-        let atom = clause
-            .body()
-            .node_id(atom_index)
-            .expect("the atom has a stable id");
+        let atom = filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom_index);
+        let evaluator_clause = clause.evaluator_view();
         let mut meter = Meter::new(UNLIMITED);
         let result = package
             .evaluate_hyper_holds(
-                clause,
+                &evaluator_clause,
                 atom,
                 vec![
                     HyperSlot::Bound(Value::Reference(first.clone())),

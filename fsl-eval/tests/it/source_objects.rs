@@ -13,7 +13,7 @@ use filament_exact::{Meter, Outcome, ScalarLimits, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_package::{CheckedPackage, SlotSelectionFailure, SourceOperationClause};
-use fsl_semantics::check::{CheckedGraph, PackageDeclarations};
+use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, package_input, PackageInput};
 use fsl_semantics::model::observation::{
@@ -21,6 +21,7 @@ use fsl_semantics::model::observation::{
     ClauseSelectionInput, DocumentProvision, DocumentRef, ObservationLimits, OperationFacts,
     Provisions, SelectedAnchor, SelectedObject,
 };
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 

@@ -2,12 +2,9 @@
 // TC-1408 fixture D: the model twin of fixture S, the domain package
 // `test/orders`. Included by the tests that need it.
 
-use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, Extent, FieldMemberRecord, Multiplicity,
-    NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord,
-    OperationParameterRecord, OperationResult, PopulationRecord, ScalarTypeRecord,
-    ScalarValueDomain, ValueTypeRef,
-};
+use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord, OperationParameterRecord, OperationResult, PopulationRecord, ScalarTypeRecord, ScalarValueDomain, ValueTypeRef};
+use filament_checked::model::domain_package::DomainPackageRef;
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Presence, TextProfile, TextType};
 

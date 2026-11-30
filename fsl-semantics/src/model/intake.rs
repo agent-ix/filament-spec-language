@@ -53,8 +53,8 @@ use serde_json::Value;
 
 use crate::model::domain_package::{
     AliasTypeRecord, AllocationRecord, ClauseRecord, ComponentRecord, DeclaredSlot, DomainPackage,
-    DomainPackageRecord, DomainPackageRef, EndpointRecord, EnumRecord, Extent, FieldMemberRecord,
-    MapTypeRecord, Multiplicity, NamespaceRecord, NamespaceTerm, NativeValueType, ObjectTypeRecord,
+    DomainPackageRecord, EndpointRecord, EnumRecord, Extent, FieldMemberRecord, MapTypeRecord,
+    Multiplicity, NamespaceRecord, NamespaceTerm, NativeValueType, ObjectTypeRecord,
     OperationContractClause, OperationEffect, OperationMemberRecord, OperationParameterRecord,
     OperationResult, OptionTypeRecord, OriginalDeclaration, PackageDimensionRecord,
     PackageUnitRecord, PersistenceInterfaceRecord, PopulationRecord, PortDirection,
@@ -65,6 +65,7 @@ use crate::model::domain_package::{
 use crate::model::normalize::{ModelRefusal, ModelRefusalCause, Refusals};
 use crate::model::refusal::{Inexact, IntakeLimit, MemberPath, MemberRoot};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{Cancel, CancelCause};
 use filament_exact::{
     DecimalType, Integer, IntegerInterval, Presence, RationalDomain, RoundingMode, TextProfile,

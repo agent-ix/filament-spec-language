@@ -48,10 +48,9 @@ use std::sync::{PoisonError, RwLock};
 use fsl_foundation::source::node_table::{scoped, DebugTable, DebugWith, With};
 #[cfg(feature = "std")]
 use fsl_foundation::Code;
-use fsl_semantics::check::{
-    AbstractionRefusal, AuthoredBinding, CheckedAbstractionRelation, CheckedGraph,
-};
+use fsl_semantics::check::{AbstractionRefusal, AuthoredBinding, CheckedAbstractionRelation};
 use fsl_semantics::library::LibraryName;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 /// The caller-owned ceiling of one `filament.checked-package/v2` emission
@@ -1066,12 +1065,14 @@ mod tests {
     #[test]
     fn model_correspondence_is_recorded_by_a_real_check_run() {
         use filament_checked::key::DeclarationKey;
+        use filament_checked::model::domain_package::DomainPackageRef;
         use filament_semantic_value::declaration::{ObjectTypeDeclaration, TypeEnvironment};
         use fsl_semantics::check::{AdmittedModel, NodeTag};
         use fsl_semantics::model::accounting::ModelNormalizationLimits;
         use fsl_semantics::model::domain_package::{
-            DomainPackage, DomainPackageRecord, DomainPackageRef, ObjectTypeRecord,
+            DomainPackage, DomainPackageRecord, ObjectTypeRecord,
         };
+        use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
         use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
 
         let declaration = DeclarationKey::fixture("model.A");

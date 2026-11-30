@@ -217,9 +217,13 @@ fn fixture_with_stored_invariant(
     // Its local-root rule is `NodeKind::Local(slot) => break *slot`.
     // Bind the optional read once so present/value share that stable local
     // rather than trying to prove presence of a function's model Attribute.
-    let stored_invariant = include_stored_invariant
-        .then(|| format!("invariant Stored using m on C::Call at current {{ self.r = ref(self.{selected}) }}\n"))
-        .unwrap_or_default();
+    let stored_invariant = if include_stored_invariant {
+        format!(
+            "invariant Stored using m on C::Call at current {{ self.r = ref(self.{selected}) }}\n"
+        )
+    } else {
+        String::new()
+    };
     let body = format!(
         "type ClockRefCount = Integer;\n{}\n\
          protocol Places using p over (call: C::Call) on each (opened: Boolean) when (opened) {{\n\
@@ -629,7 +633,7 @@ fn capture(
 ) -> Value {
     let view = package.evaluation_view();
     let observation = view.admit_protocol_observation(
-        &fsl_semantics::model::domain_package::DomainPackageRef {
+        &filament_checked::model::domain_package::DomainPackageRef {
             identity: CLOCKS.to_owned(),
         },
         packages,
@@ -837,9 +841,8 @@ fn assert_supplied_clock_data(
 
 /// Clock DATA retains explicit P without being tested as a Call object;
 /// complete-population admission still precedes declared-place membership.
-#[trace("FR-390-AC-23", "TC-464")]
+#[trace("FR-106-AC-65", "FR-390-AC-6", "TC-464")]
 #[test]
-#[ignore = "QSL-2897: finish typed ClockReference owner-population and declared-target admission"]
 fn supplied_clock_data_validates_owner_population_on_source_and_bare() {
     let checked = clock_reference_admission_fixture(false, QSlots::None);
     let package = CheckedPackage::link(checked.graph);
@@ -893,7 +896,7 @@ fn supplied_clock_data_validates_owner_population_on_source_and_bare() {
         member: "captures".to_owned(),
         index: Some(4),
     };
-    let model = fsl_semantics::model::domain_package::DomainPackageRef {
+    let model = filament_checked::model::domain_package::DomainPackageRef {
         identity: CLOCKS.to_owned(),
     };
     for complete in [true, false] {
@@ -940,7 +943,8 @@ fn supplied_clock_data_validates_owner_population_on_source_and_bare() {
 
 #[trace("FR-390-AC-23")]
 #[test]
-fn external_clock_reference_supply_without_membership_is_typed_unsupported_on_source_and_bare() {
+fn external_clock_reference_supply_without_declared_membership_is_typed_dangling_on_source_and_bare(
+) {
     use filament_eval::{CallAdmissionFailure, CallAdmissionLocus, CallFailure};
 
     let checked = clock_reference_admission_fixture(false, QSlots::None);
@@ -983,7 +987,7 @@ fn external_clock_reference_supply_without_membership_is_typed_unsupported_on_so
         )
         .expect("Bare")
         .with_call_model(&checked.packages, ModelNormalizationLimits::default());
-    let model = fsl_semantics::model::domain_package::DomainPackageRef {
+    let model = filament_checked::model::domain_package::DomainPackageRef {
         identity: CLOCKS.to_owned(),
     };
     let source_observation = package.evaluation_view().admit_protocol_observation(
@@ -1039,20 +1043,16 @@ fn external_clock_reference_supply_without_membership_is_typed_unsupported_on_so
         };
         let failure = evaluator
             .evaluate_protocol_slot(&slot, &supply, &mut Meter::new(LIMITS))
-            .expect_err("external ClockReference membership is not yet enumerable");
+            .expect_err("an undeclared ClockReference target remains refused");
         let CallFailure::Admission(failure) = failure else {
-            panic!("typed unsupported refusal")
+            panic!("typed dangling-reference refusal")
         };
         let CallAdmissionFailure::Refused(record) = *failure else {
-            panic!("typed unsupported refusal")
+            panic!("typed dangling-reference refusal")
         };
         assert_eq!(
             record.record.catalog,
-            CatalogCode::new("unsupported_construct", "not-yet-implemented")
-        );
-        assert_eq!(
-            record.record.fields.get("what").map(String::as_str),
-            Some("clock_reference_input")
+            CatalogCode::new("dangling_reference", "absent-target-in-complete-population")
         );
         assert_eq!(record.locus, CallAdmissionLocus::Binder(binder.clone()));
     }
@@ -1609,7 +1609,7 @@ fn clock_reference_scope_disagreement_is_invalid_input_on_source_and_bare() {
         member: "captures".to_owned(),
         index: Some(4),
     };
-    let selection = fsl_semantics::model::domain_package::DomainPackageRef {
+    let selection = filament_checked::model::domain_package::DomainPackageRef {
         identity: CLOCKS.to_owned(),
     };
     let source_view = package.evaluation_view();
@@ -1778,7 +1778,7 @@ fn declared_table_collision_refuses_both_origins_and_aliases_admit_on_both_route
             table.entries().collect::<Vec<_>>()
         );
         if !is_bare {
-            let selections = [fsl_semantics::model::domain_package::DomainPackageRef {
+            let selections = [filament_checked::model::domain_package::DomainPackageRef {
                 identity: CLOCKS.to_owned(),
             }];
             let model = StateModel::new(
@@ -1857,7 +1857,7 @@ fn raw_clock_data_admits_declared_and_refuses_undeclared_identities() {
         "place/v1/not-supported".to_owned(),
     ] {
         let snapshots = snapshot(&target, &expected_place("c2", "x"), true);
-        let selected = fsl_semantics::model::domain_package::DomainPackageRef {
+        let selected = filament_checked::model::domain_package::DomainPackageRef {
             identity: CLOCKS.to_owned(),
         };
         let source = package.evaluation_view().admit_protocol_observation(
@@ -2406,7 +2406,7 @@ fn clock_reference_set_aggregators_use_the_canonical_member_order() {
             .environment;
         evaluate_refinement_row(
             &package,
-            expression,
+            &expression.evaluator_view(),
             &environment,
             vec![Value::Reference(receiver.clone())],
             &mut Meter::new(LIMITS),
@@ -2727,7 +2727,7 @@ fn observe<'p>(
     snapshots: &BTreeMap<DocumentRef, Vec<u8>>,
 ) -> ObservationAdmission<fsl_package::AdmittedProtocolObservation<'p>> {
     package.evaluation_view().admit_protocol_observation(
-        &fsl_semantics::model::domain_package::DomainPackageRef {
+        &filament_checked::model::domain_package::DomainPackageRef {
             identity: CLOCKS.to_owned(),
         },
         packages,

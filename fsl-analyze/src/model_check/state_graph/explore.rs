@@ -80,6 +80,7 @@ pub(super) struct Initial {
 impl Initial {
     /// Admit before sampling or checking symmetry closure. Keep the concrete
     /// starts only when one of those steps needs them.
+    #[implements("FR-101-AC-9")]
     pub(super) fn admit(
         system: &ModelSystem<'_>,
         symmetry: &SymmetryGroup,
@@ -93,16 +94,21 @@ impl Initial {
             system.initial_for_check_with_symmetry(max_states, symmetry),
             max_states,
             |_, start| {
-                let (state, _) = system
-                    .canonicalise(&start, symmetry)
-                    .map_err(Keying::Stop)?;
+                if retain_starts {
+                    starts.push(start.clone());
+                }
+                let state = if symmetry.is_trivial() {
+                    start
+                } else {
+                    system
+                        .canonicalise(&start, symmetry)
+                        .map_err(Keying::Stop)?
+                        .0
+                };
                 let key = system
                     .canonical_state_key(&state)
                     .map_err(|refused| Keying::Refused(refused.into()))?;
                 keys.push(key.clone());
-                if retain_starts {
-                    starts.push(start);
-                }
                 Ok((key, state))
             },
         );
@@ -327,6 +333,7 @@ impl Exploration<'_, '_, '_> {
 
     /// Label and expand node `at`.
     #[implements(
+        "FR-101-AC-1",
         "FR-126-AC-32",
         "FR-167-AC-7",
         "FR-168-AC-11",
@@ -466,10 +473,14 @@ impl Exploration<'_, '_, '_> {
         }
         let mut successors = Vec::with_capacity(expansion.successors.len());
         for (transition, state) in expansion.successors {
-            let order = self.system.transition_key(&transition)?;
-            let (state, permutation) = match self.system.canonicalise(&state, self.symmetry) {
-                Ok(canonical) => canonical,
-                Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
+            let order = self.system.shared_transition_key(&transition)?;
+            let (state, permutation) = if self.symmetry.is_trivial() {
+                (state, fsl_eval::simulation::Permutation::identity())
+            } else {
+                match self.system.canonicalise(&state, self.symmetry) {
+                    Ok(canonical) => canonical,
+                    Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
+                }
             };
             let key = self.system.canonical_state_key(&state)?;
             successors.push((order, key, transition, state, permutation));
@@ -691,24 +702,6 @@ fn retained_successor_bytes(key_len: usize) -> u64 {
     widen(key_len).saturating_add(EN1_STATE_OVERHEAD_BYTES)
 }
 
-#[cfg(test)]
-mod tests {
-    use ix_trace_rs::trace;
-
-    use super::retained_successor_bytes;
-    use crate::model_check::check::EN1_STATE_OVERHEAD_BYTES;
-
-    #[test]
-    #[trace("FR-255-AC-44")]
-    fn retained_successor_charge_counts_shared_key_bytes_once() {
-        let key_len = 1024;
-        assert_eq!(
-            retained_successor_bytes(key_len),
-            EN1_STATE_OVERHEAD_BYTES + key_len as u64
-        );
-    }
-}
-
 /// The deadlock-freedom item's event at node `at`, if `at` decides it: an
 /// undefined contract conjunction, then a refused one, then the node's
 /// FR-124 class when it is terminal (ADR-018 DL-7, UE-6, V-6).
@@ -795,5 +788,23 @@ impl ExploredStateGraph {
     /// The initial-state index of `node`'s breadth-first tree root.
     pub(super) fn root_of(&self, node: NodeIndex) -> usize {
         self.root.get(node.0).copied().unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ix_trace_rs::trace;
+
+    use super::retained_successor_bytes;
+    use crate::model_check::check::EN1_STATE_OVERHEAD_BYTES;
+
+    #[test]
+    #[trace("FR-255-AC-44")]
+    fn retained_successor_charge_counts_shared_key_bytes_once() {
+        let key_len = 1024;
+        assert_eq!(
+            retained_successor_bytes(key_len),
+            EN1_STATE_OVERHEAD_BYTES + key_len as u64
+        );
     }
 }

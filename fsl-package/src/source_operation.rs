@@ -11,10 +11,9 @@ use alloc::{format, string::String};
 use filament_checked::key::DeclarationKey;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_semantics::check::{
-    CheckedGraph, FunctionState, NodeTag, Owner, SemanticNode, SourceOwner,
-};
+use fsl_semantics::check::{FunctionState, NodeTag, Owner, SemanticNode, SourceOwner};
 use fsl_semantics::model::domain_package::DomainPackageRecord;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 /// An authored source operation contract clause selected by its checked

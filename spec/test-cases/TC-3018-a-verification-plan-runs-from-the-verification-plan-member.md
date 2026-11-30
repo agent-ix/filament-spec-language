@@ -26,7 +26,7 @@ FR-1038-AC-2, FR-120-AC-37 to FR-120-AC-38, FR-752-AC-12 and FR-753-AC-6.
 1. Execute `Release` with `initial`, `seed` 7 and `max_trace_length` 8; then emit it without
    executing.
 2. Send `{"max_trace_length": 8}` with one plan and with two; name `Nope` and `Never`; send `seed` `"7"`.
-3. For the successful one-plan `Release`, use `test/no-initial`, whose `NoInitial` model declares only population `cells` of `Cell`, and `Cell.value: Int[0, 1]`. The request has no `initial` and is `{"plan":"Release","max_trace_length":8,"universe_snapshot":"universe.json","seed":7}`. The `universe.json` bytes are:
+3. For the successful one-plan `Release`, use `test/no-initial`, whose `NoInitial` model declares only population `cells` of object type `Cell`, and `Cell.value: Int[0, 1]`. The request has no `initial` and is `{"plan":"Release","max_trace_length":8,"universe_snapshot":"universe.json","seed":7}`. The `universe.json` bytes are:
 
    ```json
    {"format":"filament.state.snapshot/v1","identity":{"authority":"agent-ix","identity":"ix://test/no-initial/universe"},"observation":"current","anchor":{"kind":"initialization","name":"NoInitial"},"model":{"identity":"test/no-initial"},"populations":[{"population":"ix://test/no-initial/cells","complete":true,"objects":[{"key":"c1","type":"ix://test/no-initial/Cell","fields":{"value":{"integer":"0"}}},{"key":"c2","type":"ix://test/no-initial/Cell","fields":{"value":{"integer":"1"}}}]}]}
@@ -36,9 +36,13 @@ FR-1038-AC-2, FR-120-AC-37 to FR-120-AC-38, FR-752-AC-12 and FR-753-AC-6.
    repeat the request. Repeat with an invalid `Cell.value` encoding, with
    numeric `universe_snapshot`, a missing file, and with a plan that has no
    state-subject `model_based_test` step. Separately, use a refusal model
-   declaring `cells` followed by `unbounded_cells`, both of `Cell`, with a
+   declaring `cells` of `Cell` followed by `unbounded_cells` of distinct object type
+   `UnboundedCell`, also with `value: Int[0,1]`, with a
    snapshot containing complete `cells` as above and
    `{"population":"ix://test/no-initial/unbounded_cells","complete":false,"objects":[]}`.
+   Distinct member types keep the state clause on `Cell` unambiguous under
+   FR-391-AC-4. The selected model still includes `unbounded_cells`; its
+   absent finite universe must be reported before cases run.
 
 ## Expected Results
 
@@ -57,7 +61,7 @@ FR-1038-AC-2, FR-120-AC-37 to FR-120-AC-38, FR-752-AC-12 and FR-753-AC-6.
   expansion. The direct
   FR-752 call returns refusal `member: subject`, `code: requires_bound`,
   `cause: requires-bound`, `details.domains` containing the ordered FR-120
-  root `{key: DomainKey::Population {member_type: {package:"test/no-initial",path:["model","record_value_type","ix://test/no-initial/Cell"],ordinal:0}, ordinal: 1},
+  root `{key: DomainKey::Population {member_type: {package:"test/no-initial",path:["model","object_type","ix://test/no-initial/UnboundedCell"],ordinal:0}, ordinal: 1},
   kind: Population(None)}`; the plan step is `declined` with the same
   code/cause/member/root detail, exit 20, and no case runs. Invalid field
   encoding retains FR-106's refusal code/cause at

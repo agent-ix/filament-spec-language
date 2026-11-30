@@ -871,9 +871,7 @@ fn text_partitions_are_independent_of_max_value_bits() {
         let empty = result
             .partitions
             .iter()
-            .find(|partition| {
-                partition.path == [1] && partition.kind == ModelBoundaryKind::TextEmpty
-            })
+            .find(|partition| partition.path == [1] && partition.kind == ModelBoundaryKind::Empty)
             .expect("the text root has an empty partition");
         assert_eq!(
             empty.status,
@@ -900,18 +898,18 @@ fn text_partitions_are_independent_of_max_value_bits() {
     assert_eq!(
         text.iter().map(|(kind, _, _)| *kind).collect::<Vec<_>>(),
         [
-            ModelBoundaryKind::TextEmpty,
-            ModelBoundaryKind::TextSingleton,
-            ModelBoundaryKind::TextUpperEndpoint,
+            ModelBoundaryKind::Empty,
+            ModelBoundaryKind::Singleton,
+            ModelBoundaryKind::UpperEndpoint,
             ModelBoundaryKind::UpperRefusal,
-            ModelBoundaryKind::TextNormalization,
-            ModelBoundaryKind::TextNormalization,
-            ModelBoundaryKind::TextNormalization,
-            ModelBoundaryKind::TextNormalization,
-            ModelBoundaryKind::TextNormalization,
-            ModelBoundaryKind::TextNormalization,
-            ModelBoundaryKind::TextNormalization,
-            ModelBoundaryKind::TextNormalization,
+            ModelBoundaryKind::Normalization,
+            ModelBoundaryKind::Normalization,
+            ModelBoundaryKind::Normalization,
+            ModelBoundaryKind::Normalization,
+            ModelBoundaryKind::Normalization,
+            ModelBoundaryKind::Normalization,
+            ModelBoundaryKind::Normalization,
+            ModelBoundaryKind::Normalization,
         ]
     );
     assert_eq!(wide.provenance.size_bounded.len(), 1);
@@ -965,15 +963,15 @@ fn text_value_cases_keep_normalization_partitions_and_seeded_members() {
             .map(|partition| partition.kind)
             .collect::<Vec<_>>(),
         [
-            ModelBoundaryKind::TextEmpty,
-            ModelBoundaryKind::TextSingleton,
-            ModelBoundaryKind::TextUpperEndpoint,
+            ModelBoundaryKind::Empty,
+            ModelBoundaryKind::Singleton,
+            ModelBoundaryKind::UpperEndpoint,
             ModelBoundaryKind::UpperRefusal,
-            ModelBoundaryKind::TextNormalization,
-            ModelBoundaryKind::TextNormalization,
-            ModelBoundaryKind::TextNormalization,
-            ModelBoundaryKind::TextNormalization,
-            ModelBoundaryKind::TextNormalization,
+            ModelBoundaryKind::Normalization,
+            ModelBoundaryKind::Normalization,
+            ModelBoundaryKind::Normalization,
+            ModelBoundaryKind::Normalization,
+            ModelBoundaryKind::Normalization,
         ]
     );
     for case in &nfc_result.provenance.cases[9..] {
@@ -3032,4 +3030,659 @@ fn a_liveness_clause_false_at_a_terminal_state_is_the_terminal_stutter_lasso() {
     let evidence = result.trace_evidence.as_ref().expect("FR-364 evidence");
     assert!(evidence.terminal_stutter);
     assert_eq!(evidence.initial_state, 0);
+}
+
+/// The complete domain and reachability start from the same four states,
+/// independent of a universe snapshot's field values.
+#[trace(
+    "FR-752-AC-22",
+    "TC-3018",
+    "FR-120-AC-37",
+    "FR-752-AC-12",
+    "FR-126-AC-26"
+)]
+#[test]
+fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
+    let mut document: Json = serde_json::from_slice(&counters_document(Vec::new(), false)).unwrap();
+    let types = document["types"].as_array_mut().unwrap();
+    *types
+        .iter_mut()
+        .find(|ty| ty["identity"] == ident("Level"))
+        .unwrap() = bound_type("Level", 1);
+    let counter = types
+        .iter_mut()
+        .find(|ty| ty["identity"] == ident("Counter"))
+        .unwrap();
+    counter["fields"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|field| field["name"] == "value");
+    let world = build_world_document(
+        serde_json::to_vec(&document).unwrap(),
+        "invariant Safe using v on M::Counter at current { self.value >= 0 and self.value <= 1 }",
+        false,
+        false,
+    )
+    .unwrap();
+    let ordinary = system(&world, Vec::new(), &["c1", "c2"], UNLIMITED);
+    assert!(
+        ordinary.initial_states().is_empty(),
+        "ordinary constructors retain an explicit empty initial list"
+    );
+    let system = ModelSystem::new_for_initial_domain(request(
+        &world,
+        Vec::new(),
+        universe(&["c1", "c2"]),
+        UNLIMITED,
+        1_000_000,
+    ))
+    .unwrap();
+    let states: Vec<_> = system.generated_initial().collect();
+    let values: Vec<_> = states
+        .iter()
+        .map(|state| {
+            let state = state.state();
+            assert_eq!(state.populations.len(), 1);
+            assert_eq!(
+                state.populations[&counters()]
+                    .keys()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+                ["c1", "c2"]
+            );
+            (
+                int_field(state, "c1", "value"),
+                int_field(state, "c2", "value"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        values,
+        [
+            ("0".into(), "0".into()),
+            ("0".into(), "1".into()),
+            ("1".into(), "0".into()),
+            ("1".into(), "1".into())
+        ]
+    );
+    for budget in 0..=1 {
+        let limited = ModelSystem::new_for_initial_domain(request(
+            &world,
+            Vec::new(),
+            universe(&["c1", "c2"]),
+            UNLIMITED,
+            1_000_000,
+        ))
+        .unwrap();
+        let mut roots = fsl_eval::simulation::SubjectSystem::initial_for_check(&limited, budget);
+        for _ in 0..budget {
+            assert!(roots.next().unwrap().is_ok());
+        }
+        assert!(
+            matches!(roots.next(), Some(Err(fsl_eval::simulation::InitialStateRefusal::OverBudget(limit))) if limit == budget)
+        );
+        assert!(roots.next().is_none());
+        #[cfg(feature = "test-support")]
+        assert_eq!(
+            limited.generated_initial_count(),
+            budget as u64,
+            "the crossing recipe must not construct a model state"
+        );
+    }
+    let symmetric = ModelSystem::new_for_initial_domain(request(
+        &world,
+        Vec::new(),
+        universe(&["c1", "c2"]),
+        UNLIMITED,
+        1_000_000,
+    ))
+    .unwrap();
+    let group = fsl_eval::simulation::SymmetryGroup {
+        classes: vec![fsl_eval::simulation::SymmetryClass {
+            population: counters(),
+            keys: vec!["c1".into(), "c2".into()],
+        }],
+    };
+    let mut roots =
+        fsl_eval::simulation::SubjectSystem::initial_for_check_with_symmetry(&symmetric, 2, &group);
+    let mut canonical = std::collections::BTreeSet::new();
+    for _ in 0..3 {
+        let state = roots.next().unwrap().unwrap();
+        let (state, _) = symmetric.canonical(&state, &group).unwrap().unwrap();
+        canonical.insert(
+            symmetric
+                .state_key(
+                    &state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+                .unwrap()
+                .0,
+        );
+    }
+    assert_eq!(canonical.len(), 2, "symmetry merges the middle two recipes");
+    assert!(matches!(
+        roots.next(),
+        Some(Err(fsl_eval::simulation::InitialStateRefusal::OverBudget(
+            2
+        )))
+    ));
+    assert!(roots.next().is_none());
+    #[cfg(feature = "test-support")]
+    assert_eq!(symmetric.generated_initial_count(), 3);
+    let explored = explore(&system);
+    assert_eq!(stats(&explored), (4, 0, 0));
+    let mut keys: Vec<_> = states
+        .iter()
+        .map(|state| {
+            system
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+                .unwrap()
+        })
+        .collect();
+    keys.sort_by(|left, right| left.0.cmp(&right.0));
+    let weights: [filament_exact::Rational; 4] =
+        std::array::from_fn(|_| filament_exact::Rational::from_integer(1_i64.into()));
+    let mut distinguishes_cycle = false;
+    for seed in 7..10 {
+        for trace in 0..3 {
+            let draw = fsl_eval::simulation::weighted_choice(
+                fsl_eval::simulation::ChoicePoint {
+                    seed,
+                    trace,
+                    step: 0,
+                    choice: 0,
+                },
+                &weights,
+            )
+            .unwrap();
+            let sampled = sample_model(&system, 10_000, &sampler(), seed, trace, 8).unwrap();
+            assert_eq!(
+                sampled.trace.initial, keys[draw].1,
+                "the first initial state is the uniform domain draw at {seed}/{trace}"
+            );
+            distinguishes_cycle |= draw != usize::try_from(trace).unwrap() % keys.len();
+        }
+    }
+    assert!(
+        distinguishes_cycle,
+        "the oracle must distinguish cycling from draws"
+    );
+    let first = run_model_based_state_invariant(
+        &system,
+        "Safe",
+        &sampler(),
+        7,
+        100,
+        8,
+        10_000,
+        Limits::default(),
+    )
+    .unwrap();
+    let repeated = run_model_based_state_invariant(
+        &system,
+        "Safe",
+        &sampler(),
+        7,
+        100,
+        8,
+        10_000,
+        Limits::default(),
+    )
+    .unwrap();
+    assert_eq!(first.result, ModelBasedTestEvidence::Tested);
+    assert_eq!(first.counts.generated, 100);
+    assert_eq!(first, repeated);
+
+    // A two-state prefix of 2^10_000 states must neither recurse through
+    // the fields nor materialize the remaining Cartesian product.
+    let wide_keys: Vec<_> = (0..10_000).map(|index| format!("c{index:05}")).collect();
+    let borrowed_keys: Vec<_> = wide_keys.iter().map(String::as_str).collect();
+    let wide = ModelSystem::new_for_initial_domain(request(
+        &world,
+        Vec::new(),
+        universe(&borrowed_keys),
+        UNLIMITED,
+        1_000_000,
+    ))
+    .unwrap();
+    let prefix: Vec<_> = wide.generated_initial().take(2).collect();
+    assert_eq!(prefix.len(), 2);
+    for (index, state) in prefix.iter().enumerate() {
+        let objects = &state.state().populations[&counters()];
+        assert_eq!(objects.len(), wide_keys.len());
+        for key in &wide_keys[..wide_keys.len() - 1] {
+            assert_eq!(int_field(state.state(), key, "value"), "0");
+        }
+        assert_eq!(
+            int_field(state.state(), wide_keys.last().unwrap(), "value"),
+            index.to_string()
+        );
+    }
+    let sampled = sample_model(&wide, 10_000, &sampler(), 7, 0, 0).unwrap();
+    let repeated = sample_model(&wide, 10_000, &sampler(), 7, 0, 0).unwrap();
+    assert_eq!(sampled.trace, repeated.trace);
+    assert!(sampled.trace.steps.is_empty());
+    #[cfg(feature = "test-support")]
+    let before = wide.generated_initial_count();
+    let result = run_model_based_state_invariant(
+        &wide,
+        "Safe",
+        &sampler(),
+        7,
+        1,
+        8,
+        10_000,
+        Limits {
+            max_states: 1,
+            ..Limits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(result.result, ModelBasedTestEvidence::Tested);
+    assert_eq!(result.counts.passing, 1);
+    assert!(result.checks.evaluated > 0);
+    #[cfg(feature = "test-support")]
+    assert_eq!(
+        wide.generated_initial_count(),
+        before,
+        "no coverage closure is needed without operations"
+    );
+    let shrunk =
+        fsl_eval::simulation::model::shrink_model_trace(&wide, &sampled, |_| true).unwrap();
+    assert_eq!(shrunk.trace.initial, sampled.trace.initial);
+    assert_eq!(shrunk.trace.provenance.as_ref().unwrap().seed, 7);
+    let other = sample_model(&wide, 10_000, &sampler(), 8, 0, 0).unwrap();
+    assert_ne!(other.trace.initial, sampled.trace.initial);
+    let mut tampered = sampled.clone();
+    tampered.trace.initial = other.trace.initial;
+    assert!(matches!(
+        fsl_eval::simulation::model::shrink_model_trace(&wide, &tampered, |_| true),
+        Err(fsl_eval::simulation::model::ModelShrinkError::Replay(
+            fsl_eval::simulation::ReplayError::UnknownInitial { .. }
+        ))
+    ));
+    let mut tampered = sampled;
+    tampered.trace.provenance.as_mut().unwrap().seed = 8;
+    assert!(matches!(
+        fsl_eval::simulation::model::shrink_model_trace(&wide, &tampered, |_| true),
+        Err(fsl_eval::simulation::model::ModelShrinkError::Replay(
+            fsl_eval::simulation::ReplayError::UnknownInitial { .. }
+        ))
+    ));
+}
+
+#[trace("TC-3018", "FR-120-AC-38", "FR-752-AC-12")]
+#[test]
+fn no_initial_subject_requires_a_population_bound_before_generation() {
+    let world = counter_run_world("Safe", "self.value <= 5");
+    let request = ModelBasedTestRequest {
+        clause: Some(
+            world
+                .package
+                .graph()
+                .state_clause("Safe")
+                .unwrap()
+                .identity(),
+        ),
+        profile: sampler(),
+        seed: 7,
+        max_cases: 100,
+        max_trace_length: Some(8),
+        max_steps: 8,
+        max_value_bits: None,
+        subject: Some(ModelBasedTestSubject {
+            packages: &world.packages,
+            snapshots: &world.snapshots,
+            initial: Vec::new(),
+            universes: Vec::new(),
+        }),
+        expansion: ExpansionLimits {
+            max_candidates: 1_000,
+        },
+        accounting: UNLIMITED,
+        normalization: ModelNormalizationLimits::default(),
+        observation: ObservationLimits::default(),
+        emit: fsl_package::EmitLimits::fixture(),
+        exploration: Limits::default(),
+        position_limit: 10_000,
+    };
+    let refusal = fsl_eval::simulation::model::run_model_based_test(
+        &world.package,
+        &request,
+        &NativeAdmission,
+        &Cancel::new(),
+    )
+    .expect_err("an unbounded population cannot generate any case");
+    assert_eq!(
+        (refusal.member, refusal.code, refusal.cause),
+        ("subject", "requires_bound", "requires-bound")
+    );
+    let details = refusal
+        .details
+        .expect("the original requires-bound roots survive the entry");
+    let domains = details.domains.expect("one unbounded population");
+    let roots: Vec<_> = domains.iter().collect();
+    assert_eq!(roots.len(), 1);
+    assert_eq!(roots[0].1, fsl_foundation::bound::DomainKind::Population);
+    assert!(
+        matches!(
+            roots[0].0,
+            filament_semantic_value::bound::DomainKey::Population { ordinal: 0, .. }
+        ),
+        "{roots:?}"
+    );
+}
+
+#[trace("FR-752-AC-22", "FR-126-AC-26")]
+#[test]
+fn no_initial_operation_coverage_admits_roots_before_materialization() {
+    let document = no_initial_two_cell_document();
+    let world = build_world_document(serde_json::to_vec(&document).unwrap(),
+        "pre Disabled using v on M::Counter::inc { self.value < 0 }\ninvariant Safe using v on M::Counter at current { self.value >= 0 }",
+        false, false).unwrap();
+    for budget in [0, 1, 3, 4] {
+        let system = ModelSystem::new_for_initial_domain(request(
+            &world,
+            Vec::new(),
+            universe(&["c1", "c2"]),
+            UNLIMITED,
+            1_000_000,
+        ))
+        .unwrap();
+        let result = run_model_based_state_invariant(
+            &system,
+            "Safe",
+            &sampler(),
+            7,
+            1,
+            8,
+            10_000,
+            Limits {
+                max_states: budget,
+                ..Limits::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(result.result, ModelBasedTestEvidence::Tested);
+        let operations = result.operations.unwrap();
+        assert_eq!(operations.len(), 1);
+        match &operations[0].status {
+            ModelOperationCoverageStatus::NotCovered {
+                reason: ModelOperationCoverageReason::Undetermined { stopped_by },
+            } if budget < 4 => {
+                assert_eq!(
+                    *stopped_by,
+                    fsl_eval::simulation::model::ModelOperationCoverageLimit::States
+                        .stopped_by(budget as u128)
+                );
+            }
+            ModelOperationCoverageStatus::NotCovered {
+                reason: ModelOperationCoverageReason::Unreachable,
+            } if budget == 4 => {}
+            other => panic!("unexpected coverage at {budget}: {other:?}"),
+        }
+        #[cfg(feature = "test-support")]
+        assert_eq!(system.generated_initial_count(), budget as u64);
+    }
+    let failing = build_world_document(serde_json::to_vec(&document).unwrap(),
+        "pre Disabled using v on M::Counter::inc { self.value < 0 }\ninvariant Holding using v on M::Counter at current { self.value >= 0 }\ninvariant Unsafe using v on M::Counter at current { self.value < 0 }", false, false).unwrap();
+    let system = ModelSystem::new_for_initial_domain(request(
+        &failing,
+        Vec::new(),
+        universe(&["c1", "c2"]),
+        UNLIMITED,
+        1_000_000,
+    ))
+    .unwrap();
+    let result = run_model_based_state_invariant(
+        &system,
+        "Unsafe",
+        &sampler(),
+        7,
+        1,
+        8,
+        10_000,
+        Limits {
+            max_states: 1,
+            ..Limits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(result.result, ModelBasedTestEvidence::Incomplete);
+    assert_eq!(
+        result.cause,
+        Some(ModelBasedTestCause::InitialStateLimit { value: 1 })
+    );
+    assert!(result.counterexample.is_none());
+    assert_eq!(
+        result.coverage.as_ref().unwrap().status,
+        ModelOperationCoverageSummaryStatus::Partial
+    );
+    let operations = result.operations.unwrap();
+    assert_eq!(operations.len(), 1);
+    assert_eq!(
+        operations[0].status,
+        ModelOperationCoverageStatus::NotCovered {
+            reason: ModelOperationCoverageReason::Undetermined {
+                stopped_by: fsl_eval::simulation::model::ModelOperationCoverageLimit::States
+                    .stopped_by(1),
+            },
+        }
+    );
+    let holding = run_model_based_state_invariant(
+        &system,
+        "Holding",
+        &sampler(),
+        7,
+        1,
+        8,
+        10_000,
+        Limits {
+            max_states: 1,
+            ..Limits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        holding.result,
+        ModelBasedTestEvidence::Tested,
+        "an unrelated false invariant cannot replace the selected native oracle"
+    );
+    // The complete root closure supplies the real canonical ordinal; the
+    // verdict does not claim an authored observation for the generated value.
+    let refuted = run_model_based_state_invariant(
+        &system,
+        "Unsafe",
+        &sampler(),
+        7,
+        1,
+        8,
+        10_000,
+        Limits {
+            max_states: 4,
+            ..Limits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(refuted.result, ModelBasedTestEvidence::Refuted);
+    let evidence = refuted.trace_evidence.as_ref().unwrap();
+    let ModelBasedCounterexample::Trace(counterexample) = refuted.counterexample.as_ref().unwrap()
+    else {
+        panic!("a state invariant retains its replayed trace");
+    };
+    assert!(
+        counterexample.trace.findings.is_empty(),
+        "no authored anchor is invented"
+    );
+    let roots: Vec<_> = system.generated_initial().collect();
+    assert!(roots.iter().all(|state| state.anchor().is_none()));
+    let mut keys: Vec<_> = roots
+        .iter()
+        .map(|state| {
+            system
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+                .unwrap()
+                .1
+        })
+        .collect();
+    keys.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+    assert_eq!(
+        evidence.initial_state,
+        keys.iter()
+            .position(|key| key == &counterexample.trace.initial)
+            .unwrap()
+    );
+    let shrunk =
+        fsl_eval::simulation::model::shrink_model_trace(&system, counterexample, |candidate| {
+            candidate.trace.initial == counterexample.trace.initial
+        })
+        .unwrap();
+    assert_eq!(shrunk.trace.initial, counterexample.trace.initial);
+    assert_eq!(shrunk.trace.provenance, counterexample.trace.provenance);
+    let required = system.invariant_findings_at(&roots[0]).unwrap_err();
+    assert_eq!(required.cause.code(), "invalid_runtime_input");
+    assert_eq!(required.cause.cause(), "missing-required-artifact");
+}
+
+fn no_initial_two_cell_document() -> Json {
+    let mut document: Json = serde_json::from_slice(&counters_document(
+        vec![operation("inc", &[], None, frame(&["value"], false, false))],
+        false,
+    ))
+    .unwrap();
+    let types = document["types"].as_array_mut().unwrap();
+    *types
+        .iter_mut()
+        .find(|ty| ty["identity"] == ident("Level"))
+        .unwrap() = bound_type("Level", 1);
+    types
+        .iter_mut()
+        .find(|ty| ty["identity"] == ident("Counter"))
+        .unwrap()["fields"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|field| field["name"] == "value");
+    document
+}
+
+#[trace("FR-752-AC-22")]
+#[test]
+fn no_initial_native_invariant_guard_runs_after_the_refusal_prefix() {
+    let document = no_initial_two_cell_document();
+    let failing = build_world_document(serde_json::to_vec(&document).unwrap(),
+        "pre Disabled using v on M::Counter::inc { self.value < 0 }\ninvariant Holding using v on M::Counter at current { self.value >= 0 }\ninvariant Unsafe using v on M::Counter at current { self.value < 0 }", false, false).unwrap();
+    let system = ModelSystem::new_for_initial_domain(request(
+        &failing,
+        Vec::new(),
+        universe(&["c1", "c2"]),
+        UNLIMITED,
+        1_000_000,
+    ))
+    .unwrap();
+    let disabled = failing
+        .package
+        .graph()
+        .state_clause("Disabled")
+        .unwrap()
+        .identity();
+    let discarded = run_model_based_test(
+        &system,
+        &disabled,
+        &sampler(),
+        7,
+        1,
+        8,
+        10_000,
+        Limits {
+            max_states: 4,
+            ..Limits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(discarded.result, ModelBasedTestEvidence::Inconclusive);
+    assert_eq!(discarded.counts.discarded, 1);
+    assert_eq!(
+        discarded.discarded_by[&ModelBasedTestDiscardReason::DomainRefusal].count,
+        1,
+        "the first partition is a domain refusal: {discarded:#?}"
+    );
+    assert_eq!(
+        discarded
+            .checks
+            .skipped
+            .get(&ModelBasedTestDiscardReason::InvariantFalse)
+            .copied()
+            .unwrap_or(0),
+        0
+    );
+
+    // Include the deterministic partition prefix and real sampled traces.
+    let discarded = run_model_based_test(
+        &system,
+        &disabled,
+        &sampler(),
+        7,
+        100,
+        8,
+        10_000,
+        Limits {
+            max_states: 4,
+            ..Limits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(discarded.result, ModelBasedTestEvidence::Inconclusive);
+    assert_eq!(discarded.counts.generated, 100);
+    assert_eq!(discarded.counts.discarded, 100);
+    assert!(
+        discarded
+            .checks
+            .skipped
+            .get(&ModelBasedTestDiscardReason::InvariantFalse)
+            .copied()
+            .unwrap_or(0)
+            > 0,
+        "valid traces must exercise the invariant guard after refusal partitions: {discarded:#?}"
+    );
+}
+
+#[trace("FR-752-AC-22")]
+#[test]
+fn no_initial_native_invariant_undefined_retains_its_undetermined_outcome() {
+    let document = no_initial_two_cell_document();
+    let uncertain = build_world_document_checked(serde_json::to_vec(&document).unwrap(),
+        &format!("{QUOTIENT}\npre Disabled using v on M::Counter::inc {{ self.value < 0 }}\ninvariant Uncertain using v on M::Counter at current {{ quotient(0) > 0 }}"),
+        "profile d = \"filament.value.integer-division.truncating/v1\";\n", false, false, CheckMode::Kernel).unwrap();
+    let system = ModelSystem::new_for_initial_domain(request(
+        &uncertain,
+        Vec::new(),
+        universe(&["c1", "c2"]),
+        UNLIMITED,
+        1_000_000,
+    ))
+    .unwrap();
+    let refusal = run_model_based_state_invariant(
+        &system,
+        "Uncertain",
+        &sampler(),
+        7,
+        1,
+        8,
+        10_000,
+        Limits {
+            max_states: 4,
+            ..Limits::default()
+        },
+    )
+    .unwrap_err();
+    assert!(
+        matches!(refusal, ModelBasedTestError::InvariantUndetermined { clause } if clause == "Uncertain"),
+        "an undefined predicate is not a false verdict or an anchor refusal"
+    );
 }

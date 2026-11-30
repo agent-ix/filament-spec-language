@@ -589,6 +589,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             _ if error.cause.code() == fsl_foundation::Code::UnknownEdition => {
                 Some("unsupported-selection")
             }
+            RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
             RunCause::AnalyzePackage { cause, .. } => cause.as_deref(),
             RunCause::Spine(failure) => failure.refusal.cause(),
             RunCause::Replay(failure) => {
@@ -1503,7 +1504,7 @@ mod tests {
         use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
         use fsl_semantics::model::refusal::OfferedSelection;
 
-        let expected = fsl_semantics::model::domain_package::DomainPackageRef {
+        let expected = filament_checked::model::domain_package::DomainPackageRef {
             identity: "test/orders".to_owned(),
         };
         let model = RunError {

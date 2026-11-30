@@ -699,18 +699,12 @@ fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
     )
     .expect("the owner-backed subject admits");
     let exact = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
-    let owner_claim = package_system
-        .input()
-        .probabilistic
-        .claims()
-        .iter()
-        .find(|claim| {
-            matches!(
-                claim_identity(claim),
-                Ok(item) if item == package_witness.evidence().item
-            )
-        })
-        .expect("the package owner retains the source witness's claim identity");
+    let owner_claim = package_world.claim("ComesUp");
+    assert_eq!(
+        claim_identity(owner_claim).unwrap(),
+        package_witness.evidence().item,
+        "the package owner retains the source witness's claim identity"
+    );
     let owner_item = claim_identity(owner_claim).unwrap();
     let owner_binding = claim_binding(&package_system, owner_claim)
         .unwrap()

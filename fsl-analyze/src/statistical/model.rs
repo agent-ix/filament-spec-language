@@ -23,6 +23,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::task::Workload;
 use filament_exact::{Cancel, Identifier, Integer, ObjectReference, Rational, Value, ValueType};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::selection::DefinitionRef;
@@ -52,7 +53,7 @@ use fsl_replay::{
 use fsl_semantics::check::{
     Bound as CheckedBound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim,
     CheckedTemporalFormula, ClaimActivation, Event, FractionMeasure, ProbForm, ProbScheduler,
-    TemporalProfile, Weighting, Workload,
+    TemporalProfile, Weighting,
 };
 use ix_trace_rs::implements;
 
@@ -296,7 +297,7 @@ fn check_statistical_inner(
         worker_factory,
     };
     let clause_meter = system.fresh_meter().with_cancel(cancel.clone());
-    check_sampled_with_meter(
+    let mut outcome = check_sampled_with_meter(
         SampledRequest {
             claim: &statistical,
             tests: &tests,
@@ -311,7 +312,22 @@ fn check_statistical_inner(
         &mut model,
         cancel,
         clause_meter,
-    )
+    )?;
+    if let StatisticalOutcome::Completed(verdict) = &mut outcome {
+        // A witness's values are spelled here, where the subject's
+        // declarations are held.
+        use fsl_replay::WitnessDeclarations;
+        let spelling = fsl_replay::SampledSpelling::new(&system);
+        for test in &mut verdict.provenance.tests {
+            test.binding_wire = test.reference.as_ref().and_then(|reference| {
+                spelling.typed_value(&filament_exact::Value::Reference(reference.clone()))
+            });
+        }
+        for witness in &mut verdict.witnesses {
+            witness.wire = Some(fsl_replay::sampled_witness_wire(witness, &spelling));
+        }
+    }
+    Ok(outcome)
 }
 
 /// The sampler state over an admitted `system`, and the claim's tests in
@@ -319,7 +335,7 @@ fn check_statistical_inner(
 #[implements("FR-191-AC-8")]
 fn open<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
-    package: &'s CheckedPackage,
+    _package: &'s CheckedPackage,
     claim: &'c CheckedProbabilisticClaim,
     reading: Reading<'c>,
     sampler: &DefinitionRef,
@@ -329,9 +345,9 @@ fn open<'s, 'a, 'c>(
     let ProbScheduler::Workload(name) = &claim.scheduler else {
         return Err(fault("a-statistical-claim-is-under-a-workload"));
     };
-    let workload = package
-        .graph()
-        .probabilistic_model()
+    let workload = system
+        .input()
+        .probabilistic
         .workload(name)
         .ok_or_else(|| fault("claim-workload-is-declared"))?;
     let timed_system = if TemporalProfile::from_identity(claim.profile.identity())
@@ -579,7 +595,7 @@ impl<'c> Reading<'c> {
                 timed_horizon,
                 ..
             } => WorkerReading::Formula {
-                formula: *formula,
+                formula,
                 profile: *profile,
                 horizon: *horizon,
                 timed_horizon: timed_horizon.clone(),
@@ -602,11 +618,11 @@ impl<'c> Reading<'c> {
                 },
             },
             Self::Fraction { fraction, event } => WorkerReading::Fraction {
-                fraction: *fraction,
+                fraction,
                 event: event.clone(),
             },
             Self::LongRun { predicate, weight } => WorkerReading::LongRun {
-                predicate: *predicate,
+                predicate,
                 weight: *weight,
             },
         }
@@ -701,15 +717,28 @@ fn compile<'c>(
     formula: &'c CheckedTemporalFormula,
     profile: TemporalProfile,
 ) -> Result<Compiled<'c>, SampleHalt> {
-    let automaton = translate_body(formula.formula(), profile, DEFAULT_MAX_AUTOMATON_STATES)
-        .map_err(automaton_halt)?;
+    let evaluator_formula = formula.formula().evaluator_view();
+    let evaluator_profile = fsl_semantics::evaluator::temporal_profile(profile);
+    let automaton = translate_body(
+        &evaluator_formula,
+        evaluator_profile,
+        DEFAULT_MAX_AUTOMATON_STATES,
+    )
+    .map_err(automaton_halt)?;
     let reads = automaton
         .atoms()
         .iter()
         .map(|atom| {
             formula
                 .condition(atom.index())
-                .map(|predicate| (UndefinedLocus::Atom(*atom), predicate))
+                .map(|predicate| {
+                    (
+                        UndefinedLocus::Atom(
+                            fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()),
+                        ),
+                        predicate,
+                    )
+                })
                 .ok_or_else(broken)
         })
         .collect::<Result<_, _>>()?;
@@ -1104,9 +1133,9 @@ impl Shared<'_, '_, '_> {
         let system = self.system;
         let generator = &mut self.generator;
         let step = system
-            .with_probability_admission(|| generator.step(&cursor.position, at))
+            .with_probability_admission(|| generator.step(&cursor.position, at).map_err(Box::new))
             .map_err(|stop| Ended::from(SampleHalt::Expansion(stop)))?;
-        let (position, taken) = step?;
+        let (position, taken) = step.map_err(|stop| *stop)?;
         cursor.position = position;
         cursor.steps.push(taken);
         Ok(())
@@ -1235,7 +1264,6 @@ impl<'c> Shared<'_, '_, 'c> {
         trace: u64,
         evaluating: &mut dyn FnMut(),
     ) -> Result<Drawn, SampleHalt> {
-        self.truths.clear();
         let (binding, start) = self.start(test)?;
         // A timed formula, measure or delay-weighted fraction reads a time
         // window.
@@ -1576,6 +1604,45 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
         }
         let workers = self.sample_batch_width().min(traces.len());
         let ordered = self.worker_factory.scope.ordered_batch(traces.len());
+        if workers == 1 {
+            for (index, trace) in traces.iter().copied().enumerate() {
+                if cancel.tripped().is_some() || self.worker_factory.cancel.tripped().is_some() {
+                    ordered.cancel();
+                    break;
+                }
+                let ticket = ordered.ticket(index);
+                let mut shared = self.shared.borrow_mut();
+                shared
+                    .system
+                    .set_probability_admission(Some(ticket.admission()));
+                if let Some(observer) = &self.worker_observer {
+                    observer(trace, WorkerSampleEvent::Started);
+                }
+                let observer = self.worker_observer.clone();
+                let mut evaluating = || {
+                    if let Some(observer) = &observer {
+                        observer(trace, WorkerSampleEvent::Evaluating);
+                    }
+                };
+                let result = shared.sample(test, seed, trace, &mut evaluating);
+                let result = match (result, cancel.cause()) {
+                    (Err(_), Some(cause)) => Err(SampleHalt::Cancelled(cause)),
+                    (result, _) => result,
+                };
+                if let Some(observer) = &self.worker_observer {
+                    observer(trace, WorkerSampleEvent::Finished);
+                }
+                let keep_going = receive(trace, result);
+                shared.system.set_probability_admission(None);
+                drop(shared);
+                drop(ticket);
+                if !keep_going {
+                    ordered.cancel();
+                    break;
+                }
+            }
+            return;
+        }
         let next = std::sync::atomic::AtomicUsize::new(0);
         let stopped = std::sync::atomic::AtomicBool::new(false);
         let (sender, receiver) = std::sync::mpsc::channel();

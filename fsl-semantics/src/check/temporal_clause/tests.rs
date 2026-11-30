@@ -619,11 +619,11 @@ fn a_carried_aggregate_value_or_threshold_is_refused_at_the_carried_expression()
 #[test]
 fn a_window_aggregate_over_a_package_unit_keeps_that_unit() {
     use crate::check::lowering::{temporal_location, AggregatePart, TemporalSite};
-    use crate::model::domain_package::{
-        DomainPackage, DomainPackageRef, PackageDimensionRecord, PackageUnitRecord,
-    };
+    use crate::model::domain_package::{DomainPackage, PackageDimensionRecord, PackageUnitRecord};
+    use crate::model::domain_package_fixture::DomainPackageRefFixture as _;
     use crate::model::intake::SelectedModels;
     use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::DomainPackageRef;
 
     let time = DeclarationKey::fixture("dimension/PTime");
     let (s, ms) = (

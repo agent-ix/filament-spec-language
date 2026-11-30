@@ -5,6 +5,7 @@ mod routing;
 mod source_package;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::Presence;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::accounting::{
@@ -14,8 +15,8 @@ use fsl_semantics::model::conformance::{
     self, ConformanceCheckOutcome, ConformanceOutcome, RedefinitionTargetOutcome,
 };
 use fsl_semantics::model::domain_package::{
-    DeclaredSlot, DomainPackage, DomainPackageRecord, DomainPackageRef, FieldMemberRecord,
-    Multiplicity, NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord,
+    DeclaredSlot, DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity,
+    NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord,
     OperationParameterRecord, OperationResult, RelationshipDirection, RelationshipEnd,
     RelationshipRecord, ValueTypeRef,
 };

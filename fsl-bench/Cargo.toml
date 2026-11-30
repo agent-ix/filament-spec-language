@@ -49,6 +49,7 @@ nix = { version = "0.31.3", default-features = false, features = ["resource"] }
 # Off by default: the workload counters of `src/counters.rs`.
 [features]
 counters = ["fsl-replay/bench-counters"]
+engine-probe = ["fsl-analyze/engine-probe"]
 property-generators = ["dep:proptest", "dep:fsl-proptest-policy"]
 
 [dev-dependencies]
@@ -89,6 +90,10 @@ harness = false
 
 [[bench]]
 name = "mc"
+harness = false
+
+[[bench]]
+name = "frame_candidates"
 harness = false
 
 [[bench]]
