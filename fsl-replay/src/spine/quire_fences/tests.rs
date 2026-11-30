@@ -153,7 +153,7 @@ fn accepted_and_refused_invariants_are_reported_in_order_deterministically() {
         .iter()
         .all(|fence| fence.diagnostics[0].diagnostic.locus().is_some_and(|locus| {
             matches!(locus, crate::OutcomeLocus::Located { file, .. } if file == "spec/functional/account.md")
-        })));
+        })), "refusal lacks translated artifact location: {:#?}", &report.fences[2..]);
 
     let cancelled = Cancel::new();
     cancelled.cancel(CancelCause::Requested);
