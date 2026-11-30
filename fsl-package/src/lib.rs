@@ -43,6 +43,10 @@ mod abstraction_bindings;
 #[cfg(feature = "std")]
 mod analysis_view;
 #[cfg(feature = "std")]
+mod analysis_emission;
+#[cfg(feature = "std")]
+pub use analysis_emission::{AnalysisEmission, EmissionGraph};
+#[cfg(feature = "std")]
 mod composition_context;
 #[cfg(feature = "std")]
 pub use composition_context::{CompositionModelContext, CompositionModelContextRefusal};
