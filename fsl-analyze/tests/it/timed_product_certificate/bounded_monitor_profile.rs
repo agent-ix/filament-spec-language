@@ -1291,7 +1291,6 @@ fn nested_timed_window_checks_with_horizon_110() {
 /// `fall_ms = 10`, the closed end 110 being read.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: nested windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (follow-up), so they settle incomplete"]
 fn nested_window_with_horizon_110_reads_its_closed_end() {
     for (fall_ms, holds) in [(11, true), (10, false)] {
         let world = horizon_110_world(fall_ms);
