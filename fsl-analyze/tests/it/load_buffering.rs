@@ -572,6 +572,9 @@ fn load_buffering_keeps_parent_and_sibling_thread_paths_separate() {
     );
     let case = Case::with_three_cells(&rmw_unit(&body));
     assert_source_and_package_shapes(&case, Ra, &[("Lx", "Sy")]);
+    let parent_without_later_store = format!("{} {nested}", load("Lx", "X", "relaxed"));
+    let case = Case::with_three_cells(&rmw_unit(&parent_without_later_store));
+    assert_source_and_package_shapes(&case, Ra, &[]);
     let case = Case::with_three_cells(&rmw_unit(&nested));
     assert_source_and_package_shapes(&case, Ra, &[]);
 }
