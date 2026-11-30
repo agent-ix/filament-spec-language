@@ -1,29 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source-free evaluator projections shared with downstream evaluator crates.
 
-/// Project a checked FSL temporal profile to the provider's evaluator enum.
-pub fn temporal_profile(
-    profile: crate::check::TemporalProfile,
-) -> filament_checked::model::temporal::TemporalProfile {
-    match profile {
-        crate::check::TemporalProfile::EventPositionFalseExtension => {
-            filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
-        }
-        crate::check::TemporalProfile::FixedSampleFalseExtension => {
-            filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
-        }
-        crate::check::TemporalProfile::TimestampedEventFiniteWindow => {
-            filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
-        }
-        crate::check::TemporalProfile::InfiniteTrace => {
-            filament_checked::model::temporal::TemporalProfile::InfiniteTrace
-        }
-        crate::check::TemporalProfile::Timed => {
-            filament_checked::model::temporal::TemporalProfile::Timed
-        }
-    }
-}
-
 /// Project an authored channel delivery premise into its source-free
 /// evaluator value.
 pub fn channel_delivery(
