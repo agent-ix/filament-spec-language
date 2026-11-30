@@ -28,7 +28,7 @@ use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::probabilistic::TimedOperatorState;
 use fsl_eval::simulation::model::{
     same_rewards, Action, ClockValuation, GuardedStep, ModelSimState, ModelSystem, NotMarkov,
-    PlaceConstraint, PredicateReading, ScheduledIdentity, TimedStop, TimedSystem,
+    PlaceConstraint, PredicateReading, ScheduledIdentity, TimedState, TimedStop, TimedSystem,
     UndecidedSuccessor, LOCKED_RUN_TERMINAL,
 };
 use fsl_eval::simulation::StateKey;
@@ -38,8 +38,9 @@ use fsl_replay::{
     ProbabilityProductKey, RegionClock, RegionKey,
 };
 use fsl_semantics::check::{
-    BinaryTemporal, BoundedMeasure, CheckedInterval, CheckedPredicate, CheckedProbabilisticClaim,
-    ClockOp, ConvexPart, Event, FormulaNode, ProbForm, ProbScheduler, UnaryTemporal,
+    ActivationGuard, BinaryTemporal, BoundedMeasure, CheckedInterval, CheckedPredicate,
+    CheckedProbabilisticClaim, ClaimActivation, ClockOp, ConvexPart, Event, FormulaNode, ProbForm,
+    ProbScheduler, UnaryTemporal,
 };
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
@@ -79,6 +80,27 @@ pub(super) fn build<'s, 'a>(
     cancel: &Cancel,
     decided: Option<bool>,
 ) -> Result<ProbBuild, ProductRefusal> {
+    build_with_starts(
+        system, timed, claim, limits, cancel, decided, None, None, false,
+    )
+}
+
+/// Build the digital product from caller-supplied timed roots. The on-each
+/// route uses this only after its activation-prefix graph has identified a
+/// first activating timed state; the ordinary origin route always calls
+/// [`build`] and retains the source's complete initial set.
+#[implements("FR-204-AC-39")]
+pub(super) fn build_with_starts<'s, 'a>(
+    system: &'s ModelSystem<'a>,
+    timed: TimedSystem<'s, 'a>,
+    claim: &CheckedProbabilisticClaim,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    decided: Option<bool>,
+    start_states: Option<Vec<TimedState>>,
+    binding_override: Option<(ModelInstance, ObjectReference)>,
+    activation_frontier: bool,
+) -> Result<ProbBuild, ProductRefusal> {
     let probabilistic = system.input().probabilistic;
     let workload = match &claim.scheduler {
         ProbScheduler::Workload(name) => Some(
@@ -108,27 +130,55 @@ pub(super) fn build<'s, 'a>(
     if subdivisions > 1 {
         region_preflight(limits, &timed, &form, base_scale, subdivisions, &caps)?;
     }
-    let bindings = match &claim.over {
-        None => vec![(None, None)],
-        Some(over) => {
-            let ValueType::Reference(object) = &over.value_type else {
-                return Err(fault("over-is-an-object-type"));
-            };
-            // FR-125-AC-13: the empty claim (no initial state, no instance)
-            // is settled by the caller before this build reads a product,
-            // so only the instances of a non-empty claim are read here.
-            system
-                .claim_bindings(&over.value_type)
-                .map_err(ProductRefusal::NotSimulated)?
-                .into_instances()
-                .into_iter()
-                .map(|instance| {
-                    let reference = system
-                        .written_reference(object.clone(), &instance)
-                        .map_err(ProductRefusal::Internal)?;
-                    Ok((Some(instance), Some(reference)))
-                })
-                .collect::<Result<Vec<_>, ProductRefusal>>()?
+    let bindings = if let Some((instance, reference)) = binding_override {
+        vec![(Some(instance), Some(reference))]
+    } else {
+        match (&claim.activation, &claim.over) {
+            (ClaimActivation::Each { value_type, .. }, None) => {
+                let ValueType::Reference(object) = &**value_type else {
+                    return Err(fault("on-each-window-instance-is-an-object-type"));
+                };
+                system
+                    .claim_bindings(value_type)
+                    .map_err(ProductRefusal::NotSimulated)?
+                    .into_instances()
+                    .into_iter()
+                    .map(|instance| {
+                        let reference = system
+                            .written_reference(object.clone(), &instance)
+                            .map_err(ProductRefusal::Internal)?;
+                        Ok((Some(instance), Some(reference)))
+                    })
+                    .collect::<Result<Vec<_>, ProductRefusal>>()?
+            }
+            (ClaimActivation::Each { .. }, Some(_)) => {
+                return Err(ProductRefusal::TimedFormShape {
+                    span: claim.span,
+                    claim: claim.occurrence().cloned(),
+                    member: claim.timed_form_member_path(),
+                });
+            }
+            (ClaimActivation::Origin, None) => vec![(None, None)],
+            (ClaimActivation::Origin, Some(over)) => {
+                let ValueType::Reference(object) = &over.value_type else {
+                    return Err(fault("over-is-an-object-type"));
+                };
+                // FR-125-AC-13: the empty claim (no initial state, no instance)
+                // is settled by the caller before this build reads a product,
+                // so only the instances of a non-empty claim are read here.
+                system
+                    .claim_bindings(&over.value_type)
+                    .map_err(ProductRefusal::NotSimulated)?
+                    .into_instances()
+                    .into_iter()
+                    .map(|instance| {
+                        let reference = system
+                            .written_reference(object.clone(), &instance)
+                            .map_err(ProductRefusal::Internal)?;
+                        Ok((Some(instance), Some(reference)))
+                    })
+                    .collect::<Result<Vec<_>, ProductRefusal>>()?
+            }
         }
     };
     // A plain deadline form on the region route takes the symbolic tail
@@ -165,8 +215,14 @@ pub(super) fn build<'s, 'a>(
         time_locked: Vec::new(),
         window_reward,
         step_weights: None,
+        start_states,
+        activation_frontier,
     };
-    builder.run()
+    if activation_frontier {
+        builder.run_activation_frontier()
+    } else {
+        builder.run()
+    }
 }
 
 /// A free identity resolved immediately under the existing workload rule.
@@ -255,6 +311,12 @@ struct WindowForm<'c> {
     horizon: Rational,
     reads: Vec<(UndefinedRead, &'c CheckedPredicate)>,
     reward: Option<Identifier>,
+    /// The `on each` activation guard; absent for `on origin` and unguarded
+    /// `on each`.
+    activation: Option<ActivationGuard<'c>>,
+    /// Whether this window begins at an instance activation rather than the
+    /// source origin.
+    on_each: bool,
     /// `mean of (fraction ...)`: terminal values, not an event.
     mean: bool,
 }
@@ -293,8 +355,11 @@ impl WindowForm<'_> {
 
 /// The time-window measure `claim` states, `None` for any other claim.
 fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c>> {
-    use fsl_semantics::check::{ClaimActivation, Weighting};
-    if !matches!(claim.activation, ClaimActivation::Origin) {
+    use fsl_semantics::check::Weighting;
+    if !matches!(
+        claim.activation,
+        ClaimActivation::Origin | ClaimActivation::Each { .. }
+    ) {
         return None;
     }
     let weighted = |fraction: &'_ fsl_semantics::check::FractionMeasure| match (
@@ -327,6 +392,8 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
                 horizon: h.clone(),
                 reads: interval(from.as_ref(), until.as_ref()),
                 reward: None,
+                activation: claim.activation.guard(),
+                on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
                 mean: false,
             }),
             BoundedMeasure::Accumulate {
@@ -342,6 +409,8 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
                 horizon: h.clone(),
                 reads: interval(from.as_ref(), until.as_ref()),
                 reward: Some(reward.clone()),
+                activation: claim.activation.guard(),
+                on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
                 mean: false,
             }),
             BoundedMeasure::Fraction(fraction) => {
@@ -357,6 +426,8 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
                         &fraction.predicate,
                     )],
                     reward: Some(name),
+                    activation: claim.activation.guard(),
+                    on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
                     mean: false,
                 })
             }
@@ -375,6 +446,8 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
                     &fraction.predicate,
                 )],
                 reward: Some(name),
+                activation: claim.activation.guard(),
+                on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
                 mean: true,
             })
         }
@@ -1413,6 +1486,10 @@ struct Builder<'r, 'a, 'c> {
     /// The window reward of each step of the chain the next `arrive` reads,
     /// one per landed model state (FR-204: each tied identity's own step).
     step_weights: Option<Vec<Rational>>,
+    /// Optional roots supplied by the on-each timed-window adapter.
+    start_states: Option<Vec<TimedState>>,
+    /// Stop at each first activation and return the reachable frontier.
+    activation_frontier: bool,
 }
 
 fn timed_refusal(stop: TimedStop) -> Halt {
@@ -1429,6 +1506,45 @@ impl<'c> Builder<'_, '_, 'c> {
             Err(Halt::Refusal(refusal)) => Err(refusal),
             Err(Halt::Undefined(path)) => Ok(ProbBuild::Undefined(*path)),
         }
+    }
+
+    fn run_activation_frontier(mut self) -> Result<ProbBuild, ProductRefusal> {
+        let initial = match self.explore() {
+            Ok(initial) => initial,
+            Err(Halt::Refusal(refusal)) => return Err(refusal),
+            Err(Halt::Undefined(path)) => {
+                return Ok(ProbBuild::Undefined(*path));
+            }
+        };
+        let roots = self
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| node.state.window.is_some())
+            .map(|(index, node)| {
+                Ok(crate::exact_probabilistic::TimedActivationRoot {
+                    initial: node.initial,
+                    state: TimedState::new(
+                        node.state.model.clone(),
+                        self.valuation(&node.state.clocks)
+                            .map_err(|halt| match halt {
+                                Halt::Refusal(refusal) => refusal,
+                                Halt::Undefined(_) => {
+                                    fault("activation-root-clock-valuation-exists")
+                                }
+                            })?,
+                    ),
+                    key: node
+                        .key
+                        .certificate_state
+                        .clone()
+                        .ok_or_else(|| fault("activation-root-has-certificate-key"))?,
+                    id: ProbStateId(index),
+                })
+            })
+            .collect::<Result<Vec<_>, ProductRefusal>>()?;
+        let product = self.finish(initial)?;
+        Ok(ProbBuild::ActivationFrontier { product, roots })
     }
 
     fn poll(&self) -> Step<()> {
@@ -2087,8 +2203,13 @@ impl<'c> Builder<'_, '_, 'c> {
         }
     }
 
-    #[implements("FR-204-AC-21")]
-    fn deadline_start(&self, truths: &[bool], state: &mut DState) -> Step<Option<MonitorState>> {
+    #[implements("FR-204-AC-21", "FR-204-AC-39")]
+    fn deadline_start(
+        &self,
+        truths: &[bool],
+        state: &mut DState,
+        binding: usize,
+    ) -> Step<Option<MonitorState>> {
         match &self.form {
             Form::Elapsed { .. } => {
                 let mut phase = MeasurePhase::Inactive;
@@ -2148,7 +2269,13 @@ impl<'c> Builder<'_, '_, 'c> {
                 }))
             }
             Form::Window(window) => {
+                if window.on_each && !self.activation_holds(&state.model, binding)? {
+                    state.deadline = None;
+                    state.window = None;
+                    return Ok(None);
+                }
                 let horizon = self.bound_units(&window.horizon)?;
+                state.deadline = Some(0);
                 let control = window
                     .measure
                     .start(horizon, window.reading(truths))
@@ -2158,6 +2285,55 @@ impl<'c> Builder<'_, '_, 'c> {
                 Ok(Some(monitor))
             }
             Form::MeanTime { .. } | Form::Labels(_) => Ok(None),
+        }
+    }
+
+    /// Whether the `on each` activation guard holds at this model position.
+    /// The predicate's slots are bound to the selected instance, separately
+    /// from any measure reads.
+    fn activation_holds(&self, state: &ModelSimState, binding: usize) -> Step<bool> {
+        let Form::Window(window) = &self.form else {
+            return Ok(true);
+        };
+        if !window.on_each {
+            return Ok(true);
+        }
+        let Some(guard) = &window.activation else {
+            return Ok(true);
+        };
+        let reference = self
+            .bindings
+            .get(binding)
+            .and_then(|(_, reference)| reference.as_ref())
+            .ok_or_else(|| fault("on-each-activation-has-an-instance-binding"))?;
+        let readings = self.system.state_predicates_bound_with_cancel(
+            state,
+            &[(guard, None, vec![Value::Reference(reference.clone())])],
+            self.cancel,
+        );
+        self.poll()?;
+        let reading = readings
+            .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop)))?
+            .pop()
+            .ok_or_else(|| fault("activation-guard-reading-exists"))?;
+        match reading {
+            PredicateReading::True => Ok(true),
+            PredicateReading::False => Ok(false),
+            PredicateReading::Undefined { cause, .. } => Err(Halt::Undefined(Hit {
+                read: UndefinedRead::Predicate(super::PredicateRole::Activation),
+                state_key: self
+                    .system
+                    .state_key(
+                        state,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
+                    .map_err(|_| fault("activation-state-key-encodes"))?
+                    .1,
+                cause,
+            })),
+            PredicateReading::Refused(outcome) => {
+                Err(Halt::Refusal(ProductRefusal::PredicateRefused(outcome)))
+            }
         }
     }
 
@@ -2266,21 +2442,57 @@ impl<'c> Builder<'_, '_, 'c> {
     /// then the steps whose post-states read `letters`, each weighed by its
     /// own reward in `weights`, then entry into the idle tail where `reached`
     /// enters it (FR-920's monitor rules). A pure delay reads no position.
-    #[implements("FR-204-AC-27")]
+    #[implements("FR-204-AC-27", "FR-204-AC-39")]
     fn window_after(
         &self,
         source: &DState,
         reached: &mut DState,
+        landed: &[ModelSimState],
         letters: &[Vec<bool>],
         weights: Option<&[Rational]>,
+        binding: usize,
     ) -> Step<Option<MonitorState>> {
         let Form::Window(window) = &self.form else {
             return Err(fault("window-after-reads-a-window-form").into());
         };
-        let control = source
-            .window
-            .clone()
-            .ok_or_else(|| fault("a-window-state-has-a-control"))?;
+        let Some(control) = source.window.clone() else {
+            if !window.on_each {
+                return Err(fault("an-origin-window-state-has-a-control").into());
+            }
+            let mut activation = None;
+            for (index, state) in landed.iter().enumerate() {
+                if self.activation_holds(state, binding)? {
+                    activation = Some(index);
+                    break;
+                }
+            }
+            let Some(activation) = activation else {
+                reached.deadline = None;
+                reached.window = None;
+                return Ok(None);
+            };
+            let truths = letters
+                .get(activation)
+                .ok_or_else(|| fault("activation-position-has-window-readings"))?;
+            let horizon = self.bound_units(&window.horizon)?;
+            let mut state = window.measure.start(horizon, window.reading(truths));
+            let weights = weights.unwrap_or(&[]);
+            if letters.len() != weights.len() {
+                return Err(fault("each-window-step-has-its-reward").into());
+            }
+            for (truths, weight) in letters
+                .iter()
+                .zip(weights)
+                .skip(activation.saturating_add(1))
+            {
+                window
+                    .measure
+                    .step(&mut state, weight, window.reading(truths));
+            }
+            reached.deadline = Some(state.clock);
+            reached.window = Some(state.control);
+            return Ok(reached.window.as_ref().map(window_monitor));
+        };
         let mut state = WindowState {
             horizon: self.bound_units(&window.horizon)?,
             clock: source.deadline.unwrap_or(0),
@@ -2324,7 +2536,11 @@ impl<'c> Builder<'_, '_, 'c> {
             self.deadline_bound()?.map(|_| 0)
         };
         let mut starts = Vec::new();
-        for (position, initial) in self.timed.initial().into_iter().enumerate() {
+        let initial_states = self
+            .start_states
+            .take()
+            .unwrap_or_else(|| self.timed.initial());
+        for (position, initial) in initial_states.into_iter().enumerate() {
             let at = u32::try_from(position).map_err(|_| fault("initial-states-count"))?;
             let mut state = DState {
                 model: initial.discrete().clone(),
@@ -2349,7 +2565,7 @@ impl<'c> Builder<'_, '_, 'c> {
                             }),
                             Form::NestedDeadline(_) => {
                                 let mut state = state.clone();
-                                self.deadline_start(&[], &mut state)?
+                                self.deadline_start(&[], &mut state, binding)?
                             }
                             Form::Elapsed { .. } => Some(MonitorState::Measure {
                                 remaining: 0,
@@ -2362,7 +2578,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     }
                 };
                 let mut state = state.clone();
-                let monitor = self.deadline_start(&truths, &mut state)?;
+                let monitor = self.deadline_start(&truths, &mut state, binding)?;
                 let key = self.key_of(&state, binding, monitor, None)?;
                 self.admit_state(&key)?;
                 super::observe_target_construction();
@@ -2632,7 +2848,14 @@ impl<'c> Builder<'_, '_, 'c> {
         let weights = self.step_weights.take();
         let monitor = if matches!(self.form, Form::Window(_)) {
             let source = self.nodes[at].state.clone();
-            self.window_after(&source, &mut reached, &letters, weights.as_deref())?
+            self.window_after(
+                &source,
+                &mut reached,
+                landed,
+                &letters,
+                weights.as_deref(),
+                binding,
+            )?
         } else {
             let source = self.nodes[at].key.monitor;
             self.control_after(source, &mut reached, &letters)?
@@ -2658,6 +2881,9 @@ impl<'c> Builder<'_, '_, 'c> {
 
     #[implements("FR-924-AC-5")]
     fn expand(&mut self, at: usize) -> Step<()> {
+        if self.activation_frontier && self.nodes[at].state.window.is_some() {
+            return Ok(());
+        }
         // Decided states never enter the queue. A queued state needs an edge
         // allowance before querying its successor relation.
         self.admit_edge(0)?;
@@ -4537,7 +4763,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// zero-weight window has no value: the timed route has no undefined path
     /// yet, so the build stops [`ProductRefusal::ZeroWeightWindow`] (FSpec
     /// FR-421 "pending QSL-3683").
-    #[implements("FR-204-AC-27", "FSpec-FR-407-AC-27")]
+    #[implements("FR-204-AC-27", "FR-204-AC-39", "FSpec-FR-407-AC-27")]
     fn finish_window(
         self,
         initial: Vec<(u32, Option<ModelInstance>, ProbStateId)>,
@@ -4545,6 +4771,41 @@ impl<'c> Builder<'_, '_, 'c> {
         let Form::Window(window) = &self.form else {
             return Err(fault("finish-window-reads-a-window-form"));
         };
+        if self.activation_frontier {
+            let outgoing: BTreeSet<usize> =
+                self.edges.iter().map(|edge| edge.from.index()).collect();
+            let decided = self
+                .nodes
+                .iter()
+                .enumerate()
+                .filter_map(|(index, node)| {
+                    let accepted = node.state.window.is_some();
+                    let terminal = !outgoing.contains(&index);
+                    (accepted || terminal).then_some((
+                        ProbStateId(index),
+                        if accepted {
+                            MonitorVerdict::Accept
+                        } else {
+                            MonitorVerdict::Reject
+                        },
+                    ))
+                })
+                .collect();
+            return Ok(ProbProduct {
+                states: self.nodes.into_iter().map(|node| node.key).collect(),
+                kind: if self.decisions || self.workload.is_none() {
+                    ProductKind::Mdp
+                } else {
+                    ProductKind::Dtmc
+                },
+                edges: self.edges,
+                initial,
+                decided,
+                labels: Vec::new(),
+                fairness_operations: Vec::new(),
+                fairness: Vec::new(),
+            });
+        }
         let horizon = self
             .bound_units(&window.horizon)
             .map_err(|halt| match halt {

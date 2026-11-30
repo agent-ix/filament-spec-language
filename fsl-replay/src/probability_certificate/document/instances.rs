@@ -28,6 +28,151 @@ use fsl_semantics::check::{ActivationGuard, ClaimActivation, StatePredicate};
 use ix_trace_rs::implements;
 
 pub(super) const PROFILE: &str = "filament.probability-objective/on-each-reachability/v1";
+pub(super) const WINDOW_PROFILE: &str = "filament.probability-objective/on-each-timed-window/v1";
+
+/// One first activation's inner FR-921 timed-window certificate.
+#[derive(Clone, Debug)]
+pub struct OnEachWindowActivation {
+    /// The complete digital product key at first activation.
+    pub key: ProbabilityProductKey,
+    /// Exact prefix values for reaching this activation root.
+    pub mass_values: Vec<ExactProbabilityValue>,
+    /// The independently checked FR-921 timed-window document.
+    pub document: Vec<u8>,
+}
+
+/// One initial state and one `on each` instance's prefix proof and windows.
+#[derive(Clone, Debug)]
+pub struct OnEachWindowRoot {
+    /// Position of the checked model initial state in canonical source order.
+    pub initial_index: u32,
+    /// The complete prefix product key at the initial state.
+    pub initial: ProbabilityProductKey,
+    /// The claim's `over` binding, if present.
+    pub over: Option<ObjectReference>,
+    /// The exact `on each` instance identity.
+    pub instance: ObjectReference,
+    /// Inner documents keyed by each first activating product state.
+    pub activations: Vec<OnEachWindowActivation>,
+}
+
+/// An independently checkable `on each` timed-window envelope.
+#[derive(Clone, Debug)]
+pub struct OnEachWindowDocument {
+    /// The obligation this certificate settles.
+    pub identity: ObligationIdentity,
+    /// One prefix certificate for each initial-state and instance pair.
+    pub roots: Vec<OnEachWindowRoot>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireOnEachWindow {
+    identity: WireIdentity,
+    objective: WireProfile,
+    kind: String,
+    roots: Vec<WireWindowRoot>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireWindowRoot {
+    initial_index: u32,
+    initial: String,
+    over: Option<String>,
+    instance: String,
+    activations: Vec<WireWindowActivation>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireWindowActivation {
+    key: String,
+    values: Vec<WireValue>,
+    document: String,
+}
+
+/// Write a canonical on-each timed-window envelope.
+pub fn write_on_each_window_document(
+    document: &OnEachWindowDocument,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    poll(cancel)?;
+    let mut roots = document
+        .roots
+        .iter()
+        .map(|root| {
+            let mut activation_rows = root.activations.iter().collect::<Vec<_>>();
+            activation_rows.sort_by(|left, right| left.key.cmp(&right.key));
+            let activations = activation_rows
+                .into_iter()
+                .map(|activation| {
+                    let mut mass_rows = activation.mass_values.iter().collect::<Vec<_>>();
+                    mass_rows.sort_by(|left, right| left.state.cmp(&right.state));
+                    let values = mass_rows
+                        .into_iter()
+                        .map(|row| WireValue {
+                            state: URL_SAFE_NO_PAD.encode(row.state.as_bytes()),
+                            value: WireRational {
+                                numerator: row.value.numerator().as_big().to_string(),
+                                denominator: row.value.denominator().as_big().to_string(),
+                            },
+                        })
+                        .collect::<Vec<_>>();
+                    Ok(WireWindowActivation {
+                        key: URL_SAFE_NO_PAD.encode(activation.key.as_bytes()),
+                        values,
+                        document: URL_SAFE_NO_PAD.encode(&activation.document),
+                    })
+                })
+                .collect::<Result<Vec<_>, ProbabilityDocumentError>>()?;
+            Ok(WireWindowRoot {
+                initial_index: root.initial_index,
+                initial: URL_SAFE_NO_PAD.encode(root.initial.as_bytes()),
+                over: root
+                    .over
+                    .as_ref()
+                    .map(fsl_eval::simulation::model::reference_canonical_text)
+                    .transpose()
+                    .map_err(|_| ProbabilityDocumentError::Malformed)?,
+                instance: fsl_eval::simulation::model::reference_canonical_text(&root.instance)
+                    .map_err(|_| ProbabilityDocumentError::Malformed)?,
+                activations,
+            })
+        })
+        .collect::<Result<Vec<_>, ProbabilityDocumentError>>()?;
+    roots.sort_by(|left, right| {
+        left.initial_index
+            .cmp(&right.initial_index)
+            .then_with(|| left.initial.cmp(&right.initial))
+            .then_with(|| left.over.cmp(&right.over))
+            .then_with(|| left.instance.cmp(&right.instance))
+    });
+    if roots.windows(2).any(|pair| {
+        pair[0].initial_index == pair[1].initial_index
+            && pair[0].initial == pair[1].initial
+            && pair[0].over == pair[1].over
+            && pair[0].instance == pair[1].instance
+    }) {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    let wire = WireOnEachWindow {
+        identity: WireIdentity {
+            node_id: fsl_foundation::node_wire::node_key_to_json(document.identity.node())
+                .map_err(|_| ProbabilityDocumentError::Unsupported)?,
+            model: document.identity.model().map(ToString::to_string),
+            ordinal: document.identity.ordinal(),
+        },
+        objective: WireProfile {
+            profile: WINDOW_PROFILE.to_owned(),
+            optimization: "workload".to_owned(),
+        },
+        kind: "timed-windows".to_owned(),
+        roots,
+    };
+    canonical(&wire, limits.bytes)
+}
 
 type Key = ProbabilityProductKey;
 
@@ -876,6 +1021,110 @@ fn identity_of(wire: WireIdentity) -> Result<ObligationIdentity, ProbabilityDocu
     ))
 }
 
+struct DecodedWindowRoot {
+    initial_index: u32,
+    initial: Key,
+    over: Option<String>,
+    instance: String,
+    activations: BTreeMap<Key, (Vec<ExactProbabilityValue>, Vec<u8>)>,
+}
+
+pub(super) fn timed_window_identity(
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<ObligationIdentity, ProbabilityDocumentError> {
+    let mut meter = limits.accounting_meter(cancel);
+    decode_timed_windows(bytes, limits, cancel, &mut meter).map(|(identity, _)| identity)
+}
+
+fn decode_timed_windows(
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+) -> Result<(ObligationIdentity, Vec<DecodedWindowRoot>), ProbabilityDocumentError> {
+    poll(cancel)?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.bytes {
+        return Err(exceeded(
+            ProbabilityDocumentLimit::Bytes,
+            limits.bytes,
+            u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+        ));
+    }
+    let wire: WireOnEachWindow =
+        serde_json::from_slice(bytes).map_err(|_| ProbabilityDocumentError::Malformed)?;
+    if canonical(&wire, limits.bytes)? != bytes {
+        return Err(ProbabilityDocumentError::Noncanonical);
+    }
+    if wire.objective.profile != WINDOW_PROFILE
+        || wire.objective.optimization != "workload"
+        || wire.kind != "timed-windows"
+    {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+    let identity = identity_of(wire.identity)?;
+    let mut roots = Vec::with_capacity(wire.roots.len());
+    for root in wire.roots {
+        poll(cancel)?;
+        let initial = decode_key_with(&root.initial, limits, true)?;
+        let mut activations = BTreeMap::new();
+        let mut previous: Option<Key> = None;
+        for activation in root.activations {
+            poll(cancel)?;
+            let key = decode_key_with(&activation.key, limits, true)?;
+            if previous.as_ref().is_some_and(|known| known >= &key) {
+                return Err(ProbabilityDocumentError::MalformedMember("activations"));
+            }
+            previous = Some(key.clone());
+            let mut mass_values = Vec::with_capacity(activation.values.len());
+            for row in activation.values {
+                poll(cancel)?;
+                mass_values.push(ExactProbabilityValue {
+                    state: decode_key_with(&row.state, limits, true)?,
+                    value: ratio(row.value, limits.scalar_bits, meter, cancel)?,
+                });
+            }
+            ordered(mass_values.iter().map(|row| row.state.clone()))
+                .map_err(|_| ProbabilityDocumentError::MalformedMember("values"))?;
+            let document = URL_SAFE_NO_PAD
+                .decode(activation.document)
+                .map_err(|_| ProbabilityDocumentError::MalformedMember("document"))?;
+            if u64::try_from(document.len()).unwrap_or(u64::MAX) > limits.bytes {
+                return Err(exceeded(
+                    ProbabilityDocumentLimit::Bytes,
+                    limits.bytes,
+                    u64::try_from(document.len()).unwrap_or(u64::MAX),
+                ));
+            }
+            activations.insert(key, (mass_values, document));
+        }
+        roots.push(DecodedWindowRoot {
+            initial_index: root.initial_index,
+            initial,
+            over: root.over,
+            instance: root.instance,
+            activations,
+        });
+    }
+    if roots.windows(2).any(|pair| {
+        (
+            pair[0].initial_index,
+            &pair[0].initial,
+            &pair[0].over,
+            &pair[0].instance,
+        ) >= (
+            pair[1].initial_index,
+            &pair[1].initial,
+            &pair[1].over,
+            &pair[1].instance,
+        )
+    }) {
+        return Err(ProbabilityDocumentError::MalformedMember("roots"));
+    }
+    Ok((identity, roots))
+}
+
 #[ix_trace_rs::string_edge]
 fn decode(
     bytes: &[u8],
@@ -1229,6 +1478,7 @@ pub(super) fn check(
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let mut meter = limits.accounting_meter_in_scope(cancel, work);
+    let mut storage = 0_u64;
     let document = decode(bytes, limits, cancel, &mut meter)?;
     if &document.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
@@ -1439,6 +1689,235 @@ pub(super) fn check(
             certificate: ExactProbabilityCertificate {
                 values: rows_of(&numerator),
             },
+            document: Some(bytes.into()),
+        },
+    ))
+}
+
+#[implements("FR-204-AC-39")]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn check_timed_windows(
+    system: &ModelSystem<'_>,
+    claims: &[CheckedProbabilisticClaim],
+    item: &ObligationIdentity,
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let mut meter = limits.accounting_meter_in_scope(cancel, work);
+    let mut storage = 0_u64;
+    let (identity, roots) = decode_timed_windows(bytes, limits, cancel, &mut meter)?;
+    if &identity != item {
+        return Err(ProbabilityDocumentError::IdentityMismatch);
+    }
+    if !crate::probability_certificate::claims_match_evaluator(system, claims) {
+        return Err(ProbabilityDocumentError::IdentityMismatch);
+    }
+    let claim = bind_claim(claims, item, cancel)?;
+    if !matches!(claim.activation, ClaimActivation::Each { .. })
+        || !super::timed::is_window_claim(&claim)
+        || !matches!(claim.scheduler, ProbScheduler::Workload(_))
+        || !claim.fairness.is_empty()
+    {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+    let bound = match &claim.form {
+        ProbForm::Probability { bound, .. } | ProbForm::MeanOfFraction { bound, .. } => bound,
+        _ => return Err(ProbabilityDocumentError::Unsupported),
+    };
+    let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject.alias)
+        .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+    let scale = super::timed::window_digital_scale(system, &timed, &claim)?;
+    let starts = timed.initial();
+    let instances = Instances::of(system, &claim)?;
+    if starts.len() != instances.initials.len() {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    let expected = starts
+        .len()
+        .checked_mul(instances.overs.len())
+        .and_then(|count| count.checked_mul(instances.each.len()))
+        .ok_or(ProbabilityDocumentError::Malformed)?;
+    if roots.len() != expected {
+        return Ok(reject(
+            ProbabilityCertificateRule::Malformed,
+            ProbabilityCertificateLocus::Member("roots"),
+        ));
+    }
+    let mut by_identity = BTreeMap::new();
+    for root in roots {
+        let key = (root.initial_index, root.over.clone(), root.instance.clone());
+        if by_identity.insert(key, root).is_some() {
+            return Ok(reject(
+                ProbabilityCertificateRule::Malformed,
+                ProbabilityCertificateLocus::Member("roots"),
+            ));
+        }
+    }
+    let mut coverage = Vec::with_capacity(expected);
+    let mut bindings = Vec::with_capacity(expected);
+    let mut instance_values = Vec::with_capacity(expected);
+    let mut least: Option<Rational> = None;
+    let mut any_activated = false;
+    for (initial_index, initial) in starts.into_iter().enumerate() {
+        poll(cancel)?;
+        let initial_index =
+            u32::try_from(initial_index).map_err(|_| ProbabilityDocumentError::Malformed)?;
+        for over in &instances.overs {
+            for (_, reference) in &instances.each {
+                poll(cancel)?;
+                let over_reference = over.as_ref().map(|(_, reference)| reference);
+                let over_text = over_reference
+                    .map(fsl_eval::simulation::model::reference_canonical_text)
+                    .transpose()
+                    .map_err(|_| ProbabilityDocumentError::Malformed)?;
+                let instance_text =
+                    fsl_eval::simulation::model::reference_canonical_text(reference)
+                        .map_err(|_| ProbabilityDocumentError::Malformed)?;
+                let Some(root) =
+                    by_identity.remove(&(initial_index, over_text.clone(), instance_text))
+                else {
+                    return Ok(reject(
+                        ProbabilityCertificateRule::Malformed,
+                        ProbabilityCertificateLocus::Member("roots"),
+                    ));
+                };
+                let mut references = over_reference.cloned().into_iter().collect::<Vec<_>>();
+                references.push(reference.clone());
+                let mass_rows = root
+                    .activations
+                    .iter()
+                    .map(|(key, (values, _))| (key.clone(), values.clone()))
+                    .collect();
+                let prefix = super::timed::check_activation_prefix(
+                    system,
+                    &timed,
+                    &claim,
+                    initial,
+                    reference,
+                    references,
+                    scale,
+                    mass_rows,
+                    limits,
+                    cancel,
+                    &mut meter,
+                    &mut storage,
+                )?;
+                let activation_roots = match prefix {
+                    super::timed::ActivationMassCheck::Rejected(rejection) => {
+                        return Ok(ExactProbabilityCertificateCheck::Rejected(rejection));
+                    }
+                    super::timed::ActivationMassCheck::Accepted { initial, roots } => {
+                        if initial != root.initial || roots.len() != root.activations.len() {
+                            return Ok(reject(
+                                ProbabilityCertificateRule::Malformed,
+                                ProbabilityCertificateLocus::Member("roots"),
+                            ));
+                        }
+                        roots
+                    }
+                };
+                let mut numerator = rational(0);
+                let mut denominator = rational(0);
+                for (key, (mass, start)) in activation_roots {
+                    let (_, inner) = root
+                        .activations
+                        .get(&key)
+                        .ok_or(ProbabilityDocumentError::Malformed)?;
+                    let checked = super::timed::check_window_from_activation(
+                        system, claims, item, inner, start, reference, limits, cancel, work,
+                    )?;
+                    let value = match checked {
+                        ExactProbabilityCertificateCheck::Accepted(accepted) => {
+                            accepted.value().clone()
+                        }
+                        ExactProbabilityCertificateCheck::Rejected(rejection) => {
+                            return Ok(ExactProbabilityCertificateCheck::Rejected(rejection));
+                        }
+                        _ => return Err(ProbabilityDocumentError::Malformed),
+                    };
+                    let weighted = arithmetic(
+                        filament_exact::RationalArithmetic::Multiply(&mass, &value),
+                        &mut meter,
+                        cancel,
+                    )?;
+                    numerator = arithmetic(
+                        filament_exact::RationalArithmetic::Add(&numerator, &weighted),
+                        &mut meter,
+                        cancel,
+                    )?;
+                    denominator = arithmetic(
+                        filament_exact::RationalArithmetic::Add(&denominator, &mass),
+                        &mut meter,
+                        cancel,
+                    )?;
+                }
+                let value = if denominator.is_zero() {
+                    None
+                } else {
+                    any_activated = true;
+                    Some(
+                        numerator
+                            .div(&denominator)
+                            .ok_or(ProbabilityDocumentError::Malformed)?,
+                    )
+                };
+                if let Some(value) = &value {
+                    if !meets(bound, value) {
+                        return Ok(reject(
+                            ProbabilityCertificateRule::ThresholdMissed,
+                            ProbabilityCertificateLocus::ProductState(root.initial.clone()),
+                        ));
+                    }
+                    let worse = match (&least, bound) {
+                        (None, _) => true,
+                        (Some(known), Bound::AtLeast(_)) => value < known,
+                        (Some(known), Bound::AtMost(_)) => value > known,
+                    };
+                    if worse {
+                        least = Some(value.clone());
+                    }
+                }
+                coverage.push((initial_index, value));
+                bindings.push(over_reference.cloned());
+                instance_values.push(Some(reference.clone()));
+            }
+        }
+    }
+    if !by_identity.is_empty() {
+        return Ok(reject(
+            ProbabilityCertificateRule::Malformed,
+            ProbabilityCertificateLocus::Member("roots"),
+        ));
+    }
+    let side = match bound {
+        Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
+        Bound::AtMost(_) => ProbabilityBoundSide::AtMost,
+    };
+    let Some(value) = least else {
+        if any_activated {
+            return Err(ProbabilityDocumentError::Malformed);
+        }
+        return Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(
+            ProbabilityValueFreeAcceptance {
+                document: bytes.into(),
+                side,
+            },
+        ));
+    };
+    Ok(ExactProbabilityCertificateCheck::Accepted(
+        ExactProbabilityAcceptance {
+            initial_values: Some(CheckedInitialValues {
+                values: coverage,
+                bindings,
+                instances: instance_values,
+            }),
+            bound: None,
+            policy: Vec::new(),
+            value,
+            side,
+            certificate: ExactProbabilityCertificate { values: Vec::new() },
             document: Some(bytes.into()),
         },
     ))

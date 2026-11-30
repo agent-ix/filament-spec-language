@@ -892,6 +892,7 @@ fn run_timed(
     let (built, monitor) = built;
     let product = match built {
         ProbBuild::Built(product) => product,
+        ProbBuild::ActivationFrontier { .. } => return not_yet(),
         ProbBuild::Partial { .. } => return not_yet(),
         ProbBuild::Undefined(path) => {
             return undefined::run(
@@ -1253,6 +1254,139 @@ fn run_timed(
         extremum_of(optimization),
         subject,
     )
+}
+
+/// Build the independently checkable inner timed-window certificate for one
+/// activation root of an `on each` instance. The caller supplies the already
+/// admitted model, the root's timed state, and its instance binding; this
+/// helper does not re-admit the source or choose activation mass.
+#[implements("FR-204-AC-39")]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn on_each_window_document(
+    system: &ModelSystem<'_>,
+    timed: TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+    item: &fsl_package::ObligationIdentity,
+    limits: &crate::exact_probabilistic::ExactProbLimits,
+    document_limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    start: fsl_eval::simulation::model::TimedState,
+    binding: (fsl_eval::model_subject::ModelInstance, ObjectReference),
+) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    let built = crate::exact_probabilistic::build_digital_from_timed_roots(
+        system,
+        timed,
+        claim,
+        limits,
+        cancel,
+        Some(false),
+        vec![start],
+        binding,
+    )
+    .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+    let ProbBuild::Built(product) = built else {
+        return Err(ProbabilityDocumentError::Unsupported);
+    };
+    let [(_, _, initial)] = product.initial.as_slice() else {
+        return Err(ProbabilityDocumentError::Malformed);
+    };
+    let bound = match &claim.form {
+        ProbForm::Probability { bound, .. } | ProbForm::MeanOfFraction { bound, .. } => bound,
+        _ => return Err(ProbabilityDocumentError::Unsupported),
+    };
+    let mean = crate::exact_probabilistic::is_window_mean(claim);
+    let solved = if mean {
+        let mut terminal = vec![None; product.states.len()];
+        for (state, verdict) in &product.decided {
+            let value = match verdict {
+                crate::exact_probabilistic::MonitorVerdict::Reject => {
+                    Rational::from_integer(0_i64.into())
+                }
+                crate::exact_probabilistic::MonitorVerdict::Accept => {
+                    match &product.states[state.index()].accumulator {
+                        Some(crate::exact_probabilistic::Accumulator::WeightedFraction {
+                            true_sum,
+                            total_sum,
+                        }) => true_sum
+                            .div(total_sum)
+                            .ok_or(ProbabilityDocumentError::Unsupported)?,
+                        _ => return Err(ProbabilityDocumentError::Malformed),
+                    }
+                }
+            };
+            terminal[state.index()] = Some(value);
+        }
+        crate::exact_probabilistic::decide_terminal_values(
+            &product, &terminal, bound, limits, cancel,
+        )
+    } else {
+        crate::exact_probabilistic::decide_bounded_event(&product, bound, limits, cancel)
+    }
+    .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+    let values = match solved {
+        crate::exact_probabilistic::FhResult::Exact { values, .. } => values,
+        crate::exact_probabilistic::FhResult::Bounds { lower, .. } => {
+            lower.into_iter().map(|end| end.rational()).collect()
+        }
+        crate::exact_probabilistic::FhResult::PrecisionBudget { .. } => {
+            return Err(ProbabilityDocumentError::Unsupported);
+        }
+    };
+    let mut targets = if mean {
+        Vec::new()
+    } else {
+        product
+            .decided
+            .iter()
+            .filter(|(_, verdict)| *verdict == crate::exact_probabilistic::MonitorVerdict::Accept)
+            .filter_map(|(state, _)| product.states[state.index()].certificate_state.clone())
+            .collect()
+    };
+    targets.sort();
+    targets.dedup();
+    let objective = ProbabilityCertificateDocument {
+        cyclic_dtmc: false,
+        identity: item.clone(),
+        targets,
+        event: None,
+        failures: Vec::new(),
+        reward: None,
+        optimization: if product.kind == crate::exact_probabilistic::ProductKind::Dtmc {
+            ProbabilityObjective::Workload
+        } else {
+            match bound {
+                Bound::AtLeast(_) => ProbabilityObjective::WorkloadMinimum,
+                Bound::AtMost(_) => ProbabilityObjective::WorkloadMaximum,
+            }
+        },
+        timed: Some(TimedProbabilityObjective {
+            route: TimedProbabilityRoute::Digital,
+            unit: timed.source().unit_node.clone(),
+            scale: crate::exact_probabilistic::timed_certificate_scale(
+                system, &timed, claim, false,
+            )
+            .map_err(|_| ProbabilityDocumentError::Unsupported)?,
+            form: TimedProbabilityForm::TimeWindowMeasure,
+            chain: None,
+        }),
+        values: product
+            .states
+            .iter()
+            .zip(values)
+            .filter_map(|(state, value)| {
+                state
+                    .certificate_state
+                    .clone()
+                    .map(|key| ExactProbabilityValue { state: key, value })
+            })
+            .collect(),
+        ranking: Vec::new(),
+        policy: None,
+    };
+    if !product.states[initial.index()].certificate_state.is_some() {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    write_probability_certificate(&objective, document_limits, cancel)
 }
 
 /// Whether `product` has a cycle of positive-probability edges.
@@ -1626,6 +1760,7 @@ fn run_timed_mean(
     };
     let product = match built {
         ProbBuild::Built(product) => product,
+        ProbBuild::ActivationFrontier { .. } => return not_yet(),
         ProbBuild::Partial { .. } => return not_yet(),
         ProbBuild::Undefined(path) => {
             return undefined::run(
@@ -2275,6 +2410,7 @@ fn run(
     }
     let (product, lower_product, monitor) = match built {
         (ProbBuild::Built(product), monitor) => (product, None, monitor),
+        (ProbBuild::ActivationFrontier { .. }, _) => return not_yet(),
         (
             ProbBuild::Partial {
                 product,

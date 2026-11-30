@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::model::{ClockValuation, ModelSimState, TimedState, TimedSystem};
+use fsl_semantics::check::ActivationGuard;
 use ix_trace_rs::implements;
 use num_traits::Zero;
 use serde_json::{json, Value as JsonValue};
@@ -238,6 +239,7 @@ pub(super) fn check(
             &timed,
             claim,
             binding.as_ref(),
+            None,
             &watch,
             watch.horizon(),
             objective.scale,
@@ -247,6 +249,7 @@ pub(super) fn check(
             &mut storage,
             &mut BTreeMap::new(),
             &mut BTreeSet::new(),
+            None,
         )?,
         TimedProbabilityRoute::Region => enumerate_region_deadline(
             system,
@@ -304,6 +307,82 @@ pub(super) fn check(
         accepted.document = Some(bytes.into());
     }
     Ok(checked)
+}
+
+/// Check one inner FR-921 timed-window certificate from an activation root.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn check_window_from_activation(
+    system: &ModelSystem<'_>,
+    claims: &[CheckedProbabilisticClaim],
+    item: &ObligationIdentity,
+    bytes: &[u8],
+    start: fsl_eval::simulation::model::TimedState,
+    instance: &filament_exact::ObjectReference,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let mut meter = limits.accounting_meter_in_scope(cancel, work);
+    let mut storage = 0;
+    let mut fairness_records = Vec::new();
+    let document = read_document_profile(
+        bytes,
+        limits,
+        cancel,
+        &mut meter,
+        false,
+        Some(&mut fairness_records),
+        &mut storage,
+    )?;
+    if &document.identity != item || !fairness_records.is_empty() {
+        return Err(ProbabilityDocumentError::IdentityMismatch);
+    }
+    let claim = bind_claim(claims, item, cancel)?;
+    if !matches!(claim.scheduler, ProbScheduler::Workload(_)) || !claim.fairness.is_empty() {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+    let timed = TimedSystem::new(system, &claim.subject.alias)
+        .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+    let objective = document
+        .timed
+        .as_ref()
+        .ok_or(ProbabilityDocumentError::MalformedMember("objective"))?;
+    let scale = certificate_scale(system, &timed, &claim, TimedProbabilityRoute::Digital)?;
+    if objective.form != TimedProbabilityForm::TimeWindowMeasure
+        || objective.route != TimedProbabilityRoute::Digital
+        || objective.unit != timed.source().unit_node
+        || objective.scale != scale
+    {
+        return Err(ProbabilityDocumentError::ObjectiveMismatch);
+    }
+    let neutral_bound = Bound::AtLeast(zero());
+    let mut checked = window::check_with_starts(
+        system,
+        &claim,
+        document,
+        &timed,
+        TimedProbabilityRoute::Digital,
+        scale,
+        Some(&neutral_bound),
+        limits,
+        cancel,
+        &mut meter,
+        &mut storage,
+        Some(std::slice::from_ref(&start)),
+        Some(instance),
+    )?;
+    if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut checked {
+        accepted.document = Some(bytes.into());
+    }
+    Ok(checked)
+}
+
+pub(super) fn window_digital_scale(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+) -> Result<u64, ProbabilityDocumentError> {
+    certificate_scale(system, timed, claim, TimedProbabilityRoute::Digital)
 }
 
 /// Check a refutation document of an expected-elapsed claim: the checker
@@ -570,6 +649,7 @@ fn check_workload_mean_time(
         timed,
         claim,
         binding,
+        None,
         &Watch::Until(predicate),
         0,
         scale,
@@ -579,6 +659,7 @@ fn check_workload_mean_time(
         storage,
         &mut BTreeMap::new(),
         &mut BTreeSet::new(),
+        None,
     )?;
     if target_keys(&graph) != document.targets {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
@@ -2434,6 +2515,11 @@ enum Watch<'a> {
     Steps(StepsWatch<'a>),
     /// An unbounded `until`, read at every position and never closed.
     Until(&'a fsl_semantics::check::CheckedPredicate),
+    /// The activation guard for one explicitly bound `on each` instance.
+    Activation {
+        guard: Option<ActivationGuard<'a>>,
+        references: Vec<filament_exact::ObjectReference>,
+    },
     /// A time-window measure (FR-204 "Time-window measures"), read only on
     /// the digital route under a workload.
     Window(&'a window::WindowWatch<'a>),
@@ -2455,6 +2541,7 @@ impl Watch<'_> {
             Self::Elapsed(_) => Phase::Inactive,
             Self::Steps(_) => Phase::StepsInactive,
             Self::Until(_) => Phase::Unmeasured,
+            Self::Activation { .. } => Phase::Unmeasured,
             // A window measure starts from its own first reading.
             Self::Window(_) => Phase::Pending,
         }
@@ -2501,7 +2588,7 @@ impl Watch<'_> {
                 elapsed,
             )),
             // A delay changes no discrete state, so no reading changes.
-            Self::Until(_) => Ok((previous, 0)),
+            Self::Until(_) | Self::Activation { .. } => Ok((previous, 0)),
             Self::Steps(_) => {
                 let phase = match previous {
                     Phase::StepsActive(steps) if elapsed > deadline => Phase::StepsCensored(steps),
@@ -2540,7 +2627,8 @@ impl Watch<'_> {
             | Self::Bounded { .. }
             | Self::Elapsed(_)
             | Self::Steps(_)
-            | Self::Until(_) => self.observe(
+            | Self::Until(_)
+            | Self::Activation { .. } => self.observe(
                 system, binding, state, previous, elapsed, deadline, false, cancel,
             ),
             // Entering the idle tail decides every admitted window measure.
@@ -2552,7 +2640,7 @@ impl Watch<'_> {
     /// `previous` being the phase before the move and `elapsed` the clock
     /// after it. A decided event stays decided.
     #[allow(clippy::too_many_arguments)]
-    #[implements("FR-204-AC-21")]
+    #[implements("FR-204-AC-21", "FR-204-AC-39")]
     fn observe(
         &self,
         system: &ModelSystem<'_>,
@@ -2613,6 +2701,31 @@ impl Watch<'_> {
             Self::Until(predicate) => {
                 let readings = system
                     .state_predicates_with_cancel(state, &[(*predicate, binding)], cancel)
+                    .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+                let phase = match (readings.as_slice(), previous) {
+                    ([fsl_eval::simulation::model::PredicateReading::True], _) => Phase::Reached,
+                    (
+                        [fsl_eval::simulation::model::PredicateReading::False],
+                        Phase::Reached | Phase::Passed,
+                    ) => Phase::Passed,
+                    ([fsl_eval::simulation::model::PredicateReading::False], _) => {
+                        Phase::Unmeasured
+                    }
+                    _ => return Err(ProbabilityDocumentError::Unsupported),
+                };
+                return Ok((phase, 0));
+            }
+            Self::Activation { guard, references } => {
+                let Some(guard) = guard else {
+                    return Ok((Phase::Reached, 0));
+                };
+                let values = references
+                    .iter()
+                    .cloned()
+                    .map(filament_exact::Value::Reference)
+                    .collect();
+                let readings = system
+                    .state_predicates_bound_with_cancel(state, &[(guard, None, values)], cancel)
                     .map_err(|_| ProbabilityDocumentError::Unsupported)?;
                 let phase = match (readings.as_slice(), previous) {
                     ([fsl_eval::simulation::model::PredicateReading::True], _) => Phase::Reached,
@@ -2885,11 +2998,13 @@ struct RegionState {
 )]
 #[implements("FR-204-AC-21")]
 #[implements("FR-921-AC-16", "FR-924-AC-5")]
+#[implements("FR-204-AC-39")]
 fn enumerate_digital_deadline(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
     binding: Option<&filament_exact::ObjectReference>,
+    starts: Option<&[fsl_eval::simulation::model::TimedState]>,
     watch: &Watch<'_>,
     deadline: u64,
     key_scale: u64,
@@ -2899,9 +3014,12 @@ fn enumerate_digital_deadline(
     storage: &mut u64,
     terminals: &mut BTreeMap<ProbabilityProductKey, (Rational, bool)>,
     activated: &mut BTreeSet<ProbabilityProductKey>,
+    mut activation_roots: Option<
+        &mut BTreeMap<ProbabilityProductKey, fsl_eval::simulation::model::TimedState>,
+    >,
 ) -> Result<CheckerGraph, ProbabilityDocumentError> {
     let caps = place_caps(timed, key_scale)?;
-    let mut initial = timed.initial();
+    let mut initial = starts.map_or_else(|| timed.initial(), |states| states.to_vec());
     if initial.len() != 1 {
         return Err(ProbabilityDocumentError::Unsupported);
     }
@@ -2949,6 +3067,13 @@ fn enumerate_digital_deadline(
             .get(&key)
             .cloned()
             .ok_or(ProbabilityDocumentError::Malformed)?;
+        if matches!(watch, Watch::Until(_) | Watch::Activation { .. })
+            && current.phase == Phase::Reached
+        {
+            if let Some(roots) = activation_roots.as_deref_mut() {
+                roots.insert(key.clone(), current.timed.clone());
+            }
+        }
         if let (Watch::Window(window), Phase::Window(keyed)) = (watch, &current.phase) {
             // FR-920: a decided window state is terminal with its payoff; an
             // open one keeps its time-lock value for the lock pre-pass.
@@ -3481,6 +3606,139 @@ fn enumerate_digital_deadline(
         states,
         scheduler_actions,
         actions_by_state: None,
+    })
+}
+
+/// Rebuild the digital workload prefix up to the first `on each` activation.
+/// The returned graph remains cyclic where activation may never occur; its
+/// exact reachability rows therefore retain the nonactivation probability.
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-204-AC-39")]
+fn activation_prefix(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+    initial: fsl_eval::simulation::model::TimedState,
+    key_binding: &filament_exact::ObjectReference,
+    references: Vec<filament_exact::ObjectReference>,
+    scale: u64,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<
+    (
+        CheckerGraph,
+        BTreeMap<ProbabilityProductKey, fsl_eval::simulation::model::TimedState>,
+    ),
+    ProbabilityDocumentError,
+> {
+    if !matches!(claim.scheduler, ProbScheduler::Workload(_)) || !claim.fairness.is_empty() {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+    let mut roots = BTreeMap::new();
+    let graph = enumerate_digital_deadline(
+        system,
+        timed,
+        claim,
+        Some(key_binding),
+        Some(std::slice::from_ref(&initial)),
+        &Watch::Activation {
+            guard: claim.activation.guard(),
+            references,
+        },
+        0,
+        scale,
+        limits,
+        cancel,
+        meter,
+        storage,
+        &mut BTreeMap::new(),
+        &mut BTreeSet::new(),
+        Some(&mut roots),
+    )?;
+    Ok((graph, roots))
+}
+
+/// Check the exact prefix reachability rows and return the independently
+/// rebuilt activation-root states for their inner window documents.
+pub(super) enum ActivationMassCheck {
+    /// Every activation mass was checked against the rebuilt prefix graph.
+    Accepted {
+        initial: ProbabilityProductKey,
+        roots: BTreeMap<ProbabilityProductKey, (Rational, fsl_eval::simulation::model::TimedState)>,
+    },
+    /// A producer row did not satisfy the exact prefix equations.
+    Rejected(super::super::ProbabilityCertificateRejection),
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-204-AC-39")]
+pub(super) fn check_activation_prefix(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+    initial: fsl_eval::simulation::model::TimedState,
+    key_binding: &filament_exact::ObjectReference,
+    references: Vec<filament_exact::ObjectReference>,
+    scale: u64,
+    mass_rows: BTreeMap<ProbabilityProductKey, Vec<ExactProbabilityValue>>,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<ActivationMassCheck, ProbabilityDocumentError> {
+    let (graph, roots) = activation_prefix(
+        system,
+        timed,
+        claim,
+        initial,
+        key_binding,
+        references,
+        scale,
+        limits,
+        cancel,
+        meter,
+        storage,
+    )?;
+    if mass_rows.keys().ne(roots.keys()) {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    let targets = graph.states.keys().cloned().collect::<Vec<_>>();
+    let mut checked = BTreeMap::new();
+    for (key, timed_state) in roots {
+        let rows = mass_rows
+            .remove(&key)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        let target = targets
+            .iter()
+            .map(|state| state == &key)
+            .collect::<Vec<_>>();
+        let result = crate::probability_certificate::check_reachability_values(
+            &graph,
+            &ExactProbabilityCertificate { values: rows },
+            ProbabilityObjective::Workload,
+            &Bound::AtLeast(zero()),
+            GraphCycles::CollapseNonprogressive,
+            ValueRelation::Exact,
+            cancel,
+        )
+        .map_err(ProbabilityDocumentError::Graph)?;
+        let mass = match result {
+            ExactProbabilityCertificateCheck::Accepted(accepted) => accepted.value().clone(),
+            ExactProbabilityCertificateCheck::Rejected(rejection) => {
+                return Ok(ActivationMassCheck::Rejected(rejection));
+            }
+            _ => return Err(ProbabilityDocumentError::Malformed),
+        };
+        if !target.contains(&true) {
+            return Err(ProbabilityDocumentError::Malformed);
+        }
+        checked.insert(key, (mass, timed_state));
+    }
+    Ok(ActivationMassCheck::Accepted {
+        initial: graph.initial.clone(),
+        roots: checked,
     })
 }
 
@@ -6847,6 +7105,7 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
             &timed,
             claim,
             binding.as_ref(),
+            None,
             &watch,
             clock_bound,
             grid,
@@ -6856,6 +7115,7 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
             &mut storage,
             &mut BTreeMap::new(),
             &mut BTreeSet::new(),
+            None,
         ),
         TimedProbabilityRoute::Region => enumerate_region_deadline(
             system,

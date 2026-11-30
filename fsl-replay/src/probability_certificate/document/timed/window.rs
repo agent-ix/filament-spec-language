@@ -371,8 +371,8 @@ use crate::probability_certificate::{
 use filament_exact::{Cancel, Identifier, Value};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, TimedSystem};
 use fsl_semantics::check::{
-    BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, Event,
-    FractionMeasure, ProbForm, ProbScheduler, Weighting,
+    BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, Event, FractionMeasure, ProbForm,
+    ProbScheduler, Weighting,
 };
 use serde_json::{json, Value as JsonValue};
 
@@ -418,9 +418,6 @@ pub(super) struct WindowClaim<'a> {
 pub(super) fn claim_measure(
     claim: &CheckedProbabilisticClaim,
 ) -> Option<(Rational, WindowKind, MeasureReads<'_>, Bound, bool)> {
-    if !matches!(claim.activation, ClaimActivation::Origin) {
-        return None;
-    }
     fn weighted(fraction: &FractionMeasure) -> Option<(&Identifier, Rational)> {
         match (&fraction.weight, &fraction.timed_window) {
             (Some(Weighting::Reward(name)), Some(h)) => Some((name, h.clone())),
@@ -895,6 +892,8 @@ pub(super) fn rebuild(
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
+    starts: Option<&[fsl_eval::simulation::model::TimedState]>,
+    binding_override: Option<&filament_exact::ObjectReference>,
 ) -> Result<
     (
         CheckerGraph,
@@ -905,9 +904,12 @@ pub(super) fn rebuild(
     if !matches!(claim.scheduler, ProbScheduler::Workload(_)) || !claim.fairness.is_empty() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    let binding = claim_binding(system, claim)
-        .map_err(|_| ProbabilityDocumentError::Unsupported)?
-        .map(|binding| binding.reference);
+    let binding = match binding_override {
+        Some(binding) => Some(binding.clone()),
+        None => claim_binding(system, claim)
+            .map_err(|_| ProbabilityDocumentError::Unsupported)?
+            .map(|binding| binding.reference),
+    };
     let watch = Watch::Window(&measure.watch);
     let mut terminals = BTreeMap::new();
     let mut graph = enumerate_digital_deadline(
@@ -915,6 +917,7 @@ pub(super) fn rebuild(
         timed,
         claim,
         binding.as_ref(),
+        starts,
         &watch,
         measure.watch.query.horizon,
         scale,
@@ -924,6 +927,7 @@ pub(super) fn rebuild(
         storage,
         &mut terminals,
         &mut BTreeSet::new(),
+        None,
     )?;
     lock_closed_zero_time_classes(&mut graph, &measure.watch, &mut terminals, cancel)?;
     Ok((graph, terminals))
@@ -946,6 +950,30 @@ pub(super) fn check_with(
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    check_with_starts(
+        system, claim, document, timed, route, scale, bound, limits, cancel, meter, storage, None,
+        None,
+    )
+}
+
+/// Check an inner timed-window certificate from an independently rebuilt
+/// activation root and the `on each` instance reference.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn check_with_starts(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    document: ProbabilityCertificateDocument,
+    timed: &TimedSystem<'_, '_>,
+    route: TimedProbabilityRoute,
+    scale: u64,
+    bound: Option<&Bound>,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+    starts: Option<&[fsl_eval::simulation::model::TimedState]>,
+    binding: Option<&filament_exact::ObjectReference>,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let Some(measure) = window_claim(system, claim, scale, limits, cancel, storage)? else {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     };
@@ -961,7 +989,7 @@ pub(super) fn check_with(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     let rebuilt = rebuild(
-        system, claim, &measure, timed, scale, limits, cancel, meter, storage,
+        system, claim, &measure, timed, scale, limits, cancel, meter, storage, starts, binding,
     );
     let (graph, terminals) = rebuilt?;
     let residual = graph.states.values().any(|state| state.choices.len() > 1);
@@ -1097,6 +1125,8 @@ pub(in crate::probability_certificate) fn replay(
         cancel,
         &mut meter,
         &mut storage,
+        None,
+        None,
     )
     .map_err(from_document)?;
     let scheduler = super::timed_scheduler_choices(&graph, witness)?;
