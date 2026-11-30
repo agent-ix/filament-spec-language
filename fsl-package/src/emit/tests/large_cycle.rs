@@ -38,8 +38,11 @@ fn a_100000_node_cycle_emits_and_reads_back_under_supplied_limits() {
     });
     let types = TypeEnvironment::new(records, []).expect("the cycle types admit");
     let limits = CheckingLimits::new(500_000).with_work_budget(u64::MAX);
-    let mut declarations =
-        PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source(),
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.types = types;
     let checked = declarations
         .check(

@@ -540,6 +540,7 @@ fn run_model(
         decisive,
         mut meter,
         observation,
+        undefined,
         ..
     } = evaluated;
     if let Some(failure) = call_failure {
@@ -550,6 +551,7 @@ fn run_model(
             None,
         ));
     }
+    let undefined = super::super::model_trace::undefined_evaluation(&outcome, undefined);
     let (disposition, _) = super::package_disposition(None, outcome, false);
     let violated = matches!(
         disposition,
@@ -582,12 +584,13 @@ fn run_model(
         },
         &mut meter,
     );
-    let counterexample = super::super::model_trace::model_counterexample(
+    let (disposition, counterexample) = super::super::model_trace::model_counterexample(
         clause,
-        &disposition,
+        disposition,
         payload,
         bound_over,
         terminal_state,
+        undefined,
     );
     let mut report = finished(disposition, (&meter, admitted), None, None);
     report.counterexample = counterexample
@@ -606,6 +609,8 @@ fn decisive_fault(invariant: &'static str) -> Box<ClauseDisposition> {
 /// Re-evaluate the selected false atom with the witness channel, then follow
 /// the actual short-circuit decisions through its admitted expression.
 #[allow(clippy::too_many_arguments)]
+#[deny(clippy::wildcard_enum_match_arm)]
+#[implements("FR-063-AC-7")]
 pub(super) fn decisive_over(
     package: &fsl_package::BarePackage<'_>,
     clause: &CheckedTemporalClause,

@@ -44,8 +44,8 @@ use filament_checked::model::temporal::{
 };
 use filament_exact::{NodeKey, Value};
 use filament_semantic_value::fairness::PropertyForm;
-use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_foundation::IdentityLimits;
+use filament_semantic_value::identity_limits::IdentityLimits;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::source::{ProtocolNodeId, TemporalClauseNode};
 use quire_canonical::{Limits, Node, NodeRef};
 

@@ -25,8 +25,9 @@ The command exits `10` because `check Blocked` deliberately fails. The
 2. `Main/Apply`, with `step` `attempt`. The returned model has counter value `1`.
 
 The `replay.reproduced` member is `true`: analysis rechecks the counterexample
-before returning it. Each step's `post_state.state.semantic` member contains
-the model state after that step.
+before returning it. A step names its state by `post_state.key` alone. Read the
+model state after that step by decoding the key (base64url, unpadded) as JSON;
+its `semantic` member holds the model values.
 
 The source selects `SpaceAvailable` as the recommendation's precondition.
 It permits the call when the counter value is below `2`. The attempt also

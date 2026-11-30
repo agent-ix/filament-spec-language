@@ -12,9 +12,12 @@ use fsl_semantics::check::ProbScheduler;
 
 use crate::prob_world::World;
 
-pub(crate) fn sampler() -> fsl_foundation::selection::DefinitionRef {
-    fsl_foundation::selection::DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
-        .expect("a valid DefinitionRef")
+pub(crate) fn sampler() -> filament_semantic_value::selection::DefinitionRef {
+    filament_semantic_value::selection::DefinitionRef::new(
+        "agent-ix",
+        "filament.simulation.sampler/v1",
+    )
+    .expect("a valid DefinitionRef")
 }
 
 /// `witness` replayed over `world` under `provenance`, reading `claim`.

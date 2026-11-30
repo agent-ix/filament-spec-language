@@ -11,7 +11,7 @@
 
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::FairnessKind;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::planner::{read_result_entry, EntryOrigin};
 use fsl_replay::{

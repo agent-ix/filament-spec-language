@@ -36,6 +36,7 @@ use filament_exact::{
     Presence, QuantityCarrier, RoundingMode, ValueType,
 };
 use filament_semantic_value::catalog::CatalogCode;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_forms::{
     AliasForm, BuiltinType, DeclarationForm, DeclaredName, DimensionEquivalenceForm, DimensionForm,
     EnumForm, ExprNode, Expression, FunctionDeclaration, ObjectMemberForm, OperationBodyForm,
@@ -45,7 +46,7 @@ use fsl_forms::{
 };
 use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::source::provenance::RawSourceRef;
-use fsl_foundation::{Code, IdentityLimits, Setting, SettingLimits, Span};
+use fsl_foundation::{Code, Setting, SettingLimits, Span};
 use ix_trace_rs::implements;
 
 use super::check::{
@@ -1558,7 +1559,7 @@ fn source_name_collisions(
             selections
                 .profiles
                 .iter()
-                .map(|selection| (selection.alias.as_str(), selection.span)),
+                .map(|selection| (selection.selection.alias.as_str(), selection.span)),
         )
         .chain(
             selections
@@ -5006,7 +5007,7 @@ impl PackageDeclarations {
             selections
                 .profiles
                 .iter()
-                .map(|profile| (profile.alias.as_str(), profile.span, None))
+                .map(|profile| (profile.selection.alias.as_str(), profile.span, None))
                 .chain(
                     selections
                         .imports
@@ -5095,7 +5096,7 @@ impl PackageDeclarations {
             if !selections
                 .profiles
                 .iter()
-                .any(|profile| profile.alias == using.alias)
+                .any(|profile| profile.selection.alias == using.alias)
             {
                 errors.push(AssemblyError {
                     cause: AssemblyCause::UndeclaredAlias {
@@ -5112,7 +5113,7 @@ impl PackageDeclarations {
             if !selections
                 .profiles
                 .iter()
-                .any(|profile| profile.alias == using.alias)
+                .any(|profile| profile.selection.alias == using.alias)
             {
                 errors.push(AssemblyError {
                     cause: AssemblyCause::UndeclaredAlias {
@@ -5128,7 +5129,7 @@ impl PackageDeclarations {
             if !selections
                 .profiles
                 .iter()
-                .any(|profile| profile.alias == abstraction.profile.alias)
+                .any(|profile| profile.selection.alias == abstraction.profile.alias)
             {
                 errors.push(AssemblyError {
                     cause: AssemblyCause::UndeclaredAlias {
@@ -5161,16 +5162,16 @@ impl PackageDeclarations {
                 match selections
                     .profiles
                     .iter()
-                    .find(|profile| profile.alias == using.alias)
+                    .find(|profile| profile.selection.alias == using.alias)
                 {
                     Some(profile) => {
-                        if super::integer_division_role(&profile.identity).is_some() {
+                        if super::integer_division_role(&profile.selection.identity).is_some() {
                             errors.push(AssemblyError {
                                 span: using.span,
                                 cause: AssemblyCause::Profile(Box::new(super::ProfileRefusal {
                                     alias: using.alias.clone(),
                                     identity_span: using.span,
-                                    selected: profile.identity.clone(),
+                                    selected: profile.selection.identity.clone(),
                                     required_role: crate::value::definition::DefinitionRole::Root,
                                     root: crate::value::definition::DefinitionRole::Root
                                         .reference(),
@@ -5181,7 +5182,8 @@ impl PackageDeclarations {
                         }
                         function_selections.insert(index, profile.clone());
                         // FR-110 "Layer selection".
-                        if let Some(layer) = HeaderLayer::from_identity(&profile.identity) {
+                        if let Some(layer) = HeaderLayer::from_identity(&profile.selection.identity)
+                        {
                             let selected_admission =
                                 LayerAdmission::new(layer, &predicates, selects_model);
                             if selects_model && selected_admission.body_needs_model_family(function)
@@ -5864,8 +5866,7 @@ impl PackageDeclarations {
             &predicates,
             &execution_points,
         );
-        let state_graph_claims =
-            state_graph_claims(unit.state_graph_claims, &resolve, &admitted, &predicates);
+        let state_graph_claims = state_graph_claims(unit.state_graph_claims, &resolve, &predicates);
         let operation_bodies = operation_bodies(unit.operation_bodies, &resolve, &predicates);
         let protocol_attempts = protocol_attempts(
             &unit.protocols,
@@ -5997,7 +5998,7 @@ impl PackageDeclarations {
         package.alias_names = selections
             .profiles
             .iter()
-            .map(|profile| (profile.alias.clone(), AliasKind::Profile))
+            .map(|profile| (profile.selection.alias.clone(), AliasKind::Profile))
             .chain(
                 selections
                     .models
@@ -6307,14 +6308,14 @@ impl PackageDeclarations {
         if let Some(definition) = selections
             .profiles
             .iter()
-            .find_map(|profile| super::profile::protocol_profile(&profile.identity))
+            .find_map(|profile| super::profile::protocol_profile(&profile.selection.identity))
         {
             package.protocol_profile = Some(definition);
         }
         package.header_layers = selections
             .profiles
             .iter()
-            .filter_map(|profile| HeaderLayer::from_identity(&profile.identity))
+            .filter_map(|profile| HeaderLayer::from_identity(&profile.selection.identity))
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
@@ -6362,9 +6363,11 @@ impl PackageDeclarations {
             .profiles
             .iter()
             .map(|profile| super::temporal_clause::TemporalSelection {
-                profile: super::profile::TemporalProfile::from_identity(&profile.identity),
-                identity: profile.identity.clone(),
-                alias: profile.alias.clone(),
+                profile: super::profile::TemporalProfile::from_identity(
+                    &profile.selection.identity,
+                ),
+                identity: profile.selection.identity.clone(),
+                alias: profile.selection.alias.clone(),
                 span: profile.span,
             })
             .collect();
@@ -6386,7 +6389,7 @@ impl PackageDeclarations {
 struct Resolve<'a> {
     source: &'a RawSourceRef,
     source_owners: &'a BTreeMap<String, RawSourceRef>,
-    profiles: &'a [fsl_foundation::selection::ProfileSelection],
+    profiles: &'a [fsl_foundation::selection::AuthoredProfileSelection],
     /// The package-owned type names each unit's model aliases spell.
     spellings: &'a ModelSpellings,
     types: &'a TypeEnvironment,
@@ -6425,7 +6428,7 @@ fn state_clauses(
         let error = |cause, span| AssemblyError { cause, span };
         let selection = profiles
             .iter()
-            .find(|profile| profile.alias == form.profile.alias)
+            .find(|profile| profile.selection.alias == form.profile.alias)
             .cloned();
         match &selection {
             None => errors.push(error(
@@ -6436,7 +6439,7 @@ fn state_clauses(
             )),
             // FR-110 "Layer selection".
             Some(selection) => {
-                if let Some(layer) = HeaderLayer::from_identity(&selection.identity) {
+                if let Some(layer) = HeaderLayer::from_identity(&selection.selection.identity) {
                     errors.extend(
                         LayerAdmission::new(layer, predicates, selects_model).state_clause(&form),
                     );
@@ -6590,7 +6593,7 @@ fn refinement_declarations(
         let selection = resolve
             .profiles
             .iter()
-            .find(|profile| profile.alias == form.profile.alias)
+            .find(|profile| profile.selection.alias == form.profile.alias)
             .cloned();
         match selection {
             Some(selection) => declarations.push(super::RefinementDeclaration { form, selection }),
@@ -6621,7 +6624,7 @@ fn hybrid_declarations(
         let selection = resolve
             .profiles
             .iter()
-            .find(|profile| profile.alias == form.profile.alias)
+            .find(|profile| profile.selection.alias == form.profile.alias)
             .cloned();
         match selection {
             Some(selection) => declarations.push(super::HybridDeclaration { form, selection }),
@@ -6671,7 +6674,7 @@ fn hybrid_claims(
         let selection = resolve
             .profiles
             .iter()
-            .find(|profile| profile.alias == clause.form.profile.alias)
+            .find(|profile| profile.selection.alias == clause.form.profile.alias)
             .cloned();
         match selection {
             Some(selection) => claims.push(super::HybridClaimDeclaration {
@@ -6696,20 +6699,20 @@ fn hybrid_claims(
 
 /// FR-165 "Forms": each state-graph claim's `using` alias resolved to one of
 /// the unit's profile selections and its `over` type to an object type of an
-/// admitted domain package, whose population must be exactly one or none. A
-/// predicate form outside the selected layer's admitted set refuses as a
-/// state clause body's does (FR-110).
+/// admitted domain package. The claim names no context population, so any
+/// number of populations may overlap the type, and a request's universes
+/// instantiate it (FR-125). A predicate form outside the selected layer's
+/// admitted set refuses as a state clause body's does (FR-110).
+#[implements("FR-165-AC-8")]
 fn state_graph_claims(
     forms: Vec<fsl_forms::StateGraphClaimForm>,
     resolve: &Resolve<'_>,
-    models: &[AdmittedModel],
     predicates: &BTreeSet<&str>,
 ) -> Result<Vec<StateGraphDeclaration>, AssemblyRefusal> {
     let Resolve {
         source_owners,
         profiles,
         spellings,
-        types,
         ..
     } = *resolve;
     let mut errors = Vec::new();
@@ -6731,7 +6734,7 @@ fn state_graph_claims(
         names.insert(form.name.name.clone(), form.name.span);
         let selection = profiles
             .iter()
-            .find(|profile| profile.alias == form.profile.alias)
+            .find(|profile| profile.selection.alias == form.profile.alias)
             .cloned();
         match &selection {
             None => errors.push(error(
@@ -6741,7 +6744,7 @@ fn state_graph_claims(
                 form.profile.span,
             )),
             Some(selection) => {
-                if let Some(layer) = HeaderLayer::from_identity(&selection.identity) {
+                if let Some(layer) = HeaderLayer::from_identity(&selection.selection.identity) {
                     errors.extend(
                         LayerAdmission::new(layer, predicates, selects_model)
                             .state_graph_claim(&form),
@@ -6749,8 +6752,8 @@ fn state_graph_claims(
                 }
             }
         }
-        let (context, context_population) = match &form.over {
-            None => (None, None),
+        let context = match &form.over {
+            None => None,
             Some(over_parameter) => {
                 let over = &over_parameter.value_type;
                 let TypeFormHead::Name(name) = &over.head else {
@@ -6773,20 +6776,7 @@ fn state_graph_claims(
                     ));
                     continue;
                 };
-                let context_population = match population_of(models, context.clone(), types) {
-                    Ok(domain) => domain,
-                    Err(populations) => {
-                        errors.push(error(
-                            AssemblyCause::AmbiguousPopulation {
-                                context: name.name.clone(),
-                                populations,
-                            },
-                            over.span,
-                        ));
-                        continue;
-                    }
-                };
-                (Some(context), context_population)
+                Some(context)
             }
         };
         let Some(selection) = selection else {
@@ -6797,7 +6787,6 @@ fn state_graph_claims(
             form,
             selection,
             context,
-            context_population,
         });
     }
     if errors.is_empty() {
@@ -6830,7 +6819,7 @@ fn terminal_declarations(
         let error = |cause, span| AssemblyError { cause, span };
         let selection = profiles
             .iter()
-            .find(|profile| profile.alias == form.profile.alias)
+            .find(|profile| profile.selection.alias == form.profile.alias)
             .cloned();
         if selection.is_none() {
             errors.push(error(
@@ -7186,7 +7175,7 @@ fn operation_bodies(
         let error = |cause, span| AssemblyError { cause, span };
         let selection = profiles
             .iter()
-            .find(|profile| profile.alias == form.profile.alias)
+            .find(|profile| profile.selection.alias == form.profile.alias)
             .cloned();
         match &selection {
             None => errors.push(error(
@@ -7197,7 +7186,7 @@ fn operation_bodies(
             )),
             // FR-110 "Layer selection".
             Some(selection) => {
-                if let Some(layer) = HeaderLayer::from_identity(&selection.identity) {
+                if let Some(layer) = HeaderLayer::from_identity(&selection.selection.identity) {
                     errors.extend(
                         LayerAdmission::new(layer, predicates, selects_model).operation_body(&form),
                     );

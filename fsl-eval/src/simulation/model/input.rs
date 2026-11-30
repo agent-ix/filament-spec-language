@@ -267,7 +267,8 @@ impl<'a> ModelCheckInput<'a> {
                         )
                     }),
                     observation: clause.observation(),
-                    invariant: clause.kind() == fsl_semantics::source::StateClauseKind::Invariant,
+                    invariant: clause.kind()
+                        == filament_semantic_value::temporal::StateClauseKind::Invariant,
                 })
                 .collect(),
             terminals: fsl_package::resolve_terminals(package).map(|terminals| {
@@ -768,7 +769,7 @@ impl<'p> PackageModelInput<'p> {
                     "claim-node-has-a-structural-key",
                 ))
             })?;
-            let occurrence = fsl_foundation::source::provenance::OccurrenceKey::new(
+            let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
                 node,
                 filament_exact::Origin::new(
                     filament_exact::Role::new("claim"),
@@ -894,7 +895,7 @@ impl<'p> PackageModelInput<'p> {
     /// (`profile`, `capture`) before any engine runs.
     pub fn temporal_clause(
         &self,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
         position_limit: u64,
     ) -> Result<CheckedTemporalClause, PendingClauseForm> {
         self.temporal_clause_with_source(claim, position_limit)
@@ -963,7 +964,7 @@ impl<'p> PackageModelInput<'p> {
     /// interval facts.
     pub fn temporal_run_clause(
         &self,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
         position_limit: u64,
     ) -> Result<CheckedTemporalClause, PendingClauseForm> {
         self.temporal_run_clause_with_source(claim, position_limit)
@@ -1016,7 +1017,7 @@ impl<'p> PackageModelInput<'p> {
     #[implements("FR-172-AC-10")]
     pub fn hyper_clause(
         &self,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
         position_limit: u64,
     ) -> Result<filament_checked::model::hyper::CheckedHyperClause, PendingClauseForm> {
         let mut form = self
@@ -1066,7 +1067,7 @@ impl<'p> PackageModelInput<'p> {
     /// FR-940 "Package form of a state-graph claim": the state-graph claim
     /// declared at the `claim` occurrence `claim`, read from the package's
     /// nodes ([`BarePackage::state_graph_claim_form`]) and rebuilt as S3
-    /// builds it ([`CheckedStateGraphClaim::of_package_form`]) within S3's
+    /// builds it (`CheckedStateGraphClaim::of_package_form`) within S3's
     /// domain `position_limit`. Its predicates are evaluated through the
     /// evaluator port ([`ModelEvaluator::evaluate_state_graph_predicate`]).
     ///
@@ -1076,7 +1077,7 @@ impl<'p> PackageModelInput<'p> {
     /// whose facts do not rebuild it.
     pub fn state_graph_claim(
         &self,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
         position_limit: u64,
     ) -> Result<fsl_semantics::source::CheckedStateGraphClaim, PendingClauseForm> {
         let form = if self.time_sources.is_empty() {
@@ -1285,7 +1286,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     /// An unresolved claim or an inconsistent predicate projection.
     fn evaluate_probability_predicate(
         &self,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
         predicate: &NodeKey,
         types: &filament_semantic_value::declaration::TypeEnvironment,
         objects: &ObjectEnvironment,
@@ -1298,7 +1299,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     /// claim against its root and declaration metadata before evaluating it.
     fn package_state_graph_form(
         &self,
-        _claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        _claim: &filament_semantic_value::provenance::OccurrenceKey,
     ) -> Option<fsl_semantics::source::PackageStateGraphForm> {
         None
     }
@@ -1575,8 +1576,8 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     )]
     fn evaluate_state_graph_predicate(
         &self,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
-        role: fsl_semantics::source::PredicateRole,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        role: fsl_semantics::check::PredicateRole,
         types: &filament_semantic_value::declaration::TypeEnvironment,
         current: &ObjectEnvironment,
         over: Option<ObjectReference>,
@@ -1595,8 +1596,8 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     fn state_graph_reads(
         &self,
         model: &StateModel,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
-        role: fsl_semantics::source::PredicateRole,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        role: fsl_semantics::check::PredicateRole,
     ) -> Result<BodyReads, FootprintRefusal>;
 
     /// [`Self::evaluate_state_graph_predicate`] for an instance whose key
@@ -1612,8 +1613,8 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     )]
     fn evaluate_state_graph_predicate_at_absent_key(
         &self,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
-        role: fsl_semantics::source::PredicateRole,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        role: fsl_semantics::check::PredicateRole,
         types: &filament_semantic_value::declaration::TypeEnvironment,
         current: &ObjectEnvironment,
         key: ObjectReference,
@@ -2019,7 +2020,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
 impl ModelEvaluator for CheckedPackage {
     fn evaluate_probability_predicate(
         &self,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
         _predicate: &NodeKey,
         _types: &filament_semantic_value::declaration::TypeEnvironment,
         objects: &ObjectEnvironment,
@@ -2307,8 +2308,8 @@ impl ModelEvaluator for CheckedPackage {
     fn state_graph_reads(
         &self,
         model: &StateModel,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
-        role: fsl_semantics::source::PredicateRole,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        role: fsl_semantics::check::PredicateRole,
     ) -> Result<BodyReads, FootprintRefusal> {
         let body =
             source_predicate(self, claim, role).map_err(|_| FootprintRefusal::Unresolved {
@@ -2328,8 +2329,8 @@ impl ModelEvaluator for CheckedPackage {
 
     fn evaluate_state_graph_predicate(
         &self,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
-        role: fsl_semantics::source::PredicateRole,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        role: fsl_semantics::check::PredicateRole,
         _types: &filament_semantic_value::declaration::TypeEnvironment,
         current: &ObjectEnvironment,
         over: Option<ObjectReference>,
@@ -2342,8 +2343,8 @@ impl ModelEvaluator for CheckedPackage {
 
     fn evaluate_state_graph_predicate_at_absent_key(
         &self,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
-        role: fsl_semantics::source::PredicateRole,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        role: fsl_semantics::check::PredicateRole,
         _types: &filament_semantic_value::declaration::TypeEnvironment,
         current: &ObjectEnvironment,
         key: ObjectReference,
@@ -2633,7 +2634,7 @@ impl ModelEvaluator for BarePackage<'_> {
     #[implements("FR-940-AC-39")]
     fn evaluate_probability_predicate(
         &self,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
         predicate: &NodeKey,
         types: &filament_semantic_value::declaration::TypeEnvironment,
         objects: &ObjectEnvironment,
@@ -2647,7 +2648,7 @@ impl ModelEvaluator for BarePackage<'_> {
 
     fn package_state_graph_form(
         &self,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
     ) -> Option<fsl_semantics::source::PackageStateGraphForm> {
         self.state_graph_claim_form(claim).ok()
     }
@@ -3011,8 +3012,8 @@ impl ModelEvaluator for BarePackage<'_> {
     fn state_graph_reads(
         &self,
         model: &StateModel,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
-        role: fsl_semantics::source::PredicateRole,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        role: fsl_semantics::check::PredicateRole,
     ) -> Result<BodyReads, FootprintRefusal> {
         let unresolved = || FootprintRefusal::Unresolved {
             what: "state-graph predicate",
@@ -3033,8 +3034,8 @@ impl ModelEvaluator for BarePackage<'_> {
     #[implements("FR-940-AC-39")]
     fn evaluate_state_graph_predicate(
         &self,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
-        role: fsl_semantics::source::PredicateRole,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        role: fsl_semantics::check::PredicateRole,
         types: &filament_semantic_value::declaration::TypeEnvironment,
         current: &ObjectEnvironment,
         over: Option<ObjectReference>,
@@ -3052,8 +3053,8 @@ impl ModelEvaluator for BarePackage<'_> {
 
     fn evaluate_state_graph_predicate_at_absent_key(
         &self,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
-        role: fsl_semantics::source::PredicateRole,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        role: fsl_semantics::check::PredicateRole,
         types: &filament_semantic_value::declaration::TypeEnvironment,
         current: &ObjectEnvironment,
         key: ObjectReference,
@@ -3567,10 +3568,10 @@ fn package_footprint(
 /// at `claim`: a written one, which the port evaluates.
 fn source_predicate<'p>(
     package: &'p CheckedPackage,
-    claim: &fsl_foundation::source::provenance::OccurrenceKey,
-    role: fsl_semantics::source::PredicateRole,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+    role: fsl_semantics::check::PredicateRole,
 ) -> Result<&'p fsl_semantics::source::CheckedPredicateBody, InternalFault> {
-    use fsl_semantics::source::{CheckedStatePredicate, PredicateRole, StateGraphForm};
+    use fsl_semantics::source::{CheckedStatePredicate, StateGraphForm};
     let fault = |cause: &'static str| InternalFault::new("FR-940", cause);
     let claim = package
         .graph()

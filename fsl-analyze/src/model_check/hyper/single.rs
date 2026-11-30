@@ -44,6 +44,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::{Cancel, Meter, ScalarLimits};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::fairness::{
     analyze, check_loop, Analysis, EdgeLabel, FairnessError, Graph, Identity, LassoFairness,
@@ -57,7 +58,6 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{check_model_bounds, ModelSimState, ModelSystem, WalkMemo};
 use fsl_eval::simulation::{Limit, Outcome, SampleProvenance, StopReason, TransitionSystem};
 use fsl_eval::temporal::{evaluate_tuple, ComponentTrace, TemporalOutcome};
-use fsl_foundation::IdentityLimits;
 use fsl_replay::{
     ExistentialInstanceOutcome, ExistentialOutcome, IncompleteCause, LassoWitness, ModelCheckLimit,
     ModelCheckLimits, ModelLasso, ModelPath, ModelStep, OpenCause, ReachedLimit, RunEnd, RunStats,
@@ -222,6 +222,14 @@ struct Product<'x, 'a> {
     horizon_cut: bool,
 }
 
+impl Product<'_, '_> {
+    fn state_at(&self, id: ProductStateId) -> Result<HyperState, ModelCheckRefusal> {
+        self.graph.state_at(&self.product, id).map_err(|error| {
+            error.model_refusal(filament_semantic_value::identity_limits::IdentityLimits::default())
+        })
+    }
+}
+
 /// The exploration of one instance: its product, or why it has none.
 enum Explored<'x, 'a> {
     /// The run stopped before it had a graph.
@@ -305,7 +313,7 @@ impl<'a> Run<'_, 'a> {
                         .iter()
                         .map(|state| {
                             self.system
-                                .state_key(state, fsl_foundation::IdentityLimits::default())
+                                .state_key(state, filament_semantic_value::identity_limits::IdentityLimits::default())
                                 .map(|(bytes, _)| {
                                     fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
                                 })
@@ -316,7 +324,7 @@ impl<'a> Run<'_, 'a> {
                         run: self,
                         product,
                         end,
-                        open: Self::open_states(product),
+                        open: Self::open_states(product)?,
                         initials,
                     }
                     .decide(&sampled.witnesses)?
@@ -330,11 +338,12 @@ impl<'a> Run<'_, 'a> {
                     .graph
                     .states()
                     .iter()
-                    .map(|member| {
-                        let key =
-                            fsl_replay::product_state_key(&product.product.key(&member.state))
-                                .map_err(|_| fault("HP-5-certificate-key"))?;
-                        Ok((key, member.state.clone(), member.findings.clone()))
+                    .enumerate()
+                    .map(|(index, member)| {
+                        let state = product.state_at(ProductStateId(index))?;
+                        let key = fsl_replay::product_state_key(&product.product.key(&state))
+                            .map_err(|_| fault("HP-5-certificate-key"))?;
+                        Ok((key, state.property, member.findings.clone()))
                     })
                     .collect::<Result<Vec<_>, ModelCheckRefusal>>()?;
                 let edges = product
@@ -453,7 +462,7 @@ impl<'a> Run<'_, 'a> {
     /// Walk `trace` from `initial` to its first revisit of a state.
     fn walk(
         &self,
-        sampler: &fsl_foundation::selection::DefinitionRef,
+        sampler: &filament_semantic_value::selection::DefinitionRef,
         initial: usize,
         trace: u64,
     ) -> Result<Result<Walked, Halt>, ModelCheckRefusal> {
@@ -477,10 +486,10 @@ impl<'a> Run<'_, 'a> {
                     stop = Some(Ok(halt));
                     return true;
                 }
-                let key = match self
-                    .system
-                    .state_key(state, fsl_foundation::IdentityLimits::default())
-                {
+                let key = match self.system.state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                ) {
                     Ok((key, _)) => key,
                     Err(refusal) => {
                         stop = Some(Err(ModelCheckRefusal::Encoding(refusal)));
@@ -820,11 +829,13 @@ impl<'a> Run<'_, 'a> {
     }
 
     /// The product states the run did not fully expand (ADR-022 GM-6).
-    fn open_states(product: &Product<'_, '_>) -> BTreeMap<ProductStateId, OpenCause> {
+    fn open_states(
+        product: &Product<'_, '_>,
+    ) -> Result<BTreeMap<ProductStateId, OpenCause>, ModelCheckRefusal> {
         let mut open = BTreeMap::new();
         for (index, state) in product.graph.states().iter().enumerate() {
             let id = ProductStateId(index);
-            if matches!(state.state.property, Property::Undefined { .. }) {
+            if matches!(product.state_at(id)?.property, Property::Undefined { .. }) {
                 // The first position it reads is undefined: nothing follows.
                 continue;
             }
@@ -843,7 +854,7 @@ impl<'a> Run<'_, 'a> {
                 open.insert(id, OpenCause::UndecidedSuccessor);
             }
         }
-        open
+        Ok(open)
     }
 
     /// The outcome of a run that has no graph to decide from: a witness for
@@ -899,8 +910,13 @@ impl<'a> Decision<'_, '_, 'a> {
             match self.lasso(&fair, &analyses, &part, initial)? {
                 Ok(Some(witness)) => *slot = Some(witness),
                 Ok(None) => {
-                    let closed = !part.roots.is_empty()
-                        && part.members.iter().all(|id| self.closed_for_trap(*id));
+                    let mut closed = !part.roots.is_empty();
+                    for id in &part.members {
+                        if !self.closed_for_trap(*id)? {
+                            closed = false;
+                            break;
+                        }
+                    }
                     if closed && trap.is_none() {
                         let rank = part.roots.first().map_or(0, |root| root.index());
                         trap = Some((initial, rank));
@@ -917,10 +933,17 @@ impl<'a> Decision<'_, '_, 'a> {
         // The first product state in discovery order with an undefined
         // letter or an undefined contract conjunction; at one state the
         // letter, read first, comes before the contract (ADR-018 UE-4, UE-6).
-        let undefined = graph.states().iter().position(|state| {
-            matches!(state.state.property, Property::Undefined { .. })
-                || Self::undefined_contract_of(&state.findings).is_some()
-        });
+        let mut undefined = None;
+        for (index, state) in graph.states().iter().enumerate() {
+            if matches!(
+                self.product.state_at(ProductStateId(index))?.property,
+                Property::Undefined { .. }
+            ) || Self::undefined_contract_of(&state.findings).is_some()
+            {
+                undefined = Some(index);
+                break;
+            }
+        }
         match (undefined, trap) {
             (Some(at), Some((_, rank))) if at <= rank => self.undefined(ProductStateId(at)),
             (Some(at), None) => self.undefined(ProductStateId(at)),
@@ -965,15 +988,17 @@ impl<'a> Decision<'_, '_, 'a> {
         &self,
         id: ProductStateId,
     ) -> Result<fsl_eval::simulation::StateKey, ModelCheckRefusal> {
-        let state = self
-            .product
-            .graph
-            .state(id)
-            .and_then(|state| state.state.components.first())
+        let rebuilt = self.product.state_at(id)?;
+        let state = rebuilt
+            .components
+            .first()
             .ok_or_else(|| fault("a-product-state-has-its-component"))?;
         self.run
             .system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map(|(bytes, _)| fsl_eval::simulation::StateKey::from_canonical_bytes(bytes))
             .map_err(ModelCheckRefusal::Encoding)
     }
@@ -1099,18 +1124,24 @@ impl<'a> Decision<'_, '_, 'a> {
         let automaton = self.product.product.automaton();
         let count = automaton.acceptance_set_count();
         let accepting = |set: Option<usize>| -> Result<Vec<Vertex>, ModelCheckRefusal> {
-            graph
-                .states()
-                .iter()
-                .enumerate()
-                .filter(|(_, state)| match (&state.state.property, set) {
+            let mut members = Vec::new();
+            for (index, _) in graph.states().iter().enumerate() {
+                let state = self.product.state_at(ProductStateId(index))?;
+                let accepts = match (&state.property, set) {
                     (Property::After(at), Some(set)) => automaton.is_accepting_in(set, *at),
                     (Property::After(_), None) => true,
                     _ => false,
-                })
-                .map(|(index, _)| vertices.get(index).copied())
-                .collect::<Option<Vec<_>>>()
-                .ok_or_else(|| fault("a-member-is-a-vertex"))
+                };
+                if accepts {
+                    members.push(
+                        vertices
+                            .get(index)
+                            .copied()
+                            .ok_or_else(|| fault("a-member-is-a-vertex"))?,
+                    );
+                }
+            }
+            Ok(members)
         };
         let sets: Vec<Vec<Vertex>> = if count == 0 {
             vec![accepting(None)?]
@@ -1271,14 +1302,15 @@ impl<'a> Decision<'_, '_, 'a> {
     /// without is never read as a disabled step (ADR-018 UE-6). It stays
     /// open for `Witnessed`, which also needs every letter beyond it.
     #[implements("FR-181-AC-13")]
-    fn closed_for_trap(&self, id: ProductStateId) -> bool {
-        match self.open.get(&id) {
+    fn closed_for_trap(&self, id: ProductStateId) -> Result<bool, ModelCheckRefusal> {
+        Ok(match self.open.get(&id) {
             None => true,
             Some(OpenCause::UndecidedSuccessor) => false,
-            Some(_) => self.product.graph.state(id).is_some_and(|member| {
-                member.state.property == Property::Dead && !member.state.has_unknown_successors()
-            }),
-        }
+            Some(_) => {
+                let state = self.product.state_at(id)?;
+                state.property == Property::Dead && !state.has_unknown_successors()
+            }
+        })
     }
 
     /// The `Undefined` outcome for the product state `at`, whose letter has no
@@ -1286,19 +1318,20 @@ impl<'a> Decision<'_, '_, 'a> {
     /// naming its position, and the evaluator's cause.
     fn undefined(&self, at: ProductStateId) -> Result<ExistentialOutcome, ModelCheckRefusal> {
         let graph = &self.product.graph;
-        let Some(state) = graph.state(at) else {
+        let Some(node) = graph.state(at) else {
             return Err(fault("an-undefined-state-is-retained"));
         };
-        let (locus, transition, cause) = match &state.state.property {
+        let state = self.product.state_at(at)?;
+        let (locus, transition, cause) = match &state.property {
             Property::Undefined { atom, cause, .. } => (
-                UndefinedLocus::Atom(fsl_semantics::check::FormulaNodeId::from_arena_index(
+                UndefinedLocus::Atom(fsl_semantics::source::FormulaNodeId::from_arena_index(
                     atom.index(),
                 )),
                 None,
                 cause.clone(),
             ),
             _ => {
-                let Some(contract) = Self::undefined_contract_of(&state.findings) else {
+                let Some(contract) = Self::undefined_contract_of(&node.findings) else {
                     return Err(fault("an-undefined-state-is-undefined"));
                 };
                 (

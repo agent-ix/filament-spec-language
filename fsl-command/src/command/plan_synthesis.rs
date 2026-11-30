@@ -131,6 +131,7 @@ fn objective(checked: &CheckedSynthesis) -> PlanObjective {
 #[implements(
     "FR-1012-AC-12",
     "FR-1012-AC-13",
+    "FR-1012-AC-14",
     "FR-1013-AC-3",
     "FR-569-AC-9",
     "FR-480-AC-2"
@@ -364,7 +365,7 @@ pub(super) fn run(
         }
     }
     let mut rules = SourcePlan::new(package, checked, &system, policies, limits)
-        .map_err(|error| source_failure(error, package, intake))?;
+        .map_err(|error| source_failure(error, initial, package, intake))?;
     let cancel = Cancel::new();
     system.cancel_plan_with(&cancel);
     let deadline = request
@@ -421,6 +422,7 @@ fn scalar_limits(
 /// location; every other source-plan error retains its request refusal.
 fn source_failure(
     error: PlanSourceError,
+    initial: &str,
     package: &CheckedPackage,
     intake: &Intake<'_>,
 ) -> RunCause {
@@ -429,6 +431,17 @@ fn source_failure(
         | PlanSourceError::UnsupportedForm { location, .. } => location,
         PlanSourceError::NotAPlan(_) | PlanSourceError::UnknownOperation(_) => {
             return method_failure(&error.to_string());
+        }
+        PlanSourceError::ConflictingIdentity(conflict) => {
+            return match conflict.admission_failure() {
+                fsl_semantics::model::observation::AdmissionFailure::Refused(record) => {
+                    RunCause::SynthesisSnapshot {
+                        file: initial.to_owned(),
+                        record,
+                    }
+                }
+                _ => method_failure("a conflicting identity was not an admission refusal"),
+            };
         }
     };
     let broken = || RunCause::SynthesisRequest {

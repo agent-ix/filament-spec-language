@@ -9,7 +9,7 @@
 //! kind's FR-290 kind group or of FSL's `FamilyKind` (FR-507): this module
 //! takes no [`Capability`].
 
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
 use fsl_route::request::ItemKind;
 use fsl_semantics::check::{Capability, DeclarationFamily, NodeTag};

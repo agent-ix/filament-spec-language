@@ -14,10 +14,11 @@
 
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_semantics::check::CheckedOperationFrame;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::observation::{DocumentRef, FrameWitness, Provisions};
+use fsl_semantics::source::CheckedOperationFrame;
+use fsl_semantics::CheckedGraph;
 use fsl_semantics::CheckedGraph;
 
 use super::{

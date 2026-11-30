@@ -29,6 +29,7 @@ use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::EnvironmentFailure;
 use filament_semantic_value::location::ExpressionLocation as Location;
+use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::{
     SuppliedCause, SuppliedFailure, SuppliedRun, SuppliedStop, UnsupportedHelperStop,
 };
@@ -36,7 +37,6 @@ use fsl_eval::temporal::{evaluate_observed, TemporalPosition, TemporalRefusal, T
 use fsl_eval::value::{
     input_refusal_code, supplied_stop_cause, supplied_stop_code, CheckedPackageEvaluation,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{Capability, CheckedInterval};
@@ -72,7 +72,7 @@ use crate::witness::{
 use argument::Stopped;
 use filament_exact::Identifier;
 use filament_semantic_value::catalog::Category;
-use fsl_forms::StateClauseKind;
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::Setting;
 use fsl_package::ObligationIdentity;
 use fsl_semantics::model::observation::{
@@ -200,8 +200,9 @@ pub enum ReplayRefusal {
     /// not allocate (`resource_exhausted`).
     #[error("the package bytes cannot be read: {0}")]
     PackageRead(PackageReadRefusal),
-    /// The catalog-bound package reader refused a lock selection and its
-    /// typed cause or pointer must survive replay's package route.
+    /// The catalog-bound package reader refused the package, a lock
+    /// selection or a dependency cycle among them, and its typed cause and
+    /// pointer must survive replay's package route.
     #[error(
         "catalog-bound package admission refused: {cause} at {pointer}",
         cause = .0.catalog_cause(),
@@ -1396,7 +1397,6 @@ pub fn replay_with_cancel(
 
 /// [`replay_with_cancel`] with explicit clock configurations for checked
 /// temporal clauses.
-#[deny(clippy::wildcard_enum_match_arm)]
 pub fn replay_with_cancel_and_temporal_selections(
     wire: ReplayRequestWire,
     temporal_selections: &[fsl_package::TemporalClockSelection],
@@ -1470,6 +1470,8 @@ impl ParseCallCounter for CallerParseCallCounter<'_> {
     }
 }
 
+#[deny(clippy::wildcard_enum_match_arm)]
+#[implements("FR-063-AC-7")]
 fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
     wire: ReplayRequestWire,
     temporal_selections: &[fsl_package::TemporalClockSelection],

@@ -11,6 +11,7 @@
 
 use std::collections::BTreeSet;
 
+use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::temporal::{
     CheckedFormula, CheckedInterval, FormulaNode, FormulaNodeId,
 };
@@ -18,7 +19,6 @@ use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::bound::TemporalUpper;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::source::CheckedHyperClause;
 use ix_trace_rs::implements;
 
 use crate::hyper::seam::{
@@ -275,7 +275,10 @@ pub fn closed_executions(
             let mut keyed = Vec::with_capacity(successors.len());
             for (transition, next) in successors {
                 let (key, post_state) = system
-                    .state_key(&next, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        &next,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .map_err(ClosedStop::Encoding)?;
                 let order = system
                     .transition_key(&transition)
@@ -345,7 +348,10 @@ pub fn shortest_undefined(
     let mut levels: Vec<Vec<usize>> = vec![Vec::new()];
     for (initial, state) in system.initial().into_iter().enumerate() {
         let (key, _) = system
-            .state_key(&state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(ClosedStop::Encoding)?;
         if let Some(level) = levels.first_mut() {
             level.push(nodes.len());
@@ -415,7 +421,10 @@ pub fn shortest_undefined(
             let mut keyed = Vec::with_capacity(expansion.successors.len());
             for (transition, next) in expansion.successors {
                 let (key, post_state) = system
-                    .state_key(&next, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        &next,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .map_err(ClosedStop::Encoding)?;
                 let order = system
                     .transition_key(&transition)
@@ -993,7 +1002,10 @@ pub fn closed_state_key(
         return Ok(None);
     };
     system
-        .state_key(state, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map(|(_, key)| Some(key))
 }
 

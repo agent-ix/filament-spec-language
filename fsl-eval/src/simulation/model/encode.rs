@@ -1227,7 +1227,7 @@ pub struct RunValueContext<'a> {
     enums: &'a [EnumBinding],
     variants: &'a [VariantTypeDeclaration],
     enum_members: Option<&'a filament_semantic_value::enumeration::EnumMemberIndex>,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
 }
 
 impl<'a> RunValueContext<'a> {
@@ -1237,7 +1237,7 @@ impl<'a> RunValueContext<'a> {
         enums: &'a [EnumBinding],
         variants: &'a [VariantTypeDeclaration],
         enum_members: Option<&'a filament_semantic_value::enumeration::EnumMemberIndex>,
-        identity: fsl_foundation::IdentityLimits,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Self {
         Self {
             types,

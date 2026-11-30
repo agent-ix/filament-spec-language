@@ -17,11 +17,12 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
     CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
 };
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_forms::{
     BinaryOperator, BuiltinType, DeclarationSpans, Expression, ExpressionSpans,
     FunctionDeclaration, TypeForm,
 };
-use fsl_foundation::source::provenance::{OccurrenceKey, RawSourceRef, SourceRegion};
+use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
 use fsl_semantics::check::wire_id::WireGraph;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::check::SemanticCheckRefusal;
@@ -238,7 +239,7 @@ fn graph_of_named(
     let mut declarations = PackageDeclarations::new(
         source(),
         package_name,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     declarations.functions = functions;
     declarations
@@ -275,8 +276,11 @@ fn tree() -> CheckedPackage {
         [],
     )
     .expect("FR-143 admits Tree");
-    let mut declarations =
-        PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source(),
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.types = types;
     CheckedPackage::link(
         declarations
@@ -1012,8 +1016,11 @@ pub(super) fn nodes(wire: &Value) -> &[Value] {
 #[test]
 fn a_function_identity_survives_emission_and_the_i2_read() {
     let checked = |functions| {
-        let mut declarations =
-            PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+        let mut declarations = PackageDeclarations::new(
+            source(),
+            "pkg",
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        );
         declarations.functions = functions;
         declarations
             .check(
@@ -1616,8 +1623,11 @@ fn declared_types(
     enums: Vec<fsl_semantics::check::EnumBinding>,
     functions: Vec<FunctionDeclaration>,
 ) -> CheckedPackage {
-    let mut declarations =
-        PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source(),
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.types = point_and_pair_types();
     declarations.enums = enums;
     declarations.functions = functions;
@@ -1777,8 +1787,11 @@ fn a_declared_name_segment_that_is_no_identifier_refuses_by_that_segment() {
         [],
     )
     .expect("the environment admits the shape");
-    let mut declarations =
-        PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source(),
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.types = types;
     let refusals = declarations
         .check(
@@ -2055,14 +2068,17 @@ fn a_recursion_group_holding_an_application_is_written() {
 #[trace("FR-093-AC-7", "TC-416")]
 #[test]
 fn an_empty_package_refuses_during_check() {
-    let refusals =
-        PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default())
-            .check(
-                CheckMode::Linked,
-                CheckingLimits::default(),
-                &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-            )
-            .expect_err("an empty package has no graph to emit");
+    let refusals = PackageDeclarations::new(
+        source(),
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    )
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+    )
+    .expect_err("an empty package has no graph to emit");
     assert!(matches!(
         refusals.as_slice(),
         [SemanticCheckRefusal { cause, .. }]
@@ -2460,7 +2476,7 @@ fn checked_call_package(functions: Vec<FunctionDeclaration>) -> fsl_semantics::C
     let mut declarations = PackageDeclarations::new(
         call_source(),
         "pkg",
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     declarations.functions = functions;
     declarations
@@ -2620,8 +2636,11 @@ fn generated_nodes_are_placed_at_their_enclosing_declaration() {
         fsl_foundation::SourceIdentity::new("a", "u"),
         INT_TEXT,
     );
-    let mut declarations =
-        PackageDeclarations::new(source, "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source,
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.functions = vec![inc_read_from_text()];
     let package = CheckedPackage::link(
         declarations
@@ -2839,8 +2858,11 @@ pub(super) fn q_and_t_package_over(
         None,
         Expression::binary(BinaryOperator::Equal, square(), square()),
     );
-    let mut declarations =
-        PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source(),
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.types = TypeEnvironment::default().with_units(units);
     declarations.aliases = vec![("Length".to_owned(), ValueType::Quantity(metre))];
     declarations.functions = vec![q, t()];

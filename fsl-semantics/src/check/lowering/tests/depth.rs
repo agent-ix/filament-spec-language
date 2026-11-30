@@ -103,7 +103,7 @@ pub(super) fn check_on_small_stack(
                 ..PackageDeclarations::new(
                     fixture_source(),
                     "fixture",
-                    fsl_foundation::IdentityLimits::default(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
                 )
             }
             .check(

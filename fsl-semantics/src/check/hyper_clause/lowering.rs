@@ -372,7 +372,7 @@ fn typer<'a>(
     bind_parameters(&mut typer, bound, location)?;
     typer.enter_state_clause(StateContext {
         parent_projections: BTreeMap::new(),
-        kind: fsl_forms::StateClauseKind::Invariant,
+        kind: filament_semantic_value::temporal::StateClauseKind::Invariant,
         operation: None,
         authored_operation: None,
         self_slot: NO_SLOT,

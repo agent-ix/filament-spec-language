@@ -4,10 +4,10 @@
 
 use filament_exact::Cancel;
 use filament_semantic_value::fairness::PropertyForm;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::manifest as en1;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest, SubjectContext};
 use fsl_eval::model_subject::ModelSubject;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_replay::{
     open_systems, replay_refinement_trace, settle_refinement_safety, ModelCheckLimits,
     RefinementFailure, SafetyOutcome, SimulationCertificateRequest, SubjectIdentity, TerminalValue,

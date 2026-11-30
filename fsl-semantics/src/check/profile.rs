@@ -12,7 +12,8 @@
 //! family's is [`TemporalProfile`]. Every other header profile reaches the
 //! `Value` table.
 
-use fsl_foundation::selection::{DefinitionRef, ProfileSelection};
+use filament_semantic_value::selection::DefinitionRef;
+use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::{Code, Span};
 use ix_trace_rs::implements;
 
@@ -233,7 +234,7 @@ pub fn integer_division_role(identity: &str) -> Option<DefinitionRole> {
 /// Compose a unit's header laws with an optional admitted caller law (FR-670).
 #[ix_trace_rs::string_edge]
 pub fn resolve_integer_division(
-    profiles: &[ProfileSelection],
+    profiles: &[AuthoredProfileSelection],
     supplied: Option<(
         filament_checked::integer_division::AdmittedIntegerDivision,
         &str,
@@ -242,14 +243,14 @@ pub fn resolve_integer_division(
 {
     let mut selected = supplied.map(|(law, _)| law);
     for profile in profiles {
-        let Some(role) = integer_division_role(&profile.identity) else {
+        let Some(role) = integer_division_role(&profile.selection.identity) else {
             continue;
         };
         let refusal = |cause, other| {
             Box::new(ProfileRefusal {
-                alias: profile.alias.clone(),
+                alias: profile.selection.alias.clone(),
                 identity_span: profile.identity_span,
-                selected: profile.identity.clone(),
+                selected: profile.selection.identity.clone(),
                 required_role: role,
                 root: other,
                 cause,
@@ -285,7 +286,7 @@ pub fn resolve_integer_division(
 /// definition is an extension selection (FR-110 "Extension selection"), not a
 /// refusal. The selections are returned in header source order, each once.
 pub fn resolve_profiles(
-    profiles: &[ProfileSelection],
+    profiles: &[AuthoredProfileSelection],
     extension_of: &dyn Fn(&str) -> Option<DefinitionRef>,
 ) -> Result<Vec<DefinitionRef>, Vec<ProfileRefusal>> {
     let root = DefinitionRole::Root.reference();
@@ -293,7 +294,7 @@ pub fn resolve_profiles(
     let refusals: Vec<ProfileRefusal> = profiles
         .iter()
         .filter_map(|profile| {
-            let selected = profile.identity.as_str();
+            let selected = profile.selection.identity.as_str();
             let cause = if HeaderLayer::from_identity(selected).is_some()
                 || protocol_profile(selected).is_some()
                 || TemporalProfile::from_identity(selected).is_some()
@@ -321,7 +322,7 @@ pub fn resolve_profiles(
             };
             Some(ProfileRefusal {
                 supplied_by: None,
-                alias: profile.alias.clone(),
+                alias: profile.selection.alias.clone(),
                 identity_span: profile.identity_span,
                 selected: selected.to_owned(),
                 required_role: DefinitionRole::Root,
@@ -348,9 +349,11 @@ mod tests {
     #[trace("FR-110-AC-1", "FR-110-AC-2")]
     #[test]
     fn unsupported_header_profile_message_names_binding_and_selection() {
-        let selection = |identity: &str| ProfileSelection {
-            alias: "v".to_owned(),
-            identity: identity.to_owned(),
+        let selection = |identity: &str| AuthoredProfileSelection {
+            selection: filament_semantic_value::selection::ProfileSelection {
+                alias: "v".to_owned(),
+                identity: identity.to_owned(),
+            },
             span: Span { start: 0, end: 0 },
             identity_span: Span { start: 0, end: 0 },
         };
@@ -379,9 +382,11 @@ mod tests {
     #[trace("FR-092-AC-18", "TC-1021")]
     #[test]
     fn the_protocol_profile_resolves_in_the_protocol_profile_set() {
-        let selection = |identity: &str| ProfileSelection {
-            alias: "p".to_owned(),
-            identity: identity.to_owned(),
+        let selection = |identity: &str| AuthoredProfileSelection {
+            selection: filament_semantic_value::selection::ProfileSelection {
+                alias: "p".to_owned(),
+                identity: identity.to_owned(),
+            },
             span: Span { start: 0, end: 0 },
             identity_span: Span { start: 0, end: 0 },
         };
@@ -391,14 +396,14 @@ mod tests {
             Ok(Vec::new())
         );
         assert_eq!(
-            protocol_profile(&protocol.identity),
+            protocol_profile(&protocol.selection.identity),
             Some(DefinitionReference {
                 authority: "agent-ix".to_owned(),
                 identity: "filament.protocol.finite-global/v1".to_owned(),
             })
         );
         let unknown = selection("filament.protocol.unknown/v1");
-        assert_eq!(protocol_profile(&unknown.identity), None);
+        assert_eq!(protocol_profile(&unknown.selection.identity), None);
         let refused =
             resolve_profiles(&[unknown], &|_| None).expect_err("an unknown profile refuses");
         assert_eq!(refused[0].cause, ProfileCause::UnsupportedSelection);
@@ -411,9 +416,11 @@ mod tests {
     #[trace("FR-110")]
     #[test]
     fn the_temporal_profiles_resolve_in_the_temporal_profile_set() {
-        let selection = |identity: &str| ProfileSelection {
-            alias: "t".to_owned(),
-            identity: identity.to_owned(),
+        let selection = |identity: &str| AuthoredProfileSelection {
+            selection: filament_semantic_value::selection::ProfileSelection {
+                alias: "t".to_owned(),
+                identity: identity.to_owned(),
+            },
             span: Span { start: 0, end: 0 },
             identity_span: Span { start: 0, end: 0 },
         };

@@ -63,8 +63,8 @@ pub(crate) fn fairness_constraints(
 
 /// The breadth-first tree path to `at`: the initial state it starts from and
 /// the edges that first discovered each state on the way.
-pub(super) fn tree_path<S, T, F>(
-    graph: &RetainedGraph<S, T, F>,
+pub(super) fn tree_path<S, T, F, R>(
+    graph: &RetainedGraph<S, T, F, R>,
     at: ProductStateId,
 ) -> (ProductStateId, Vec<&RetainedEdge<T>>) {
     let mut discovered_by: BTreeMap<ProductStateId, &RetainedEdge<T>> = BTreeMap::new();

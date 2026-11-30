@@ -319,7 +319,7 @@ fn a_mixed_package_routes_each_record_by_its_own_subject() {
     let graph = world.package.graph();
     let records = graph.requirements();
     let items = items_from_requirements(records, &registry(), None);
-    let route = |occurrence: &fsl_foundation::source::provenance::OccurrenceKey| {
+    let route = |occurrence: &filament_semantic_value::provenance::OccurrenceKey| {
         let dense = records
             .get(occurrence)
             .expect("its record")
@@ -375,7 +375,7 @@ fn an_undefined_timed_evaluation_settles_refuted_through_analyze() {
     let world = crate::zone_search::ticker(false);
     let mut record = analyzed(&world);
     let node = &world.package.graph().temporal_clauses()[0];
-    record.claim = Some(fsl_foundation::source::provenance::OccurrenceKey::new(
+    record.claim = Some(filament_semantic_value::provenance::OccurrenceKey::new(
         node.identity(),
         node.claim().clone(),
     ));

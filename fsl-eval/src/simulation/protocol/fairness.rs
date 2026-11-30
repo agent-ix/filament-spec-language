@@ -31,8 +31,8 @@
 use std::collections::BTreeMap;
 
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
+use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::MemoryModelName;
 use fsl_semantics::source::{CheckedProtocol, CheckedScheduling, ControlStep, ProtocolNodeId};
 use quire_canonical::{Encode, Error, Sink, Writer};
 

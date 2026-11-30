@@ -9,7 +9,7 @@
 
 use filament_exact::LimitKind;
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_package::{CheckedPackage, EmitLimits};
 use fsl_replay::{

@@ -661,7 +661,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
     ) -> Result<Vec<u8>, TaskProductStateKeyRefusal> {
         let (_, source_key) = self.source.system().state_key(
             state.source.discrete(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )?;
         let mut key = source_key.hex();
         for (place, value) in self
@@ -757,7 +757,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
     ) -> Result<Vec<u8>, TaskProductStateKeyRefusal> {
         let (_, source_key) = self.source.system().state_key(
             state.source.discrete(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )?;
         let mut key = source_key.hex();
         for (place, value) in self

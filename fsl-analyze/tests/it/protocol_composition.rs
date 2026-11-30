@@ -598,12 +598,12 @@ fn kernel_replay_items_without(
     trace: &Value,
     unbounded: Option<&str>,
 ) -> Vec<Value> {
+    use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_analyze::analyze::document::{settle_run, AnalyzeRun, ResolvedClaim, ResolvedItem};
     use fsl_analyze::analyze::DeadlineSupply;
     use fsl_analyze::analyze::{
         AnalyzeLimits, ClaimItem, Engines, ItemOptions, SourceProvision, SubjectBinding,
     };
-    use fsl_foundation::source::provenance::OccurrenceKey;
     use fsl_foundation::RequestIndex;
     use fsl_route::request::ExtentClassification;
     use fsl_semantics::check::Capability;

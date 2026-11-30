@@ -8,11 +8,11 @@
 use std::collections::BTreeMap;
 
 use filament_exact::{Integer, Meter, Rational};
+use filament_semantic_value::bound::TemporalUpper;
 use fsl_eval::temporal::{
     evaluate_at, TemporalOutcome, TemporalPosition, TickBound, TickMonitorReference,
     TickMonitorSpec, TickOutcome, TickStep,
 };
-use fsl_foundation::bound::TemporalUpper;
 use fsl_semantics::check::{CheckedInterval, FormulaNode, SCALAR_LIMITS_UNLIMITED};
 use ix_trace_rs::trace;
 

@@ -108,7 +108,7 @@ fn declarations(functions: Vec<FunctionDeclaration>) -> PackageDeclarations {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.functions = functions;
         declarations
@@ -123,7 +123,7 @@ fn declarations_with_source(
         let mut declarations = PackageDeclarations::new(
             source,
             "same-package".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.functions = functions;
         declarations
@@ -565,7 +565,7 @@ fn h2_a_declaration_not_callable_by_name_is_refused_like_an_undeclared_one() {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.functions = vec![
                 function_one(),

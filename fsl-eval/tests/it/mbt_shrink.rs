@@ -60,7 +60,7 @@ fn a_seeded_counterexample_shrinks_to_the_shortest_failing_prefix() {
         assert!(fsl_eval::simulation::replay(
             &system,
             &shrunk.trace,
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .is_ok());
         let shorter =

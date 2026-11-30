@@ -28,8 +28,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::protocol::AccessClass;
 use filament_exact::Value;
+use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::protocol::AccessOrdering;
-use fsl_foundation::MemoryModelName;
 use quire_canonical::{Encode, Error, Limits, Sink, Writer};
 
 use super::access::location_enc;

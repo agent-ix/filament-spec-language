@@ -167,7 +167,10 @@ fn positions(world: &World, counterexample: &TemporalCounterexample) -> Vec<Mode
             .find(|(transition, state)| {
                 *transition == step.transition
                     && system
-                        .state_key(state, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            state,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .expect("encodes")
                         .0
                         .as_slice()

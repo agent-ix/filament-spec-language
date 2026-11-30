@@ -12,7 +12,7 @@
 //! member of a key.
 
 use filament_checked::model::temporal::{Activation, CheckedTemporalClause, TemporalProfile};
-use fsl_foundation::IdentityLimits;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use quire_canonical::{Node, NodeRef};
 
 use super::key::{

@@ -533,12 +533,18 @@ pub(super) fn visit_operation(
                     let order = if result.is_eq() {
                         let left_key = walk
                             .system
-                            .state_key(&left.state, fsl_foundation::IdentityLimits::default())
+                            .state_key(
+                                &left.state,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            )
                             .map_err(|_| stop(BROKEN))?
                             .0;
                         let right_key = walk
                             .system
-                            .state_key(&right.state, fsl_foundation::IdentityLimits::default())
+                            .state_key(
+                                &right.state,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            )
                             .map_err(|_| stop(BROKEN))?
                             .0;
                         left_key.cmp(&right_key)
@@ -569,12 +575,18 @@ pub(super) fn visit_operation(
                 let same_state = same_result
                     && walk
                         .system
-                        .state_key(&left.state, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            &left.state,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .map_err(|_| stop(BROKEN))?
                         .0
                         == walk
                             .system
-                            .state_key(&right.state, fsl_foundation::IdentityLimits::default())
+                            .state_key(
+                                &right.state,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            )
                             .map_err(|_| stop(BROKEN))?
                             .0;
                 if same_state {
@@ -1262,6 +1274,7 @@ impl Run<'_, '_, '_> {
                                 self.walk.system.record_value_bound_cut(
                                     &self.application.text,
                                     &format!("{:?}", self.walk.state.state()),
+                                    self.transition,
                                 );
                             }
                         }

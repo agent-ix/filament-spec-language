@@ -36,7 +36,7 @@ use filament_checked::model::temporal::{
     TemporalProfile, UnaryTemporal,
 };
 use filament_semantic_value::bound::TemporalUpper;
-use fsl_foundation::IdentityLimits;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use quire_canonical::{Node, NodeRef};
 
 use crate::automaton::key::{

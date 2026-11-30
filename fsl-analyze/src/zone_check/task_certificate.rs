@@ -11,8 +11,8 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use filament_exact::Integer;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{ClockRole, TaskAutomaton, TaskProductSystem};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_replay::{
     CertEdge, CertNode, DivergenceWitness, DivergentTarget, TaskClockCeiling,
     TaskDiagonalConstraint, TaskDiagonalOperator, TaskProductCertificate, TaskQueueBound,

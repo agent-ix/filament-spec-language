@@ -162,7 +162,15 @@ fn instance_failure(
         Document::Graph(Graph::ExtentLimit) => EngineReport::Refused(Refusal::Incomplete(
             fsl_replay::IncompleteCause::ResourceExhausted,
         )),
-        Document::Graph(Graph::UnsupportedBinding | Graph::ExpansionRefused)
+        Document::Graph(Graph::NoInitialState) => {
+            EngineReport::Exact(Box::new(ExactReport::NoInitialState))
+        }
+        Document::Graph(Graph::NoInstance) => {
+            EngineReport::Exact(Box::new(ExactReport::NoInstance))
+        }
+        Document::Graph(
+            Graph::UnsupportedBinding | Graph::ExpansionRefused | Graph::ConflictingIdentity,
+        )
         | Document::Unsupported => super::not_yet(),
         Document::Graph(_) => broken(),
         error => document_failure(error, subject),

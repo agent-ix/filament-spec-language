@@ -3,14 +3,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_checked::model::temporal::{
-    Activation, BinaryTemporal, CheckedFormula as EvaluatorFormula, FormulaNode, FormulaNodeId,
-    UnaryTemporal,
-};
+use filament_checked::model::temporal::{Activation, CheckedFormula as EvaluatorFormula};
 use filament_exact::{Integer as ExactInteger, NodeKey, Rational};
-use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_semantics::check::{CheckedBody, CheckedFormula};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::library::LibraryName;
+use fsl_semantics::source::{
+    BinaryTemporal, CheckedBody, CheckedFormula, FormulaNode, FormulaNodeId, UnaryTemporal,
+};
 
 /// The exact checked subject a monitor plan evaluates.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]

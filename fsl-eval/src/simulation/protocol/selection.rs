@@ -13,8 +13,8 @@
 
 use std::collections::BTreeMap;
 
+use filament_semantic_value::memory::MemoryModelName;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::MemoryModelName;
 use fsl_package::protocol_view::{ControlOperation, ProtocolExecutionView};
 use fsl_semantics::source::{CheckedProtocol, ProtocolNodeId};
 

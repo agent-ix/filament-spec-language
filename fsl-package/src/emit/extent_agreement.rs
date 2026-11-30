@@ -164,8 +164,11 @@ fn emit_and_read(types: TypeEnvironment) -> (Value, Box<CheckedPackageV2>, Vec<O
 
 /// The checked, linked package declaring `types`.
 pub(super) fn package_declaring(types: TypeEnvironment) -> CheckedPackage {
-    let mut declarations =
-        PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source(),
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.types = types;
     CheckedPackage::link(
         declarations
@@ -298,7 +301,9 @@ fn tc_440_fsl_extent_agrees_with_ir_requires_bound() {
                     .iter()
                     .find(|(_, domain)| *domain == kind)
                     .map(|(key, _)| match key {
-                        fsl_foundation::bound::DomainKey::Node { node, .. } => node.clone(),
+                        filament_semantic_value::bound::DomainKey::Node { node, .. } => {
+                            node.clone()
+                        }
                         other => panic!("{name}: a {kind:?} domain is a node key: {other:?}"),
                     })
                     .unwrap_or_else(|| panic!("{name}: FSL names a {kind:?} domain: {domains:?}"));
@@ -736,7 +741,7 @@ fn integer_at(package: &CheckedPackage, function: &str, index: usize) -> ClaimEx
         .expect("a function node")[index]
         .clone();
     ClaimExtent::from_domains(std::collections::BTreeMap::from([(
-        fsl_foundation::bound::DomainKey::Node {
+        filament_semantic_value::bound::DomainKey::Node {
             node: parameter,
             path: Vec::new(),
         },

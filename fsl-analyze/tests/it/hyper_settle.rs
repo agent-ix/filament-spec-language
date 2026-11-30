@@ -16,13 +16,14 @@
 //! negotiation (CG) and fsl-route".
 
 use filament_exact::{Cancel, Origin, Role, Undefined};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{analyze_items, hyper_form_item, DispositionKind, Engines, Settlement};
 use fsl_analyze::model_check::ModelCheckRefusal;
 use fsl_eval::temporal::UndefinedCause;
-use fsl_foundation::bound::{DomainKey, DomainKind};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use fsl_foundation::bound::DomainKind;
 use fsl_foundation::ReductionKind;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{

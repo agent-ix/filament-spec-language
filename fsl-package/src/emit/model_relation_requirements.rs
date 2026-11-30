@@ -46,7 +46,7 @@ pub(super) fn rows(
         };
         if domains.len() != 1
             || !domains.iter().any(|(domain, kind)| {
-                matches!(domain, fsl_foundation::bound::DomainKey::Node { node, path }
+                matches!(domain, filament_semantic_value::bound::DomainKey::Node { node, path }
                 if node == occurrence.node() && path.is_empty())
                     && kind == fsl_foundation::bound::DomainKind::InfiniteTrace
             })

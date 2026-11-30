@@ -5,7 +5,8 @@
 use filament_checked::node::{CheckedLiteral, CheckedNode, NodeId, NodeKind};
 use filament_exact::{Value, ValueType};
 use filament_semantic_value::location::ExpressionLocation as Location;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_semantics::source::{CheckedNode, NodeId};
 use fsl_semantics::CheckedGraph;
 
 /// A handle to one checked node, from which its operands and the bodies of

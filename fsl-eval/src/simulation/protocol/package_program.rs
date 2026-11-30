@@ -8,10 +8,10 @@ use std::collections::BTreeMap;
 
 use filament_eval::CallFailure;
 use filament_exact::{Meter, NodeKey};
+use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::protocol::{
     AccessOrdering, ChannelCapacity, ChannelDelivery, ChannelOverflow, LossSelector,
 };
-use fsl_foundation::MemoryModelName;
 use fsl_package::protocol_view::{
     self, ChannelOrdering, ControlBody, ControlOperation, Delivery, Overflow, ParallelJoinPolicy,
     ProtocolExecutionView, ProtocolNodeId, QueueCapacity,
@@ -83,7 +83,7 @@ pub struct PackageControl {
     /// The admitted send selected by a receive's `of` member.
     pub(super) from: Option<ProtocolNodeId>,
     /// The attempt's explicit memory ordering.
-    pub ordering: Option<AccessOrdering>,
+    pub ordering: Option<filament_semantic_value::protocol::AccessOrdering>,
     /// The state clauses selected by the operation call's `contracts` member.
     pub contracts: Vec<fsl_package::CheckedNodeId>,
     /// The FR-531 identities of the selected state clauses.
@@ -149,7 +149,7 @@ pub struct PackageAttemptContext {
     /// The branch label within that parallel.
     pub branch: String,
     /// The attempt's explicit ordering.
-    pub ordering: Option<AccessOrdering>,
+    pub ordering: Option<filament_semantic_value::protocol::AccessOrdering>,
 }
 
 /// The package-native protocol program needed by selection and execution.
@@ -283,11 +283,7 @@ fn channels(
         let overflow = match protocol_view::queue_overflow(queue).map_err(|_| absent())? {
             Overflow::Reject => ChannelOverflow::Reject,
             Overflow::Block => ChannelOverflow::Block,
-            Overflow::Loss(selector) => ChannelOverflow::Loss(match selector {
-                protocol_view::LossSelector::Head => LossSelector::Head,
-                protocol_view::LossSelector::Tail => LossSelector::Tail,
-                protocol_view::LossSelector::New => LossSelector::New,
-            }),
+            Overflow::Loss(selector) => ChannelOverflow::Loss(selector),
         };
         let delivery = match protocol_view::delivery(channel).map_err(|_| absent())? {
             Delivery::Unknown => ChannelDelivery::Unknown,

@@ -2354,7 +2354,7 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
     let mut declarations = PackageDeclarations::new(
         fsl_semantics::check::fixture_source(),
         "fixture",
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     declarations.aliases = vec![("Pos".to_owned(), pos.clone())];
     declarations.types = TypeEnvironment::new(

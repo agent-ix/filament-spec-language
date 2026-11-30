@@ -46,7 +46,7 @@ use crate::hyper::product::{
     ComponentStep, Halt, HyperFinding, HyperKey, HyperState, HyperTransition, Property,
 };
 use crate::hyper::seam::{HyperLetters, ParameterBinding, StepMatch};
-use crate::simulation::model::{ModelSimState, ModelSystem};
+use crate::simulation::model::{ModelRestoreError, ModelSimState, ModelSystem};
 use crate::simulation::{Expansion, ExpansionStop, TransitionSystem};
 use crate::temporal::UndefinedCause;
 
@@ -120,6 +120,18 @@ pub struct WitnessMember {
 }
 
 impl WitnessMember {
+    pub(super) fn restored(
+        states: Vec<ModelSimState>,
+        automaton: StateId,
+        partner: Rc<Partner>,
+    ) -> Self {
+        Self {
+            states,
+            automaton,
+            partner,
+        }
+    }
+
     /// The existential components' model states, in quantifier order.
     pub fn states(&self) -> &[ModelSimState] {
         &self.states
@@ -147,6 +159,10 @@ pub struct WitnessSet {
 }
 
 impl WitnessSet {
+    pub(super) fn restored(members: Vec<WitnessMember>) -> Self {
+        Self { members }
+    }
+
     /// The members, sorted.
     pub fn members(&self) -> &[WitnessMember] {
         &self.members
@@ -224,6 +240,23 @@ pub struct WitnessProduct<'r, 's> {
 }
 
 impl<'r, 's> WitnessProduct<'r, 's> {
+    /// Compact reconstruction metadata for an admitted product state.
+    pub fn reconstruction_data(
+        &self,
+        state: &HyperState,
+    ) -> Result<super::HyperReconstruction, quire_canonical::Error> {
+        super::HyperReconstruction::capture(&self.joint.systems, state)
+    }
+
+    /// Restore an admitted product state without evaluating model successors
+    /// or matching seams again.
+    pub fn restore_reconstruction(
+        &self,
+        reconstruction: &super::HyperReconstruction,
+    ) -> Result<HyperState, ModelRestoreError> {
+        reconstruction.restore(&self.joint.systems, &self.automaton())
+    }
+
     /// Translate the body to its safety automaton and bind the product to its
     /// inputs. The initial states are read by [`Self::start`].
     ///

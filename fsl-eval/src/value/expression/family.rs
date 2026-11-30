@@ -401,7 +401,7 @@ mod family_contract_tests {
             let mut declarations = PackageDeclarations::new(
                 fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.functions = vec![form];
             declarations
@@ -477,7 +477,7 @@ mod family_contract_tests {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.functions = vec![declaration("f", Expression::boolean(true))];
             declarations
@@ -541,7 +541,7 @@ mod family_contract_tests {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.functions = vec![declaration("f", Expression::boolean(true))];
             declarations
@@ -628,7 +628,7 @@ mod family_contract_tests {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.functions = vec![
                 decimal_division("rounding", "nearest-even"),
@@ -723,7 +723,7 @@ mod family_contract_tests {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.functions = vec![
                 declaration("callee", Expression::boolean(true)),

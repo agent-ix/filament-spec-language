@@ -521,7 +521,7 @@ pub(super) fn non_target_fair_end_component_states(
     graph: &CheckerGraph,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    identity_limits: fsl_foundation::IdentityLimits,
+    identity_limits: filament_semantic_value::identity_limits::IdentityLimits,
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
 ) -> Result<std::collections::BTreeSet<ProbabilityProductKey>, ProbabilityDocumentError> {
@@ -569,7 +569,7 @@ pub(super) fn fair_end_component_keys(
     exclude_targets: bool,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    identity_limits: fsl_foundation::IdentityLimits,
+    identity_limits: filament_semantic_value::identity_limits::IdentityLimits,
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
 ) -> Result<Vec<Vec<ProbabilityProductKey>>, ProbabilityDocumentError> {

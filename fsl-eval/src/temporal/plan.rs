@@ -357,7 +357,7 @@ impl Plan {
 mod tests {
     use filament_checked::model::temporal::CheckedInterval;
     use filament_exact::{Integer, Rational};
-    use fsl_foundation::bound::{TemporalInterval, TemporalUpper, TimedInterval};
+    use filament_semantic_value::bound::{TemporalInterval, TemporalUpper, TimedInterval};
 
     use super::Window;
 

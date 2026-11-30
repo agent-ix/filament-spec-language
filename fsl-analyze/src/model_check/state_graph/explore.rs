@@ -40,7 +40,7 @@ use fsl_eval::simulation::model::{
     guard_stop, GuardSite, GuardStop, ModelSimState, ModelSystem, TerminalClass, UndefinedContract,
 };
 use fsl_eval::simulation::{
-    ConstraintValue, ExpansionStop, InitialStateRefusal, SubjectSystem, SymmetryGroup,
+    ConstraintValue, ExpansionStop, InitialStateRefusal, StateKey, SubjectSystem, SymmetryGroup,
     TransitionSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
@@ -72,8 +72,8 @@ enum Keying {
 
 /// The admitted roots and the declaration-order mapping both phases use.
 pub(super) struct Initial {
-    nodes: Vec<(Vec<u8>, usize, ModelSimState)>,
-    keys: Vec<Vec<u8>>,
+    nodes: Vec<(StateKey, usize, ModelSimState)>,
+    keys: Vec<StateKey>,
     pub(super) starts: Vec<ModelSimState>,
 }
 
@@ -96,8 +96,8 @@ impl Initial {
                 let (state, _) = system
                     .canonicalise(&start, symmetry)
                     .map_err(Keying::Stop)?;
-                let (key, _) = system
-                    .state_key(&state, fsl_foundation::IdentityLimits::default())
+                let key = system
+                    .canonical_state_key(&state)
                     .map_err(|refused| Keying::Refused(refused.into()))?;
                 keys.push(key.clone());
                 if retain_starts {
@@ -184,7 +184,9 @@ pub(super) struct Exploration<'r, 'a, 'v> {
 /// The run's working state.
 struct Walk {
     graph: ExploredStateGraph,
-    states: Vec<ModelSimState>,
+    /// Payloads exist only until their node is expanded. The graph keeps
+    /// canonical keys and parent edges for later counterexample replay.
+    states: Vec<Option<ModelSimState>>,
     queue: VecDeque<usize>,
     deadlock: Option<DeadlockEvent>,
     horizon_cut: bool,
@@ -271,7 +273,7 @@ impl Walk {
         self.graph.outgoing.push(Vec::new());
         self.graph.parent.push(parent);
         self.graph.root.push(root);
-        self.states.push(state);
+        self.states.push(Some(state));
         self.queue.push_back(node);
         node
     }
@@ -294,15 +296,9 @@ impl Exploration<'_, '_, '_> {
             keys,
             starts: _,
         } = initial;
-        let mut known = BTreeMap::new();
+        let mut known = BTreeMap::<StateKey, usize>::new();
         for (key, index, state) in nodes {
-            let node = walk.insert(
-                state,
-                fsl_eval::simulation::StateKey::from_canonical_bytes(key.clone()),
-                0,
-                None,
-                index,
-            );
+            let node = walk.insert(state, key.clone(), 0, None, index);
             known.insert(key, node);
         }
         let of_initial = keys
@@ -331,6 +327,7 @@ impl Exploration<'_, '_, '_> {
 
     /// Label and expand node `at`.
     #[implements(
+        "FR-126-AC-32",
         "FR-167-AC-7",
         "FR-168-AC-11",
         "FR-168-AC-12",
@@ -341,11 +338,14 @@ impl Exploration<'_, '_, '_> {
         &self,
         walk: &mut Walk,
         at: usize,
-        known: &mut BTreeMap<Vec<u8>, usize>,
+        known: &mut BTreeMap<StateKey, usize>,
     ) -> Result<Result<(), Halt>, ModelCheckRefusal> {
         if let Some(halt) = cancelled(self.cancel) {
             return Ok(Err(halt));
         }
+        let state = walk.states[at]
+            .take()
+            .ok_or_else(|| fault("a-state-is-expanded-at-most-once"))?;
         let mut keys = Vec::new();
         let mut predicates = Vec::new();
         for view in self.views.iter().flatten() {
@@ -356,10 +356,7 @@ impl Exploration<'_, '_, '_> {
                 }
             }
         }
-        let readings = match self
-            .system
-            .state_graph_predicates(&walk.states[at], &predicates)
-        {
+        let readings = match self.system.state_graph_predicates(&state, &predicates) {
             Ok(readings) => readings,
             Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
         };
@@ -375,7 +372,7 @@ impl Exploration<'_, '_, '_> {
             .collect();
         walk.graph.nodes[at].labels = labels;
         if let Some(name) = self.constraint {
-            match self.system.constraint_value(&walk.states[at], name) {
+            match self.system.constraint_value(&state, name) {
                 Ok(ConstraintValue::Holds) => {}
                 // FR-158 "Boundary states": stored and labelled, never
                 // expanded, and never a deadlock.
@@ -404,7 +401,7 @@ impl Exploration<'_, '_, '_> {
                 Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
             }
         }
-        let expansion = match self.system.successors(&walk.states[at]) {
+        let expansion = match self.system.successors(&state) {
             Ok(expansion) => expansion,
             Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
         };
@@ -432,7 +429,7 @@ impl Exploration<'_, '_, '_> {
         // FR-124: `terminal when` is read only where no transition is
         // enabled, which an undecided contract leaves unknown.
         let terminal = if expansion.successors.is_empty() && undefined.is_none() && !undecided {
-            match self.system.terminal_class(&walk.states[at], false) {
+            match self.system.terminal_class(&state, false) {
                 Ok(class) => Some(class),
                 Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
             }
@@ -474,9 +471,7 @@ impl Exploration<'_, '_, '_> {
                 Ok(canonical) => canonical,
                 Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
             };
-            let (key, _) = self
-                .system
-                .state_key(&state, fsl_foundation::IdentityLimits::default())?;
+            let key = self.system.canonical_state_key(&state)?;
             successors.push((order, key, transition, state, permutation));
         }
         successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
@@ -493,7 +488,7 @@ impl Exploration<'_, '_, '_> {
                     .find(|(_, _, candidate, _, _)| candidate == transition)
                     .is_some_and(|(_, key, _, _, _)| !known.contains_key(key))
             };
-            match por.ample(&walk.states[at], &enabled, &fresh) {
+            match por.ample(&state, &enabled, &fresh) {
                 Ok(selected) => Some(selected),
                 Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
             }
@@ -530,12 +525,12 @@ impl Exploration<'_, '_, '_> {
                             widen(self.limits.limits.max_states),
                         )));
                     }
-                    if let Some(halt) = self.retain_successor(key.len()) {
+                    if let Some(halt) = self.retain_successor(key.as_bytes().len()) {
                         return Ok(Err(halt));
                     }
                     let node = walk.insert(
                         state,
-                        fsl_eval::simulation::StateKey::from_canonical_bytes(key.clone()),
+                        key.clone(),
                         depth.saturating_add(1),
                         Some(edge),
                         root,
@@ -557,13 +552,11 @@ impl Exploration<'_, '_, '_> {
 
     /// Charge a successor the expansion returned to the run's
     /// `analysis.retained_bytes` allowance before the graph stores it (FR-255
-    /// "Retained bytes"): the fixed entry overhead and its key, as the node
-    /// and the index each hold it.
+    /// "Retained bytes"): the fixed entry overhead and its key. The node and
+    /// index share the key's immutable byte allocation.
     #[implements("FR-255-AC-44")]
     fn retain_successor(&self, key_len: usize) -> Option<Halt> {
-        let bytes = widen(key_len)
-            .saturating_mul(2)
-            .saturating_add(EN1_STATE_OVERHEAD_BYTES);
+        let bytes = retained_successor_bytes(key_len);
         match self.retained.charge(Setting::AnalysisRetainedBytes, bytes) {
             Ok(()) => None,
             Err(BudgetStop::Limit(limit)) => Some(stopped(
@@ -691,6 +684,28 @@ impl Exploration<'_, '_, '_> {
                 },
             },
         })
+    }
+}
+
+fn retained_successor_bytes(key_len: usize) -> u64 {
+    widen(key_len).saturating_add(EN1_STATE_OVERHEAD_BYTES)
+}
+
+#[cfg(test)]
+mod tests {
+    use ix_trace_rs::trace;
+
+    use super::retained_successor_bytes;
+    use crate::model_check::check::EN1_STATE_OVERHEAD_BYTES;
+
+    #[test]
+    #[trace("FR-255-AC-44")]
+    fn retained_successor_charge_counts_shared_key_bytes_once() {
+        let key_len = 1024;
+        assert_eq!(
+            retained_successor_bytes(key_len),
+            EN1_STATE_OVERHEAD_BYTES + key_len as u64
+        );
     }
 }
 

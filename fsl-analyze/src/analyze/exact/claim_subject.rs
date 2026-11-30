@@ -44,8 +44,9 @@ pub fn claim_identity(
 /// for a claim with no `over`.
 ///
 /// # Errors
-/// `UnsupportedBinding` for a non-reference parameter, a subject with no
-/// initial state, or a population without exactly one instance;
+/// `NoInitialState` or `NoInstance` for the instancing outcomes;
+/// `UnsupportedBinding` for a non-reference parameter or several instances;
+/// `ConflictingIdentity`,
 /// `RequiresBound`, `ExtentLimit` or `ExpansionRefused` when the instances
 /// cannot be listed or referenced.
 #[implements("FR-125-AC-9")]
@@ -68,10 +69,12 @@ pub fn claim_binding(
             NoClaimInstances::NotSimulated(NotSimulated::Extent(
                 fsl_semantics::family::ClassifyFailure::Limit(_),
             )) => ExactProbabilityGraphError::ExtentLimit,
-            NoClaimInstances::NotSimulated(_) => ExactProbabilityGraphError::ExpansionRefused,
-            NoClaimInstances::NoInitialState | NoClaimInstances::NoInstance => {
-                ExactProbabilityGraphError::UnsupportedBinding
+            NoClaimInstances::NotSimulated(NotSimulated::ConflictingIdentity(_)) => {
+                ExactProbabilityGraphError::ConflictingIdentity
             }
+            NoClaimInstances::NotSimulated(_) => ExactProbabilityGraphError::ExpansionRefused,
+            NoClaimInstances::NoInitialState => ExactProbabilityGraphError::NoInitialState,
+            NoClaimInstances::NoInstance => ExactProbabilityGraphError::NoInstance,
         })?;
     let [instance] = listed.as_slice() else {
         return Err(ExactProbabilityGraphError::UnsupportedBinding);

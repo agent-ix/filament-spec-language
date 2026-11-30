@@ -27,11 +27,11 @@ use filament_exact::{EffectiveId, Identifier, Integer, NodeKey, ValueType};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
-use fsl_forms::{
-    ActivationForm, ChannelCapacity, ChannelDelivery, ChannelOverflow, LossSelector,
-    ProtocolDeclarationForm, ProtocolNodeKind,
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::protocol::{
+    ChannelCapacity, ChannelDelivery, ChannelOverflow, LossSelector, ProtocolNodeKind,
 };
-use fsl_foundation::MemoryModelName;
+use fsl_forms::{ActivationForm, ProtocolDeclarationForm};
 
 mod controls;
 

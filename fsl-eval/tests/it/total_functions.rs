@@ -27,7 +27,7 @@ use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation, QualifiedName};
 use fsl_forms::{Accumulation, BinaryOperator, Expression, FunctionDeclaration, TypeForm};
-use fsl_foundation::selection::ProfileSelection;
+use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
     CheckCause, CheckingLimitKind, CheckingStage, MeasureObligation, Obligation,
@@ -193,7 +193,7 @@ fn declarations(
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types;
         declarations.aliases = vec![("Total".to_owned(), ValueType::Integer)];
@@ -223,9 +223,11 @@ fn check_quotient(
         .expect("the quotient fixture declares q");
     package.function_selections.insert(
         index,
-        ProfileSelection {
-            alias: "v".to_owned(),
-            identity: DefinitionRole::Root.identity().to_owned(),
+        AuthoredProfileSelection {
+            selection: filament_semantic_value::selection::ProfileSelection {
+                alias: "v".to_owned(),
+                identity: DefinitionRole::Root.identity().to_owned(),
+            },
             span: fsl_foundation::Span { start: 0, end: 0 },
             identity_span: fsl_foundation::Span { start: 0, end: 0 },
         },
@@ -558,7 +560,7 @@ fn p05_unreachable_calls_still_resolve_and_model_operations_are_ineligible() {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.model_operations = vec!["M::pay".to_owned()];
         declarations.functions = vec![calling("M::pay")];
@@ -1044,7 +1046,7 @@ fn p10_stable_paths_ieee_conversion_references_duplicates_and_node_limits() {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = types.clone();
             declarations.functions = vec![
@@ -1184,7 +1186,7 @@ fn p10_stable_paths_ieee_conversion_references_duplicates_and_node_limits() {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.functions = vec![down()];
         declarations
@@ -1241,7 +1243,7 @@ fn nodes_limit_is_enforced_across_the_whole_package_not_per_declaration() {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.functions = vec![small("a")];
         declarations
@@ -1259,7 +1261,7 @@ fn nodes_limit_is_enforced_across_the_whole_package_not_per_declaration() {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.functions = vec![small("a"), small("b")];
         declarations
@@ -1280,7 +1282,7 @@ fn nodes_limit_is_enforced_across_the_whole_package_not_per_declaration() {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.functions = vec![small("a"), small("b")];
             declarations
@@ -1320,7 +1322,7 @@ fn p_input_bytes_limit_refuses_through_package_declarations_check() {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.functions = vec![down()];
         declarations
@@ -1349,7 +1351,7 @@ fn p_input_bytes_limit_refuses_through_package_declarations_check() {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.functions = vec![down()];
         declarations
@@ -1375,7 +1377,7 @@ fn p_work_budget_limit_refuses_through_package_declarations_check() {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.functions = vec![down()];
         declarations
@@ -1404,7 +1406,7 @@ fn p_work_budget_limit_refuses_through_package_declarations_check() {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.functions = vec![down()];
         declarations
@@ -1608,7 +1610,7 @@ fn s6a_returns_kernel_outcomes_unchanged_in_evaluated() {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.functions = vec![
             function(

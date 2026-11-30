@@ -448,7 +448,7 @@ pub(in crate::probability_certificate) fn measure_probability_product_key(
                     .map_err(|_| quire_canonical::ReservationDenied)
             }
         }
-        let identity = fsl_foundation::IdentityLimits::default();
+        let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
         (|| {
             scope
                 .borrow_mut()
@@ -609,7 +609,7 @@ fn restore_named(
         .collect::<Vec<_>>()
         .try_into()
         .map_err(|_| malformed())?;
-    let identity = fsl_foundation::IdentityLimits::default();
+    let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
     let raw =
         writer::encode_admitted(&model, identity.input_bytes, &mut admission).map_err(|error| {
             match error {
@@ -832,7 +832,7 @@ fn enumerate(
         system
             .state_key_bytes_with_budget(
                 state,
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut admission,
                 cancel,
             )
@@ -1052,7 +1052,7 @@ fn enumerate(
                         .weighted_steps_with_budget(
                             &model,
                             workload,
-                            fsl_foundation::IdentityLimits::default(),
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
                             &mut admission,
                             cancel,
                         )
@@ -1076,7 +1076,7 @@ fn enumerate(
                     let actions = system
                         .actions_with_budget(
                             &model,
-                            fsl_foundation::IdentityLimits::default(),
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
                             &mut admission,
                             cancel,
                         )
@@ -1107,7 +1107,7 @@ fn enumerate(
                                     let state = system
                                         .state_key_bytes_with_budget(
                                             &model,
-                                            fsl_foundation::IdentityLimits::default(),
+                                            filament_semantic_value::identity_limits::IdentityLimits::default(),
                                             &mut admission,
                                             cancel,
                                         )
@@ -1211,7 +1211,8 @@ fn enumerate(
                                 limits.storage_bytes,
                                 cancel,
                             );
-                            let identity = fsl_foundation::IdentityLimits::default();
+                            let identity =
+                                filament_semantic_value::identity_limits::IdentityLimits::default();
                             let raw = system
                                 .state_key_bytes_with_budget(
                                     &model,
@@ -2790,7 +2791,7 @@ impl MeasurePayoffKind {
 
 fn key_parse_error(
     error: quire_canonical::ReadError,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> ModelKeyError {
     match error {
         quire_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied,

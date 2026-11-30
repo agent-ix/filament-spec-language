@@ -20,20 +20,21 @@ use std::sync::Arc;
 
 use crate::model::clause_observation::Observation;
 use filament_exact::{CollectionKind, EffectiveId, Identifier, NodeKey, ValueType};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessOperation};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use filament_semantic_value::provenance::OccurrenceKey;
+use filament_semantic_value::temporal::TemporalOperator;
 use fsl_forms::{
     BinaryOperator, ExprId, ExprNode, ExprRef, Expression, ExpressionSpans, HyperBehavioursForm,
     HyperFiniteForm, IntervalUpper, ModelRelationForm, NameForm, OperatorInterval, QuantifierForm,
-    QuantifierKind, SpanId, StepLabelForm, TemporalFormulaForm, TemporalNodeForm, TemporalOperator,
-    TypeFormHead,
+    QuantifierKind, SpanId, StepLabelForm, TemporalFormulaForm, TemporalNodeForm, TypeFormHead,
 };
-use fsl_foundation::bound::{DomainKey, DomainKind};
+use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::{Code, StageFailure, Staged};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
@@ -831,7 +832,7 @@ impl CheckedHyperClause {
     /// # Errors
     /// Refuses an unsupported profile, malformed arena, unknown alias or
     /// inconsistent atom slot; it never constructs a partial checked clause.
-    #[implements("FR-173-AC-3", "FR-940-AC-16")]
+    #[implements("FR-173-AC-3", "FR-940-AC-16", "FR-940-AC-17")]
     pub fn of_package_form(
         form: PackageHyperForm,
         types: &filament_semantic_value::declaration::TypeEnvironment,
@@ -884,24 +885,6 @@ impl CheckedHyperClause {
                 fairness: q.fairness,
             })
             .collect();
-        let hyper_form = match quantifiers.as_slice() {
-            [quantifier]
-                if quantifier.kind == QuantifierKind::Exists && quantifier.fairness.is_empty() =>
-            {
-                HyperForm::SingleExistential
-            }
-            quantifiers
-                if !quantifiers.is_empty()
-                    && quantifiers.iter().all(|quantifier| {
-                        quantifier.is_universal()
-                            && aliases.contains(&quantifier.alias)
-                            && quantifier.fairness.is_empty()
-                    }) =>
-            {
-                HyperForm::Universal
-            }
-            _ => return Err(Shape),
-        };
         if quantifiers.is_empty() || quantifiers.iter().any(|q| !aliases.contains(&q.alias)) {
             return Err(Shape);
         }
@@ -926,6 +909,18 @@ impl CheckedHyperClause {
             return Err(Shape);
         }
         let (body, operators) = CheckedFormula::of_package_nodes(&form.formula)?;
+        // FR-173 over the package facts, as S3 classifies them: the forms with
+        // a fairness set, a `match` block or `align skip` have no package form
+        // read yet, so only HP-2, HP-3 and HP-5 are rebuilt.
+        if quantifiers.iter().any(|q| !q.fairness.is_empty()) {
+            return Err(Shape);
+        }
+        let safety = form.profile == TemporalProfile::EventPositionFalseExtension
+            || in_safety_fragment(&body);
+        let hyper_form = classify(&quantifiers, false, safety);
+        if matches!(hyper_form, HyperForm::Other { .. }) {
+            return Err(Shape);
+        }
         let mut package_atoms = BTreeMap::new();
         for (index, node, slots) in form.atoms {
             if !matches!(
@@ -1010,6 +1005,13 @@ impl CheckedHyperClause {
             body: form.normal_body,
         };
         let fairness_spans = vec![Vec::new(); quantifiers.len()];
+        // FR-174 detects swaps among the universal variables of a form with
+        // no existential one, as S3 does: any other form has none.
+        let copy_group = if hyper_form == HyperForm::Universal {
+            form.copy_group
+        } else {
+            CopyGroup::default()
+        };
         Ok(Self {
             name: form.name,
             span: form.span,
@@ -1025,7 +1027,7 @@ impl CheckedHyperClause {
             operators,
             body,
             form: Some(hyper_form),
-            copy_group: form.copy_group,
+            copy_group,
             claim: TemporalClaim::new(domains, true, true),
             identity,
             atom_slots: form.atom_slots,

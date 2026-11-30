@@ -17,6 +17,8 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::ProtocolCheckRequest;
 use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
@@ -28,8 +30,6 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_foundation::MemoryModelName;
 use fsl_foundation::SourceIdentity;
 use fsl_package::{CheckedPackage, ClockConfiguration, TemporalClockSelection};
 use fsl_replay::{

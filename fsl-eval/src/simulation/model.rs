@@ -40,27 +40,30 @@ mod sim_state;
 pub use sim_state::ModelSimState;
 mod outcome;
 pub use outcome::{
-    admitted_refutation, admitted_start, claim_start, states_non_zeno, TimedVacuity,
-    LOCKED_RUN_TERMINAL,
+    admitted_refutation, admitted_start, claim_start, states_non_zeno, TimedVacuity, WindowLock,
+    WindowLockValue, LOCKED_RUN_TERMINAL, LOCKED_WINDOW_MEASURE,
 };
 mod operation_coverage;
 pub use operation_coverage::{
-    model_operation_coverage, ModelOperation, ModelOperationCase, ModelOperationCoverage,
-    ModelOperationCoverageEntry, ModelOperationCoverageLimit, ModelOperationCoverageLimits,
-    ModelOperationCoverageReason, ModelOperationCoverageReasonKind, ModelOperationCoverageStatus,
-    ModelOperationCoverageSummaryStatus,
+    model_operation_coverage, ModelCancelSource, ModelEnabledAt, ModelOperation,
+    ModelOperationCase, ModelOperationCoverage, ModelOperationCoverageEntry,
+    ModelOperationCoverageLimit, ModelOperationCoverageLimits, ModelOperationCoverageReason,
+    ModelOperationCoverageReasonKind, ModelOperationCoverageStatus,
+    ModelOperationCoverageSummaryStatus, ModelStoppedBy,
 };
 mod model_based_test;
 pub use model_based_test::{
     read_clause, run_model_based_state_invariant, run_model_based_state_invariant_with_value_bits,
     run_model_based_test, run_model_based_test_with_system, run_model_based_test_with_value_bits,
-    ClauseReading, ModelBasedCaseProvenance, ModelBasedCounterexample, ModelBasedCoverage,
-    ModelBasedPartitionCoverage, ModelBasedProvenance, ModelBasedRunLimits,
-    ModelBasedSizeBoundedRoot, ModelBasedTestCause, ModelBasedTestChecks, ModelBasedTestCounts,
-    ModelBasedTestDefect, ModelBasedTestDiscardCount, ModelBasedTestDiscardReason,
-    ModelBasedTestError, ModelBasedTestEvidence, ModelBasedTestRecord, ModelBasedTestRefusal,
-    ModelBasedTestRequest, ModelBasedTestResult, ModelBasedTestSubject, ModelBasedValueBoundCut,
-    ModelBasedValueBoundCuts, NativeAdmission, RootAdmission,
+    ClauseReading, ModelBasedAssignedValue, ModelBasedCaseProvenance, ModelBasedContractEvidence,
+    ModelBasedCounterexample, ModelBasedCoverage, ModelBasedFirstValueBoundCut,
+    ModelBasedPartitionCoverage, ModelBasedProvenance, ModelBasedRetainedDisposition,
+    ModelBasedRunLimits, ModelBasedSizeBoundedRoot, ModelBasedTestCause, ModelBasedTestChecks,
+    ModelBasedTestCounts, ModelBasedTestDefect, ModelBasedTestDiscardCount,
+    ModelBasedTestDiscardReason, ModelBasedTestError, ModelBasedTestEvidence, ModelBasedTestRecord,
+    ModelBasedTestRefusal, ModelBasedTestRequest, ModelBasedTestResult, ModelBasedTestSubject,
+    ModelBasedTraceEvidence, ModelBasedUndefined, ModelBasedValueBoundCut,
+    ModelBasedValueBoundCuts, NativeAdmission, RootAdmission, MAX_CASES_COUNT,
 };
 mod key_budget;
 mod letters;
@@ -91,13 +94,15 @@ use filament_exact::{
     Meter, NodeKey, ObjectReference, Refusal, Reservation, ReservationDenied, ScalarLimits,
     Undefined, UniverseId, ValueType,
 };
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::declaration::TypeEnvironment;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
+use filament_semantic_value::selection::DefinitionRef;
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::selection::DefinitionRef;
-use fsl_foundation::IdentityLimits;
 use fsl_package::CheckedPackage;
 use fsl_semantics::family::ClassifyFailure;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -247,15 +252,16 @@ pub use timed::admission::{
     EN1_DIGITAL, EN5_DIGITAL, STRICT_GRID_WALK,
 };
 pub use timed::{
-    advance_timed, sample_timed, sample_timed_from, sample_timed_race, step_rewards,
-    BehaviourLetters, BehaviourReading, ClockPlace, ClockValuation, DelayInterval, GuardedStep,
-    GuardedSteps, MoveRefusal, PlaceConstraint, ScheduledWindow, TaskArrivalKind,
-    TaskReleaseBinding, TaskTimingRow, TimeLock, TimedAdvance, TimedBehaviour, TimedPosition,
-    TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop, TimedSample, TimedSampleStop,
-    TimedSchedulerChoice, TimedSite, TimedState, TimedStop, TimedSubjectRefusal, TimedSystem,
-    TimedTerminalClass, UndecidedReading, DEFAULT_MAX_CLOCKS,
+    advance_timed, sample_timed, sample_timed_from, sample_timed_race, step_rewards, AtOrigin,
+    BehaviourLetters, BehaviourReading, ClockPlace, ClockValuation, DelayInterval, DelaySet,
+    DelaySpan, GuardedStep, GuardedSteps, MoveRefusal, PlaceConstraint, ScheduledWindow,
+    TaskArrivalKind, TaskReleaseBinding, TaskTimingRow, TimeLock, TimedAdvance, TimedBehaviour,
+    TimedPosition, TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop, TimedReading,
+    TimedSample, TimedSampleStop, TimedSchedulerChoice, TimedSite, TimedState, TimedStop,
+    TimedSubjectRefusal, TimedSystem, TimedTerminalClass, UndecidedReading, WindowStart,
+    DEFAULT_MAX_CLOCKS,
 };
-pub(crate) use timed::{tick_actions, time_locked, workload_weight};
+pub(crate) use timed::{quiescent_end, tick_actions, workload_weight};
 pub(crate) use walk::{Applied, CandidateCount};
 
 /// A non-empty, canonically ordered set of admitted claim instances.
@@ -766,10 +772,8 @@ pub enum ModelPartitionUncoveredReason {
     NotGenerated,
     /// Reachability stopped at the named exploration limit.
     Undetermined {
-        /// The FR-461 limit that stopped exploration.
-        limit: String,
-        /// The value charged against that limit.
-        value: u128,
+        /// The FR-331 cause that stopped exploration.
+        stopped_by: ModelStoppedBy,
     },
 }
 
@@ -930,12 +934,13 @@ pub struct ModelSystem<'a> {
     initial_all: std::sync::OnceLock<Vec<ModelSimState>>,
     /// FR-1000: subject-specific resolutions for checked reference literals.
     reference_bindings: ReferenceBindings,
-    /// FR-125 "Instancing": the type of the member record an initial state
-    /// admits for each (universe, key); a key has one type across the subject.
+    /// FR-125 "Instancing": the type of the member record the initial states
+    /// admit for each (universe, key) that has one type across them.
     admitted_types: AdmittedTypes,
-    /// Conflicting identities are retained until the requested claim has
-    /// passed extent and initial-state checks (FR-125).
-    conflicting_identity: Option<crate::simulation::ConflictingIdentity>,
+    /// The keys whose member records have two or more types. A claim refuses
+    /// one only where its `over` type overlaps the populations of two of its
+    /// types, after its extent and initial-state checks (FR-125).
+    split_identities: SplitIdentities,
     clauses: Clauses,
     applications: BTreeMap<EffectiveId, Vec<Application>>,
     fields: BTreeMap<DeclarationKey, Vec<StateField>>,
@@ -944,6 +949,7 @@ pub struct ModelSystem<'a> {
     meter: ScalarLimits,
     probability_work: Option<filament_exact::WorkScope>,
     probability_cancel: Option<filament_exact::Cancel>,
+    probability_admission: std::sync::Mutex<Option<filament_exact::WorkScopeAdmission>>,
     shared_meter: std::sync::Arc<std::sync::Mutex<filament_exact::Meter>>,
     shared_accounting: std::sync::atomic::AtomicBool,
     shared_limits: std::sync::Mutex<ScalarLimits>,
@@ -965,6 +971,9 @@ pub struct ModelSystem<'a> {
     proof_integer_ranges: BTreeMap<DomainKey, IntegerInterval>,
     /// FR-752: value-bound cuts observed while building this run's successors.
     value_bound_cuts: std::sync::Mutex<Vec<ModelBasedValueBoundCut>>,
+    /// The transitions whose application was cut, in the order met, while a
+    /// first-cut search is capturing them.
+    cut_capture: std::sync::Mutex<Option<Vec<ModelTransition>>>,
     /// The canonical writer of this system's keys, with the identities it
     /// has already encoded.
     canonical: encode::Canonicalizer,
@@ -1154,6 +1163,68 @@ impl ModelSystem<'_> {
             None => meter,
         }
     }
+
+    /// Set the ordered admission for the sample currently using this worker.
+    #[implements("FR-191-AC-8")]
+    pub fn set_probability_admission(&self, admission: Option<filament_exact::WorkScopeAdmission>) {
+        *self
+            .probability_admission
+            .lock()
+            .expect("probability admission lock") = admission;
+    }
+
+    /// The ordered admission for this worker's current sample, if any.
+    #[implements("FR-191-AC-8")]
+    pub(crate) fn probability_admission(&self) -> Option<filament_exact::WorkScopeAdmission> {
+        self.probability_admission
+            .lock()
+            .expect("probability admission lock")
+            .clone()
+    }
+
+    /// Run one model operation under its ticket's ordered work admission.
+    #[implements("FR-191-AC-8")]
+    pub fn with_probability_admission<T>(
+        &self,
+        operation: impl FnOnce() -> T,
+    ) -> Result<T, crate::simulation::ExpansionStop> {
+        let Some(admission) = self.probability_admission() else {
+            return Ok(operation());
+        };
+        let turn = loop {
+            if self
+                .probability_cancel
+                .as_ref()
+                .is_some_and(filament_exact::Cancel::poll)
+            {
+                return Err(crate::simulation::ExpansionStop {
+                    cause: EXHAUSTED,
+                    limit: Some(crate::simulation::ExpansionLimit::EvaluationMeter(
+                        filament_exact::LimitKind::WorkUnits,
+                    )),
+                });
+            }
+            match admission.try_enter() {
+                Ok(turn) => break turn,
+                Err(filament_exact::WorkScopeTicketError::Pending) => {
+                    std::thread::yield_now();
+                }
+                Err(
+                    filament_exact::WorkScopeTicketError::Passed
+                    | filament_exact::WorkScopeTicketError::OutOfRange
+                    | filament_exact::WorkScopeTicketError::Cancelled,
+                ) => {
+                    return Err(crate::simulation::ExpansionStop {
+                        cause: BROKEN,
+                        limit: None,
+                    });
+                }
+            }
+        };
+        let result = operation();
+        drop(turn);
+        Ok(result)
+    }
 }
 
 /// One element-count member of a pure-clock collection: the object type
@@ -1164,6 +1235,10 @@ pub(crate) type ClockCount = (DeclarationKey, StateField, u64, Option<u64>);
 /// object universe.
 type AdmittedTypes = BTreeMap<(UniverseId, String), DeclarationKey>;
 
+/// The (population, member type) records of each (universe, key) that the
+/// initial states give more than one type.
+type SplitIdentities = BTreeMap<(UniverseId, String), BTreeSet<(DeclarationKey, DeclarationKey)>>;
+
 /// The type of the member record an initial state admits for each key of each
 /// bounded population's object universe. FR-125 gives a universe key one type
 /// across the subject's initial states and every bounded population. Equal
@@ -1171,22 +1246,15 @@ type AdmittedTypes = BTreeMap<(UniverseId, String), DeclarationKey>;
 ///
 /// # Errors
 ///
-/// An admission failure for a record with no reference. Conflicting
-/// identities are retained for the later claim-instance decision.
+/// An admission failure for a record with no reference. Keys with two types
+/// are retained for the later claim-instance decision.
 #[implements("FR-125-AC-9", "FR-125-AC-23")]
 fn admitted_types(
     model: &StateModel,
     universes: &BTreeMap<DeclarationKey, Vec<String>>,
     initial: &[ModelSimState],
-) -> Result<
-    (
-        AdmittedTypes,
-        Option<crate::simulation::ConflictingIdentity>,
-    ),
-    AdmissionFailure,
-> {
-    let mut admitted = AdmittedTypes::new();
-    let mut conflicting_identity = None;
+) -> Result<(AdmittedTypes, SplitIdentities), AdmissionFailure> {
+    let mut records = SplitIdentities::new();
     for state in initial {
         for (population, objects) in &state.state().populations {
             if !universes.contains_key(population) {
@@ -1197,26 +1265,26 @@ fn admitted_types(
                     .object_reference(&object.type_identity, key)?
                     .universe()
                     .clone();
-                let identity = (universe, key.clone());
-                match admitted.get(&identity) {
-                    Some(first_type) if first_type != &object.type_identity => {
-                        conflicting_identity.get_or_insert_with(|| {
-                            crate::simulation::ConflictingIdentity {
-                                key: key.clone(),
-                                first_type: first_type.node.clone(),
-                                second_type: object.type_identity.node.clone(),
-                            }
-                        });
-                    }
-                    Some(_) => {}
-                    None => {
-                        admitted.insert(identity, object.type_identity.clone());
-                    }
-                }
+                records
+                    .entry((universe, key.clone()))
+                    .or_default()
+                    .insert((population.clone(), object.type_identity.clone()));
             }
         }
     }
-    Ok((admitted, conflicting_identity))
+    let mut admitted = AdmittedTypes::new();
+    records.retain(|identity, held| {
+        let mut types = held.iter().map(|(_, object_type)| object_type);
+        let Some(first) = types.next() else {
+            return false;
+        };
+        if types.any(|other| other != first) {
+            return true;
+        }
+        admitted.insert(identity.clone(), first.clone());
+        false
+    });
+    Ok((admitted, records))
 }
 
 impl crate::simulation::ConflictingIdentity {
@@ -1508,6 +1576,21 @@ impl<'a> ModelSystem<'a> {
         let selections = request.input.model_inputs();
         let system = Self::over_scoped(request, selections, Some(cancel), None, Some(scope))?;
         system.check_rewards_metered(Some(cancel))?;
+        Ok(system)
+    }
+
+    /// Admit an independent probability worker system whose sample work
+    /// shares `scope`; reward admission was already charged by the owner.
+    #[implements("FR-191-AC-8")]
+    pub fn new_probability_worker(
+        request: ModelSimulationRequest<'a>,
+        scope: filament_exact::WorkScope,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, AdmissionFailure> {
+        let selections = request.input.model_inputs();
+        let mut system = Self::over(request, selections, Some(cancel), None)?;
+        system.probability_work = Some(scope);
+        system.probability_cancel = Some(cancel.clone());
         Ok(system)
     }
 
@@ -1844,19 +1927,23 @@ impl<'a> ModelSystem<'a> {
         // Before reference bindings or any instance is formed: otherwise one
         // reference could denote different objects depending on which
         // population or initial snapshot supplied the row.
-        let (admitted_types, conflicting_identity) = admitted_types(&model, &universes, &initial)?;
+        let (admitted_types, split_identities) = admitted_types(&model, &universes, &initial)?;
 
-        let reference_bindings = if conflicting_identity.is_some() {
-            ReferenceBindings::default()
-        } else if let Some(package) = input.source_package() {
-            ReferenceBindings::bind(
+        let reference_bindings = if let Some(package) = input.source_package() {
+            match ReferenceBindings::bind(
                 package.graph(),
                 &model,
                 types,
                 &populations,
                 &universes,
                 &initial,
-            )?
+            ) {
+                Ok(bindings) => bindings,
+                // A claim over the split key refuses it before it reads a
+                // literal, so a literal that cannot bind does not preempt it.
+                Err(_) if !split_identities.is_empty() => ReferenceBindings::default(),
+                Err(failure) => return Err(failure),
+            }
         } else {
             ReferenceBindings::default()
         };
@@ -2040,7 +2127,7 @@ impl<'a> ModelSystem<'a> {
             initial_all: std::sync::OnceLock::new(),
             reference_bindings,
             admitted_types,
-            conflicting_identity,
+            split_identities,
             applications,
             fields,
             populations,
@@ -2048,6 +2135,7 @@ impl<'a> ModelSystem<'a> {
             meter: request.meter,
             probability_cancel: probability_work.as_ref().and(cancel.cloned()),
             probability_work,
+            probability_admission: std::sync::Mutex::new(None),
             shared_meter: std::sync::Arc::new(std::sync::Mutex::new(filament_exact::Meter::new(
                 request.meter,
             ))),
@@ -2061,6 +2149,7 @@ impl<'a> ModelSystem<'a> {
             max_value_bits: std::sync::atomic::AtomicU8::new(0),
             proof_integer_ranges: BTreeMap::new(),
             value_bound_cuts: std::sync::Mutex::new(Vec::new()),
+            cut_capture: std::sync::Mutex::new(None),
             canonical: encode::Canonicalizer::default(),
             probabilistic,
             member_bounds,
@@ -2252,6 +2341,53 @@ impl<'a> ModelSystem<'a> {
         cancel: &filament_exact::Cancel,
     ) -> Result<Vec<u8>, ModelKeyError> {
         encode::bounded::pending_bytes(scheduled, random, self.typing(), identity, budget, cancel)
+    }
+
+    /// FSpec FR-485 "Counterexample": the FR-181 typed `record` value of the
+    /// object `receiver` of `state`, named by its context's declaration
+    /// identity, its fields the object's fields. With no receiver the state
+    /// must hold exactly one object. `None` when no one object is named or it
+    /// has no canonical form.
+    pub fn contract_state_record(
+        &self,
+        state: &fsl_semantics::model::state::ModelState,
+        receiver: Option<&ObjectReference>,
+    ) -> Option<serde_json::Value> {
+        let mut objects = state.populations.values();
+        let object = match receiver {
+            Some(receiver) => objects.find_map(|keys| keys.get(receiver.object().as_str()))?,
+            None => {
+                let mut all = objects.flat_map(|keys| keys.values());
+                all.next().filter(|_| all.next().is_none())?
+            }
+        };
+        encode::canonical_json(&encode::object_enc(
+            &self.model,
+            object,
+            self.typing(),
+            &|_| None,
+        ))
+    }
+
+    /// The object a transition applies to, when it names one.
+    pub fn transition_receiver(transition: &ModelTransition) -> Option<ObjectReference> {
+        transition.receiver().and_then(encode::parse_reference)
+    }
+
+    /// The declaration identity text of each parameter of the operation
+    /// `name` declared by `declaring`, in declaration order.
+    pub fn operation_parameter_identities(
+        &self,
+        declaring: &EffectiveId,
+        name: &str,
+    ) -> Option<Vec<String>> {
+        let owner = self.model.type_key(declaring.clone())?;
+        self.model
+            .operation_declaration(owner, name)?
+            .parameters
+            .iter()
+            .map(|parameter| encode::declaration_identity_text(&parameter.key))
+            .collect()
     }
 
     /// FR-196's canonical `schedule` `[operation,receiver,arguments]` of
@@ -2479,7 +2615,32 @@ impl<'a> ModelSystem<'a> {
         }
     }
 
-    pub(super) fn record_value_bound_cut(&self, operation: &str, state: &str) {
+    /// Start (or stop, with `false`) capturing the transitions of cut
+    /// applications, returning those captured so far.
+    pub(super) fn capture_cut_transitions(&self, on: bool) -> Vec<ModelTransition> {
+        self.cut_capture
+            .lock()
+            .map(|mut capture| {
+                let taken = capture.take().unwrap_or_default();
+                if on {
+                    *capture = Some(Vec::new());
+                }
+                taken
+            })
+            .unwrap_or_default()
+    }
+
+    pub(super) fn record_value_bound_cut(
+        &self,
+        operation: &str,
+        state: &str,
+        transition: &ModelTransition,
+    ) {
+        if let Ok(mut capture) = self.cut_capture.lock() {
+            if let Some(captured) = capture.as_mut() {
+                captured.push(transition.clone());
+            }
+        }
         let entry = ModelBasedValueBoundCut {
             operation: operation.to_owned(),
             state: state.to_owned(),
@@ -2843,12 +3004,8 @@ impl<'a> ModelSystem<'a> {
             return Ok(Vec::new());
         };
         let members = self.universe_members(parameter)?;
-        // FR-125-AC-13 and AC-23: after the bound and the empty-initial
-        // outcomes, which claim_instances orders first.
-        if let Some(conflict) = &self.conflicting_identity {
-            return Err(NotSimulated::ConflictingIdentity(Box::new(
-                conflict.clone(),
-            )));
+        if let Some(conflict) = self.identity_conflict(parameter) {
+            return Err(NotSimulated::ConflictingIdentity(Box::new(conflict)));
         }
         let mut seen = BTreeSet::new();
         let mut instances = Vec::new();
@@ -2948,11 +3105,47 @@ impl<'a> ModelSystem<'a> {
         !self.initial_base.is_empty()
     }
 
-    /// The conflicting identity two initial member records of the subject
-    /// make, when they do.
+    /// The conflicting identity two initial member records make, among the
+    /// populations that overlap the object type `parameter`.
     #[must_use]
-    pub fn identity_conflict(&self) -> Option<&crate::simulation::ConflictingIdentity> {
-        self.conflicting_identity.as_ref()
+    pub fn identity_conflict(
+        &self,
+        parameter: &EffectiveId,
+    ) -> Option<crate::simulation::ConflictingIdentity> {
+        if self.split_identities.is_empty() {
+            return None;
+        }
+        let overlapping: BTreeSet<&DeclarationKey> = self
+            .populations
+            .iter()
+            .filter(|population| self.overlaps(population, parameter.clone()))
+            .map(|population| &population.key)
+            .collect();
+        self.conflict_among(&|population| overlapping.contains(population))
+    }
+
+    /// The one `conflicting-identity` rule: the first key whose records in the
+    /// populations `among` selects have two types.
+    #[implements("FR-125-AC-13", "FR-125-AC-23", "FR-1012-AC-14")]
+    fn conflict_among(
+        &self,
+        among: &dyn Fn(&DeclarationKey) -> bool,
+    ) -> Option<crate::simulation::ConflictingIdentity> {
+        self.split_identities
+            .iter()
+            .find_map(|((_, key), records)| {
+                let mut types = records
+                    .iter()
+                    .filter(|(population, _)| among(population))
+                    .map(|(_, object_type)| object_type);
+                let first = types.next()?;
+                let second = types.find(|other| *other != first)?;
+                Some(crate::simulation::ConflictingIdentity {
+                    key: key.clone(),
+                    first_type: first.node.clone(),
+                    second_type: second.node.clone(),
+                })
+            })
     }
 
     /// Every key a hyper parameter of object type `object` may name in an
@@ -3145,6 +3338,14 @@ impl<'a> ModelSystem<'a> {
             )
             .into());
         }
+        for records in self.split_identities.values() {
+            budget.work(records.len())?;
+        }
+        let conflict =
+            self.conflict_among(&|population| admitting.iter().any(|(_, key)| *key == population));
+        if let Some(conflict) = conflict {
+            return Err(NotSimulated::ConflictingIdentity(Box::new(conflict)).into());
+        }
         // Insertion sort keeps the byte-comparison schedule caller-controlled:
         // every inspected pair is admitted before comparison and movement.
         for position in 1..admitting.len() {
@@ -3303,7 +3504,13 @@ impl<'a> ModelSystem<'a> {
     ) -> Result<ObjectReference, InternalFault> {
         let declared = self.bound_reference(declared, instance)?;
         let identity = (declared.universe().clone(), instance.key.clone());
-        let Some(admitted) = self.admitted_types.get(&identity) else {
+        let held = self.split_identities.get(&identity).and_then(|records| {
+            records
+                .iter()
+                .find(|(population, _)| *population == instance.population)
+                .map(|(_, object_type)| object_type)
+        });
+        let Some(admitted) = held.or_else(|| self.admitted_types.get(&identity)) else {
             if self.initial_base.is_empty() {
                 return Ok(declared);
             }
@@ -3661,7 +3868,7 @@ pub(super) fn clock_reference_domains(
     roots: &[(NodeKey, Vec<u32>, ValueType)],
     selectors: Option<&domain::ClockSelectorMaxima>,
 ) -> Vec<crate::simulation::ClockReferenceDomain> {
-    use fsl_foundation::bound::DomainKey;
+    use filament_semantic_value::bound::DomainKey;
     // Use original member types: finite composite roots may have been reduced
     // to Boolean by the ordinary classifier, while still carrying references.
     let generated = system.generation_domains();
@@ -4013,7 +4220,10 @@ fn rebuild_model_trace(
                 let state_findings = system.findings_at_stop(&current);
                 if !state_findings.is_empty() {
                     let (_, state_key) = system
-                        .state_key(&current, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            &current,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .map_err(|refusal| {
                             ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
                         })?;
@@ -4029,7 +4239,10 @@ fn rebuild_model_trace(
         };
         if !at_state.is_empty() {
             let (_, state_key) = system
-                .state_key(&current, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &current,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map_err(|refusal| {
                     ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
                 })?;

@@ -5,8 +5,8 @@
 //! The checker walks the recorded steps from the initial timed state with the
 //! RL-1 moves (ADR-038): [`TimedSystem::scheduled_windows`] gives the racing
 //! identities, [`TimedBehaviour::advance`] takes each step,
-//! [`step_rewards`] gives its rewards and [`time_locked`] the time-lock that
-//! ends a run. Each draw is re-derived from the recorded seed, trace index,
+//! [`step_rewards`] gives its rewards and [`quiescent_end`], the sampler's
+//! own rule, the end of a run whose last race takes no step. Each draw is re-derived from the recorded seed, trace index,
 //! step, choice index and `q` by the one-draw derivation
 //! ([`draw_timed_delay`], [`weighted_choice_counted`]) in this module's own
 //! code, never by the sampler's race, so a fault in the sampler's choice
@@ -23,9 +23,9 @@ use super::{
 };
 use crate::simulation::choice::{weighted_choice_counted, ChoicePoint};
 use crate::simulation::model::{
-    step_rewards, tick_actions, time_locked, workload_weight, DelayInterval, GuardedStep,
+    quiescent_end, step_rewards, tick_actions, workload_weight, DelayInterval, GuardedStep,
     MoveRefusal, ScheduledWindow, TimedBehaviour, TimedRaceStop, TimedSample, TimedSampleStop,
-    TimedState, TimedStop, TimedSystem, TransitionId,
+    TimedState, TimedStop, TimedSystem, TransitionId, WindowStart,
 };
 use crate::simulation::sampled::{
     draw_timed_delay, Draw, DrawValue, SampleEnd, SampleStop, SampledStep, StepAt,
@@ -341,10 +341,10 @@ impl<'r> Replaying<'r, '_, '_> {
     }
 
     /// Append the step `recorded`, which reached the run's last position.
-    fn reached(&mut self, recorded: &SampledStep, starts: &mut dyn FnMut(&TimedState) -> bool) {
+    fn reached(&mut self, recorded: &SampledStep, opens: &mut dyn WindowStart) {
         self.steps.push(recorded.clone());
         let last = self.run.last();
-        if self.window_end.is_none() && starts(last.state()) {
+        if self.window_end.is_none() && opens.starts(last.state()) {
             self.window_end = Some(last.stamp().add(self.within));
         }
     }
@@ -387,7 +387,7 @@ impl<'r> Replaying<'r, '_, '_> {
         workload: &Workload,
         at: ChoicePoint,
         q: u32,
-        starts: &mut dyn FnMut(&TimedState) -> bool,
+        opens: &mut dyn WindowStart,
         advanced: &mut bool,
     ) -> Result<Option<SampleEnd>, Departs> {
         let index = self.index()?;
@@ -474,7 +474,7 @@ impl<'r> Replaying<'r, '_, '_> {
                         not_admitted(index)
                     }
                 })?;
-            self.reached(recorded, starts);
+            self.reached(recorded, opens);
             current = reached;
             *advanced = true;
         }
@@ -488,7 +488,7 @@ impl<'r> Replaying<'r, '_, '_> {
         workload: &Workload,
         at: ChoicePoint,
         period: &Rational,
-        starts: &mut dyn FnMut(&TimedState) -> bool,
+        opens: &mut dyn WindowStart,
     ) -> Result<Option<SampleEnd>, Departs> {
         let index = self.index()?;
         let state = self.run.last().state().clone();
@@ -555,46 +555,31 @@ impl<'r> Replaying<'r, '_, '_> {
                     not_admitted(index)
                 }
             })?;
-        self.reached(recorded, starts);
+        self.reached(recorded, opens);
         Ok(None)
     }
 
-    /// The end of a run whose last race took no step (FSpec FR-410 "Sampled
-    /// witness" `end`): a time-lock before the window's end, a dense idle
-    /// tail inside an open window, or a window read in full.
-    fn rest(&self) -> Result<SampleEnd, Departs> {
+    /// The end of a run whose last race took no step, by the sampler's own
+    /// rule ([`quiescent_end`]).
+    fn rest(&self, opens: &mut dyn WindowStart) -> Result<SampleEnd, Departs> {
         let index = self.index()?;
         let last = self.run.last();
-        let remaining = self.window_end.as_ref().map(|end| end.sub(last.stamp()));
-        if let Some((locked, delay)) = time_locked(self.system, last.state(), remaining.as_ref())
-            .map_err(|stop| race_stop(index, stop))?
-        {
-            return Ok(SampleEnd::TimeLock {
-                state: self.system.state_key(&locked).map_err(|_| broken())?,
-                stamp: last.stamp().add(&delay),
-            });
-        }
-        let open = self
-            .window_end
-            .as_ref()
-            .is_some_and(|end| last.stamp() < end);
-        if open
-            && self
-                .system
-                .is_quiescent(last.state().discrete())
-                .map_err(subject_stop)?
-        {
-            return Ok(SampleEnd::DenseIdleTail);
-        }
-        Ok(SampleEnd::Complete)
+        quiescent_end(
+            self.system,
+            last.state(),
+            last.stamp(),
+            self.window_end.as_ref(),
+            opens,
+        )
+        .map_err(|stop| race_stop(index, stop))
     }
 }
 
 /// FR-193-AC-7, FR-254 "Replay of draws", FSpec FR-410 "Witness replay"
 /// check 2: replay `record` over `system` under `workload` from `initial`,
 /// at the seed and trace index of `at`, with the delay grid `q`, through the
-/// window of length `within` that starts at the first position for whose
-/// state `starts` answers true, without running the sampler.
+/// window of length `within` that starts where `opens` starts it, without
+/// running the sampler.
 ///
 /// At each step the racing identities are those
 /// [`TimedSystem::scheduled_windows`] gives at the replayed timed state with
@@ -608,7 +593,8 @@ impl<'r> Replaying<'r, '_, '_> {
 /// [`TimedBehaviour::advance`] and compared with the record: transition,
 /// delay, post-state key, probability and rewards. The run must end as the
 /// record's `end` says: a crossing step, a time-lock with its state and
-/// stamp, a dense idle tail or a window read in full.
+/// stamp, a dense idle tail (inside an open window, or before a window that
+/// `opens` can still start at a stutter position) or a window read in full.
 ///
 /// # Errors
 ///
@@ -633,11 +619,11 @@ pub fn replay_timed_record(
     q: u32,
     record: TimedRecord<'_>,
     within: &Rational,
-    starts: &mut dyn FnMut(&TimedState) -> bool,
+    opens: &mut dyn WindowStart,
     cancel: &Cancel,
 ) -> Result<TimedReplay, SampledReplayRefusal> {
     match replay(
-        system, initial, workload, at, q, record, within, starts, cancel,
+        system, initial, workload, at, q, record, within, opens, cancel,
     ) {
         Ok(sample) => Ok(TimedReplay::Reproduced(Box::new(sample))),
         Err(Departs::Parity(disagreement)) => Ok(TimedReplay::Disagrees(disagreement)),
@@ -654,7 +640,7 @@ fn replay(
     q: u32,
     record: TimedRecord<'_>,
     within: &Rational,
-    starts: &mut dyn FnMut(&TimedState) -> bool,
+    opens: &mut dyn WindowStart,
     cancel: &Cancel,
 ) -> Result<TimedSample, Departs> {
     let start = system.state_key(initial).map_err(|_| broken())?;
@@ -663,7 +649,7 @@ fn replay(
         record,
         run: TimedBehaviour::new(initial.clone()),
         steps: Vec::new(),
-        window_end: starts(initial).then(|| within.clone()),
+        window_end: opens.starts(initial).then(|| within.clone()),
         within,
     };
     let end = loop {
@@ -671,17 +657,17 @@ fn replay(
             return Err(SampleStop::Cancelled(cause).into());
         }
         if let Some(period) = system.tick_period() {
-            if let Some(end) = replaying.tick(workload, at, period, starts)? {
+            if let Some(end) = replaying.tick(workload, at, period, opens)? {
                 break end;
             }
             continue;
         }
         let mut advanced = false;
-        if let Some(end) = replaying.race(workload, at, q, starts, &mut advanced)? {
+        if let Some(end) = replaying.race(workload, at, q, opens, &mut advanced)? {
             break end;
         }
         if !advanced {
-            break replaying.rest()?;
+            break replaying.rest(opens)?;
         }
     };
     if replaying.steps.len() != record.steps.len() || end != *record.end {

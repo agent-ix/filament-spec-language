@@ -23,6 +23,7 @@
 
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Charge, ChargePoint, Incomplete, LimitKind, Meter};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_model, Atoms, ModelCheckRefusal, ModelCheckRequest, Por};
 use fsl_eval::automaton::translate;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
@@ -30,7 +31,6 @@ use fsl_eval::simulation::model::{ExpansionLimits, ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_eval::temporal::{AtomReading, LetterStop, TemporalPosition};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_replay::{
     replay_model_trace_with_temporal_selections, settle_model_check, CertificateRequest,
     CounterexampleKind, DisagreementCause, IncompleteCause, ModelCheckItem, ModelCheckLimit,
@@ -1525,7 +1525,10 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
         prefix.push(ModelStep {
             transition,
             post_state: system
-                .state_key(&next, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &next,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .expect("the state encodes")
                 .1,
             delay: None,

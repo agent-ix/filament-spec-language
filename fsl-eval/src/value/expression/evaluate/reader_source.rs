@@ -5,7 +5,7 @@ use filament_checked::node::{CheckedLiteral, NodeKind};
 use filament_exact::{Value, ValueType};
 use filament_semantic_value::location::ExpressionLocation as Location;
 
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 
 use super::node_source::{Callee, NodeSource};
 use crate::simulation::model::BodyReads;

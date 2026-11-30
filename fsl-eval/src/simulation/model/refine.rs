@@ -361,12 +361,18 @@ impl ModelSystem<'_> {
                         .canonicalise(&generated, group)
                         .ok()
                         .and_then(|(canonical, _)| {
-                            self.state_key(&canonical, fsl_foundation::IdentityLimits::default())
-                                .ok()
+                            self.state_key(
+                                &canonical,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            )
+                            .ok()
                         })
                         .map(|(bytes, _)| bytes),
                     _ => self
-                        .state_key(&generated, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            &generated,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .ok()
                         .map(|(bytes, _)| bytes),
                 };
@@ -664,11 +670,11 @@ impl<'a> ModelSystem<'a> {
             .into_iter()
             .map(|(state, anchor)| ModelSimState::anchored(state, anchor))
             .collect();
-        let (admitted_types, conflicting_identity) =
+        let (admitted_types, split_identities) =
             admitted_types(&self.model, &self.universes, &self.initial_base)?;
         self.admitted_types = admitted_types;
-        self.conflicting_identity = conflicting_identity;
-        if self.conflicting_identity.is_some() {
+        self.split_identities = split_identities;
+        if !self.split_identities.is_empty() {
             self.reference_bindings = super::ReferenceBindings::default();
         }
         self.initial_stages.clear();

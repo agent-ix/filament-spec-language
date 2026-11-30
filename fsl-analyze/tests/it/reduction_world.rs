@@ -19,6 +19,7 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Identifier, Meter, NodeKey, ScalarLimits, Value};
 use filament_semantic_value::checking::CheckingLimits;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
 use fsl_eval::automaton::translate;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
@@ -27,7 +28,6 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
@@ -590,7 +590,10 @@ impl World {
                 .find(|(transition, state)| {
                     *transition == step.transition
                         && system
-                            .state_key(state, fsl_foundation::IdentityLimits::default())
+                            .state_key(
+                                state,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            )
                             .expect("encodes")
                             .0
                             .as_slice()

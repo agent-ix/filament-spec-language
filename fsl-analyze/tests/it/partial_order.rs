@@ -14,14 +14,14 @@ use filament_exact::{
     Cancel, EffectiveId, ObjectId, ObjectReference, OriginalDeclarationKey, UniverseId,
 };
 use filament_semantic_value::catalog::Category;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_analyze::model_check::{retain_reduced, Ample, Atoms, Choice, Por};
+use fsl_analyze::model_check::{retain_reduced, Ample, Atoms, Choice, Por, ProductStateId};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState, ModelSystem};
 use fsl_eval::simulation::{
     ExpansionStop, Limits, Location, SymmetryClass, SymmetryGroup, TransitionSystem,
 };
-use fsl_foundation::IdentityLimits;
 use fsl_replay::{
     settle_model_check, AppliedReduction, CertificateRequest, Certification, CounterexampleKind,
     IncompleteCause, InconclusiveCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
@@ -148,17 +148,22 @@ fn ample_sets<'a, S: Clone>(
         .states()
         .iter()
         .enumerate()
-        .map(|(index, state)| {
+        .map(|(index, _state)| {
+            let source_state = graph
+                .state_at(system, ProductStateId::from_index(index))
+                .expect("retained metadata restores the source state");
             let operations = graph
                 .edges()
                 .iter()
                 .filter(|edge| edge.source.index() == index)
                 .map(|edge| {
-                    let target = graph.state(edge.target).expect("a target");
-                    label(&state.state, &target.state, &edge.transition)
+                    let target = graph
+                        .state_at(system, edge.target)
+                        .expect("retained metadata restores the target state");
+                    label(&source_state, &target, &edge.transition)
                 })
                 .collect();
-            (summarise(&state.state), operations)
+            (summarise(&source_state), operations)
         })
         .collect();
     (states, graph.edges().len())
@@ -1097,7 +1102,14 @@ fn symmetry_and_partial_order_reduce_together_on_canonical_states() {
         graph
             .states()
             .iter()
-            .map(|state| values(&state.state))
+            .enumerate()
+            .map(|(index, _)| {
+                values(
+                    &graph
+                        .state_at(&system, ProductStateId::from_index(index))
+                        .expect("metadata restores each state"),
+                )
+            })
             .collect::<Vec<_>>(),
         [
             (0, 0, 0),
@@ -1113,7 +1125,11 @@ fn symmetry_and_partial_order_reduce_together_on_canonical_states() {
     assert_eq!(graph.edges(), again.edges());
     // Every target is canonical: a concrete successor sorts its `b` and `c`.
     for edge in graph.edges() {
-        let (_, b, c) = values(&graph.state(edge.target).expect("a target").state);
+        let (_, b, c) = values(
+            &graph
+                .state_at(&system, edge.target)
+                .expect("metadata restores each target"),
+        );
         assert!(b <= c, "{b} <= {c}");
     }
 

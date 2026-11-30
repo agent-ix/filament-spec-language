@@ -30,9 +30,9 @@ use std::num::NonZeroU64;
 
 use filament_exact::{CancelCause, ScalarLimits};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::contract_check::{

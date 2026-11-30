@@ -38,9 +38,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_exact::{EffectiveId, NodeKey, Origin, ValueType};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::location::ExpressionLocation as Location;
+use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::step_simulation::{StepObligation, StepRowRef, StepSimulationRecord};
-use fsl_forms::StateClauseKind;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::temporal::StateClauseKind;
 
 use super::claims::{wire, RequirementRecord};
 use super::family::OccurrenceRole;

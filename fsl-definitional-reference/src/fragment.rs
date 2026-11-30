@@ -7,10 +7,11 @@
 use filament_checked::node::{Arithmetic, Connective, NodeKind};
 use filament_contract_model::CheckedFrameModification;
 use filament_exact::{Presence, Value};
+use filament_semantic_value::temporal::StateClauseKind;
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_semantics::check::{
     BinaryTemporal, BoundedMeasure, CheckedFormula, CheckedNode, CheckedStatePredicate,
     ClaimActivation, DelayDistribution, Event, FormulaNode, HybridTerm, ProbForm, ReachTarget,
-    StateClauseKind, StateGraphForm, TerminalDeclaration, TimedModel, UnaryTemporal,
 };
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, NativeValueType, ScalarValueDomain, ValueTypeRef,

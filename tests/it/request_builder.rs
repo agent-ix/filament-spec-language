@@ -7,9 +7,11 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{Integer, IntegerInterval, NodeKey, ValueType};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_forms::build_unit;
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound};
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::FiniteBound;
 use fsl_foundation::{BackendId, SourceIdentity};
 use fsl_package::CheckedPackage;
 use fsl_route::request::{

@@ -29,7 +29,7 @@ use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::hyper::{CopyGenerator, CopyGroup};
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::IdentityLimits;
+use filament_semantic_value::identity_limits::IdentityLimits;
 
 use crate::automaton::AutomatonError;
 use crate::hyper::product::{Halt, HyperKey, HyperProduct, HyperState, Property};

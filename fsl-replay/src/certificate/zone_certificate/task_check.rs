@@ -1521,7 +1521,7 @@ pub(super) fn schedulability<'s, 'a, O: Clone + Eq>(
 
 /// The `task_product` member the checker recomputes for `automaton` at
 /// `scale` and the reachable subtractions of `quotient`: the candidate a
-/// producer states and [`check`] compares member by member. `None` when the
+/// producer states and `check` compares member by member. `None` when the
 /// set has no finite product (a task without singleton work, an overflowing
 /// cap) or a constant is not an integer at `scale`.
 pub fn recomputed_member(

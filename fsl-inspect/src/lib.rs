@@ -10,10 +10,11 @@ use core::fmt;
 use filament_contract_model::CheckedNodeId;
 use filament_exact::{Cancel, NodeKey};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{
     diagnostic::{LimitExceeded, StageFailure, Staged},
     setting::Setting,
-    source::provenance::{OccurrenceKey, SourceRegion, UnresolvedOccurrence},
+    source::provenance::{SourceRegion, UnresolvedOccurrence},
 };
 use fsl_package::{CheckedPackage, Emission};
 use fsl_semantics::check::{RequirementRecord, SemanticNode};
@@ -209,7 +210,7 @@ mod result_views;
 pub use result_views::{
     inspect_counterexample, inspect_model_check_graph, inspect_outcome, inspect_state_graph,
     inspect_trace, AssignmentView, CounterexampleView, ModelCheckStateGraphView, OutcomeView,
-    StateGraphView, TracePositionView, TraceView,
+    RetainedNodeView, StateGraphView, TracePositionView, TraceView,
 };
 
 mod render;
@@ -606,7 +607,7 @@ pub(crate) mod tests {
             if selector == absent.to_string())
         );
 
-        let absent_occurrence = fsl_foundation::source::provenance::OccurrenceKey::new(
+        let absent_occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
             node_key.clone(),
             Origin::new(Role::new("missing-role"), 0),
         );
@@ -673,7 +674,7 @@ pub(crate) mod tests {
             inspect_outcome(
                 &document,
                 &[Some(
-                    fsl_foundation::source::provenance::OccurrenceKey::new(
+                    filament_semantic_value::provenance::OccurrenceKey::new(
                         fixture_node("absent"),
                         key.origin().clone(),
                     )

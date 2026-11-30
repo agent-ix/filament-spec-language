@@ -11,7 +11,7 @@
 
 use filament_exact::{planned_equality, Cancel, Meter, Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{RequestIndex, SourceIdentity};
 use fsl_semantics::check::{Capability, RequirementMap};
 use fsl_semantics::library::LibraryName;

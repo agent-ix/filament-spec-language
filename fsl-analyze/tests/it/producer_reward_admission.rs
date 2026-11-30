@@ -4,11 +4,11 @@
 
 use crate::prob_world::{Model, Operation, World};
 use filament_exact::{Cancel, CancelCause};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_analyze::analyze::{
     admit_expected_reward_subject, admit_expected_reward_subject_with_identity,
 };
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_foundation::IdentityLimits;
 use fsl_replay::{ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits};
 use ix_trace_rs::trace;
 

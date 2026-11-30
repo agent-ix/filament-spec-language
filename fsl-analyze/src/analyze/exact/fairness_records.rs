@@ -90,7 +90,8 @@ pub fn admit_fair_profile(
 /// The claim's fairness set as canonical record octets, strictly ascending.
 ///
 /// # Errors
-/// As [`fair_records`].
+/// As `fair_records`.
+#[cfg(feature = "test-support")]
 #[implements("FR-201-AC-48")]
 pub fn fairness_records(
     system: &ModelSystem<'_>,
@@ -106,8 +107,8 @@ pub fn fairness_records(
         .collect())
 }
 
-/// The claim's fairness set as the shared record type, in the order and with
-/// the de-duplication of [`fairness_records`]. Each record is assembled from
+/// The claim's fairness set as the shared record type, strictly ascending by
+/// canonical record octets, without duplicates. Each record is assembled from
 /// the members derived here; nothing is read back from its octets.
 ///
 /// # Errors

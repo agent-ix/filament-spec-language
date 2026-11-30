@@ -284,18 +284,25 @@ pub enum EntryKind {
     Expression,
 }
 
+/// Which namespace a named entry is looked up in.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NamedEntryKind {
+    /// A checked function.
+    Function,
+    /// A checked state clause.
+    Clause,
+}
+
 /// One entry to prepare: a checked function, state clause or expression.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EntrySelection {
-    /// A checked function.
-    Function {
-        /// The function's name.
+    /// A checked function or state clause. The kind and the name together
+    /// identify it; the name alone does not (FR-088-AC-6).
+    Named {
+        /// Whether `name` is a function or a clause.
+        kind: NamedEntryKind,
+        /// The entry's name.
         name: QualifiedName,
-    },
-    /// A checked state clause.
-    Clause {
-        /// The clause's name.
-        clause: QualifiedName,
     },
     /// A checked expression, identified by its root node when the graph
     /// admits a key for it. Inline expressions without a key are still a
@@ -310,13 +317,19 @@ impl EntrySelection {
     /// The checked function `name`.
     #[must_use]
     pub const fn function(name: QualifiedName) -> Self {
-        Self::Function { name }
+        Self::Named {
+            kind: NamedEntryKind::Function,
+            name,
+        }
     }
 
     /// The checked state clause `name`.
     #[must_use]
     pub const fn clause(name: QualifiedName) -> Self {
-        Self::Clause { clause: name }
+        Self::Named {
+            kind: NamedEntryKind::Clause,
+            name,
+        }
     }
 
     /// The checked expression rooted at `root`, when its graph admits a key.
@@ -330,8 +343,14 @@ impl EntrySelection {
     #[must_use]
     pub const fn kind(&self) -> EntryKind {
         match self {
-            Self::Function { .. } => EntryKind::Function,
-            Self::Clause { .. } => EntryKind::Clause,
+            Self::Named {
+                kind: NamedEntryKind::Function,
+                ..
+            } => EntryKind::Function,
+            Self::Named {
+                kind: NamedEntryKind::Clause,
+                ..
+            } => EntryKind::Clause,
             Self::Expression { .. } => EntryKind::Expression,
         }
     }
@@ -340,8 +359,7 @@ impl EntrySelection {
     #[must_use]
     pub const fn name(&self) -> Option<&QualifiedName> {
         match self {
-            Self::Function { name } => Some(name),
-            Self::Clause { clause } => Some(clause),
+            Self::Named { name, .. } => Some(name),
             Self::Expression { .. } => None,
         }
     }

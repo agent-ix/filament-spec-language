@@ -4,8 +4,9 @@
 use std::collections::BTreeMap;
 
 use filament_exact::{Meter, NodeKey, Origin, Role};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::temporal::{HoldsStop, PackagePositions, TimestampedTrace};
-use fsl_foundation::source::provenance::{OccurrenceKey, RawSourceRef, SourceRegion};
+use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
 use fsl_foundation::{Source, SourceIdentity, Span};
 use fsl_package::occurrence_source::OccurrenceSourceRefusal;
 use fsl_semantics::check::{CheckedTemporalClause, FormulaNode, FormulaNodeId};

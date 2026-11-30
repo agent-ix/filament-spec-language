@@ -40,6 +40,9 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
         return Err(ProbabilityWitnessError::Refused);
     }
     let claim = bind_claim(claims, item, cancel)?;
+    if super::undefined_timed::is_timed_key(&witness.product_state) {
+        return super::undefined_timed::replay(system, claim, witness, limits, cancel, work);
+    }
     if claim.bounded_measure() {
         return super::measure::replay_undefined(system, claim, witness, limits, cancel, work);
     }
@@ -135,7 +138,10 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
             }
         }
         let (raw, state_key) = system
-            .state_key(&state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
         let pre_key = match monitor.as_ref() {
             Some(monitor) => {

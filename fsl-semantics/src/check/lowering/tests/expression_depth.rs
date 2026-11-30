@@ -93,7 +93,7 @@ fn a_postcondition_pre_over_1000_levels_refuses_on_a_small_stack() {
     let mut declarations = PackageDeclarations::new(
         fixture_source(),
         "fixture",
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
         [

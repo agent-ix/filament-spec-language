@@ -384,7 +384,7 @@ pub struct EffectiveView {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ViewBody {
     /// Every effective declaration, ascending by [`EffectiveId`].
-    declarations: Vec<ViewEntry>,
+    declarations: Arc<[ViewEntry]>,
     /// Every top-level declaration's effective identity, keyed by its
     /// original producer [`DeclarationKey`], and the reverse: exactly the
     /// `declarations` entries with no owner effective type. Derived from
@@ -3523,7 +3523,7 @@ fn build(
         .map(|key| (key.clone(), type_effective_ids[key].clone()))
         .collect();
     let view = ViewBody {
-        declarations: entries,
+        declarations: entries.into(),
         types: Arc::new(TypeCatalog::new(type_identities)),
         universes,
         universe_index_by_type,
@@ -4648,7 +4648,7 @@ mod tests {
                 Vec::new(),
             ))),
             body: ViewBody {
-                declarations: vec![entry(2), entry(1)],
+                declarations: vec![entry(2), entry(1)].into(),
                 types: Arc::default(),
                 universes: ObjectUniverses {
                     first: ObjectUniverse {

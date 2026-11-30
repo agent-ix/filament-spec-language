@@ -19,7 +19,7 @@ use std::rc::Rc;
 use filament_checked::model::task::Workload;
 use filament_exact::{Cancel, CancelCause, Identifier, Integer, Rational, Value};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::selection::DefinitionRef;
+use filament_semantic_value::selection::DefinitionRef;
 use ix_trace_rs::implements;
 
 use crate::simulation::choice::{

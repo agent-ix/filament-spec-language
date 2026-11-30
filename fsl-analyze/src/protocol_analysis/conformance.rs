@@ -241,6 +241,7 @@ fn recording_result(
                     recording: recording.to_vec(),
                     trace_position,
                 },
+                None,
                 replay_limits,
                 cancel,
             ) {
@@ -1054,11 +1055,11 @@ fn behavior_report(
             .filter(|control| {
                 matches!(
                     control.kind,
-                    fsl_forms::ProtocolNodeKind::Send
-                        | fsl_forms::ProtocolNodeKind::Receive
-                        | fsl_forms::ProtocolNodeKind::Attempt
-                        | fsl_forms::ProtocolNodeKind::Effect
-                        | fsl_forms::ProtocolNodeKind::Event
+                    filament_semantic_value::protocol::ProtocolNodeKind::Send
+                        | filament_semantic_value::protocol::ProtocolNodeKind::Receive
+                        | filament_semantic_value::protocol::ProtocolNodeKind::Attempt
+                        | filament_semantic_value::protocol::ProtocolNodeKind::Effect
+                        | filament_semantic_value::protocol::ProtocolNodeKind::Event
                 )
             })
             .map(|control| ConformanceObligationOutput {
@@ -1092,11 +1093,11 @@ fn behavior_report(
             .filter(|control| {
                 matches!(
                     control.kind,
-                    fsl_forms::ProtocolNodeKind::Choice
-                        | fsl_forms::ProtocolNodeKind::Parallel
-                        | fsl_forms::ProtocolNodeKind::Repeat
-                        | fsl_forms::ProtocolNodeKind::Await
-                        | fsl_forms::ProtocolNodeKind::Check
+                    filament_semantic_value::protocol::ProtocolNodeKind::Choice
+                        | filament_semantic_value::protocol::ProtocolNodeKind::Parallel
+                        | filament_semantic_value::protocol::ProtocolNodeKind::Repeat
+                        | filament_semantic_value::protocol::ProtocolNodeKind::Await
+                        | filament_semantic_value::protocol::ProtocolNodeKind::Check
                 )
             })
             .map(|control| ConformanceObligationOutput {
@@ -1219,8 +1220,8 @@ fn behavior_report(
                         .filter(|control| {
                             matches!(
                                 control.kind,
-                                fsl_forms::ProtocolNodeKind::Case
-                                    | fsl_forms::ProtocolNodeKind::Branch
+                                filament_semantic_value::protocol::ProtocolNodeKind::Case
+                                    | filament_semantic_value::protocol::ProtocolNodeKind::Branch
                             )
                         })
                         .map(|control| {
@@ -1310,8 +1311,10 @@ fn pending_finish_counterexample(
     subject: &ProtocolSubject<'_>,
     limits: fsl_replay::ModelCheckLimits,
     max_messages: Option<u64>,
+    max_live_instances: Option<u64>,
     cancel: &Cancel,
 ) -> Option<TemporalCounterexample<ProtocolTransition>> {
+    let live = live_instance_bound(max_live_instances);
     let model = ModelSystem::new(subject.model.simulation.clone()).ok()?;
     let message_bound =
         max_messages.unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND);
@@ -1319,20 +1322,23 @@ fn pending_finish_counterexample(
         SubjectMemory::Sc => {
             let system = conformance_system(model, subject, Sc)
                 .ok()?
-                .with_channel_message_bound(message_bound);
+                .with_channel_message_bound(message_bound)
+                .with_max_live_instances(live);
             pending_finish_in::<Sc>(&system, limits, cancel)
         }
         SubjectMemory::Tso(memory) => {
             let system = conformance_system(model, subject, memory)
                 .ok()?
-                .with_channel_message_bound(message_bound);
+                .with_channel_message_bound(message_bound)
+                .with_max_live_instances(live);
             pending_finish_in::<Tso>(&system, limits, cancel)
         }
         SubjectMemory::Ra(memory) => {
             let channel_bound = memory.max_messages();
             let system = conformance_system(model, subject, memory)
                 .ok()?
-                .with_channel_message_bound(channel_bound);
+                .with_channel_message_bound(channel_bound)
+                .with_max_live_instances(live);
             pending_finish_in::<Ra>(&system, limits, cancel)
         }
     }
@@ -1447,7 +1453,7 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
     None
 }
 
-#[implements("FR-896-AC-11")]
+#[implements("FR-896-AC-11", "FR-255-AC-49")]
 #[allow(
     clippy::too_many_arguments,
     reason = "mirrors the existing wide signature; a parameter struct is a separate refactor"
@@ -1464,6 +1470,11 @@ fn every_behavior_result(
     cancel: &Cancel,
 ) -> crate::analyze::EngineReport {
     let wire_simulation = subject.model.simulation.clone();
+    let on_each = wire_simulation
+        .input
+        .evaluator
+        .protocol(&subject.protocol)
+        .is_some_and(fsl_eval::simulation::protocol::activates_on_each);
     let wire_protocol = subject.protocol.clone();
     let wire_over = subject.over.clone();
     let wire_roles: Vec<_> = subject
@@ -1486,7 +1497,7 @@ fn every_behavior_result(
         max_store_buffer: form.max_store_buffer,
         max_messages: form.max_messages,
         ignore_memory_constraints: false,
-        max_live_instances: None,
+        max_live_instances: form.max_live_instances,
         limits: form.limits,
     };
     let certificate = fsl_replay::ProtocolCertificateRequest {
@@ -1495,15 +1506,20 @@ fn every_behavior_result(
         item,
         max_store_buffer: form.max_store_buffer,
         max_messages: form.max_messages,
-        max_live_instances: None,
+        max_live_instances: form.max_live_instances,
     };
     let outcome = match crate::model_check::check_protocol(request, cancel) {
         Ok(outcome) => outcome,
         Err(_) => return internal_fault(),
     };
     let run_stats = outcome.stats();
-    let pending_delivery =
-        pending_finish_counterexample(&scan_subject, form.limits, form.max_messages, cancel);
+    let pending_delivery = pending_finish_counterexample(
+        &scan_subject,
+        form.limits,
+        form.max_messages,
+        form.max_live_instances,
+        cancel,
+    );
     let outcome = match pending_delivery {
         Some(counterexample) => fsl_replay::ModelCheckOutcome::Violated {
             counterexample: Box::new(counterexample),
@@ -1513,7 +1529,13 @@ fn every_behavior_result(
     };
     let replay = |counterexample: &TemporalCounterexample<ProtocolTransition>| {
         let payload = ConformanceCounterexample::Protocol(Box::new(counterexample.clone()));
-        match replay_counterexample(&replay_subject, &payload, replay_limits, cancel) {
+        match replay_counterexample(
+            &replay_subject,
+            &payload,
+            form.max_live_instances,
+            replay_limits,
+            cancel,
+        ) {
             Ok(ConformanceReplay::Reproduced) => Ok(fsl_replay::ModelTraceReplayResult {
                 settlement: fsl_replay::ModelTraceSettlement::Reproduced {
                     value: fsl_replay::ModelTraceValue::Truth(false),
@@ -1556,7 +1578,8 @@ fn every_behavior_result(
     // either is `uncertified`; FR-1052 then settles it by policy.
     let unchecked_premise = !protocol.requirements.is_empty()
         || protocol.channels.iter().any(|channel| {
-            channel.delivery == fsl_semantics::check::ChannelDelivery::ExactlyOncePremise
+            channel.delivery
+                == filament_semantic_value::protocol::ChannelDelivery::ExactlyOncePremise
         });
     if unchecked_premise {
         if let fsl_replay::TerminalValue::Proved { certification, .. } = &mut record.value {
@@ -1574,7 +1597,8 @@ fn every_behavior_result(
             over,
             roles: wire_roles,
             capacities: wire_capacities,
-            max_live_instances: None,
+            // FSpec FR-433: the instance budget the run used.
+            max_live_instances: on_each.then(|| live_instance_bound(form.max_live_instances)),
         };
         fsl_replay::protocol_temporal_wire(counterexample, &subject, None).ok()
     });
@@ -1677,15 +1701,19 @@ impl ConformanceReplayRefusal {
 /// Replay `counterexample` from the already-built protocol subject.
 ///
 /// The replay reads no source text and does not recompile the subject.
+/// `max_live_instances` is the instance budget the run that found the
+/// counterexample used; `None` for the published default.
 ///
 /// # Errors
 ///
 /// [`ConformanceReplayRefusal`] when the counterexample is malformed or the
 /// subject cannot build its protocol system.
 #[ix_trace_rs::string_edge]
+#[implements("FR-255-AC-49")]
 pub fn replay_counterexample(
     subject: &ProtocolSubject<'_>,
     counterexample: &ConformanceCounterexample,
+    max_live_instances: Option<u64>,
     limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ConformanceReplay, ConformanceReplayRefusal> {
@@ -1709,7 +1737,7 @@ pub fn replay_counterexample(
                         })?;
                     let system = conformance_system(model, subject, Sc)
                         .map_err(protocol_refusal)?
-                        .with_max_live_instances(live_instance_bound(None));
+                        .with_max_live_instances(live_instance_bound(max_live_instances));
                     if replay_pending_finish(&system, counterexample) {
                         Ok(ConformanceReplay::Reproduced)
                     } else {
@@ -1726,7 +1754,7 @@ pub fn replay_counterexample(
                         })?;
                     let system = conformance_system(model, subject, memory)
                         .map_err(protocol_refusal)?
-                        .with_max_live_instances(live_instance_bound(None));
+                        .with_max_live_instances(live_instance_bound(max_live_instances));
                     if replay_pending_finish(&system, counterexample) {
                         Ok(ConformanceReplay::Reproduced)
                     } else {
@@ -1743,7 +1771,7 @@ pub fn replay_counterexample(
                         })?;
                     let system = conformance_system(model, subject, memory)
                         .map_err(protocol_refusal)?
-                        .with_max_live_instances(live_instance_bound(None));
+                        .with_max_live_instances(live_instance_bound(max_live_instances));
                     if replay_pending_finish(&system, counterexample) {
                         Ok(ConformanceReplay::Reproduced)
                     } else {

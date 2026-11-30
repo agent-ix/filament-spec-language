@@ -9,7 +9,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::DependencyInput;
 use ix_trace_rs::trace;
 
-use crate::support::front_end::emitted;
+use crate::support::front_end::{emitted, semantic_graph_without_regions};
 
 #[trace("TC-931", "FR-003-AC-3", "FR-003-AC-9")]
 #[test]
@@ -545,7 +545,7 @@ fn subtype_fixture_diagnostics(graph: &fsl_semantics::CheckedGraph, source: &str
     assert_eq!(domains.len(), 1, "one original covering population");
     let (domain, kind) = domains.iter().next().unwrap();
     assert_eq!(kind, fsl_foundation::bound::DomainKind::Population);
-    let fsl_foundation::bound::DomainKey::Population { member_type, .. } = domain else {
+    let filament_semantic_value::bound::DomainKey::Population { member_type, .. } = domain else {
         panic!("the requirement names its population's own member type");
     };
     let member = member_type.clone();
@@ -1365,10 +1365,10 @@ fn deep_source_generator_keeps_format_identity(label: &str) {
     let fixture = include_str!("../../fsl-package/src/emit/tests/deep_bodies.rs");
     let header = source_literal(fixture, "HEADER");
     let mut source = fixture_text(
-        function_literal(fixture, "deep_source", "{HEADER}"),
+        function_literal(fixture, "deep_source_at", "{HEADER}"),
         &[("HEADER", &header)],
     );
-    let end = function_literal(fixture, "deep_source", "x }");
+    let end = function_literal(fixture, "deep_source_at", "x }");
     for level in 0..100_000 {
         match label {
             "sum" if level == 0 => {}
@@ -1452,11 +1452,7 @@ fn replay_large_source_generator_keeps_format_identity() {
     );
     let sum = vec!["l.head"; 100_000].join(" + ");
     let body = fixture_text(
-        function_literal(
-            fixture,
-            "tc_736_a_100000_term_source_and_list_replay_to_the_proving_verdict",
-            "record List ",
-        ),
+        function_literal(fixture, "compile", "record List "),
         &[("sum", &sum)],
     );
     let source = format!("language \"ix:native\" edition \"1-draft\";\n{profile}{body}");
@@ -1834,6 +1830,34 @@ fn replay_importing_and_call_mapping_units_keep_format_identity() {
         &DependencyInput::default(),
     )
     .unwrap();
+}
+
+/// The graph comparison drops source positions at every depth and nothing
+/// else, and reads only `semantic_graph`.
+#[trace("TC-885", "FR-003-AC-9")]
+#[test]
+fn the_graph_comparison_leaves_out_only_source_positions() {
+    let graph = |package: &str| semantic_graph_without_regions(package.as_bytes());
+    let original = graph(
+        r#"{"package":1,"semantic_graph":{"nodes":[{"kind":"a","region":[0,1],"body":{"regions":[2],"span":3,"value":-4}},true,null]}}"#,
+    );
+    let moved = graph(
+        r#"{"package":2,"semantic_graph":{"nodes":[{"kind":"a","region":[5,9],"body":{"regions":[],"span":8,"value":-4}},true,null]}}"#,
+    );
+    assert_eq!(original, moved);
+    assert_eq!(
+        String::from_utf8(original.clone()).unwrap(),
+        r#"{"nodes":[{"kind":"a","body":{"value":-4,},},true,null,],}"#
+    );
+    for changed in [
+        r#"{"semantic_graph":{"nodes":[{"kind":"b","body":{"value":-4}},true,null]}}"#,
+        r#"{"semantic_graph":{"nodes":[{"kind":"a","body":{"value":4}},true,null]}}"#,
+        r#"{"semantic_graph":{"nodes":[true,{"kind":"a","body":{"value":-4}},null]}}"#,
+        r#"{"semantic_graph":{"nodes":[{"kind":"a","body":{"value":-4}},true]}}"#,
+        r#"{"semantic_graph":{"nodes":[{"kind":"a","body":{"value":"-4"}},true,null]}}"#,
+    ] {
+        assert_ne!(original, graph(changed), "{changed}");
+    }
 }
 
 // Read actual authored literals without maintaining another source copy.

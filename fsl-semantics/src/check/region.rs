@@ -76,6 +76,7 @@ fn nominal_declaration_name(origin: &str) -> Option<&str> {
 
 /// The span of the node `location` reaches in `spans`, or the `binder`th binder
 /// name token that node declares.
+#[implements("FR-096-AC-1")]
 fn at(binder: Option<usize>, spans: &ExpressionSpans, location: &Location) -> Option<Span> {
     match binder {
         Some(ordinal) => spans.binder_span_at(location, ordinal),
@@ -85,8 +86,9 @@ fn at(binder: Option<usize>, spans: &ExpressionSpans, location: &Location) -> Op
 
 /// The region `location` names, given each function's and each state
 /// clause's form spans by declaration index.
+#[implements("FR-096-AC-1", "FR-495-AC-6", "FR-495-AC-9")]
 fn resolve<'s>(
-    binder: Option<usize>,
+    span_at: impl Fn(&ExpressionSpans, &Location) -> Option<Span>,
     document: Document<'_>,
     spans: impl Fn(usize) -> Option<&'s DeclarationSpans>,
     clause_spans: impl Fn(usize) -> Option<&'s DeclarationSpans>,
@@ -108,15 +110,15 @@ fn resolve<'s>(
         // A function synthesized for dispatch has no form spans: every
         // occurrence in it is located at the declaration it came from.
         Origin::Body { index, .. } => match spans(*index) {
-            Some(form) => at(binder, &form.body, location)?,
+            Some(form) => span_at(&form.body, location)?,
             None => *synthesized.get(index)?,
         },
-        Origin::StateClause { index, .. } => at(binder, &clause_spans(*index)?.body, location)?,
-        Origin::Measure { index, .. } => at(binder, spans(*index)?.measure.as_ref()?, location)?,
+        Origin::StateClause { index, .. } => span_at(&clause_spans(*index)?.body, location)?,
+        Origin::Measure { index, .. } => span_at(spans(*index)?.measure.as_ref()?, location)?,
         // A site with an expression tree walks it; any other declared name
         // names one span, at its root only.
         Origin::TypeDeclaration { name } => match sites.get(name) {
-            Some(spans) => at(binder, spans, location)?,
+            Some(spans) => span_at(spans, location)?,
             None if location.depth() == 0 => *types.get(name)?,
             None => return None,
         },
@@ -175,9 +177,10 @@ pub(super) fn region(
 impl PackageDeclarations {
     /// FR-096: the region of this unit that `location` names, or `None`
     /// for a position in a tree not read from it.
+    #[implements("FR-096-AC-1")]
     pub fn region(&self, location: &Location) -> Option<SourceRegion> {
         resolve(
-            None,
+            |spans, location| at(None, spans, location),
             Document {
                 source: &self.source,
                 embedding: self.embedding.as_deref(),
@@ -262,6 +265,7 @@ impl DeclarationRegions {
 
     /// FR-096: the region `location` names, by the same rule as
     /// [`PackageDeclarations::region`] over the declarations taken.
+    #[implements("FR-096-AC-1")]
     pub fn region(&self, location: &Location) -> Option<SourceRegion> {
         self.region_in(None, location)
     }
@@ -272,9 +276,19 @@ impl DeclarationRegions {
         self.region_in(Some(ordinal), location)
     }
 
+    #[implements("FR-096-AC-1")]
     fn region_in(&self, binder: Option<usize>, location: &Location) -> Option<SourceRegion> {
+        self.region_with(location, |spans, location| at(binder, spans, location))
+    }
+
+    #[implements("FR-096-AC-1", "FR-495-AC-6", "FR-495-AC-9")]
+    fn region_with(
+        &self,
+        location: &Location,
+        span_at: impl Fn(&ExpressionSpans, &Location) -> Option<Span>,
+    ) -> Option<SourceRegion> {
         resolve(
-            binder,
+            span_at,
             Document {
                 source: &self.source,
                 embedding: self.embedding.as_deref(),
@@ -322,10 +336,18 @@ impl DeclarationRegions {
     /// `check` located carries its own region (a declaration's span, or the
     /// node `Typer`'s depth stop failed at); a `ProtocolAnchor`, `Temporal` or `ProtocolObligation` cause
     /// (FR-113, FR-326, FR-381) carries its own span directly, since a protocol has no
-    /// expression tree for a `Location` path to walk; every other refusal
-    /// is located by its `location`.
+    /// expression tree for a `Location` path to walk. A `/` operand type
+    /// mismatch uses its retained operator token; other refusals use the
+    /// expression their `location` names.
+    #[implements("FR-495-AC-6", "FR-495-AC-9")]
     pub fn refusal_region(&self, refusal: &SemanticCheckRefusal) -> Option<SourceRegion> {
         match refusal.cause.as_ref() {
+            CheckCause::OperandTypeMismatch {
+                operator: fsl_forms::BinaryOperator::Divide,
+                ..
+            } => self
+                .region_with(&refusal.location, ExpressionSpans::operator_span_at)
+                .or_else(|| self.region(&refusal.location)),
             CheckCause::LayerEquality {
                 span: Some(span), ..
             } => region(&self.source, self.embedding.as_deref(), *span),
@@ -589,9 +611,10 @@ impl FslCheckedGraph {
     /// FR-096: the region of the checked unit that `location` names, by the
     /// same rule as [`PackageDeclarations::region`], so a consumer holding
     /// only the checked package resolves an `Evaluation.location`.
+    #[implements("FR-096-AC-1")]
     pub fn region(&self, location: &Location) -> Option<SourceRegion> {
         resolve(
-            None,
+            |spans, location| at(None, spans, location),
             Document {
                 source: &self.source,
                 embedding: self.embedding.as_deref(),
@@ -743,7 +766,11 @@ mod tests {
         let source = admitted_source(SourceIdentity::new("a", "u"), UNIT.as_bytes());
         PackageDeclarations {
             functions: vec![function_f()],
-            ..PackageDeclarations::new(source, "fixture", fsl_foundation::IdentityLimits::default())
+            ..PackageDeclarations::new(
+                source,
+                "fixture",
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
         }
     }
 
@@ -849,6 +876,126 @@ mod tests {
             assert_eq!(region.source(), &reference);
         }
         assert_eq!(checked.declaration_region(0), Some(declaration));
+    }
+
+    /// Slash refusals select the retained operator token while ordinary
+    /// expression locations retain the whole expression and its source owner.
+    #[trace("FR-495-AC-6", "FR-495-AC-9", "FR-096-AC-1")]
+    #[test]
+    fn slash_refusal_operator_regions_keep_source_ownership_and_embedding() {
+        for declaration in [
+            "profile v = \"filament.value.complete/v1\";\n\
+             function f using v(): Boolean pure { 7 / 3 = 7 / 3 }",
+            "profile v = \"filament.state.core/v1\";\n\
+             object O { operation f(): Boolean; }\n\
+             invariant I using v on O at current { 7 / 3 = 7 / 3 }",
+        ] {
+            for separate_owner in [false, true] {
+                let source =
+                    format!("language \"ix:native\" edition \"1-draft\";\n{declaration}\n");
+                let parsed = fsl_cst::parse(
+                    &fsl_cst::ParserContext::new(),
+                    SourceIdentity::new("a", "slash"),
+                    "slash.fsl",
+                    source.as_bytes(),
+                    fsl_cst::Limits::default(),
+                )
+                .expect("the slash source parses");
+                assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+                let mut declarations = PackageDeclarations::assemble(
+                    parsed.source().reference().clone(),
+                    "slash-regions".to_owned(),
+                    fsl_forms::build_unit(&parsed).expect("the source forms build"),
+                    Vec::new(),
+                    Vec::new(),
+                )
+                .expect("the declarations assemble");
+                let prefix = "# Notes\n\n```fsl\n";
+                let document_text = format!("{prefix}{source}```\n");
+                let document = Source::read(
+                    SourceIdentity::new("a", "slash-document"),
+                    "slash.md",
+                    document_text.as_bytes(),
+                    document_text.len(),
+                )
+                .unwrap();
+                let document_reference = document.reference().clone();
+                declarations.embedding = Some(Arc::new(
+                    SourceMap::verify(
+                        document,
+                        parsed.source().clone(),
+                        Span {
+                            start: prefix.len(),
+                            end: prefix.len() + source.len(),
+                        },
+                        vec![Segment {
+                            body: Span {
+                                start: 0,
+                                end: source.len(),
+                            },
+                            original: Span {
+                                start: prefix.len(),
+                                end: prefix.len() + source.len(),
+                            },
+                        }],
+                        Layout::default(),
+                        1,
+                    )
+                    .expect("the exact embedding verifies"),
+                ));
+                let expected_source = if separate_owner {
+                    let owner = Source::read(
+                        SourceIdentity::new("a", "other-slash"),
+                        "other-slash.fsl",
+                        source.as_bytes(),
+                        source.len(),
+                    )
+                    .unwrap();
+                    declarations.function_sources =
+                        vec![owner.reference().clone(); declarations.functions.len()];
+                    declarations
+                        .source_owners
+                        .insert("state_clause:0".to_owned(), owner.reference().clone());
+                    owner.reference().clone()
+                } else {
+                    document_reference
+                };
+                let regions = declarations.regions();
+                let refusals = declarations
+                    .check(
+                        CheckMode::Kernel,
+                        CheckingLimits::default(),
+                        &crate::check::test_support::ZeroRewardEvaluator,
+                    )
+                    .expect_err("integer slash without a rational context refuses");
+                let [refusal] = refusals.as_slice() else {
+                    panic!("one slash refusal: {refusals:?}");
+                };
+                assert!(matches!(
+                    refusal.cause.as_ref(),
+                    CheckCause::OperandTypeMismatch {
+                        operator: BinaryOperator::Divide,
+                        ..
+                    }
+                ));
+                let shift = if separate_owner { 0 } else { prefix.len() };
+                let expression_start = shift + source.find("7 / 3").unwrap();
+                let operator_start = expression_start + 2;
+                let operator = regions.refusal_region(refusal).expect("the slash region");
+                assert_eq!(operator.source(), &expected_source);
+                assert_eq!(operator.start(), u64::try_from(operator_start).unwrap());
+                assert_eq!(operator.end(), u64::try_from(operator_start + 1).unwrap());
+                let expression = regions
+                    .region(&refusal.location)
+                    .expect("the expression region");
+                assert_eq!(expression.source(), &expected_source);
+                assert_eq!(expression.start(), u64::try_from(expression_start).unwrap());
+                assert_eq!(
+                    expression.end(),
+                    u64::try_from(expression_start + 5).unwrap()
+                );
+            }
+        }
     }
 
     /// TC-426 step 4 and FR-096's two no-region cases: a standalone
@@ -1341,7 +1488,11 @@ mod tests {
         let source = admitted_source(SourceIdentity::new("a", "u"), TWO_FUNCTIONS.as_bytes());
         let declarations = PackageDeclarations {
             functions: vec![not_not_a("g1", 0), not_not_a("g2", g2_from)],
-            ..PackageDeclarations::new(source, "fixture", fsl_foundation::IdentityLimits::default())
+            ..PackageDeclarations::new(
+                source,
+                "fixture",
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
         };
         let regions = declarations.regions();
         // One past g1's own count: g1 fully types (3 <= 4); g2 is under 4 in

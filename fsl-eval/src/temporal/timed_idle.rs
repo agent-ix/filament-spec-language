@@ -57,7 +57,7 @@ const MAX_PIECES: usize = 12;
 /// `None` where that is not so, for a formula with a temporal operator inside
 /// another, an operator other than `eventually`, `always`, `until` and
 /// `release`, or an unbounded interval, and where there are more than
-/// [`MAX_PIECES`] pieces.
+/// `MAX_PIECES` pieces.
 #[implements("FR-254-AC-7")]
 #[implements("FR-254-AC-8")]
 pub fn idle_tail_stutters(

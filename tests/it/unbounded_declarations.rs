@@ -9,8 +9,10 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_exact::{NodeKey, PathSegment};
+use filament_semantic_value::bound::DomainKey;
 use fsl_forms::build_unit;
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{Code, RequestIndex, SourceIdentity};
 use fsl_package::CheckedPackage;
 use fsl_route::request::{items_from_requirements, ExtentClassification, RequestWriter};

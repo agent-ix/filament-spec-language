@@ -41,8 +41,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::NodeKey;
 use filament_exact::{Origin, Role};
-use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_foundation::MemoryModelName;
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::{
     CheckedProtocol, CheckedRefinement, CheckedTerminalMember, TerminalDeclaration, TerminalKeys,
 };

@@ -1486,8 +1486,44 @@ mod refusal_locus_tests {
     }
 }
 
+/// Whether `details` holds the `message`, `source`, `span` and `upstream`
+/// members a run's edition diagnostic carries beside `phase`, `code` and
+/// `path`.
+#[implements("FR-267-AC-37")]
+fn is_edition_literal_diagnostic(details: &NodeRef<'_>) -> bool {
+    let is_string =
+        |node: Option<NodeRef<'_>>| node.is_some_and(|node| matches!(node.node(), Node::String(_)));
+    let is_closed_object = |node: &NodeRef<'_>, len: usize| matches!(node.node(), Node::Object(members) if members.len() == len);
+    let is_position = |node: Option<NodeRef<'_>>| {
+        node.is_some_and(|position| {
+            is_closed_object(&position, 3)
+                && ["byte", "line", "column"].into_iter().all(|name| {
+                    matches!(
+                        position.get(name).map(|node| node.node()),
+                        Some(Node::Number(number)) if number.text().parse::<u64>().is_ok()
+                    )
+                })
+        })
+    };
+    is_string(details.get("message"))
+        && details.get("source").is_some_and(|source| {
+            is_closed_object(&source, 2)
+                && is_string(source.get("authority"))
+                && is_string(source.get("identity"))
+        })
+        && details.get("span").is_some_and(|span| {
+            is_closed_object(&span, 2)
+                && is_position(span.get("start"))
+                && is_position(span.get("end"))
+        })
+        && details
+            .get("upstream")
+            .is_some_and(|upstream| matches!(upstream.node(), Node::Null))
+}
+
 /// FR-100's command refusal table fixes these rows' cause and detail shapes.
 #[implements("FR-267-AC-35")]
+#[implements("FR-267-AC-37")]
 #[ix_trace_rs::string_edge]
 fn validate_command_details(
     document: &CommandErrorRead,
@@ -1531,10 +1567,17 @@ fn validate_command_details(
     };
     match code {
         Code::UnknownEdition => {
-            if document.stage != "profile" || document.cause.is_some() {
-                return Err(invalid("cause", "unknown_edition has no cause at profile"));
+            if document.stage != "profile"
+                || document.cause.as_deref() != Some("unsupported-selection")
+            {
+                return Err(invalid(
+                    "cause",
+                    "unknown_edition is unsupported-selection at profile",
+                ));
             }
-            if len != 3
+            // Two closed forms: a replay recompile writes `phase`, `code` and
+            // `path`; a run writes the whole diagnostic at the edition literal.
+            if !(len == 3 || (len == 7 && is_edition_literal_diagnostic(&details)))
                 || string("phase") != Some("profile")
                 || string("code") != Some("unknown_edition")
                 || string("path").is_none()
@@ -2114,8 +2157,8 @@ pub fn read_native_run_result_bounded(
         if let Some(value) = &document.disposition.temporal {
             let record = temporal::decode(value)?;
             let counterexample = match &record {
-                TemporalRecord::Violated { counterexample, .. } => Some(counterexample),
-                TemporalRecord::Undefined { counterexample, .. } => counterexample.as_ref(),
+                TemporalRecord::Violated { counterexample, .. }
+                | TemporalRecord::Undefined { counterexample, .. } => Some(counterexample),
                 _ => None,
             };
             if counterexample.is_some_and(|counterexample| {
@@ -2365,6 +2408,7 @@ impl Disposition {
                     super::RunRefusal::Argument { defect, .. } => Some(defect.cause),
                     super::RunRefusal::UnsupportedParameter { .. } => Some("unsupported-feature"),
                     super::RunRefusal::MissingDeclaration { .. }
+                    | super::RunRefusal::RunTokenExhausted
                     | super::RunRefusal::UnsupportedResult { .. }
                     | super::RunRefusal::UnknownParameter { .. }
                     | super::RunRefusal::DuplicateArgument { .. }
@@ -2587,6 +2631,7 @@ impl Disposition {
                         ]));
                     }
                     super::RunRefusal::Fault(_)
+                    | super::RunRefusal::RunTokenExhausted
                     | super::RunRefusal::Cancelled(_)
                     | super::RunRefusal::Supplied(_)
                     | super::RunRefusal::UnsupportedHelper(_) => {}
@@ -2922,20 +2967,18 @@ pub fn temporal_disposition_json(
                         }),
                     )
                 }
-                TemporalVerdict::Undefined { cause, .. }
+                TemporalVerdict::Undefined { at, cause }
                     if !matches!(cause, TemporalUndefinedCause::InsufficientData { .. }) =>
                 {
-                    let (wire, _) = temporal::verdict_wire(&verdict, None)?;
-                    let mut temporal = serde_json::to_value(wire)?;
-                    if let Some(found) = counterexample {
-                        temporal["counterexample"] = found;
-                    }
+                    let found = counterexample.ok_or(NativeRunResultError::Counterexample)?;
                     (
                         category,
                         basis,
                         Some(false),
                         Some(Outcome::undefined(cause.reason())),
-                        temporal,
+                        serde_json::json!({
+                            "kind": "undefined", "position": at, "counterexample": found,
+                        }),
                     )
                 }
                 _ => {

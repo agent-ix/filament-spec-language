@@ -17,6 +17,7 @@ mod measure;
 mod step;
 mod subsystem;
 mod undefined;
+mod undefined_timed;
 pub(in crate::probability_certificate) use undefined::replay_undefined_owned;
 pub use undefined::ProbabilityUndefinedWitness;
 
@@ -517,6 +518,14 @@ fn replay_probabilistic_witness_impl(
         return Err(ProbabilityWitnessError::Refused);
     }
     if witness.subsystem.is_some() {
+        // A time-window measure's subsystem is its timed-product document.
+        if super::document::is_window_claim(claim)
+            && super::document::is_timed_witness_claim(system, claim)
+        {
+            return super::document::replay_window_subsystem(
+                system, claim, witness, limits, cancel, work,
+            );
+        }
         return if matches!(claim.form, ProbForm::MeanOfFraction { .. }) {
             measure::replay_subsystem(system, claim, witness, limits, cancel, work)
         } else {
@@ -1430,7 +1439,10 @@ fn key_of(
     cancel: &Cancel,
 ) -> Result<ProbabilityProductKey, ProbabilityWitnessError> {
     let (bytes, _) = system
-        .state_key(state, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
     ProbabilityProductKey::for_model_state_with_limits(binding, &bytes, limits.document, cancel)
         .map_err(bounded::document_error)

@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::IdentityLimits;
 
 use crate::automaton::{Atom, Letter};
 use crate::hyper::product::{ComponentStep, Halt, HyperTransition};
@@ -145,7 +145,10 @@ impl<'r, 's> Joint<'r, 's> {
             .zip(components)
             .map(|(system, state)| {
                 system
-                    .state_key(state, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        state,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .map(|(bytes, _)| crate::simulation::StateKey::from_canonical_bytes(bytes))
                     .map_err(|refusal| self.record(Halt::Encoding(refusal)))
             })

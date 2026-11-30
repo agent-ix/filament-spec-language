@@ -4,7 +4,7 @@
 //! TC-1058).
 
 use filament_semantic_value::checking::CheckMode;
-use fsl_forms::ProtocolNodeKind;
+use filament_semantic_value::protocol::ProtocolNodeKind;
 use fsl_foundation::diagnostic::Code;
 use ix_trace_rs::trace;
 

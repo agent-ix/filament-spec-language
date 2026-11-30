@@ -46,13 +46,13 @@ pub(crate) use check::{check_model_with_stutter_closure, check_protocol_retainin
 pub use fsl_replay::SubjectIdentity;
 pub use graph::{
     retain, retain_reduced, Ample, Choice, GraphExploration, ProductStateId, RetainError,
-    RetainedEdge, RetainedGraph, RetainedState,
+    RetainedEdge, RetainedGraph, RetainedState, RetainedTransitionSystem, StateRebuildError,
 };
 pub use hyper::{
     alias_provisions, alias_system, check_hyper, check_single_existential, HyperCheckRequest,
     HyperRefusal, SingleExistentialRequest, SingleExistentialRun,
 };
-pub(crate) use hyper::{claim_instance_tuples, ParameterRequest};
+pub(crate) use hyper::{claim_instance_tuples, parameter_instances, ParameterRequest};
 #[cfg(feature = "test-support")]
 pub use hyper::{read_closed_undefined, ClosedRead};
 #[cfg(feature = "test-support")]

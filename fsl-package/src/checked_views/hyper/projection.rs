@@ -8,7 +8,7 @@ use super::{group_member, integer, malformed, reference, text, BTreeMap, BTreeSe
 use crate::bare_term::walk_failure;
 use crate::reader_protocol_projection::{BareWalker, ReaderProtocolProjection};
 use crate::{BareClauseRefusal, BarePackage};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 
 /// A package atom's evaluator nodes and the trace component of every model
 /// read, derived from the admitted slot nodes at their declared levels.

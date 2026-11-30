@@ -231,7 +231,7 @@ fn enumerate_controlled(
         if let Some((meter, storage)) = scope.borrow_mut().as_mut() {
             let mut admission =
                 ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
-            let identity = fsl_foundation::IdentityLimits::default();
+            let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
             let encoded = (|| {
                 let bytes =
                     system.state_key_bytes_with_budget(model, identity, &mut admission, cancel)?;
@@ -252,7 +252,10 @@ fn enumerate_controlled(
             return encoded.map_err(|error| admission.refusal(error));
         }
         let (bytes, _) = system
-            .state_key(model, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                model,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
         ProbabilityProductKey::for_formula_state(
             binding,
@@ -310,7 +313,7 @@ fn enumerate_controlled(
                 system,
                 &model,
                 workload,
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut admission,
                 cancel,
             )?

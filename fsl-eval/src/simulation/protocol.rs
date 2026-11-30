@@ -51,9 +51,10 @@ use std::rc::Rc;
 
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Integer, Meter, NodeKey, ObjectReference, Outcome, Value, ValueType};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::protocol::ChannelDelivery;
-use fsl_foundation::bound::{DomainKey, DomainKind};
+use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::source::{CheckedActivation, CheckedProtocol};
@@ -696,6 +697,18 @@ pub struct ProtocolState<M: MemoryModel> {
     initial_findings: Vec<ModelFinding>,
 }
 
+/// Compact reconstruction data for a retained protocol state. The model
+/// payload is represented by its canonical key; protocol control metadata is
+/// copied so restoration never expands the state graph.
+#[derive(Clone, Debug)]
+pub struct ProtocolStateReconstruction<C> {
+    model_key: Vec<u8>,
+    instances: BTreeMap<u64, Instance>,
+    memory: C,
+    over: Value,
+    initial_findings: Vec<ModelFinding>,
+}
+
 impl<M: MemoryModel> Clone for ProtocolState<M> {
     fn clone(&self) -> Self {
         Self {
@@ -1195,7 +1208,7 @@ pub fn load_buffering_shapes(
         .map_err(ProtocolRefusal::Memory)?;
     if !governing
         .values()
-        .any(|model| *model == fsl_foundation::MemoryModelName::Ra)
+        .any(|model| *model == filament_semantic_value::memory::MemoryModelName::Ra)
     {
         return Ok(Vec::new());
     }
@@ -1251,7 +1264,7 @@ pub fn package_load_buffering_shapes(
         .map_err(ProtocolRefusal::Memory)?;
     if !governing
         .values()
-        .any(|model| *model == fsl_foundation::MemoryModelName::Ra)
+        .any(|model| *model == filament_semantic_value::memory::MemoryModelName::Ra)
     {
         return Ok(Vec::new());
     }
@@ -1318,7 +1331,7 @@ pub struct ProtocolSystem<'a, M: MemoryModel> {
     message_reads: Option<BTreeSet<String>>,
     /// The model governing each `parallel`: its outermost `parallel`'s
     /// resolved model (FR-219, ADR-025 MM-3).
-    governing: BTreeMap<fsl_semantics::source::ProtocolNodeId, fsl_foundation::MemoryModelName>,
+    governing: BTreeMap<fsl_semantics::source::ProtocolNodeId, MemoryModelName>,
     /// Static weak-parallel ancestors of each protocol control, inner first.
     weak_ancestors: BTreeMap<fsl_semantics::source::ProtocolNodeId, Vec<access::WeakAncestor>>,
     /// Static paths of weak parallel controls, for filtering branch steps.
@@ -1513,6 +1526,49 @@ pub const fn live_instance_bound(requested: Option<u64>) -> u64 {
 }
 
 impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
+    /// Capture the compact data needed to restore a protocol state without
+    /// evaluating its successors again.
+    #[implements("FR-126-AC-32")]
+    pub fn reconstruction(
+        &self,
+        state: &ProtocolState<M>,
+    ) -> Result<ProtocolStateReconstruction<M::Component>, quire_canonical::Error> {
+        Ok(ProtocolStateReconstruction {
+            model_key: quire_canonical::to_vec(
+                &self.model.key(&state.model),
+                quire_canonical::Limits::new(
+                    filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
+                ),
+            )?,
+            instances: state.instances.clone(),
+            memory: state.memory.clone(),
+            over: state.over.clone(),
+            initial_findings: state.initial_findings.clone(),
+        })
+    }
+
+    /// Restore a protocol state from metadata captured at its admission.
+    #[implements("FR-126-AC-32")]
+    pub fn restore_reconstruction(
+        &self,
+        reconstruction: &ProtocolStateReconstruction<M::Component>,
+    ) -> Result<ProtocolState<M>, String> {
+        let model = self
+            .model
+            .restore_state_key_for_reconstruction(
+                &reconstruction.model_key,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(ProtocolState {
+            model,
+            instances: reconstruction.instances.clone(),
+            memory: reconstruction.memory.clone(),
+            over: reconstruction.over.clone(),
+            initial_findings: reconstruction.initial_findings.clone(),
+        })
+    }
+
     #[cfg(feature = "test-support")]
     /// The number of protocol initial states constructed so far, counted as
     /// each one is built from a model initial state.
@@ -1941,7 +1997,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         .channels
                         .get(queue.channel)
                         .is_some_and(|channel| {
-                            channel.delivery == ChannelDelivery::ExactlyOncePremise
+                            channel.delivery
+                                == filament_semantic_value::protocol::ChannelDelivery::ExactlyOncePremise
                         })
             })
         })
@@ -2885,6 +2942,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 
     /// Evaluate a checked loop-proof expression without coercing a scalar
     /// variant to a Boolean verdict.
+    #[deny(clippy::wildcard_enum_match_arm)]
+    #[implements("FR-063-AC-7")]
     fn evaluate_loop_value(
         &self,
         body: &fsl_semantics::source::CheckedBody,
@@ -2914,6 +2973,10 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => {
                 Err(ProtocolLoopProofFailure::EvaluationRefused)
             }
+            // FR-063: a seam over `FamilyOutcome`; the probe arm is only in
+            // the builds of the crates above this one.
+            #[cfg(seam_probe_eval_downstream)]
+            FamilyOutcome::__SeamProbe => unreachable!("never constructed outside the probe build"),
         };
         Ok(result)
     }
@@ -3300,6 +3363,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 }
 
 /// Preserve value and typed non-value outcomes for both expression routes.
+#[deny(clippy::wildcard_enum_match_arm)]
+#[implements("FR-063-AC-7")]
 fn value_outcome(outcome: filament_eval::FamilyOutcome<Value>) -> Result<Value, ClauseOutcome> {
     match outcome {
         filament_eval::FamilyOutcome::Evaluated(outcome) => match outcome {
@@ -3316,6 +3381,11 @@ fn value_outcome(outcome: filament_eval::FamilyOutcome<Value>) -> Result<Value, 
                 ClauseOutcome::FamilyUndefined(cause.undefined_record().reason)
             }
         }),
+        // FR-063: a seam over `FamilyOutcome`, as above.
+        #[cfg(seam_probe_eval_downstream)]
+        filament_eval::FamilyOutcome::__SeamProbe => {
+            unreachable!("never constructed outside the probe build")
+        }
     }
 }
 
@@ -3618,8 +3688,8 @@ fn package_binder_value(
 }
 
 /// The identity limits exploration encodes under.
-fn identity_limits() -> fsl_foundation::IdentityLimits {
-    fsl_foundation::IdentityLimits::default()
+fn identity_limits() -> filament_semantic_value::identity_limits::IdentityLimits {
+    filament_semantic_value::identity_limits::IdentityLimits::default()
 }
 
 /// FR-120 "Contract clauses": an undecided protocol slot as data.

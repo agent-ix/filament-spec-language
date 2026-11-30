@@ -36,8 +36,9 @@ alias `Accounts`.
 3. Add to step 1's inventory an `enumeration` artifact `tier.md`, id
    `tier`, typed by the enumeration module's manifest, with the values
    `Standard` and `Gold`, and to `account` the clause
-   `self.verified implies Accounts::tier::Gold = Accounts::tier::Gold`;
-   check.
+   `self.verified implies Accounts::tier::Gold = Accounts::tier::Gold`,
+   `let tiers: Sequence<Accounts::tier>[1, 1] = sequence[Accounts::tier::Gold]
+   in size(filter(x in tiers: true)) = 1`, and `deref(self).verified`; check.
 4. Write the `present(self.verified)` fence of step 2 with an indented
    first line holding only `true and` and the expression on its second
    line; check it with CRLF line endings, then with LF line endings.
@@ -63,13 +64,17 @@ Tag the tests `#[trace("TC-901", "FR-355-AC-n")]`.
 - Step 1: two `FenceResult`s, each with no diagnostic.
 - Step 2: six `FenceResult`s in document order. The first two are empty.
   `present(self.verified)` has `ill_typed`/`type-mismatch`;
-  `self.account_id` has `ill_typed`/`non-boolean-root`; `self.nickname` has
-  `missing_declaration`/`missing-name`; `self.suspended and` has
-  `invalid_syntax`/`unexpected-end`. Each refusal names `account.md` and
+  `self.account_id` has `ill_typed`/`non-boolean-root`;
+  `self.nickname` has `ill_typed`/`type-mismatch` for an absent direct field
+  under Value Complete (FR-361-AC-13, FR-110); `self.suspended and` has
+  `invalid_syntax`/`unexpected-token` at the generated invariant boundary.
+  Each refusal names `account.md` and
   the line inside its fence.
 - Step 3: intake admits `tier`; the new clause's `FenceResult` has
-  `unsupported_construct`/`declaration-form` at `Accounts::tier`, and the
-  first two `FenceResult`s are empty.
+  no diagnostic; the typed enum-backed sequence query also succeeds; the
+  dereference clause has `unsupported_construct`/`expression-form` because
+  Value Complete omits dereference (FR-361 item 17, FR-361-AC-13; FR-110).
+  The first two `FenceResult`s are empty.
 - Step 4: in both encodings, the refusal names the artifact line of the
   fence's second body line and the column of `present`.
 - Step 5: no `FenceResult` for the `text` fence; one `FenceResult` with

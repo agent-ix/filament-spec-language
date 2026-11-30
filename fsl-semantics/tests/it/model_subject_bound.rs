@@ -5,9 +5,11 @@
 //! fixture package (`crate::model_operations`).
 
 use filament_exact::{Identifier, NodeKey, PathSegment};
+use filament_semantic_value::bound::DomainKey;
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
-use fsl_foundation::bound::{DomainKey, DomainKind};
+use fsl_foundation::bound::DomainKind;
 use fsl_semantics::check::{check_clauses, Capability, CheckedTemporalClause, TemporalTraceFamily};
 use fsl_semantics::family::{ClaimExtent, FamilyContract};
 use fsl_semantics::CheckedGraph;

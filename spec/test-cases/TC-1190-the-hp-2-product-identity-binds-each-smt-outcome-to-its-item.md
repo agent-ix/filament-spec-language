@@ -19,7 +19,8 @@ Verify that `encode_hyper_query` returns an FSL-minted, in-process
 identities and the instance, that a caller depending only on `fsl-replay`
 can name it from its `replay` module but cannot build, serialize or
 deserialize it, that its refusals come in their stated order, that
-`SubjectIdentity` is `fsl-replay`'s order-independent type, and that
+`SubjectIdentity` is `fsl-replay`'s type, which keeps universe key order
+and no other listing order, and that
 `settle_hyper_smt` settles an HP-2 SMT outcome only for the item and
 instance its identity names, checking any witness itself.
 
@@ -59,8 +60,9 @@ Scope: FR-315-AC-12 to FR-315-AC-14, FR-315-AC-49, FR-315-AC-51, FR-315-AC-52, F
    `HyperProductIdentity`, serializing one, and deserializing one.
 5. Call `fsl_replay::SubjectIdentity::of` over FR-336-AC-4's subject and
    compare it with the identity `fsl-analyze`'s request path writes into
-   the item; repeat with its initial states, its universe's keys and its
-   proof bounds each in reverse order and compare identities and hashes.
+   the item; repeat with its initial states and its proof bounds each in
+   reverse order and compare identities and hashes; then repeat with its
+   universe's keys in reverse order.
 6. With `settle_hyper_smt` for the `NonInterference` item at instance `v`,
    settle: an `Inductive{depth: 1}` outcome carrying the item's identity,
    with FR-183-AC-8's matched witness, then with its unmatched witness; an
@@ -107,8 +109,9 @@ Tag the tests `#[trace("TC-1190", "FR-315-AC-n")]`,
   subject gets its identity from `of` and `subject-binding` at alias `V` from
   `encode_hyper_query`; the altered clause gets the same `Fault` from both.
 - Step 4: the crate compiles; all three compile-fail cases fail to compile.
-- Step 5: the two identities are equal; the reversed listings give an
-  equal identity.
+- Step 5: the two identities are equal; the reversed initial states and
+  proof bounds give an equal identity with an equal hash; the reversed
+  universe keys give a different identity.
 - Step 6: `proved`, `decisive-witness`, `Uncertified`, method `k-induction`
   with the matched witness; `inconclusive`, `VacuousMatch` with the
   unmatched one; `inconclusive`, `InductionNotClosed{depth: 1}`; then no

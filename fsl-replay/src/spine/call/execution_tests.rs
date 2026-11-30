@@ -160,9 +160,7 @@ impl ExecutionBackend for Stub {
         let unsupported = entries
             .iter()
             .filter_map(|entry| {
-                let Some(function) = entry.name() else {
-                    return None;
-                };
+                let function = entry.name()?;
                 self.unsupported
                     .iter()
                     .find(|(listed, _)| listed == function)

@@ -102,7 +102,7 @@ fn fixture_of(source: &str, document: &serde_json::Value, fields: serde_json::Va
     .expect("unit assembled");
     declarations
         .profile_selections
-        .retain(|selection| selection.alias != "p");
+        .retain(|selection| selection.selection.alias != "p");
     declarations.protocol_profile = None;
     let package = CheckedPackage::link(
         declarations
@@ -347,16 +347,20 @@ fn a_replicated_role_object_is_the_over_binding() {
     let (state, retire) = reachable
         .states
         .iter()
-        .find_map(|state| {
+        .enumerate()
+        .find_map(|(index, state)| {
             state
                 .steps
                 .iter()
                 .find(|(step, _)| step.kind() == StepKind::Retire)
-                .map(|(step, _)| (state, step))
+                .map(|(step, _)| (index, step))
         })
         .expect("`w = view` holds, so the spawned object retires");
+    let state = reachable
+        .state_at(&system, state)
+        .expect("the retire state replays from its parent path");
     let footprint = system
-        .footprint(&state.state, retire)
+        .footprint(&state, retire)
         .expect("the retire step has a footprint");
     // The footprint of a read through `w` lists the field of the admitted
     // reference, so it covers the reference the role holds.

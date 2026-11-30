@@ -14,6 +14,8 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter, Value};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::location::ExpressionOwner;
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{
     check_protocol, ProtocolCheckRequest, SubjectContext, SubjectIdentity,
 };
@@ -31,8 +33,6 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::{Location, SubjectSystem, TransitionSystem};
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_foundation::MemoryModelName;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     node_occurrence, replay_protocol_trace, settle_protocol_check, CounterexampleKind, Execution,
@@ -2754,4 +2754,67 @@ fn an_attempt_binder_read_is_checked_against_the_record() {
             assert_eq!(at.as_deref(), Some("t"), "{run}: at the read");
         }
     }
+}
+
+/// FR-255-AC-49 (TC-721): a conformance counterexample found under a caller's
+/// `max_live_instances` replays under it: a deadlock of four live instances
+/// replays at a budget of 4 and not at the published 3.
+#[trace("TC-721", "FR-255-AC-49")]
+#[test]
+fn a_conformance_counterexample_replays_under_the_runs_instance_budget() {
+    use fsl_analyze::protocol_analysis::conformance::{
+        replay_counterexample, ConformanceCounterexample, ConformanceReplay,
+    };
+
+    let world = World::new(&stuck(), &["c"], &[0]);
+    let subject = world.subject();
+    let system = sc_system(&subject).with_max_live_instances(4);
+    let mut state = system
+        .initial_iter()
+        .next()
+        .expect("an initial state")
+        .expect("it is built");
+    let mut prefix = Vec::new();
+    for _ in 0..4 {
+        let (expansion, _) = system.successors_bounded(&state).expect("successors");
+        let (transition, next) = expansion
+            .successors
+            .into_iter()
+            .find(|(transition, _)| transition.kind() == StepKind::Activate)
+            .expect("an activation");
+        let (_, post_state) = system.state_key(&next).expect("a key");
+        prefix.push(fsl_replay::ModelStep {
+            transition,
+            post_state,
+            delay: None,
+        });
+        state = next;
+    }
+    let found = TemporalCounterexample::<ProtocolTransition> {
+        initial_state: 0,
+        prefix,
+        over_binding: None,
+        fairness: Vec::new(),
+        kind: CounterexampleKind::Deadlock,
+        lasso: None,
+        blocked: SubjectSystem::blocked(&system, &state, &[]).expect("blocked"),
+        refinement: None,
+        final_delay: None,
+        closure_stutters: Vec::new(),
+    };
+    let payload = ConformanceCounterexample::Protocol(Box::new(found));
+    let replay = |bound| {
+        replay_counterexample(
+            &subject,
+            &payload,
+            bound,
+            ReplayLimits::default(),
+            &Cancel::new(),
+        )
+    };
+    assert_eq!(
+        replay(Some(4)).expect("replays"),
+        ConformanceReplay::Reproduced
+    );
+    assert!(replay(None).is_err(), "the fourth activation is over 3");
 }

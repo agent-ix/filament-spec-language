@@ -1808,7 +1808,10 @@ fn identity_json(reference: &DocumentRef) -> serde_json::Value {
 
 impl Replay {
     /// The facts of a clause over `Account.promote(t: Tier): Tier`.
-    fn promote_facts(&self, kind: fsl_forms::StateClauseKind) -> ClauseFacts {
+    fn promote_facts(
+        &self,
+        kind: filament_semantic_value::temporal::StateClauseKind,
+    ) -> ClauseFacts {
         let account = self
             .declarations
             .types
@@ -1900,7 +1903,7 @@ impl Replay {
         admit_observations(
             self.graph.model_selections(),
             self.graph.scope().types(),
-            &self.promote_facts(fsl_forms::StateClauseKind::Postcondition),
+            &self.promote_facts(filament_semantic_value::temporal::StateClauseKind::Postcondition),
             &self.packages,
             ModelNormalizationLimits::default(),
             &Provisions {

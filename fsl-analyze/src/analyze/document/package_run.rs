@@ -31,9 +31,9 @@ use std::collections::BTreeMap;
 
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{CapacityBinding, RoleBinding};
 use fsl_eval::simulation::model::{PackageModelInput, PendingClauseForm, PendingPackageForm};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{AnalysisView, BarePackage, CheckedNodeId, UnreadModelForm};
 use fsl_replay::value_check::ValueTarget;
@@ -936,6 +936,15 @@ fn settle_package_run_inner(
     routes.extend(premise_routes);
     clause_claims.extend(premise_claims);
     let model_input = input.as_ref().map(PackageModelInput::input);
+    // As the source route, before any item runs; the package route's one
+    // model input says whether its claims read a timed model.
+    let timed = model_input
+        .as_ref()
+        .is_some_and(|model| !model.time_sources.is_empty());
+    limits
+        .engines
+        .admit_items(items, &resolved, |_| timed)
+        .map_err(AnalyzeDocumentError::Refused)?;
     let admit = |item: &mut ClaimItem| match &model_input {
         Some(model) => super::admit_reductions(model, &binding, &limits, item),
         None => Ok(()),
@@ -985,6 +994,7 @@ fn settle_package_run_inner(
             admit: &admit,
             owner: &owner,
             family: &family,
+            engines: limits.engines,
         },
     )?;
     // QSL-2934: the contract check reads no package yet, so a clause held
@@ -1726,6 +1736,7 @@ fn protocol_literal_repeat_name(view: &dyn AnalysisView, name: &str) -> Option<S
 /// protocol subject. `None` distinguishes a model subject; malformed
 /// capacities or role bindings name the member for the request's ordinary
 /// invalid-value disposition.
+#[implements("FR-1050-AC-8")]
 fn protocol_binding(
     subject: &SubjectSelection,
     input: &PackageModelInput<'_>,
@@ -1733,6 +1744,9 @@ fn protocol_binding(
     let Some(selection) = subject.protocol.as_ref() else {
         return Ok(None);
     };
+    selection
+        .validate_quire_assignments()
+        .map_err(|_| "subject.protocol.roles")?;
     let capacities = selection
         .capacities
         .iter()
@@ -1777,9 +1791,30 @@ fn protocol_binding(
         roles: selection
             .roles
             .iter()
+            .filter(|(_, selection)| {
+                selection
+                    .quire_assignment
+                    .as_ref()
+                    .is_none_or(|assignment| {
+                        assignment.classification
+                            == super::super::document::AssignmentClassification::Effective
+                    })
+            })
             .map(|(role, binding)| RoleBinding {
                 role: role.clone(),
                 model: binding.selection.clone(),
+            })
+            .collect(),
+        quire_assignments: selection
+            .roles
+            .iter()
+            .filter_map(|(role, selection)| {
+                Some(super::super::request::QuireRoleAssignmentBinding {
+                    role: role.clone(),
+                    expected_role_spec: selection.expected_role_spec.clone()?,
+                    selected_scope: selection.selected_scope.clone()?,
+                    assignment: selection.quire_assignment.clone()?,
+                })
             })
             .collect(),
         capacities,
@@ -1970,7 +2005,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         use filament_contract_model::{
             CapabilityKind, DomainKey as WireDomain, DomainKind as WireKind, RequirementExtent,
         };
-        use fsl_foundation::bound::{DomainKey, DomainKind};
+        use filament_semantic_value::bound::DomainKey;
+        use fsl_foundation::bound::DomainKind;
         use fsl_semantics::family::{ClaimExtent, Requirements};
         let fault = || PackageRunError::Document(AnalyzeDocumentError::Fault);
         let pending = |fact| {
@@ -3086,7 +3122,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         use filament_contract_model::{
             CapabilityKind, DomainKey as WireDomain, DomainKind as WireKind, RequirementExtent,
         };
-        use fsl_foundation::bound::{DomainKey, DomainKind};
+        use filament_semantic_value::bound::DomainKey;
+        use fsl_foundation::bound::DomainKind;
         use fsl_semantics::family::{ClaimExtent, Requirements};
         let fault = || PackageRunError::Document(AnalyzeDocumentError::Fault);
         let input = self.input.ok_or_else(fault)?;
@@ -4163,7 +4200,7 @@ impl<'a> WorkInputs<'_, 'a> {
                         | ItemForm::Hybrid(_)
                         | ItemForm::Composition(_),
                     )
-                    | None => super::super::TemporalItem::default(),
+                    | None => self.limits.engines.temporal_item(),
                 };
                 PackageInvariantSubject::new(
                     PackageItemInputs {

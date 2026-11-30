@@ -13,6 +13,7 @@
 
 pub mod canonical_types;
 pub mod checked_input;
+pub mod clean_clone;
 pub mod conformance;
 pub mod consumer_facades;
 pub mod definition_scan;

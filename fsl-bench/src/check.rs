@@ -98,7 +98,7 @@ pub fn call_chain(functions: usize) -> PackageDeclarations {
         let mut package_declarations = PackageDeclarations::new(
             source(),
             "fsl-bench",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         package_declarations.functions = declarations;
         package_declarations
@@ -125,7 +125,7 @@ pub fn independent(functions: usize) -> PackageDeclarations {
         let mut package_declarations = PackageDeclarations::new(
             source(),
             "fsl-bench",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         package_declarations.functions = declarations;
         package_declarations
@@ -204,7 +204,7 @@ pub fn enum_members(functions: usize, binding: &EnumBinding) -> PackageDeclarati
         let mut package_declarations = PackageDeclarations::new(
             source(),
             "fsl-bench",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         package_declarations.functions = declarations;
         package_declarations.enums = vec![binding.clone()];

@@ -11,24 +11,27 @@
 //! decides the item is the first refuted one, else the first that is not
 //! proved, else the first.
 
+use std::num::NonZeroUsize;
+
 use filament_exact::{Cancel, ObjectReference, ValueType};
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_eval::simulation::model::{
     claim_start, ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem,
     PendingClauseForm, TimedState, TimedSubjectRefusal, TimedSystem, TimedVacuity,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_package::{CheckedPackage, ObligationIdentity};
 use fsl_replay::{
-    CertificateChecker, CertificateRule, CertifiedItem, GraphEvidence, GraphEvidenceEnvelope,
-    GraphReplayResult, GraphReplaySettlement, ModelTraceSubject, ProfileSelection, ReplayRefusal,
-    ReplayRequestWire, ReplayResult, ReplaySource, RequestTargetWire,
-    StateGraphCertificateDecision, StateGraphCertificateForm, StateGraphInstanceOutcome,
-    StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, TerminalValue, TrapClosure,
-    WitnessPath, ZoneCertificateRequest, ZoneCertificateVerdict,
+    CertificateChecker, CertificateRule, CertifiedItem, Combined, GraphEvidence,
+    GraphEvidenceEnvelope, GraphReplayResult, GraphReplaySettlement, InstanceFold, InstanceVerdict,
+    ModelTraceSubject, ProfileSelection, ReplayRefusal, ReplayRequestWire, ReplayResult,
+    ReplaySource, RequestTargetWire, StateGraphCertificateDecision, StateGraphCertificateForm,
+    StateGraphInstanceOutcome, StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, Step,
+    SubjectIdentity, TerminalValue, TrapClosure, WitnessPath, ZoneCertificateRequest,
+    ZoneCertificateVerdict,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::ObligationReductions;
@@ -70,18 +73,15 @@ fn property_form(form: &StateGraphForm) -> StateGraphPropertyForm {
 fn item_instance(
     record: &StateGraphRecord,
     claim: &CheckedStateGraphClaim,
-    instance: Option<&ModelInstance>,
-) -> Option<fsl_replay::StateGraphInstance> {
+    over: Option<&ObjectReference>,
+) -> Result<Option<fsl_replay::StateGraphInstance>, fsl_replay::CounterexampleWireError> {
     if matches!(&record.value, TerminalValue::Proved { .. }) {
-        return None;
+        return Ok(None);
     }
-    let (Some(parameter), Some(instance)) = (claim.over(), instance) else {
-        return None;
+    let (Some(parameter), Some(over)) = (claim.over(), over) else {
+        return Ok(None);
     };
-    Some(fsl_replay::StateGraphInstance::new(
-        parameter.name.as_str(),
-        instance.key.as_str(),
-    ))
+    fsl_replay::StateGraphInstance::new(Some(parameter.name.as_str()), Some(over)).map(Some)
 }
 
 /// The EN-1 item that decides the state-graph claim at `key` over the
@@ -253,9 +253,6 @@ fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
     let (Some(record), Some(instance)) = (records.get(chosen), instances.get(chosen)) else {
         return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
     };
-    let Some(bound) = bound_instance(&system, claim, instance.over.as_ref()) else {
-        return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
-    };
     let property = property_form(claim.form());
     let parameter = claim.over().map(|over| over.name.as_str());
     let spelled = evidence_of(&system, claim, instance).map(|evidence| {
@@ -297,9 +294,12 @@ fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         depth: graph.stats.depth,
         ..fsl_replay::RunStats::default()
     };
+    let Ok(named) = item_instance(record, claim, instance.over.as_ref()) else {
+        return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
+    };
     EngineReport::StateGraph(Box::new(GraphReport {
         record: record.clone(),
-        instance: item_instance(record, claim, bound.as_ref()),
+        instance: named,
         exploration,
         counterexample,
         evidence,
@@ -373,7 +373,10 @@ fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         Some(occurrence) => occurrence.clone(),
         None => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
     };
-    let mut selected = None;
+    let mut fold = match instance_report_fold(instances.len()) {
+        Ok(fold) => fold,
+        Err(report) => return *report,
+    };
     for instance in instances {
         let over = match (read.claim.over(), instance.as_ref()) {
             (None, None) => None,
@@ -435,9 +438,10 @@ fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         };
         for found in &graph.undefined {
             let state = graph.nodes[found.node].discrete();
-            let Ok((_, state_key)) =
-                system.state_key(state, fsl_foundation::IdentityLimits::default())
-            else {
+            let Ok((_, state_key)) = system.state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            ) else {
                 return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
             };
             let Some(cause) = found.reading.cause.clone() else {
@@ -618,7 +622,9 @@ fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
                 _ => None,
             }),
         };
-        let selected_instance = item_instance(&record, read.claim, instance.as_ref());
+        let Ok(selected_instance) = item_instance(&record, read.claim, over.as_ref()) else {
+            return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
+        };
         let report = GraphReport {
             record,
             instance: selected_instance,
@@ -632,17 +638,11 @@ fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
             certificate_document: None,
             checker: None,
         };
-        if selected.is_none() || !held {
-            selected = Some(report);
-        }
-        if !held {
+        if fold.push(instance_report(report, held)) == Step::Stop {
             break;
         }
     }
-    selected.map_or_else(
-        || EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
-        |report| EngineReport::StateGraph(Box::new(report)),
-    )
+    combined_report(read, fold)
 }
 
 type DigitalPredicateValues = (Vec<bool>, Vec<(usize, fsl_replay::GraphUndefined)>);
@@ -675,7 +675,10 @@ fn digital_predicate_values(
             [fsl_eval::simulation::model::PredicateReading::False] => values.push(false),
             [fsl_eval::simulation::model::PredicateReading::Undefined { cause, location }] => {
                 let (_, state_key) = system
-                    .state_key(node.discrete(), fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        node.discrete(),
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .map_err(|_| ())?;
                 undefined.push((
                     index,
@@ -710,7 +713,10 @@ fn digital_constraint_undefined(
             continue;
         };
         let (_, state_key) = system
-            .state_key(timed.discrete(), fsl_foundation::IdentityLimits::default())
+            .state_key(
+                timed.discrete(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| Refusal::Failed(super::items::BROKEN))?;
         undefined.push((
             node,
@@ -1294,8 +1300,10 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         Some(occurrence) => occurrence.clone(),
         None => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
     };
-    let mut selected = None;
-    let (mut any_refuted, mut unwritten) = (false, false);
+    let mut fold = match instance_report_fold(instances.len()) {
+        Ok(fold) => fold,
+        Err(report) => return *report,
+    };
     for instance in instances {
         let over = match (read.claim.over(), instance.as_ref()) {
             (None, None) => None,
@@ -1328,7 +1336,7 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
             | TimedStateGraphDecision::Undefined { ef_nodes, .. } => ef_nodes,
             // A later instance may still be refuted with a counterexample.
             TimedStateGraphDecision::Unwritten { .. } => {
-                unwritten = true;
+                fold.push(InstanceVerdict::NotProved(None));
                 continue;
             }
         };
@@ -1468,7 +1476,9 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
                     .map_or_else(Vec::new, |part| part.ef_nodes.clone())
             }
         });
-        let selected_instance = item_instance(&record, read.claim, instance.as_ref());
+        let Ok(selected_instance) = item_instance(&record, read.claim, over.as_ref()) else {
+            return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
+        };
         let report = GraphReport {
             record,
             instance: selected_instance,
@@ -1482,20 +1492,51 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
             certificate_document: Some(certificate_document),
             checker: Some(CertificateChecker::Zone),
         };
-        if selected.is_none() || !held {
-            selected = Some(report);
-        }
-        if !held {
-            any_refuted = true;
+        if fold.push(instance_report(report, held)) == Step::Stop {
             break;
         }
     }
-    if unwritten && !any_refuted {
-        return no_timed_graph_decision(read, fsl_replay::InconclusiveCause::LassoNotConcretized);
+    combined_report(read, fold)
+}
+
+/// The shared fold over `count` instances of a timed state-graph item.
+type ReportFold = InstanceFold<Option<Box<GraphReport>>>;
+
+fn instance_report_fold(count: usize) -> Result<ReportFold, Box<EngineReport>> {
+    NonZeroUsize::new(count)
+        .map(InstanceFold::new)
+        .ok_or_else(|| Box::new(EngineReport::Refused(Refusal::Failed(super::items::BROKEN))))
+}
+
+/// One instance's report as its verdict.
+fn instance_report(report: GraphReport, held: bool) -> InstanceVerdict<Option<Box<GraphReport>>> {
+    let report = Some(Box::new(report));
+    if held {
+        InstanceVerdict::Proved(report)
+    } else {
+        InstanceVerdict::Refuted(report)
     }
-    selected.map_or_else(
+}
+
+/// FR-621: the first refuted instance's report; otherwise, where an
+/// instance's lasso was not written, that undecided end; otherwise the first
+/// instance's proof.
+#[implements("FR-621-AC-9")]
+fn combined_report(read: &Run<'_, '_>, fold: ReportFold) -> EngineReport {
+    let report = match fold.finish() {
+        Ok(Combined::Refuted { outcome, .. }) => outcome,
+        Ok(Combined::Proved { proofs }) => proofs.into_iter().next().flatten(),
+        Ok(Combined::NotProved { .. }) => {
+            return no_timed_graph_decision(
+                read,
+                fsl_replay::InconclusiveCause::LassoNotConcretized,
+            );
+        }
+        Ok(Combined::Stopped { .. }) | Err(_) => None,
+    };
+    report.map_or_else(
         || EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
-        |report| EngineReport::StateGraph(Box::new(report)),
+        EngineReport::StateGraph,
     )
 }
 
@@ -1773,8 +1814,17 @@ fn replay_instance(
     };
     let package = super::clause_item::read_package(&bytes, &read.limits).map_err(Box::new)?;
     let obligation = ObligationIdentity::new(node.clone(), None, 0);
+    let subject_obligation = ItemObligation {
+        subject: SubjectIdentity::of(&ModelSubject {
+            simulation: read.simulation(),
+            proof_bounds: read.form.proof_bounds.clone(),
+        }),
+        kind: ObligationKind::StateGraphAuthored(occurrence.clone()),
+        reductions: read.form.reductions.obligation_identity(),
+    };
     let mut envelope = GraphEvidenceEnvelope::new(
         obligation.clone(),
+        subject_obligation,
         occurrence,
         node,
         Vec::<ProfileSelection>::new(),
@@ -1919,7 +1969,7 @@ impl<'a> PackageStateGraphSubject<'a> {
     }
 
     /// The item that decides the claim as the source route's
-    /// [`state_graph_item`] does.
+    /// `state_graph_item` does.
     pub fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let key = self.occurrence.clone();
         let timed = !self.input.time_sources.is_empty();

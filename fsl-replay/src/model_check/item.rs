@@ -280,7 +280,7 @@ impl ModelCheckItem<'_> {
                 // (FR-940).
                 let occurrence = match subject.simulation.source_package() {
                     Some(package) => invariant_root(package, *clause)?,
-                    None => fsl_foundation::source::provenance::OccurrenceKey::new(
+                    None => filament_semantic_value::provenance::OccurrenceKey::new(
                         clause.node.clone(),
                         clause.claim.clone(),
                     ),
@@ -453,7 +453,7 @@ impl ModelCheckItem<'_> {
 pub fn invariant_root(
     package: &fsl_package::CheckedPackage,
     clause: InvariantClause<'_>,
-) -> Result<fsl_foundation::source::provenance::OccurrenceKey, ClauseRootRefusal> {
+) -> Result<filament_semantic_value::provenance::OccurrenceKey, ClauseRootRefusal> {
     package
         .graph()
         .state_clauses()
@@ -464,7 +464,7 @@ pub fn invariant_root(
                 && candidate.claim() == clause.claim
         })
         .map(|found| {
-            fsl_foundation::source::provenance::OccurrenceKey::new(
+            filament_semantic_value::provenance::OccurrenceKey::new(
                 found.identity(),
                 found.claim().clone(),
             )

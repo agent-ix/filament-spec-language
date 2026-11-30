@@ -502,7 +502,10 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
     fn discrete_key(&self, state: &ModelSimState) -> Result<Vec<u8>, Halt> {
         self.timed()
             .system()
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map(|(bytes, _)| bytes)
             .map_err(|_| DigitalRefusal::Fault("state-key").into())
     }
@@ -1500,7 +1503,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             .system()
             .state_key(
                 reached.discrete(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
             .map_err(|_| DigitalRefusal::Fault("state-key"))?;
         let clocks: Vec<Rational> = self

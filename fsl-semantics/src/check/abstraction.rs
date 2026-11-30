@@ -28,8 +28,8 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_forms::{AbstractionBindingForm, NameForm};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{Code, Span};
 use ix_trace_rs::string_edge;
 

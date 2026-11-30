@@ -540,9 +540,9 @@ fn check_unit(
     )
     .expect("the unit assembles");
     if !select_protocol_profile {
-        declarations
-            .profile_selections
-            .retain(|selection| selection.identity != "filament.protocol.finite-global/v1");
+        declarations.profile_selections.retain(|selection| {
+            selection.selection.identity != "filament.protocol.finite-global/v1"
+        });
         declarations.protocol_profile = None;
     }
     declarations.with_unwritten_timed_members().check(
