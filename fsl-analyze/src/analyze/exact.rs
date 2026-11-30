@@ -5479,34 +5479,15 @@ fn replay_timed_paths(
 /// The operation the product edge behind a produced step runs, if it runs one.
 /// A race's choice names a representative identity and its edge may only pass
 /// time (a drawn delay, a tie's delay), so the edge's own operation is read,
-/// never the choice's. A merged `FreeDelays` step is matched by any of its
-/// rows; every other step copies its edge's probability and draw.
+/// never the choice's. The step names its edge: the orders of a workload tie
+/// that meet in one state with one weight differ in nothing else.
+#[implements("FR-204-AC-38")]
 fn step_runs(
     product: &ProbProduct,
     from: crate::exact_probabilistic::ProbStateId,
     step: &crate::exact_probabilistic::ProducedStep,
 ) -> Option<fsl_eval::simulation::model::ScheduledIdentity> {
-    use crate::exact_probabilistic::ProductAction;
-    product
-        .outgoing(from)
-        .iter()
-        .filter(|edge| edge.to == step.to && edge.elapsed == step.elapsed)
-        .filter(|edge| match (&edge.choice, &step.action) {
-            (ProductAction::FreeDelays(edge), ProductAction::FreeDelays(rows)) => {
-                edge.iter().all(|row| rows.contains(row))
-            }
-            (choice, action) => {
-                choice == action
-                    && edge.probability == step.probability
-                    && match (&edge.draw, &step.draw) {
-                        (Some(left), Some(right)) => {
-                            fsl_eval::simulation::model::same_values(left, right)
-                        }
-                        (left, right) => left.is_none() && right.is_none(),
-                    }
-            }
-        })
-        .find_map(|edge| edge.action.clone())
+    product.outgoing(from).get(step.edge)?.action.clone()
 }
 
 /// The discrete model-state component of a timed product-state key.
