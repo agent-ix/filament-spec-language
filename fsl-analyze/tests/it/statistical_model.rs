@@ -1210,9 +1210,9 @@ fn concurrent_cancellation_discards_unmerged_higher_traces() {
 #[trace("TC-626", "FR-191-AC-3")]
 #[test]
 fn source_seed_changes_leave_the_p95_obligation_identity_unchanged() {
-    let first = source_p95_item("fr191-ac3-seed-seven", &["s"], "sprt", 7);
-    let repeated = source_p95_item("fr191-ac3-repeat-seven", &["s"], "sprt", 7);
-    let reseeded = source_p95_item("fr191-ac3-seed-eight", &["s"], "sprt", 8);
+    let first = source_p95_item("fr191-ac3-seed-seven", &["s"], "sprt", 7, None);
+    let repeated = source_p95_item("fr191-ac3-repeat-seven", &["s"], "sprt", 7, None);
+    let reseeded = source_p95_item("fr191-ac3-seed-eight", &["s"], "sprt", 8, None);
 
     assert_eq!(first["record"]["result"], "measured", "{first}");
     assert_eq!(repeated["record"]["result"], "measured", "{repeated}");
@@ -1328,8 +1328,12 @@ fn sampled_two_test_provenance_keeps_bindings_and_method() {
 #[trace("TC-626", "FR-191-AC-4")]
 #[test]
 fn source_two_test_p95_provenance_keeps_identity_across_methods() {
-    let okamoto = source_p95_item("fr191-ac4-okamoto", &["a", "b"], "okamoto", 7);
-    let sprt = source_p95_item("fr191-ac4-sprt", &["a", "b"], "sprt", 7);
+    // Two Okamoto tests at indifference 1/100 each pay for every sample's own
+    // readings (FR-191-AC-8); AC-4 and TC-626 set no budget, so this one
+    // leaves room for both.
+    let work_units = Some(1_000_000_000);
+    let okamoto = source_p95_item("fr191-ac4-okamoto", &["a", "b"], "okamoto", 7, work_units);
+    let sprt = source_p95_item("fr191-ac4-sprt", &["a", "b"], "sprt", 7, work_units);
 
     assert_eq!(okamoto["record"]["result"], "measured", "{okamoto}");
     assert_eq!(sprt["record"]["result"], "measured", "{sprt}");
@@ -1532,7 +1536,13 @@ fn service() -> World {
 
 /// Runs the actual EN-4 source route over the service model with one binding
 /// test for each live server key, returning the emitted P95 item.
-fn source_p95_item(name: &str, keys: &[&str], method: &str, seed: u64) -> serde_json::Value {
+fn source_p95_item(
+    name: &str,
+    keys: &[&str],
+    method: &str,
+    seed: u64,
+    work_units: Option<u64>,
+) -> serde_json::Value {
     let model = prob_world::service(&p95("P95", 5));
     let (unit, package) = model.unit_and_receiver_scoped_document();
     let snapshot = json!({
@@ -1552,16 +1562,20 @@ fn source_p95_item(name: &str, keys: &[&str], method: &str, seed: u64) -> serde_
         }],
     });
     let workspace = Workspace::new(name);
+    let mut members = json!({"items": [{"claim": "P95", "probabilistic": {
+        "evidence": "statistical",
+        "method": {"type": method},
+        "seed": seed.to_string(),
+    }}]});
+    if let Some(work_units) = work_units {
+        members["limits"] = json!({"accounting": {"work_units": work_units}});
+    }
     let request = request_over(
         &workspace,
         &unit,
         &package,
         &[snapshot.to_string().into_bytes()],
-        json!({"items": [{"claim": "P95", "probabilistic": {
-            "evidence": "statistical",
-            "method": {"type": method},
-            "seed": seed.to_string(),
-        }}]}),
+        members,
     );
     let document = analyze_source(&request).document();
     let [item] = document["items"]
