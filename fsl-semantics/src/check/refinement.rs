@@ -56,8 +56,7 @@ use filament_semantic_value::location::{
 };
 use filament_semantic_value::protocol::ProtocolNodeKind;
 use fsl_forms::{
-    AbstractSideForm, ArgumentForm, ExpressionForm, FairnessConstraintForm,
-    FairnessGranularity as FormGranularity, FairnessKind as FormKind, FairnessSide,
+    AbstractSideForm, ArgumentForm, ExpressionForm, FairnessConstraintForm, FairnessSide,
     ProtocolDeclarationForm, RefinementForm, RefinementRowForm, StepRowForm, StepSourceForm,
     StepTargetForm,
 };
@@ -4378,21 +4377,14 @@ impl<'c, 'a> Checker<'c, 'a> {
             };
             // A refinement row writes its kind (S1 refuses a kindless row,
             // FSpec FR-375); an unwritten granularity reads as `whole`.
-            let kind = match written.kind {
-                Some(FormKind::Weak) => FairnessKind::Weak,
-                Some(FormKind::Strong) => FairnessKind::Strong,
-                None => {
-                    self.fault("a-refinement-fairness-row-writes-its-kind");
-                    continue;
-                }
+            let Some(kind) = written.kind else {
+                self.fault("a-refinement-fairness-row-writes-its-kind");
+                continue;
             };
             let constraint = FairnessConstraint::new(
                 kind,
                 operation,
-                match written.granularity {
-                    None | Some(FormGranularity::Whole) => FairnessGranularity::Whole,
-                    Some(FormGranularity::Each) => FairnessGranularity::Each,
-                },
+                written.granularity.unwrap_or(FairnessGranularity::Whole),
             );
             // FR-137: two rows of one set with one kind, operation and
             // granularity conflict; neither is dropped.

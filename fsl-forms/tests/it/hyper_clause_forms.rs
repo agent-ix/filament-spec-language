@@ -3,10 +3,11 @@
 //! `relation` over named executions, run on real complete-V1 source through
 //! `fsl_cst::parse` and `build_unit` (TC-596).
 
+use filament_semantic_value::fairness::FairnessKind;
 use fsl_forms::{
-    build_unit, BinaryOperator, DeclarationForm, ExprNode, ExpressionForm, FairnessKind,
-    HyperBehavioursForm, HyperFiniteForm, ModelRelationForm, ParsedUnit, QuantifierKind,
-    StepLabelForm, TemporalNodeForm,
+    build_unit, BinaryOperator, DeclarationForm, ExprNode, ExpressionForm, HyperBehavioursForm,
+    HyperFiniteForm, ModelRelationForm, ParsedUnit, QuantifierKind, StepLabelForm,
+    TemporalNodeForm,
 };
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;

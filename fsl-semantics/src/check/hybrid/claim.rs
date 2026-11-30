@@ -461,14 +461,8 @@ fn fairness(
             continue;
         };
         let checked_constraint = HybridFairness {
-            kind: match constraint.kind {
-                Some(fsl_forms::FairnessKind::Strong) => FairnessKind::Strong,
-                Some(fsl_forms::FairnessKind::Weak) | None => FairnessKind::Weak,
-            },
-            granularity: match constraint.granularity {
-                Some(fsl_forms::FairnessGranularity::Each) => FairnessGranularity::Each,
-                Some(fsl_forms::FairnessGranularity::Whole) | None => FairnessGranularity::Whole,
-            },
+            kind: constraint.kind.unwrap_or(FairnessKind::Weak),
+            granularity: constraint.granularity.unwrap_or(FairnessGranularity::Whole),
             named_target,
             transitions,
         };

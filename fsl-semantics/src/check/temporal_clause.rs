@@ -68,9 +68,8 @@ use filament_semantic_value::location::{
 use filament_semantic_value::selection::DefinitionRef;
 use filament_semantic_value::temporal::{TemporalNodeId, TemporalOperator};
 use fsl_forms::{
-    ActivationForm, FairnessConstraintForm, FairnessGranularity as FormGranularity,
-    FairnessKind as FormKind, IntervalForm, IntervalUpper, OperatorInterval, ParameterForm,
-    TemporalClauseForm, TemporalFormulaForm, TemporalNodeForm,
+    ActivationForm, FairnessConstraintForm, IntervalForm, IntervalUpper, OperatorInterval,
+    ParameterForm, TemporalClauseForm, TemporalFormulaForm, TemporalNodeForm,
 };
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{IntervalKey, TimedIntervalKey};
@@ -78,6 +77,7 @@ use fsl_foundation::diagnostic::{LimitExceeded, Locus, StageFailure, Staged};
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::source_map::SourceMap;
 use fsl_foundation::{Setting, Span};
+use ix_trace_rs::implements;
 
 use super::check::SourceScope;
 use super::lowering::AdmittedModel;
@@ -2140,19 +2140,15 @@ pub(crate) fn checked_constraint(
 }
 
 /// `written`'s kind: an unmarked kind is `weak` (ADR-018 FA-6).
+#[implements("FR-129-AC-1")]
 pub(crate) fn checked_kind(written: &FairnessConstraintForm) -> FairnessKind {
-    match written.kind {
-        None | Some(FormKind::Weak) => FairnessKind::Weak,
-        Some(FormKind::Strong) => FairnessKind::Strong,
-    }
+    written.kind.unwrap_or(FairnessKind::Weak)
 }
 
 /// `written`'s granularity: an unmarked granularity is `whole` (FA-6).
+#[implements("FR-123-AC-1", "FR-129-AC-1")]
 pub(crate) fn checked_granularity(written: &FairnessConstraintForm) -> FairnessGranularity {
-    match written.granularity {
-        None | Some(FormGranularity::Whole) => FairnessGranularity::Whole,
-        Some(FormGranularity::Each) => FairnessGranularity::Each,
-    }
+    written.granularity.unwrap_or(FairnessGranularity::Whole)
 }
 
 /// The operation a fairness constraint names, resolved in an admitted

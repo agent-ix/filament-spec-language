@@ -15,15 +15,16 @@ use fsl_foundation::Span;
 use super::dispatch::{Construct, FormsRefusal};
 use super::syntax::{
     ActivationForm, AggregateAtomForm, AggregateComparison, AggregateKindForm, AggregateTermForm,
-    CaptureForm, ClockForm, DeclarationForm, ExpressionForm, FairnessConstraintForm,
-    FairnessGranularity, FairnessKind, HorizonForm, IntervalForm, IntervalUpper, OperatorInterval,
-    ParameterForm, PastWindowForm, TemporalClauseForm, TemporalFormulaForm, TemporalNodeForm,
-    TemporalOperatorForm, TimedIntervalForm, TimedUpper, UsingAlias,
+    CaptureForm, ClockForm, DeclarationForm, ExpressionForm, FairnessConstraintForm, HorizonForm,
+    IntervalForm, IntervalUpper, OperatorInterval, ParameterForm, PastWindowForm,
+    TemporalClauseForm, TemporalFormulaForm, TemporalNodeForm, TemporalOperatorForm,
+    TimedIntervalForm, TimedUpper, UsingAlias,
 };
 use super::value::{
     declared_name, exact_value, expression, has_token, items, name_form, nodes_of, only,
     production_node, quantity_form, text, tokens_of, type_form, unexpected, Item,
 };
+use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::temporal::{TemporalNodeId, TemporalOperator};
 
 /// `temporal Name using p over (x: T) clock "c" activation { fairness*

@@ -17,6 +17,7 @@ use std::ops::ControlFlow;
 
 use filament_exact::{CollectionKind, Integer};
 pub(super) use filament_semantic_value::absence::AbsenceMode;
+use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::protocol::ProtocolNodeKind;
 use filament_semantic_value::temporal::{StateClauseKind, TemporalNodeId, TemporalOperator};
 use fsl_foundation::{Span, Spanned};
@@ -4108,24 +4109,6 @@ pub enum ActivationForm {
         /// The `when` condition, when written.
         when: Option<ExpressionForm>,
     },
-}
-
-/// A fairness constraint's kind.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FairnessKind {
-    /// `weak`.
-    Weak,
-    /// `strong`.
-    Strong,
-}
-
-/// A fairness constraint's granularity.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FairnessGranularity {
-    /// `whole`.
-    Whole,
-    /// `each`.
-    Each,
 }
 
 /// One `fair [kind] [granularity] Operation;` constraint, as written
