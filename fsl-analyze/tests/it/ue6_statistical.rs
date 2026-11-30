@@ -3,9 +3,11 @@
 //! reachable state `v = 1`. ADR-018 UE-6: no claim over the subject is
 //! proved or accepted, even one decided before that state.
 
+use filament_semantic_value::catalog::{UndefinedReason, UndefinedRecord};
 use filament_semantic_value::checking::CheckMode;
+use fsl_eval::temporal::UndefinedCause;
 use fsl_replay::statistical::{
-    Decision, SampledWitnessReplay, StatisticalMethod, UndecidedCause, WitnessValue,
+    Decision, SampledParity, SampledWitnessReplay, StatisticalMethod, UndecidedCause, WitnessValue,
 };
 use fsl_replay::UndefinedLocus;
 use ix_trace_rs::trace;
@@ -98,8 +100,10 @@ fn ue6_statistical_refused_guard_stays_an_undecided_successor() {
 }
 
 /// FR-193-AC-4: the model-origin witness of FR-189-AC-21 is kept with the
-/// undefined contract `CanInc` and replays `Reproduced` with the same locus.
-#[trace("FR-193-AC-4")]
+/// undefined contract `CanInc` and replays `Reproduced` with the same locus;
+/// with its cause changed to `precondition-false` it settles
+/// `Inconclusive(ReplayParity)`.
+#[trace("TC-640", "FR-193-AC-4")]
 #[test]
 fn ue6_statistical_model_origin_witness_replays() {
     let claim = "probabilistic Safe using ev on M over (c: M::Cell) under Even on origin \
@@ -121,6 +125,25 @@ fn ue6_statistical_model_origin_witness_replays() {
     let replayed =
         crate::statistical_witness_support::replay(&world, "Safe", &verdict.provenance, witness);
     assert_eq!(replayed, Ok(SampledWitnessReplay::Reproduced));
+
+    let mut evaluation = evaluation.clone();
+    evaluation.cause = UndefinedCause::Family(UndefinedRecord {
+        reason: UndefinedReason::PreconditionFalse,
+        fields: std::collections::BTreeMap::new(),
+    });
+    let mut changed = witness.clone();
+    changed.value = WitnessValue::Undefined(evaluation);
+    let replayed =
+        crate::statistical_witness_support::replay(&world, "Safe", &verdict.provenance, &changed);
+    assert!(
+        matches!(
+            replayed,
+            Ok(SampledWitnessReplay::Inconclusive(
+                SampledParity::Value { .. }
+            ))
+        ),
+        "{replayed:?}"
+    );
 }
 
 /// FR-189-AC-21, regenerative method: a long-run walk whose step reaches the
