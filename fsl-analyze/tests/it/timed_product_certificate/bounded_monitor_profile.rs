@@ -113,7 +113,6 @@ fn repro_a_drawn_delay_decides_a_refuted_event() {
 /// on the only behaviour.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: nested windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (follow-up), so they settle incomplete"]
 fn nested_punctual_always_consumes_the_initial_position() {
     let claims = "\
         probabilistic InitialNested using ev on M over (c: M::Call) under every scheduler on origin { probability >= 0.99 [ eventually[0 ms, 1 ms] always[0 ms, 0 ms] holds(c.late) ] }\n";
@@ -141,7 +140,6 @@ fn nested_punctual_always_consumes_the_initial_position() {
 /// at 0 ms, so `always[0, 0] late` fails at each: value 0.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: nested windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (follow-up), so they settle incomplete"]
 fn nested_punctual_always_rejects_a_true_hop_before_a_false_same_time_hop() {
     let claims = "\
         probabilistic HopNested using ev on M over (c: M::Call) under every scheduler on origin { probability <= 0.01 [ eventually[0 ms, 1 ms] always[0 ms, 0 ms] holds(c.late) ] }\n";
@@ -375,7 +373,6 @@ fn bounded_always_does_not_accept_its_true_initial_observation() {
 /// `always[0, 0] late` fails at each: value 0, and `>= 0.99` is refuted.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: nested windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (follow-up), so they settle incomplete"]
 fn nested_always_does_not_use_a_transient_true_atom_as_its_witness() {
     let claims = "\
         probabilistic NestedAfterChange using ev on M over (c: M::Call) under every scheduler on origin { probability <= 0.01 [ eventually[0 ms, 4 ms] always[0 ms, 0 ms] holds(c.late) ] }\n\
@@ -421,7 +418,6 @@ fn nested_always_does_not_use_a_transient_true_atom_as_its_witness() {
 ///   that value does not read the vacuous later positions.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: nested windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (follow-up), so they settle incomplete"]
 fn nested_positive_offset_always_checks_all_same_time_target_observations() {
     let claims = "\
         probabilistic NestedPositiveOffset using ev on M over (c: M::Call) under every scheduler on origin { probability <= 0.01 [ always[0 ms, 0 ms] always[1 ms, 1 ms] holds(c.late) ] }\n\
@@ -472,7 +468,6 @@ fn nested_positive_offset_always_checks_all_same_time_target_observations() {
 /// `[0, 1]` and no position is at 2 ms: value 0.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: nested windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (follow-up), so they settle incomplete"]
 fn nested_eventually_inside_always_checks_every_target_time() {
     let claims = "\
         probabilistic FirstTarget using ev on M over (c: M::Call) under every scheduler on origin { probability >= 0.99 [ always[0 ms, 0 ms] eventually[1 ms, 1 ms] holds(c.late) ] }\n\
@@ -494,7 +489,6 @@ fn nested_eventually_inside_always_checks_every_target_time() {
 /// `fall`: value 0.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: nested windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (follow-up), so they settle incomplete"]
 fn nested_zero_offset_eventually_is_decided_by_the_last_same_time_hop() {
     let claims = "\
         probabilistic LastHop using ev on M over (c: M::Call) under every scheduler on origin { probability <= 0.01 [ always[0 ms, 0 ms] eventually[0 ms, 0 ms] holds(c.late) ] }\n";
@@ -1078,7 +1072,6 @@ fn a_nested_target_time_with_no_position_is_false() {
 /// has value 0.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: nested windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (follow-up), so they settle incomplete"]
 fn a_drawn_delay_past_a_nested_target_time_does_not_satisfy_it() {
     let world = ticket_step(
         "",

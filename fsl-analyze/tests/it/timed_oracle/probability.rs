@@ -370,10 +370,11 @@ fn empty_window(drawn: bool) -> Row {
             one(),
         )
         .exact_expects(single_window),
-        // A nested window is built over free delays by FR-196's window
-        // monitor; over a drawn delay it is not built yet.
-        claim("N", Payoff::Holds("FN"), low(), zero(), zero()).exact_expects(single_window),
-        claim("L", Payoff::Holds("FL"), low(), zero(), zero()).exact_expects(single_window),
+        // The nested windows are decided over both free and given delays by
+        // the region route; the single-window claims above remain unbuilt for
+        // given delays.
+        claim("N", Payoff::Holds("FN"), low(), zero(), zero()).exact_expects(Expect::Hand),
+        claim("L", Payoff::Holds("FL"), low(), zero(), zero()).exact_expects(Expect::Hand),
     ];
     if drawn {
         claims = claims
@@ -418,9 +419,8 @@ fn row_3324_empty_windows_drawn_routes() {
     assert_routes(&empty_window(true).only(&["E", "A"]));
 }
 
-#[trace("FSpec-FR-421-AC-8")]
+#[trace("FSpec-FR-421-AC-8", "FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: en-5 fails on nested windows over a drawn delay"]
 fn row_3324_nested_empty_windows_drawn_routes() {
     assert_routes(&empty_window(true).only(&["N", "L"]));
 }
