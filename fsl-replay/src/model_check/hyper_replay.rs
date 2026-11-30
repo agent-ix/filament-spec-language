@@ -79,7 +79,7 @@ use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedHyperClause, CheckedModelRelation, FormulaNodeId, HyperForm};
+use fsl_semantics::check::{CheckedHyperClause, CheckedModelRelation, HyperForm};
 use ix_trace_rs::implements;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
@@ -102,6 +102,8 @@ use crate::model_check::replay::{
 pub struct HyperReplay<'a, 's> {
     /// The recompiled clause.
     pub clause: &'a CheckedHyperClause,
+    /// Span-free evaluator projection of the checked clause.
+    pub evaluator_clause: filament_checked::model::hyper::CheckedHyperClause,
     /// The `ModelSystem` of each trace variable's subject, in quantifier
     /// order.
     pub systems: Vec<&'a ModelSystem<'s>>,
@@ -863,7 +865,7 @@ struct Reexecuted<'a> {
 impl TupleLetters for Reexecuted<'_> {
     fn atom(
         &mut self,
-        atom: FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         _joint: TemporalPosition,
         components: &[ComponentPosition],
         meter: &mut Meter,
@@ -960,8 +962,13 @@ fn lockstep(
         executed,
     };
     let mut meter = Meter::new(replay.meter).with_cancel(replay.cancel.clone());
-    let outcome = evaluate_tuple(replay.clause, &components, &mut letters, &mut meter)
-        .map_err(|_| fault("the-evaluator-reads-the-lasso"))?;
+    let outcome = evaluate_tuple(
+        &replay.evaluator_clause,
+        &components,
+        &mut letters,
+        &mut meter,
+    )
+    .map_err(|_| fault("the-evaluator-reads-the-lasso"))?;
     Ok(match outcome {
         TemporalOutcome::Violated { at } => ModelTraceSettlement::Reproduced {
             value: ModelTraceValue::Truth(false),
@@ -987,16 +994,23 @@ fn witness_exhausted(
     if universal_lasso(replay, counterexample, executed, loop_entry)?.is_none() {
         return Ok(no_value());
     }
-    let clause = replay.clause;
+    let evaluator_clause = &replay.evaluator_clause;
     let mut product = WitnessProduct::new(WitnessInputs {
         systems: replay.systems.clone(),
-        universal: clause.universals(),
+        universal: evaluator_clause
+            .quantifiers()
+            .iter()
+            .filter(|quantifier| {
+                quantifier.kind() == filament_checked::model::hyper::QuantifierKind::Forall
+            })
+            .count(),
         instance: replay.instance,
-        body: clause.body(),
-        profile: clause.profile(),
+        body: evaluator_clause.formula(),
+        profile: evaluator_clause.profile(),
         letters: replay.letters,
-        universal_match: (!clause.mu_universal().is_empty()).then_some(replay.matcher),
-        existential_match: (!clause.mu_existential().is_empty()).then_some(replay.matcher),
+        universal_match: (!evaluator_clause.mu_universal().is_empty()).then_some(replay.matcher),
+        existential_match: (!evaluator_clause.mu_existential().is_empty())
+            .then_some(replay.matcher),
         max_automaton_states: u64::MAX,
         max_witness_set: replay.max_witness_set,
         meter: replay.meter,
@@ -1227,8 +1241,8 @@ fn undefined(
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
     let steps = counterexample.steps();
     let automaton = translate_negation(
-        replay.clause.body(),
-        replay.clause.profile(),
+        replay.evaluator_clause.formula(),
+        replay.evaluator_clause.profile(),
         u64::MAX,
         None,
     )
@@ -1286,7 +1300,9 @@ fn undefined(
                 Ok(AtomReading::Undefined(cause)) => {
                     found = Some(Found {
                         position: joint,
-                        locus: HyperLocus::Atom(*atom),
+                        locus: HyperLocus::Atom(
+                            fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()),
+                        ),
                         components: (0..executed.len()).collect(),
                         transition: None,
                         cause,
@@ -1520,7 +1536,8 @@ fn first_closed_undefined(
         }
         ClosedVerdict::Holds | ClosedVerdict::Violated { .. } => None,
     };
-    let Some(depth) = closed_horizon(inputs.clause.body()) else {
+    let evaluator_clause = inputs.clause.evaluator_view();
+    let Some(depth) = closed_horizon(evaluator_clause.formula()) else {
         return Err(fault("the-closed-tuple-evaluates"));
     };
     let limit = judged
@@ -1735,7 +1752,7 @@ fn projected(
         };
         let mut meter = Meter::new(replay.meter).with_cancel(replay.cancel.clone());
         evaluate_projected_prefix(
-            replay.clause,
+            &replay.evaluator_clause,
             u64::try_from(len).unwrap_or(u64::MAX),
             &mut letters,
             &mut meter,
@@ -1791,7 +1808,12 @@ fn visible_steps(
             .clause
             .align_skip()
             .iter()
-            .filter_map(|key| system.operation_text_of(key))
+            .filter_map(|key| {
+                system.operation_text_of(&filament_checked::model::operation::OperationKey {
+                    declaring: key.declaring.clone(),
+                    operation: key.operation.clone(),
+                })
+            })
             .collect();
         let mut steps = Vec::new();
         for (index, (step, mark)) in trace.steps.iter().zip(&trace.marks).enumerate() {
@@ -1826,7 +1848,7 @@ struct ProjectedLetters<'a> {
 impl TupleLetters for ProjectedLetters<'_> {
     fn atom(
         &mut self,
-        atom: FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         _joint: TemporalPosition,
         components: &[ComponentPosition],
         meter: &mut Meter,
@@ -1880,7 +1902,7 @@ fn closed(
         clause.quantifiers().len()
     };
     about_clause(replay, counterexample, traced)?;
-    let Some(horizon) = closed_horizon(clause.body()) else {
+    let Some(horizon) = closed_horizon(replay.evaluator_clause.formula()) else {
         return Err(fault("a-body-has-a-horizon"));
     };
     let aligned = !clause.align_skip().is_empty();

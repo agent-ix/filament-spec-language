@@ -18,7 +18,8 @@ use fsl_route::{
     descriptor_from_manifest, Candidate, CandidateOutcome, ManifestMembers, ProviderOrigin,
     Registry,
 };
-use fsl_semantics::check::{CheckedGraph, PackageDeclarations};
+use fsl_semantics::check::PackageDeclarations;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use crate::support::config_version_spine::{cases::CASES, spine};

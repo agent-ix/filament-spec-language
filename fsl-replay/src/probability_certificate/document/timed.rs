@@ -2081,12 +2081,7 @@ fn bounded_event(claim: &CheckedProbabilisticClaim, scale: u64) -> Option<(Bound
     } = &claim.form
     {
         return match measure {
-            BoundedMeasure::Elapsed {
-                from,
-                until,
-                within: _,
-                ..
-            } => Some((
+            BoundedMeasure::Elapsed { from, until, .. } => Some((
                 bound.clone(),
                 Watch::Elapsed(ElapsedWatch {
                     from,
@@ -4842,7 +4837,7 @@ fn admit_workload(
     for action in actions {
         let weighted = workload.weights().iter().any(|(weighted, weight)| {
             !weight.is_zero()
-                && system.operation_text(weighted.declaring(), weighted.name())
+                && system.operation_text(weighted.declaring().clone(), weighted.name())
                     == Some(action.identity.operation.as_str())
         });
         if !weighted {
@@ -4860,10 +4855,12 @@ fn discrete_delay(system: &ModelSystem<'_>, operation: &str) -> Option<Vec<(Rati
         .iter()
         .find(|delay| {
             let named = delay.operation();
-            system.operation_text(named.declaring(), named.name()) == Some(operation)
+            system.operation_text(named.declaring().clone(), named.name()) == Some(operation)
         })
         .and_then(|delay| match delay.distribution() {
-            fsl_semantics::check::DelayDistribution::Discrete(values) => Some(values.clone()),
+            filament_checked::model::probabilistic::DelayDistribution::Discrete(values) => {
+                Some(values.clone())
+            }
             _ => None,
         })
 }
@@ -6695,7 +6692,9 @@ fn certificate_scale(
         denominators.push(value.denominator().as_big().clone());
     }
     for delay in system.input().probabilistic.delays() {
-        if let fsl_semantics::check::DelayDistribution::Discrete(values) = delay.distribution() {
+        if let filament_checked::model::probabilistic::DelayDistribution::Discrete(values) =
+            delay.distribution()
+        {
             denominators.extend(
                 values
                     .iter()

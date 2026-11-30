@@ -8,7 +8,7 @@
 //! the initial monitor state stepped over the letter at position 0. The
 //! property at a position is the monitor state there not rejecting.
 
-use fsl_semantics::check::{
+use filament_checked::model::temporal::{
     Activation, CheckedFormula, CheckedTemporalClause, FormulaNodeId, TemporalProfile,
 };
 

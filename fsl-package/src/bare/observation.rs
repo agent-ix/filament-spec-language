@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{
     CardinalityBound, CollectionKind, CollectionType, Integer, IntegerInterval, ValueType,
 };
@@ -12,7 +13,7 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::declaration::{FieldDeclaration, ObjectTypeDeclaration};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, Multiplicity, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, Multiplicity, ValueTypeRef,
 };
 use fsl_semantics::model::intake::PackageInput;
 use fsl_semantics::model::observation::{

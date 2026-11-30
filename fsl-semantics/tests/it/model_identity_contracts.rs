@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-081 identity boundaries (TC-216 and TC-217).
 
+use filament_checked::model::domain_package::DomainPackageRef;
 use fsl_foundation::IntakeLimits;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRef};
+use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::intake::{admit, package_input, read_domain_package};
 use fsl_semantics::model::normalize::{normalize, EffectiveView, NormalizeOutcome};
 use ix_trace_rs::trace;

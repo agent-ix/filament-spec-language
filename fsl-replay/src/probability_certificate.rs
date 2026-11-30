@@ -3,6 +3,7 @@
 //! core. The bounded graph adapter below enumerates a checker-owned model
 //! graph through `fsl-eval::ModelSystem`; it does not consume analyzer output.
 
+use filament_checked::model::task::Workload;
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use fsl_semantics::check::Bound;
 use std::collections::VecDeque;
@@ -13,12 +14,29 @@ use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_semantics::check::{
-    CheckedProbabilisticClaim, ProbForm, ProbScheduler, ReachTarget, StatePredicate, Workload,
+    CheckedProbabilisticClaim, ProbForm, ProbScheduler, ReachTarget, StatePredicate,
 };
 use serde_json::{json, Value};
 
 use fsl_package::ObligationIdentity;
 use ix_trace_rs::implements;
+
+/// Whether the source claim slice names exactly the evaluator claims admitted
+/// by `system`, compared through the field-for-field projection used at
+/// checker assembly.
+pub(crate) fn claims_match_evaluator(
+    system: &ModelSystem<'_>,
+    claims: &[CheckedProbabilisticClaim],
+) -> bool {
+    let evaluator_claims = system.input().probabilistic.claims();
+    evaluator_claims.len() == claims.len()
+        && evaluator_claims
+            .iter()
+            .zip(claims)
+            .all(|(evaluator, source)| {
+                *evaluator == fsl_semantics::evaluator::probabilistic_claim(source)
+            })
+}
 
 mod bounded;
 mod key_admission;
@@ -1343,7 +1361,7 @@ pub(crate) fn check_claim_exact_reachability(
     max_edges: usize,
     cancel: &Cancel,
 ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
-    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+    if !claims_match_evaluator(system, claims) {
         return Err(ExactProbabilityGraphError::ClaimNotBound);
     }
     let claim = bind_claim(claims, item, cancel)?;
@@ -2414,7 +2432,7 @@ fn choice_values(
     let best = match objective {
         ProbabilityObjective::Minimum => each.iter().min(),
         ProbabilityObjective::Maximum => each.iter().max(),
-        ProbabilityObjective::Workload if each.len() == 1 => each.iter().next(),
+        ProbabilityObjective::Workload if each.len() == 1 => each.first(),
         ProbabilityObjective::Workload => {
             return Err(ExactProbabilityGraphError::UnsupportedClaimForm);
         }

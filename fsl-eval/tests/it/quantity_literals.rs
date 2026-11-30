@@ -2,6 +2,7 @@
 //! Quantity literals evaluated from source text with their own-unit
 //! magnitude (FR-093-AC-33, TC-483).
 
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_eval::FamilyOutcome;
 use filament_exact::{Meter, Outcome, ScalarLimits, Value};
 use filament_semantic_value::checking::CheckMode;
@@ -13,8 +14,9 @@ use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::check::{CheckCause, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRef, PackageDimensionRecord, PackageUnitRecord,
+    DomainPackage, PackageDimensionRecord, PackageUnitRecord,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;

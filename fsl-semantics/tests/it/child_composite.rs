@@ -13,11 +13,10 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::location::ExpressionOwner as Origin;
 use fsl_forms::build_unit;
 use fsl_foundation::SourceIdentity;
-use fsl_semantics::check::{
-    CheckCause, CheckedGraph, NodeTag, PackageDeclarations, SemanticCheckRefusal,
-};
+use fsl_semantics::check::{CheckCause, NodeTag, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, package_input};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::Value;
 

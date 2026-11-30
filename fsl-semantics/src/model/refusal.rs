@@ -14,10 +14,11 @@
 
 use std::collections::BTreeSet;
 
-use crate::model::domain_package::{DomainPackageRef, Multiplicity, ValueTypeRef};
+use crate::model::domain_package::{Multiplicity, ValueTypeRef};
 use crate::model::key::EffectiveId;
 use crate::model::origin::JsonValue;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::UniverseId;
 use filament_semantic_value::catalog::{render_identity, CatalogCode};
 use fsl_foundation::diagnostic::{JsonPointer, ALLOCATION_FAILED};
@@ -1539,6 +1540,7 @@ pub mod fixtures {
         EffectiveParameterType, MemberPath, MemberRoot, ModelRefusalCause, OfferedSelection,
     };
     use crate::model::domain_package::{Multiplicity, ValueTypeRef};
+    use crate::model::domain_package_fixture::DomainPackageRefFixture as _;
     use filament_checked::key::DeclarationKey;
     use filament_exact::UniverseId;
     use fsl_foundation::source::{LocatedSpan, Position};
@@ -1682,7 +1684,7 @@ pub mod fixtures {
         },
         ForeignModelSelection => ModelRefusalCause::ForeignModelSelection {
             actual: OfferedSelection::Document(String::new()),
-            expected: crate::model::domain_package::DomainPackageRef::fixture("p"),
+            expected: filament_checked::model::domain_package::DomainPackageRef::fixture("p"),
         },
         IncompleteScope => ModelRefusalCause::IncompleteScope {
             selection: String::new(),
@@ -1739,8 +1741,8 @@ pub mod fixtures {
         },
         ForeignAlias => ModelRefusalCause::ForeignAlias {
             alias: String::new(),
-            offered: Box::new(crate::model::domain_package::DomainPackageRef::fixture("p")),
-            expected: Box::new(crate::model::domain_package::DomainPackageRef::fixture("p")),
+            offered: Box::new(filament_checked::model::domain_package::DomainPackageRef::fixture("p")),
+            expected: Box::new(filament_checked::model::domain_package::DomainPackageRef::fixture("p")),
         },
         ConflictingBinding => ModelRefusalCause::ConflictingBinding {
             key: key("p"),

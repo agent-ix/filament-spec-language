@@ -15,6 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{ChargePoint, Integer, LimitKind, Meter, ScalarLimits, UniverseId};
 use filament_semantic_value::absence::AbsenceMode;
 use fsl_foundation::diagnostic::Code;
@@ -23,9 +24,10 @@ use fsl_semantics::model::accounting::{
 };
 use fsl_semantics::model::dispatch::GeneralizationClosure;
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, Extent, FieldMemberRecord, Multiplicity,
-    ObjectTypeRecord, OperationEffect, PopulationRecord, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
+    OperationEffect, PopulationRecord, ValueTypeRef,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::key::EffectiveId;
 use fsl_semantics::model::normalize::{
@@ -278,10 +280,8 @@ fn type_id(view: &EffectiveView, identity: &str) -> EffectiveId {
     let original = DeclarationKey::fixture(identity);
     view.declarations()
         .iter()
-        .find(|entry| {
-            entry.preimage.owner_effective_type.is_none() && entry.preimage.original == original
-        })
-        .map(|entry| entry.effective_id.clone())
+        .find(|entry| entry.owner_effective_type().is_none() && *entry.original() == original)
+        .map(|entry| entry.effective_id().clone())
         .unwrap_or_else(|| panic!("{identity} has no type-level effective declaration"))
 }
 

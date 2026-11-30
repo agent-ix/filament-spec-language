@@ -21,18 +21,19 @@ use super::*;
 use crate::check::checked_dispatch::{checked_dispatch_operation, DispatchRoot, OperationClauses};
 use crate::check::family::fixtures::{empty_scope, fixture_source};
 use crate::check::family::{OccurrenceMap, OccurrenceRole};
-use crate::check::{CheckCause, CheckedGraph, PackageDeclarations, Scope};
+use crate::check::{CheckCause, FslCheckedGraph, PackageDeclarations, Scope};
 use crate::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
 use crate::model::dispatch::GeneralizationClosure;
 use crate::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, EnumRecord, FieldMemberRecord,
-    Multiplicity, NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord,
+    DomainPackage, DomainPackageRecord, EnumRecord, FieldMemberRecord, Multiplicity,
+    NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord,
     OperationParameterRecord, OperationResult, PersistenceInterfaceRecord, RecordValueTypeRecord,
     RelationshipDirection, RelationshipEnd, RelationshipRecord, SequenceTypeRecord,
     StateMachineRecord, StateMachineStateRecord, StateMachineTransitionRecord, ValueTypeRef,
     VariantRecord,
 };
 use crate::model::normalize::{normalize, NormalizeOutcome};
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
     CompositeDeclaration, CompositeShape, FieldDeclaration, ObjectTypeDeclaration, TypeEnvironment,
@@ -333,7 +334,7 @@ fn function(
     )
 }
 
-fn check(acme: &Acme, functions: Vec<FunctionDeclaration>) -> CheckedGraph {
+fn check(acme: &Acme, functions: Vec<FunctionDeclaration>) -> FslCheckedGraph {
     PackageDeclarations {
         types: types(acme),
         models: vec![acme.model.clone()],
@@ -449,7 +450,7 @@ fn dispatch_with(acme: &Acme, root: &str, clauses: &OperationClauses) -> Package
     declarations
 }
 
-fn check_declarations(declarations: PackageDeclarations) -> CheckedGraph {
+fn check_declarations(declarations: PackageDeclarations) -> FslCheckedGraph {
     declarations
         .check(
             CheckMode::Linked,

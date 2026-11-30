@@ -351,7 +351,10 @@ pub(super) fn run(
         return not_yet();
     }
     let simulation = request.subject.simulation.clone();
-    let claims = simulation.input.probabilistic.claims();
+    let Some(source_probabilistic) = simulation.input.source_probabilistic else {
+        return broken();
+    };
+    let claims = source_probabilistic.claims();
     let work = WorkScope::new(simulation.meter);
     let limits = request.limits;
     let meter = simulation.meter;

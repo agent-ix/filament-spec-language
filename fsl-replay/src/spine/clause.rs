@@ -20,7 +20,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::Source;
 use fsl_foundation::source_map::NativeLanguage;
 use fsl_foundation::SourceIdentity;
-use fsl_semantics::check::{CheckedGraph, CheckedStateClause};
+use fsl_semantics::check::CheckedStateClause;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
     admit_current_snapshot, admit_frame_invocation, admit_observations, population_universe_for,
@@ -28,6 +28,7 @@ use fsl_semantics::model::observation::{
     ClauseSelection, ClauseSelectionInput, DocumentRef, FrameFacts, FrameWitness,
     ObservationLimits, OperationFacts, Provisions,
 };
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 mod clause_state;
@@ -3511,7 +3512,7 @@ fn evaluate_operation_contracts(
     for clause in contracts {
         let evaluation = match fsl_eval::value::evaluate_operation_contract(
             run.package,
-            clause,
+            &clause.evaluator_view(),
             admitted.operation_contract_observations(),
             meter,
         ) {

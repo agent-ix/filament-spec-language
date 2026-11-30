@@ -35,11 +35,11 @@ use std::cell::{Cell, Ref, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use filament_checked::model::temporal::{CheckedFormula, FormulaNodeId, TemporalProfile};
 use filament_exact::{Cancel, CancelCause, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::check::{CheckedFormula, FormulaNodeId, TemporalProfile};
 use ix_trace_rs::implements;
 use quire_canonical::{Encode, Sink, Writer};
 
@@ -753,7 +753,7 @@ impl<'r, 's> HyperProduct<'r, 's> {
         let generators: Vec<Vec<usize>> = inputs
             .copy_swap
             .iter()
-            .flat_map(|swap| swap.group.generators.iter().map(|g| g.atoms.clone()))
+            .flat_map(|swap| swap.group.generators().iter().map(|g| g.atoms().to_vec()))
             .collect();
         let symmetry = inputs.copy_swap.as_ref().map(|_| AtomSymmetry {
             generators: &generators,

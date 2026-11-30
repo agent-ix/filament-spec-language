@@ -82,6 +82,8 @@ use crate::model_check::ModelCheckRefusal;
 pub struct SingleExistentialRequest<'a> {
     /// The checked clause: one `exists` over the subject's behaviours.
     pub clause: &'a CheckedHyperClause,
+    /// The provider clause retained for evaluator product lifetimes.
+    pub evaluator_clause: &'a filament_checked::model::hyper::CheckedHyperClause,
     /// The model subject the one trace variable ranges over.
     pub subject: ModelSubject<'a>,
     /// The seam to the body's `holds` atoms.
@@ -596,8 +598,13 @@ impl<'a> Run<'_, 'a> {
             prefix: widen(entry),
             loop_len: widen(length - entry),
         };
-        let outcome = evaluate_tuple(self.request.clause, &[component], &mut letters, &mut meter)
-            .map_err(|_| fault("the-evaluator-reads-the-candidate"))?;
+        let outcome = evaluate_tuple(
+            self.request.evaluator_clause,
+            &[component],
+            &mut letters,
+            &mut meter,
+        )
+        .map_err(|_| fault("the-evaluator-reads-the-candidate"))?;
         match outcome {
             TemporalOutcome::Holds => {}
             TemporalOutcome::Violated { .. } | TemporalOutcome::Undefined(_) => {
@@ -703,13 +710,12 @@ impl<'a> Run<'_, 'a> {
         shared: &mut Totals,
         mine: &mut Totals,
     ) -> Result<Explored<'x, 'a>, ModelCheckRefusal> {
-        let clause = self.request.clause;
         let limits = &self.request.limits;
         let built = HyperProduct::new(HyperInputs {
             systems: vec![&self.system],
             instance,
-            body: clause.body(),
-            profile: clause.profile(),
+            body: self.request.evaluator_clause.formula(),
+            profile: self.request.evaluator_clause.profile(),
             sense: BodySense::Itself,
             letters: self.request.letters,
             matcher: None,
@@ -1317,9 +1323,13 @@ impl<'a> Decision<'_, '_, 'a> {
         };
         let state = self.product.state_at(at)?;
         let (locus, transition, cause) = match &state.property {
-            Property::Undefined { atom, cause, .. } => {
-                (UndefinedLocus::Atom(*atom), None, cause.clone())
-            }
+            Property::Undefined { atom, cause, .. } => (
+                UndefinedLocus::Atom(fsl_semantics::source::FormulaNodeId::from_arena_index(
+                    atom.index(),
+                )),
+                None,
+                cause.clone(),
+            ),
             _ => {
                 let Some(contract) = Self::undefined_contract_of(&node.findings) else {
                     return Err(fault("an-undefined-state-is-undefined"));
@@ -1410,8 +1420,9 @@ fn decide_closed(
     use fsl_eval::hyper::{
         closed_executions, horizon, judge_closed_tuple, ClosedInputs, ClosedStop, ClosedVerdict,
     };
-    let clause = request.clause;
-    let depth = horizon(clause.body()).ok_or_else(|| fault("a-body-has-a-horizon"))?;
+    let evaluator_clause = request.evaluator_clause;
+    let source_clause = request.clause;
+    let depth = horizon(evaluator_clause.formula()).ok_or_else(|| fault("a-body-has-a-horizon"))?;
     let limits = request.limits;
     let mut stats = RunStats::default();
     let executions = match closed_executions(
@@ -1530,7 +1541,7 @@ fn decide_closed(
     let mut outcomes = Vec::with_capacity(bindings.len());
     for binding in bindings {
         let inputs = ClosedInputs {
-            clause,
+            clause: source_clause,
             instance: binding,
             letters: request.letters,
             matcher: &matcher,
@@ -1562,7 +1573,7 @@ fn decide_closed(
                             .map_err(|_| fault("a-position-fits-usize"))?;
                         let state_key = fsl_eval::hyper::closed_state_key(
                             system,
-                            clause,
+                            source_clause,
                             execution,
                             found.position,
                         )
@@ -1587,7 +1598,11 @@ fn decide_closed(
                                 site: UndefinedSite {
                                     position: found.position,
                                     state_key,
-                                    locus: UndefinedLocus::Atom(atom),
+                                    locus: UndefinedLocus::Atom(
+                                        fsl_semantics::check::FormulaNodeId::from_arena_index(
+                                            atom.index(),
+                                        ),
+                                    ),
                                     transition: None,
                                     time: None,
                                 },

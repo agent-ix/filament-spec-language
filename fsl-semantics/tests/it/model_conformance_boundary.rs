@@ -1577,13 +1577,12 @@ fn one_actual_member_can_subset_and_redefine_the_same_parent() {
             .declarations()
             .iter()
             .find(|entry| {
-                entry.preimage.owner_effective_type == Some(owner.clone())
-                    && entry.preimage.original == key("B/xb")
+                entry.owner_effective_type() == Some(owner.clone())
+                    && *entry.original() == key("B/xb")
             })
             .expect("the member's effective entry");
         let rules: Vec<_> = entry
-            .preimage
-            .derivation
+            .derivation()
             .iter()
             .map(|fact| fact.rule.clone())
             .collect();

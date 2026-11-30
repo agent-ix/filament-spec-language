@@ -74,7 +74,8 @@ impl MappingExpression for CheckedRow {
         observed: &StateObservation,
         bindings: Vec<Value>,
     ) -> Result<RowReading, ExpansionStop> {
-        system.read_row(self, observed, bindings)
+        let evaluator_row = self.evaluator_view();
+        system.read_row(&evaluator_row, observed, bindings)
     }
 }
 

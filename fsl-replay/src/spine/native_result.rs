@@ -2857,7 +2857,7 @@ fn format_declaration_key(key: &filament_checked::key::DeclarationKey) -> String
 }
 
 fn format_model_selection(
-    selection: &fsl_semantics::model::domain_package::DomainPackageRef,
+    selection: &filament_checked::model::domain_package::DomainPackageRef,
 ) -> String {
     selection.identity.clone()
 }

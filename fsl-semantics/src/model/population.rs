@@ -139,7 +139,7 @@ use std::sync::Arc;
 
 use crate::model::dispatch::GeneralizationClosure;
 use crate::model::domain_package::{
-    DomainPackageRecord, DomainPackageRef, Extent, FieldMemberRecord, OperationEffect,
+    DomainPackageRecord, Extent, FieldMemberRecord, OperationEffect,
 };
 use crate::model::index::ModelIndex;
 use crate::model::key::EffectiveId;
@@ -147,6 +147,7 @@ use crate::model::normalize::{
     EffectiveView, ModelRefusal, ModelRefusalCause, OfferedSelection, TypeCatalog, ViewPopulation,
 };
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_semantic_value::absence::AbsenceMode;
 use fsl_foundation::diagnostic::Code;
 
@@ -2159,6 +2160,7 @@ pub fn lookup(
 
 #[cfg(test)]
 mod tests {
+    use crate::model::domain_package_fixture::DomainPackageRefFixture as _;
     use ix_trace_rs::trace;
 
     use super::*;

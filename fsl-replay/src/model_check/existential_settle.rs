@@ -403,6 +403,7 @@ fn settle_closed(
         ClosedInputs, ClosedStop, ClosedVerdict, ParameterBinding,
     };
     let clause = request.clause()?;
+    let evaluator_clause = clause.evaluator_view();
     let binding: Vec<ParameterBinding> = clause
         .parameters()
         .iter()
@@ -412,10 +413,12 @@ fn settle_closed(
             instance: found.clone(),
         })
         .collect();
-    let letters = CheckedHyperLetters::for_evaluator(request.evaluator(), clause, vec![system])
-        .map_err(|_| ProductClosureRefusal::Input("HP-5-letters"))?;
-    let matcher = CheckedStepMatch::for_evaluator(request.evaluator(), clause);
-    let depth = horizon(clause.body()).ok_or(ProductClosureRefusal::Input("HP-5-horizon"))?;
+    let letters =
+        CheckedHyperLetters::for_evaluator(request.evaluator(), &evaluator_clause, vec![system])
+            .map_err(|_| ProductClosureRefusal::Input("HP-5-letters"))?;
+    let matcher = CheckedStepMatch::for_evaluator(request.evaluator(), &evaluator_clause);
+    let depth =
+        horizon(evaluator_clause.formula()).ok_or(ProductClosureRefusal::Input("HP-5-horizon"))?;
     let mut evidence = None;
     let row = match closed_executions(
         system,

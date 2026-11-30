@@ -9,6 +9,7 @@
 //! form FR-154 gives a construct.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::accounting::{
     ModelNormalizationLimits, NormalizationChargePoint, NormalizationIncomplete,
@@ -16,9 +17,10 @@ use fsl_semantics::model::accounting::{
 };
 use fsl_semantics::model::admitted::AdmittedPackage;
 use fsl_semantics::model::domain_package::{
-    AllocationRecord, DomainPackage, DomainPackageRecord, DomainPackageRef, OperationEffect,
-    OperationMemberRecord, PortDirection, RelationshipDirection, RelationshipRecord,
+    AllocationRecord, DomainPackage, DomainPackageRecord, OperationEffect, OperationMemberRecord,
+    PortDirection, RelationshipDirection, RelationshipRecord,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::key::EffectiveId;
 use fsl_semantics::model::normalize::{
     normalize, EffectiveView, ModelRefusal, ModelRefusalCause, NormalizeOutcome,
@@ -197,8 +199,8 @@ fn member_entry(view: &EffectiveView, owner: &str, original: &str) -> EffectiveI
         .declarations()
         .iter()
         .filter(|entry| {
-            entry.preimage.owner_effective_type == Some(owner.clone())
-                && entry.preimage.original == key(original)
+            entry.owner_effective_type() == Some(owner.clone())
+                && *entry.original() == key(original)
         })
         .collect();
     assert_eq!(
@@ -206,7 +208,7 @@ fn member_entry(view: &EffectiveView, owner: &str, original: &str) -> EffectiveI
         1,
         "{original} has one entry owned by {owner:?}"
     );
-    entries[0].effective_id.clone()
+    entries[0].effective_id().clone()
 }
 
 /// TC-197 Y01: each supported kind resolves with its exact declaration key
@@ -633,6 +635,6 @@ fn viewed_owner_ids(package: &DomainPackage) -> usize {
     };
     view.declarations()
         .iter()
-        .filter(|entry| entry.preimage.original == key("pump_alloc"))
+        .filter(|entry| *entry.original() == key("pump_alloc"))
         .count()
 }

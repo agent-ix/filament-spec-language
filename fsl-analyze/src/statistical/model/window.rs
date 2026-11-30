@@ -3,6 +3,7 @@
 //! run, and each formula and measure is read from its positions by the
 //! reference evaluator (ADR-038 RL-1).
 
+use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_exact::{Integer, Meter, ObjectReference, Rational};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::{
@@ -74,10 +75,10 @@ fn zero() -> Rational {
 /// The atoms of a claim formula, each read by `read`.
 struct FormulaLetters<F>(F);
 
-impl<F: FnMut(FormulaNodeId, usize) -> AtomReading> TemporalLetters for FormulaLetters<F> {
+impl<F: FnMut(EvaluatorFormulaNodeId, usize) -> AtomReading> TemporalLetters for FormulaLetters<F> {
     fn atom(
         &mut self,
-        atom: FormulaNodeId,
+        atom: EvaluatorFormulaNodeId,
         position: TemporalPosition,
         _meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
@@ -1125,7 +1126,7 @@ impl Shared<'_, '_, '_> {
             ))
         };
         let last = run.run.last();
-        let mut letters = FormulaLetters(|atom: FormulaNodeId, position: usize| {
+        let mut letters = FormulaLetters(|atom: EvaluatorFormulaNodeId, position: usize| {
             let (state, clocks) = match run.run.positions().get(position) {
                 Some(at) => (at.state(), None),
                 None => {
@@ -1155,7 +1156,8 @@ impl Shared<'_, '_, '_> {
                 Some(PredicateReading::True) => AtomReading::True,
                 Some(PredicateReading::False) => AtomReading::False,
                 Some(PredicateReading::Undefined { cause, .. }) => {
-                    first_undefined.get_or_insert((position, atom));
+                    first_undefined
+                        .get_or_insert((position, FormulaNodeId::from_arena_index(atom.index())));
                     AtomReading::Undefined(cause.clone())
                 }
                 Some(PredicateReading::Refused(outcome)) => {
@@ -1168,8 +1170,9 @@ impl Shared<'_, '_, '_> {
                 }
             }
         });
+        let evaluator_formula = formula.formula().evaluator_view();
         let outcome = evaluate_timed_formula_at(
-            formula.formula(),
+            &evaluator_formula,
             &timed,
             TemporalPosition::new(0),
             &mut letters,

@@ -29,8 +29,8 @@ use filament_exact::{
 };
 use filament_semantic_value::quantity::{convert_quantity, ConvertedValue, QuantityTarget};
 use fsl_replay::AdmittedUnit;
-use fsl_semantics::check::CheckedGraph;
 use fsl_semantics::value::nominal_payload::NominalPayload;
+use fsl_semantics::CheckedGraph;
 
 const HEADER: &str =
     "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n";

@@ -366,6 +366,7 @@ fn a_partial_chain_that_settles_nothing_stops_at_max_states() {
 /// another identity, it proves nothing.
 #[trace(
     "TC-3212",
+    "FR-1042-AC-11",
     "FR-1042-AC-18",
     "FR-201-AC-66",
     "FR-201-AC-67",
@@ -1375,7 +1376,7 @@ fn inequality_fails(request: &Value) {
 /// the explored prefix proves the claim with upper `3/5`, is checked over its
 /// named states and their successors under the same `max_states`, and refuses
 /// each false document there and over the whole graph.
-#[trace("TC-3151", "FSpec-FR-411-AC-8", "FSpec-FR-412-AC-5")]
+#[trace("TC-3151", "FR-1042-AC-11", "FSpec-FR-411-AC-8", "FSpec-FR-412-AC-5")]
 #[test]
 fn a_partial_shifted_lower_over_the_named_states_refuses_a_false_document() {
     let claim = partial_proof(&quantile("0.4", "<= 3"), 10, (3, 5));

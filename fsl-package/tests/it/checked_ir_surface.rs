@@ -8,7 +8,8 @@ use filament_semantic_value::checking::CheckingLimits;
 use fsl_package::{
     export_bindings, BoundItem, CheckedPackage, ExportRefusal, ResolvedDependency, UnboundElement,
 };
-use fsl_semantics::check::{CheckedGraph, PackageDeclarations};
+use fsl_semantics::check::PackageDeclarations;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 fn empty_graph() -> CheckedGraph {

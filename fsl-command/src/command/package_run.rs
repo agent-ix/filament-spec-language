@@ -543,13 +543,13 @@ fn execute_clause(
         .claim
         .as_ref()
         .map(|claim| {
-            let clause = model
-                .temporal_run_clause(
+            let (source_clause, _evaluator_clause) = model
+                .temporal_run_clause_with_source(
                     claim,
                     filament_semantic_value::checking::CheckingLimits::default().nodes(),
                 )
                 .map_err(|refusal| not_read(refusal.to_string()))?;
-            Ok::<_, RunCause>((clause, claim.node().clone()))
+            Ok::<_, RunCause>((source_clause, claim.node().clone()))
         })
         .transpose()?;
     let mut report = match &work.over {

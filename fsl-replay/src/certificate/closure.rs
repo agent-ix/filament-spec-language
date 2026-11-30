@@ -1252,9 +1252,10 @@ impl<S: SubjectSystem> Check<'_, S> {
         };
         let binding = binding.ok_or_else(|| fault("monitored-clause-binding"))?;
         let max_states = self.limits.max_automaton_states;
+        let evaluator_clause = clause.evaluator_view();
         let automaton = match self.subject_kind {
-            SubjectKind::Ordinary => translate(clause, max_states),
-            SubjectKind::Protocol => translate_counted(clause, max_states),
+            SubjectKind::Ordinary => translate(&evaluator_clause, max_states),
+            SubjectKind::Protocol => translate_counted(&evaluator_clause, max_states),
         }
         .map_err(|error| self.automaton_error(error))?;
         // Only a clause that reads a protocol subject's step kinds can hold an
@@ -2278,7 +2279,7 @@ impl<S: SubjectSystem> Check<'_, S> {
     fn atom(
         &self,
         letters: &dyn ModelLetters,
-        atom: fsl_semantics::check::FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &fsl_eval::model_subject::ModelInstance,
         state: &ModelSimState,
     ) -> Step<Option<bool>> {

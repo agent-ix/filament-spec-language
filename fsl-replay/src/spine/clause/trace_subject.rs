@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{
     Cancel, Meter, Origin, Outcome, Rational, Role, ScalarLimits, Value, ValueType,
@@ -18,8 +19,9 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::source_map::NativeLanguage;
 use fsl_semantics::check::{
-    CheckedAggregateConditionsRef, CheckedInterval, CheckedNode, FormulaNode, FormulaNodeId,
-    StatePredicate, TemporalClauseNode, TemporalProfile, UnaryTemporal,
+    CheckedAggregateConditionsRef, CheckedInterval, CheckedNode, FormulaNode,
+    FormulaNodeId as SourceFormulaNodeId, StatePredicate, TemporalClauseNode, TemporalProfile,
+    UnaryTemporal,
 };
 use fsl_semantics::model::observation::{DocumentProvision, ObservationLimits, Provisions};
 
@@ -458,8 +460,9 @@ pub(super) fn run_subject_observing(
         refused: None,
         fixed: BTreeMap::new(),
     };
+    let evaluator_clause = node.clause().evaluator_view();
     let (result, inactive) = fsl_eval::temporal::evaluate_reporting_inactive(
-        node.clause(),
+        &evaluator_clause,
         TemporalTrace::Finite { len },
         &mut letters,
         &mut meter,
@@ -639,8 +642,9 @@ pub(crate) fn push_subject_sample(
         position,
         max_window_values,
     );
+    let evaluator_clause = node.clause().evaluator_view();
     stream.push(
-        node.clause(),
+        &evaluator_clause,
         &mut letters,
         TemporalPosition::new(position),
         meter,
@@ -678,8 +682,9 @@ pub(crate) fn reread_subject_stop(
         position,
         max_window_values,
     );
+    let evaluator_clause = node.clause().evaluator_view();
     stream.reread_stop(
-        node.clause(),
+        &evaluator_clause,
         &mut letters,
         TemporalPosition::new(position),
         meter,
@@ -807,7 +812,7 @@ fn combine_or(left: FormulaDecision, right: FormulaDecision) -> FormulaDecision 
 
 fn descend_false_formula(
     node: &TemporalClauseNode,
-    formula_node: FormulaNodeId,
+    formula_node: SourceFormulaNodeId,
     position: u64,
     atom_values: &BTreeMap<(usize, u64), Option<bool>>,
 ) -> FormulaDecision {
@@ -1104,7 +1109,7 @@ enum ExpressionReading {
 impl TraceSubjectLetters<'_> {
     fn read_atom(
         &mut self,
-        atom: FormulaNodeId,
+        atom: SourceFormulaNodeId,
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
@@ -1209,7 +1214,11 @@ impl TemporalLetters for TraceSubjectLetters<'_> {
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
-        let reading = self.read_atom(atom, position, meter)?;
+        let reading = self.read_atom(
+            SourceFormulaNodeId::from_arena_index(atom.index()),
+            position,
+            meter,
+        )?;
         if let AtomReading::Undefined(cause) = &reading {
             if !matches!(cause, UndefinedCause::InsufficientData(_))
                 && self.first_undefined.is_none()
@@ -1305,7 +1314,8 @@ impl TemporalLetters for TraceSubjectLetters<'_> {
     }
 
     fn reads_captures(&self, atom: FormulaNodeId) -> bool {
-        self.node.atom_reads_captures(atom)
+        self.node
+            .atom_reads_captures(SourceFormulaNodeId::from_arena_index(atom.index()))
     }
 
     fn select_activation(&mut self, activation: TemporalPosition) -> Result<(), LetterStop> {

@@ -4,7 +4,8 @@
 //! `undefined-evaluation` counterexample cite.
 
 use fsl_semantics::check::wire_id::WireGraph;
-use fsl_semantics::check::{CheckedGraph, HybridFormula, HybridTerm, HybridTermHome};
+use fsl_semantics::check::{HybridFormula, HybridTerm, HybridTermHome};
+use fsl_semantics::CheckedGraph;
 use serde_json::Value;
 
 use crate::hybrid_replay::{ExpressionLocus, ExpressionSite, TermLocus};
