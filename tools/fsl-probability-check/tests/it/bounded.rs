@@ -441,13 +441,27 @@ fn requests_for(
         };
         assert_eq!(replayed.mass(), token.mass());
         if counterexample && matches!(claim.form, fsl_semantics::check::ProbForm::MeanTime { .. }) {
+            let wire = token
+                .wire
+                .as_ref()
+                .expect("the native clock refutation retains its wire witness");
             crate::provider_schema_support::assert_valid(
                 &crate::provider_schema_support::provider_definition("ProbabilisticCounterexample"),
-                token
-                    .wire
-                    .as_ref()
-                    .expect("the native clock refutation retains its wire witness"),
+                wire,
                 "finite MeanTime native witness",
+            );
+            let subsystem: Value =
+                serde_json::from_slice(evidence.subsystem.as_ref().unwrap().as_bytes()).unwrap();
+            let expected: Vec<_> = subsystem["policy"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| json!({"state":{"key":row["state"]}, "choice":row["choice"]}))
+                .collect();
+            assert_eq!(
+                wire["scheduler"]["entries"],
+                json!(expected),
+                "the emitted scheduler is the full independently accepted original policy"
             );
             for cause in [
                 filament_exact::CancelCause::Requested,

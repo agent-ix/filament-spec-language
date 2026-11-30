@@ -195,7 +195,7 @@ fn the_cap_two_mean_time_lower_replays_and_passes_a_fresh_checker() {
             "the clock receiver is the actual bound object"
         );
         assert_eq!(
-            decoded[4][1][2][1], doc["objective"]["timed"]["unit"],
+            decoded[4][1][2], doc["objective"]["timed"]["unit"],
             "the key and objective retain the same actual unit"
         );
         assert_eq!(row["value"], json!({"numerator":value, "denominator":"1"}));

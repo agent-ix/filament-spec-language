@@ -2205,12 +2205,7 @@ fn scheduled_transition(
     .map_err(|_| unspelled())
 }
 
-#[implements(
-    "FR-267-AC-32",
-    "FR-201-AC-81",
-    "FR-202-AC-3",
-    "FR-286-AC-14"
-)]
+#[implements("FR-267-AC-32", "FR-201-AC-81", "FR-202-AC-3", "FR-286-AC-14")]
 fn probabilistic_wire_using(
     witness: &crate::ProbabilisticCounterexample,
     bound: &ProbabilisticBound,
@@ -2296,7 +2291,11 @@ fn probabilistic_wire_using(
             crate::ProbabilisticSchedulerChoice::Deterministic(choice) => {
                 if !matches!(
                     choice,
-                    crate::ProductAction::PostState(_) | crate::ProductAction::TerminalStutter
+                    crate::ProductAction::PostState(_)
+                        | crate::ProductAction::TerminalStutter
+                        | crate::ProductAction::EnterIdleDelay
+                        | crate::ProductAction::IdleDelay
+                        | crate::ProductAction::IdleObserve
                 ) {
                     continue;
                 }
