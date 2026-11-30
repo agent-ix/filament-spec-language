@@ -6484,7 +6484,16 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
         return Ok(Replay::Parity);
     };
     // The graph prices the keys; the stated delays have to run them.
-    if !run::paths_run(system, &timed, witness, &kept, cancel, &mut meter).map_err(from_document)? {
+    let subject = run::RunSubject {
+        system,
+        timed: &timed,
+        claim,
+        binding: binding.as_ref(),
+        route,
+        grid,
+        bound: clock_bound,
+    };
+    if !run::paths_run(&subject, witness, &kept, cancel, &mut meter).map_err(from_document)? {
         return Ok(Replay::Parity);
     }
     let mut validated = witness.clone();

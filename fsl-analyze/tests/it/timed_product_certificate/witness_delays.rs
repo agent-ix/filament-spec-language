@@ -108,6 +108,7 @@ fn a_region_witness_with_an_off_grid_midpoint_delay_replays() {
 
 /// `first` needs `x < 1 ms`: a first delay of one and a half milliseconds
 /// leaves the region its post-key names, and a delay of zero never entered it.
+/// The graph prices post-keys alone, so every one of these reaches the run.
 #[trace("FR-204-AC-36")]
 #[test]
 fn a_realised_delay_that_leaves_its_region_fails_replay() {
