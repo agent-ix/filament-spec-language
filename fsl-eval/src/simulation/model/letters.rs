@@ -459,7 +459,7 @@ impl ClauseLetters<'_, '_> {
         meter: &mut Meter,
     ) -> Result<(CaptureReading, Vec<Value>), AtomStop> {
         let clause = self.node.clause();
-        if clause.captures().is_empty() {
+        if clause.captures().next().is_none() {
             return Ok((CaptureReading::Fixed, Vec::new()));
         }
         let ClauseSource::Source(node) = self.node else {

@@ -1388,7 +1388,7 @@ impl ObservedLetters<'_> {
     /// The captures a `holds` atom reads: those of the selected activation
     /// (FR-860), none for a clause that declares no capture.
     fn active_captures(&self) -> Result<&[Value], LetterStop> {
-        if self.clause.clause().captures().is_empty() {
+        if self.clause.clause().captures().next().is_none() {
             return Ok(&[]);
         }
         self.active
@@ -1412,7 +1412,7 @@ impl ObservedLetters<'_> {
         meter: &mut Meter,
     ) -> Result<CaptureReading, LetterStop> {
         let clause = self.clause.clause();
-        if clause.captures().is_empty() {
+        if clause.captures().next().is_none() {
             return Ok(CaptureReading::Fixed);
         }
         let (objects, over) = self.subject(position)?;
