@@ -36,6 +36,7 @@ pub(super) struct Context<'a, 'p> {
     pub package: &'a fsl_package::BarePackage<'p>,
     pub evaluator: &'a dyn fsl_eval::simulation::model::ModelEvaluator,
     pub clause: &'a CheckedTemporalClause,
+    pub evaluator_clause: filament_checked::model::temporal::CheckedTemporalClause,
     pub key: &'a NodeKey,
     pub name: &'a str,
     pub sources: &'a [Source],
@@ -90,6 +91,7 @@ impl<'a, 'p> Context<'a, 'p> {
             package,
             evaluator,
             clause,
+            evaluator_clause: clause.evaluator_view(),
             key,
             name,
             sources,
@@ -317,7 +319,7 @@ impl<'a, 'p> Context<'a, 'p> {
     ) -> Result<WindowRun, PackageSelectionNotRead> {
         let observed = fsl_eval::temporal::evaluate_package_finite_window(
             self.evaluator,
-            self.clause,
+            &self.evaluator_clause,
             self.key,
             positions,
             trace,
@@ -351,8 +353,11 @@ impl<'a, 'p> Context<'a, 'p> {
                 )));
             }
         };
-        let mut requested: Vec<FormulaNodeId> =
-            evaluation.support.iter().map(|pair| pair.atom).collect();
+        let mut requested: Vec<FormulaNodeId> = evaluation
+            .support
+            .iter()
+            .map(|pair| super::source_formula_node_id(pair.atom))
+            .collect();
         let mut named_atom = None;
         if let fsl_eval::temporal::WindowVerdict::Indeterminate {
             reason:
@@ -361,8 +366,9 @@ impl<'a, 'p> Context<'a, 'p> {
             ..
         } = &evaluation.verdict
         {
-            named_atom = Some(*atom);
-            requested.push(*atom)
+            let atom = super::source_formula_node_id(*atom);
+            named_atom = Some(atom);
+            requested.push(atom)
         }
         if let fsl_eval::temporal::WindowVerdict::Undefined(
             fsl_eval::temporal::UndefinedEvaluation {
@@ -372,6 +378,7 @@ impl<'a, 'p> Context<'a, 'p> {
         ) = &evaluation.verdict
         {
             if let Some(atom) = evaluation.undefined_atom {
+                let atom = super::source_formula_node_id(atom);
                 named_atom = Some(atom);
                 requested.push(atom);
             }
@@ -410,8 +417,12 @@ impl<'a, 'p> Context<'a, 'p> {
                     .location(term.projection().root())
                     .cloned()
             });
-        let Some(verdict) =
-            super::window_verdict(evaluation.verdict, &names, guard, evaluation.undefined_atom)?
+        let Some(verdict) = super::window_verdict(
+            evaluation.verdict,
+            &names,
+            guard,
+            evaluation.undefined_atom.map(super::source_formula_node_id),
+        )?
         else {
             return Ok(WindowRun::stopped(ClauseDisposition::EvaluateFault(
                 filament_semantic_value::catalog::InternalFault::new(

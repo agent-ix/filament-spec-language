@@ -263,8 +263,14 @@ pub(super) fn run_model(
         Err(_) => return fault("model-clause-has-letters"),
     };
     let payload = behaviour_payload(prefix, repeat, *terminal_stutter, instance);
-    let evaluated = match evaluate_model_trace(&system, &payload, clause, &letters, run.accounting)
-    {
+    let evaluator_clause = clause.evaluator_view();
+    let evaluated = match evaluate_model_trace(
+        &system,
+        &payload,
+        &evaluator_clause,
+        &letters,
+        run.accounting,
+    ) {
         Ok(ModelTraceEnd::Evaluated(evaluated)) => *evaluated,
         Ok(ModelTraceEnd::Stopped(stop)) => {
             return stopped(
@@ -410,9 +416,10 @@ pub(super) fn run_behaviours(
         Ok(letters) => letters,
         Err(_) => return fault("model-clause-has-letters").disposition,
     };
+    let evaluator_clause = clause.evaluator_view();
     match crate::model_check::replay::behaviour_valuations(
         &system,
-        clause,
+        &evaluator_clause,
         &letters,
         &instances,
         max_steps,
@@ -510,8 +517,14 @@ pub fn run_package_behaviours(
     let Ok(letters) = system.package_clause_letters(clause, key) else {
         return Err(Box::new(fault("model-clause-has-letters").disposition));
     };
+    let evaluator_clause = clause.evaluator_view();
     crate::model_check::replay::behaviour_valuations(
-        &system, clause, &letters, &instances, max_steps, accounting,
+        &system,
+        &evaluator_clause,
+        &letters,
+        &instances,
+        max_steps,
+        accounting,
     )
     .map_err(|refusal| Box::new(replay_refusal(refusal)))
 }
