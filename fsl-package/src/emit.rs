@@ -8708,7 +8708,13 @@ fn emit_package_nodes(
     )?;
     normalize_model_declaration_occurrences(&mut nodes, &mut source_map)?;
     probabilistic::append_probabilistic_nodes(ids, graph, &mut nodes, &mut source_map)?;
-    probabilistic::write_claim_bodies(ids, graph, &mut nodes, &mut source_map)?;
+    probabilistic::write_claim_bodies(
+        ids,
+        graph,
+        &timed_substitutions,
+        &mut nodes,
+        &mut source_map,
+    )?;
     let mut schedulability_claim_rows = append_schedulability_claims(
         ids,
         graph,
