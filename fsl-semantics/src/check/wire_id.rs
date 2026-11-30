@@ -298,7 +298,7 @@ fn materialize_id<P: Materialization>(
         });
     }
     Ok(CheckedNodeId {
-        package: provision.text(key.package())?,
+        package: provision.text(key.package())?.into(),
         path,
         ordinal: key.ordinal(),
     })
@@ -346,7 +346,7 @@ fn intern<P: Materialization>(
             });
         }
         let id = CheckedNodeId {
-            package: provision.text(node.package())?,
+            package: provision.text(node.package())?.into(),
             path: converted,
             ordinal: node.ordinal(),
         };
