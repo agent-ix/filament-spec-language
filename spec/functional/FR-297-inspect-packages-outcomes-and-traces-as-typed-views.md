@@ -192,8 +192,18 @@ whose document carries no view. The driver's requirement for that verb
 
 The reasons are:
 
-- FSpec asks for no CLI view. FSpec FR-301 states one CLI request for
-  `inspect`, `inspect --handoff <directory>`, which is a verification.
+- FSL reads FSpec's lifecycle text as narrowed, for the CLI, by FSpec
+  FR-301's request surface. FR-301 says "CLI verbs mirror the lifecycle API",
+  and FR-301-AC-1 that every lifecycle command round-trips its typed API
+  request and result. FSpec FR-300 gives the `inspect` operation a subject and
+  a view selector as input and the view as output, and says each serialized
+  outcome or view carries a `format` identity. Read alone, these passages
+  could ask for a CLI view. FR-301's "Request surface", however, states one
+  `inspect` form, `inspect --handoff <directory>`, which is a verification,
+  and FR-301 Dependencies names FR-665 as implementing it against that text.
+  On this reading the view selector, the view and its `format` identity belong
+  to the library operation, and the CLI's `inspect` round-trip is that of the
+  verification request and its outcome document.
 - A handoff directory does not supply a package or node view's input. Those
   views take the in-process `CheckedPackage` and the source map of its
   `Emission`. A reader of a handoff directory holds Contract IR's
