@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! ADR-018 SM-3, SM-4 and EN-1: a product over the existing transition seam.
 
+use super::graph::{RetainedTransitionSystem, StateRebuildError};
 use fsl_eval::simulation::{
     Expansion, ExpansionStop, Footprint, OfferedReductions, TransitionSystem,
 };
@@ -293,7 +294,7 @@ impl<'a, M, P> Product<'a, M, P> {
 impl<M, P> TransitionSystem for Product<'_, M, P>
 where
     M: TransitionSystem,
-    M::State: Clone,
+    M::State: Clone + std::fmt::Debug,
     P: PropertyComponent<M>,
 {
     type State = ProductState<M::State, P::State>;
@@ -409,5 +410,29 @@ where
                 Some(Ok(Footprint::default()))
             }
         }
+    }
+}
+
+impl<M, P> RetainedTransitionSystem for Product<'_, M, P>
+where
+    M: TransitionSystem,
+    M::State: Clone + std::fmt::Debug,
+    P: PropertyComponent<M>,
+    P::State: Clone + std::fmt::Debug,
+{
+    type Reconstruction = ProductState<M::State, P::State>;
+
+    fn reconstruction(
+        &self,
+        state: &Self::State,
+    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+        Ok(state.clone())
+    }
+
+    fn restore(
+        &self,
+        reconstruction: &Self::Reconstruction,
+    ) -> Result<Self::State, StateRebuildError> {
+        Ok(reconstruction.clone())
     }
 }
