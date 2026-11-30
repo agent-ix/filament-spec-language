@@ -56,10 +56,7 @@ impl Keyed {
     }
 
     fn claim(&self) -> Option<&[JsonValue]> {
-        self.members
-            .get(5)?
-            .as_array()
-            .map(std::vec::Vec::as_slice)
+        self.members.get(5)?.as_array().map(std::vec::Vec::as_slice)
     }
 
     /// The claim clock after `elapsed`, from `before`, as this key's claim
@@ -278,8 +275,7 @@ fn follow(
                 timed: state.clone(),
                 claim: claim.clone(),
             };
-            if post.holds(identities, &reached)
-                && !matching.iter().any(|known| reached.same(known))
+            if post.holds(identities, &reached) && !matching.iter().any(|known| reached.same(known))
             {
                 matching.push(reached);
             }
@@ -300,9 +296,10 @@ fn follow(
                     continue;
                 }
                 let discrete = discrete_of(system, target.discrete())?;
-                if !next.iter().any(|(known, kept)| {
-                    *known == discrete && kept.clocks() == target.clocks()
-                }) {
+                if !next
+                    .iter()
+                    .any(|(known, kept)| *known == discrete && kept.clocks() == target.clocks())
+                {
                     next.push((discrete, target));
                 }
             }
@@ -364,16 +361,8 @@ pub(super) fn paths_run(
             };
             let mut next = Vec::new();
             for from in &frontier {
-                for reached in follow(
-                    system,
-                    timed,
-                    &identities,
-                    from,
-                    step,
-                    &post,
-                    cancel,
-                    meter,
-                )? {
+                for reached in follow(system, timed, &identities, from, step, &post, cancel, meter)?
+                {
                     if !next.iter().any(|known| reached.same(known)) {
                         next.push(reached);
                     }

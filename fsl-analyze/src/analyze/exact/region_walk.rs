@@ -185,9 +185,7 @@ impl Walk {
     ) -> Option<Rational> {
         match action {
             ProductAction::EnterIdleTail => Some(whole(0)),
-            ProductAction::UnitDelay
-            | ProductAction::EnterIdleDelay
-            | ProductAction::IdleDelay => {
+            ProductAction::UnitDelay | ProductAction::EnterIdleDelay | ProductAction::IdleDelay => {
                 let target = region_key_places(system, claim, post)?;
                 let mut values = self.clocks.values().to_vec();
                 if target.places.len() == values.len() + 1 {
