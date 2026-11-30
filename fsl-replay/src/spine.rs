@@ -282,14 +282,14 @@ pub use clause::{
     ProgramBatchOutcome, ProgramBatchRefusal, ProgramBatchSelection, ProgramCompilationRequest,
     ProgressAssertion, ProgressClosure, ProgressCompleteness, ProgressContradiction,
     ProgressLedger, ProgressLedgerEntry, ProgressLimitReached, ProgressLowerBoundary,
-    ProgressRefusal, ProgressValue, RenderedClauseAtom, RunRelation, TemporalAuthentication,
-    TemporalIndeterminateReason, TemporalPositionRefusal, TemporalTraceRefusal,
-    TemporalUndefinedCause, TemporalValuation, TemporalVerdict, TemporalWindowRefusal,
-    TimedObservation, TimestampedCover, TimestampedMissingValuation, TimestampedObservation,
-    TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput, TraceRefusal,
-    TraceSubjectClauseRequest, ValueInvariantsBatchFailure, ValueInvariantsBatchOutcome,
-    ValueInvariantsBatchRequest, CLAUSE_STATE_FORMAT, DEFAULT_MODEL_MAX_CANDIDATES,
-    EVIDENCE_LEDGER_FORMAT, SAMPLE_AUTHORITY,
+    ProgressRefusal, ProgressValue, RenderedClauseAtom, RunBinding, RunRelation,
+    TemporalAuthentication, TemporalIndeterminateReason, TemporalPositionRefusal,
+    TemporalTraceRefusal, TemporalUndefinedCause, TemporalValuation, TemporalVerdict,
+    TemporalWindowRefusal, TimedObservation, TimestampedCover, TimestampedMissingValuation,
+    TimestampedObservation, TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput,
+    TraceRefusal, TraceSubjectClauseRequest, ValueInvariantsBatchFailure,
+    ValueInvariantsBatchOutcome, ValueInvariantsBatchRequest, CLAUSE_STATE_FORMAT,
+    DEFAULT_MODEL_MAX_CANDIDATES, EVIDENCE_LEDGER_FORMAT, SAMPLE_AUTHORITY,
 };
 mod refinement;
 pub use refinement::{

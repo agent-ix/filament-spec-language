@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 fn report() -> ClauseRunReport {
     ClauseRunReport {
+        binding: None,
         disposition: ClauseDisposition::MissingName {
             name: "Absent".to_owned(),
         },

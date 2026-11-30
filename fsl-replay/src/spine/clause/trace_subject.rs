@@ -61,6 +61,7 @@ pub fn run_trace_subject_clause(
         return Err(ClauseRunRefusal::EmptySource);
     }
     let empty_report = |disposition| ClauseRunReport {
+        binding: None,
         basis: super::undecided_basis(&disposition),
         witness: None,
         state_clause_counterexample: None,
@@ -121,7 +122,7 @@ pub fn run_trace_subject_clause(
         .into_value();
         Ok(Ok((models, checked, emitted)))
     };
-    let (_models, checked, _emitted) = match compile() {
+    let (_models, checked, emitted) = match compile() {
         Ok(Ok(compiled)) => compiled,
         Ok(Err(actual)) => {
             return Ok(empty_report(ClauseDisposition::ExtractionClauseCount {
@@ -157,14 +158,19 @@ pub fn run_trace_subject_clause(
         progress_capacity: request.limits.progress.covered_positions,
         emit: request.limits.package.emit(),
     };
-    Ok(run_subject(
+    let mut report = run_subject(
         &run,
         &request.name,
         &request.subject,
         &request.samples,
         DEFAULT_MAX_WINDOW_VALUES,
         None,
-    ))
+    );
+    report.binding = Some(Box::new(super::RunBinding {
+        package_id: emitted.package().identity().clone(),
+        claim: super::temporal_claim(package, &request.name),
+    }));
+    Ok(report)
 }
 
 /// Inputs for the non-model trace-subject clause route over a checked
@@ -523,6 +529,7 @@ pub(crate) fn subject_report(
         ),
     };
     let mut report = ClauseRunReport {
+        binding: None,
         basis: super::undecided_basis(&disposition),
         witness: None,
         state_clause_counterexample: None,
@@ -1816,7 +1823,7 @@ mod tests {
         ));
     }
 
-    #[ix_trace_rs::trace("TC-840", "FR-330-AC-17")]
+    #[ix_trace_rs::trace("TC-840", "FR-330-AC-17", "FR-267-AC-37")]
     #[test]
     fn trace_subject_evaluates_record_clauses_without_aggregates() {
         let (counter, _) = checked_types();
@@ -1831,6 +1838,10 @@ mod tests {
             ClauseDisposition::Temporal(super::super::TemporalVerdict::Holds)
         ));
         assert!(report.decisive.is_none());
+        let binding = report.binding.expect("a compiled run binds");
+        let claim = binding.claim.expect("the clause is declared");
+        assert_eq!(&*binding.package_id.name, claim.node().package());
+        assert_eq!(claim.origin().role().as_str(), "claim");
     }
 
     #[ix_trace_rs::trace("TC-840", "FR-330-AC-17")]

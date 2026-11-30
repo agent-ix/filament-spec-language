@@ -978,7 +978,7 @@ fn item_run_result_category_follows_the_catalog_code() {
             cause: cause.to_owned(),
             fields: std::collections::BTreeMap::new(),
         };
-        let value = crate::spine::item_run_result_value(&outcome, &usage).unwrap();
+        let value = crate::spine::item_run_result_value(&outcome, &usage, None).unwrap();
         assert_eq!(value["disposition"]["category"], expected, "{code}");
         let bytes = fsl_foundation::canonical_json::encode(&value).unwrap();
         let crate::spine::NativeRunResult::Clause(read) =
@@ -994,7 +994,7 @@ fn item_run_result_category_follows_the_catalog_code() {
         fields: std::collections::BTreeMap::new(),
     };
     assert!(matches!(
-        crate::spine::item_run_result_value(&unknown, &usage),
+        crate::spine::item_run_result_value(&unknown, &usage, None),
         Err(crate::spine::NativeRunResultError::UnknownCatalogCode(code)) if code == "not_a_catalog_code"
     ));
 }

@@ -1511,6 +1511,7 @@ pub fn disposition_report(
     usage: ClauseRunUsage,
 ) -> Box<ClauseRunReport> {
     Box::new(ClauseRunReport {
+        binding: None,
         basis: match &disposition {
             ClauseDisposition::Temporal(verdict) => verdict.basis(),
             _ => SettlementBasis::Unavailable,
@@ -1882,6 +1883,7 @@ pub(crate) fn streamed_sample_report(
     let (disposition, counterexample) =
         with_counterexample(node.clause(), &positions, disposition, observed.undefined);
     ClauseRunReport {
+        binding: None,
         basis: match &disposition {
             ClauseDisposition::Temporal(verdict) => verdict.basis(),
             _ => SettlementBasis::Unavailable,
@@ -1983,6 +1985,7 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
     let report = |disposition: ClauseDisposition,
                   usage: ClauseRunUsage,
                   authenticated_temporal_selection| ClauseRunReport {
+        binding: None,
         // FR-266's Temporal row.
         basis: match &disposition {
             ClauseDisposition::Temporal(verdict) => verdict.basis(),

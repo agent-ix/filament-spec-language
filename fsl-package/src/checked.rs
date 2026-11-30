@@ -882,21 +882,25 @@ fn unify(
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EmittedPackage {
     bytes: Arc<[u8]>,
-    name: Box<str>,
+    identity: filament_contract_model::ContractSourceV1,
 }
 
 #[cfg(feature = "std")]
 impl EmittedPackage {
     /// The v2 emitter's crate-local constructor (ADR-011 T-8, M-4).
-    /// The encoder writes canonical bytes under `name`; an encoding refusal
-    /// is returned as `E`. External callers cannot construct this type.
+    /// The encoder writes canonical bytes under `name`, locked by `lock`; an
+    /// encoding refusal is returned as `E`. External callers cannot construct this type.
     pub(super) fn new<E>(
         name: &str,
+        lock: &filament_contract_model::CheckedPackageLockV2,
         encode: impl FnOnce(&str) -> Result<Vec<u8>, E>,
     ) -> Result<Self, E> {
         Ok(Self {
             bytes: encode(name)?.into(),
-            name: name.into(),
+            identity: filament_contract_model::ContractSourceV1 {
+                name: name.into(),
+                lock: lock.clone(),
+            },
         })
     }
 
@@ -907,7 +911,13 @@ impl EmittedPackage {
 
     /// The package name these bytes declare.
     pub fn name(&self) -> &str {
-        &self.name
+        &self.identity.name
+    }
+
+    /// The `{name, lock}` identity these bytes declare.
+    #[ix_trace_rs::implements("FR-267-AC-37")]
+    pub fn identity(&self) -> &filament_contract_model::ContractSourceV1 {
+        &self.identity
     }
 }
 
@@ -1142,7 +1152,52 @@ mod tests {
     #[trace("TC-253", "FR-087-AC-3")]
     #[test]
     fn emitted_package_retains_declared_name() {
-        let emitted = EmittedPackage::new("test/package", |_| {
+        const TEXT: &[u8] = b"function f using v(): Boolean pure { true }";
+        let source = fsl_semantics::check::admitted_source(
+            fsl_foundation::SourceIdentity::new("a", "u"),
+            TEXT,
+        );
+        let mut declarations = PackageDeclarations::new(
+            source.clone(),
+            "test/package",
+            fsl_foundation::IdentityLimits::default(),
+        );
+        declarations.functions = vec![fsl_forms::FunctionDeclaration::new(
+            "f",
+            Vec::new(),
+            fsl_forms::TypeForm::builtin(
+                fsl_forms::BuiltinType::Boolean,
+                fsl_foundation::Span { start: 0, end: 0 },
+            ),
+            None,
+            fsl_forms::Expression::boolean(true),
+        )];
+        let graph = declarations
+            .check(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+            )
+            .expect("a constant function checks");
+        let whole_unit = move |_: &_| {
+            fsl_foundation::source::provenance::SourceRegion::new(
+                source.clone(),
+                0,
+                TEXT.len() as u64,
+            )
+            .ok()
+        };
+        let lock = crate::emit::emit_package(
+            &CheckedPackage::link(graph),
+            whole_unit,
+            crate::EmitLimits::fixture(),
+        )
+        .expect("the package emits")
+        .package()
+        .identity()
+        .lock
+        .clone();
+        let emitted = EmittedPackage::new("test/package", &lock, |_| {
             Ok::<_, core::convert::Infallible>(vec![1, 2, 3])
         })
         .expect("the encoder is infallible");

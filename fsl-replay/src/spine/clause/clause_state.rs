@@ -355,6 +355,7 @@ pub struct ClauseMark {
 pub fn pending_report() -> ClauseRunReport {
     let verdict = TemporalVerdict::Pending;
     ClauseRunReport {
+        binding: None,
         basis: verdict.basis(),
         disposition: ClauseDisposition::Temporal(verdict),
         usage: ClauseRunUsage::default(),
