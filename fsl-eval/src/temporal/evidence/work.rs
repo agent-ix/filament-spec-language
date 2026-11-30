@@ -165,8 +165,8 @@ pub(in crate::temporal) fn shape(node: &FormulaNode) -> Result<NodeShape, ReachF
     ];
     let (interval, is_future) = match node {
         FormulaNode::Constant(_)
-        | FormulaNode::Holds { .. }
-        | FormulaNode::Aggregate { .. }
+        | FormulaNode::Holds
+        | FormulaNode::Aggregate
         | FormulaNode::Not(_)
         | FormulaNode::And(..)
         | FormulaNode::Or(..)
