@@ -197,7 +197,7 @@ fn steps_late_activation() -> World {
         ),
         PROFILES,
         &body,
-        &json!({"phase": 1}),
+        &json!({"phase": {"integer": "1"}}),
     )
 }
 
@@ -238,7 +238,7 @@ fn clocked_random() -> World {
         &serde_json::to_vec(&document).expect("serializes"),
         PROFILES,
         &body,
-        &json!({"late": false}),
+        &json!({"late": {"boolean": false}}),
     )
 }
 

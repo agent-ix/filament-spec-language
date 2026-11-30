@@ -671,7 +671,6 @@ fn timed_steps_key(
                 },
             )
         }
-        _ => return Err(ProbabilityDocumentError::Unsupported),
     };
     let model_clock = members
         .get_mut(5)
