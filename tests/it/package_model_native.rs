@@ -673,10 +673,7 @@ fn source_model_undefined_writes_guard_and_capture_loci() {
 /// Reference literals are resolved consistently in model atoms, activation
 /// guards, captures and the checked-package guard route.
 #[test]
-#[trace(
-    "TC-2835",
-    "FR-1000-AC-5"
-)]
+#[trace("TC-2835", "FR-1000-AC-5")]
 fn temporal_model_reference_literals_work_in_guards_and_captures() {
     const A: &str = "Config::ConfigVersion#\"a\"";
     const B: &str = "Config::ConfigVersion#\"b\"";
