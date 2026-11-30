@@ -20,7 +20,8 @@ use ix_trace_rs::implements;
 #[implements("FR-400-AC-14", "FSpec-FR-322-AC-553")]
 pub(super) fn read(package: &CheckedPackageV2) -> Result<Vec<EffectiveDeclarationPreimage>, ()> {
     let mut rows = Vec::new();
-    for node in &package.graph().nodes {
+    let graph = package.resolved_graph();
+    for node in &graph.nodes {
         if node.node_tag.as_ref() != CheckedNodeTag::Correspondence.as_wire()
             || node.semantic_form.as_ref() != "model_correspondence"
         {
@@ -36,12 +37,11 @@ pub(super) fn read(package: &CheckedPackageV2) -> Result<Vec<EffectiveDeclaratio
         let literal_kinds = literal_types
             .iter()
             .map(|type_id| {
-                let type_node = package
-                    .graph()
+                let type_node = graph
                     .nodes
                     .iter()
                     .find(|candidate| {
-                        &candidate.node_id == type_id
+                        candidate.node_id == *type_id
                             && candidate.node_tag.as_ref() == CheckedNodeTag::ScalarType.as_wire()
                     })
                     .ok_or(())?;
@@ -53,7 +53,7 @@ pub(super) fn read(package: &CheckedPackageV2) -> Result<Vec<EffectiveDeclaratio
             })
             .collect::<Result<Vec<_>, ()>>()?;
         let mut cursor = Cursor {
-            members,
+            members: members.as_slice(),
             literal_kinds: &literal_kinds,
             at: 0,
         };

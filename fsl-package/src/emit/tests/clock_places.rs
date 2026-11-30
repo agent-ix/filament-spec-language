@@ -787,7 +787,7 @@ fn clock_reference_field_readback(document: Vec<u8>, emission: Emission, wire: &
     .into_value()
     .admitted;
     let object = admitted
-        .graph()
+        .resolved_graph()
         .nodes
         .iter()
         .find(|node| node.semantic_form.as_ref() == "object_type")

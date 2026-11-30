@@ -76,19 +76,18 @@ impl PopulationEnumerator<DeclarationKey> for Replay {
 /// traversal, or partial with the failure.
 pub type PopulationManifest<'t> = ManifestOutcome<'t, DeclarationKey, PopulationEnumerationFailure>;
 
+pub(super) type PopulationCatalogBuild = (
+    Arc<PopulationCatalog<'static, DeclarationKey>>,
+    Arc<Vec<PopulationEntry<DeclarationKey>>>,
+);
+
 /// Build the immutable package catalog and retain its source rows once for
 /// the legacy manifest projection.
 pub(super) fn build_population_catalog<E>(
     types: &TypeEnvironment,
     enumerator: &mut E,
     row_limit: usize,
-) -> Result<
-    (
-        Arc<PopulationCatalog<'static, DeclarationKey>>,
-        Arc<Vec<PopulationEntry<DeclarationKey>>>,
-    ),
-    AdmissionFailure,
->
+) -> Result<PopulationCatalogBuild, AdmissionFailure>
 where
     E: PopulationEnumerator<DeclarationKey, Error = PopulationEnumerationFailure>,
 {

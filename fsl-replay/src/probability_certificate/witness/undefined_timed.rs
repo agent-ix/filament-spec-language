@@ -17,6 +17,7 @@ pub(super) fn is_timed_key(key: &ProbabilityProductKey) -> bool {
 /// threshold. The path itself must have positive probability and end at the
 /// exact pre-read state and clock valuation it reports.
 #[implements("FR-202-AC-24", "FR-202-AC-25", "FR-202-AC-26")]
+#[ix_trace_rs::string_edge]
 pub(super) fn replay(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -643,6 +644,7 @@ fn formula_timed_interval(claim: &CheckedProbabilisticClaim) -> Option<&TimedInt
     }
 }
 
+#[ix_trace_rs::string_edge]
 fn measure_phase(key: &ProbabilityProductKey) -> Option<String> {
     let root: serde_json::Value = serde_json::from_slice(key.as_bytes()).ok()?;
     let monitor = root.get(5)?.as_array()?;
@@ -703,6 +705,7 @@ fn elapsed_truths(
     }
 }
 
+#[ix_trace_rs::string_edge]
 fn update_elapsed_phase(
     phase: &mut String,
     started_at: &mut Option<Rational>,
@@ -761,6 +764,7 @@ fn same_model_state(
             .0)
 }
 
+#[ix_trace_rs::string_edge]
 fn key_matches_timed_state(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,

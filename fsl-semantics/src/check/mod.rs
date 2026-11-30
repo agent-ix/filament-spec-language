@@ -80,6 +80,7 @@ mod checked_dispatch;
 mod claims;
 mod composition;
 mod dispatch_link;
+pub mod evaluator;
 pub mod footprint;
 mod guarantee;
 mod numeric_conversion;

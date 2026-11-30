@@ -1035,7 +1035,7 @@ pub fn invariant_atom(clause: &CheckedTemporalClause) -> Option<FormulaNodeId> {
     };
     matches!(
         formula.nodes().get(operand.index()),
-        Some(FormulaNode::Holds { .. })
+        Some(FormulaNode::Holds)
     )
     .then_some(*operand)
 }

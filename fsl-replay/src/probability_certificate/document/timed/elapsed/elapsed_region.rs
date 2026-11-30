@@ -6,7 +6,7 @@ use super::super::region::CheckerRegion;
 use super::super::*;
 use super::Query;
 use crate::{ClaimClock, ClockPlace, ProductAction, RegionClock, RegionKey};
-use ix_trace_rs::implements;
+use ix_trace_rs::{implements, string_edge};
 
 type Error = ProbabilityDocumentError;
 type Distribution = Vec<(usize, Rational)>;
@@ -2000,6 +2000,7 @@ fn build<'a, 'm, 's>(
     Ok((ctx, graph, quotient))
 }
 
+#[string_edge]
 #[implements(
     "FR-877-AC-1",
     "FR-877-AC-3",
@@ -2205,6 +2206,7 @@ pub(super) fn check(
     ))
 }
 
+#[string_edge]
 #[implements("FR-877-AC-14", "FR-877-AC-18")]
 #[implements("FR-877-AC-19")]
 pub(in super::super) fn replay_subsystem(
