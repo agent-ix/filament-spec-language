@@ -2903,6 +2903,7 @@ pub(crate) struct ClaimClockInput<'a> {
 /// object or a collection, or a presence read, is not checked yet; a
 /// disjunct that constrains no clock has no package form.
 #[implements("FR-254-AC-14", "FR-254-AC-15")]
+#[implements("FR-254-AC-18")]
 pub(crate) fn claim_clock_parts(
     input: &ClaimClockInput<'_>,
     meter: &mut Meter,
