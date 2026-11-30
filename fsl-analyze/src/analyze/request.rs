@@ -398,12 +398,28 @@ pub struct ProtocolBinding {
     pub over: Option<(String, String)>,
     /// Each static role's binding.
     pub roles: Vec<fsl_eval::model_subject::RoleBinding>,
+    /// Typed Quire RoleAssignment provenance for roles selected by the caller.
+    /// These records are not authority claims and do not alter FSL semantics.
+    pub quire_assignments: Vec<QuireRoleAssignmentBinding>,
     /// Each symbolic capacity's binding.
     pub capacities: Vec<fsl_eval::model_subject::CapacityBinding>,
     /// The request's `memory` selection (FR-219).
     pub memory: Vec<fsl_eval::simulation::protocol::MemorySelection>,
     /// The effective model of each outermost `parallel`, by scoped path.
     pub effective: Vec<(String, fsl_foundation::MemoryModelName)>,
+}
+
+/// One Quire RoleAssignment carried beside its FSL role binding.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct QuireRoleAssignmentBinding {
+    /// The checked FSL role this provenance accompanies.
+    pub role: String,
+    /// The expected RoleSpec supplied independently of the assignment.
+    pub expected_role_spec: super::document::QuireIdentity,
+    /// The selected scope supplied independently of the assignment.
+    pub selected_scope: super::document::QuireIdentity,
+    /// The already-resolved Quire inputs and PLAT-1864 classification.
+    pub assignment: super::document::QuireRoleAssignmentSelection,
 }
 
 impl Default for TemporalItem {
