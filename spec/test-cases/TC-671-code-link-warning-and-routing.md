@@ -59,6 +59,7 @@ shared. All cases below resolve to `ra` unless stated otherwise.
 | R(x, relaxed); Store(y), with one R identity admitting both unchanged and writing successors | exactly (R, Store) |
 | Load(x, relaxed); R(z, acquire); Store(y), with both such R successors | exactly (Load, Store) |
 | F(x, relaxed); Store(x), then the positive cases resolved to sc or tso | none |
+| Load(x, relaxed); Store(y), with all writers in the other branch disabled by their selected preconditions | none: potential backing does not make x or y shared |
 
 Assert the actual shared pre/post values and effective read ordering;
 verify independently that F chooses a read depth, no write slot and adds

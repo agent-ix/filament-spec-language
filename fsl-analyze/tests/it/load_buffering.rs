@@ -461,7 +461,8 @@ fn assert_source_and_package_shapes(
     let mut package_subject = case.subject(&selected);
     package_subject.model.simulation.input = input.input();
     assert!(package_subject.model.simulation.source_package().is_none());
-    let program = PackageProtocolProgram::new(&input.input(), "SB", &selected)
+    let package_input = input.input();
+    let program = PackageProtocolProgram::new(&package_input, "SB", &selected)
         .expect("package protocol program");
     let model = ModelSystem::new(package_subject.model.simulation.clone()).expect("package model");
     let ValueType::Reference(object_type) = &program.over_type else {
@@ -472,7 +473,7 @@ fn assert_source_and_package_shapes(
             .written_reference(object_type.clone(), &subject.over)
             .expect("over reference"),
     );
-    let capacities = Capacities::admit_input(&input.input(), "SB", &subject.capacities)
+    let capacities = Capacities::admit_input(&package_input, "SB", &subject.capacities)
         .expect("package capacities");
     let package = package_load_buffering_shapes(&model, &program, Some(&over), &capacities)
         .expect("package warning pre-check");
@@ -620,4 +621,40 @@ fn a_no_write_rmw_load_can_change_a_local_field_without_writing_shared_memory() 
     let accesses = case.accesses(&selection(Ra));
     let cell = accesses.cell(&access.location).expect("the shared x cell");
     assert_eq!(after.memory().values(cell), forked.memory().values(cell));
+}
+
+/// A writer's reserved potential backing is not enabled sharing evidence.
+#[trace("FR-226-AC-4", "FR-220-AC-11", "FSpec-FR-439-AC-12")]
+#[test]
+fn load_buffering_does_not_promote_disabled_writer_backing_to_sharing() {
+    use fsl_eval::simulation::protocol::Ra as RaMemory;
+
+    let run = format!(
+        "parallel Both {{ branch t sequence T {{ {} {} }} \
+         branch s sequence S {{ {} }} }} join all [t, s];",
+        load("Lx", "X", "relaxed"),
+        store("Sy", "Y"),
+        attempt("Disabled", "w", "Cell::set", "relaxed", "Never, StoreOne"),
+    );
+    let unit = contracts()
+        + "pre Never using v on M::Cell::set { false }\n"
+        + &protocol("SB", &run)
+        + NO_BOTH_ZERO;
+    let case = Case::with_three_cells(&unit);
+    let selected = selection(Ra);
+    assert!(case.accesses(&selected).shared().is_empty());
+    let system = case
+        .system(&selected, RaMemory::default())
+        .expect("potential backing builds");
+    let backing = system.weak_accesses();
+    for key in ["x", "y"] {
+        assert!(
+            backing
+                .shared()
+                .iter()
+                .any(|location| { backing.cell(location).is_some_and(|cell| cell.key == key) }),
+            "{key} has reserved potential backing"
+        );
+    }
+    assert_source_and_package_shapes(&case, Ra, &[]);
 }
