@@ -651,21 +651,6 @@ fn max_states_limit(
     )
 }
 
-/// The complete product of a timed route's build. Only the untimed builder
-/// returns `Partial`, so no request reaches that arm; it settles as FR-196
-/// states for a `Partial` that settles nothing, whatever a builder returns.
-fn timed_product(
-    built: ProbBuild,
-    limits: &crate::exact_probabilistic::ExactProbLimits,
-    subject: SubjectLimits<'_>,
-) -> Result<ProbProduct, Box<EngineReport>> {
-    match built {
-        ProbBuild::Built(product) => Ok(product),
-        ProbBuild::Partial { .. } => Err(Box::new(max_states_limit(limits, subject))),
-        ProbBuild::Undefined(_) => Err(Box::new(not_yet())),
-    }
-}
-
 /// A finite-horizon solve that held its probabilities only as outward-rounded
 /// intervals for a form whose interval is not certified: the certificate carries
 /// exact rationals, so the run stopped at the caller's `max_rational_bits`.
@@ -894,10 +879,23 @@ fn run_timed(
         Ok(built) => built,
         Err(refusal) => return build_refusal(refusal, subject),
     };
-    let (built, _) = built;
-    let product = match timed_product(built, &limits, subject) {
-        Ok(product) => product,
-        Err(report) => return *report,
+    let (built, monitor) = built;
+    let product = match built {
+        ProbBuild::Built(product) => product,
+        ProbBuild::Partial { .. } => return not_yet(),
+        ProbBuild::Undefined(path) => {
+            return undefined::run(
+                simulation,
+                claim,
+                path,
+                monitor,
+                &limits,
+                cancel,
+                subject,
+                tamper_witness,
+                &work,
+            );
+        }
     };
     let [(_, _, start)] = product.initial.as_slice() else {
         return not_yet();
@@ -1535,12 +1533,14 @@ fn same_mean_time_choice(
 #[implements("FR-204-AC-2")]
 #[implements("FR-204-AC-24", "FR-204-AC-25")]
 #[implements("FR-940-AC-39")]
+#[implements("FR-1042-AC-11")]
 fn run_timed_mean(
     request: ProductRequest<'_>,
     cancel: &Cancel,
     decided: Option<bool>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
+    tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
 ) -> EngineReport {
     let claim = request.claim;
     let ProbForm::MeanTime { bound, .. } = &claim.form else {
@@ -1596,7 +1596,7 @@ fn run_timed_mean(
                 return build_refusal(refusal, subject);
             }
         };
-    let built = match build_retaining_monitor_routed(
+    let (built, monitor) = match build_retaining_monitor_routed(
         ProductRequest {
             subject: request.subject,
             claim,
@@ -1606,14 +1606,27 @@ fn run_timed_mean(
         region,
         cancel,
     ) {
-        Ok((built, _)) => built,
+        Ok(built) => built,
         Err(refusal) => {
             return build_refusal(refusal, subject);
         }
     };
-    let product = match timed_product(built, &limits, subject) {
-        Ok(product) => product,
-        Err(report) => return *report,
+    let product = match built {
+        ProbBuild::Built(product) => product,
+        ProbBuild::Partial { .. } => return not_yet(),
+        ProbBuild::Undefined(path) => {
+            return undefined::run(
+                simulation,
+                claim,
+                path,
+                monitor,
+                &limits,
+                cancel,
+                subject,
+                tamper_witness,
+                &work,
+            );
+        }
     };
     let [(_, _, start)] = product.initial.as_slice() else {
         return not_yet();
@@ -2005,7 +2018,14 @@ fn run(
         return measure::run(request, cancel, tamper, tamper_witness);
     }
     if matches!(&request.claim.form, ProbForm::MeanTime { .. }) {
-        return run_timed_mean(request, cancel, region, tamper, tamper_chain);
+        return run_timed_mean(
+            request,
+            cancel,
+            region,
+            tamper,
+            tamper_chain,
+            tamper_witness,
+        );
     }
     if matches!(
         &request.claim.form,

@@ -736,6 +736,10 @@ impl<'c> Form<'c> {
                 drop(plan);
                 Ok(Self::Labels(reads))
             }
+            ProbForm::LongRunFraction { predicate, .. } => Ok(Self::Labels(vec![(
+                UndefinedRead::Predicate(super::PredicateRole::Target),
+                predicate,
+            )])),
             _ => Err(shape()),
         }
     }
@@ -1166,6 +1170,7 @@ struct Target {
     state: DState,
     truths: Vec<bool>,
     resolution: Option<Resolution>,
+    trace_step: Option<TraceStep>,
 }
 
 #[derive(Clone)]
@@ -1173,6 +1178,18 @@ struct TraceStep {
     action: Option<ScheduledIdentity>,
     draw: Option<Vec<Value>>,
     probability: Rational,
+    elapsed_ticks: u64,
+    chain: Vec<TraceHop>,
+}
+
+#[derive(Clone)]
+struct TraceHop {
+    action: ScheduledIdentity,
+    draw: Vec<Value>,
+    probability: Rational,
+    elapsed_ticks: u64,
+    reached: DState,
+    target: Option<ProbKey>,
 }
 
 struct Planned {
@@ -1284,10 +1301,11 @@ fn each_ordering(
     tied: &[(ScheduledIdentity, Rational)],
     probability: Rational,
     prefix: &mut Vec<ScheduledIdentity>,
-    visit: &mut dyn FnMut(Rational, &[ScheduledIdentity]) -> Step<()>,
+    factors: &mut Vec<Rational>,
+    visit: &mut dyn FnMut(Rational, &[ScheduledIdentity], &[Rational]) -> Step<()>,
 ) -> Step<()> {
     if tied.is_empty() {
-        return visit(probability, prefix);
+        return visit(probability, prefix, factors);
     }
     let mut operations: Vec<(&str, &Rational, u64)> = Vec::new();
     for (identity, weight) in tied {
@@ -1329,7 +1347,9 @@ fn each_ordering(
                 .map(|(_, entry)| entry.clone())
                 .collect();
             prefix.push(identity.clone());
-            each_ordering(&rest, probability.mul(&each), prefix, visit)?;
+            factors.push(each.clone());
+            each_ordering(&rest, probability.mul(&each), prefix, factors, visit)?;
+            factors.pop();
             prefix.pop();
         }
     }
@@ -2334,6 +2354,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     state,
                     truths,
                     resolution: None,
+                    trace_step: None,
                 };
                 let id = self.intern(target, None, None, at)?;
                 starts.push((at, self.bindings[binding].0.clone(), ProbStateId(id)));
@@ -2420,48 +2441,38 @@ impl<'c> Builder<'_, '_, 'c> {
         hit: Hit,
     ) -> Halt {
         let mut steps: Vec<PathStep> = step
-            .map(|step| PathStep {
-                action: step.action.clone(),
-                draw: step.draw.clone(),
-                probability: step.probability.clone(),
-                target: Box::new(key.clone()),
-                resolved: None,
-            })
-            .into_iter()
-            .collect();
+            .map(|step| self.path_steps(step, &key))
+            .unwrap_or_default();
         let mut chosen = resolved;
         let mut cursor = parent;
         let mut initial = initial;
+        let mut initial_key = None;
         while let Some(at) = cursor {
             initial = self.nodes[at].initial;
             let Some((before, taken)) = &self.nodes[at].parent else {
+                initial_key = Some(self.nodes[at].key.clone());
                 break;
             };
             match taken {
                 Some(taken) => {
                     let resolution = chosen.take();
-                    steps.push(PathStep {
-                        action: taken.action.clone(),
-                        draw: taken.draw.clone(),
-                        probability: taken.probability.clone(),
-                        target: Box::new(
-                            resolution
-                                .clone()
-                                .unwrap_or_else(|| self.nodes[at].key.clone()),
-                        ),
-                        resolved: resolution.map(Box::new),
-                    });
+                    let target = resolution
+                        .clone()
+                        .unwrap_or_else(|| self.nodes[at].key.clone());
+                    steps.extend(self.path_steps(taken, &target));
                 }
                 None => chosen = Some(self.nodes[at].key.clone()),
             }
             cursor = Some(*before);
         }
         steps.reverse();
+        let initial_key = initial_key.unwrap_or_else(|| key.clone());
         let probability = steps
             .iter()
             .fold(one(), |total, step| total.mul(&step.probability));
         Halt::Undefined(Box::new(UndefinedPath {
             initial,
+            initial_key: Box::new(initial_key),
             binding: key.binding.clone(),
             position: u64::try_from(steps.len()).unwrap_or(u64::MAX),
             steps,
@@ -2471,6 +2482,36 @@ impl<'c> Builder<'_, '_, 'c> {
             read: hit.read,
             cause: hit.cause,
         }))
+    }
+
+    fn path_steps(&self, step: &TraceStep, final_target: &ProbKey) -> Vec<PathStep> {
+        if step.chain.is_empty() {
+            return vec![PathStep {
+                action: step.action.clone(),
+                draw: step.draw.clone(),
+                probability: step.probability.clone(),
+                elapsed: Rational::new(
+                    Integer::from(step.elapsed_ticks),
+                    Integer::from(self.scale),
+                )
+                .expect("the digital time scale is positive"),
+                target: Box::new(final_target.clone()),
+                resolved: None,
+            }];
+        }
+        step.chain
+            .iter()
+            .rev()
+            .map(|hop| PathStep {
+                action: Some(hop.action.clone()),
+                draw: Some(hop.draw.clone()),
+                probability: hop.probability.clone(),
+                elapsed: Rational::new(Integer::from(hop.elapsed_ticks), Integer::from(self.scale))
+                    .expect("the digital time scale is positive"),
+                target: Box::new(hop.target.clone().unwrap_or_else(|| final_target.clone())),
+                resolved: None,
+            })
+            .collect()
     }
 
     /// The target reached from node `at` by `reached` after the letters of
@@ -2486,6 +2527,62 @@ impl<'c> Builder<'_, '_, 'c> {
         reuse: impl FnOnce(&ProbKey) -> bool,
     ) -> Step<Target> {
         let binding = self.binding_of(at)?;
+        if let Some(taken) = taken.filter(|taken| !taken.chain.is_empty()) {
+            let mut taken = taken.clone();
+            let mut source = self.nodes[at].key.monitor;
+            let mut letters = Vec::with_capacity(taken.chain.len());
+            for hop_index in 0..taken.chain.len() {
+                let truths = match self.truths(&taken.chain[hop_index].reached.model, binding)? {
+                    Ok(truths) => truths,
+                    Err(hit) => {
+                        let key =
+                            self.key_of(&taken.chain[hop_index].reached, binding, source, None)?;
+                        taken.chain[hop_index].target = Some(key.clone());
+                        taken.probability = taken
+                            .chain
+                            .iter()
+                            .take(hop_index + 1)
+                            .fold(one(), |mass, hop| mass.mul(&hop.probability));
+                        taken.chain.truncate(hop_index + 1);
+                        return Err(self.undefined(
+                            Some(at),
+                            Some(&taken),
+                            None,
+                            self.nodes[at].initial,
+                            key,
+                            hit,
+                        ));
+                    }
+                };
+                let mut state = taken.chain[hop_index].reached.clone();
+                source = self.control_after(source, &mut state, std::slice::from_ref(&truths))?;
+                taken.chain[hop_index].target = Some(self.key_of(&state, binding, source, None)?);
+                taken.chain[hop_index].reached = state;
+                letters.push(truths);
+            }
+            reached = taken
+                .chain
+                .last()
+                .map(|hop| hop.reached.clone())
+                .ok_or_else(|| fault("chain-has-a-state"))?;
+            let truths = letters
+                .last()
+                .cloned()
+                .ok_or_else(|| fault("chain-has-a-letter"))?;
+            let key = self.key_of(&reached, binding, source, None)?;
+            if !reuse(&key) {
+                self.admit_edge(planned.len())?;
+            }
+            self.admit_state(&key)?;
+            super::observe_target_construction();
+            return Ok(Target {
+                key,
+                state: reached,
+                truths,
+                resolution: None,
+                trace_step: Some(taken),
+            });
+        }
         let mut letters = Vec::with_capacity(landed.len());
         for model in landed {
             match self.truths(model, binding)? {
@@ -2538,6 +2635,7 @@ impl<'c> Builder<'_, '_, 'c> {
             state: reached,
             truths,
             resolution: None,
+            trace_step: taken.cloned(),
         })
     }
 
@@ -2567,7 +2665,8 @@ impl<'c> Builder<'_, '_, 'c> {
                 ));
             }
             let zero_delay = edge.zero_delay;
-            let to = self.intern(edge.target, Some(at), edge.step, self.nodes[at].initial)?;
+            let step = edge.target.trace_step.clone().or(edge.step);
+            let to = self.intern(edge.target, Some(at), step, self.nodes[at].initial)?;
             let mut rewards = edge.rewards;
             if matches!(self.form, Form::MeanTime { .. }) {
                 let name = Identifier::new(ELAPSED_REWARD)
@@ -2665,6 +2764,8 @@ impl<'c> Builder<'_, '_, 'c> {
             action: None,
             draw: None,
             probability: one(),
+            elapsed_ticks,
+            chain: Vec::new(),
         };
         let current = self.nodes[at].key.clone();
         let target = self.arrive(at, reached, &[], Some(&taken), planned, |key| {
@@ -2945,6 +3046,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// FR-196 item 1: the quiescent state's one move to its decided
     /// tail-entry state, probability 1, elapsed 0, the key of `state` with the
     /// tail `idle-entry`.
+    #[implements("FR-196-AC-22")]
     fn enter_idle_tail(&mut self, at: usize, state: &DState, planned: &[Planned]) -> Step<Planned> {
         let reached = DState {
             tail: Tail::IdleEntry,
@@ -2954,6 +3056,8 @@ impl<'c> Builder<'_, '_, 'c> {
             action: None,
             draw: None,
             probability: one(),
+            elapsed_ticks: 0,
+            chain: Vec::new(),
         };
         let target = self.arrive(at, reached, &[], Some(&taken), planned, |_| false)?;
         super::observe_edge_construction();
@@ -3163,6 +3267,8 @@ impl<'c> Builder<'_, '_, 'c> {
                 action: None,
                 draw: None,
                 probability: one(),
+                elapsed_ticks: 0,
+                chain: Vec::new(),
             };
             let landed = [state.model.clone()];
             let target = self.arrive(at, reached, &landed, Some(&taken), &planned, |_| false)?;
@@ -3339,6 +3445,8 @@ impl<'c> Builder<'_, '_, 'c> {
                 action: None,
                 draw: None,
                 probability: probability.clone(),
+                elapsed_ticks: least,
+                chain: Vec::new(),
             };
             // Inspect the monitor before allocating a terminal target. A
             // nonterminal delay is only the start of the tied chain.
@@ -3381,10 +3489,13 @@ impl<'c> Builder<'_, '_, 'c> {
             // scheduler a pick.
             if let [winner] = tied.as_slice() {
                 let winner = winner.clone();
+                let order_factors = [one()];
                 self.chain_edges(
                     at,
                     &start,
                     std::slice::from_ref(&winner),
+                    &order_factors,
+                    &probability,
                     (probability.clone(), least == 0, least, &representative),
                     Edges { planned, scope: 0 },
                 )?;
@@ -3522,6 +3633,8 @@ impl<'c> Builder<'_, '_, 'c> {
                 action: Some(action.identity.clone()),
                 draw: Some(draw.random.clone()),
                 probability: share.mul(&draw.probability),
+                elapsed_ticks: 0,
+                chain: Vec::new(),
             };
             let probability = share.mul(&draw.probability);
             if let [post_state] = draw.posts.as_slice() {
@@ -3557,6 +3670,8 @@ impl<'c> Builder<'_, '_, 'c> {
                         action: taken.action,
                         draw: None,
                         probability: merged.probability.clone(),
+                        elapsed_ticks: 0,
+                        chain: Vec::new(),
                     });
                     continue;
                 }
@@ -3645,6 +3760,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 state: state.clone(),
                 truths: self.nodes[at].truths.clone(),
                 resolution: Some(Resolution { successors }),
+                trace_step: None,
             };
             super::observe_edge_construction();
             planned.push(Planned {
@@ -4118,16 +4234,20 @@ impl<'c> Builder<'_, '_, 'c> {
             })
             .collect::<Step<Vec<_>>>()?;
         let Edges { planned, scope } = out;
+        let race_probability = probability.clone();
         each_ordering(
             &weighted,
             probability,
             &mut Vec::with_capacity(weighted.len()),
-            &mut |order, ordered| {
+            &mut Vec::with_capacity(weighted.len()),
+            &mut |order, ordered, factors| {
                 self.poll()?;
                 self.chain_edges(
                     at,
                     &start,
                     ordered,
+                    factors,
+                    &race_probability,
                     (order, delay == 0, delay, representative),
                     Edges {
                         planned: &mut *planned,
@@ -4147,6 +4267,8 @@ impl<'c> Builder<'_, '_, 'c> {
         at: usize,
         start: &DState,
         ordered: &[ScheduledIdentity],
+        order_factors: &[Rational],
+        race_probability: &Rational,
         outcome: (Rational, bool, u64, &ScheduledIdentity),
         out: Edges<'_>,
     ) -> Step<()> {
@@ -4161,6 +4283,8 @@ impl<'c> Builder<'_, '_, 'c> {
             Option<Vec<Value>>,
             Vec<(Identifier, Value)>,
             Vec<Rational>,
+            Vec<TraceHop>,
+            Rational,
         );
         let mut chains: Vec<Chain> = vec![(
             probability,
@@ -4168,10 +4292,26 @@ impl<'c> Builder<'_, '_, 'c> {
             None,
             self.system.zero_rewards(),
             Vec::new(),
+            Vec::new(),
+            one(),
         )];
-        for identity in ordered {
+        for (order_index, identity) in ordered.iter().enumerate() {
             let mut next: Vec<Chain> = Vec::new();
-            for (chain_probability, states, first_draw, summed, weights) in chains {
+            for (
+                chain_probability,
+                states,
+                first_draw,
+                summed,
+                weights,
+                mut hops,
+                pending_factor,
+            ) in chains
+            {
+                let choice_factor = order_factors
+                    .get(order_index)
+                    .cloned()
+                    .ok_or_else(|| fault("ordered-identity-has-a-choice-factor"))?;
+                let pending_factor = pending_factor.mul(&choice_factor);
                 let current = states
                     .last()
                     .cloned()
@@ -4182,7 +4322,15 @@ impl<'c> Builder<'_, '_, 'c> {
                     .iter()
                     .find(|candidate| candidate.identity == *identity)
                 else {
-                    next.push((chain_probability, states, first_draw, summed, weights));
+                    next.push((
+                        chain_probability,
+                        states,
+                        first_draw,
+                        summed,
+                        weights,
+                        hops,
+                        pending_factor,
+                    ));
                     continue;
                 };
                 for draw in &action.draws {
@@ -4205,8 +4353,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         }))
                         .into());
                     };
-                    let mut reached = states.clone();
-                    reached.push(DState {
+                    let reached_state = DState {
                         model: post.model.clone(),
                         clocks: post.clocks.clone(),
                         corner: self.mean_time_post_corner(&current, post)?,
@@ -4214,7 +4361,22 @@ impl<'c> Builder<'_, '_, 'c> {
                         tail: Tail::Running,
                         tied: Vec::new(),
                         window: current.window.clone(),
+                    };
+                    let hop_probability = if hops.is_empty() {
+                        race_probability.mul(&pending_factor).mul(&draw.probability)
+                    } else {
+                        pending_factor.mul(&draw.probability)
+                    };
+                    hops.push(TraceHop {
+                        action: identity.clone(),
+                        draw: draw.random.clone(),
+                        probability: hop_probability,
+                        elapsed_ticks: if hops.is_empty() { elapsed_ticks } else { 0 },
+                        reached: reached_state.clone(),
+                        target: None,
                     });
+                    let mut reached = states.clone();
+                    reached.push(reached_state);
                     // FR-204: each tied identity's step weighs the position
                     // it leaves with its own reward, never the edge's sum.
                     let mut weights = weights.clone();
@@ -4227,6 +4389,8 @@ impl<'c> Builder<'_, '_, 'c> {
                         first_draw.clone().or_else(|| Some(draw.random.clone())),
                         add_rewards(&summed, &draw.rewards)?,
                         weights,
+                        hops.clone(),
+                        one(),
                     ));
                 }
             }
@@ -4236,7 +4400,7 @@ impl<'c> Builder<'_, '_, 'c> {
             .first()
             .cloned()
             .ok_or_else(|| fault("race-takes-an-identity"))?;
-        for (chain_probability, states, draw, rewards, weights) in chains {
+        for (chain_probability, states, draw, rewards, weights, hops, _) in chains {
             let reached = states
                 .last()
                 .cloned()
@@ -4253,6 +4417,8 @@ impl<'c> Builder<'_, '_, 'c> {
                 action: Some(first.clone()),
                 draw: draw.clone(),
                 probability: chain_probability.clone(),
+                elapsed_ticks,
+                chain: hops,
             };
             let target = self.arrive(at, reached, &landed, Some(&taken), planned, |key| {
                 planned[scope..].iter().any(|edge| {
@@ -4270,8 +4436,10 @@ impl<'c> Builder<'_, '_, 'c> {
                 merged.draw = None;
                 merged.step = Some(TraceStep {
                     action: taken.action,
-                    draw: None,
-                    probability: merged.probability.clone(),
+                    draw: taken.draw,
+                    probability: taken.probability,
+                    elapsed_ticks,
+                    chain: taken.chain,
                 });
                 continue;
             }
