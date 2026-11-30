@@ -1767,7 +1767,7 @@ fn expression_span(expression: &ExpressionForm, fallback: Span) -> Span {
     expression.spans.at(&[]).unwrap_or(fallback)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod declaring_key_tests {
     use super::*;
     use filament_exact::OriginalDeclarationKey;

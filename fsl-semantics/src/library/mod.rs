@@ -28,10 +28,10 @@ use fsl_foundation::diagnostic::{Code, ALLOCATION_FAILED};
 use fsl_foundation::source::node_table::{scoped, DebugTable, DebugWith, NodeMap};
 
 pub mod bundle;
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod bundle_tests;
 pub mod extension;
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod extension_tests;
 pub mod profile_closure;
 
@@ -508,7 +508,7 @@ pub fn check_migration(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod import_view_debug_tests {
     use super::ImportView;
     use filament_exact::{NodeKey, PathSegment};

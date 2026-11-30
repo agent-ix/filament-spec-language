@@ -14,6 +14,8 @@
     reason = "each test binary uses the part of the fixture it needs"
 )]
 
+use std::sync::Arc;
+
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
@@ -1171,8 +1173,8 @@ pub fn ring_state(system: &ModelSystem<'_>, head: i64, size: i64, values: [i64; 
         .enumerate()
         .map(|(index, value)| {
             (
-                format!("s{index}"),
-                StateObject {
+                Arc::<str>::from(format!("s{index}")),
+                Arc::new(StateObject {
                     type_identity: key(RING, "Slot"),
                     fields: BTreeMap::from([
                         (slot("ring"), Value::Reference(reference.clone())),
@@ -1182,7 +1184,7 @@ pub fn ring_state(system: &ModelSystem<'_>, head: i64, size: i64, values: [i64; 
                         ),
                         (slot("value"), integer(*value)),
                     ]),
-                },
+                }),
             )
         })
         .collect();
@@ -1190,15 +1192,15 @@ pub fn ring_state(system: &ModelSystem<'_>, head: i64, size: i64, values: [i64; 
         populations: BTreeMap::from([
             (
                 key(RING, "rings"),
-                BTreeMap::from([(
-                    "r".to_owned(),
-                    StateObject {
+                Arc::new(BTreeMap::from([(
+                    Arc::<str>::from("r"),
+                    Arc::new(StateObject {
                         type_identity: key(RING, "Ring"),
                         fields: ring_fields,
-                    },
-                )]),
+                    }),
+                )])),
             ),
-            (key(RING, "slots"), slots),
+            (key(RING, "slots"), Arc::new(slots)),
         ]),
         extents: Vec::new(),
     }
@@ -1264,11 +1266,11 @@ pub fn custom_state(
                 fields.insert(chain_key, filament_exact::from_admitted(declared, elements));
             }
             (
-                ring.key.to_owned(),
-                StateObject {
+                Arc::<str>::from(ring.key),
+                Arc::new(StateObject {
                     type_identity: key(RING, ring.type_name),
                     fields,
-                },
+                }),
             )
         })
         .collect();
@@ -1280,22 +1282,22 @@ pub fn custom_state(
                 .find(|candidate| candidate.key == *ring)
                 .map_or("Ring", |found| found.type_name);
             (
-                (*slot).to_owned(),
-                StateObject {
+                Arc::<str>::from(*slot),
+                Arc::new(StateObject {
                     type_identity: key(RING, "Slot"),
                     fields: BTreeMap::from([
                         (key(RING, "Slot/ring"), reference(type_name, ring)),
                         (key(RING, "Slot/index"), integer(*index)),
                         (key(RING, "Slot/value"), integer(*value)),
                     ]),
-                },
+                }),
             )
         })
         .collect();
     ModelState {
         populations: BTreeMap::from([
-            (key(RING, "rings"), ring_objects),
-            (key(RING, "slots"), slot_objects),
+            (key(RING, "rings"), Arc::new(ring_objects)),
+            (key(RING, "slots"), Arc::new(slot_objects)),
         ]),
         extents: Vec::new(),
     }

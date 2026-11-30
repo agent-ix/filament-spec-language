@@ -439,7 +439,7 @@ fn alias_systems<'a>(
         .map(|(subject, alias)| {
             ModelSystem::for_hyper_alias(
                 subject.simulation.clone(),
-                &evaluator_clause,
+                evaluator_clause,
                 alias.as_str(),
             )
             .map_err(|_| ProductClosureRefusal::Input("model-subject"))

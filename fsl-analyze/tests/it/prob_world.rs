@@ -30,7 +30,9 @@ use fsl_semantics::check::{
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
-use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
+use fsl_semantics::model::observation::{
+    declared_type_universe_for, DocumentRef, ObservationLimits,
+};
 use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value as Json};
 
@@ -892,6 +894,26 @@ impl World {
             .expect("the package route keeps its source claims")
             .claims();
         check("package", &package, package_claims);
+    }
+
+    /// The reference of the object `key` of `model`'s object type.
+    pub(crate) fn reference(&self, model: &Model, key: &str) -> filament_exact::ObjectReference {
+        let (effective, universe) = declared_type_universe_for(
+            self.package.graph().model_selections(),
+            &self.packages,
+            ModelNormalizationLimits::default(),
+            &filament_checked::key::DeclarationKey {
+                package: model.package.to_owned(),
+                node: model.ident(model.object),
+            },
+        )
+        .expect("the universe derives")
+        .expect("the type is declared");
+        filament_exact::ObjectReference::new(
+            universe,
+            effective,
+            filament_exact::ObjectId::new(key).expect("an id"),
+        )
     }
 
     /// The claim declared `name`.

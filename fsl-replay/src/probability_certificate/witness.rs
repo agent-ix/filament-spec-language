@@ -460,6 +460,8 @@ pub enum ProbabilityWitnessSemanticPhase {
     StepEntered,
     /// That path-step call returned without observing cancellation.
     StepReturned,
+    /// A finite timed subsystem passed its checks, before the final token poll.
+    SubsystemFinalPoll,
 }
 
 /// The witness replay of a system the checker itself built (a subject): the
@@ -495,6 +497,7 @@ pub(in crate::probability_certificate) fn replay_witness_owned(
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-202-AC-47", "FR-203-AC-32", "FR-204-AC-1", "FR-204-AC-5")]
+#[implements("FR-1042-AC-11", "FR-202-AC-3")]
 #[implements("FR-877-AC-14", "FR-877-AC-18")]
 fn replay_probabilistic_witness_impl(
     probabilistic: &fsl_semantics::check::CheckedProbabilisticModel,
@@ -519,6 +522,18 @@ fn replay_probabilistic_witness_impl(
         return Err(ProbabilityWitnessError::Refused);
     }
     if witness.subsystem.is_some() {
+        if matches!(claim.form, ProbForm::MeanTime { .. }) {
+            return super::document::replay_mean_subsystem(
+                system,
+                claim,
+                witness,
+                limits,
+                cancel,
+                work,
+                #[cfg(feature = "test-support")]
+                observe,
+            );
+        }
         if super::document::is_elapsed_quantile_claim(claim)
             && super::document::is_timed_witness_claim(system, claim)
         {

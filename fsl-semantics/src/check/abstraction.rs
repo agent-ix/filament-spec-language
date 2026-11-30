@@ -1321,7 +1321,7 @@ fn validate_binding_rust_syntax(binding: &AuthoredBinding) -> Result<(), Box<Abs
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod syntax_tests {
     use super::*;
     use filament_exact::Identifier;

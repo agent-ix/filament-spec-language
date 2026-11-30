@@ -93,7 +93,21 @@ value, ADR-038 RL-7):
    every choice with probability 1 (each state has, for every choice, an edge
    of positive probability into the states already known to reach one), and a
    rebuilt product where some state does not is refused as unsupported,
-   never accepted;
+   never accepted for the ordinary finite absorbing-product profile. For
+   FR-201-AC-81's TS-5 expected-elapsed witness, the checker SHALL instead
+   verify the offered policy's almost-sure first observation and its
+   admissible recurrent observation/time progress on the original product
+   (FR-202), without absorbing the goal for that continuation check. A
+   minimum-side partial lower proof SHALL check every enabled action at
+   each named state under FR-1042, and SHALL NOT infer global terminal
+   reachability or finite expectation from its prefix;
+   for a clock-reading expected-elapsed lower profile, first-hit boundaries
+   are independently rederived observation edges, not a target Boolean
+   cached on a physical key. A discrete no-op can observe the goal at a key
+   previously reached by a delay. That edge contributes zero remaining
+   value and rank. An initially holding goal contributes elapsed zero;
+   complete clock-reading `exact` and `upper` documents remain unsupported
+   outside this observation-aware lower profile;
 6. the deadline and elapsed clocks, activation, completion, censoring and the
    quantile transform's terminal reward (FR-877); and, for a
    `time-window-measure` document, the window clock, each position's
@@ -143,6 +157,15 @@ For an elapsed-quantile objective:
 
 ### Infinite expected time
 
+For route admission, a checked dense-time model with no invariant declaration and
+no urgency declaration admits unbounded time passage from every valuation.
+The producer and checker MAY each establish time-lock freedom directly from
+those checked empty declaration sets, without enumerating an auxiliary
+divergence-clock graph. This fact SHALL NOT establish target reachability,
+finite expected time or policy admissibility; those checks remain separate.
+For a tick source, an absent timed model or either nonempty declaration set, the existing independent time-lock
+search and its resource and cancellation limits SHALL still apply.
+
 For an `expected-elapsed` document the checker SHALL compute, on its own
 rebuilt product and with its own graph code, the states from which some policy
 reaches a target with probability one: the greatest set whose members reach a
@@ -157,7 +180,12 @@ The checker SHALL then accept the document as `AcceptedInfinite` only for a
 initial state is in the set under every scheduler, the expected time is finite
 and the conditions above apply, so a document without rows is rejected
 `Malformed`; a rebuilt product that then holds a quiescent state is refused as
-unsupported.
+unsupported by the ordinary finite absorbing-product profile. This refusal
+does not apply to the admitted TS-5 witness route above: quiescence keeps
+IdleDelay and IdleObserve, and the checker SHALL validate the offered
+policy's original continuation rather than discard those choices. A
+finite lower document alone SHALL NOT establish `AcceptedInfinite` or an
+exact supremum.
 
 Under a workload the checker SHALL certify only an infinite expected time. It
 computes the set first over the every-scheduler product: the workload is one

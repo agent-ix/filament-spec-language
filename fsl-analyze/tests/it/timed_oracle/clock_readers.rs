@@ -3,10 +3,10 @@
 //! readers, on TC-709's `Wake` (`go` at 1 ms, then an idle tail at
 //! `phase = 1`, `x = 1 ms`, `x` never reset).
 //!
-//! No checked claim carries a clock-reading predicate until such a
-//! predicate has a package form, so each claim here is a checked discrete
-//! claim of the same shape whose predicates are replaced, through
-//! fsl-semantics test support, by clock-reading ones: FR-230 convex parts
+//! Each claim here is a checked discrete claim of the same shape whose
+//! predicates are replaced, through fsl-semantics test support, by
+//! clock-reading ones, so that shapes and bounds the source spells less
+//! directly are read too: FR-230 convex parts
 //! built from the checked `phase` predicates and atomic constraints on the
 //! call's clock `x`. Each is then settled by `check_statistical`, so the
 //! window start, the run end and the idle-tail rules are the ones that ship.
@@ -316,7 +316,7 @@ fn sampler() -> DefinitionRef {
 /// one witness. A decided run here draws 46,052 samples; the draw limit
 /// stops a run whose samples are never counted (a quantile that no sample
 /// activates) after about twice that, instead of FR-191's default 2^26.
-fn settle(world: &World, claim: &CheckedProbabilisticClaim) -> StatisticalOutcome {
+pub(super) fn settle(world: &World, claim: &CheckedProbabilisticClaim) -> StatisticalOutcome {
     check_statistical(
         StatisticalRequest {
             workers: 1,
@@ -341,7 +341,7 @@ fn settle(world: &World, claim: &CheckedProbabilisticClaim) -> StatisticalOutcom
     .expect("the claim runs")
 }
 
-fn verdict(outcome: StatisticalOutcome) -> StatisticalVerdict {
+pub(super) fn verdict(outcome: StatisticalOutcome) -> StatisticalVerdict {
     match outcome {
         StatisticalOutcome::Completed(verdict) => *verdict,
         other => panic!("a completed run: {other:?}"),
@@ -355,7 +355,7 @@ fn decided(world: &World, claim: &CheckedProbabilisticClaim) -> (Option<Rational
 }
 
 /// The timed state just after `go`, the idle tail's first position.
-fn after_go(world: &World) -> StateKey {
+pub(super) fn after_go(world: &World) -> StateKey {
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("the subject is timed");
     let initial = timed.initial().remove(0);
@@ -437,7 +437,7 @@ fn a_clock_start_measure_that_differs_between_completions_is_not_stochastic() {
 ///   1 against `<= 0.5`, rejected.
 /// - T9: `phase = 1` until `x >= 2 ms`: the window starts at 1 ms and `B`
 ///   can still hold in it, at a stutter from 2 ms: undecided.
-#[trace("TC-709")]
+#[trace("TC-709", "FR-254-AC-12")]
 #[test]
 fn clock_reading_elapsed_measures_read_over_every_completion() {
     let world = wake();
@@ -651,7 +651,7 @@ fn a_clock_start_steps_measure_reads_only_inside_its_window() {
 ///   false and 1 ms to 4 ms true: 3/4, rejected.
 /// - `weighted by cost`: a stutter weighs 0, so the value is `go`'s weight on
 ///   the first position, where `x >= 2 ms` is false: 0, accepted.
-#[trace("TC-709")]
+#[trace("TC-709", "FR-254-AC-12")]
 #[test]
 fn clock_reading_fractions_read_their_tail_truth() {
     let world = wake();

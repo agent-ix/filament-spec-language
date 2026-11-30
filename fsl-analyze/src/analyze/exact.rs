@@ -11,6 +11,8 @@
 mod bound_members;
 mod candidate;
 mod chain_search;
+#[cfg(test)]
+mod charge_tests;
 mod claim_subject;
 mod cyclic_admission;
 mod elapsed;
@@ -20,6 +22,7 @@ mod keys;
 mod long_run;
 mod long_run_document;
 mod long_run_subject;
+mod mean_witness;
 mod measure;
 mod measure_document;
 mod model_graph;
@@ -1501,6 +1504,7 @@ fn refute_window_subsystem(
     finish_replay(replayed, claim, system, &witness, &[], limits, subject)
 }
 
+#[implements("FR-201-AC-81", "FR-201-AC-82")]
 fn mean_time_ranking(
     product: &ProbProduct,
     targets: &[bool],
@@ -1533,10 +1537,9 @@ fn mean_time_ranking(
             let mut choices: Vec<(&crate::exact_probabilistic::ProductAction, Vec<u64>)> =
                 Vec::new();
             for edge in outgoing {
-                let choice = match choices
-                    .iter_mut()
-                    .find(|(choice, _)| same_mean_time_choice(choice, &edge.choice))
-                {
+                let choice = match choices.iter_mut().find(|(choice, _)| {
+                    crate::exact_probabilistic::same_action(choice, &edge.choice)
+                }) {
                     Some((_, choice)) => choice,
                     None => {
                         choices.push((&edge.choice, Vec::new()));
@@ -1577,6 +1580,7 @@ fn mean_time_ranking(
     Some(entries)
 }
 
+#[implements("FR-201-AC-81")]
 fn mean_time_reachable_before_target(product: &ProbProduct, targets: &[bool]) -> Option<Vec<bool>> {
     if targets.len() != product.states.len() {
         return None;
@@ -1603,40 +1607,12 @@ fn mean_time_reachable_before_target(product: &ProbProduct, targets: &[bool]) ->
     Some(included)
 }
 
-fn same_mean_time_choice(
-    left: &crate::exact_probabilistic::ProductAction,
-    right: &crate::exact_probabilistic::ProductAction,
-) -> bool {
-    use crate::exact_probabilistic::ProductAction;
-    match (left, right) {
-        (ProductAction::Identity(left), ProductAction::Identity(right)) => left == right,
-        (ProductAction::PostState(left), ProductAction::PostState(right)) => left == right,
-        (ProductAction::TerminalStutter, ProductAction::TerminalStutter)
-        | (ProductAction::UnitDelay, ProductAction::UnitDelay)
-        | (ProductAction::EnterIdleDelay, ProductAction::EnterIdleDelay)
-        | (ProductAction::EnterIdleTail, ProductAction::EnterIdleTail)
-        | (ProductAction::IdleDelay, ProductAction::IdleDelay)
-        | (ProductAction::IdleObserve, ProductAction::IdleObserve) => true,
-        (
-            ProductAction::WorkloadResolve {
-                identity: left_identity,
-                delay: left_delay,
-            },
-            ProductAction::WorkloadResolve {
-                identity: right_identity,
-                delay: right_delay,
-            },
-        ) => left_identity == right_identity && left_delay == right_delay,
-        (ProductAction::FreeDelays(left), ProductAction::FreeDelays(right)) => left == right,
-        _ => false,
-    }
-}
-
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
 #[implements("FR-204-AC-2")]
 #[implements("FR-204-AC-24", "FR-204-AC-25")]
 #[implements("FR-940-AC-39")]
 #[implements("FR-1042-AC-11")]
+#[implements("FR-201-AC-81", "FR-201-AC-82", "FR-202-AC-3")]
 fn run_timed_mean(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -1715,9 +1691,12 @@ fn run_timed_mean(
             return build_refusal(refusal, subject);
         }
     };
-    let product = match built {
-        ProbBuild::Built(product) => product,
-        ProbBuild::Partial { .. } => return not_yet(),
+    let (product, lower_product) = match built {
+        ProbBuild::Built(product) => (product, None),
+        ProbBuild::Partial {
+            product,
+            lower_product,
+        } => (product, Some(lower_product)),
         ProbBuild::Undefined(path) => {
             return undefined::run(
                 simulation,
@@ -1735,20 +1714,24 @@ fn run_timed_mean(
     let [(_, _, start)] = product.initial.as_slice() else {
         return not_yet();
     };
-    let target = product
+    let solve_product = lower_product.as_ref().unwrap_or(&product);
+    let mut target = solve_product
         .labels
         .iter()
         .map(|labels| labels.first().copied().unwrap_or(false))
         .collect::<Vec<_>>();
-    if target.len() != product.states.len() {
+    if target.len() != solve_product.states.len() {
         return broken();
+    }
+    for omitted in target.iter_mut().skip(product.states.len()) {
+        *omitted = true;
     }
     let (objective, extremum) = match bound {
         Bound::AtLeast(_) => (UnboundedObjective::Min, Some(Extremum::Min)),
         Bound::AtMost(_) => (UnboundedObjective::Max, Some(Extremum::Max)),
     };
     let solved = match decide_expected_reward(
-        &product,
+        solve_product,
         &target,
         crate::exact_probabilistic::ELAPSED_REWARD,
         objective,
@@ -1802,6 +1785,107 @@ fn run_timed_mean(
         (Some(ExtRational::Finite(value)), Bound::AtMost(threshold)) => value <= threshold,
         _ => false,
     };
+    if lower_product.is_some() {
+        if !holds || !matches!(bound, Bound::AtLeast(_)) || fair || workload {
+            return max_states_limit(&limits, subject);
+        }
+        let checked = (|| {
+            let identity = claim_subject::claim_identity(claim)?;
+            let mut certificate = certificate_of(
+                &product,
+                None,
+                &solved.values[..product.states.len()],
+                fsl_replay::ProbabilityDocumentIoLimits {
+                    bytes: document_limits.bytes,
+                    storage_bytes: document_limits.storage_bytes,
+                },
+                cancel,
+            )?;
+            if let Some(tamper) = tamper {
+                tamper(&mut certificate);
+            }
+            let mut targets = product
+                .labels
+                .iter()
+                .enumerate()
+                .filter(|(_, labels)| labels.first().copied().unwrap_or(false))
+                .filter_map(|(at, _)| product.states[at].certificate_state.clone())
+                .collect::<Vec<_>>();
+            targets.sort();
+            targets.dedup();
+            let base = fsl_replay::assemble_probability_proof_document(
+                ProbabilityCertificateDocument {
+                    cyclic_dtmc: false,
+                    identity: identity.clone(),
+                    targets,
+                    event: None,
+                    failures: Vec::new(),
+                    reward: None,
+                    optimization: ProbabilityObjective::Minimum,
+                    timed: Some(TimedProbabilityObjective {
+                        route,
+                        unit: timed.source().unit_node.clone(),
+                        scale,
+                        form: TimedProbabilityForm::ExpectedElapsed,
+                        chain: None,
+                    }),
+                    values: certificate.values.clone(),
+                    ranking: Vec::new(),
+                    policy: None,
+                },
+                fsl_replay::ProofProfile::Exact,
+                Vec::new(),
+            );
+            let bytes = fsl_replay::write_value_bounds_proof_document(
+                &base,
+                fsl_replay::SubsystemBoundKind::Lower,
+                fsl_replay::BoundMembers {
+                    ranking: false,
+                    policy: false,
+                },
+                document_limits,
+                cancel,
+                Some(&work),
+            )?;
+            let checked = checker.check_document_as_with_work_scope(
+                claims,
+                &identity,
+                &bytes,
+                fsl_replay::CertificateRole::Claim,
+                document_limits,
+                cancel,
+                &work,
+            )?;
+            Ok::<_, ProbabilityDocumentError>((certificate, checked))
+        })();
+        let (certificate, check) = match checked {
+            Ok(result) => result,
+            Err(error) => return document_failure(error, subject),
+        };
+        let binding = match claim_binding(&system, claim) {
+            Ok(binding) => binding,
+            Err(error) => return graph_failure(error, &limits, subject),
+        };
+        let ExactProbabilityCertificateCheck::Accepted(accepted) = &check else {
+            return checked_report(Ok(check), certificate, binding, extremum, subject);
+        };
+        let evidence = Box::new(ExactProbabilityEvidence {
+            certificate,
+            value: accepted.value().clone(),
+            side: accepted.side(),
+        });
+        return EngineReport::Exact(Box::new(ExactReport::ProvedPartialBounds {
+            claim: check,
+            upper: fsl_replay::ExactBound::Infinity,
+            method: fsl_replay::BoundsMethod::IntervalIteration {
+                precision_bits: limits.max_precision_bits,
+                sweeps: 0,
+            },
+            extremum,
+            binding: binding.map(|bound| bound.reference),
+            evidence,
+        }));
+    }
     // FR-922-AC-6: where the grid does not state the dense value (a region
     // route: it proves 39/10 for `<= 3.9` where a dense run reaches 98/25) or
     // the bound already fails, a finite chain the checker solves itself
@@ -1830,6 +1914,14 @@ fn run_timed_mean(
                 required: !holds,
                 tamper: tamper_chain,
             };
+            if claim.reads_clock() {
+                if let Some(report) =
+                    mean_witness::refute(&product, &target, &refutation, tamper_witness)
+                {
+                    return report;
+                }
+                return not_yet();
+            }
             if let Some(report) = chain_search::refute(&refutation) {
                 return report;
             }
@@ -2065,6 +2157,7 @@ fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<Engi
     "FR-203-AC-32",
     "FR-203-AC-33"
 )]
+#[implements("FR-1042-AC-11", "FR-201-AC-81")]
 fn run(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -2076,7 +2169,7 @@ fn run(
     // claim predicate at a timed state's clocks, so none is read as discrete.
     // FR-125 instancing precedes every form check (FR-203 "Initial states
     // and instances"), these two included.
-    if request.claim.reads_clock() {
+    if request.claim.reads_clock() && !matches!(request.claim.form, ProbForm::MeanTime { .. }) {
         return instancing_stop(&request, cancel).unwrap_or_else(not_yet);
     }
     // The one reading of the route, and so of the time-lock search, per claim.
@@ -5473,34 +5566,15 @@ fn replay_timed_paths(
 /// The operation the product edge behind a produced step runs, if it runs one.
 /// A race's choice names a representative identity and its edge may only pass
 /// time (a drawn delay, a tie's delay), so the edge's own operation is read,
-/// never the choice's. A merged `FreeDelays` step is matched by any of its
-/// rows; every other step copies its edge's probability and draw.
+/// never the choice's. The step names its edge: the orders of a workload tie
+/// that meet in one state with one weight differ in nothing else.
+#[implements("FR-204-AC-38")]
 fn step_runs(
     product: &ProbProduct,
     from: crate::exact_probabilistic::ProbStateId,
     step: &crate::exact_probabilistic::ProducedStep,
 ) -> Option<fsl_eval::simulation::model::ScheduledIdentity> {
-    use crate::exact_probabilistic::ProductAction;
-    product
-        .outgoing(from)
-        .iter()
-        .filter(|edge| edge.to == step.to && edge.elapsed == step.elapsed)
-        .filter(|edge| match (&edge.choice, &step.action) {
-            (ProductAction::FreeDelays(edge), ProductAction::FreeDelays(rows)) => {
-                edge.iter().all(|row| rows.contains(row))
-            }
-            (choice, action) => {
-                choice == action
-                    && edge.probability == step.probability
-                    && match (&edge.draw, &step.draw) {
-                        (Some(left), Some(right)) => {
-                            fsl_eval::simulation::model::same_values(left, right)
-                        }
-                        (left, right) => left.is_none() && right.is_none(),
-                    }
-            }
-        })
-        .find_map(|edge| edge.action.clone())
+    product.outgoing(from).get(step.edge)?.action.clone()
 }
 
 /// The discrete model-state component of a timed product-state key.

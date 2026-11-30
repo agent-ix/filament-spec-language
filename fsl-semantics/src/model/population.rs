@@ -2158,7 +2158,7 @@ pub fn lookup(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use crate::model::domain_package_fixture::DomainPackageRefFixture as _;
     use ix_trace_rs::trace;

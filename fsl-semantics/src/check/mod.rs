@@ -80,6 +80,7 @@ mod checked_dispatch;
 mod claims;
 mod composition;
 mod dispatch_link;
+pub mod evaluator;
 pub mod footprint;
 mod guarantee;
 mod numeric_conversion;
@@ -7129,6 +7130,24 @@ impl PackageDeclarations {
                     None
                 }
             };
+        // FSpec FR-322 "Clock-reading predicate expression": each timed
+        // model lists the constraints the claims name on its clocks.
+        for claimed in lowering.claim_constraints() {
+            if !timed_models
+                .iter_mut()
+                .any(|model| model.add_claim_constraint(claimed))
+            {
+                refusals.push(SemanticCheckRefusal {
+                    location: root(Origin::Expression),
+                    cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
+                        filament_semantic_value::catalog::InternalFault::new(
+                            "S3",
+                            "clock-predicate-constraint-names-a-timed-clock",
+                        ),
+                    )))),
+                });
+            }
+        }
         // FR-447, FSpec FR-481: each checked hybrid model, then each claim
         // over one, after every function their terms may call.
         let mut lowered_hybrids = Vec::with_capacity(checked_hybrid_models.len());
@@ -11610,7 +11629,7 @@ fn register_protocol_sites(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use filament_exact::{Origin, Role};
     use ix_trace_rs::trace;

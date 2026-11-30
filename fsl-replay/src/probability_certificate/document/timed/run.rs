@@ -28,6 +28,8 @@ pub(super) struct RunSubject<'a, 'm, 's> {
     /// The checker graph's key scale, and its claim clock's bound there.
     pub(super) grid: u64,
     pub(super) bound: u64,
+    /// A time-window clock, when this path is priced by a window product.
+    pub(super) window_horizon: Option<u64>,
     /// A discrete-step measure, when this route checks one directly.
     pub(super) steps: Option<StepsWatch<'a>>,
 }
@@ -156,6 +158,7 @@ impl Keyed {
     /// member says it runs: a deadline clock never resets, an elapsed
     /// measure's starts at zero where the key first holds it. `None` for an
     /// elapsed clock the key has stopped holding.
+    #[implements("FR-204-AC-38")]
     fn claim_after(&self, before: Option<&Rational>, elapsed: &Rational) -> Option<ClaimClockAt> {
         if self.claim().is_none() {
             return Some(ClaimClockAt(None));
@@ -165,11 +168,13 @@ impl Keyed {
             ("deadline", _) => Some(ClaimClockAt(advanced)),
             ("elapsed", true) => Some(ClaimClockAt(Some(advanced.unwrap_or_else(zero)))),
             ("elapsed", false) if before.is_none() => Some(ClaimClockAt(None)),
+            ("window", true) => Some(ClaimClockAt(Some(advanced.unwrap_or_else(zero)))),
             _ => None,
         }
     }
 
     #[implements("FR-204-AC-30", "FR-204-AC-38")]
+    #[ix_trace_rs::string_edge]
     fn steps_phase(&self) -> Option<Phase> {
         let [kind, count, status] = self.monitor.as_ref()?.as_array()?.as_slice() else {
             return None;
@@ -282,6 +287,7 @@ fn schedules(
 
 /// What `step` states it does, when its choice, action, transition, draw,
 /// delay and post-key tail agree with each other as one product edge does.
+#[ix_trace_rs::string_edge]
 fn operations(
     subject: &RunSubject<'_, '_, '_>,
     step: &super::super::super::ProbabilityWitnessStep,
@@ -527,6 +533,22 @@ fn holds(
     let Some(reached_key) = key.as_ref().and_then(Keyed::read) else {
         return Ok(false);
     };
+    if let Some(horizon) = subject.window_horizon {
+        let Some(elapsed) = reached
+            .claim
+            .as_ref()
+            .and_then(|clock| time_units(clock, subject.grid))
+        else {
+            return Ok(false);
+        };
+        let Some(cap) = horizon.checked_add(1) else {
+            return Ok(false);
+        };
+        let window = json!(["window", horizon.to_string(), elapsed.min(cap).to_string()]);
+        return Ok(reached_key.members[..5] == post.members[..5]
+            && post.members.get(5) == Some(&window)
+            && reached_key.members[6] == post.members[6]);
+    }
     Ok(
         reached_key.members[..STATE_MEMBERS] == post.members[..STATE_MEMBERS]
             && (!subject.steps.is_some() || reached_key.monitor == post.monitor),
@@ -779,6 +801,29 @@ fn follow(
     Ok(matching)
 }
 
+/// Whether no execution is a run of both `left` and `right`: at some step both
+/// state an operation, transition or draw and the two differ. [`paths_run`]
+/// holds each stated one to the run's first operation at the step, so a path
+/// that tells itself apart by a value its run does not take is not a run. A
+/// value one path leaves out tells nothing apart, and the delay, the choice's
+/// spelling and the post-state do not.
+#[implements("FR-204-AC-38")]
+pub(super) fn apart(
+    left: &super::super::super::ProbabilityWitnessPath,
+    right: &super::super::super::ProbabilityWitnessPath,
+) -> bool {
+    fn differ<T>(left: &Option<T>, right: &Option<T>, same: impl Fn(&T, &T) -> bool) -> bool {
+        matches!((left, right), (Some(left), Some(right)) if !same(left, right))
+    }
+    left.steps.iter().zip(&right.steps).any(|(left, right)| {
+        differ(&left.action, &right.action, PartialEq::eq)
+            || differ(&left.transition, &right.transition, PartialEq::eq)
+            || differ(&left.draw, &right.draw, |left, right| {
+                same_values(left, right)
+            })
+    })
+}
+
 /// Whether every path of `witness` named by `kept` is a run of the subject
 /// with the delays it states, taking the operations and reaching the
 /// post-states its steps record. A delay the invariants or an operation's
@@ -812,7 +857,10 @@ pub(super) fn paths_run(
     };
     // A deadline clock starts at zero; an elapsed one only where the key
     // holds it.
-    let claim = (key.claim_kind() == Some("deadline") || key.claim_active()).then(zero);
+    let claim = (key.claim_kind() == Some("deadline")
+        || key.claim_kind() == Some("window")
+        || key.claim_active())
+    .then(zero);
     let first = Reached {
         discrete: discrete_of(subject.system, first.discrete(), cancel, meter)?,
         timed: first,

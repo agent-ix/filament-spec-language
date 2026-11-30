@@ -604,7 +604,7 @@ fn component_obligations<'m>(
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use std::collections::BTreeSet;
 
@@ -1005,7 +1005,7 @@ mod tests {
 /// self-recursive members, each its own refused component. Wall-clock, so
 /// `#[ignore]`d out of the default run; run with
 /// `cargo test --release -p fsl-semantics termination_scaling -- --ignored --nocapture`.
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod scaling {
     use super::*;
     use filament_semantic_value::location::ExpressionOwner as Origin;

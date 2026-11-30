@@ -520,11 +520,13 @@ fn row_3324_gap_hand() {
     assert_hand(&gap());
 }
 
+#[trace("FR-204-AC-26")]
 #[test]
 fn row_3324_gap_minimum_routes() {
     assert_routes(&gap().only(&["Min"]));
 }
 
+#[trace("FR-204-AC-26")]
 #[test]
 fn row_3324_gap_maximum_routes() {
     assert_routes(&gap().only(&["Max", "Half"]));

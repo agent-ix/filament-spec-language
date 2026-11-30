@@ -5,6 +5,7 @@ use filament_contract_model as ir;
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::serde_object::{deserialize_objects, from_object};
 use fsl_foundation::AccountingSetting;
+use ix_trace_rs::implements;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
@@ -105,6 +106,7 @@ const fn linked() -> CheckMode {
 
 /// FR-952: `"linked"` or `"kernel"`; any other value, a non-string or
 /// `null` included, refuses naming the member.
+#[implements("FR-952-AC-5")]
 #[ix_trace_rs::string_edge]
 fn check_mode<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<CheckMode, D::Error> {
     match serde_json::Value::deserialize(decoder)? {
@@ -268,6 +270,7 @@ pub(super) struct DefinitionReference {
     pub identity: String,
 }
 
+#[implements("FR-660-AC-4")]
 pub(super) fn extensions<'de, D: serde::Deserializer<'de>>(
     decoder: D,
 ) -> Result<Vec<Extension>, D::Error> {
@@ -904,6 +907,7 @@ fn deadline<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Option<u64>,
 /// configuration in the `TemporalBinding` `clock` wire form. A value that is
 /// not an object, a repeated name, an empty name and a member that is not a
 /// well-formed configuration each refuse, naming `clocks` or the member.
+#[implements("FR-640-AC-4")]
 fn clocks<'de, D: serde::Deserializer<'de>>(
     decoder: D,
 ) -> Result<fsl_replay::spine::RequestClocks, D::Error> {
@@ -979,6 +983,7 @@ fn optional_clocks<'de, D: serde::Deserializer<'de>>(
 
 /// Read a supplied `clocks` value exactly as the request member is read: the
 /// same object shape, repeated-name and configuration refusals.
+#[implements("FR-640-AC-13")]
 pub(super) fn read_clocks(
     raw: &RawValue,
 ) -> Result<fsl_replay::spine::RequestClocks, serde_json::Error> {

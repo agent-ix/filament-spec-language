@@ -8,10 +8,12 @@
 //! choice is an odometer, so a candidate is built and dropped one at a time
 //! and a product too large to hold is never materialized.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
@@ -23,7 +25,7 @@ use fsl_semantics::model::observation::{
     AdmissionUsage, AdmittedObservations, Observation, SelfKind,
 };
 use fsl_semantics::model::population::{decide_frame, FrameDecision, FrameObject, FrameStop};
-use fsl_semantics::model::state::{ModelState, StateField, StateObject};
+use fsl_semantics::model::state::{ModelState, StateField, StateObject, StateObjects};
 use ix_trace_rs::implements;
 use quire_canonical::Limits as CanonicalLimits;
 
@@ -454,7 +456,7 @@ pub(super) fn visit_operation(
             let application =
                 walk.system
                     .applications
-                    .get(&row.type_id())?
+                    .get(row.type_id())?
                     .iter()
                     .find(|application| {
                         &application.declaring == declaring && application.name == name
@@ -1020,18 +1022,18 @@ struct Slot {
 }
 
 /// One object of a candidate's object set.
-struct FrameMember {
-    population: DeclarationKey,
-    key: String,
-    type_key: DeclarationKey,
-    reference: ObjectReference,
+struct FrameMember<'r> {
+    population: &'r DeclarationKey,
+    key: &'r str,
+    type_key: &'r DeclarationKey,
+    reference: Cow<'r, ObjectReference>,
     created: bool,
 }
 
 /// One field a candidate chooses a value for.
 struct Dimension<'f> {
-    population: DeclarationKey,
-    key: String,
+    population: &'f DeclarationKey,
+    key: &'f str,
     field: &'f StateField,
     domain: Domain,
     allowed: Allowed,
@@ -1082,7 +1084,7 @@ type Evidence = Observation;
 
 /// The (population, object key, field) triples a frame lets an application
 /// write.
-type WritableFields = BTreeSet<(DeclarationKey, String, DeclarationKey)>;
+type WritableFields = BTreeMap<DeclarationKey, BTreeMap<String, BTreeSet<DeclarationKey>>>;
 
 /// What the frame decision found: the created and deleted objects, by
 /// population and key.
@@ -1109,6 +1111,7 @@ impl Run<'_, '_, '_> {
     /// The objects the frame lets this application delete: a type-wide
     /// `deletes` entry, `deletes self` for the receiver, and `deletes p` for
     /// the argument bound to `p`.
+    #[implements("FR-120-AC-3")]
     fn deletable(&self) -> Vec<&Row> {
         let system = self.walk.system;
         let effect = self.effect();
@@ -1117,10 +1120,9 @@ impl Run<'_, '_, '_> {
             .iter()
             .filter(|candidate| {
                 let by_type = effect.deletes.iter().any(|grant| {
-                    system
-                        .model
-                        .type_identity(grant)
-                        .is_some_and(|target| system.types.conforms(candidate.type_id(), target))
+                    system.model.type_identity(grant).is_some_and(|target| {
+                        system.types.conforms(candidate.type_id().clone(), target)
+                    })
                 });
                 let is_receiver = candidate.reference == self.row.reference;
                 let by_argument = self.args.iter().any(|(name, value)| {
@@ -1136,6 +1138,7 @@ impl Run<'_, '_, '_> {
     /// each with the non-abstract types a created object may have: a type
     /// that conforms to a `creates` entry and to a member type of the
     /// population (FR-120 "Post-states").
+    #[implements("FR-120-AC-3")]
     fn slots(&self) -> Vec<Slot> {
         let system = self.walk.system;
         let creatable = system.creatable_types(self.effect());
@@ -1167,7 +1170,7 @@ impl Run<'_, '_, '_> {
             }
             let used = self.walk.state.state().populations.get(population);
             for key in keys {
-                if used.is_some_and(|objects| objects.contains_key(key)) {
+                if used.is_some_and(|objects| objects.contains_key(key.as_str())) {
                     continue;
                 }
                 slots.push(Slot {
@@ -1344,6 +1347,7 @@ impl Run<'_, '_, '_> {
         Ok(successors.len() > initial)
     }
 
+    #[implements("FR-120-AC-1", "FR-120-AC-3", "FR-120-AC-6", "FR-120-AC-13")]
     fn generate_candidates(
         &self,
         budget: &mut CandidateCount,
@@ -1391,6 +1395,7 @@ impl Run<'_, '_, '_> {
     /// The post-state object set for one deletion and creation choice, and
     /// every assignment of values to the fields the frame lets the operation
     /// write.
+    #[implements("FR-120-AC-1", "FR-120-AC-3", "FR-120-AC-6", "FR-120-AC-13")]
     fn fields_of_choice(
         &self,
         deleted: &BTreeSet<(&DeclarationKey, &str)>,
@@ -1402,21 +1407,16 @@ impl Run<'_, '_, '_> {
     ) -> Result<bool, ExpansionStop> {
         let initial = successors.len();
         let system = self.walk.system;
-        let mut members: Vec<FrameMember> = Vec::new();
+        let mut members: Vec<FrameMember<'_>> = Vec::new();
         for row in &self.walk.rows {
             if deleted.contains(&(&row.population, row.key.as_str())) {
                 continue;
             }
-            let type_key = system
-                .model
-                .type_key(row.type_id())
-                .cloned()
-                .ok_or_else(|| stop(BROKEN))?;
             members.push(FrameMember {
-                population: row.population.clone(),
-                key: row.key.clone(),
-                type_key,
-                reference: row.reference.clone(),
+                population: &row.population,
+                key: &row.key,
+                type_key: &row.type_key,
+                reference: Cow::Borrowed(&row.reference),
                 created: false,
             });
         }
@@ -1427,17 +1427,16 @@ impl Run<'_, '_, '_> {
             let type_key = usize::try_from(position)
                 .ok()
                 .and_then(|position| slot.types.get(position))
-                .cloned()
                 .ok_or_else(|| stop(BROKEN))?;
             let reference = system
                 .model
-                .object_reference(&type_key, &slot.key)
+                .object_reference(type_key, &slot.key)
                 .map_err(|_| stop(BROKEN))?;
             members.push(FrameMember {
-                population: slot.population.clone(),
-                key: slot.key.clone(),
+                population: &slot.population,
+                key: &slot.key,
                 type_key,
-                reference,
+                reference: Cow::Owned(reference),
                 created: true,
             });
         }
@@ -1446,28 +1445,28 @@ impl Run<'_, '_, '_> {
         });
         let post_references: Vec<ObjectReference> = members
             .iter()
-            .map(|member| member.reference.clone())
+            .map(|member| member.reference.as_ref().clone())
             .collect();
 
         let mut dimensions = Vec::new();
         let mut enumerated = false;
         for member in &members {
-            let Some(fields) = system.fields.get(&member.type_key) else {
+            let Some(fields) = system.fields.get(member.type_key) else {
                 return Err(stop(BROKEN));
             };
             for field in fields {
                 if !member.created
-                    && !plan.writable.contains(&(
-                        member.population.clone(),
-                        member.key.clone(),
-                        field.key.clone(),
-                    ))
+                    && !plan
+                        .writable
+                        .get(member.population)
+                        .and_then(|objects| objects.get(member.key))
+                        .is_some_and(|fields| fields.contains(&field.key))
                 {
                     continue;
                 }
                 let domain = self
                     .walk
-                    .field_domain(&member.type_key, field, &post_references)
+                    .field_domain(member.type_key, field, &post_references)
                     .or_else(|| {
                         let targets = plan.narrowing?.get(&field.name)?;
                         let [Some(Value::Float(target))] = targets.equations.as_slice() else {
@@ -1489,7 +1488,7 @@ impl Run<'_, '_, '_> {
                     Some(targets)
                         if !member.created
                             && !field.optional
-                            && member.reference == self.row.reference =>
+                            && member.reference.as_ref() == &self.row.reference =>
                     {
                         Allowed::of(&domain, targets)
                     }
@@ -1497,8 +1496,8 @@ impl Run<'_, '_, '_> {
                 };
                 enumerated |= allowed.is_none();
                 dimensions.push(Dimension {
-                    population: member.population.clone(),
-                    key: member.key.clone(),
+                    population: member.population,
+                    key: member.key,
                     field,
                     domain,
                     allowed: allowed.unwrap_or(Allowed::All),
@@ -1523,7 +1522,7 @@ impl Run<'_, '_, '_> {
                     .filter(|(_, choice)| **choice != 0)
                     .map(|(slot, _)| &slot.population),
             )
-            .chain(dimensions.iter().map(|dimension| &dimension.population))
+            .chain(dimensions.iter().map(|dimension| dimension.population))
             .collect();
         let mut values = Odometer::new(dimensions.iter().map(Dimension::radix).collect());
         while let Some(digits) = values.next_digits() {
@@ -1555,10 +1554,11 @@ impl Run<'_, '_, '_> {
     }
 
     /// The candidate state one choice describes.
+    #[implements("FR-120-AC-3", "FR-120-AC-11")]
     fn build(
         &self,
         deleted: &BTreeSet<(&DeclarationKey, &str)>,
-        members: &[FrameMember],
+        members: &[FrameMember<'_>],
         slots: &[Slot],
         created: &[u128],
         dimensions: &[Dimension<'_>],
@@ -1568,7 +1568,7 @@ impl Run<'_, '_, '_> {
         let mut populations = state.populations.clone();
         for (population, key) in deleted {
             if let Some(objects) = populations.get_mut(*population) {
-                objects.remove(*key);
+                Arc::make_mut(objects).remove(*key);
             }
         }
         for (slot, choice) in slots.iter().zip(created) {
@@ -1578,25 +1578,25 @@ impl Run<'_, '_, '_> {
             let member = members
                 .iter()
                 .find(|member| {
-                    member.created && member.population == slot.population && member.key == slot.key
+                    member.created
+                        && member.population == &slot.population
+                        && member.key == slot.key
                 })
                 .ok_or_else(|| stop(BROKEN))?;
-            populations
-                .entry(slot.population.clone())
-                .or_default()
-                .insert(
-                    slot.key.clone(),
-                    StateObject {
-                        type_identity: member.type_key.clone(),
-                        fields: BTreeMap::new(),
-                    },
-                );
+            Arc::make_mut(populations.entry(slot.population.clone()).or_default()).insert(
+                Arc::<str>::from(slot.key.as_str()),
+                Arc::new(StateObject {
+                    type_identity: member.type_key.clone(),
+                    fields: BTreeMap::new(),
+                }),
+            );
         }
         for (dimension, digit) in dimensions.iter().zip(digits) {
             let value = dimension.value(*digit).ok_or_else(|| stop(BROKEN))?;
             let object = populations
-                .get_mut(&dimension.population)
-                .and_then(|objects| objects.get_mut(&dimension.key))
+                .get_mut(dimension.population)
+                .and_then(|objects| Arc::make_mut(objects).get_mut(dimension.key))
+                .map(Arc::make_mut)
                 .ok_or_else(|| stop(BROKEN))?;
             match value {
                 Some(value) => {
@@ -1653,11 +1653,19 @@ impl Run<'_, '_, '_> {
             deleted: Vec::new(),
         };
         for population in populations {
-            let before = pre.populations.get(population).unwrap_or(&empty);
+            let before = pre
+                .populations
+                .get(population)
+                .map(Arc::as_ref)
+                .unwrap_or(&empty);
             let decided = if touched.is_some_and(|touched| !touched.contains(population)) {
                 self.unchanged(population, before)?
             } else {
-                let after = candidate.populations.get(population).unwrap_or(&empty);
+                let after = candidate
+                    .populations
+                    .get(population)
+                    .map(Arc::as_ref)
+                    .unwrap_or(&empty);
                 self.decide_population(population, before, after)?
             };
             match decided {
@@ -1680,7 +1688,7 @@ impl Run<'_, '_, '_> {
     fn unchanged(
         &self,
         population: &DeclarationKey,
-        before: &BTreeMap<String, StateObject>,
+        before: &StateObjects,
     ) -> Result<PopulationDecided, ExpansionStop> {
         let key = (self.references.clone(), population.clone());
         if let Some(decided) = self.frames.unchanged.borrow().get(&key) {
@@ -1698,19 +1706,19 @@ impl Run<'_, '_, '_> {
     fn decide_population(
         &self,
         population: &DeclarationKey,
-        before: &BTreeMap<String, StateObject>,
-        after: &BTreeMap<String, StateObject>,
+        before: &StateObjects,
+        after: &StateObjects,
     ) -> Result<PopulationDecided, ExpansionStop> {
         let system = self.walk.system;
         let created: Vec<String> = after
             .keys()
             .filter(|key| !before.contains_key(*key))
-            .cloned()
+            .map(|key| key.to_string())
             .collect();
         let deleted: Vec<String> = before
             .keys()
             .filter(|key| !after.contains_key(*key))
-            .cloned()
+            .map(|key| key.to_string())
             .collect();
         let arguments: Vec<(String, String)> = self
             .args
@@ -1778,22 +1786,20 @@ impl Run<'_, '_, '_> {
     /// Every (population, object, field) the frame lets this application
     /// write, decided by [`decide_frame`] alone: a probe state changes that
     /// one field, and the frame decision accepts or refuses it.
+    #[implements("FR-120-AC-1", "FR-120-AC-3")]
     fn writable_fields(&self) -> Result<WritableFields, ExpansionStop> {
         let system = self.walk.system;
         let pre = self.walk.state.state();
         let references = self.walk.references();
-        let mut writable = BTreeSet::new();
+        let mut writable: WritableFields = BTreeMap::new();
         for row in &self.walk.rows {
-            let type_key = system
-                .model
-                .type_key(row.type_id())
-                .ok_or_else(|| stop(BROKEN))?;
+            let type_key = &row.type_key;
             let fields = system.fields.get(type_key).ok_or_else(|| stop(BROKEN))?;
             for field in fields {
                 let current = pre
                     .populations
                     .get(&row.population)
-                    .and_then(|objects| objects.get(&row.key))
+                    .and_then(|objects| objects.get(row.key.as_str()))
                     .and_then(|object| object.fields.get(&field.key));
                 // A field with no finite domain is writable only when the
                 // frame accepts a direct float probe; solved candidates still
@@ -1829,7 +1835,10 @@ impl Run<'_, '_, '_> {
                     .get(&row.population)
                     .cloned()
                     .ok_or_else(|| stop(BROKEN))?;
-                let object = objects.get_mut(&row.key).ok_or_else(|| stop(BROKEN))?;
+                let object = Arc::make_mut(&mut objects)
+                    .get_mut(row.key.as_str())
+                    .map(Arc::make_mut)
+                    .ok_or_else(|| stop(BROKEN))?;
                 match different {
                     Some(value) => {
                         object.fields.insert(field.key.clone(), value);
@@ -1844,7 +1853,12 @@ impl Run<'_, '_, '_> {
                 };
                 let touched = BTreeSet::from([&row.population]);
                 if self.decide_touched(&probe, Some(&touched))?.is_ok() {
-                    writable.insert((row.population.clone(), row.key.clone(), field.key.clone()));
+                    writable
+                        .entry(row.population.clone())
+                        .or_default()
+                        .entry(row.key.clone())
+                        .or_default()
+                        .insert(field.key.clone());
                 }
             }
         }
@@ -1887,7 +1901,7 @@ impl Run<'_, '_, '_> {
 
         let mut changed: Vec<FieldChange> = Vec::new();
         for (population, objects) in &pre.populations {
-            for (key, before) in objects {
+            for (key, before) in objects.iter() {
                 let Some(after) = candidate
                     .populations
                     .get(population)
@@ -2091,20 +2105,13 @@ impl Run<'_, '_, '_> {
                 }
                 let field_key = system
                     .fields
-                    .get(
-                        system
-                            .model
-                            .type_key(self.row.type_id())
-                            .ok_or_else(|| stop(BROKEN))?,
-                    )
+                    .get(&self.row.type_key)
                     .and_then(|fields| fields.iter().find(|field| field.name == write.field()))
                     .map(|field| field.key.clone())
                     .ok_or_else(|| stop(BROKEN))?;
                 let (value, _) = self.computed(&candidate, delta, info, write)?;
                 let mut next = candidate.clone();
-                next.populations
-                    .get_mut(&self.row.population)
-                    .and_then(|objects| objects.get_mut(&self.row.key))
+                next.object_mut(&self.row.population, &self.row.key)
                     .ok_or_else(|| stop(BROKEN))?
                     .fields
                     .insert(field_key, value.clone());
@@ -2154,9 +2161,8 @@ impl Run<'_, '_, '_> {
                 let Some(field) = self
                     .walk
                     .system
-                    .model
-                    .type_key(row.type_id())
-                    .and_then(|key| self.walk.system.fields.get(key))
+                    .fields
+                    .get(&row.type_key)
                     .and_then(|fields| fields.iter().find(|field| field.name == change.field))
                 else {
                     derivable = false;
@@ -2169,7 +2175,7 @@ impl Run<'_, '_, '_> {
                 let slot = candidate
                     .populations
                     .get(&row.population)
-                    .and_then(|objects| objects.get(&row.key))
+                    .and_then(|objects| objects.get(row.key.as_str()))
                     .and_then(|object| object.fields.get(&field.key))
                     .cloned()
                     .map(FieldValue::Present)
@@ -2522,11 +2528,11 @@ fn retain_outcome(walk: &Walk<'_, '_>, next: &Applied) -> Result<(), ExpansionSt
 }
 
 /// `objects` as the frame decision reads them.
-fn frame_objects(objects: &BTreeMap<String, StateObject>) -> Vec<FrameObject<'_, &Value>> {
+fn frame_objects(objects: &StateObjects) -> Vec<FrameObject<'_, &Value>> {
     objects
         .iter()
         .map(|(key, object)| FrameObject {
-            object: key.as_str(),
+            object: key.as_ref(),
             type_identity: object.type_identity.clone(),
             fields: object
                 .fields
@@ -2539,13 +2545,18 @@ fn frame_objects(objects: &BTreeMap<String, StateObject>) -> Vec<FrameObject<'_,
 
 /// Whether candidate references name present objects or declared clock places
 /// owned by those objects. The frame decision still checks each field's type.
+#[implements("FR-120-AC-3")]
 fn is_closed(
     candidate: &ModelState,
     references: &[ObjectReference],
     system: &ModelSystem<'_>,
 ) -> Result<bool, ExpansionStop> {
     let mut named = Vec::new();
-    for object in candidate.populations.values().flat_map(BTreeMap::values) {
+    for object in candidate
+        .populations
+        .values()
+        .flat_map(|objects| objects.values())
+    {
         for value in object.fields.values() {
             collect_references(value, &mut named)?;
         }

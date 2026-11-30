@@ -835,7 +835,7 @@ fn resolve_literal(
             for (key, objects) in &state.state().populations {
                 prep.work(1)?;
                 if prep.declaration_equal(key, &population.key)? {
-                    for (key, candidate) in objects {
+                    for (key, candidate) in objects.iter() {
                         prep.work(1)?;
                         if prep.text_equal(key, text)? {
                             object = Some(candidate);

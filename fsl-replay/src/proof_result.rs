@@ -208,16 +208,13 @@ pub enum Extremum {
 
 /// Spell an entry's binding as the FR-181 reference a counterexample's
 /// `binding` is written as (FR-741 "Binding"), or null.
-#[implements("FR-125-AC-9")]
+#[implements("FR-125-AC-9", "FR-1042-AC-11", "FR-267-AC-32")]
 fn written_binding<S: serde::Serializer>(
     reference: &Option<ObjectReference>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
-    let Some(reference) = reference else {
-        return serializer.serialize_none();
-    };
-    fsl_eval::simulation::model::value_json(&filament_exact::Value::Reference(reference.clone()))
-        .ok_or_else(|| serde::ser::Error::custom("an object reference has no canonical form"))?
+    crate::outcome::binding_wire(reference.as_ref())
+        .map_err(serde::ser::Error::custom)?
         .serialize(serializer)
 }
 
@@ -4451,6 +4448,41 @@ mod tests {
         });
         assert_eq!(json["upper"], "infinity");
         assert_eq!(json["exploration"], "partial");
+    }
+
+    #[trace("FR-1042-AC-11", "FR-125-AC-9", "FR-267-AC-32")]
+    #[test]
+    fn exact_entry_bindings_use_the_actual_typed_reference_wire_form() {
+        let reference = |identity| {
+            ObjectReference::new(
+                crate::fixture_universe(1),
+                crate::fixture_effective(2),
+                filament_exact::ObjectId::new(identity).unwrap(),
+            )
+        };
+        let mut entry = ExactEntry {
+            initial: 0,
+            binding: Some(reference("m")),
+            instance: Some(reference("é")),
+            value: ExactOrBounds::Bounds {
+                lower: ExactRational::new(Rational::from_integer(1_i64.into())),
+                upper: ExactBound::Infinity,
+            },
+            extremum: Some(Extremum::Min),
+        };
+        let written = serde_json::to_value(&entry).unwrap();
+        assert_eq!(written["binding"]["identity"], "6d");
+        assert_eq!(written["instance"]["identity"], "c3a9");
+        for member in ["binding", "instance"] {
+            assert_eq!(written[member]["type"], "reference");
+            assert!(!written[member]["universe"].is_null());
+            assert!(!written[member]["object_type"].is_null());
+        }
+        entry.binding = None;
+        entry.instance = None;
+        let unbound = serde_json::to_value(&entry).unwrap();
+        assert!(unbound["binding"].is_null());
+        assert!(unbound["instance"].is_null());
     }
 }
 

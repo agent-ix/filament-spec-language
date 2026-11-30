@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use filament_exact::Cancel;
 
 use crate::fairness::error::{charge, FairnessError};
-use crate::fairness::graph::{Edge, EdgeLabel, Graph, Identity, Vertex};
+use crate::fairness::graph::{Edge, EdgeLabel, GraphView, Identity, Vertex};
 
 /// One strongly connected component.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -115,7 +115,7 @@ impl Walk {
 /// [`FairnessError::UnknownVertex`] when `within` names a vertex not in the
 /// graph; [`FairnessError::Cancelled`] when `cancel` is cancelled.
 pub fn components(
-    graph: &Graph,
+    graph: &impl GraphView,
     within: &BTreeSet<Vertex>,
     cancel: &Cancel,
 ) -> Result<Vec<Component>, FairnessError> {
@@ -134,14 +134,16 @@ pub fn is_live(edge: &Edge, removed: &BTreeSet<Identity>) -> bool {
 /// [`components`] of the subgraph induced by `within` with every edge that
 /// takes one of `removed` left out.
 pub(crate) fn live_components(
-    graph: &Graph,
+    graph: &impl GraphView,
     within: &BTreeSet<Vertex>,
     removed: &BTreeSet<Identity>,
     cancel: &Cancel,
 ) -> Result<Vec<Component>, FairnessError> {
     charge(cancel)?;
     for vertex in within {
-        graph.require_vertex(*vertex)?;
+        if !graph.contains_vertex(*vertex) {
+            return Err(FairnessError::UnknownVertex { vertex: *vertex });
+        }
     }
     let mut walk = Walk::new(graph.vertex_count());
     let mut found: Vec<Vec<usize>> = Vec::new();
@@ -151,13 +153,11 @@ pub(crate) fn live_components(
         }
         charge(cancel)?;
         walk.open(root.index());
-        let mut frames: Vec<(usize, usize)> = vec![(root.index(), 0)];
-        while let Some(&(vertex, position)) = frames.last() {
-            if let Some(edge) = graph.edges_from(Vertex::new(vertex)).get(position) {
-                if let Some(frame) = frames.last_mut() {
-                    frame.1 = position.saturating_add(1);
-                }
-                if !within.contains(&edge.target) || !is_live(edge, removed) {
+        let mut frames = vec![(root.index(), graph.edges_from(Vertex::new(root.index())))];
+        while let Some((vertex, edges)) = frames.last_mut() {
+            let vertex = *vertex;
+            if let Some(edge) = edges.next() {
+                if !within.contains(&edge.target) || !is_live(&edge, removed) {
                     continue;
                 }
                 let target = edge.target.index();
@@ -166,12 +166,12 @@ pub(crate) fn live_components(
                 } else {
                     charge(cancel)?;
                     walk.open(target);
-                    frames.push((target, 0));
+                    frames.push((target, graph.edges_from(Vertex::new(target))));
                 }
             } else {
                 frames.pop();
-                if let Some(&(parent, _)) = frames.last() {
-                    walk.finish_child(parent, vertex);
+                if let Some((parent, _)) = frames.last() {
+                    walk.finish_child(*parent, vertex);
                 }
                 if let Some(members) = walk.pop_component(vertex) {
                     found.push(members);
@@ -187,13 +187,16 @@ pub(crate) fn live_components(
 }
 
 /// The component holding `members`, ascending.
-fn component_of(graph: &Graph, members: &[usize], removed: &BTreeSet<Identity>) -> Component {
+fn component_of(
+    graph: &impl GraphView,
+    members: &[usize],
+    removed: &BTreeSet<Identity>,
+) -> Component {
     let set: BTreeSet<usize> = members.iter().copied().collect();
     let has_edge = members.iter().any(|member| {
         graph
             .edges_from(Vertex::new(*member))
-            .iter()
-            .any(|edge| set.contains(&edge.target.index()) && is_live(edge, removed))
+            .any(|edge| set.contains(&edge.target.index()) && is_live(&edge, removed))
     });
     Component {
         vertices: members.iter().copied().map(Vertex::new).collect(),

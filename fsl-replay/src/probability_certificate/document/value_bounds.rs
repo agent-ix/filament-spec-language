@@ -225,6 +225,7 @@ fn read_policy_hints(
 }
 
 #[implements("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+#[implements("FR-1042-AC-11", "FR-201-AC-81")]
 fn read_wrapper_projection(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -294,10 +295,13 @@ fn read_wrapper_projection(
         .as_str()
         .ok_or(ProbabilityDocumentError::MalformedMember("objective"))?;
     let wrapper = WrapperProfile::from_name(profile);
-    let policy = root
-        .get("policy")
-        .map(|value| read_policy_hints(value, limits, cancel))
-        .transpose()?;
+    let policy = if wrapper == Some(WrapperProfile::Timed) {
+        None
+    } else {
+        root.get("policy")
+            .map(|value| read_policy_hints(value, limits, cancel))
+            .transpose()?
+    };
     let mut fair = false;
     let mut reward = false;
 
@@ -368,6 +372,15 @@ fn read_wrapper_projection(
             objective.pointer("/timed/form").and_then(Value::as_str) == Some("elapsed-quantile");
         if quantile && side == SubsystemBoundKind::Upper {
             return Err(ProbabilityDocumentError::Unsupported);
+        }
+        if side == SubsystemBoundKind::Lower
+            && objective.pointer("/timed/form").and_then(Value::as_str) == Some("expected-elapsed")
+            && objective.get("optimization").and_then(Value::as_str) == Some("minimum")
+        {
+            if root.contains_key("ranking") {
+                return Err(ProbabilityDocumentError::MalformedMember("ranking"));
+            }
+            root.insert("ranking".into(), json!([]));
         }
     }
 
@@ -505,6 +518,7 @@ fn side_of(kind: &str) -> Option<SubsystemBoundKind> {
 /// `policy` member is removed from the exact document and returned unchecked
 /// for the base's checker to resolve.
 #[implements("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+#[implements("FR-1042-AC-11", "FR-201-AC-81")]
 pub(super) fn unwrap(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -629,6 +643,16 @@ pub(super) fn unwrap(
                 == Some("elapsed-quantile");
             if quantile && side == SubsystemBoundKind::Upper {
                 return Ok(None);
+            }
+            let minimum_mean = root.get("objective").is_some_and(|objective| {
+                objective.pointer("/timed/form").and_then(Value::as_str) == Some("expected-elapsed")
+                    && objective.get("optimization").and_then(Value::as_str) == Some("minimum")
+            });
+            if minimum_mean && side == SubsystemBoundKind::Lower {
+                if root.contains_key("ranking") {
+                    return Err(ProbabilityDocumentError::MalformedMember("ranking"));
+                }
+                root.insert("ranking".into(), json!([]));
             }
         }
         _ => return Ok(None),

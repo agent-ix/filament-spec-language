@@ -21,6 +21,7 @@
 //!   every argument vector.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value};
@@ -114,7 +115,7 @@ impl Dimension {
 
 /// The field assignments of one membership choice.
 struct Fields {
-    objects: BTreeMap<DeclarationKey, BTreeMap<String, StateObject>>,
+    objects: BTreeMap<DeclarationKey, Arc<fsl_semantics::model::state::StateObjects>>,
     dimensions: Vec<Dimension>,
     values: Odometer,
 }
@@ -154,7 +155,8 @@ impl DeclaredStates<'_, '_> {
     /// The objects and field dimensions of one membership choice.
     fn fields_of(&self, membership: &[u128]) -> Result<Fields, ExpansionStop> {
         let system = self.system;
-        let mut objects: BTreeMap<DeclarationKey, BTreeMap<String, StateObject>> = BTreeMap::new();
+        let mut objects: BTreeMap<DeclarationKey, Arc<fsl_semantics::model::state::StateObjects>> =
+            BTreeMap::new();
         let mut present = Vec::new();
         for (slot, choice) in self.slots.iter().zip(membership) {
             let Some(position) = choice.checked_sub(1) else {
@@ -169,12 +171,12 @@ impl DeclaredStates<'_, '_> {
                 .model
                 .object_reference(&type_key, &slot.key)
                 .map_err(|_| broken())?;
-            objects.entry(slot.population.clone()).or_default().insert(
-                slot.key.clone(),
-                StateObject {
+            Arc::make_mut(objects.entry(slot.population.clone()).or_default()).insert(
+                Arc::<str>::from(slot.key.as_str()),
+                Arc::new(StateObject {
                     type_identity: type_key.clone(),
                     fields: BTreeMap::new(),
-                },
+                }),
             );
             present.push((slot, type_key, reference));
         }
@@ -214,7 +216,8 @@ impl DeclaredStates<'_, '_> {
             let value = dimension.value(*digit).ok_or_else(broken)?;
             let object = populations
                 .get_mut(&dimension.population)
-                .and_then(|objects| objects.get_mut(&dimension.key))
+                .and_then(|objects| Arc::make_mut(objects).get_mut(dimension.key.as_str()))
+                .map(Arc::make_mut)
                 .ok_or_else(broken)?;
             if let Some(value) = value {
                 object.fields.insert(dimension.field.clone(), value);
@@ -604,7 +607,8 @@ impl<'a> ModelSystem<'a> {
                 continue;
             };
             if walk
-                .applicable(std::slice::from_ref(info), row, declaring.clone(), name)
+                .selected(row, application, |identity| identity == info.identity)
+                .preconditions
                 .is_empty()
             {
                 continue;

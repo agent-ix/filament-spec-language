@@ -108,9 +108,13 @@ impl ClockPlace {
         state: &'s ModelState,
     ) -> Option<&'s fsl_semantics::model::state::StateObject> {
         let key = self.object.object().as_str();
-        self.populations
-            .iter()
-            .find_map(|population| state.populations.get(population)?.get(key))
+        self.populations.iter().find_map(|population| {
+            state
+                .populations
+                .get(population)?
+                .get(key)
+                .map(std::sync::Arc::as_ref)
+        })
     }
 
     /// The slot of each collection on the clock's path, outermost first.
@@ -1691,7 +1695,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                             .iter()
                             .filter(move |(_, object)| object.type_identity == *type_key)
                             .map(move |(key, _)| {
-                                (population.clone(), key.clone(), field.key.clone(), *min)
+                                (population.clone(), key.to_string(), field.key.clone(), *min)
                             })
                     })
             })
@@ -1702,12 +1706,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let grown = |added: &[u64]| {
             let mut next = state.clone();
             for ((population, key, field, min), extra) in holders.iter().zip(added) {
-                let Some(object) = next
-                    .state_mut()
-                    .populations
-                    .get_mut(population)
-                    .and_then(|objects| objects.get_mut(key))
-                else {
+                let Some(object) = next.state_mut().object_mut(population, key) else {
                     continue;
                 };
                 object.fields.insert(
@@ -3058,7 +3057,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             let reference = model
                 .object_reference(&stored.type_identity, object.object().as_str())
                 .ok()?;
-            (reference.universe() == object.universe()).then_some(stored)
+            (reference.universe() == object.universe()).then_some(stored.as_ref())
         })
     }
 

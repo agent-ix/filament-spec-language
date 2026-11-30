@@ -597,18 +597,36 @@ fn reward_node(
     })
 }
 
+/// The key `key` has now: the timed writer gives a `clock_constraint`, the
+/// `clock_predicate` holding it and the claim naming that one new ids after
+/// S3 keyed them (`renamed`, oldest first).
+fn current_key<'k>(renamed: &'k [(NodeKey, NodeKey)], key: &'k NodeKey) -> &'k NodeKey {
+    renamed.iter().fold(
+        key,
+        |current, (old, new)| {
+            if current == old {
+                new
+            } else {
+                current
+            }
+        },
+    )
+}
+
 /// The term of `statement` in a claim body: a text as a text literal, a
 /// reference as a reference to its emitted node, an exact value as a literal of
-/// its type node. `None` when a node it names is not emitted.
+/// its type node. A referenced node is named by its current id
+/// ([`current_key`]). `None` when a node it names is not emitted.
 #[ix_trace_rs::string_edge]
 fn statement_term(
     ids: &StructuralIds,
     nodes: &[CheckedSemanticNodeV2],
     text: &CheckedNodeId,
+    renamed: &[(NodeKey, NodeKey)],
     statement: &Statement,
 ) -> Option<Result<CheckedTerm, EmitRefusal>> {
     let emitted = |key: &NodeKey| {
-        let id = node_id(ids, key);
+        let id = node_id(ids, current_key(renamed, key));
         nodes.iter().any(|node| node.node_id == id).then_some(id)
     };
     Some(match statement {
@@ -629,7 +647,7 @@ fn statement_term(
         Statement::Aggregate(members) => {
             let mut written = Vec::with_capacity(members.len());
             for (name, value) in members {
-                match statement_term(ids, nodes, text, value)? {
+                match statement_term(ids, nodes, text, renamed, value)? {
                     Ok(value) => written.push(claim_binding(name, value)),
                     Err(refusal) => return Some(Err(refusal)),
                 }
@@ -642,7 +660,8 @@ fn statement_term(
 /// FSpec FR-640 "Probabilistic claim node": write the body of each claim node
 /// S3 keyed, the five bindings `subject`, `scheduler`, `reward`,
 /// `distributions` and `delays`, referencing the nodes the claim's path holds.
-/// Neither a table nor a sidecar row carries what a claim reads.
+/// Neither a table nor a sidecar row carries what a claim reads. `renamed`
+/// holds the ids the timed writer changed ([`current_key`]).
 ///
 /// # Errors
 ///
@@ -651,6 +670,7 @@ fn statement_term(
 pub(super) fn write_claim_bodies(
     ids: &StructuralIds,
     graph: &CheckedGraph,
+    renamed: &[(NodeKey, NodeKey)],
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
 ) -> Result<(), EmitRefusal> {
@@ -667,7 +687,7 @@ pub(super) fn write_claim_bodies(
         };
         let claim_id = claim
             .occurrence()
-            .map(|occurrence| node_id(ids, occurrence.node()))
+            .map(|occurrence| node_id(ids, current_key(renamed, occurrence.node())))
             .ok_or_else(unkeyed)?;
         let reads = claim.reads(package, model, &rewards);
         match &reads.fault {
@@ -707,7 +727,7 @@ pub(super) fn write_claim_bodies(
         let scheduler = match &reads.scheduler {
             Some(SchedulerRead::Workload(workload)) => {
                 let workload_id =
-                    emitted(&workload).ok_or_else(|| EmitRefusal::UnresolvedClaimWorkload {
+                    emitted(workload).ok_or_else(|| EmitRefusal::UnresolvedClaimWorkload {
                         claim: claim.name.clone(),
                         workload: match &claim.scheduler {
                             ProbScheduler::Workload(name) => name.clone(),
@@ -741,7 +761,7 @@ pub(super) fn write_claim_bodies(
         let statement = claim.statement().ok_or_else(unkeyed)?;
         let CheckedTerm::Aggregate {
             members: stated, ..
-        } = statement_term(ids, nodes, &text, statement).ok_or_else(missing)??
+        } = statement_term(ids, nodes, &text, renamed, statement).ok_or_else(missing)??
         else {
             return Err(EmitRefusal::SourceMapInvariant);
         };
