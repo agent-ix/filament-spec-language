@@ -6,6 +6,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Condvar, Mutex};
+use std::{collections::HashMap, thread::ThreadId};
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Cancel, Integer, Rational, Value};
@@ -1051,6 +1052,51 @@ fn model_route_overlaps_four_owned_sample_evaluators() {
         maximum.load(Ordering::SeqCst),
         4,
         "all requested model workers overlap"
+    );
+}
+
+/// FR-191-AC-8: parallel model workers are reused across ordered sample batches.
+#[trace("FR-191-AC-8", "TC-1417")]
+#[test]
+fn parallel_model_workers_are_reused_across_sample_batches() {
+    let world = service();
+    let starts_by_worker = Arc::new(Mutex::new(HashMap::<ThreadId, usize>::new()));
+    let observed_starts = Arc::clone(&starts_by_worker);
+    let outcome = fsl_analyze::statistical::check_statistical_with_worker_observer(
+        StatisticalRequest {
+            subject: world.subject(),
+            claim: world.claim("P95"),
+            method: StatisticalMethod::Sprt,
+            seed: 7,
+            workers: 4,
+            sampler: sampler(),
+            limits: StatisticalLimits {
+                max_samples: 100,
+                ..StatisticalLimits::default()
+            },
+            max_witnesses: 0,
+            symmetry: Vec::new(),
+            timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+        },
+        &Cancel::new(),
+        move |_, event| {
+            if matches!(event, fsl_analyze::statistical::ModelSampleEvent::Started) {
+                let mut starts = observed_starts.lock().expect("sample observer lock");
+                *starts.entry(std::thread::current().id()).or_default() += 1;
+            }
+        },
+    )
+    .expect("the four-worker model run is admitted");
+
+    assert!(matches!(
+        outcome,
+        StatisticalOutcome::Completed(_) | StatisticalOutcome::Stopped { .. }
+    ));
+    let starts = starts_by_worker.lock().expect("sample observer lock");
+    assert_eq!(starts.len(), 4, "all four persistent workers sampled");
+    assert!(
+        starts.values().any(|count| *count > 1),
+        "at least one worker must handle samples from multiple batches: {starts:?}"
     );
 }
 
