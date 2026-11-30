@@ -27,7 +27,11 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 use std::collections::BTreeSet;
 
-const MODEL: &[u8] = include_bytes!("../../../tests/fixtures/fr400-ac8-model.semantic-ir.json");
+const MODEL: &[u8] = include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json");
+/// FR-400-AC-8's fixture model: `MODEL` with the `Gadget::reprice` operation
+/// its dispatch table links.
+const FR400_AC8_MODEL: &[u8] =
+    include_bytes!("../../../tests/fixtures/fr400-ac8-model.semantic-ir.json");
 
 mod acceptance;
 mod behavior_boundaries;
@@ -74,10 +78,6 @@ fn package() -> CheckedPackage {
 }
 
 fn package_from_source(source: &str) -> CheckedPackage {
-    package_from_source_with_mode(source, CheckMode::Linked)
-}
-
-fn package_from_source_with_mode(source: &str, mode: CheckMode) -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
@@ -92,6 +92,45 @@ fn package_from_source_with_mode(source: &str, mode: CheckMode) -> CheckedPackag
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
         &fsl_semantics::model::intake::package_input([MODEL]).unwrap(),
+        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+    )
+    .expect("I1 admits the model");
+    CheckedPackage::link(
+        PackageDeclarations::assemble(
+            parsed.source().reference().clone(),
+            "fixture".to_owned(),
+            unit,
+            models,
+            Vec::new(),
+        )
+        .expect("the unit assembles")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
+        .expect("the package checks"),
+    )
+}
+
+/// FR-400-AC-8's fixture package: `source` declares the `Reprice` body that
+/// `FR400_AC8_MODEL`'s `Gadget::reprice` dispatches to, so the package holds a
+/// function, a dispatch table, a model selection, a state clause and a protocol.
+fn fr400_ac8_package(source: &str, mode: CheckMode) -> CheckedPackage {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
+        fsl_foundation::SourceIdentity::new("a", "u"),
+        "unit.native",
+        source.as_bytes(),
+        fsl_cst::Limits::default(),
+    )
+    .expect("S1 reads the unit");
+    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+    let models = fsl_semantics::model::intake::admit_unit(
+        &unit.selections().models,
+        &fsl_semantics::model::intake::package_input([FR400_AC8_MODEL]).unwrap(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
     .expect("I1 admits the model");
@@ -535,13 +574,13 @@ fn evaluator_checked_ownership_preserves_package_facts_and_refusal() {
            total: Int[0, 9];\n\
            operation size(): Integer;\n\
          }}\n\
-         function Reprice using v(): Boolean pure {{ true }}\n\
          body Size using m on Order::size() {{ 7 }}\n\
          invariant Nonnegative using v on Order at current {{ self.total >= 0 }}\n\
-         function narrow using v(x: Integer): Int[0, 9] pure {{ convert<Int[0, 9]>(x) }}\n",
+         function narrow using v(x: Integer): Int[0, 9] pure {{ convert<Int[0, 9]>(x) }}\n\
+         function Reprice using v(): Boolean pure {{ true }}\n",
         header,
     );
-    let package = package_from_source_with_mode(&source, CheckMode::Kernel);
+    let package = fr400_ac8_package(&source, CheckMode::Kernel);
     let fixture_facts = fr400_ac8_fixture_facts(&package);
     let correspondence = fr400_ac8_correspondence(&package);
     let locations = fr400_ac8_locations(&package);

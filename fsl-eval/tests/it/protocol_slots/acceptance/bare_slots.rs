@@ -2144,12 +2144,36 @@ fn an_unread_payload_free_variant_type_is_admitted_and_the_slots_that_ignore_it_
         &selected,
         ObservationLimits::default(),
     );
-    assert!(matches!(from_source, ObservationAdmission::Admitted(_)));
-    assert!(
-        matches!(from_bytes, ObservationAdmission::Admitted(_)),
-        "{from_bytes:?}"
+    let ObservationAdmission::Admitted(source) = &from_source else {
+        panic!("the source route admits: {from_source:?}");
+    };
+    let ObservationAdmission::Admitted(bytes) = &from_bytes else {
+        panic!("the bare route admits: {from_bytes:?}");
+    };
+    // FR-533 step 4: the admitted result equals the source route's except the
+    // object type names, and each route keeps its own type environment, which
+    // the environment's population catalog holds; everything admitted from the
+    // snapshot is compared.
+    assert_eq!(source.model_selection(), bytes.model_selection());
+    assert_eq!(source.identity(), bytes.identity());
+    assert_eq!(source.usage(), bytes.usage());
+    assert_eq!(source.populations(), bytes.populations());
+    assert_eq!(
+        format!("{:?}", source.observation().out_of_range),
+        format!("{:?}", bytes.observation().out_of_range)
     );
-    assert_eq!(format!("{from_source:?}"), format!("{from_bytes:?}"));
+    assert_eq!(
+        source.environment().references(),
+        bytes.environment().references()
+    );
+    assert_eq!(
+        format!("{:?}", source.environment().objects()),
+        format!("{:?}", bytes.environment().objects())
+    );
+    assert_eq!(
+        source.environment().population_completeness(),
+        bytes.environment().population_completeness()
+    );
 }
 
 /// FR-533 "Observation admission", step 4: where the caller's documents
