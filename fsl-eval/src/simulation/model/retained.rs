@@ -9,6 +9,7 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::{Integer, ObjectReference, Rational, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::model::state::{ModelState, StateObject, StateObjects};
+use ix_trace_rs::implements;
 
 use super::{StepEffect, WrittenSlots};
 use crate::value::Provenance;
@@ -70,6 +71,7 @@ pub(super) fn transition(transition: &ModelTransition) -> usize {
     size_of::<ModelTransition>().saturating_add(transition.retained_bytes())
 }
 
+#[implements("FR-277-AC-1")]
 fn arc_allocation<T: ?Sized>(payload: &T) -> usize {
     // ArcInner has its strong/weak atomic counters before the payload.
     // Include both the payload alignment gap and the allocation's tail pad.
@@ -79,6 +81,7 @@ fn arc_allocation<T: ?Sized>(payload: &T) -> usize {
         .unwrap_or(usize::MAX)
 }
 
+#[implements("FR-277-AC-1")]
 pub(super) fn model(state: &ModelState) -> usize {
     let mut bytes = size_of::<ModelState>()
         .saturating_add(map::<DeclarationKey, Arc<StateObjects>>(
