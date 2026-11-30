@@ -7078,7 +7078,8 @@ fn settle_clock_predicates(
             NodeTag::Expression,
             &node.semantic_form,
             operands,
-            node.node_id.ordinal,
+            // A predicate is its content; S3's ordinal follows lowering order.
+            0,
         )
         .map_err(encoding)?;
         let new = node_id(ids, &key);
@@ -7190,7 +7191,14 @@ fn timed_model_node_id(
         ));
     }
     let package = node.node_id.package.as_ref();
-    let ordinal = node.node_id.ordinal;
+    // A claim's `clock_constraint` is emitted under the key S3 gave it, whose
+    // ordinal follows lowering order. A constraint is its content (FSpec
+    // FR-322 "Clause nodes"), so it takes no ordinal.
+    let ordinal = if node.semantic_form.as_ref() == "clock_constraint" {
+        0
+    } else {
+        node.node_id.ordinal
+    };
     let key = if let Some(declaration) = &node.declaration {
         let path = declaration
             .qualified_name

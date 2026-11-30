@@ -112,6 +112,17 @@ impl BarePackage<'_> {
                 return Err(pending("missing-claim-profile"));
             }
         };
+        let predicate = self.node_key(predicate).ok_or_else(malformed)?;
+        // No package route reads a `clock_predicate` yet (FSpec TC-353
+        // PF-34), so a claim holding one stays typed pending, whatever else
+        // it states.
+        let mut predicates = vec![predicate.clone()];
+        if let Some((_, from, _)) = &elapsed_quantile {
+            predicates.push(self.node_key(from).ok_or_else(malformed)?);
+        }
+        if self.reads_a_clock_predicate(claim, &predicates)? {
+            return Err(pending("probabilistic-clock-predicate"));
+        }
         let (scheduler, fairness, fairness_declaring) = match &read.scheduler {
             ProbabilisticScheduler::Workload(workload) => {
                 let workload = self.node_key(workload).ok_or_else(malformed)?;
@@ -232,16 +243,6 @@ impl BarePackage<'_> {
             BoundDirection::AtLeast => Bound::AtLeast(rational),
             BoundDirection::AtMost => Bound::AtMost(rational),
         };
-        let predicate = self.node_key(predicate).ok_or_else(malformed)?;
-        // No package route reads a `clock_predicate` yet (FSpec TC-353
-        // PF-34), so a claim holding one stays typed pending.
-        let mut predicates = vec![predicate.clone()];
-        if let Some((_, from, _)) = &elapsed_quantile {
-            predicates.push(self.node_key(from).ok_or_else(malformed)?);
-        }
-        if self.reads_a_clock_predicate(claim, &predicates)? {
-            return Err(pending("probabilistic-clock-predicate"));
-        }
         let declaration_index = self.probability_declaration_index(claim)?;
         let projected =
             self.project_probability_predicate_at(claim, &predicate, declaration_index)?;
