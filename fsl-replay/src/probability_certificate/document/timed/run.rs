@@ -972,6 +972,7 @@ pub(super) fn paths_run(
         return Err(ProbabilityDocumentError::Unsupported);
     };
     let Some(key) = Keyed::read(&witness.initial_key) else {
+        eprintln!("timed replay: invalid initial key");
         return Ok(false);
     };
     let steps = match &subject.steps {
@@ -1004,6 +1005,7 @@ pub(super) fn paths_run(
         || discrete_of(subject.system, stated, cancel, meter)? != first.discrete
         || !holds(subject, &key, &first, cancel, meter)?
     {
+        eprintln!("timed replay: initial state mismatch");
         return Ok(false);
     }
     for index in kept {
@@ -1016,6 +1018,7 @@ pub(super) fn paths_run(
         for step in &path.steps {
             poll(cancel)?;
             let Some(post) = Keyed::read(&step.post_key) else {
+                eprintln!("timed replay: malformed post key");
                 return Ok(false);
             };
             let mut next: Vec<Reached> = Vec::new();
@@ -1035,6 +1038,7 @@ pub(super) fn paths_run(
                 }
             }
             if next.is_empty() {
+                eprintln!("timed replay: no concrete successor for step {:?}", step.choice);
                 return Ok(false);
             }
             frontier = next;
@@ -1046,6 +1050,7 @@ pub(super) fn paths_run(
             };
             let Some(expected) = terminal.as_ref().and_then(|key| watch.outcome_key(key))
             else {
+                eprintln!("timed replay: terminal measure key has no outcome");
                 return Ok(false);
             };
             if frontier.iter().any(|reached| {
@@ -1055,6 +1060,7 @@ pub(super) fn paths_run(
                     .and_then(|phase| watch.outcome(phase))
                     != Some(expected)
             }) {
+                eprintln!("timed replay: concrete measure disagrees with terminal key");
                 return Ok(false);
             }
         }
