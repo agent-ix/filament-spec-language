@@ -1600,12 +1600,13 @@ impl Emission {
     #[cfg(feature = "test-support")]
     #[must_use]
     pub fn with_package_bytes(mut self, bytes: Vec<u8>) -> Self {
-        let name = self.package.name().to_owned();
-        self.package =
-            match EmittedPackage::new(&name, |_| Ok::<_, std::convert::Infallible>(bytes)) {
-                Ok(package) => package,
-                Err(never) => match never {},
-            };
+        let identity = self.package.identity().clone();
+        self.package = match EmittedPackage::new(&identity.name, &identity.lock, |_| {
+            Ok::<_, std::convert::Infallible>(bytes)
+        }) {
+            Ok(package) => package,
+            Err(never) => match never {},
+        };
         self
     }
 
@@ -7485,7 +7486,7 @@ pub fn emit_timed_models(
         ),
         ProtocolCorrelationProvenance::Unavailable(_) => None,
     };
-    let package = EmittedPackage::new(base.name(), |name| {
+    let package = EmittedPackage::new(base.name(), &lock, |name| {
         encode_checked_package_v2_with_path_condition_frames(
             name,
             &lock,
@@ -8963,7 +8964,7 @@ fn emit_package_nodes(
     drop((declared_forms, source_keys));
     drop(ids_table);
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::FinalEncode));
-    let package = EmittedPackage::new(graph.package_name(), |name| {
+    let package = EmittedPackage::new(graph.package_name(), &lock, |name| {
         encode_checked_package_v2_with_path_condition_frames(
             name,
             &lock,

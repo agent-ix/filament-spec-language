@@ -23,7 +23,7 @@ use serde_json::json;
 
 #[cfg(feature = "test-support")]
 use super::request;
-use super::{is_refuted, ratio, settle, settle_witness_tampered, PROFILES};
+use super::{is_refuted, ratio, settle, settle_witness_tampered, unsupported_cause, PROFILES};
 use crate::timed_world::{self, World};
 
 /// `first` takes `phase` to 1 and resets `x`; `third` then takes it to 2 and
@@ -167,24 +167,12 @@ fn steps_tied() -> World {
     )
 }
 
-fn has_operation(witness: &ProbabilisticCounterexample, name: &str) -> bool {
-    witness.paths.iter().any(|path| {
-        path.steps.iter().any(|step| {
-            step.action
-                .as_ref()
-                .is_some_and(|action| action.operation.contains(&format!("/{name}")))
-        })
-    })
-}
-
-fn measure_key(key: &ProbabilityProductKey) -> (u64, String) {
-    let root: serde_json::Value = serde_json::from_slice(key.as_bytes()).expect("a product key");
-    let monitor = root[5].as_array().expect("measure monitor");
-    assert_eq!(monitor[0], "measure");
-    (
-        monitor[1].as_u64().expect("discrete step count"),
-        monitor[2].as_str().expect("measure phase").to_owned(),
-    )
+fn assert_ac8_unsupported_without_certificate(world: &World, claim: &str) {
+    let record = settle(world, claim);
+    assert_eq!(unsupported_cause(&record), "not-yet-implemented");
+    assert!(record.terminal().is_none(), "{record:#?}");
+    assert!(record.exact_probabilistic.is_none(), "{record:#?}");
+    assert!(record.probabilistic_counterexample.is_none(), "{record:#?}");
 }
 
 fn witness(world: &World, claim: &str) -> ProbabilisticCounterexample {
@@ -517,122 +505,20 @@ fn a_claim_clock_wrong_on_its_own_is_refused() {
     );
 }
 
-#[trace("TC-639", "FR-204-AC-30", "FR-204-AC-38")]
+#[trace("TC-3211", "FR-875-AC-8")]
 #[test]
-fn timed_steps_accept_zero_and_boundary_counts_across_same_time_ties() {
+fn timed_on_each_steps_boundary_scenarios_are_unsupported_without_certificate() {
     let world = steps_tied();
-
-    let scheduler_min = witness(&world, "SchedulerMin");
-    assert!(has_operation(&scheduler_min, "retry"));
-    assert!(has_operation(&scheduler_min, "reply"));
-    let scheduler_terminal = scheduler_min
-        .paths
-        .iter()
-        .find_map(|path| path.steps.last().map(|step| &step.post_key))
-        .expect("the three-step refutation has a terminal key");
-    assert_eq!(measure_key(scheduler_terminal), (3, "complete".to_owned()));
-
-    let scheduler_boundary = witness(&world, "SchedulerMax");
-    assert!(!has_operation(&scheduler_boundary, "retry"));
-    assert!(has_operation(&scheduler_boundary, "reply"));
-    let boundary_terminal = scheduler_boundary
-        .paths
-        .iter()
-        .find_map(|path| path.steps.last().map(|step| &step.post_key))
-        .expect("the boundary refutation has a terminal key");
-    assert_eq!(measure_key(boundary_terminal), (2, "complete".to_owned()));
-
-    let workload_min = witness(&world, "WorkloadMin");
-    assert!(has_operation(&workload_min, "retry"));
-    assert!(has_operation(&workload_min, "reply"));
-    let workload_terminal = workload_min
-        .paths
-        .iter()
-        .find_map(|path| {
-            path.steps
-                .last()
-                .filter(|step| measure_key(&step.post_key) == (3, "complete".to_owned()))
-                .map(|step| &step.post_key)
-        })
-        .expect("the workload's retry-first tie is a three-step refutation");
-    assert_eq!(measure_key(workload_terminal), (3, "complete".to_owned()));
-
-    let workload_boundary = witness(&world, "WorkloadMax");
-    assert!(has_operation(&workload_boundary, "reply"));
-    let workload_boundary_key = workload_boundary
-        .paths
-        .iter()
-        .find_map(|path| {
-            path.steps
-                .last()
-                .filter(|step| measure_key(&step.post_key) == (2, "complete".to_owned()))
-                .map(|step| &step.post_key)
-        })
-        .expect("the workload's reply-first tie meets the two-step boundary");
-    assert_eq!(
-        measure_key(workload_boundary_key),
-        (2, "complete".to_owned())
-    );
-
-    let zero = witness(&world, "ZeroSteps");
-    assert!(zero.paths.iter().all(|path| path.steps.is_empty()));
-    assert_eq!(measure_key(&zero.initial_key), (0, "complete".to_owned()));
+    for claim in ["SchedulerMin", "SchedulerMax", "ZeroSteps"] {
+        assert_ac8_unsupported_without_certificate(&world, claim);
+    }
 }
 
-#[trace("TC-639", "FR-204-AC-30", "FR-204-AC-38")]
+#[trace("TC-3211", "FR-875-AC-8")]
 #[test]
-fn timed_steps_replay_rejects_a_tied_path_whose_concrete_count_is_shorter() {
+fn timed_on_each_forged_path_scenario_has_no_certificate_to_replay() {
     let world = steps_tied();
-    let forged_from = witness(&world, "WorkloadMin");
-    let reply_from_boundary = witness(&world, "WorkloadMax");
-    let reply_step = reply_from_boundary
-        .paths
-        .iter()
-        .flat_map(|path| path.steps.iter())
-        .find(|step| {
-            step.action
-                .as_ref()
-                .is_some_and(|action| action.operation.contains("/reply"))
-        })
-        .expect("the boundary witness records reply")
-        .clone();
-    assert!(has_operation(&forged_from, "retry"));
-    assert!(has_operation(&forged_from, "reply"));
-
-    let record = settle_witness_tampered(&world, "WorkloadMin", move |witness| {
-        for path in &mut witness.paths {
-            let Some(retry) = path.steps.iter().position(|step| {
-                step.action
-                    .as_ref()
-                    .is_some_and(|action| action.operation.contains("/retry"))
-            }) else {
-                continue;
-            };
-            if path.steps[retry + 1..].iter().any(|step| {
-                step.action
-                    .as_ref()
-                    .is_some_and(|action| action.operation.contains("/reply"))
-            }) {
-                // Remove the concrete retry from the path, retaining the
-                // terminal key that still states three measured operations.
-                path.steps.remove(retry);
-            } else {
-                // A tied chain can be represented by one witness edge. Replace
-                // its concrete run with the honest one-operation reply while
-                // preserving that edge's three-step product key.
-                let terminal_key = path.steps[retry].post_key.clone();
-                let mut one_operation = reply_step.clone();
-                one_operation.post_key = terminal_key;
-                path.steps[retry] = one_operation;
-            }
-        }
-    });
-    assert!(
-        !matches!(
-            record.terminal().map(|terminal| terminal.value()),
-            Some(TerminalValue::Refuted)
-        ),
-        "a path with fewer actual steps than its measured key is refused: {record:#?}"
-    );
-    assert!(record.probabilistic_counterexample.is_none(), "{record:#?}");
+    for claim in ["WorkloadMin", "WorkloadMax"] {
+        assert_ac8_unsupported_without_certificate(&world, claim);
+    }
 }

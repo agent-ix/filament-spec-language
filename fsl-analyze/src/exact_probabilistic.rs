@@ -125,7 +125,9 @@ pub use build::{
     build_product_with_key_budget, build_product_with_region_route, build_product_with_work_scope,
     BudgetedProductError,
 };
+pub(crate) use digital::elapsed_region;
 pub(crate) use digital::model_constraints;
+pub(crate) use digital::symbolic_elapsed_claim;
 pub(crate) use digital::ELAPSED_REWARD;
 pub(crate) use digital::{is_window_claim, is_window_mean};
 pub(crate) use fair::bottom_components;
@@ -162,8 +164,7 @@ pub use witness::{
     EntryChoice, ProducedPath, ProducedStep, ProducedWitness, WitnessError, WitnessScope,
 };
 pub(crate) use witness::{
-    choice_index, produce_quantile_witness, produce_randomized_witness, produce_witness_stopping,
-    WitnessWork,
+    produce_quantile_witness, produce_randomized_witness, produce_witness_stopping, WitnessWork,
 };
 
 pub(crate) fn timed_region_route(

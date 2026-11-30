@@ -711,19 +711,17 @@ fn skew_elapsed() -> Row {
             AtLeast(ratio(2, 5)),
             zero(),
             half(),
-        )
-        // A free subject read from a later position waits on the region
-        // process (FSpec FR-421 "Closed and strict conditions").
-        .exact_expects(Expect::Incomplete)],
+        )],
     }
 }
 
+#[trace("FR-877-AC-7")]
 #[test]
 fn row_3445_elapsed_quantile_hand() {
     assert_hand(&skew_elapsed());
 }
 
-#[trace("FSpec-FR-407-AC-26", "FSpec-FR-421-AC-8")]
+#[trace("FSpec-FR-407-AC-26", "FR-877-AC-7", "FR-877-AC-8")]
 #[test]
 fn row_3445_elapsed_quantile_routes() {
     assert_routes(&skew_elapsed());
