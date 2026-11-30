@@ -280,10 +280,8 @@ fn type_id(view: &EffectiveView, identity: &str) -> EffectiveId {
     let original = DeclarationKey::fixture(identity);
     view.declarations()
         .iter()
-        .find(|entry| {
-            entry.preimage.owner_effective_type.is_none() && entry.preimage.original == original
-        })
-        .map(|entry| entry.effective_id.clone())
+        .find(|entry| entry.owner_effective_type().is_none() && *entry.original() == original)
+        .map(|entry| entry.effective_id().clone())
         .unwrap_or_else(|| panic!("{identity} has no type-level effective declaration"))
 }
 

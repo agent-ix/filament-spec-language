@@ -1475,6 +1475,7 @@ version = "0.1.0"
 dependencies = [
  "agent-ix-extraction-frontend",
  "agent-ix-semantic-ir",
+ "allocation-counter",
  "filament-checked",
  "filament-contract-model",
  "filament-exact",
