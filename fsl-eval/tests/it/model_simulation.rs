@@ -665,7 +665,7 @@ impl ModelStateView {
     fn objects(&self) -> Vec<&str> {
         self.0.populations[&counters()]
             .keys()
-            .map(String::as_str)
+            .map(|key| key.as_ref())
             .collect()
     }
 }
@@ -1579,6 +1579,61 @@ fn expansion_leaves_its_inputs_unchanged() {
     assert_eq!(first, second);
     assert_eq!(before, key(&system));
     assert_eq!(int_field(system.initial()[0].state(), "c1", "value"), "0");
+}
+
+#[trace("TC-473", "FR-120-AC-11")]
+#[test]
+fn candidate_writes_share_unchanged_objects_without_changing_parent_or_siblings() {
+    use std::sync::Arc;
+
+    let mut world = world(vec![increment()], &clauses(&[CAN_INC, INC]));
+    let start = world.start("start", &[Obj("c1", 0, 0, None), Obj("c2", 0, 0, None)]);
+    let system = self::system(&world, vec![start], &["c1", "c2"], UNLIMITED);
+    let initial = system.initial();
+    let parent = &initial[0];
+    let parent_key = system
+        .state_key(
+            parent,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .expect("parent encodes");
+    let expansion = system.successors(parent).expect("both receivers expand");
+    assert_eq!(expansion.successors.len(), 2);
+    for (_, child) in &expansion.successors {
+        let first_changed = int_field(child.state(), "c1", "value") == "1";
+        let changed = if first_changed { "c1" } else { "c2" };
+        let unchanged = if first_changed { "c2" } else { "c1" };
+        assert_eq!(int_field(child.state(), changed, "value"), "1");
+        assert_eq!(int_field(child.state(), unchanged, "value"), "0");
+        assert!(Arc::ptr_eq(
+            &parent.state().populations[&counters()][unchanged],
+            &child.state().populations[&counters()][unchanged]
+        ));
+        assert!(!Arc::ptr_eq(
+            &parent.state().populations[&counters()][changed],
+            &child.state().populations[&counters()][changed]
+        ));
+        assert_ne!(
+            system
+                .state_key(
+                    child,
+                    filament_semantic_value::identity_limits::IdentityLimits::default()
+                )
+                .expect("child encodes"),
+            parent_key
+        );
+    }
+    assert_eq!(int_field(parent.state(), "c1", "value"), "0");
+    assert_eq!(int_field(parent.state(), "c2", "value"), "0");
+    assert_eq!(
+        system
+            .state_key(
+                parent,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
+            .expect("parent memo remains valid"),
+        parent_key
+    );
 }
 
 /// FR-120-AC-12 (TC-473): the forms that read ambient state outside their

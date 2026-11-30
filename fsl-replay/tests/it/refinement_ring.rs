@@ -2,6 +2,8 @@
 //! FR-140 and FR-141 (TC-545, TC-546, TC-555, TC-1086) over ADR-020 §8's
 //! ring buffer refined to a queue.
 
+use std::sync::Arc;
+
 use filament_exact::{FieldValue, Integer, Value, ValueType};
 use filament_semantic_value::catalog::UndefinedReason;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -39,14 +41,17 @@ fn queue_state(system: &ModelSystem<'_>, items: &[i64]) -> ModelState {
         (**declared).clone(),
         items.iter().map(|item| integer(*item)).collect(),
     );
-    let object = fsl_semantics::model::state::StateObject {
+    let object = Arc::new(fsl_semantics::model::state::StateObject {
         type_identity: queue,
         fields: std::collections::BTreeMap::from([(field.key.clone(), items)]),
-    };
+    });
     ModelState {
         populations: std::collections::BTreeMap::from([(
             key(QUEUE, "queues"),
-            std::collections::BTreeMap::from([("r".to_owned(), object)]),
+            Arc::new(std::collections::BTreeMap::from([(
+                Arc::<str>::from("r"),
+                object,
+            )])),
         )]),
         extents: Vec::new(),
     }
@@ -214,10 +219,7 @@ fn an_active_union_payload_reference_is_lifted_under_its_tag() {
     );
     let mut concrete_state = ring_state(&concrete, 0, 0, [0, 0]);
     concrete_state
-        .populations
-        .get_mut(&key(RING, "rings"))
-        .expect("the Ring population")
-        .get_mut("r")
+        .object_mut(&key(RING, "rings"), "r")
         .expect("the Ring object")
         .fields
         .insert(key(RING, "Ring/holder"), empty);

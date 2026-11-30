@@ -199,11 +199,13 @@ impl ModelSystem<'_> {
                 continue;
             };
             for key in keys {
-                let Some(object) = self
-                    .initial_base
-                    .iter()
-                    .find_map(|state| state.state().populations.get(&population.key)?.get(key))
-                else {
+                let Some(object) = self.initial_base.iter().find_map(|state| {
+                    state
+                        .state()
+                        .populations
+                        .get(&population.key)?
+                        .get(key.as_str())
+                }) else {
                     continue;
                 };
                 let Ok(owner) = self.model.object_reference(&object.type_identity, key) else {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-120: the complete initial-state domain over supplied population keys.
 
-use std::{collections::BTreeMap, rc::Rc};
+use std::{collections::BTreeMap, rc::Rc, sync::Arc};
 
 use crate::simulation::choice::{choose_integer, ChoicePoint};
 use filament_checked::key::DeclarationKey;
@@ -42,14 +42,14 @@ pub(super) fn basis(
                     )
                 })?;
             objects.insert(
-                key.clone(),
-                StateObject {
+                Arc::from(key.as_str()),
+                Arc::new(StateObject {
                     type_identity: type_identity.clone(),
                     fields: BTreeMap::new(),
-                },
+                }),
             );
         }
-        states.insert(population.key.clone(), objects);
+        states.insert(population.key.clone(), Arc::new(objects));
     }
     Ok(ModelSimState::restored(ModelState {
         populations: states,
@@ -83,7 +83,7 @@ fn prepared(system: &ModelSystem<'_>) -> Option<(ModelSimState, Vec<Field>)> {
         })
         .collect();
     for (population, objects) in &base.state().populations {
-        for (object, row) in objects {
+        for (object, row) in objects.iter() {
             for field in system.fields.get(&row.type_identity).into_iter().flatten() {
                 let ty = if field.optional {
                     ValueType::option(field.value_type.clone())
@@ -93,7 +93,7 @@ fn prepared(system: &ModelSystem<'_>) -> Option<(ModelSimState, Vec<Field>)> {
                 let values = system.value_domain(&ty, &references)?;
                 fields.push(Field {
                     population: population.clone(),
-                    object: object.clone(),
+                    object: object.to_string(),
                     field: field.key.clone(),
                     optional: field.optional,
                     values,
@@ -108,9 +108,7 @@ fn prepared(system: &ModelSystem<'_>) -> Option<(ModelSimState, Vec<Field>)> {
 fn assign(state: &mut ModelSimState, field: &Field, value: Value) -> Option<()> {
     let row = state
         .state_mut()
-        .populations
-        .get_mut(&field.population)?
-        .get_mut(&field.object)?;
+        .object_mut(&field.population, &field.object)?;
     if field.optional {
         let Value::Option(value) = value else {
             return None;
@@ -153,9 +151,9 @@ impl Recipe {
                 .state()
                 .populations
                 .get(&field.population)?
-                .get(&field.object)?;
+                .get(field.object.as_str())?;
             overrides
-                .entry(object as *const _ as usize)
+                .entry(Arc::as_ptr(object) as usize)
                 .or_default()
                 .insert(field.field.clone(), value.clone());
         }

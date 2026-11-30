@@ -139,9 +139,9 @@ fn apply(system: &ModelSystem<'_>, name: &str) -> (Applications, u64) {
     let [row] = <[_; 1]>::try_from(rows_of(system, state.state()).expect("rows"))
         .unwrap_or_else(|_| panic!("one rover"));
     let operation = OperationRef {
-        declaring: row.type_id(),
+        declaring: row.type_id().clone(),
         name,
-        receiver: row.type_id(),
+        receiver: row.type_id().clone(),
     };
     let mut budget = CandidateCount::new(u64::MAX);
     let applications = system

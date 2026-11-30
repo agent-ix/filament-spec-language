@@ -295,12 +295,12 @@ impl ModelSystem<'_> {
                     .iter()
                     .map(|(key, object)| {
                         Ok((
-                            renaming.key(population, key).to_owned(),
-                            renaming.object(object)?,
+                            std::sync::Arc::<str>::from(renaming.key(population, key)),
+                            std::sync::Arc::new(renaming.object(object)?),
                         ))
                     })
                     .collect::<Result<_, ExpansionStop>>()?;
-                Ok((population.clone(), objects))
+                Ok((population.clone(), std::sync::Arc::new(objects)))
             })
             .collect::<Result<_, ExpansionStop>>()?;
         let extents = state
@@ -433,7 +433,7 @@ impl ModelSystem<'_> {
                 let objects = state.state().populations.get(&class.population);
                 let mut sorted = Vec::with_capacity(class.keys.len());
                 for key in &class.keys {
-                    let bytes = match objects.and_then(|objects| objects.get(key)) {
+                    let bytes = match objects.and_then(|objects| objects.get(key.as_str())) {
                         Some(object) => {
                             #[cfg(feature = "engine-probe")]
                             self.record_work(super::probe::ModelWorkEvent::SymmetryObjectEncode, 1);
@@ -516,7 +516,7 @@ mod tests {
             .get_mut(&class.population)
             .expect("class population exists");
         let template = objects
-            .get(&class.keys[0])
+            .get(class.keys[0].as_str())
             .expect("initial class object exists")
             .clone();
         let value_key = template
@@ -527,10 +527,11 @@ mod tests {
             .clone();
         for (identity, value) in class.keys.iter().zip([0_i64, 1, 2]) {
             let mut object = template.clone();
-            object
+            std::sync::Arc::make_mut(&mut object)
                 .fields
                 .insert(value_key.clone(), Value::Integer(Integer::from(value)));
-            objects.insert(identity.clone(), object);
+            std::sync::Arc::make_mut(objects)
+                .insert(std::sync::Arc::<str>::from(identity.as_str()), object);
         }
         state
     }

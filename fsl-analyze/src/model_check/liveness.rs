@@ -568,12 +568,14 @@ fn decide_bindings<S: LiveSubject>(
 
 #[implements("FR-255-AC-42")]
 fn model_state_retained_bytes(state: &fsl_semantics::model::state::ModelState) -> usize {
+    // A retained expansion accounts for the complete semantic state, even
+    // when another expansion shares the population or object allocation.
     let mut bytes = std::mem::size_of::<fsl_semantics::model::state::ModelState>();
     for (population, objects) in &state.populations {
         bytes = bytes
             .saturating_add(std::mem::size_of::<(
                 filament_checked::key::DeclarationKey,
-                BTreeMap<String, fsl_semantics::model::state::StateObject>,
+                fsl_semantics::model::state::StateObjects,
             )>())
             .saturating_add(population.package.capacity())
             .saturating_add(population.node.capacity())
@@ -581,9 +583,9 @@ fn model_state_retained_bytes(state: &fsl_semantics::model::state::ModelState) -
                 String,
                 fsl_semantics::model::state::StateObject,
             )>()));
-        for (object_key, object) in objects {
+        for (object_key, object) in objects.iter() {
             bytes = bytes
-                .saturating_add(object_key.capacity())
+                .saturating_add(object_key.len())
                 .saturating_add(std::mem::size_of::<fsl_semantics::model::state::StateObject>())
                 .saturating_add(object.type_identity.package.capacity())
                 .saturating_add(object.type_identity.node.capacity())
@@ -1693,13 +1695,13 @@ mod successor_retained_bytes_tests {
         let state = ModelState {
             populations: BTreeMap::from([(
                 declaration("population"),
-                BTreeMap::from([(
-                    "object".to_owned(),
-                    StateObject {
+                std::sync::Arc::new(BTreeMap::from([(
+                    std::sync::Arc::<str>::from("object"),
+                    std::sync::Arc::new(StateObject {
                         type_identity: declaration("Object"),
                         fields: BTreeMap::from([(declaration("Object/value"), value.clone())]),
-                    },
-                )]),
+                    }),
+                )])),
             )]),
             extents: Vec::new(),
         };

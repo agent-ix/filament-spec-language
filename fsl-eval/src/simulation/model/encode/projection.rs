@@ -782,7 +782,7 @@ pub(super) fn project_semantic<S: ValueSink>(
                 |sink| sink.scalar(Scalar::PopulationName { population, names }),
                 |sink| {
                     map(sink, ArrayOrder::MapKeys, |sink| {
-                        for (key, object) in objects {
+                        for (key, object) in objects.iter() {
                             sink.visit()?;
                             entry(
                                 sink,

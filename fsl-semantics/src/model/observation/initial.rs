@@ -161,14 +161,14 @@ pub(crate) fn admit_initial_state_scoped(
                 }
             }
             objects.insert(
-                object.reference.object().as_str().to_owned(),
-                StateObject {
+                std::sync::Arc::<str>::from(object.reference.object().as_str()),
+                std::sync::Arc::new(StateObject {
                     type_identity,
                     fields,
-                },
+                }),
             );
         }
-        populations.insert(population.key, objects);
+        populations.insert(population.key, std::sync::Arc::new(objects));
     }
     Ok((
         ModelState {
@@ -210,7 +210,7 @@ pub(crate) fn observe_state(
             u64::try_from(members.len()).unwrap_or(u64::MAX),
         );
         let mut references = Vec::with_capacity(members.len());
-        for (key, object) in members {
+        for (key, object) in members.iter() {
             let object_type = facts
                 .object_type(&object.type_identity)
                 .ok_or_else(|| fault("state-object-type-unresolved"))?;

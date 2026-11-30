@@ -239,11 +239,11 @@ pub fn map_state(
             .populations
             .get(row.concrete_population())
             .into_iter()
-            .flatten()
+            .flat_map(|objects| objects.iter())
         {
             let at = ObjectKey {
                 population: row.concrete_population().clone(),
-                key: key.clone(),
+                key: key.to_string(),
             };
             // Of the rows that name the object's type, the first whose
             // abstract type the abstract population admits (ADR-020 RM-2,
@@ -307,17 +307,18 @@ pub fn map_state(
                     hidden.push(HiddenSlot {
                         object: ObjectKey {
                             population: row.abstract_population().clone(),
-                            key: key.clone(),
+                            key: key.to_string(),
                         },
                         field: field.clone(),
                     });
                 }
-                image.insert(key.clone(), mapped);
+                image.insert(key.clone(), std::sync::Arc::new(mapped));
             }
         }
-        visible
-            .populations
-            .insert(row.abstract_population().clone(), image);
+        visible.populations.insert(
+            row.abstract_population().clone(),
+            std::sync::Arc::new(image),
+        );
     }
     if let Some(failure) = outcomes.first() {
         return Err(failure);
