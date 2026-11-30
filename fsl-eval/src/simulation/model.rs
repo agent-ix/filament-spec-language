@@ -672,8 +672,9 @@ pub enum ModelFinding {
 }
 
 /// A sampled trace and the effect of each of its steps (FR-120 "Outputs").
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct ModelTrace {
+    initial_context: TraceInitial,
     /// FR-181's transition identities, canonical state keys and findings.
     pub trace: Trace<ModelTransition, ModelFinding>,
     /// One effect per step, derived by replaying the trace.
@@ -682,6 +683,58 @@ pub struct ModelTrace {
     pub attempted: Option<ModelTransition>,
     /// Boundary partitions for finite integer domains, in declaration order.
     pub boundary_partitions: Vec<ModelBoundaryPartition>,
+}
+
+// Operational context stays private: a sampled root is not another wire input.
+#[derive(Clone, Default)]
+struct TraceInitial {
+    root: Option<std::sync::Arc<ModelSimState>>,
+    draw: Option<(DefinitionRef, u64, u64)>,
+    max_states: Option<usize>,
+}
+
+impl std::fmt::Debug for TraceInitial {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TraceInitial")
+            .field("draw", &self.draw)
+            .field("max_states", &self.max_states)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for ModelTrace {
+    fn eq(&self, other: &Self) -> bool {
+        self.trace == other.trace
+            && self.effects == other.effects
+            && self.attempted == other.attempted
+            && self.boundary_partitions == other.boundary_partitions
+    }
+}
+impl Eq for ModelTrace {}
+
+fn trace_view<'s, 'a>(
+    system: &'s ModelSystem<'a>,
+    trace: &Trace<ModelTransition, ModelFinding>,
+    context: &TraceInitial,
+    omitted: Option<NodeKey>,
+) -> Result<ModelRunView<'s, 'a>, ModelShrinkError> {
+    let mut view = ModelRunView::new(system, omitted);
+    if let Some(root) = &context.root {
+        let draw = trace
+            .provenance
+            .as_ref()
+            .map(|p| (p.sampler.clone(), p.seed, p.trace));
+        let (_, key) = system
+            .state_key(root, identity_limits())
+            .map_err(|e| ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(e)))?;
+        if key != trace.initial || draw != context.draw {
+            return Err(ModelShrinkError::Replay(ReplayError::UnknownInitial {
+                expected: trace.initial.clone(),
+            }));
+        }
+        view.initial_override = Some(root.as_ref().clone());
+    }
+    Ok(view)
 }
 
 /// Which edge of a finite integer domain a generated partition represents.
@@ -4186,7 +4239,17 @@ pub(super) fn sample_model_with_omitted_clause(
         view.initial_override.as_ref(),
     )?;
     let boundary_partitions = system.boundary_partitions();
+    let initial_context = TraceInitial {
+        root: view.initial_override.clone().map(std::sync::Arc::new),
+        draw: trace
+            .provenance
+            .as_ref()
+            .filter(|_| view.initial_override.is_some())
+            .map(|p| (p.sampler.clone(), p.seed, p.trace)),
+        max_states: None,
+    };
     Ok(ModelTrace {
+        initial_context,
         trace,
         effects,
         attempted: None,
@@ -4223,7 +4286,12 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
     omitted_clause: Option<NodeKey>,
     mut fails: impl FnMut(&ModelTrace) -> bool,
 ) -> Result<ModelTrace, ModelShrinkError> {
-    let view = ModelRunView::new(system, omitted_clause.clone());
+    let view = trace_view(
+        system,
+        &trace.trace,
+        &trace.initial_context,
+        omitted_clause.clone(),
+    )?;
     replay(&view, &trace.trace, identity_limits()).map_err(|error| match error {
         ReplayError::KeyEncoding(refusal) => {
             ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
@@ -4242,6 +4310,7 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
             &smallest.trace.steps,
             smallest.trace.provenance.as_ref(),
             omitted_clause.as_ref(),
+            &smallest.initial_context,
         )?
         .ok_or(ModelShrinkError::NotCounterexample)?;
         let mut accepted = None;
@@ -4257,6 +4326,7 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
                 &steps,
                 replayed.trace.provenance.as_ref(),
                 omitted_clause.as_ref(),
+                &replayed.initial_context,
             )?
             else {
                 continue;
@@ -4321,6 +4391,7 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
                 &steps,
                 replayed.trace.provenance.as_ref(),
                 omitted_clause.as_ref(),
+                &replayed.initial_context,
             )?
             else {
                 continue;
@@ -4347,19 +4418,31 @@ fn rebuild_model_trace(
     requested: &[Step<ModelTransition>],
     provenance: Option<&SampleProvenance>,
     omitted_clause: Option<&NodeKey>,
+    context: &TraceInitial,
 ) -> Result<Option<(ModelTrace, Vec<ModelSimState>)>, ModelShrinkError> {
-    let view = ModelRunView::new(system, omitted_clause.cloned());
-    let mut current = sorted_initial(&view, identity_limits())
-        .map_err(|refusal| ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal)))?
-        .into_iter()
-        .find(|initial| initial.key == *initial_key)
-        .map(|initial| initial.state);
+    let header = Trace {
+        initial: initial_key.clone(),
+        steps: Vec::new(),
+        findings: Vec::new(),
+        provenance: provenance.cloned(),
+    };
+    let mut view = trace_view(system, &header, context, omitted_clause.cloned())?;
+    let mut current = if let Some(root) = view.initial_override.clone() {
+        Some(root)
+    } else {
+        sorted_initial(&view, identity_limits())
+            .map_err(|refusal| ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal)))?
+            .into_iter()
+            .find(|initial| initial.key == *initial_key)
+            .map(|initial| initial.state)
+    };
     let Some(mut current) = current.take() else {
         return Err(ModelShrinkError::Replay(ReplayError::UnknownInitial {
             expected: initial_key.clone(),
         }));
     };
 
+    view.initial_override = Some(current.clone());
     let mut steps = Vec::with_capacity(requested.len());
     let mut findings = Vec::new();
     let mut states = Vec::with_capacity(requested.len() + 1);
@@ -4455,16 +4538,20 @@ fn rebuild_model_trace(
         }
         other => ModelShrinkError::Replay(other),
     })?;
-    let effects =
-        effects_of_with_omitted_clause(system, &trace, omitted_clause, None).map_err(|error| {
-            match error {
-                ModelSampleError::NotSimulated(cause) => ModelShrinkError::NotSimulated(cause),
-                ModelSampleError::Replay(cause) => ModelShrinkError::Replay(cause),
-            }
-        })?;
+    let effects = effects_of_with_omitted_clause(
+        system,
+        &trace,
+        omitted_clause,
+        view.initial_override.as_ref(),
+    )
+    .map_err(|error| match error {
+        ModelSampleError::NotSimulated(cause) => ModelShrinkError::NotSimulated(cause),
+        ModelSampleError::Replay(cause) => ModelShrinkError::Replay(cause),
+    })?;
     let boundary_partitions = system.boundary_partitions();
     Ok(Some((
         ModelTrace {
+            initial_context: context.clone(),
             trace,
             effects,
             attempted: None,

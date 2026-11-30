@@ -3036,7 +3036,13 @@ fn a_liveness_clause_false_at_a_terminal_state_is_the_terminal_stutter_lasso() {
 
 /// The complete domain and reachability start from the same four states,
 /// independent of a universe snapshot's field values.
-#[trace("TC-3018", "FR-120-AC-37", "FR-752-AC-12", "FR-126-AC-26")]
+#[trace(
+    "FR-752-AC-22",
+    "TC-3018",
+    "FR-120-AC-37",
+    "FR-752-AC-12",
+    "FR-126-AC-26"
+)]
 #[test]
 fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
     let mut document: Json = serde_json::from_slice(&counters_document(Vec::new(), false)).unwrap();
@@ -3261,6 +3267,43 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
     let repeated = sample_model(&wide, 10_000, &sampler(), 7, 0, 0).unwrap();
     assert_eq!(sampled.trace, repeated.trace);
     assert!(sampled.trace.steps.is_empty());
+    #[cfg(feature = "test-support")]
+    let before = wide.generated_initial_count();
+    let result = run_model_based_state_invariant(
+        &wide,
+        "Safe",
+        &sampler(),
+        7,
+        1,
+        8,
+        10_000,
+        Limits {
+            max_states: 1,
+            ..Limits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(result.result, ModelBasedTestEvidence::Tested);
+    assert_eq!(result.counts.passing, 1);
+    assert!(result.checks.evaluated > 0);
+    #[cfg(feature = "test-support")]
+    assert_eq!(
+        wide.generated_initial_count(),
+        before,
+        "no coverage closure is needed without operations"
+    );
+    let shrunk =
+        fsl_eval::simulation::model::shrink_model_trace(&wide, &sampled, |_| true).unwrap();
+    assert_eq!(shrunk.trace.initial, sampled.trace.initial);
+    assert_eq!(shrunk.trace.provenance.as_ref().unwrap().seed, 7);
+    let other = sample_model(&wide, 10_000, &sampler(), 8, 0, 0).unwrap();
+    assert_ne!(other.trace.initial, sampled.trace.initial);
+    let mut tampered = sampled.clone();
+    tampered.trace.initial = other.trace.initial;
+    assert!(fsl_eval::simulation::model::shrink_model_trace(&wide, &tampered, |_| true).is_err());
+    let mut tampered = sampled;
+    tampered.trace.provenance.as_mut().unwrap().seed = 8;
+    assert!(fsl_eval::simulation::model::shrink_model_trace(&wide, &tampered, |_| true).is_err());
 }
 
 #[trace("TC-3018", "FR-120-AC-38", "FR-752-AC-12")]
@@ -3323,4 +3366,103 @@ fn no_initial_subject_requires_a_population_bound_before_generation() {
         ),
         "{roots:?}"
     );
+}
+
+#[trace("FR-752-AC-22", "FR-126-AC-26")]
+#[test]
+fn no_initial_operation_coverage_admits_roots_before_materialization() {
+    let mut document: Json = serde_json::from_slice(&counters_document(
+        vec![operation("inc", &[], None, frame(&["value"], false, false))],
+        false,
+    ))
+    .unwrap();
+    let types = document["types"].as_array_mut().unwrap();
+    *types
+        .iter_mut()
+        .find(|ty| ty["identity"] == ident("Level"))
+        .unwrap() = bound_type("Level", 1);
+    types
+        .iter_mut()
+        .find(|ty| ty["identity"] == ident("Counter"))
+        .unwrap()["fields"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|field| field["name"] == "value");
+    let world = build_world_document(serde_json::to_vec(&document).unwrap(),
+        "pre Disabled using v on M::Counter::inc { self.value < 0 }\ninvariant Safe using v on M::Counter at current { self.value >= 0 }",
+        false, false).unwrap();
+    for budget in [0, 1, 3, 4] {
+        let system = ModelSystem::new_for_initial_domain(request(
+            &world,
+            Vec::new(),
+            universe(&["c1", "c2"]),
+            UNLIMITED,
+            1_000_000,
+        ))
+        .unwrap();
+        let result = run_model_based_state_invariant(
+            &system,
+            "Safe",
+            &sampler(),
+            7,
+            1,
+            8,
+            10_000,
+            Limits {
+                max_states: budget,
+                ..Limits::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(result.result, ModelBasedTestEvidence::Tested);
+        let operations = result.operations.unwrap();
+        assert_eq!(operations.len(), 1);
+        match &operations[0].status {
+            ModelOperationCoverageStatus::NotCovered {
+                reason: ModelOperationCoverageReason::Undetermined { stopped_by },
+            } if budget < 4 => {
+                assert_eq!(
+                    *stopped_by,
+                    fsl_eval::simulation::model::ModelOperationCoverageLimit::States
+                        .stopped_by(budget as u128)
+                );
+            }
+            ModelOperationCoverageStatus::NotCovered {
+                reason: ModelOperationCoverageReason::Unreachable,
+            } if budget == 4 => {}
+            other => panic!("unexpected coverage at {budget}: {other:?}"),
+        }
+        #[cfg(feature = "test-support")]
+        assert_eq!(system.generated_initial_count(), budget as u64);
+    }
+    let failing = build_world_document(serde_json::to_vec(&document).unwrap(),
+        "pre Disabled using v on M::Counter::inc { self.value < 0 }\ninvariant Unsafe using v on M::Counter at current { self.value < 0 }", false, false).unwrap();
+    let system = ModelSystem::new_for_initial_domain(request(
+        &failing,
+        Vec::new(),
+        universe(&["c1", "c2"]),
+        UNLIMITED,
+        1_000_000,
+    ))
+    .unwrap();
+    let result = run_model_based_state_invariant(
+        &system,
+        "Unsafe",
+        &sampler(),
+        7,
+        1,
+        8,
+        10_000,
+        Limits {
+            max_states: 1,
+            ..Limits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(result.result, ModelBasedTestEvidence::Incomplete);
+    assert_eq!(
+        result.cause,
+        Some(ModelBasedTestCause::InitialStateLimit { value: 1 })
+    );
+    assert!(result.counterexample.is_none());
 }

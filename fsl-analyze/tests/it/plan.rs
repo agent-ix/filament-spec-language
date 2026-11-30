@@ -1144,7 +1144,7 @@ fn select_invariant(
 
 /// A state step with no snapshot ranges the finite domain; the counter
 /// starts in a violating state and the native replay retains its refutation.
-#[trace("FR-753-AC-6", "FR-752-AC-12", "TC-3018")]
+#[trace("FR-752-AC-12", "TC-3018")]
 #[test]
 fn a_model_based_test_step_with_no_initial_runs_the_domain() {
     let world = world();

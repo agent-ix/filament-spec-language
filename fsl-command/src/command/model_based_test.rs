@@ -385,6 +385,11 @@ fn cause_record(
             value: *value,
             setting: setting.clone(),
         },
+        ModelBasedTestCause::InitialStateLimit { value } => Cause::LimitReached {
+            limit: "max_states".to_owned(),
+            value: *value,
+            setting: "simulation.max_states".to_owned(),
+        },
         ModelBasedTestCause::TraceStepLimit { value } => Cause::LimitReached {
             limit: "max_steps".to_owned(),
             value: *value,

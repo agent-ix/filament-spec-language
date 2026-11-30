@@ -80,13 +80,7 @@ fn request(directory: &Path, member: Value) -> (u8, Value) {
     )
 }
 
-#[trace(
-    "TC-3018",
-    "FR-1038-AC-2",
-    "FR-752-AC-12",
-    "FR-753-AC-6",
-    "FSpec-FR-824-AC-8"
-)]
+#[trace("TC-3018", "FR-1038-AC-2", "FR-752-AC-12", "FSpec-FR-824-AC-8")]
 #[test]
 fn no_initial_plan_runs_the_finite_domain_reproducibly() {
     let directory = fixture(false);
