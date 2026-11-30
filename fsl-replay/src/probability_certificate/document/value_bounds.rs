@@ -294,10 +294,13 @@ fn read_wrapper_projection(
         .as_str()
         .ok_or(ProbabilityDocumentError::MalformedMember("objective"))?;
     let wrapper = WrapperProfile::from_name(profile);
-    let policy = root
-        .get("policy")
-        .map(|value| read_policy_hints(value, limits, cancel))
-        .transpose()?;
+    let policy = if wrapper == Some(WrapperProfile::Timed) {
+        None
+    } else {
+        root.get("policy")
+            .map(|value| read_policy_hints(value, limits, cancel))
+            .transpose()?
+    };
     let mut fair = false;
     let mut reward = false;
 
@@ -368,6 +371,15 @@ fn read_wrapper_projection(
             objective.pointer("/timed/form").and_then(Value::as_str) == Some("elapsed-quantile");
         if quantile && side == SubsystemBoundKind::Upper {
             return Err(ProbabilityDocumentError::Unsupported);
+        }
+        if side == SubsystemBoundKind::Lower
+            && objective.pointer("/timed/form").and_then(Value::as_str) == Some("expected-elapsed")
+            && objective.get("optimization").and_then(Value::as_str) == Some("minimum")
+        {
+            if root.contains_key("ranking") {
+                return Err(ProbabilityDocumentError::MalformedMember("ranking"));
+            }
+            root.insert("ranking".into(), json!([]));
         }
     }
 
@@ -629,6 +641,16 @@ pub(super) fn unwrap(
                 == Some("elapsed-quantile");
             if quantile && side == SubsystemBoundKind::Upper {
                 return Ok(None);
+            }
+            let minimum_mean = root.get("objective").is_some_and(|objective| {
+                objective.pointer("/timed/form").and_then(Value::as_str) == Some("expected-elapsed")
+                    && objective.get("optimization").and_then(Value::as_str) == Some("minimum")
+            });
+            if minimum_mean && side == SubsystemBoundKind::Lower {
+                if root.contains_key("ranking") {
+                    return Err(ProbabilityDocumentError::MalformedMember("ranking"));
+                }
+                root.insert("ranking".into(), json!([]));
             }
         }
         _ => return Ok(None),

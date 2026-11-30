@@ -94,7 +94,7 @@ impl ProbabilisticBound {
                 Some(q.clone()),
             ),
             ProbForm::ExpectedReward { bound, .. } => (BoundForm::ExpectedTotal, bound, None),
-            ProbForm::MeanTime { .. } => return None,
+            ProbForm::MeanTime { bound, .. } => return Some(Self::expected_elapsed(bound)),
         };
         let (comparison, threshold) = match bound {
             Bound::AtLeast(threshold) => (BoundComparison::GreaterOrEqual, threshold),

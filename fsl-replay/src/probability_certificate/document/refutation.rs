@@ -909,6 +909,10 @@ pub(in crate::probability_certificate) fn admit_subsystem(
         ProfileDispatch::LongRun => return super::long_run::admit(bytes, limits, cancel),
         // A time-window fraction's subsystem is its timed-product document.
         ProfileDispatch::Timed => {
+            if let Some(bound) = super::value_bounds::unwrap(bytes, limits, cancel)? {
+                return super::read_probability_certificate(&bound.exact, limits, cancel)
+                    .map(|_| ());
+            }
             return super::read_probability_certificate(bytes, limits, cancel).map(|_| ());
         }
         _ => {}

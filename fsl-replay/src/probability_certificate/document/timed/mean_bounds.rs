@@ -65,7 +65,13 @@ pub(super) fn check(
     let mut named = BTreeSet::new();
     for key in values.keys() {
         charge_work(meter, cancel, 1)?;
-        reserve_storage(storage, key.as_bytes().len().saturating_add(std::mem::size_of::<ProbabilityProductKey>()), limits)?;
+        reserve_storage(
+            storage,
+            key.as_bytes()
+                .len()
+                .saturating_add(std::mem::size_of::<ProbabilityProductKey>()),
+            limits,
+        )?;
         named.insert(key.clone());
     }
     let binding = claim_binding(system, claim)
@@ -84,6 +90,7 @@ pub(super) fn check(
         meter,
         storage,
         Some(&named),
+        true,
     )?;
     if !named.contains(&graph.initial)
         || named.iter().any(|key| !graph.states.contains_key(key))

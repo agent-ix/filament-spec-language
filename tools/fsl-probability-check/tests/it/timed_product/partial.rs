@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Finite MeanTime lower evidence, its native replay and a fresh checker.
 
-use super::super::bounded::{document, requests_with_mode, run};
+use super::super::bounded::{document, key, mutate, refutation_request, requests_with_mode, run};
 use super::{domain, snapshot};
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use ix_trace_rs::trace;
@@ -61,7 +61,7 @@ fn a_partial_mean_time_lower_has_an_infinite_upper_without_a_counterpart() {
     };
     let doc = document(request);
     assert_eq!(doc["kind"], "lower");
-    assert_eq!(doc["objective"]["base"]["optimization"], "minimum");
+    assert_eq!(doc["objective"]["optimization"], "minimum");
     for states in [1, 100] {
         let mut request = request.clone();
         request["limits"]["states"] = json!(states);
@@ -72,4 +72,143 @@ fn a_partial_mean_time_lower_has_an_infinite_upper_without_a_counterpart() {
         );
         assert_eq!(output["value"], json!({"numerator":"1", "denominator":"1"}));
     }
+}
+
+/// The finite lower on the maximum is the geometric observation policy's
+/// value, never a finite exact maximum or an attaining infinite delay.
+#[trace(
+    "TC-639",
+    "FR-1042-AC-11",
+    "FR-201-AC-81",
+    "FR-204-AC-22",
+    "FR-202-AC-3"
+)]
+#[test]
+fn the_cap_two_mean_time_lower_replays_and_passes_a_fresh_checker() {
+    // The helper also replays the producer's retained witness natively and
+    // compares the reproduced mass before exposing its subsystem document.
+    let (request, settlement) = refutation_request(
+        no_operation_source(),
+        &snapshot(),
+        ExactProbLimits::default(),
+        &no_operation_domain(),
+    );
+    let fsl_analyze::analyze::Settlement::Terminal(record) = &settlement else {
+        panic!("the finite lower must settle a refutation: {settlement:?}");
+    };
+    assert_eq!(record.value(), &fsl_replay::TerminalValue::Refuted);
+    let request = request.expect("a replayed finite lower subsystem, with no infinite ExactValue");
+    let doc = document(&request);
+    assert_eq!(doc["kind"], "lower");
+    assert_eq!(doc["objective"]["optimization"], "maximum");
+    assert_eq!(
+        doc["objective"]["profile"],
+        "filament.probability-objective/timed-product/v1"
+    );
+    assert_eq!(doc["objective"]["timed"]["route"], "digital");
+    assert_eq!(doc["objective"]["timed"]["form"], "expected-elapsed");
+    assert_eq!(doc["values"].as_array().unwrap().len(), 3, "{doc}");
+    let mut initial = None;
+    for (clock, tail, value, rank) in [
+        ("0", "running", "5", 3),
+        ("1", "idle-delayed", "4", 2),
+        ("2", "idle-delayed", "3", 1),
+    ] {
+        let row = doc["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| {
+                let decoded = key(&row["state"]);
+                decoded[4][1][4][0][1] == clock && decoded[4][1][6] == tail
+            })
+            .unwrap_or_else(|| panic!("the complete cap-two {clock}/{tail} key: {doc}"));
+        let decoded = key(&row["state"]);
+        assert_eq!(decoded[4][1][4][0][2], "2");
+        assert!(
+            !decoded[1].is_null(),
+            "the oracle retains its checked bound clock object"
+        );
+        assert!(decoded[2].is_null() && decoded[3].is_null());
+        assert_eq!(row["value"], json!({"numerator":value, "denominator":"1"}));
+        let ranking = doc["ranking"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|rank| rank["state"] == row["state"])
+            .expect("each finite lower row has an observation-progress rank");
+        assert_eq!(ranking["rank"], rank);
+        if clock == "0" {
+            initial = Some(row["state"].clone());
+        }
+    }
+    let initial = initial.unwrap();
+    let states = 100;
+    let mut request = request.clone();
+    request["limits"]["states"] = json!(states);
+    let (code, output) = run(&request);
+    assert_eq!(
+        code, 0,
+        "finite lower accepted with {states} rows: {output}"
+    );
+    assert_eq!(output["value"], json!({"numerator":"5", "denominator":"1"}));
+    let missing_ranking = mutate(&request, |doc| {
+        doc.as_object_mut().unwrap().remove("ranking");
+    });
+    let (code, output) = run(&missing_ranking);
+    assert_eq!(code, 1, "no observation ranking: {output}");
+    assert_eq!(output["rule"], "malformed", "{output}");
+    assert_eq!(output["at"]["member"], "ranking", "{output}");
+    let inflated = mutate(&request, |doc| {
+        let row = doc["values"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["state"] == initial)
+            .unwrap();
+        row["value"] = json!({"numerator":"6", "denominator":"1"});
+    });
+    let (code, output) = run(&inflated);
+    assert_eq!(
+        code, 1,
+        "the fixed policy cannot certify initial 6: {output}"
+    );
+    assert_eq!(output["rule"], "inequality-fails", "{output}");
+    let broken_rank = mutate(&request, |doc| {
+        doc["ranking"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["state"] == initial)
+            .unwrap()["rank"] = json!(2);
+    });
+    let (code, output) = run(&broken_rank);
+    assert_eq!(
+        code, 1,
+        "the initial row needs positive smaller-rank progress: {output}"
+    );
+    assert_eq!(output["rule"], "rank-broken", "{output}");
+    let no_observations = mutate(&request, |doc| {
+        for row in doc["policy"].as_array_mut().unwrap() {
+            if row["choice"]["type"] == "randomized" {
+                row["choice"] = json!(["idle-delay"]);
+            }
+        }
+    });
+    let (code, output) = run(&no_observations);
+    assert_eq!(
+        code, 1,
+        "a delay-only recurrent continuation is inadmissible: {output}"
+    );
+    let no_continuation = mutate(&request, |doc| {
+        doc["policy"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|row| key(&row["state"])[4][1][6] != "idle-ready");
+    });
+    let (code, output) = run(&no_continuation);
+    assert_eq!(
+        code, 1,
+        "pret arget equations cannot replace the original continuation: {output}"
+    );
 }

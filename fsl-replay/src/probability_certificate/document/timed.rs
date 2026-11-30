@@ -19,6 +19,8 @@ mod chain;
 mod chain_replay;
 mod elapsed;
 mod mean_bounds;
+mod mean_policy;
+pub(in crate::probability_certificate) use mean_policy::replay as replay_mean_subsystem;
 mod region;
 mod run;
 mod tail;
@@ -103,6 +105,24 @@ pub(super) fn check(
     if objective.form == TimedProbabilityForm::ExpectedElapsed
         && matches!(relation, super::super::ValueRelation::Lower(_))
     {
+        if document.optimization == ProbabilityObjective::Maximum {
+            return mean_policy::check(
+                system,
+                claim,
+                bytes,
+                document,
+                &timed,
+                &mut mean_bounds::Context {
+                    route,
+                    scale,
+                    relation,
+                    limits,
+                    cancel,
+                    meter: &mut meter,
+                    storage: &mut storage,
+                },
+            );
+        }
         return mean_bounds::check(
             system,
             claim,
@@ -496,6 +516,7 @@ fn check_expected_elapsed(
         meter,
         storage,
         None,
+        true,
     )?;
     if workload {
         return check_workload_mean_time(
@@ -1263,6 +1284,7 @@ fn enumerate_region_mean_time(
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
     expand: Option<&BTreeSet<ProbabilityProductKey>>,
+    absorb_targets: bool,
 ) -> Result<MeanTimeGraph, ProbabilityDocumentError> {
     let limits = if expand.is_some() {
         ProbabilityDocumentLimits {
@@ -1333,6 +1355,7 @@ fn enumerate_region_mean_time(
     let mut reached = BTreeMap::from([(first_key.clone(), first)]);
     let mut states = BTreeMap::new();
     let mut costs = BTreeMap::new();
+    let mut scheduler_actions = BTreeMap::new();
     let mut edges = 0_u64;
     let mut quiescent = false;
     while let Some(key) = pending.pop_front() {
@@ -1356,7 +1379,7 @@ fn enumerate_region_mean_time(
             costs.insert(key, Vec::new());
             continue;
         }
-        if current.target {
+        if current.target && absorb_targets {
             costs.insert(key.clone(), Vec::new());
             insert_checker_state(
                 key,
@@ -1382,6 +1405,7 @@ fn enumerate_region_mean_time(
         }
         let mut choices = Vec::new();
         let mut choice_costs = Vec::new();
+        let mut aliases = Vec::new();
         for (delayed_key, delayed, delay_cost) in next_mean_region_delay(
             system,
             timed,
@@ -1395,6 +1419,11 @@ fn enumerate_region_mean_time(
             route,
             cancel,
         )? {
+            aliases.push(vec![match (current.tail, delayed.tail) {
+                (DigitalTail::Running, DigitalTail::Running) => crate::ProductAction::UnitDelay,
+                (DigitalTail::Running, _) => crate::ProductAction::EnterIdleDelay,
+                _ => crate::ProductAction::IdleDelay,
+            }]);
             admit_mean_region_state(
                 delayed_key.clone(),
                 delayed,
@@ -1440,6 +1469,7 @@ fn enumerate_region_mean_time(
                 target: observed_key,
                 probability: one(),
             }]);
+            aliases.push(vec![crate::ProductAction::IdleObserve]);
             choice_costs.push(vec![zero()]);
             edges = edges.saturating_add(1);
             charge_work(meter, cancel, 1)?;
@@ -1457,6 +1487,8 @@ fn enumerate_region_mean_time(
             .filter(|_| current.tail == DigitalTail::Running)
         {
             charge_work(meter, cancel, 1)?;
+            let schedule = crate::Schedule::of(system, &action.identity)
+                .map_err(|_| ProbabilityDocumentError::Unsupported)?;
             let mut choice: Vec<ProbabilityEdge> = Vec::new();
             let mut enabled = true;
             for draw in action.draws {
@@ -1525,6 +1557,7 @@ fn enumerate_region_mean_time(
                 charge_work(meter, cancel, 1)?;
             }
             if enabled && !choice.is_empty() {
+                aliases.push(vec![crate::ProductAction::Identity(schedule)]);
                 choice_costs.push(vec![zero(); choice.len()]);
                 choices.push(choice);
             }
@@ -1539,20 +1572,51 @@ fn enumerate_region_mean_time(
         insert_checker_state(
             key.clone(),
             CheckerState {
-                terminal: choices.is_empty().then_some(false),
+                terminal: if current.target {
+                    Some(true)
+                } else {
+                    choices.is_empty().then_some(false)
+                },
                 choices,
             },
             &mut states,
             storage,
             limits,
         )?;
+        reserve_storage(
+            storage,
+            key.as_bytes().len().saturating_add(std::mem::size_of::<(
+                ProbabilityProductKey,
+                Vec<Vec<crate::ProductAction>>,
+            )>()),
+            limits,
+        )?;
+        for actions in &aliases {
+            reserve_storage(
+                storage,
+                std::mem::size_of::<Vec<crate::ProductAction>>(),
+                limits,
+            )?;
+            for action in actions {
+                charge_work(meter, cancel, 1)?;
+                let bytes = action
+                    .to_bytes()
+                    .map_err(|_| ProbabilityDocumentError::Malformed)?;
+                reserve_storage(
+                    storage,
+                    std::mem::size_of::<crate::ProductAction>().saturating_add(bytes.len()),
+                    limits,
+                )?;
+            }
+        }
+        scheduler_actions.insert(key.clone(), aliases);
         costs.insert(key, choice_costs);
     }
     Ok(MeanTimeGraph {
         graph: CheckerGraph {
             initial: first_key,
             states,
-            scheduler_actions: Default::default(),
+            scheduler_actions,
             actions_by_state: None,
         },
         costs,
@@ -6583,7 +6647,7 @@ fn admit_region_state(
     Ok(())
 }
 
-fn reserve_storage(
+pub(super) fn reserve_storage(
     storage: &mut u64,
     bytes: usize,
     limits: ProbabilityDocumentLimits,
@@ -6624,7 +6688,7 @@ fn insert_checker_state(
     Ok(())
 }
 
-fn charge_work(
+pub(super) fn charge_work(
     meter: &mut filament_exact::Meter,
     cancel: &Cancel,
     units: u64,

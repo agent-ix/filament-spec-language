@@ -20,6 +20,7 @@ mod keys;
 mod long_run;
 mod long_run_document;
 mod long_run_subject;
+mod mean_witness;
 mod measure;
 mod measure_document;
 mod model_graph;
@@ -1844,6 +1845,14 @@ fn run_timed_mean(
                 required: !holds,
                 tamper: tamper_chain,
             };
+            if claim.reads_clock() {
+                if let Some(report) =
+                    mean_witness::refute(&product, &target, &refutation, tamper_witness)
+                {
+                    return report;
+                }
+                return not_yet();
+            }
             if let Some(report) = chain_search::refute(&refutation) {
                 return report;
             }
