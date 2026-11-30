@@ -2181,7 +2181,7 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
             if properties.is_empty() {
                 if let Before::At(at) = before {
                     self.dead.borrow_mut().push(DeadRoot {
-                        via: Some((self.state_key_of(&state.model)?, at, transition.clone())),
+                        via: Some((state.model_key.clone(), at, transition.clone())),
                         model: model.clone(),
                         depth: state.depth.saturating_add(1),
                     });
