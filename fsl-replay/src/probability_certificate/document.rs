@@ -2430,6 +2430,7 @@ fn check_document_bytes(
         && fairness_records.is_empty()
         && partial::admits(claim);
     let mut found = None;
+    let before_named = storage;
     if explored {
         let bound = u64::try_from(limits.states).unwrap_or(u64::MAX);
         let named = partial::explored_subject(
@@ -2460,7 +2461,13 @@ fn check_document_bytes(
             Err(ProbabilityDocumentError::Limit {
                 limit: ProbabilityDocumentLimit::States,
                 ..
-            }) if cyclic_reward => explored = false,
+            }) if cyclic_reward => {
+                // Working storage holds what is retained, so the discarded named
+                // graph is released; the work meter only accumulates, and the
+                // work the named attempt spent stays charged.
+                storage = before_named;
+                explored = false;
+            }
             named => found = Some(named?),
         }
     }

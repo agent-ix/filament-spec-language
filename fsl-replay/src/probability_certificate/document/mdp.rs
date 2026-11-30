@@ -1206,6 +1206,7 @@ fn check_with_context(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     cx.reward = document.reward.is_some();
+    let before_named = cx.storage;
     if offer.side == Some(SubsystemBoundKind::Lower) && offer.role == CertificateRole::Claim {
         if document.values.len() > cx.limits.states {
             return Err(ProbabilityDocumentError::Limit {
@@ -1242,6 +1243,11 @@ fn check_with_context(
     // over its whole product when that fits `max_states`, an omitted successor
     // taking the base's least value 0 (FR-1042-AC-19).
     if !target_match && cx.reward && cx.expanded.take().is_some() {
+        // Working storage holds what is retained, and the discarded named graph
+        // and rows are released; the work meter only accumulates, and the work
+        // the named attempt spent stays charged. The reward route captures no
+        // model states, so nothing else is charged twice.
+        cx.storage = before_named;
         match subject(system, claims, item, &mut cx, captured.as_ref()) {
             Ok(whole) => {
                 (graph, objective, bound, reward, event) = whole;
