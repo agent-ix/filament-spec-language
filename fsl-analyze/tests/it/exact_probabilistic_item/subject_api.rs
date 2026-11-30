@@ -37,7 +37,7 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
         if crate::probability_subject_api::package_route_lacks(route, claims, "False") {
             return;
         }
-        let item = crate::probability_subject_api::route_item(claims, "False");
+        let item = crate::probability_subject_api::route_item(world.claim("False"));
         let mut routed = witness.clone();
         routed.item = item.clone();
         let witness = &routed;
@@ -78,7 +78,7 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
         assert_eq!(
             subject
                 .replay_on_each_witness(
-                    claims,
+                    world.package.graph().probabilistic_model().claims(),
                     item,
                     witness,
                     fsl_replay::ProbabilityDocumentLimits::for_exact(
@@ -95,7 +95,7 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
         assert_eq!(
             subject
                 .replay_on_each_witness_with_work_scope(
-                    claims,
+                    world.package.graph().probabilistic_model().claims(),
                     item,
                     witness,
                     fsl_replay::ProbabilityDocumentLimits::for_exact(
@@ -128,7 +128,7 @@ fn an_undefined_path_replays_through_the_subject_on_both_routes() {
             return;
         }
         let mut routed = witness.clone();
-        routed.path.item = crate::probability_subject_api::route_item(claims, "Open");
+        routed.path.item = crate::probability_subject_api::route_item(world.claim("Open"));
         let witness = routed;
         for replay in [
             subject.replay_undefined(&witness.path.item, &witness, &limits, &Cancel::new()),
@@ -154,7 +154,7 @@ fn an_undefined_path_replays_through_the_subject_on_both_routes() {
             ),
             "{route}: a forged read position is a parity mismatch"
         );
-        let other = crate::probability_subject_api::route_item(claims, "Decided");
+        let other = crate::probability_subject_api::route_item(world.claim("Decided"));
         assert!(
             matches!(
                 subject.replay_undefined(&other, &witness, &limits, &Cancel::new()),
@@ -187,7 +187,7 @@ fn an_exact_eventuality_refutation_replays_through_the_subject_on_both_routes() 
         .limits;
     world.on_both_routes(|route, subject, claims| {
         assert!(
-            claims.iter().any(|claim| claim.name == "TooLikely"),
+            claims.iter().any(|claim| claim.name() == "TooLikely"),
             "{route}: the package route reads an exact eventuality claim"
         );
         let Ok(ProbabilityWitnessReplay::Reproduced(token)) =

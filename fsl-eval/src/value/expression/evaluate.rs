@@ -34,7 +34,7 @@ use filament_checked::model::function::FormedUnits;
 use filament_checked::model::scope::CheckedScopeView as Scope;
 use filament_checked::node::Slot;
 #[cfg(test)]
-use filament_checked::node::{CheckedNode, NodeId};
+use filament_checked::node::CheckedNode;
 use filament_eval::modulo as integer_modulo;
 use filament_eval::Evaluation;
 use filament_eval::FamilyOutcome;
@@ -6269,6 +6269,7 @@ mod tests {
             checked.root().at(*left).location().clone(),
             fsl_semantics::model::clause_observation::Observation::Pre,
         )]);
+        let evaluator_checked = checked.evaluator_view();
         let reference = |universe| {
             ObjectReference::new(
                 crate::test_ids::universe_id([universe]),
@@ -6319,7 +6320,7 @@ mod tests {
             )
             .with_trail(trail)
             .run_traced(
-                checked.root(),
+                evaluator_checked.body().root(),
                 checked.slots(),
                 vec![Value::Reference(receiver.clone())],
             )
@@ -6585,6 +6586,7 @@ mod tests {
         > = std::collections::BTreeMap::new();
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let arguments = vec![Value::Population(population_id)];
+        let evaluator_expression = expression.evaluator_view();
         let evaluation = Machine::with_pre(
             graph.evaluator_scope(),
             graph,
@@ -6594,7 +6596,11 @@ mod tests {
             &mut meter,
             graph.evaluator_dispatch_tables(),
         )
-        .run(expression.root(), expression.slots(), arguments)
+        .run(
+            evaluator_expression.body().root(),
+            expression.slots(),
+            arguments,
+        )
         .expect("population evaluation completes without an internal fault");
         match evaluation.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(Value::Collection(values))) => {
@@ -6659,6 +6665,7 @@ mod tests {
                 filament_exact::ObjectId::new("a1".to_owned()).expect("non-empty key"),
             )),
         ];
+        let evaluator_expression = expression.evaluator_view();
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let present = Machine::with_pre(
             graph.evaluator_scope(),
@@ -6669,7 +6676,11 @@ mod tests {
             &mut meter,
             graph.evaluator_dispatch_tables(),
         )
-        .run(expression.root(), expression.slots(), present_arguments)
+        .run(
+            evaluator_expression.body().root(),
+            expression.slots(),
+            present_arguments,
+        )
         .expect("a present lookup completes under the protocol context");
         match present.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(Value::Reference(reference))) => {
@@ -6696,7 +6707,11 @@ mod tests {
             &mut meter,
             graph.evaluator_dispatch_tables(),
         )
-        .run(expression.root(), expression.slots(), missing_arguments)
+        .run(
+            evaluator_expression.body().root(),
+            expression.slots(),
+            missing_arguments,
+        )
         .expect("the absent lookup returns its family result, never an `Err`");
         match missing.outcome {
             FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) => {
@@ -6730,6 +6745,7 @@ mod tests {
                 filament_exact::ObjectId::new("root".to_owned()).expect("non-empty key"),
             )),
         ];
+        let evaluator_undefined_expression = undefined_expression.evaluator_view();
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let undefined = Machine::with_pre(
             graph.evaluator_scope(),
@@ -6741,7 +6757,7 @@ mod tests {
             graph.evaluator_dispatch_tables(),
         )
         .run(
-            undefined_expression.root(),
+            evaluator_undefined_expression.body().root(),
             undefined_expression.slots(),
             undefined_arguments,
         )
@@ -6853,6 +6869,7 @@ mod tests {
             a,
             filament_exact::ObjectId::new("a1".to_owned()).expect("non-empty key"),
         ))];
+        let evaluator_expression = expression.evaluator_view();
         let evaluation = Machine::with_pre(
             graph.evaluator_scope(),
             &graph,
@@ -6862,7 +6879,11 @@ mod tests {
             &mut meter,
             graph.evaluator_dispatch_tables(),
         )
-        .run(expression.root(), expression.slots(), arguments)
+        .run(
+            evaluator_expression.body().root(),
+            expression.slots(),
+            arguments,
+        )
         .expect("a family-owned refusal is `Ok(FamilyEvaluated)`, never an `Err`");
         match evaluation.outcome {
             FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) => {
@@ -6985,6 +7006,7 @@ mod tests {
         );
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let arguments = vec![Value::Reference(reference)];
+        let evaluator_expression = expression.evaluator_view();
         let evaluation = Machine::with_pre(
             graph.evaluator_scope(),
             &graph,
@@ -6994,7 +7016,11 @@ mod tests {
             &mut meter,
             graph.evaluator_dispatch_tables(),
         )
-        .run(expression.root(), expression.slots(), arguments)
+        .run(
+            evaluator_expression.body().root(),
+            expression.slots(),
+            arguments,
+        )
         .expect("deref(r).x over an admitted object completes");
         match evaluation.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))) => {
@@ -7204,6 +7230,7 @@ mod tests {
         > = std::collections::BTreeMap::new();
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let outside = Value::Integer(Integer::from(-1_i64));
+        let evaluator_expression = expression.evaluator_view();
         let fault = Machine::with_pre(
             graph.evaluator_scope(),
             graph,
@@ -7214,7 +7241,7 @@ mod tests {
             graph.evaluator_dispatch_tables(),
         )
         .run(
-            expression.root(),
+            evaluator_expression.body().root(),
             expression.slots(),
             vec![outside.clone(), outside],
         )
@@ -7276,6 +7303,7 @@ mod tests {
                     CheckingLimits::default(),
                 )
                 .unwrap();
+            let evaluator_checked = checked.evaluator_view();
             let objects = ObjectEnvironment::default();
             let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
             let trail = Trail::new(
@@ -7294,7 +7322,7 @@ mod tests {
             )
             .with_trail(trail)
             .run_traced(
-                checked.root(),
+                evaluator_checked.body().root(),
                 checked.slots(),
                 vec![
                     Value::Float(IeeeValue::binary64(0x3ff0_0000_0000_0000)),
@@ -7386,6 +7414,7 @@ mod tests {
                     ValueType::Boolean,
                 ),
             ]);
+            let evaluator_body = body.evaluator_view();
             assert_eq!(
                 body.root().at(CheckedBody::id_at(0)).location(),
                 body.root().location()
@@ -7407,7 +7436,7 @@ mod tests {
                 &[],
             )
             .with_trail(trail)
-            .run_traced(body.root(), 0, Vec::new())
+            .run_traced(evaluator_body.root(), 0, Vec::new())
             .unwrap();
             trail.decision(body.root().location())
         };

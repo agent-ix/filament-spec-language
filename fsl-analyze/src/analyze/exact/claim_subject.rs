@@ -250,8 +250,10 @@ mod tests {
             .clone();
         let expected = StateContext {
             root: ContextRoot::Clause(claim.occurrence().expect("an occurrence").clone()),
-            profile: fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-                .expect("a temporal profile"),
+            profile: fsl_semantics::evaluator::temporal_profile(
+                fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
+                    .expect("a temporal profile"),
+            ),
             activation: ContextActivation::Origin,
             binding: vec![ContextBinding::instance(parameter, "m1")],
         };

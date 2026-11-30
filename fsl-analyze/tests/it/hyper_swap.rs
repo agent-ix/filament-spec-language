@@ -26,7 +26,8 @@ use fsl_replay::{
     HyperReductionCause, ModelCheckLimits, ModelTraceSettlement,
 };
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
-use fsl_semantics::check::{FormulaNodeId, HyperForm};
+use filament_checked::model::temporal::FormulaNodeId;
+use fsl_semantics::check::HyperForm;
 use ix_trace_rs::trace;
 
 use crate::hyper_projected_support::{aligned, IDLE};
@@ -439,7 +440,8 @@ impl HyperLetters for UndefinedForTheCopyAhead<'_> {
         states: &[&ModelSimState],
         meter: &mut Meter,
     ) -> Result<AtomReading, fsl_eval::model_subject::AtomStop> {
-        let own = if self.world.atom_text(atom).contains("@ a") {
+        let source_atom = fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index());
+        let own = if self.world.atom_text(source_atom).contains("@ a") {
             0
         } else {
             1
@@ -512,7 +514,13 @@ fn an_undefined_atom_of_three_copies_names_the_atom_of_the_concrete_tuple() {
         ) -> Result<AtomReading, fsl_eval::model_subject::AtomStop> {
             let own = ["@ a", "@ b", "@ c"]
                 .iter()
-                .position(|variable| self.0.atom_text(atom).contains(variable))
+                .position(|variable| {
+                    self.0
+                        .atom_text(fsl_semantics::check::FormulaNodeId::from_arena_index(
+                            atom.index(),
+                        ))
+                        .contains(variable)
+                })
                 .expect("an atom reads a copy");
             let ones = states
                 .iter()

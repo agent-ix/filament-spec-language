@@ -27,6 +27,7 @@
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter, Value};
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
 use fsl_eval::automaton::translate;
@@ -42,7 +43,7 @@ use fsl_replay::{
     TemporalCounterexample,
 };
 use fsl_route::reductions::Reductions;
-use fsl_semantics::check::{CheckedTemporalClause, FormulaNodeId};
+use fsl_semantics::check::CheckedTemporalClause;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{meaning, package_input};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
@@ -516,7 +517,8 @@ struct AllTrue {
 
 impl AllTrue {
     fn new(subject: Subject, clause: &CheckedTemporalClause) -> Self {
-        let atoms = translate(clause, 1 << 20)
+        let evaluator_clause = clause.evaluator_view();
+        let atoms = translate(&evaluator_clause, 1 << 20)
             .expect("the clause translates")
             .atoms()
             .to_vec();
