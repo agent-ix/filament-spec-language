@@ -767,12 +767,10 @@ pub fn on_each_outcome(
     let document = encode(
         &Document {
             identity: item,
-            parts: parts.as_ref().map(|(numerator, denominator)| {
-                (
-                    numerator.as_slice(),
-                    denominator.as_slice(),
-                    ranking.as_slice(),
-                )
+            parts: parts.as_ref().map(|(numerator, denominator)| Ratio {
+                numerator: numerator.as_slice(),
+                denominator: denominator.as_slice(),
+                ranking: ranking.as_slice(),
             }),
         },
         limits,
@@ -995,11 +993,14 @@ fn path_of(
 /// ranks, or mode `vacuous` with empty top-level `values`.
 struct Document<'a> {
     identity: &'a ObligationIdentity,
-    parts: Option<(
-        &'a [ExactProbabilityValue],
-        &'a [ExactProbabilityValue],
-        &'a [(Key, u64)],
-    )>,
+    parts: Option<Ratio<'a>>,
+}
+
+/// The `ratio` mode's numerator and denominator parts over the shared ranks.
+struct Ratio<'a> {
+    numerator: &'a [ExactProbabilityValue],
+    denominator: &'a [ExactProbabilityValue],
+    ranking: &'a [(Key, u64)],
 }
 
 impl Document<'_> {
@@ -1085,8 +1086,12 @@ impl Encode for Document<'_> {
         writer.name("conditional")?;
         writer.begin_object()?;
         writer.name("mode")?;
-        match self.parts {
-            Some((numerator, denominator, ranking)) => {
+        match &self.parts {
+            Some(Ratio {
+                numerator,
+                denominator,
+                ranking,
+            }) => {
                 writer.string("ratio")?;
                 writer.name("numerator")?;
                 self.part(numerator, ranking, writer)?;
