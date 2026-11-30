@@ -247,24 +247,6 @@ impl Keyed {
         }
     }
 
-    #[implements("FR-204-AC-30", "FR-204-AC-38")]
-    #[ix_trace_rs::string_edge]
-    fn steps_phase(&self) -> Option<Phase> {
-        let [kind, count, status] = self.monitor.as_ref()?.as_array()?.as_slice() else {
-            return None;
-        };
-        if kind.as_str()? != "measure" {
-            return None;
-        }
-        let count = count.as_u64()?;
-        match status.as_str()? {
-            "inactive" => Some(Phase::StepsInactive),
-            "active" => Some(Phase::StepsActive(count)),
-            "complete" => Some(Phase::StepsComplete(count)),
-            "censored" => Some(Phase::StepsCensored(count)),
-            _ => None,
-        }
-    }
 }
 
 #[implements("FR-204-AC-30", "FR-204-AC-38")]
@@ -372,16 +354,6 @@ fn operations(
     let positive = step.elapsed > zero();
     let instant = step.elapsed.is_zero();
     let silent = step.action.is_none() && step.transition.is_none() && step.draw.is_none();
-    if matches!(step.choice, ProductAction::Identity(_)) {
-        eprintln!(
-            "timed identity shape: action={:?}, transition={:?}, draw={:?}, elapsed={}, tail={:?}",
-            step.action,
-            step.transition,
-            step.draw,
-            step.elapsed,
-            post.tail()
-        );
-    }
     if step.action.is_some() != step.transition.is_some()
         || (step.action.is_none() && step.draw.is_some())
     {
@@ -408,7 +380,6 @@ fn operations(
         ProductAction::Identity(schedule) => {
             let Some(action) = &step.action else {
                 // A race's delay alone, to a decided or a tie decision state.
-                eprintln!("identity replay has no action: running={running}, delays={}", !system.input().probabilistic.delays().is_empty());
                 return quiet(running && !system.input().probabilistic.delays().is_empty());
             };
             if !running {
@@ -420,7 +391,6 @@ fn operations(
             let raced = drew(system, &action.operation, &step.elapsed);
             let scheduled = schedules(system, schedule, action);
             if !(raced || (instant && scheduled)) || !(given || instant) {
-                eprintln!("identity replay rejected: elapsed={}, instant={instant}, given={given}, raced={raced}, scheduled={scheduled}, workload={workload}, action={action:?}", step.elapsed);
                 return None;
             }
             Some(if workload && raced {
@@ -885,17 +855,6 @@ fn apply(
             }
         }
     }
-    if reached.is_empty() {
-        eprintln!(
-            "timed replay apply missed: choice={:?} action={:?} transition={:?} elapsed={} enabled={:?} timed={:?}",
-            step.choice,
-            step.action,
-            step.transition,
-            step.elapsed,
-            system.actions_with_cancel(from.state.discrete(), cancel).ok().and_then(Result::ok).map(|items| items.into_iter().map(|item| item.identity).collect::<Vec<_>>()),
-            clocked.iter().map(|(identity, _, _)| identity.clone()).collect::<Vec<_>>()
-        );
-    }
     Ok(reached)
 }
 
@@ -1011,7 +970,6 @@ fn follow(
                         meter,
                     )?
                 {
-                    eprintln!("timed replay post-state mismatch: action={:?}, transition={:?}, actual={:?}, stated={:?}", step.action, step.transition, taking.discrete, step.post_key);
                     continue;
                 }
                 let mut known = false;
@@ -1057,7 +1015,6 @@ pub(super) fn paths_run(
         return Err(ProbabilityDocumentError::Unsupported);
     };
     let Some(key) = Keyed::read(&witness.initial_key) else {
-        eprintln!("timed replay: invalid initial key");
         return Ok(false);
     };
     let steps = match &subject.steps {
@@ -1090,7 +1047,6 @@ pub(super) fn paths_run(
         || discrete_of(subject.system, stated, cancel, meter)? != first.discrete
         || !holds(subject, &key, &first, cancel, meter)?
     {
-        eprintln!("timed replay: initial state mismatch");
         return Ok(false);
     }
     for index in kept {
@@ -1103,7 +1059,6 @@ pub(super) fn paths_run(
         for step in &path.steps {
             poll(cancel)?;
             let Some(post) = Keyed::read(&step.post_key) else {
-                eprintln!("timed replay: malformed post key");
                 return Ok(false);
             };
             let mut next: Vec<Reached> = Vec::new();
@@ -1123,7 +1078,6 @@ pub(super) fn paths_run(
                 }
             }
             if next.is_empty() {
-                eprintln!("timed replay: no concrete successor for step {:?}", step.choice);
                 return Ok(false);
             }
             frontier = next;
@@ -1135,7 +1089,6 @@ pub(super) fn paths_run(
             };
             let Some(expected) = terminal.as_ref().and_then(|key| watch.outcome_key(key))
             else {
-                eprintln!("timed replay: terminal measure key has no outcome");
                 return Ok(false);
             };
             if frontier.iter().any(|reached| {
@@ -1145,7 +1098,6 @@ pub(super) fn paths_run(
                     .and_then(|phase| watch.outcome(phase))
                     != Some(expected)
             }) {
-                eprintln!("timed replay: concrete measure disagrees with terminal key");
                 return Ok(false);
             }
         }

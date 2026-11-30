@@ -1336,7 +1336,7 @@ pub(in crate::probability_certificate) fn replay(
     let activation = match &claim.activation {
         fsl_semantics::check::ClaimActivation::Origin if witness.instance.is_none() => None,
         fsl_semantics::check::ClaimActivation::Each {
-            value_type, guard, ..
+            value_type, ..
         } => {
             let Some(instance) = witness.instance.as_ref() else {
                 return Err(Error::Refused);
