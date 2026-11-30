@@ -1,1 +1,1 @@
-pending baseline capture
+code=integer_out_of_domain|cause=outside-domain|prefix=none|fields=[expected=Int[0, 9]]|locus=region:a|u|662..683

@@ -2497,7 +2497,7 @@ impl Scope {
     }
 
     /// Build the bounded, source-free scope view consumed by evaluators.
-    #[implements("FR-400-AC-2")]
+    #[implements("FR-359-AC-2")]
     pub fn evaluator_view(&self) -> filament_checked::model::scope::CheckedScopeView {
         use filament_checked::construct;
         use filament_checked::model::dispatch::DispatchOperation as EvaluatorDispatchOperation;
@@ -2539,29 +2539,34 @@ impl Scope {
             })
             .collect();
 
-        let composites = self.types.composites().collect::<Vec<_>>();
         let mut record_slots = BTreeMap::new();
-        for value_type in &composites {
+        for value_type in self.types.composites() {
             let declaration = value_type.key();
-            for read_type in &composites {
-                let read_declaration = read_type.key();
-                if !self
-                    .types
-                    .composite_conforms(declaration.clone(), read_declaration.clone())
-                {
+            if matches!(value_type.shape(), CompositeShape::Union(_)) {
+                continue;
+            }
+
+            // Visit only this declaration and its admitted ancestors. Scanning
+            // every pair of composites made even unrelated record declarations
+            // quadratic to project into the evaluator scope.
+            let mut pending = vec![declaration.clone()];
+            let mut visited = BTreeSet::new();
+            while let Some(read_declaration) = pending.pop() {
+                if !visited.insert(read_declaration.clone()) {
                     continue;
                 }
-                let filament_semantic_value::declaration::CompositeShape::Record(fields) =
-                    read_type.shape()
-                else {
+                let Some(read_type) = self.types.composite(read_declaration.clone()) else {
                     continue;
                 };
-                for field in fields {
-                    let field = RecordField::new(read_declaration.clone(), field.name());
-                    if let Some(slot) = self.record_slot(declaration.clone(), &field) {
-                        record_slots.insert((declaration.clone(), field), slot);
+                if let CompositeShape::Record(fields) = read_type.shape() {
+                    for field in fields {
+                        let field = RecordField::new(read_declaration.clone(), field.name());
+                        if let Some(slot) = self.record_slot(declaration.clone(), &field) {
+                            record_slots.insert((declaration.clone(), field), slot);
+                        }
                     }
                 }
+                pending.extend(read_type.supertypes().iter().cloned());
             }
         }
         let dispatch_operations = self
@@ -2588,6 +2593,77 @@ impl Scope {
             self.enum_member_index().clone(),
             dispatch_operations,
         )
+    }
+}
+
+#[cfg(test)]
+mod evaluator_view_tests {
+    use super::*;
+    use filament_exact::PathSegment;
+    use filament_semantic_value::declaration::{CompositeDeclaration, FieldDeclaration};
+    use ix_trace_rs::trace;
+
+    fn key(name: &str) -> NodeKey {
+        NodeKey::new(
+            "evaluator-view",
+            vec![PathSegment::Text(name.to_owned())],
+            0,
+        )
+        .expect("the fixture key is valid")
+    }
+
+    /// FR-359-AC-2: project slots from a composite's own and inherited record
+    /// declarations, while leaving unrelated declarations out of the view.
+    #[trace("FR-359-AC-2")]
+    #[test]
+    fn evaluator_scope_projects_record_slots_only_from_composite_ancestors() {
+        let base_key = key("Base");
+        let child_key = key("Child");
+        let unrelated_key = key("Unrelated");
+        let base_field = FieldDeclaration::new("value", ValueType::Integer, Presence::Required);
+        let child_field = FieldDeclaration::new("value", ValueType::Integer, Presence::Required);
+        let child_prefix = FieldDeclaration::new("prefix", ValueType::Integer, Presence::Required);
+        let unrelated_field =
+            FieldDeclaration::new("value", ValueType::Integer, Presence::Required);
+        let types = TypeEnvironment::new(
+            [
+                CompositeDeclaration::new(
+                    base_key.clone(),
+                    "Base",
+                    CompositeShape::Record(vec![base_field]),
+                ),
+                CompositeDeclaration::new(
+                    child_key.clone(),
+                    "Child",
+                    CompositeShape::Record(vec![child_prefix, child_field]),
+                )
+                .with_supertypes(vec![base_key.clone()]),
+                CompositeDeclaration::new(
+                    unrelated_key.clone(),
+                    "Unrelated",
+                    CompositeShape::Record(vec![unrelated_field]),
+                ),
+            ],
+            [],
+        )
+        .expect("the type environment admits the declarations");
+        let scope = Scope::new(
+            types,
+            OperationTable::default(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            None,
+            Vec::new(),
+        );
+
+        let evaluator_scope = scope.evaluator_view();
+        let inherited = RecordField::new(base_key, "value");
+        assert_eq!(evaluator_scope.record_slot(&child_key, &inherited), Some(1));
+        assert_eq!(
+            evaluator_scope.record_slot(&unrelated_key, &inherited),
+            None
+        );
     }
 }
 
