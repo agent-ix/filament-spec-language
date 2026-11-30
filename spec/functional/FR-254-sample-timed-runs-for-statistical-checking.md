@@ -95,6 +95,21 @@ server is available. Each estimate comes with its confidence and the grid
   tail before its window ends, EN-4 SHALL decide the sample's reading over
   every completion of FSpec FR-420 "Windows on an idle tail", by the tests
   stated there, never by trying chosen values of `m`.
+- **Clock-reading predicate.** S3 SHALL check a claim predicate that reads a
+  clock field of the claim's `over` object, at any position that takes a state
+  predicate, as a disjunction of parts, each a data predicate over that object
+  and a conjunction of atomic clock constraints on its clocks (FR-230 "Clock
+  constraints and guards").
+- A checked package SHALL carry that predicate as the `clock_predicate`
+  expression of FSpec FR-322 "Clock-reading predicate expression", its
+  constraints listed by the timed model's root.
+- S3 SHALL refuse a disjunct that constrains no clock,
+  `unsupported_construct`/`expression-form`: FSpec FR-322's part holds at
+  least one constraint.
+- S3 SHALL refuse `unsupported_construct`/`not-yet-implemented` a clock read
+  that FSpec FR-322 gives no package form for here: in a `holds` atom of a
+  temporal formula, in a claim without `over`, and through a reference, a
+  collection, a presence or an operation parameter.
 - **Clock-reading start.** If a `time dense` sample reaches an idle tail
   before its window has started, and "a `when` guard or an `elapsed`
   measure's `A` that reads a clock can still start it at a stutter position
@@ -249,6 +264,9 @@ server is available. Each estimate comes with its confidence and the grid
 | FR-254-AC-11 | On TC-709's `Wake` fixture (`go` at 1 ms, then an idle tail at `phase = 1`, `x = 1 ms`, `x` never reset), each of these claims, whose predicate reads a clock, has a reading that differs between completions and settles at trace 0 either `Unsupported(NotStochasticIdleTail{state})` or `Incomplete(IdleTailUndecided{state, reason: ClockPredicate})`, `state` the timed state just after `go`, and never a `measured` verdict: `quantile 0.5 of (elapsed from holds(c.x >= 2 ms) until holds(c.phase = 0) within 2 ms) <= 1 ms` (conditioned on activation: not counted with no stutter position, counted and censored with one at 2 ms or later); and `mean of (fraction holds(c.x >= 2 ms) over [0 ms, 4 ms]) <= 0.25` (0 with no stutter position, `1/3` with one at 3 ms) (FSpec FR-420-AC-20). | Test (TC-709) |
 | FR-254-AC-12 | On TC-709's `Wake` fixture, each of these claims, whose predicate reads a clock, has the same reading on every completion and is decided: `probability >= 0.5 [elapsed from holds(c.x >= 1 ms) until holds(c.phase = 1) within 2 ms <= 1 ms]` (elapsed 0 at the idle tail's first position) settles `Accepted` with estimate 1; `mean of (fraction holds(c.x >= 2 ms) over [0 ms, 1 ms]) <= 0.25` (the empty choice the only completion, value 0) settles `Accepted` with estimate 0 (FSpec FR-420-AC-21). | Test (TC-709) |
 | FR-254-AC-13 | On TC-709's `Wake` fixture, `probability >= 0.5 [eventually[0 ms, 1 ms] holds(k.phase = 0)]` under `on each (k: M::Call) when (k.x >= 2 ms)`, whose `when` guard reads a clock, is refused at checking `unsupported_construct`/`not-yet-implemented` (`TimedNotChecked{ClockReadingPredicate}`) at the read `k.x`, never `UnknownField`; the unit emits no package, so no sample is drawn and no item settles (FSpec FR-420-AC-22). Sampling it, with the idle-tail stops of FR-254-AC-11 and never a `measured` verdict, is tracked in QSL-3703 (FR-875 "Profile boundary"). | Test (TC-709) |
+| FR-254-AC-14 | On TC-709's `Wake` fixture, each claim of FR-254-AC-11 and FR-254-AC-12 is checked from source with no refusal, and its sampled item takes the reading those criteria state. The unit's package holds one `clock_predicate` expression for each distinct clock-reading predicate, each part naming its data predicate (`true` where it reads no data) and `clock_constraint` nodes that the `timed_model` root lists, and the strict package reader admits it. Writing a predicate's parts or constraints in another order, or `1000 ms` for `1 s`, leaves the node ids unchanged (FSpec TC-353 PF-30). | Test (TC-709) |
+| FR-254-AC-15 | On `Wake`, a claim predicate with a disjunct that constrains no clock (`c.x >= 2 ms or c.phase = 0`) is refused at checking `unsupported_construct`/`expression-form`; a clock read in a `holds` atom of a temporal formula, and one in a claim written without `over`, are each refused `unsupported_construct`/`not-yet-implemented`; each refused unit emits no package. | Test (TC-709) |
+| FR-254-AC-16 | The analysis of a clock-reading claim read from a checked package settles a typed pending result, never a verdict or a measurement (FSpec TC-353 PF-34). | Test (TC-709) |
 
 ## Dependencies
 
