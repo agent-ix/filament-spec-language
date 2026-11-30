@@ -812,6 +812,7 @@ impl Plan<'_> {
 
     /// One Okamoto or SPRT test (FR-189 "Methods"): sample `i` at trace
     /// index `i · m + j`, until the method decides or a budget is reached.
+    #[implements("FR-191-AC-8")]
     fn sampled_test<S: BehaviourSampler>(
         &mut self,
         index: u32,

@@ -68,6 +68,7 @@ use crate::model_check::admit;
 use crate::model_check::false_extension::false_extension_rejects;
 use fsl_route::reductions::SymmetryDeclaration;
 
+pub mod idle_clock;
 mod window;
 
 use window::{ReplayHalt, Replayed};
@@ -116,10 +117,9 @@ fn read_on_each(
     cancel: &Cancel,
 ) -> OnEachRead {
     let probabilistic = simulation.input.probabilistic;
-    let item = match fsl_replay::probabilistic_claim_identity(claim) {
-        Ok(item) => item,
-        Err(error) => return OnEachRead::Document(error.into()),
-    };
+    if let Err(error) = crate::analyze::claim_identity(claim) {
+        return OnEachRead::Document(error.into());
+    }
     let admitted = ModelSystem::new_with_cancel(simulation, cancel);
     if let Some(cause) = cancel.tripped() {
         return OnEachRead::Cancelled(cause);
@@ -128,10 +128,10 @@ fn read_on_each(
         Ok(system) => system,
         Err(failure) => return OnEachRead::Admission(Box::new(failure)),
     };
-    match fsl_replay::on_each_has_instance(&system, probabilistic.claims(), &item, cancel) {
-        Ok(fsl_replay::OnEachInstances::NoInitialState) => OnEachRead::NoInitialState,
-        Ok(fsl_replay::OnEachInstances::NoInstance) => OnEachRead::NoInstance,
-        Ok(fsl_replay::OnEachInstances::Some) => OnEachRead::Unimplemented,
+    match crate::analyze::on_each_has_instance(&system, claim, cancel) {
+        Ok(crate::analyze::OnEachInstances::NoInitialState) => OnEachRead::NoInitialState,
+        Ok(crate::analyze::OnEachInstances::NoInstance) => OnEachRead::NoInstance,
+        Ok(crate::analyze::OnEachInstances::Some) => OnEachRead::Unimplemented,
         Err(error) => OnEachRead::Document(error),
     }
 }
@@ -950,6 +950,11 @@ struct ModelSampler<'s, 'a, 'c> {
     worker_factory: WorkerFactory<'a, 'c>,
 }
 
+#[implements("FR-191-AC-8")]
+fn model_worker_ceiling() -> usize {
+    std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
+}
+
 struct WorkerFactory<'a, 'c> {
     simulation: ModelSimulationRequest<'a>,
     scope: filament_exact::WorkScope,
@@ -1518,7 +1523,7 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
 
     #[implements("FR-191-AC-8")]
     fn sample_batch_width(&self) -> usize {
-        self.workers
+        self.workers.min(model_worker_ceiling())
     }
 
     #[implements("FR-191-AC-8")]
@@ -1570,7 +1575,7 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
         if traces.is_empty() {
             return;
         }
-        let workers = self.workers.min(traces.len());
+        let workers = self.sample_batch_width().min(traces.len());
         let ordered = self.worker_factory.scope.ordered_batch(traces.len());
         let next = std::sync::atomic::AtomicUsize::new(0);
         let stopped = std::sync::atomic::AtomicBool::new(false);

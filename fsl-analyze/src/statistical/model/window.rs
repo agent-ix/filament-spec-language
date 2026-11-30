@@ -6,11 +6,11 @@
 use filament_exact::{Integer, Meter, ObjectReference, Rational};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::{
-    sample_timed_from, ClockValuation, PredicateReading, TimedRaceStop, TimedReading, TimedSample,
-    TimedSampleStop, TimedState, TimedStop, TimedSystem, WindowStart,
+    sample_timed_from, ClockValuation, ModelSystem, PredicateReading, TimedRaceStop, TimedReading,
+    TimedSample, TimedSampleStop, TimedState, TimedStop, TimedSystem, WindowStart,
 };
 use fsl_eval::simulation::{
-    replay_timed_record, ChoicePoint, ExpansionStop, ModelSystem, SampleEnd, SampledDisagreement,
+    replay_timed_record, ChoicePoint, ExpansionStop, SampleEnd, SampledDisagreement,
     SampledReplayRefusal, SampledStep, TimedRecord, TimedReplay,
 };
 use fsl_eval::temporal::{

@@ -884,6 +884,116 @@ fn timed_model_worker_counts_preserve_the_ordered_work_prefix() {
     }
 }
 
+/// A tight timed work-unit budget has the same first unpaid charge for every
+/// requested worker count, including a request above the host worker ceiling.
+#[trace("FR-191-AC-8", "TC-1417")]
+#[test]
+fn timed_workers_keep_the_first_unpaid_work_unit_in_order() {
+    let world = timed_late_world(
+        "delay M::Call::finish ~ discrete { 1 ms: 1 };",
+        "probability >= 0.5",
+        3,
+    );
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("RareLate")
+        .expect("the timed probability claim checks");
+    let run_with = |workers| {
+        let mut simulation = world.request();
+        simulation.meter.work_units = 1;
+        check_statistical(
+            StatisticalRequest {
+                workers,
+                subject: ModelSubject {
+                    simulation,
+                    proof_bounds: Vec::new(),
+                },
+                claim,
+                method: StatisticalMethod::Sprt,
+                seed: 7,
+                sampler: sampler(),
+                limits: StatisticalLimits {
+                    max_samples: 8,
+                    max_draws: 8,
+                    ..StatisticalLimits::default()
+                },
+                max_witnesses: 0,
+                symmetry: Vec::new(),
+                timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            },
+            &Cancel::new(),
+        )
+    };
+    let one = run_with(1).expect("one-worker timed check returns its bounded outcome");
+    assert!(matches!(
+        &one,
+        StatisticalOutcome::Stopped {
+            stop: StatisticalStop::Expansion(fsl_eval::simulation::ExpansionStop {
+                limit: Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
+                    filament_exact::LimitKind::WorkUnits
+                )),
+                ..
+            }),
+            ..
+        }
+    ));
+    for workers in [2, 4, 64, usize::MAX] {
+        assert_eq!(run_with(workers), Ok(one.clone()), "workers={workers}");
+    }
+}
+
+/// The requested worker count is a ceiling, not a request to create an
+/// unbounded number of OS threads.
+#[trace("FR-191-AC-8", "TC-1417")]
+#[test]
+fn model_worker_request_is_capped_to_available_parallelism() {
+    let world = service();
+    let threads = Arc::new(Mutex::new(std::collections::HashSet::new()));
+    let observed_threads = Arc::clone(&threads);
+    let outcome = fsl_analyze::statistical::check_statistical_with_worker_observer(
+        StatisticalRequest {
+            subject: world.subject(),
+            claim: world.claim("P95"),
+            method: StatisticalMethod::Sprt,
+            seed: 7,
+            workers: usize::MAX,
+            sampler: sampler(),
+            limits: StatisticalLimits {
+                max_samples: 128,
+                max_draws: 128,
+                ..StatisticalLimits::default()
+            },
+            max_witnesses: 0,
+            symmetry: Vec::new(),
+            timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+        },
+        &Cancel::new(),
+        move |_, event| {
+            if event == fsl_analyze::statistical::ModelSampleEvent::Started {
+                observed_threads
+                    .lock()
+                    .expect("worker thread set")
+                    .insert(std::thread::current().id());
+            }
+        },
+    )
+    .expect("a huge worker ceiling is safely capped");
+    assert!(matches!(
+        outcome,
+        StatisticalOutcome::Completed(_) | StatisticalOutcome::Stopped { .. }
+    ));
+    let available = std::thread::available_parallelism().map_or(1, |count| count.get());
+    let threads = threads.lock().expect("worker thread set");
+    assert!(!threads.is_empty());
+    assert!(
+        threads.len() <= available,
+        "spawned {} workers, ceiling {available}",
+        threads.len()
+    );
+}
+
 /// FR-191-AC-8: all four owned model workers enter sample evaluation before
 /// ordered candidate admission lets the first trace proceed.
 #[trace("FR-191-AC-8", "TC-1417")]

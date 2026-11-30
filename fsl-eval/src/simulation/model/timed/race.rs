@@ -244,9 +244,8 @@ pub fn sample_timed_from(
             };
             // A tick subject admits no delay of its own: its terminal states
             // stutter (FSpec FR-420 "Tick subjects") and are no time-lock.
-            let tick = admit_timed_operation(system, || {
-                tick_step(system, &state, workload, step_at)
-            })?;
+            let tick =
+                admit_timed_operation(system, || tick_step(system, &state, workload, step_at))?;
             let Some((step, guarded, next, advance)) = tick? else {
                 if let (Some(period), Some(end)) = (ticking, &window_end) {
                     let mut stutter = stamp.add(period);
@@ -326,9 +325,8 @@ pub fn sample_timed_from(
         }
         if !advanced {
             let remaining = window_end.as_ref().map(|end| end.sub(&stamp));
-            if let Some((locked, delay)) = admit_timed_operation(system, || {
-                time_locked(system, &state, remaining.as_ref())
-            })??
+            if let Some((locked, delay)) =
+                admit_timed_operation(system, || time_locked(system, &state, remaining.as_ref()))??
             {
                 break SampleEnd::TimeLock {
                     state: system
@@ -338,16 +336,6 @@ pub fn sample_timed_from(
                 };
             }
             let open = window_end.as_ref().is_some_and(|end| stamp < *end);
-<<<<<<< HEAD
-            if open {
-                let quiescent = admit_timed_operation(system, || {
-                    system.is_quiescent(state.discrete())
-                })?
-                .map_err(TimedRaceStop::Timed)?;
-                if quiescent {
-                    break SampleEnd::DenseIdleTail;
-                }
-=======
             if open {
                 let quiescent =
                     admit_timed_operation(system, || system.is_quiescent(state.discrete()))?
@@ -355,7 +343,6 @@ pub fn sample_timed_from(
                 if quiescent {
                     break SampleEnd::DenseIdleTail;
                 }
->>>>>>> 6d70f2687a (Handle model correspondence in timed order keys)
             }
             break SampleEnd::Complete;
         }
