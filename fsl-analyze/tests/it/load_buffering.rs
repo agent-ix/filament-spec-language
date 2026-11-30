@@ -290,3 +290,64 @@ fn a_repeat_body_runs_at_most_its_maximum() {
     assert!(warnings(&repeated(1), Ra).is_empty());
     assert_eq!(warnings(&repeated(2), Ra).len(), 1);
 }
+
+/// The terminal record and JSON preserve the producer's exact warning
+/// identities; the shared reader enforces the closed warning shape.
+#[trace("FR-226-AC-6", "FSpec-FR-331-AC-31", "FSpec-FR-439-AC-9")]
+#[test]
+fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
+    use fsl_foundation::{BackendId, RequestIndex};
+    use fsl_replay::shared_wire::TransitionIdentity;
+    use fsl_replay::{OutcomeItem, RecordedWarning};
+
+    let shape = format!("{} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
+    let case = Case::with_three_cells(&unit(&shape));
+    for model in [Ra, Sc, Tso] {
+        let settled = record(&case, model);
+        let expected = settled
+            .warnings
+            .iter()
+            .map(|warning| match warning {
+                RecordWarning::LoadBufferingShape { load, store } => serde_json::json!({
+                    "code": "memory.load-buffering-shape",
+                    "load": TransitionIdentity::borrowed(load),
+                    "store": TransitionIdentity::borrowed(store)
+                }),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(expected.len(), usize::from(model == Ra), "{model:?}");
+        let terminal = settled
+            .to_terminal(RequestIndex::new(0), BackendId::new("en-1"))
+            .expect("a complete model settlement");
+        assert_eq!(terminal.value(), &settled.value);
+        let wire = serde_json::to_value(OutcomeItem::from_terminal(&terminal))
+            .expect("the terminal outcome writes");
+        if model != Ra {
+            assert!(wire.get("warnings").is_none(), "{model:?}: {wire}");
+            continue;
+        }
+        assert_eq!(wire["warnings"], serde_json::json!(expected));
+        let read: Vec<RecordedWarning> =
+            serde_json::from_value(wire["warnings"].clone()).expect("shared warning reader");
+        assert_eq!(read.len(), 1);
+        assert_eq!(serde_json::to_value(&read).unwrap(), wire["warnings"]);
+
+        let good = expected[0].clone();
+        let mut missing = good.clone();
+        missing.as_object_mut().unwrap().remove("store");
+        let mut extra = good.clone();
+        extra["site"] = serde_json::json!("Lx");
+        let mut malformed = good;
+        malformed["load"] = serde_json::json!("Core::read1");
+        for (name, bad) in [
+            ("missing store", missing),
+            ("unknown member", extra),
+            ("malformed load", malformed),
+        ] {
+            assert!(
+                serde_json::from_value::<RecordedWarning>(bad).is_err(),
+                "{name} is refused"
+            );
+        }
+    }
+}
