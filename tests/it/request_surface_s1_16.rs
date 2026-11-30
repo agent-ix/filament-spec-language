@@ -680,17 +680,31 @@ fn an_unused_temporal_declaration_does_not_change_verification_steps() {
         "program": {"source": source("unit.native")},
         "verification_plan": {"plan": "Release", "execute": true,
             "initial": "initial.json", "seed": 7, "max_trace_length": 8}}});
-    std::fs::write(directory.path().join("unit.native"), format!("{MODEL_HEADER}{RELEASE_PLAN}")).unwrap();
+    std::fs::write(
+        directory.path().join("unit.native"),
+        format!("{MODEL_HEADER}{RELEASE_PLAN}"),
+    )
+    .unwrap();
     let (expected_exit, expected) = write_request(directory.path(), &request);
     let header = MODEL_HEADER.replace(
         "profile v = \"filament.model.complete/v1\";",
         "profile v = \"filament.model.complete/v1\";\nprofile ep = \"filament.temporal.event-position.false-extension/v1\";",
     );
     let unused = "record Sample { ok: Boolean; }\ntemporal Unused using ep over (s: Sample) clock \"events\" on origin { always[0, 1] holds(s.ok) }\n";
-    std::fs::write(directory.path().join("unit.native"), format!("{header}{RELEASE_PLAN}{unused}")).unwrap();
+    std::fs::write(
+        directory.path().join("unit.native"),
+        format!("{header}{RELEASE_PLAN}{unused}"),
+    )
+    .unwrap();
     let (actual_exit, actual) = write_request(directory.path(), &request);
-    assert_eq!(expected["verification_plan"]["dispositions"]["tested"]["status"], "tested", "{expected}");
-    assert_eq!(actual["verification_plan"]["dispositions"], expected["verification_plan"]["dispositions"]);
+    assert_eq!(
+        expected["verification_plan"]["dispositions"]["tested"]["status"], "tested",
+        "{expected}"
+    );
+    assert_eq!(
+        actual["verification_plan"]["dispositions"],
+        expected["verification_plan"]["dispositions"]
+    );
     assert_eq!(actual_exit, expected_exit);
 }
 

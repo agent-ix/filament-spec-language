@@ -913,20 +913,34 @@ fn an_unused_temporal_clock_selection_does_not_change_independent_items() {
     use crate::analyze_cli_support::{analyze, bounded, counter_request, Workspace};
 
     let ws = Workspace::new("item-local-temporal-selection");
-    let body = format!("{}\nrecord Sample {{ ok: Boolean; }}\n\
+    let body = format!(
+        "{}\nrecord Sample {{ ok: Boolean; }}\n\
         temporal Unused using ep over (s: Sample) clock \"events\" on origin {{\n\
-            always[0, 1] holds(s.ok)\n}}\n", bounded());
-    let path = counter_request(&ws, &body, json!([{"claim": "Bounded"}, {"claim": "Missing"}]));
+            always[0, 1] holds(s.ok)\n}}\n",
+        bounded()
+    );
+    let path = counter_request(
+        &ws,
+        &body,
+        json!([{"claim": "Bounded"}, {"claim": "Missing"}]),
+    );
     let unit = std::fs::read_to_string(ws.path("program.fsl")).expect("source");
     ws.write("program.fsl", unit.replace(
         "profile t0 = \"filament.temporal.infinite-trace/v1\";",
         "profile t0 = \"filament.temporal.infinite-trace/v1\";\nprofile ep = \"filament.temporal.event-position.false-extension/v1\";",
     ).as_bytes());
     let without = analyze(&path);
-    let mut request: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("request JSON");
-    request["request"]["clocks"] = json!({"events": {"kind": "event_position", "sequence_authority": "events"}});
+    let mut request: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("request JSON");
+    request["request"]["clocks"] =
+        json!({"events": {"kind": "event_position", "sequence_authority": "events"}});
     let with = analyze(&ws.write("selected.json", request.to_string().as_bytes()));
-    assert_eq!(with.item(0)["record"]["result"], "proved", "{}", with.document());
+    assert_eq!(
+        with.item(0)["record"]["result"],
+        "proved",
+        "{}",
+        with.document()
+    );
     assert_eq!(without.document()["items"], with.document()["items"]);
     assert_eq!(without.exit, with.exit);
     crate::analyze_cli_support::assert_no_nested_node_ids(&without.document());

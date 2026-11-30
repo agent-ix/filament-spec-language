@@ -5541,9 +5541,11 @@ fn write_run(
             let AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(cause)) = error else {
                 return Err(error);
             };
-            let index = item["request_index"].as_u64()
+            let index = item["request_index"]
+                .as_u64()
                 .and_then(|index| usize::try_from(index).ok())
-                .map(RequestIndex::new).ok_or(AnalyzeDocumentError::Fault)?;
+                .map(RequestIndex::new)
+                .ok_or(AnalyzeDocumentError::Fault)?;
             let record = unavailable_graph_record(index, &cause);
             item = unavailable_graph_item(&record, item["claim_name"].clone())?;
             gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
@@ -5594,7 +5596,11 @@ fn write_run(
         records
             .iter()
             .map(|record| record.value().category().exit_code())
-            .chain(simulated_categories.iter().map(|category| category.exit_code())),
+            .chain(
+                simulated_categories
+                    .iter()
+                    .map(|category| category.exit_code()),
+            ),
     )
     .unwrap_or(0);
     Ok(SettledRun {

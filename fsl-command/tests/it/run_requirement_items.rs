@@ -1736,22 +1736,30 @@ fn an_unused_temporal_declaration_keeps_run_requirements_and_held_selection() {
     ) + "\nrecord Sample { ok: Boolean; }\ntemporal Unused using ep over (s: Sample) clock \"events\" on origin { always[0, 1] holds(s.ok) }\n";
     std::fs::write(directory.path().join("unit.native"), unit).unwrap();
     let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    request["request"]["clocks"] = json!({"events": {"kind": "event_position", "sequence_authority": "events"}});
+    request["request"]["clocks"] =
+        json!({"events": {"kind": "event_position", "sequence_authority": "events"}});
     std::fs::write(&path, request.to_string()).unwrap();
-    let selected = command::run(&path, &Fr290).expect("the explicit clock permits complete emission");
+    let selected =
+        command::run(&path, &Fr290).expect("the explicit clock permits complete emission");
     let expected = entries(&documents(&selected).0);
     assert!(!expected.is_empty());
-    assert!(expected.iter().all(|item| item["record"]["result"] == "proved"));
+    assert!(expected
+        .iter()
+        .all(|item| item["record"]["result"] == "proved"));
     request["request"].as_object_mut().unwrap().remove("clocks");
     std::fs::write(&path, request.to_string()).unwrap();
-    let independent = command::run(&path, &Fr290).expect("unused declaration does not refuse requirements");
+    let independent =
+        command::run(&path, &Fr290).expect("unused declaration does not refuse requirements");
     assert_eq!(entries(&documents(&independent).0), expected);
     request["request"]["call"]["requirements"] = json!({"items": [{
         "claim": expected[0]["request"]["claim"], "backend": "value-checker"}]});
     std::fs::write(&path, request.to_string()).unwrap();
     let held = command::run(&path, &Fr290).expect("held selection uses the original full graph");
     let actual = entries(&documents(&held).0);
-    assert_eq!(actual[0]["request"]["claim"], expected[0]["request"]["claim"]);
+    assert_eq!(
+        actual[0]["request"]["claim"],
+        expected[0]["request"]["claim"]
+    );
     assert_eq!(actual[0]["record"], expected[0]["record"]);
 }
 

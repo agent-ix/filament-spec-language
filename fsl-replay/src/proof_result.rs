@@ -3115,13 +3115,29 @@ mod tests {
     #[test]
     fn an_unavailable_graph_disposition_retains_the_stop_category_and_cause() {
         for (code, cause, expected) in [
-            (Code::MissingDeclaration, "missing-selection", Category::Refusal),
-            (Code::StageLimitExceeded, "output-bytes-exceeded", Category::Incomplete),
-            (Code::UnsupportedConstruct, "not-yet-implemented", Category::Unsupported),
+            (
+                Code::MissingDeclaration,
+                "missing-selection",
+                Category::Refusal,
+            ),
+            (
+                Code::StageLimitExceeded,
+                "output-bytes-exceeded",
+                Category::Incomplete,
+            ),
+            (
+                Code::UnsupportedConstruct,
+                "not-yet-implemented",
+                Category::Unsupported,
+            ),
         ] {
             let diagnostic = CatalogCode::new(code.as_str(), cause);
             let record = TerminalRecord::disposition_unavailable_graph(
-                RequestIndex::new(3), code, diagnostic, serde_json::Map::new());
+                RequestIndex::new(3),
+                code,
+                diagnostic,
+                serde_json::Map::new(),
+            );
             assert_eq!(record.value().category(), expected);
             assert_eq!(record.request_index(), RequestIndex::new(3));
             assert_eq!(record.diagnostic(), Some(diagnostic));
