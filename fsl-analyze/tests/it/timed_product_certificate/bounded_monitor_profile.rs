@@ -113,7 +113,7 @@ fn repro_a_drawn_delay_decides_a_refuted_event() {
 /// on the only behaviour.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: nested windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (follow-up), so they settle incomplete"]
+#[ignore = "QSL-3324: nested windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (QSL-3845), so they settle incomplete"]
 fn nested_punctual_always_consumes_the_initial_position() {
     let claims = "\
         probabilistic InitialNested using ev on M over (c: M::Call) under every scheduler on origin { probability >= 0.99 [ eventually[0 ms, 1 ms] always[0 ms, 0 ms] holds(c.late) ] }\n";
@@ -141,7 +141,7 @@ fn nested_punctual_always_consumes_the_initial_position() {
 /// at 0 ms, so `always[0, 0] late` fails at each: value 0.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: nested windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (follow-up), so they settle incomplete"]
+#[ignore = "QSL-3324: nested windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (QSL-3845), so they settle incomplete"]
 fn nested_punctual_always_rejects_a_true_hop_before_a_false_same_time_hop() {
     let claims = "\
         probabilistic HopNested using ev on M over (c: M::Call) under every scheduler on origin { probability <= 0.01 [ eventually[0 ms, 1 ms] always[0 ms, 0 ms] holds(c.late) ] }\n";
@@ -375,7 +375,7 @@ fn bounded_always_does_not_accept_its_true_initial_observation() {
 /// `always[0, 0] late` fails at each: value 0, and `>= 0.99` is refuted.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: nested windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (follow-up), so they settle incomplete"]
+#[ignore = "QSL-3324: nested windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (QSL-3845), so they settle incomplete"]
 fn nested_always_does_not_use_a_transient_true_atom_as_its_witness() {
     let claims = "\
         probabilistic NestedAfterChange using ev on M over (c: M::Call) under every scheduler on origin { probability <= 0.01 [ eventually[0 ms, 4 ms] always[0 ms, 0 ms] holds(c.late) ] }\n\
@@ -421,7 +421,7 @@ fn nested_always_does_not_use_a_transient_true_atom_as_its_witness() {
 ///   that value does not read the vacuous later positions.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: nested windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (follow-up), so they settle incomplete"]
+#[ignore = "QSL-3324: nested windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (QSL-3845), so they settle incomplete"]
 fn nested_positive_offset_always_checks_all_same_time_target_observations() {
     let claims = "\
         probabilistic NestedPositiveOffset using ev on M over (c: M::Call) under every scheduler on origin { probability <= 0.01 [ always[0 ms, 0 ms] always[1 ms, 1 ms] holds(c.late) ] }\n\
@@ -472,7 +472,7 @@ fn nested_positive_offset_always_checks_all_same_time_target_observations() {
 /// `[0, 1]` and no position is at 2 ms: value 0.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: nested windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (follow-up), so they settle incomplete"]
+#[ignore = "QSL-3324: nested windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (QSL-3845), so they settle incomplete"]
 fn nested_eventually_inside_always_checks_every_target_time() {
     let claims = "\
         probabilistic FirstTarget using ev on M over (c: M::Call) under every scheduler on origin { probability >= 0.99 [ always[0 ms, 0 ms] eventually[1 ms, 1 ms] holds(c.late) ] }\n\
@@ -494,7 +494,7 @@ fn nested_eventually_inside_always_checks_every_target_time() {
 /// `fall`: value 0.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: nested windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (follow-up), so they settle incomplete"]
+#[ignore = "QSL-3324: nested windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (QSL-3845), so they settle incomplete"]
 fn nested_zero_offset_eventually_is_decided_by_the_last_same_time_hop() {
     let claims = "\
         probabilistic LastHop using ev on M over (c: M::Call) under every scheduler on origin { probability <= 0.01 [ always[0 ms, 0 ms] eventually[0 ms, 0 ms] holds(c.late) ] }\n";
@@ -534,7 +534,7 @@ fn rise_and_fall(rise_ms: u64, fall_ms: u64, invariants: &str, claims: &str) -> 
 
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (follow-up)"]
+#[ignore = "QSL-3324: windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (QSL-3845)"]
 fn until_preserves_a_false_left_observation_before_same_time_right_target() {
     let claims = "\
         probabilistic OrderedUntil using ev on M over (c: M::Call) under every scheduler on origin { probability <= 0.01 [ holds(c.late) until[1 ms, 4 ms] holds(c.inflight) ] }\n";
@@ -725,11 +725,112 @@ fn a_free_delay_instant_is_not_a_predicate_position_under_every_scheduler() {
     assert_window_refutations(&world);
 }
 
+/// Raises the `Phase` bound of a wire document to `max`.
+fn widen_phase(value: &mut Value, max: &str) {
+    match value {
+        Value::Object(map) => {
+            if map.get("keyword") == Some(&json!("max")) {
+                if let Some(operand) = map.get_mut("operands").and_then(|o| o.get_mut("value")) {
+                    *operand = json!(max);
+                }
+            }
+            for member in map.values_mut() {
+                widen_phase(member, max);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| widen_phase(item, max)),
+        _ => {}
+    }
+}
+
+/// `count` clocks reset one after another by `count` steps, each held to 1 ms
+/// by an invariant, under the nested window claim `Win`
+/// (`probability <= 0.5`, value 0 as `late` never rises). After the last
+/// step the clocks hold `count` distinct fractional parts.
+fn clock_chain(count: usize) -> World {
+    let names: Vec<String> = (0..count).map(|index| format!("c{index}")).collect();
+    let clocks: Vec<&str> = names.iter().map(String::as_str).collect();
+    let members: Vec<Vec<&str>> = clocks.iter().map(|clock| vec!["phase", *clock]).collect();
+    let operations: Vec<(String, &[&str])> = members
+        .iter()
+        .enumerate()
+        .map(|(index, members)| (format!("s{index}"), members.as_slice()))
+        .collect();
+    let operations: Vec<(&str, &[&str])> = operations
+        .iter()
+        .map(|(name, members)| (name.as_str(), *members))
+        .collect();
+    let mut document: Value =
+        serde_json::from_slice(&timed_world::document(&clocks, &operations)).expect("a document");
+    widen_phase(&mut document, "12");
+    let mut body = String::from(timed_world::DENSE);
+    for (index, clock) in clocks.iter().enumerate() {
+        body.push_str(&format!(
+            "pre P{index} using v on M::Call::s{index} {{ self.phase = {index} }}\n\
+             post Q{index} using v on M::Call::s{index} {{ self.phase = {} and self.{clock} = 0 ms }}\n",
+            index + 1,
+        ));
+    }
+    let bounds: Vec<String> = clocks
+        .iter()
+        .map(|clock| format!("self.{clock} <= 1 ms"))
+        .collect();
+    body.push_str(&format!(
+        "time invariant Cap when {{ true }} {{ {} }}\n\
+         probabilistic Win using ev on M over (c: M::Call) under every scheduler on origin \
+         {{ probability <= 0.5 [ eventually[0 ms, 1 ms] always[0 ms, 1 ms] holds(c.late) ] }}\n",
+        bounds.join(" and "),
+    ));
+    timed_world::world(
+        &serde_json::to_vec(&document).expect("a document"),
+        super::PROFILES,
+        &body,
+    )
+}
+
+/// `Win` of [`clock_chain`] over `count` clocks with `exact_prob.max_clocks`
+/// raised to 40.
+fn settle_chain(count: usize) -> AnalyzeRecord {
+    let world = clock_chain(count);
+    let mut item = request(&world, "Win");
+    item.limits.max_clocks = 40;
+    let engines = Engines::fsl().expect("the linked engines are admitted");
+    analyze_items(
+        &engines,
+        vec![exact_probabilistic_item(RequestIndex::new(0), item)],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0)
+}
+
+/// FR-922-AC-10: the checker's window walk holds `WINDOW_CLOCKS` = 10 live
+/// clocks and refuses a state with more distinct fractions, so with
+/// `exact_prob.max_clocks` raised past it a window claim the producer builds
+/// over ten clocks, each reset at a time of its own (ten fractions and the
+/// claim's obligation), settles without a verdict; over nine clocks the same
+/// claim settles `proved`, value 0.
+#[trace("TC-2491", "FR-922-AC-10")]
+#[test]
+fn a_window_claim_over_more_clocks_than_the_walk_holds_settles_without_a_verdict() {
+    let few = settle_chain(9);
+    assert_eq!(proved_value(&few), ratio(0, 1), "{few:#?}");
+    let many = settle_chain(10);
+    let value = many.terminal().map(|terminal| terminal.value());
+    assert!(
+        !matches!(
+            value,
+            Some(TerminalValue::Proved { .. } | TerminalValue::Refuted)
+        ),
+        "no verdict above the walk's capacity: {value:?}"
+    );
+}
+
 /// A drawn delay of 3 ms passes the window in one race edge, under every
 /// scheduler and under a workload.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (follow-up)"]
+#[ignore = "QSL-3324: windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (QSL-3845)"]
 fn a_drawn_delay_instant_is_not_a_predicate_position() {
     let delay = "delay M::Call::step ~ discrete { 3 ms: 1 };\n";
     for scheduler in ["under every scheduler", "under One"] {
@@ -790,9 +891,10 @@ fn a_strict_nested_window_reads_no_position_inside_a_delay() {
 
 /// FR-922-AC-9: the public builder reads no admission table and builds the
 /// nested window above with FR-196's window monitor, strict or closed. By
-/// hand (FSpec FR-416): `step` runs no earlier than 3 ms, so position 0 is the
-/// only position at 0 ms and none is at 2 ms; the minimum is 0, never the 1
-/// a reading at the 2 ms instant inside the delay would give.
+/// hand (FSpec FR-416): `step` runs after 2 ms (anywhere in (2, 3] ms under
+/// the strict guard, at exactly 3 ms under the closed one), so position 0 is
+/// the only position at 0 ms and none is at 2 ms; the minimum is 0, never the
+/// 1 a reading at the 2 ms instant inside the delay would give.
 #[trace("TC-2491", "FR-922-AC-9")]
 #[test]
 fn the_public_builder_gives_a_nested_window_its_pointwise_value() {
@@ -1078,7 +1180,7 @@ fn a_nested_target_time_with_no_position_is_false() {
 /// has value 0.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: nested windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (follow-up), so they settle incomplete"]
+#[ignore = "QSL-3324: nested windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (QSL-3845), so they settle incomplete"]
 fn a_drawn_delay_past_a_nested_target_time_does_not_satisfy_it() {
     let world = ticket_step(
         "",
@@ -1298,7 +1400,7 @@ fn nested_timed_window_checks_with_horizon_110() {
 /// `fall_ms = 10`, the closed end 110 being read.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: nested windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (follow-up), so they settle incomplete"]
+#[ignore = "QSL-3324: nested windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (QSL-3845), so they settle incomplete"]
 fn nested_window_with_horizon_110_reads_its_closed_end() {
     for (fall_ms, holds) in [(11, true), (10, false)] {
         let world = horizon_110_world(fall_ms);

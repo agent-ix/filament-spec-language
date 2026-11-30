@@ -2178,7 +2178,7 @@ const fn window_subdivisions() -> u64 {
 /// distinct fractional parts on a grid of `subdivisions` ticks a unit: only
 /// below `subdivisions - 1`, which `WINDOW_CLOCKS` live clocks always are and
 /// `WINDOW_CLOCKS + 1` need not be (FR-922 interim walk).
-#[implements("FR-204-AC-21")]
+#[implements("FR-922-AC-10")]
 const fn window_walk_holds(subdivisions: u64, classes: usize) -> bool {
     (classes as u64) < subdivisions.saturating_sub(1)
 }
@@ -3789,7 +3789,7 @@ fn enumerate_digital_deadline(
     clippy::too_many_arguments,
     reason = "timed certificate checks bind the subject and claim with independent scale, accounting, storage, and cancellation limits"
 )]
-#[implements("FR-204-AC-21")]
+#[implements("FR-204-AC-21", "FR-922-AC-10")]
 fn enumerate_region_deadline(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -8433,7 +8433,7 @@ mod window_walk_capacity_tests {
     /// The walk's own capacity, `WINDOW_CLOCKS` live clocks with distinct
     /// fractions, is represented; one clock more is refused (the caller
     /// returns `Unsupported`), whatever the producer's `max_clocks` admitted.
-    #[trace("FR-204-AC-21")]
+    #[trace("FR-922-AC-10")]
     #[test]
     fn a_state_with_more_live_clocks_than_the_window_walk_holds_is_refused() {
         let ticks = window_subdivisions();

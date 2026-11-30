@@ -986,7 +986,7 @@ pub(super) fn marks(owed: &Owed<u64>) -> Vec<u64> {
 
 /// The number of distinct fractional parts, zero included, among the live
 /// model clocks `model` and the obligations. The walk represents a state's
-/// region only while this is below `subdivisions`.
+/// region only while this is below `subdivisions` less one (FR-922-AC-10).
 pub(super) fn grid_classes(subdivisions: u64, model: &[(u64, u64)], owed: &Owed<u64>) -> usize {
     let held: BTreeSet<u64> = model
         .iter()
