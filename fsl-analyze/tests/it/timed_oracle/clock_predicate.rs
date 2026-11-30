@@ -103,6 +103,16 @@ fn claim_free(form: &str) -> String {
     )
 }
 
+fn is_clock_predicate_refusal(refusal: &SemanticCheckRefusal) -> bool {
+    matches!(
+        refusal.cause.as_ref(),
+        CheckCause::TimedNotChecked {
+            construct: TimedConstruct::ClockReadingPredicate,
+            ..
+        }
+    )
+}
+
 /// A statistical claim `name` of `form` over `c` under `W` on origin.
 fn named(name: &str, form: &str) -> String {
     format!(
