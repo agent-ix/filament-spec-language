@@ -266,11 +266,13 @@ impl<'p> BarePackage<'p> {
     }
 
     /// The model identities the package selects, ascending (FR-533).
-    pub fn model_selections(&self) -> Vec<fsl_semantics::model::domain_package::DomainPackageRef> {
+    pub fn model_selections(
+        &self,
+    ) -> Vec<filament_checked::model::domain_package::DomainPackageRef> {
         self.package
             .selected_model_packages()
             .map(
-                |identity| fsl_semantics::model::domain_package::DomainPackageRef {
+                |identity| filament_checked::model::domain_package::DomainPackageRef {
                     identity: identity.to_owned(),
                 },
             )

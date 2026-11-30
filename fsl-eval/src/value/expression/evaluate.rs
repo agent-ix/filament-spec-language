@@ -6177,6 +6177,7 @@ mod tests {
     use super::super::s6a::ReferenceEvaluation;
     use super::*;
     use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use filament_checked::node::CheckedLiteral;
     use filament_semantic_value::catalog::Category;
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
@@ -6186,9 +6187,9 @@ mod tests {
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::domain_package::{
-        DomainPackage, DomainPackageRecord, DomainPackageRef, Extent, ObjectTypeRecord,
-        PopulationRecord,
+        DomainPackage, DomainPackageRecord, Extent, ObjectTypeRecord, PopulationRecord,
     };
+    use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
     use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
     use fsl_semantics::model::population::{
         admit_binding, AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits,
@@ -6760,7 +6761,9 @@ mod tests {
     #[test]
     fn a_pre_read_with_no_pre_observation_refuses_wrong_anchor() {
         let a_with_field = fsl_semantics::model::domain_package::DomainPackage::new(
-            fsl_semantics::model::domain_package::DomainPackageRef::fixture("bundle.qsl278-fnd013"),
+            filament_checked::model::domain_package::DomainPackageRef::fixture(
+                "bundle.qsl278-fnd013",
+            ),
             vec![
                 fsl_semantics::model::domain_package::DomainPackageRecord::ObjectType(
                     fsl_semantics::model::domain_package::ObjectTypeRecord {
@@ -6877,7 +6880,9 @@ mod tests {
     #[test]
     fn a_protocol_clause_deref_charges_model_deref_then_model_navigate() {
         let a_with_field = fsl_semantics::model::domain_package::DomainPackage::new(
-            fsl_semantics::model::domain_package::DomainPackageRef::fixture("bundle.qsl278-fnd008"),
+            filament_checked::model::domain_package::DomainPackageRef::fixture(
+                "bundle.qsl278-fnd008",
+            ),
             vec![
                 fsl_semantics::model::domain_package::DomainPackageRecord::ObjectType(
                     fsl_semantics::model::domain_package::ObjectTypeRecord {
