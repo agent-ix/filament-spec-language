@@ -493,6 +493,64 @@ fn an_exact_item_settles_proved_with_its_certificate() {
     assert!(text.contains("391") && text.contains("400"), "{text}");
 }
 
+/// FR-203-AC-4 (TC-638): two exact proofs are counted as two proved items;
+/// claim confidence parameters participate in the source occurrence identity,
+/// while changing the exact solver precision leaves the same claim identity.
+#[trace("TC-638", "FR-203-AC-4")]
+#[test]
+fn exact_proof_summary_and_obligation_identity_follow_the_claim() {
+    let second_proof = EVENTUALLY.replace("Eventually", "SecondProof");
+    let claims = format!("{EVENTUALLY}\n{second_proof}");
+    let request = run(
+        "exact-proof-summary",
+        &claims,
+        json!([
+            {"claim": "Eventually", "probabilistic": {"evidence": "exact"}},
+            {"claim": "SecondProof", "probabilistic": {"evidence": "exact"}}
+        ]),
+    );
+    let proved = request["items"]
+        .as_array()
+        .expect("the request has item results")
+        .iter()
+        .filter(|item| label(item) == "proved")
+        .count();
+    assert_eq!(
+        proved, 2,
+        "both exact proofs count in the request: {request}"
+    );
+
+    let confidence_claim = |confidence: &str| {
+        format!(
+            "probabilistic P95 using inf on M over (m: M::Msg) under Even on origin {confidence} \
+             {{ probability >= rational(9, 10) [ eventually holds(m.delivered) ] }}"
+        )
+    };
+    let with_confidence = World::new(&prob_world::link(&confidence_claim(
+        "with alpha 0.01, beta 0.01, indifference 0.05",
+    )));
+    let without_confidence = World::new(&prob_world::link(&confidence_claim("")));
+    assert_ne!(
+        claim_identity(with_confidence.claim("P95")).expect("claim identity"),
+        claim_identity(without_confidence.claim("P95")).expect("claim identity"),
+        "confidence parameters change the obligation identity",
+    );
+
+    let exact_claim = "probabilistic Exact using inf on M over (m: M::Msg) under Even on origin \
+         { probability >= rational(9, 10) [ eventually holds(m.delivered) ] }";
+    let exact_world = World::new(&prob_world::link(exact_claim));
+    let requested_identity = |precision_bits| {
+        let mut request = exact_world.request("Exact", ModelCheckLimits::default());
+        request.limits.precision_bits = precision_bits;
+        claim_identity(request.claim).expect("the request claim has an identity")
+    };
+    assert_eq!(
+        requested_identity(32),
+        requested_identity(64),
+        "changing exact precision does not change the obligation identity",
+    );
+}
+
 /// Exact source routing covers bounded reachability, unbounded until, bounded
 /// always, and expected rewards. Each proved result carries its exact value in
 /// the accepted certificate document.
