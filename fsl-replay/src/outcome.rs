@@ -3156,6 +3156,13 @@ struct RequirementItems {
 }
 
 impl Serialize for OutcomeDocument {
+    #[implements(
+        "FR-355-AC-1",
+        "FR-355-AC-2",
+        "FR-355-AC-3",
+        "FR-355-AC-4",
+        "FR-355-AC-5"
+    )]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let fields = if self.requirements.is_some() {
             9

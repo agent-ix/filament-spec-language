@@ -65,6 +65,7 @@ use crate::model::domain_package::{
 use crate::model::normalize::{ModelRefusal, ModelRefusalCause, Refusals};
 use crate::model::refusal::{Inexact, IntakeLimit, MemberPath, MemberRoot};
 use filament_checked::key::DeclarationKey;
+use filament_exact::{Cancel, CancelCause};
 use filament_exact::{
     DecimalType, Integer, IntegerInterval, Presence, RationalDomain, RoundingMode, TextProfile,
     TextType, ValueType,
@@ -377,6 +378,23 @@ pub enum LiftFailure {
 /// A supplied inventory could not be lowered to one admitted Semantic IR package.
 #[derive(Debug, thiserror::Error)]
 pub enum InventoryPackageFailure {
+    /// The caller's intake-byte ceiling was reached before the FCD inventory
+    /// parser ran.
+    #[error("inventory input bytes exceed the configured limit: {0}")]
+    InputLimit(#[source] fsl_foundation::diagnostic::LimitExceeded),
+    /// An embedded FCD inventory limit was reached before the FCD parser ran.
+    #[error("inventory exceeds FCD {limit}: {actual} > {maximum}")]
+    FcdLimit {
+        /// FCD `limits.json` key.
+        limit: &'static str,
+        /// Maximum accepted value.
+        maximum: usize,
+        /// Observed inventory value.
+        actual: usize,
+    },
+    /// Cancellation was observed between bounded FCD stages.
+    #[error("inventory intake was cancelled: {0:?}")]
+    Cancelled(CancelCause),
     /// FCD refused the inventory or one of its explicit module roots.
     #[error("inventory refused: {0}")]
     Bundle(Refusal),
@@ -426,15 +444,27 @@ pub struct InventoryArtifact {
 /// explicit caller inputs; no bundle directory or ambient module search is
 /// consulted. The resulting package is admitted through FR-056's existing
 /// `package_input` path.
-#[implements("FR-355-AC-1", "FR-355-AC-2", "FR-355-AC-3", "FR-355-AC-5")]
+#[implements(
+    "FR-355-AC-1",
+    "FR-355-AC-2",
+    "FR-355-AC-3",
+    "FR-355-AC-5",
+    "FR-355-AC-7"
+)]
 pub fn package_input_from_inventory(
     root: &Path,
     inventory: &[ArtifactInput<'_>],
     module_roots: &[PathBuf],
+    intake_bytes: u64,
+    cancel: &Cancel,
 ) -> Result<InventoryPackage, InventoryPackageFailure> {
+    let limits = agent_ix_extraction_frontend::Limits::declared()
+        .map_err(InventoryPackageFailure::Limits)?;
+    check_inventory_bounds(inventory, &limits, intake_bytes, cancel)?;
     let module_roots: Vec<_> = module_roots.iter().map(PathBuf::as_path).collect();
     let inventory_bundle = Bundle::from_inventory(root, inventory, &module_roots)
         .map_err(InventoryPackageFailure::Bundle)?;
+    check_inventory_cancel(cancel)?;
     let package_identity = inventory_bundle.package().identity();
     let artifacts = inventory_bundle
         .documents()
@@ -473,11 +503,13 @@ pub fn package_input_from_inventory(
         Bundle::from_inventory(root, &lowering_inventory, &module_roots)
             .map_err(InventoryPackageFailure::Bundle)?
     };
+    check_inventory_cancel(cancel)?;
     let extractions = extract(&lowering_bundle);
+    check_inventory_cancel(cancel)?;
     let resolutions = resolve(&lowering_bundle, &extractions);
-    let limits = agent_ix_extraction_frontend::Limits::declared()
-        .map_err(InventoryPackageFailure::Limits)?;
+    check_inventory_cancel(cancel)?;
     let mut lowered = lower_bundle(&lowering_bundle, &extractions, &resolutions, &limits);
+    check_inventory_cancel(cancel)?;
     let mut diagnostics = extractions.diagnostics;
     diagnostics.extend(lowered.diagnostics);
     if is_blocked(&diagnostics) {
@@ -494,16 +526,84 @@ pub fn package_input_from_inventory(
         .keys()
         .filter_map(|name| ModuleManifest::from_bundle(&lowering_bundle, name))
         .collect();
+    check_inventory_cancel(cancel)?;
     let envelope = Envelope::new(&lowering_bundle, &manifests);
     let document = assemble(&envelope, &lowered.types, &lowered.constructs)
         .map_err(InventoryPackageFailure::Assemble)?;
+    check_inventory_cancel(cancel)?;
     let document = validate(document).map_err(InventoryPackageFailure::Validation)?;
+    check_inventory_cancel(cancel)?;
     let input = package_input([document.bytes()]).map_err(InventoryPackageFailure::Intake)?;
+    check_inventory_cancel(cancel)?;
     Ok(InventoryPackage {
         input,
         identity: package_identity,
         artifacts,
     })
+}
+
+/// Bound the inventory before `Bundle::from_inventory` parses its documents.
+#[implements("FR-355-AC-7")]
+fn check_inventory_bounds(
+    inventory: &[ArtifactInput<'_>],
+    limits: &agent_ix_extraction_frontend::Limits,
+    intake_bytes: u64,
+    cancel: &Cancel,
+) -> Result<(), InventoryPackageFailure> {
+    check_inventory_cancel(cancel)?;
+    if inventory.len() > limits.max_documents {
+        return Err(InventoryPackageFailure::FcdLimit {
+            limit: "maxDocuments",
+            maximum: limits.max_documents,
+            actual: inventory.len(),
+        });
+    }
+
+    let mut total_bytes = 0u128;
+    for artifact in inventory {
+        check_inventory_cancel(cancel)?;
+        if artifact.bytes.len() > limits.max_document_bytes {
+            return Err(InventoryPackageFailure::FcdLimit {
+                limit: "maxDocumentBytes",
+                maximum: limits.max_document_bytes,
+                actual: artifact.bytes.len(),
+            });
+        }
+        let depth = artifact
+            .path
+            .split('/')
+            .filter(|segment| !segment.is_empty())
+            .count();
+        if depth > limits.max_depth {
+            return Err(InventoryPackageFailure::FcdLimit {
+                limit: "maxDepth",
+                maximum: limits.max_depth,
+                actual: depth,
+            });
+        }
+        total_bytes = total_bytes.saturating_add(artifact.bytes.len() as u128);
+        if total_bytes > u128::from(intake_bytes) {
+            return Err(InventoryPackageFailure::InputLimit(
+                fsl_foundation::diagnostic::LimitExceeded::new(
+                    fsl_foundation::Setting::IntakeInputBytes,
+                    intake_bytes,
+                    total_bytes,
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Poll cancellation between inventory preflight items and opaque FCD stages.
+#[implements("FR-355-AC-7")]
+fn check_inventory_cancel(cancel: &Cancel) -> Result<(), InventoryPackageFailure> {
+    if cancel.poll() {
+        if let Some(cause) = cancel.cause() {
+            return Err(InventoryPackageFailure::Cancelled(cause));
+        }
+    }
+    Ok(())
 }
 
 /// Lift one spec bundle to Semantic IR 2.0.0 document bytes.

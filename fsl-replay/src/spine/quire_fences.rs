@@ -97,6 +97,7 @@ impl QuireFenceCheckCause {
     #[implements("FR-355-AC-7")]
     pub fn code(&self) -> Code {
         match self {
+            Self::Intake(InventoryPackageFailure::FcdLimit { .. }) => Code::ResourceExhausted,
             Self::Intake(_) | Self::MissingPackage | Self::Context(_) => Code::InvalidModelBinding,
             Self::Source(diagnostic) => diagnostic.code,
             Self::Extraction(error) => error.code(),
@@ -130,12 +131,22 @@ pub fn check_fences(
         .iter()
         .map(|item| item.input.clone())
         .collect();
-    let admitted = fsl_semantics::model::intake::package_input_from_inventory(
+    let admitted = match fsl_semantics::model::intake::package_input_from_inventory(
         request.root,
         &artifacts,
         request.module_roots,
-    )
-    .map_err(|failure| StageFailure::Refused(QuireFenceCheckCause::Intake(failure)))?;
+        limits.spine.model.intake.input_bytes,
+        cancel,
+    ) {
+        Ok(admitted) => admitted,
+        Err(InventoryPackageFailure::Cancelled(cause)) => {
+            return Err(StageFailure::Cancelled(cause));
+        }
+        Err(InventoryPackageFailure::InputLimit(limit)) => {
+            return Err(StageFailure::Limit(limit));
+        }
+        Err(failure) => return Err(StageFailure::Refused(QuireFenceCheckCause::Intake(failure))),
+    };
     let package_identity = admitted.identity.clone();
     let mut report = FenceReport { fences: Vec::new() };
     let mut work = StageWork::default();
@@ -162,123 +173,137 @@ pub fn check_fences(
             &package_identity,
             limits.extraction,
         )
-        .map_err(|error| StageFailure::Refused(QuireFenceCheckCause::Extraction(error)))?;
-        for (index, fence) in fences.into_iter().enumerate() {
-            if cancel.poll() {
-                if let Some(cause) = cancel.cause() {
-                    return Err(StageFailure::Cancelled(cause));
+        .map_err(|error| StageFailure::Refused(QuireFenceCheckCause::Extraction(error)));
+        with_verified_fences(fences, |fences| {
+            for (index, fence) in fences.into_iter().enumerate() {
+                if cancel.poll() {
+                    if let Some(cause) = cancel.cause() {
+                        return Err(StageFailure::Cancelled(cause));
+                    }
                 }
-            }
-            let body = fence.map.body();
-            let metadata = admitted.artifacts.get(artifact.input.path);
-            let object_type = metadata
-                .filter(|metadata| metadata.object_type_available)
-                .map(|metadata| metadata.id.as_str());
-            let Some(object_type) = object_type else {
-                report.fences.push(missing_object_result(
+                let body = fence.map.body();
+                let metadata = admitted.artifacts.get(artifact.input.path);
+                let object_type = metadata
+                    .filter(|metadata| metadata.object_type_available)
+                    .map(|metadata| metadata.id.as_str());
+                let Some(object_type) = object_type else {
+                    report.fences.push(missing_object_result(
+                        report.fences.len(),
+                        artifact.input.path,
+                        metadata
+                            .map_or_else(|| artifact.input.path, |metadata| metadata.id.as_str()),
+                        &fence.clause,
+                        fence.first_line,
+                        &fence.map,
+                    ));
+                    continue;
+                };
+                let (unit, body_offset) = synthetic_invariant(
+                    request.alias,
+                    &package_identity,
+                    object_type,
+                    index,
+                    body.text(),
+                );
+                let identity = SourceIdentity::new(
+                    artifact.identity.authority.clone(),
+                    format!("{}#quire-{}", artifact.identity.identity, index + 1),
+                );
+                let parsed = match super::parse(
+                    &ParseRequest {
+                        source: &identity,
+                        path: artifact.input.path,
+                        bytes: unit.as_bytes(),
+                    },
+                    limits.spine.source,
+                    cancel,
+                ) {
+                    Ok(parsed) => {
+                        add_work(&mut work, parsed.work());
+                        parsed.into_value()
+                    }
+                    Err(failure) => {
+                        if let Some(terminal) = whole_failure_ref(&failure) {
+                            return Err(terminal);
+                        }
+                        let checked = Err(failure);
+                        report.fences.push(result_for_failure(
+                            report.fences.len(),
+                            artifact.input.path,
+                            &fence.clause,
+                            fence.first_line,
+                            &fence.map,
+                            body_offset,
+                            &checked,
+                        ));
+                        continue;
+                    }
+                };
+                let models =
+                    match super::select(&parsed, &admitted.input, limits.spine.model, cancel) {
+                        Ok(models) => {
+                            add_work(&mut work, models.work());
+                            models.into_value()
+                        }
+                        Err(failure) => {
+                            if let Some(terminal) = whole_failure_ref(&failure) {
+                                return Err(terminal);
+                            }
+                            let checked = Err(failure);
+                            report.fences.push(result_for_failure(
+                                report.fences.len(),
+                                artifact.input.path,
+                                &fence.clause,
+                                fence.first_line,
+                                &fence.map,
+                                body_offset,
+                                &checked,
+                            ));
+                            continue;
+                        }
+                    };
+                let checked = super::check(
+                    &parsed,
+                    identity.identity.clone(),
+                    &models,
+                    &DependencyInput::default(),
+                    limits.spine,
+                    cancel,
+                );
+                if let Ok(checked) = &checked {
+                    add_work(&mut work, checked.work());
+                }
+                if let Err(failure) = &checked {
+                    if let Some(terminal) = whole_failure_ref(failure) {
+                        return Err(terminal);
+                    }
+                }
+                report.fences.push(result_for_failure(
                     report.fences.len(),
                     artifact.input.path,
-                    metadata.map_or_else(|| artifact.input.path, |metadata| metadata.id.as_str()),
                     &fence.clause,
                     fence.first_line,
                     &fence.map,
+                    body_offset,
+                    &checked,
                 ));
-                continue;
-            };
-            let (unit, body_offset) = synthetic_invariant(
-                request.alias,
-                &package_identity,
-                object_type,
-                index,
-                body.text(),
-            );
-            let identity = SourceIdentity::new(
-                artifact.identity.authority.clone(),
-                format!("{}#quire-{}", artifact.identity.identity, index + 1),
-            );
-            let parsed = match super::parse(
-                &ParseRequest {
-                    source: &identity,
-                    path: artifact.input.path,
-                    bytes: unit.as_bytes(),
-                },
-                limits.spine.source,
-                cancel,
-            ) {
-                Ok(parsed) => {
-                    add_work(&mut work, parsed.work());
-                    parsed.into_value()
-                }
-                Err(failure) => {
-                    if let Some(terminal) = whole_failure_ref(&failure) {
-                        return Err(terminal);
-                    }
-                    let checked = Err(failure);
-                    report.fences.push(result_for_failure(
-                        report.fences.len(),
-                        artifact.input.path,
-                        &fence.clause,
-                        fence.first_line,
-                        &fence.map,
-                        body_offset,
-                        &checked,
-                    ));
-                    continue;
-                }
-            };
-            let models = match super::select(&parsed, &admitted.input, limits.spine.model, cancel) {
-                Ok(models) => {
-                    add_work(&mut work, models.work());
-                    models.into_value()
-                }
-                Err(failure) => {
-                    if let Some(terminal) = whole_failure_ref(&failure) {
-                        return Err(terminal);
-                    }
-                    let checked = Err(failure);
-                    report.fences.push(result_for_failure(
-                        report.fences.len(),
-                        artifact.input.path,
-                        &fence.clause,
-                        fence.first_line,
-                        &fence.map,
-                        body_offset,
-                        &checked,
-                    ));
-                    continue;
-                }
-            };
-            let checked = super::check(
-                &parsed,
-                identity.identity.clone(),
-                &models,
-                &DependencyInput::default(),
-                limits.spine,
-                cancel,
-            );
-            if let Ok(checked) = &checked {
-                add_work(&mut work, checked.work());
             }
-            if let Err(failure) = &checked {
-                if let Some(terminal) = whole_failure_ref(failure) {
-                    return Err(terminal);
-                }
-            }
-            report.fences.push(result_for_failure(
-                report.fences.len(),
-                artifact.input.path,
-                &fence.clause,
-                fence.first_line,
-                &fence.map,
-                body_offset,
-                &checked,
-            ));
-        }
+            Ok(())
+        })?;
     }
     Ok(Staged::new(report).with_work(work))
 }
 
-#[implements("FR-355-AC-2")]
+/// Run offset translation only after extraction returned verified fence maps.
+#[implements("FR-355-AC-8")]
+fn with_verified_fences<Fence, Error>(
+    verified: Result<Vec<Fence>, Error>,
+    translate: impl FnOnce(Vec<Fence>) -> Result<(), Error>,
+) -> Result<(), Error> {
+    translate(verified?)
+}
+
+#[implements("FR-355-AC-1", "FR-355-AC-2", "FR-355-AC-3", "FR-355-AC-5")]
 fn serialize_category<S>(category: &Category, serializer: S) -> Result<S::Ok, S::Error>
 where
     S: Serializer,

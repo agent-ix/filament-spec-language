@@ -5,7 +5,9 @@ use std::path::PathBuf;
 
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::catalog::Category;
-use fsl_foundation::SourceIdentity;
+use fsl_foundation::diagnostic::Setting;
+use fsl_foundation::source_map::{Layout, Segment, SourceMap};
+use fsl_foundation::{Source, SourceIdentity, Span};
 use ix_trace_rs::trace;
 
 use super::{check_fences, CheckLimits, FenceArtifact, FenceCheckRequest, QuireFenceCheckCause};
@@ -228,14 +230,72 @@ fn multiline_refusal_maps_through_lf_and_crlf_source_maps() {
             );
         };
         assert_eq!(file, "spec/functional/account.md");
+        let target = original.find("self.account_id").unwrap();
+        let before = &original[..target];
         assert_eq!(
             span.start.line,
-            original[..original.find("self.account_id").unwrap()]
-                .matches('\n')
-                .count()
-                + 1,
+            before.matches('\n').count() + 1,
+            "unexpected original line for {crlf:?} line endings"
+        );
+        assert_eq!(
+            span.start.column,
+            before.rsplit('\n').next().unwrap().chars().count() + 1,
+            "unexpected original column for {crlf:?} line endings"
         );
     }
+}
+
+#[test]
+#[trace("TC-901", "FR-355-AC-8")]
+fn failed_source_map_verification_skips_all_offset_translation() {
+    let original = Source::read(
+        SourceIdentity::new("test", "ix://test/original"),
+        "original.md",
+        b"orig",
+        4,
+    )
+    .expect("original source");
+    let body = Source::read(
+        SourceIdentity::new("test", "ix://test/body"),
+        "body.quire",
+        b"body",
+        4,
+    )
+    .expect("body source");
+    let verification = SourceMap::verify(
+        original,
+        body,
+        Span { start: 0, end: 4 },
+        vec![Segment {
+            body: Span { start: 0, end: 4 },
+            original: Span { start: 0, end: 4 },
+        }],
+        Layout::default(),
+        1,
+    )
+    .map(|map| vec![map]);
+    assert!(
+        verification.is_err(),
+        "mismatched source-map bytes verified"
+    );
+
+    let translations = std::cell::Cell::new(0);
+    let result = super::with_verified_fences(verification, |maps| {
+        for map in maps {
+            translations.set(translations.get() + 1);
+            let _ = map.map_regions(map.body(), Span { start: 0, end: 1 });
+        }
+        Ok(())
+    });
+    assert!(
+        result.is_err(),
+        "failed map verification was not propagated"
+    );
+    assert_eq!(
+        translations.get(),
+        0,
+        "offset translation ran on an unverified map"
+    );
 }
 
 #[test]
@@ -329,4 +389,61 @@ fn inventory_extraction_and_check_limits_are_whole_operation_failures() {
         ),
         Err(fsl_foundation::diagnostic::StageFailure::Limit(_))
     ));
+
+    let mut intake_limited = CheckLimits::default();
+    intake_limited.spine.model.intake = fsl_foundation::IntakeLimits::default().with_input_bytes(1);
+    let intake_failure = run(
+        &inventory(account(&clauses(), false), None),
+        intake_limited,
+        &Cancel::new(),
+    )
+    .expect_err("inventory preflight must stop before FCD parsing");
+    let fsl_foundation::diagnostic::StageFailure::Limit(limit) = intake_failure else {
+        panic!("intake preflight returned the wrong whole-operation result: {intake_failure:#?}");
+    };
+    assert_eq!(limit.setting(), Setting::IntakeInputBytes);
+}
+
+#[test]
+#[trace("TC-901", "FR-355-AC-7")]
+fn cancellation_during_inventory_preflight_and_intake_is_a_typed_failure() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, OnceLock};
+
+    // Poll 1 is the first per-artifact preflight charge; poll 3 follows Bundle intake.
+    for cancel_poll in [1, 3] {
+        let handle = Arc::new(OnceLock::new());
+        let observed_polls = Arc::new(AtomicUsize::new(0));
+        let callback_handle = Arc::clone(&handle);
+        let callback_polls = Arc::clone(&observed_polls);
+        let cancel = Cancel::observing(move || {
+            if callback_polls.fetch_add(1, Ordering::Relaxed) == cancel_poll {
+                callback_handle
+                    .get()
+                    .expect("cancel handle installed")
+                    .cancel(CancelCause::Requested);
+            }
+        });
+        assert!(handle.set(cancel.clone()).is_ok());
+
+        let result = run(
+            &inventory(account(&clauses(), false), None),
+            CheckLimits::default(),
+            &cancel,
+        );
+        assert!(
+            matches!(
+                &result,
+                Err(fsl_foundation::diagnostic::StageFailure::Cancelled(
+                    CancelCause::Requested
+                ))
+            ),
+            "poll {cancel_poll} did not stop inventory intake with a typed cancellation: {result:#?}"
+        );
+        assert_eq!(
+            observed_polls.load(Ordering::Relaxed),
+            cancel_poll + 1,
+            "cancellation should return at the poll where it was requested"
+        );
+    }
 }
