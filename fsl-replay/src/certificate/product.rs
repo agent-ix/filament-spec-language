@@ -723,7 +723,8 @@ fn check(
     let matcher = CheckedStepMatch::for_evaluator(request.evaluator, clause);
     let copy = certificate.reduction.as_ref();
     if let Some(copy) = copy {
-        if copy != &fsl_eval::hyper::fairness_preserving_copy_group(clause) {
+        let evaluator_clause = clause.evaluator_view();
+        if copy != &fsl_eval::hyper::fairness_preserving_copy_group(&evaluator_clause) {
             return Err(ProductClosureRefusal::Input("copy-group"));
         }
     }

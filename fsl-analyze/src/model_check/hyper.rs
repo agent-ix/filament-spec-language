@@ -357,7 +357,8 @@ pub fn check_hyper(
     } else {
         instances
     };
-    let copy = fsl_eval::hyper::fairness_preserving_copy_group(clause);
+    let evaluator_clause = clause.evaluator_view();
+    let copy = fsl_eval::hyper::fairness_preserving_copy_group(&evaluator_clause);
     let run = Run {
         request: &request,
         systems,

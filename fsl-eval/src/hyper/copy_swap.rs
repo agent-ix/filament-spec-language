@@ -25,10 +25,11 @@
 use std::collections::BTreeSet;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::IdentityLimits;
-use fsl_semantics::check::{CheckedHyperClause, CopyGenerator, CopyGroup};
+use fsl_semantics::check::{CopyGenerator, CopyGroup};
 
 use crate::automaton::AutomatonError;
 use crate::hyper::product::{Halt, HyperKey, HyperProduct, HyperState, Property};
@@ -52,10 +53,10 @@ pub fn fairness_preserving_copy_group(clause: &CheckedHyperClause) -> CopyGroup 
     let fair = |name: &str| {
         quantifiers
             .iter()
-            .any(|quantifier| quantifier.variable == name && !quantifier.fairness.is_empty())
+            .any(|quantifier| quantifier.variable() == name && !quantifier.fairness().is_empty())
     };
     let classes: Vec<Vec<String>> = group
-        .classes
+        .classes()
         .iter()
         .filter(|class| !class.iter().any(|name| fair(name)))
         .cloned()
@@ -64,16 +65,21 @@ pub fn fairness_preserving_copy_group(clause: &CheckedHyperClause) -> CopyGroup 
         quantifiers.get(position).is_some_and(|quantifier| {
             classes
                 .iter()
-                .any(|class| class.contains(&quantifier.variable))
+                .any(|class| class.contains(&quantifier.variable().to_owned()))
         })
     };
+    let generators: Vec<CopyGenerator> = group
+        .generators()
+        .iter()
+        .filter(|generator| kept(generator.first()))
+        .map(|generator| CopyGenerator {
+            first: generator.first(),
+            second: generator.second(),
+            atoms: generator.atoms().to_vec(),
+        })
+        .collect();
     CopyGroup {
-        generators: group
-            .generators
-            .iter()
-            .filter(|generator| kept(generator.first))
-            .cloned()
-            .collect(),
+        generators,
         classes,
     }
 }
