@@ -596,7 +596,7 @@ fn state_document(
     let mut populations = Vec::new();
     for (population, objects) in &state.state().populations {
         let mut listed = Vec::new();
-        for (key, object) in objects {
+        for (key, object) in objects.iter() {
             let mut fields = Map::new();
             for field in system.fields_of(&object.type_identity)? {
                 if let Some(value) = object.fields.get(&field.key) {
@@ -612,7 +612,7 @@ fn state_document(
                 }
             }
             listed.push(json!({
-                "key": key,
+                "key": key.as_ref(),
                 "type": declaration_identity_text(&object.type_identity)?,
                 "fields": fields,
             }));
