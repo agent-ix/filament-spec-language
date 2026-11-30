@@ -22,11 +22,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::protocol::AccessClass;
 use filament_exact::{Value, ValueType};
+use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::MemoryModelName;
-use fsl_semantics::check::AccessOrdering;
-use fsl_semantics::check::{AccessClass, CheckedProtocol, ControlStep, ProtocolNodeId};
+use filament_semantic_value::protocol::AccessOrdering;
+use fsl_semantics::source::{CheckedProtocol, ControlStep, ProtocolNodeId};
 
 use super::identity::ThreadPath;
 use super::program::Program;
@@ -331,7 +332,7 @@ pub(crate) struct WeakAncestor {
 /// chains once instead of walking the control tree during every expansion.
 pub(crate) fn weak_ancestors(
     program: &Program<'_>,
-    governing: &BTreeMap<ProtocolNodeId, fsl_foundation::MemoryModelName>,
+    governing: &BTreeMap<ProtocolNodeId, filament_semantic_value::memory::MemoryModelName>,
 ) -> Result<BTreeMap<ProtocolNodeId, Vec<WeakAncestor>>, ProtocolRefusal> {
     let mut chains = BTreeMap::new();
     for node in program.controls.keys() {
@@ -904,7 +905,14 @@ fn classify_with(
         None => protocol
             .into_iter()
             .flat_map(|protocol| protocol.memory.accesses.iter())
-            .map(|access| (access.node, access.ordering))
+            .map(|access| {
+                (
+                    access.node,
+                    access
+                        .ordering
+                        .map(fsl_semantics::evaluator::access_ordering),
+                )
+            })
             .collect(),
     };
     let mut attempts = BTreeMap::new();
@@ -993,7 +1001,14 @@ pub(crate) fn classify_enabled_state(
         .memory
         .accesses
         .iter()
-        .map(|access| (access.node, access.ordering))
+        .map(|access| {
+            (
+                access.node,
+                access
+                    .ordering
+                    .map(fsl_semantics::evaluator::access_ordering),
+            )
+        })
         .collect();
     classify_enabled_with_orderings(
         model,
@@ -1320,7 +1335,7 @@ impl Walk<'_, '_> {
         pending: Pending,
         found: &mut BTreeSet<LoadBufferingShape>,
     ) -> Result<Pending, ProtocolRefusal> {
-        use fsl_semantics::check::ControlStep;
+        use fsl_semantics::source::ControlStep;
         let control = self.program.control(node)?;
         match control.step {
             ControlStep::Parallel => {

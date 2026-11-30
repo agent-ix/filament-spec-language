@@ -43,12 +43,12 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use filament_exact::{EffectiveId, IntegerInterval, NodeKey, Origin, ValueType};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::bound::DomainKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use ix_trace_rs::implements;
 
 use super::ir::{coerce_node_builds_narrow, scalar_conversion_target, CheckedNode, Slot};
@@ -547,7 +547,7 @@ impl PathGuard {
 }
 
 /// One requirement record of the checked package (ADR-012 §13.5, ADR-011
-/// E7), keyed in [`super::CheckedGraph::requirements`] by its application's
+/// E7), keyed in [`super::FslCheckedGraph::requirements`] by its application's
 /// `expression` occurrence.
 #[derive(Clone, Eq, PartialEq)]
 pub struct RequirementRecord {

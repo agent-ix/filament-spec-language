@@ -1036,7 +1036,7 @@ fn not_markov_box_admission_preserves_payload_and_caller_refusals() {
         let result = system.weighted_steps_with_budget(
             &start,
             world.workload("Unit"),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut admitted,
             &Cancel::new(),
         );
@@ -1057,7 +1057,7 @@ fn not_markov_box_admission_preserves_payload_and_caller_refusals() {
             let result = system.weighted_steps_with_budget(
                 &start,
                 world.workload("Unit"),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut budget,
                 &Cancel::new(),
             );
@@ -1078,7 +1078,7 @@ fn not_markov_box_admission_preserves_payload_and_caller_refusals() {
         let result = system.weighted_steps_with_budget(
             &start,
             world.workload("Unit"),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut budget,
             &cancel,
         );
@@ -1267,7 +1267,10 @@ fn the_support_graph_is_the_state_graph() {
     let mut queue = VecDeque::from([initial(&system)]);
     while let Some(state) = queue.pop_front() {
         let (key, _) = system
-            .state_key(&state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("a key");
         if !seen.insert(key) {
             continue;
@@ -1281,7 +1284,10 @@ fn the_support_graph_is_the_state_graph() {
                 (
                     system.transition_key(transition).expect("bytes"),
                     system
-                        .state_key(post, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            post,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .expect("key")
                         .0,
                 )
@@ -1298,7 +1304,10 @@ fn the_support_graph_is_the_state_graph() {
                 (
                     system.transition_key(transition).expect("bytes"),
                     system
-                        .state_key(&step.post, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            &step.post,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .expect("key")
                         .0,
                 )
@@ -1323,7 +1332,10 @@ fn model_state_key_memo_tracks_clones_and_cell_mutation() {
     assert!(state.shares_key_memo(&cloned));
     let cold_debug = format!("{state:?}");
     let original = system
-        .state_key(&state, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .expect("key")
         .0;
     #[cfg(feature = "test-support")]
@@ -1331,7 +1343,10 @@ fn model_state_key_memo_tracks_clones_and_cell_mutation() {
     assert_eq!(format!("{state:?}"), cold_debug);
     assert_eq!(
         system
-            .state_key(&cloned, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &cloned,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
             .expect("cloned key")
             .0,
         original
@@ -1361,20 +1376,29 @@ fn model_state_key_memo_tracks_clones_and_cell_mutation() {
     changed.set_cell(&cell, None);
     assert!(!state.shares_key_memo(&changed));
     let changed_key = system
-        .state_key(&changed, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &changed,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .expect("changed key")
         .0;
     assert_ne!(changed_key, original);
     let mut freshly_changed = initial(&system);
     freshly_changed.set_cell(&cell, None);
     let freshly_computed_key = system
-        .state_key(&freshly_changed, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &freshly_changed,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .expect("freshly computed key for the changed state")
         .0;
     assert_eq!(changed_key, freshly_computed_key);
     assert_eq!(
         system
-            .state_key(&state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
             .expect("original key")
             .0,
         original
@@ -1529,7 +1553,10 @@ fn each_generated_successor_is_encoded_once_across_key_consumers() {
     assert!(!generated.is_empty());
     for (_, state) in &generated {
         let (bytes, key) = system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("state key");
         assert_eq!(
             key,
@@ -1538,7 +1565,10 @@ fn each_generated_successor_is_encoded_once_across_key_consumers() {
         assert_eq!(
             bytes,
             system
-                .state_key(&state.clone(), fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &state.clone(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default()
+                )
                 .expect("clone key")
                 .0
         );
@@ -1550,7 +1580,7 @@ fn each_generated_successor_is_encoded_once_across_key_consumers() {
             )
             .expect("reference key")
         );
-        let small = fsl_foundation::IdentityLimits {
+        let small = filament_semantic_value::identity_limits::IdentityLimits {
             input_bytes: u64::try_from(bytes.len() - 1).expect("small key length"),
         };
         let warm_refusal = system
@@ -1582,7 +1612,7 @@ fn each_generated_successor_is_encoded_once_across_key_consumers() {
         crate::simulation::order::expand(
             &system,
             &start,
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .expect("canonical expansion")
     else {
@@ -2348,7 +2378,10 @@ fn a_weight_zero_workload_keeps_every_step_inside_the_state_graph() {
     let mut queue = VecDeque::from([initial(&system)]);
     while let Some(state) = queue.pop_front() {
         let (key, _) = system
-            .state_key(&state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("a key");
         if !seen.insert(key) {
             continue;
@@ -2362,7 +2395,10 @@ fn a_weight_zero_workload_keeps_every_step_inside_the_state_graph() {
                 (
                     system.transition_key(transition).expect("bytes"),
                     system
-                        .state_key(post, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            post,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .expect("key")
                         .0,
                 )
@@ -2375,7 +2411,10 @@ fn a_weight_zero_workload_keeps_every_step_inside_the_state_graph() {
                 let edge = (
                     system.transition_key(transition).expect("bytes"),
                     system
-                        .state_key(&step.post, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            &step.post,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .expect("key")
                         .0,
                 );
@@ -2438,7 +2477,10 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
     let system = world.system();
     let actual = initial(&system);
     let bytes = system
-        .state_key(&actual, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &actual,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .unwrap()
         .0;
     let mut budget = Budget {
@@ -2448,14 +2490,17 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
     let restored = system
         .restore_state_key_with_budget(
             &bytes,
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut budget,
             &Cancel::new(),
         )
         .unwrap();
     assert_eq!(
         system
-            .state_key(&restored, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &restored,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
             .unwrap()
             .0,
         bytes
@@ -2470,9 +2515,11 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
         refused.is_err(),
         "key restoration cannot supply an initial anchor: {refused:?}"
     );
-    let sampler_id =
-        fsl_foundation::selection::DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
-            .unwrap();
+    let sampler_id = filament_semantic_value::selection::DefinitionRef::new(
+        "agent-ix",
+        "filament.simulation.sampler/v1",
+    )
+    .unwrap();
     let sampler = crate::simulation::sampled::ProbabilisticSampler::new(
         &system,
         world.workload("Even"),
@@ -2502,11 +2549,17 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
                 assert_eq!(transition, restored_transition);
                 assert_eq!(
                     system
-                        .state_key(post, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            post,
+                            filament_semantic_value::identity_limits::IdentityLimits::default()
+                        )
                         .unwrap()
                         .0,
                     system
-                        .state_key(restored_post, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            restored_post,
+                            filament_semantic_value::identity_limits::IdentityLimits::default()
+                        )
                         .unwrap()
                         .0
                 );
@@ -2526,7 +2579,10 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
         .find(|post| matches!(field(post, "delivered"), Value::Boolean(false)))
         .expect("a genuine failed send reaches attempts1");
     let next_bytes = system
-        .state_key(noninitial, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            noninitial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .unwrap()
         .0;
     assert_ne!(next_bytes, bytes);
@@ -2534,7 +2590,7 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
     let restored_next = system
         .restore_state_key_with_budget(
             &next_bytes,
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut budget,
             &Cancel::new(),
         )
@@ -2554,7 +2610,10 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
                     .map(|(step, post)| (
                         step.clone(),
                         system
-                            .state_key(post, fsl_foundation::IdentityLimits::default())
+                            .state_key(
+                                post,
+                                filament_semantic_value::identity_limits::IdentityLimits::default()
+                            )
                             .unwrap()
                             .0
                     ))
@@ -2565,7 +2624,10 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
                     .map(|(step, post)| (
                         step.clone(),
                         system
-                            .state_key(post, fsl_foundation::IdentityLimits::default())
+                            .state_key(
+                                post,
+                                filament_semantic_value::identity_limits::IdentityLimits::default()
+                            )
                             .unwrap()
                             .0
                     ))
@@ -2583,7 +2645,7 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
     let invalid = fsl_foundation::canonical_json::encode(&invalid).unwrap();
     let refused = system.restore_state_key_with_budget(
         &invalid,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
         &mut budget,
         &Cancel::new(),
     );
@@ -2597,7 +2659,7 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
     };
     let stopped = system.restore_state_key_with_budget(
         &next_bytes,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
         &mut exhausted,
         &Cancel::new(),
     );
@@ -2614,7 +2676,7 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
     cancel.cancel(filament_exact::CancelCause::Deadline);
     let stopped = system.restore_state_key_with_budget(
         &bytes,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
         &mut budget,
         &cancel,
     );
@@ -2689,7 +2751,10 @@ fn restored_large_declared_field_index_retains_the_nonzero_caller_work_stop() {
     let world = World::new(&model);
     let system = world.system();
     let bytes = system
-        .state_key(&initial(&system), fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &initial(&system),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .unwrap()
         .0;
     let field_count = system.fields.values().map(Vec::len).sum::<usize>();
@@ -2703,7 +2768,7 @@ fn restored_large_declared_field_index_retains_the_nonzero_caller_work_stop() {
     };
     let stopped = system.restore_state_key_with_budget(
         &bytes,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
         &mut budget,
         &Cancel::new(),
     );

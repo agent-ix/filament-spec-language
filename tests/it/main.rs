@@ -141,6 +141,7 @@ mod lowering_intake_boundaries;
 #[cfg(feature = "checked-handoff")]
 mod mapping_support;
 mod mapping_support_occurrences;
+mod mbt_result_record;
 mod mltl_differential;
 #[cfg(feature = "checked-handoff")]
 mod model_type_unit_roots;

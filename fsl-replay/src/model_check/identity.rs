@@ -14,8 +14,8 @@
 
 use filament_exact::NodeKey;
 use filament_exact::{Cancel, CancelCause};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::StageFailure;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::{
     emit_checked_with_temporal_selections_and_cancel, read_import_view, resolve_clause_root,
     resolve_hyper_root, resolve_state_graph_root, AdmittedPackages, CheckedPackage,
@@ -65,7 +65,7 @@ impl ClauseIdentity {
     /// clause; as [`Self::resolve`] when the lookup does not find its root.
     pub fn of_admitted(
         package: &fsl_package::BarePackage<'_>,
-        clause: &CheckedTemporalClause,
+        clause: &filament_checked::model::temporal::CheckedTemporalClause,
     ) -> Result<Self, ClauseRootRefusal> {
         let package = package.package();
         let undeclared = || ClauseRootRefusal::Undeclared {
@@ -341,7 +341,7 @@ impl HyperIdentity {
 }
 
 fn node_has_reference_literal(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     root: fsl_semantics::check::CheckedNode<'_>,
 ) -> bool {
     let mut visited_functions = std::collections::BTreeSet::new();
@@ -366,7 +366,7 @@ fn node_has_reference_literal(
 }
 
 fn temporal_clause_has_reference_literal(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     node: &fsl_semantics::check::TemporalClauseNode,
 ) -> bool {
     let clause = node.clause();
@@ -396,7 +396,7 @@ fn temporal_clause_has_reference_literal(
 }
 
 fn hyper_clause_has_reference_literal(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     clause: &CheckedHyperClause,
 ) -> bool {
     (0..clause.body().nodes().len()).any(|index| {

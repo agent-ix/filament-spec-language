@@ -33,23 +33,24 @@ use filament_exact::{
     DecimalType, EffectiveId, Identifier, IllTypedCause, Integer, IntegerInterval, Meter, NodeKey,
     Quantity, Rational, RationalDomain, RoundingMode, UnitId, Value, ValueType,
 };
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
 };
 use filament_semantic_value::location::ExpressionLocation as Location;
+use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::quantity::{
     convert_quantity, ConvertedValue, QuantityTarget, QuantityUnit, UnitQuantity,
 };
+use filament_semantic_value::selection::DefinitionRef;
+use filament_semantic_value::temporal::{StateClauseKind, TemporalNodeId, TemporalOperator};
 use fsl_forms::{
     ActivationForm, BoundOp, ClauseKind, EventForm, ExactValueForm, ExactValueKind,
     ExpectedQuantity, ExprNode, ExpressionForm, FractionForm, HorizonForm, MeasureForm,
-    MeasureWindowForm, ProbabilisticBody, ProbabilisticForm, SchedulerForm, StateClauseKind,
-    TemporalFormulaForm, TemporalNodeForm, TemporalNodeId, TemporalOperator, TemporalOperatorForm,
-    WeightingForm,
+    MeasureWindowForm, ProbabilisticBody, ProbabilisticForm, SchedulerForm, TemporalFormulaForm,
+    TemporalNodeForm, TemporalOperatorForm, WeightingForm,
 };
-use fsl_foundation::bound::{DomainKey, DomainKind};
-use fsl_foundation::selection::DefinitionRef;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use fsl_foundation::bound::DomainKind;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
@@ -71,7 +72,7 @@ use super::{exact, exact_refusal, refusal, ProbabilisticCause, TimeTypeMismatchR
 use crate::family::CheckContext;
 use crate::family::{ClaimEvidence, ClaimExtent, Requirements};
 use crate::model::clause_observation::Observation;
-use crate::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::DomainPackageRef;
 
 /// A slot no local carries: a predicate has no `self`.
 const NO_SLOT: usize = usize::MAX;
@@ -216,6 +217,14 @@ impl CheckedPredicate {
             PredicateBody::Source(_) => None,
             #[cfg(feature = "test-support")]
             PredicateBody::Clocked => None,
+        }
+    }
+
+    /// Source-free checked body used by evaluator claim projections.
+    pub fn evaluator_body(&self) -> Option<&filament_checked::CheckedBody> {
+        match &self.body {
+            PredicateBody::Source(body) => Some(body.evaluator_view()),
+            PredicateBody::Package { .. } => None,
         }
     }
 
@@ -1676,7 +1685,7 @@ impl Pass<'_, '_> {
             .input
             .profiles
             .iter()
-            .find(|selection| selection.alias == form.profile.alias)
+            .find(|selection| selection.selection.alias == form.profile.alias)
             .ok_or_else(|| {
                 refusal(ProbabilisticCause::UnresolvedProfile {
                     claim: claim.clone(),
@@ -1684,13 +1693,14 @@ impl Pass<'_, '_> {
                     span,
                 })
             })?;
-        let profile = TemporalProfile::from_identity(&selection.identity).ok_or_else(|| {
-            refusal(ProbabilisticCause::NotTemporalProfile {
-                claim: claim.clone(),
-                profile: selection.identity.clone(),
-                span,
-            })
-        })?;
+        let profile =
+            TemporalProfile::from_identity(&selection.selection.identity).ok_or_else(|| {
+                refusal(ProbabilisticCause::NotTemporalProfile {
+                    claim: claim.clone(),
+                    profile: selection.selection.identity.clone(),
+                    span,
+                })
+            })?;
         DefinitionRef::new(CLAUSE_PROFILE_AUTHORITY, profile.identity())
             .map_err(|_| broken("profile-identity-valid"))
     }
@@ -3301,7 +3311,7 @@ mod conversion_budget_tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, OnceLock};
 
-    fn units() -> super::super::super::CheckedGraph {
+    fn units() -> super::super::super::FslCheckedGraph {
         let text = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\ndimension Time;\nunit ms : Time = rational(1,1);\nunit s : Time = rational(2,1) * ms;\n";
         declarations(text)
             .check(

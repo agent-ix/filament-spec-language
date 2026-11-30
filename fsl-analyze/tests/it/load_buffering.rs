@@ -3,8 +3,8 @@
 //! load-buffering shapes of a `parallel` resolved to `ra` in the item's
 //! terminal record, and of nothing else.
 
+use filament_semantic_value::memory::MemoryModelName::{self, Ra, Sc, Tso};
 use fsl_eval::simulation::protocol::MemorySelection;
-use fsl_foundation::MemoryModelName::{self, Ra, Sc, Tso};
 use fsl_replay::{
     Execution, InconclusiveCause, MemoryCause, ModelCheckItem, ModelCheckOutcome, ModelCheckRecord,
     RecordWarning, ResultLabel, SettlementBasis, TerminalValue, Truth,

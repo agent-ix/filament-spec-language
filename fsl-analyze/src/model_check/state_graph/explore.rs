@@ -40,7 +40,7 @@ use fsl_eval::simulation::model::{
     guard_stop, GuardSite, GuardStop, ModelSimState, ModelSystem, TerminalClass, UndefinedContract,
 };
 use fsl_eval::simulation::{
-    ConstraintValue, ExpansionStop, InitialStateRefusal, SubjectSystem, SymmetryGroup,
+    ConstraintValue, ExpansionStop, InitialStateRefusal, StateKey, SubjectSystem, SymmetryGroup,
     TransitionSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
@@ -72,8 +72,8 @@ enum Keying {
 
 /// The admitted roots and the declaration-order mapping both phases use.
 pub(super) struct Initial {
-    nodes: Vec<(Vec<u8>, usize, ModelSimState)>,
-    keys: Vec<Vec<u8>>,
+    nodes: Vec<(StateKey, usize, ModelSimState)>,
+    keys: Vec<StateKey>,
     pub(super) starts: Vec<ModelSimState>,
 }
 
@@ -105,8 +105,8 @@ impl Initial {
                         .map_err(Keying::Stop)?
                         .0
                 };
-                let (key, _) = system
-                    .state_key(&state, fsl_foundation::IdentityLimits::default())
+                let key = system
+                    .canonical_state_key(&state)
                     .map_err(|refused| Keying::Refused(refused.into()))?;
                 keys.push(key.clone());
                 Ok((key, state))
@@ -302,15 +302,9 @@ impl Exploration<'_, '_, '_> {
             keys,
             starts: _,
         } = initial;
-        let mut known = BTreeMap::new();
+        let mut known = BTreeMap::<StateKey, usize>::new();
         for (key, index, state) in nodes {
-            let node = walk.insert(
-                state,
-                fsl_eval::simulation::StateKey::from_canonical_bytes(key.clone()),
-                0,
-                None,
-                index,
-            );
+            let node = walk.insert(state, key.clone(), 0, None, index);
             known.insert(key, node);
         }
         let of_initial = keys
@@ -340,6 +334,7 @@ impl Exploration<'_, '_, '_> {
     /// Label and expand node `at`.
     #[implements(
         "FR-101-AC-1",
+        "FR-126-AC-32",
         "FR-167-AC-7",
         "FR-168-AC-11",
         "FR-168-AC-12",
@@ -350,7 +345,7 @@ impl Exploration<'_, '_, '_> {
         &self,
         walk: &mut Walk,
         at: usize,
-        known: &mut BTreeMap<Vec<u8>, usize>,
+        known: &mut BTreeMap<StateKey, usize>,
     ) -> Result<Result<(), Halt>, ModelCheckRefusal> {
         if let Some(halt) = cancelled(self.cancel) {
             return Ok(Err(halt));
@@ -487,9 +482,7 @@ impl Exploration<'_, '_, '_> {
                     Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
                 }
             };
-            let (key, _) = self
-                .system
-                .state_key(&state, fsl_foundation::IdentityLimits::default())?;
+            let key = self.system.canonical_state_key(&state)?;
             successors.push((order, key, transition, state, permutation));
         }
         successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
@@ -543,12 +536,12 @@ impl Exploration<'_, '_, '_> {
                             widen(self.limits.limits.max_states),
                         )));
                     }
-                    if let Some(halt) = self.retain_successor(key.len()) {
+                    if let Some(halt) = self.retain_successor(key.as_bytes().len()) {
                         return Ok(Err(halt));
                     }
                     let node = walk.insert(
                         state,
-                        fsl_eval::simulation::StateKey::from_canonical_bytes(key.clone()),
+                        key.clone(),
                         depth.saturating_add(1),
                         Some(edge),
                         root,
@@ -570,13 +563,11 @@ impl Exploration<'_, '_, '_> {
 
     /// Charge a successor the expansion returned to the run's
     /// `analysis.retained_bytes` allowance before the graph stores it (FR-255
-    /// "Retained bytes"): the fixed entry overhead and its key, as the node
-    /// and the index each hold it.
+    /// "Retained bytes"): the fixed entry overhead and its key. The node and
+    /// index share the key's immutable byte allocation.
     #[implements("FR-255-AC-44")]
     fn retain_successor(&self, key_len: usize) -> Option<Halt> {
-        let bytes = widen(key_len)
-            .saturating_mul(2)
-            .saturating_add(EN1_STATE_OVERHEAD_BYTES);
+        let bytes = retained_successor_bytes(key_len);
         match self.retained.charge(Setting::AnalysisRetainedBytes, bytes) {
             Ok(()) => None,
             Err(BudgetStop::Limit(limit)) => Some(stopped(
@@ -704,6 +695,28 @@ impl Exploration<'_, '_, '_> {
                 },
             },
         })
+    }
+}
+
+fn retained_successor_bytes(key_len: usize) -> u64 {
+    widen(key_len).saturating_add(EN1_STATE_OVERHEAD_BYTES)
+}
+
+#[cfg(test)]
+mod tests {
+    use ix_trace_rs::trace;
+
+    use super::retained_successor_bytes;
+    use crate::model_check::check::EN1_STATE_OVERHEAD_BYTES;
+
+    #[test]
+    #[trace("FR-255-AC-44")]
+    fn retained_successor_charge_counts_shared_key_bytes_once() {
+        let key_len = 1024;
+        assert_eq!(
+            retained_successor_bytes(key_len),
+            EN1_STATE_OVERHEAD_BYTES + key_len as u64
+        );
     }
 }
 

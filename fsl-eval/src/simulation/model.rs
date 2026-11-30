@@ -42,27 +42,30 @@ mod sim_state;
 pub use sim_state::ModelSimState;
 mod outcome;
 pub use outcome::{
-    admitted_refutation, admitted_start, claim_start, states_non_zeno, TimedVacuity,
-    LOCKED_RUN_TERMINAL,
+    admitted_refutation, admitted_start, claim_start, states_non_zeno, TimedVacuity, WindowLock,
+    WindowLockValue, LOCKED_RUN_TERMINAL, LOCKED_WINDOW_MEASURE,
 };
 mod operation_coverage;
 pub use operation_coverage::{
-    model_operation_coverage, ModelOperation, ModelOperationCase, ModelOperationCoverage,
-    ModelOperationCoverageEntry, ModelOperationCoverageLimit, ModelOperationCoverageLimits,
-    ModelOperationCoverageReason, ModelOperationCoverageReasonKind, ModelOperationCoverageStatus,
-    ModelOperationCoverageSummaryStatus,
+    model_operation_coverage, ModelCancelSource, ModelEnabledAt, ModelOperation,
+    ModelOperationCase, ModelOperationCoverage, ModelOperationCoverageEntry,
+    ModelOperationCoverageLimit, ModelOperationCoverageLimits, ModelOperationCoverageReason,
+    ModelOperationCoverageReasonKind, ModelOperationCoverageStatus,
+    ModelOperationCoverageSummaryStatus, ModelStoppedBy,
 };
 mod model_based_test;
 pub use model_based_test::{
     read_clause, run_model_based_state_invariant, run_model_based_state_invariant_with_value_bits,
     run_model_based_test, run_model_based_test_with_system, run_model_based_test_with_value_bits,
-    ClauseReading, ModelBasedCaseProvenance, ModelBasedCounterexample, ModelBasedCoverage,
-    ModelBasedPartitionCoverage, ModelBasedProvenance, ModelBasedRunLimits,
-    ModelBasedSizeBoundedRoot, ModelBasedTestCause, ModelBasedTestChecks, ModelBasedTestCounts,
-    ModelBasedTestDefect, ModelBasedTestDiscardCount, ModelBasedTestDiscardReason,
-    ModelBasedTestError, ModelBasedTestEvidence, ModelBasedTestRecord, ModelBasedTestRefusal,
-    ModelBasedTestRequest, ModelBasedTestResult, ModelBasedTestSubject, ModelBasedValueBoundCut,
-    ModelBasedValueBoundCuts, NativeAdmission, RootAdmission,
+    ClauseReading, ModelBasedAssignedValue, ModelBasedCaseProvenance, ModelBasedContractEvidence,
+    ModelBasedCounterexample, ModelBasedCoverage, ModelBasedFirstValueBoundCut,
+    ModelBasedPartitionCoverage, ModelBasedProvenance, ModelBasedRetainedDisposition,
+    ModelBasedRunLimits, ModelBasedSizeBoundedRoot, ModelBasedTestCause, ModelBasedTestChecks,
+    ModelBasedTestCounts, ModelBasedTestDefect, ModelBasedTestDiscardCount,
+    ModelBasedTestDiscardReason, ModelBasedTestError, ModelBasedTestEvidence, ModelBasedTestRecord,
+    ModelBasedTestRefusal, ModelBasedTestRequest, ModelBasedTestResult, ModelBasedTestSubject,
+    ModelBasedTraceEvidence, ModelBasedUndefined, ModelBasedValueBoundCut,
+    ModelBasedValueBoundCuts, NativeAdmission, RootAdmission, MAX_CASES_COUNT,
 };
 mod key_budget;
 mod letters;
@@ -87,20 +90,22 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::operation::OperationKey;
 use filament_exact::{
     ClockPlaceReference, EffectiveId, Incomplete, Integer, IntegerDecimalBudget, IntegerInterval,
     Meter, NodeKey, ObjectReference, Refusal, Reservation, ReservationDenied, ScalarLimits,
     Undefined, UniverseId, ValueType,
 };
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::declaration::TypeEnvironment;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
+use filament_semantic_value::selection::DefinitionRef;
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::selection::DefinitionRef;
-use fsl_foundation::IdentityLimits;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::OperationKey;
 use fsl_semantics::family::ClassifyFailure;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::clause_observation::Observation;
@@ -769,10 +774,8 @@ pub enum ModelPartitionUncoveredReason {
     NotGenerated,
     /// Reachability stopped at the named exploration limit.
     Undetermined {
-        /// The FR-461 limit that stopped exploration.
-        limit: String,
-        /// The value charged against that limit.
-        value: u128,
+        /// The FR-331 cause that stopped exploration.
+        stopped_by: ModelStoppedBy,
     },
 }
 
@@ -954,6 +957,7 @@ pub struct ModelSystem<'a> {
     meter: ScalarLimits,
     probability_work: Option<filament_exact::WorkScope>,
     probability_cancel: Option<filament_exact::Cancel>,
+    probability_admission: std::sync::Mutex<Option<filament_exact::WorkScopeAdmission>>,
     shared_meter: std::sync::Arc<std::sync::Mutex<filament_exact::Meter>>,
     shared_accounting: std::sync::atomic::AtomicBool,
     shared_limits: std::sync::Mutex<ScalarLimits>,
@@ -975,6 +979,9 @@ pub struct ModelSystem<'a> {
     proof_integer_ranges: BTreeMap<DomainKey, IntegerInterval>,
     /// FR-752: value-bound cuts observed while building this run's successors.
     value_bound_cuts: std::sync::Mutex<Vec<ModelBasedValueBoundCut>>,
+    /// The transitions whose application was cut, in the order met, while a
+    /// first-cut search is capturing them.
+    cut_capture: std::sync::Mutex<Option<Vec<ModelTransition>>>,
     /// The canonical writer of this system's keys, with the identities it
     /// has already encoded.
     canonical: encode::Canonicalizer,
@@ -1167,6 +1174,68 @@ impl ModelSystem<'_> {
             Some(cancel) => meter.with_cancel(cancel.clone()),
             None => meter,
         }
+    }
+
+    /// Set the ordered admission for the sample currently using this worker.
+    #[implements("FR-191-AC-8")]
+    pub fn set_probability_admission(&self, admission: Option<filament_exact::WorkScopeAdmission>) {
+        *self
+            .probability_admission
+            .lock()
+            .expect("probability admission lock") = admission;
+    }
+
+    /// The ordered admission for this worker's current sample, if any.
+    #[implements("FR-191-AC-8")]
+    pub(crate) fn probability_admission(&self) -> Option<filament_exact::WorkScopeAdmission> {
+        self.probability_admission
+            .lock()
+            .expect("probability admission lock")
+            .clone()
+    }
+
+    /// Run one model operation under its ticket's ordered work admission.
+    #[implements("FR-191-AC-8")]
+    pub fn with_probability_admission<T>(
+        &self,
+        operation: impl FnOnce() -> T,
+    ) -> Result<T, crate::simulation::ExpansionStop> {
+        let Some(admission) = self.probability_admission() else {
+            return Ok(operation());
+        };
+        let turn = loop {
+            if self
+                .probability_cancel
+                .as_ref()
+                .is_some_and(filament_exact::Cancel::poll)
+            {
+                return Err(crate::simulation::ExpansionStop {
+                    cause: EXHAUSTED,
+                    limit: Some(crate::simulation::ExpansionLimit::EvaluationMeter(
+                        filament_exact::LimitKind::WorkUnits,
+                    )),
+                });
+            }
+            match admission.try_enter() {
+                Ok(turn) => break turn,
+                Err(filament_exact::WorkScopeTicketError::Pending) => {
+                    std::thread::yield_now();
+                }
+                Err(
+                    filament_exact::WorkScopeTicketError::Passed
+                    | filament_exact::WorkScopeTicketError::OutOfRange
+                    | filament_exact::WorkScopeTicketError::Cancelled,
+                ) => {
+                    return Err(crate::simulation::ExpansionStop {
+                        cause: BROKEN,
+                        limit: None,
+                    });
+                }
+            }
+        };
+        let result = operation();
+        drop(turn);
+        Ok(result)
     }
 }
 
@@ -1522,6 +1591,21 @@ impl<'a> ModelSystem<'a> {
         Ok(system)
     }
 
+    /// Admit an independent probability worker system whose sample work
+    /// shares `scope`; reward admission was already charged by the owner.
+    #[implements("FR-191-AC-8")]
+    pub fn new_probability_worker(
+        request: ModelSimulationRequest<'a>,
+        scope: filament_exact::WorkScope,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, AdmissionFailure> {
+        let selections = request.input.model_inputs();
+        let mut system = Self::over(request, selections, Some(cancel), None)?;
+        system.probability_work = Some(scope);
+        system.probability_cancel = Some(cancel.clone());
+        Ok(system)
+    }
+
     /// Validate the shared structural binding of an all-probability request.
     /// Reward evaluation belongs to each item's scoped constructor, so this
     /// preflight neither evaluates rewards nor returns an executable system.
@@ -1597,7 +1681,7 @@ impl<'a> ModelSystem<'a> {
     /// and preserves the native scoped model admission refusals.
     pub fn for_hyper_alias(
         request: ModelSimulationRequest<'a>,
-        clause: &fsl_semantics::check::CheckedHyperClause,
+        clause: &filament_checked::model::hyper::CheckedHyperClause,
         alias: &str,
     ) -> Result<Self, AdmissionFailure> {
         let unknown_alias = || {
@@ -1608,13 +1692,22 @@ impl<'a> ModelSystem<'a> {
             )
         };
         if !clause
+            .identity()
             .aliases()
             .iter()
-            .any(|declared| declared.as_str() == alias)
+            .any(|declared| declared == alias)
         {
             return Err(unknown_alias());
         }
-        let Some(models) = clause.package_subject_models() else {
+        let models = request.source_package().and_then(|package| {
+            package
+                .graph()
+                .hyper_clauses()
+                .iter()
+                .find(|source| source.name() == clause.name())
+                .and_then(|source| source.package_subject_models())
+        });
+        let Some(models) = models else {
             return Self::for_alias(request, alias);
         };
         let identity = models.get(alias).ok_or_else(unknown_alias)?;
@@ -1894,7 +1987,7 @@ impl<'a> ModelSystem<'a> {
         let mut counts: Vec<ClockCount> = Vec::new();
         for timed in input.timed_models {
             for clock in timed.clocks() {
-                let [fsl_semantics::check::PlaceStep::Field(name), fsl_semantics::check::PlaceStep::Slot(shape)] =
+                let [fsl_semantics::source::PlaceStep::Field(name), fsl_semantics::source::PlaceStep::Slot(shape)] =
                     clock.path()
                 else {
                     continue;
@@ -1964,7 +2057,7 @@ impl<'a> ModelSystem<'a> {
         let mut bits: Vec<(DeclarationKey, StateField)> = Vec::new();
         for timed in input.timed_models {
             for clock in timed.clocks() {
-                let (true, [fsl_semantics::check::PlaceStep::Field(name)]) =
+                let (true, [fsl_semantics::source::PlaceStep::Field(name)]) =
                     (clock.presence_bit(), clock.path())
                 else {
                     continue;
@@ -2023,7 +2116,11 @@ impl<'a> ModelSystem<'a> {
             .as_ref()
             .map_err(|_| fault("terminal-nodes-resolve"))?;
         let clauses = Self::clauses_of(&input.state_clauses)?;
-        let probabilistic = probabilistic::Tables::of(input.probabilistic, input.read_rewards)?;
+        let probabilistic = probabilistic::Tables::of(
+            input.probabilistic,
+            input.source_probabilistic,
+            input.read_rewards,
+        )?;
         let system = Self {
             over: match only {
                 [only] => Some(only.identity.clone()),
@@ -2050,6 +2147,7 @@ impl<'a> ModelSystem<'a> {
             meter: request.meter,
             probability_cancel: probability_work.as_ref().and(cancel.cloned()),
             probability_work,
+            probability_admission: std::sync::Mutex::new(None),
             shared_meter: std::sync::Arc::new(std::sync::Mutex::new(filament_exact::Meter::new(
                 request.meter,
             ))),
@@ -2063,6 +2161,7 @@ impl<'a> ModelSystem<'a> {
             max_value_bits: std::sync::atomic::AtomicU8::new(0),
             proof_integer_ranges: BTreeMap::new(),
             value_bound_cuts: std::sync::Mutex::new(Vec::new()),
+            cut_capture: std::sync::Mutex::new(None),
             canonical: encode::Canonicalizer::default(),
             transition_keys: std::sync::Mutex::default(),
             symmetry_populations: symmetry::PreparedPopulations::default(),
@@ -2361,6 +2460,53 @@ impl<'a> ModelSystem<'a> {
         encode::bounded::pending_bytes(scheduled, random, self.typing(), identity, budget, cancel)
     }
 
+    /// FSpec FR-485 "Counterexample": the FR-181 typed `record` value of the
+    /// object `receiver` of `state`, named by its context's declaration
+    /// identity, its fields the object's fields. With no receiver the state
+    /// must hold exactly one object. `None` when no one object is named or it
+    /// has no canonical form.
+    pub fn contract_state_record(
+        &self,
+        state: &fsl_semantics::model::state::ModelState,
+        receiver: Option<&ObjectReference>,
+    ) -> Option<serde_json::Value> {
+        let mut objects = state.populations.values();
+        let object = match receiver {
+            Some(receiver) => objects.find_map(|keys| keys.get(receiver.object().as_str()))?,
+            None => {
+                let mut all = objects.flat_map(|keys| keys.values());
+                all.next().filter(|_| all.next().is_none())?
+            }
+        };
+        encode::canonical_json(&encode::object_enc(
+            &self.model,
+            object,
+            self.typing(),
+            &|_| None,
+        ))
+    }
+
+    /// The object a transition applies to, when it names one.
+    pub fn transition_receiver(transition: &ModelTransition) -> Option<ObjectReference> {
+        transition.receiver().and_then(encode::parse_reference)
+    }
+
+    /// The declaration identity text of each parameter of the operation
+    /// `name` declared by `declaring`, in declaration order.
+    pub fn operation_parameter_identities(
+        &self,
+        declaring: &EffectiveId,
+        name: &str,
+    ) -> Option<Vec<String>> {
+        let owner = self.model.type_key(declaring.clone())?;
+        self.model
+            .operation_declaration(owner, name)?
+            .parameters
+            .iter()
+            .map(|parameter| encode::declaration_identity_text(&parameter.key))
+            .collect()
+    }
+
     /// FR-196's canonical `schedule` `[operation,receiver,arguments]` of
     /// `scheduled`: the schedule member of its drawn pending form.
     ///
@@ -2586,7 +2732,32 @@ impl<'a> ModelSystem<'a> {
         }
     }
 
-    pub(super) fn record_value_bound_cut(&self, operation: &str, state: &str) {
+    /// Start (or stop, with `false`) capturing the transitions of cut
+    /// applications, returning those captured so far.
+    pub(super) fn capture_cut_transitions(&self, on: bool) -> Vec<ModelTransition> {
+        self.cut_capture
+            .lock()
+            .map(|mut capture| {
+                let taken = capture.take().unwrap_or_default();
+                if on {
+                    *capture = Some(Vec::new());
+                }
+                taken
+            })
+            .unwrap_or_default()
+    }
+
+    pub(super) fn record_value_bound_cut(
+        &self,
+        operation: &str,
+        state: &str,
+        transition: &ModelTransition,
+    ) {
+        if let Ok(mut capture) = self.cut_capture.lock() {
+            if let Some(captured) = capture.as_mut() {
+                captured.push(transition.clone());
+            }
+        }
         let entry = ModelBasedValueBoundCut {
             operation: operation.to_owned(),
             state: state.to_owned(),
@@ -2858,7 +3029,7 @@ impl<'a> ModelSystem<'a> {
             BTreeMap::new();
         for timed in self.input.timed_models {
             for clock in timed.clocks() {
-                let Some(fsl_semantics::check::PlaceStep::Field(name)) = clock.path().first()
+                let Some(fsl_semantics::source::PlaceStep::Field(name)) = clock.path().first()
                 else {
                     continue;
                 };
@@ -3862,7 +4033,7 @@ pub(super) fn clock_reference_domains(
     roots: &[(NodeKey, Vec<u32>, ValueType)],
     selectors: Option<&domain::ClockSelectorMaxima>,
 ) -> Vec<crate::simulation::ClockReferenceDomain> {
-    use fsl_foundation::bound::DomainKey;
+    use filament_semantic_value::bound::DomainKey;
     // Use original member types: finite composite roots may have been reduced
     // to Boolean by the ordinary classifier, while still carrying references.
     let generated = system.generation_domains();
@@ -3901,7 +4072,7 @@ pub(super) fn clock_reference_domains(
                         continue;
                     }
                     for (at, step) in clock.path().iter().enumerate() {
-                        if !matches!(step, fsl_semantics::check::PlaceStep::Slot(shape) if shape.max.is_none())
+                        if !matches!(step, fsl_semantics::source::PlaceStep::Slot(shape) if shape.max.is_none())
                         {
                             continue;
                         }
@@ -4214,7 +4385,10 @@ fn rebuild_model_trace(
                 let state_findings = system.findings_at_stop(&current);
                 if !state_findings.is_empty() {
                     let (_, state_key) = system
-                        .state_key(&current, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            &current,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .map_err(|refusal| {
                             ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
                         })?;
@@ -4230,7 +4404,10 @@ fn rebuild_model_trace(
         };
         if !at_state.is_empty() {
             let (_, state_key) = system
-                .state_key(&current, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &current,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map_err(|refusal| {
                     ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
                 })?;

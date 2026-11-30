@@ -10,14 +10,14 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use filament_checked::model::probabilistic::DelayDistribution;
 use fsl_eval::simulation::model::{
     en5_route, workload_mean_time, ClaimForm, DelayClass, PredicateReading, ReadFrom, RouteChoice,
     RouteConditions,
 };
 use fsl_semantics::check::{
     BinaryTemporal, BoundedMeasure, CheckedInterval, CheckedTemporalFormula, ClaimActivation,
-    DelayDistribution, Event, FormulaNode, FractionMeasure, ProbForm, ReachTarget, UnaryTemporal,
-    Weighting,
+    Event, FormulaNode, FractionMeasure, ProbForm, ReachTarget, UnaryTemporal, Weighting,
 };
 
 use super::region::CheckerRegion;
@@ -42,6 +42,13 @@ pub(super) fn certificate_route(
     cancel: &Cancel,
 ) -> Result<TimedProbabilityRoute, ProbabilityDocumentError> {
     let (form, takes_event_maximum) = claimed_form(claim);
+    let evaluator_claim = system
+        .input()
+        .probabilistic
+        .claims()
+        .iter()
+        .find(|candidate| candidate.name() == claim.name)
+        .ok_or(ProbabilityDocumentError::Unsupported)?;
     let conditions = RouteConditions {
         closed: !super::region_route(timed, claim),
         delays: delays_of(system, claim)?,
@@ -49,7 +56,7 @@ pub(super) fn certificate_route(
         form,
         read_from: position_of(system, timed, claim, cancel)?,
         takes_event_maximum,
-        workload_mean_time: workload_mean_time(claim),
+        workload_mean_time: workload_mean_time(evaluator_claim),
         workload: matches!(
             claim.scheduler,
             fsl_semantics::check::ProbScheduler::Workload(_)
@@ -84,7 +91,7 @@ fn delays_of(
     let (mut given, mut free) = (false, false);
     for (declaring, name, _) in system.operations() {
         let has_delay = declared.iter().any(|delay| {
-            delay.operation().declaring() == declaring && delay.operation().name() == name
+            delay.operation().declaring() == &declaring && delay.operation().name() == name
         });
         given |= has_delay;
         free |= !has_delay;
@@ -506,7 +513,10 @@ fn time_lock_reachable(
                      states: &mut Vec<(ModelSimState, CheckerRegion)>|
      -> Result<usize, ProbabilityDocumentError> {
         let key = system
-            .state_key(discrete, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                discrete,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(ProbabilityDocumentError::KeyEncoding)?
             .0;
         let node = (key.to_vec(), format!("{:?}", region.places()));

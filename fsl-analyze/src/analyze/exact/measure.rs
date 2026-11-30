@@ -50,6 +50,36 @@ pub(super) fn run(
         Err(error) => return document_failure(error.into(), subject),
     };
     let reference = binding.as_ref().map(|binding| &binding.reference);
+    let timed_product =
+        if fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject.alias).is_ok() {
+            let timed_request = ProductRequest {
+                subject: fsl_eval::model_subject::ModelSubject {
+                    simulation: simulation.clone(),
+                    proof_bounds: request.subject.proof_bounds.clone(),
+                },
+                claim,
+                limits,
+            };
+            match build_retaining_monitor_in_scope(timed_request, work.clone(), cancel) {
+                Ok((ProbBuild::Undefined(path), monitor)) => {
+                    return undefined::run(
+                        simulation.clone(),
+                        claim,
+                        path,
+                        monitor,
+                        &limits,
+                        cancel,
+                        subject,
+                        tamper_witness,
+                        &work,
+                    );
+                }
+                Ok(built) => Some(built),
+                Err(error) => return build_refusal(error, subject),
+            }
+        } else {
+            None
+        };
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits, scalar);
     let mut meter = work.meter().with_cancel(cancel.clone());
     let mut storage = 0;
@@ -81,38 +111,41 @@ pub(super) fn run(
         ),
         Err(error) => return document_failure(error, subject),
     };
-    let (mut product, lower_product) =
-        match build_retaining_monitor_in_scope(request, work.clone(), cancel) {
-            Ok((ProbBuild::Built(product), _)) => (product, None),
-            Ok((
-                ProbBuild::Partial {
-                    product,
-                    lower_product,
-                },
-                _,
-            )) => {
-                if matches!(claim.form, ProbForm::MeanOfFraction { .. })
-                    && matches!(claim.scheduler, ProbScheduler::Workload(_))
-                {
-                    return max_states_limit(&limits, subject);
-                }
-                (product, Some(lower_product))
+    let built = match timed_product {
+        Some(built) => Ok(built),
+        None => build_retaining_monitor_in_scope(request, work.clone(), cancel),
+    };
+    let (mut product, lower_product) = match built {
+        Ok((ProbBuild::Built(product), _)) => (product, None),
+        Ok((
+            ProbBuild::Partial {
+                product,
+                lower_product,
+            },
+            _,
+        )) => {
+            if matches!(claim.form, ProbForm::MeanOfFraction { .. })
+                && matches!(claim.scheduler, ProbScheduler::Workload(_))
+            {
+                return max_states_limit(&limits, subject);
             }
-            Ok((ProbBuild::Undefined(path), monitor)) => {
-                return undefined::run(
-                    simulation,
-                    claim,
-                    path,
-                    monitor,
-                    &limits,
-                    cancel,
-                    subject,
-                    tamper_witness,
-                    &work,
-                );
-            }
-            Err(error) => return build_refusal(error, subject),
-        };
+            (product, Some(lower_product))
+        }
+        Ok((ProbBuild::Undefined(path), monitor)) => {
+            return undefined::run(
+                simulation,
+                claim,
+                path,
+                monitor,
+                &limits,
+                cancel,
+                subject,
+                tamper_witness,
+                &work,
+            );
+        }
+        Err(error) => return build_refusal(error, subject),
+    };
     let checker = check_subject(&simulation, cancel);
     if let Some(cause) = cancel.tripped() {
         return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
@@ -314,7 +347,7 @@ pub(super) fn run(
                     .pending_key_bytes_with_budget(
                         &pending.identity,
                         &pending.random,
-                        fsl_foundation::IdentityLimits::default(),
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
                         &mut admission,
                         cancel,
                     )
@@ -1126,7 +1159,10 @@ fn refute_mean(
                 ),
                 &|state| {
                     system
-                        .state_key(state, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            state,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .ok()
                         .map(|(_, key)| key)
                 },

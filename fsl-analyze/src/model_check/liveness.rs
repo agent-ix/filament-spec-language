@@ -96,11 +96,14 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
+use std::rc::Rc;
 use std::sync::Arc;
 
+use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, Meter, ScalarLimits};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::automaton::{
     translate, Atom, AutomatonError, AutomatonKind, Letter, PropertyAutomaton, StateId, SubjectKind,
@@ -126,7 +129,7 @@ use fsl_eval::simulation::{
 };
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
-use fsl_foundation::{IdentityLimits, Setting};
+use fsl_foundation::Setting;
 use fsl_replay::{
     undefined_finding, AppliedReduction, ClauseIdentity, ClauseRootRefusal, ClosureStutter,
     Combined, CounterexampleKind, IncompleteCause, Instance, InstanceBound, InstanceFold,
@@ -135,7 +138,9 @@ use fsl_replay::{
     ReachedLimit, ReductionCause, RunStats, Step, StepSite, TemporalCounterexample, UndecidedCause,
     UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_semantics::check::{CaptureSite, CheckedTemporalClause, FormulaNodeId};
+use fsl_semantics::check::{
+    CaptureSite, CheckedTemporalClause, FormulaNodeId as SourceFormulaNodeId,
+};
 use ix_trace_rs::implements;
 use quire_canonical as canonical_api;
 use quire_canonical::{Encode, Sink, Writer};
@@ -210,9 +215,10 @@ pub(super) fn check(
             cancel,
             simulation.emit,
         ),
-        (None, Some(admitted)) => {
-            ClauseIdentity::of_admitted(&fsl_package::BarePackage::new(admitted), clause)
-        }
+        (None, Some(admitted)) => ClauseIdentity::of_admitted(
+            &fsl_package::BarePackage::new(admitted),
+            &clause.evaluator_view(),
+        ),
         (None, None) => return Err(fault("liveness-reads-a-package")),
     };
     let root_cancelled = match identity {
@@ -377,11 +383,10 @@ where
         Err(ClauseRootRefusal::Cancelled(cause)) => Some(cause),
         Err(refusal) => return Err(ModelCheckRefusal::Item(ItemRefusal::ClauseRoot(refusal))),
     };
-    let protocol_fairness: Vec<_> = clause
-        .protocol_fairness()
-        .map(|(fairness, _)| fairness.clone())
-        .collect();
-    let full_fairness = system.fairness_set_with_targets(clause.fairness(), &protocol_fairness)?;
+    let evaluator_clause = clause.evaluator_view();
+    let protocol_fairness = evaluator_clause.protocol_fairness();
+    let full_fairness =
+        system.fairness_set_with_targets(evaluator_clause.fairness(), protocol_fairness)?;
     let fairness: Vec<_> = if options.ignore_memory_constraints {
         full_fairness
             .iter()
@@ -497,7 +502,7 @@ struct Certify<'r> {
 /// The bindings' run over `system`, after the settlements no exploration
 /// reaches: a cancelled resolution or request, no initial state, no
 /// instance.
-#[implements("FR-126-AC-26")]
+#[implements("FR-126-AC-26", "FR-126-AC-3")]
 fn decide_bindings<S: LiveSubject>(
     system: &S,
     bound: Bound<'_, S>,
@@ -548,6 +553,7 @@ fn decide_bindings<S: LiveSubject>(
         request,
         constraint: bound.constraint,
         retained: bound.retained,
+        expansions: Rc::new(RefCell::new(BTreeMap::new())),
         dead_constrained: RefCell::new(BTreeSet::new()),
         cancel,
         meter: RefCell::new(Meter::new(meter)),
@@ -560,11 +566,68 @@ fn decide_bindings<S: LiveSubject>(
     run.decide(totals)
 }
 
+#[implements("FR-255-AC-42")]
+fn model_state_retained_bytes(state: &fsl_semantics::model::state::ModelState) -> usize {
+    let mut bytes = std::mem::size_of::<fsl_semantics::model::state::ModelState>();
+    for (population, objects) in &state.populations {
+        bytes = bytes
+            .saturating_add(std::mem::size_of::<(
+                filament_checked::key::DeclarationKey,
+                BTreeMap<String, fsl_semantics::model::state::StateObject>,
+            )>())
+            .saturating_add(population.package.capacity())
+            .saturating_add(population.node.capacity())
+            .saturating_add(objects.len().saturating_mul(std::mem::size_of::<(
+                String,
+                fsl_semantics::model::state::StateObject,
+            )>()));
+        for (object_key, object) in objects {
+            bytes = bytes
+                .saturating_add(object_key.capacity())
+                .saturating_add(std::mem::size_of::<fsl_semantics::model::state::StateObject>())
+                .saturating_add(object.type_identity.package.capacity())
+                .saturating_add(object.type_identity.node.capacity())
+                .saturating_add(object.fields.len().saturating_mul(std::mem::size_of::<(
+                    filament_checked::key::DeclarationKey,
+                    filament_exact::Value,
+                )>()));
+            for (field, value) in &object.fields {
+                bytes = bytes
+                    .saturating_add(field.package.capacity())
+                    .saturating_add(field.node.capacity())
+                    .saturating_add(value.retained_bytes());
+            }
+        }
+    }
+    bytes = bytes.saturating_add(state.extents.capacity().saturating_mul(std::mem::size_of::<
+        filament_semantic_value::relationship_extent::RelationshipExtent<
+            filament_checked::key::DeclarationKey,
+        >,
+    >()));
+    for extent in &state.extents {
+        bytes = bytes
+            .saturating_add(extent.relationship.package.capacity())
+            .saturating_add(extent.relationship.node.capacity())
+            .saturating_add(
+                extent
+                    .instances
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<
+                        filament_semantic_value::relationship_extent::RelationshipInstance,
+                    >()),
+            );
+    }
+    bytes
+}
+
 /// What the liveness engine reads of a subject beside [`SubjectSystem`]: a
 /// model subject offers symmetry and partial-order reduction, a protocol
 /// subject neither, so its run is never reduced.
 trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
     type Reconstruction: Clone + std::fmt::Debug;
+
+    /// Heap storage owned by a successor state beyond its canonical key.
+    fn successor_state_retained_bytes(&self, state: &Self::State) -> usize;
 
     fn reconstruction(
         &self,
@@ -575,6 +638,7 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
     fn restore_reconstruction(
         &self,
         reconstruction: &Self::Reconstruction,
+        model_key: &StateKey,
     ) -> Result<Self::State, StateRebuildError>;
 
     /// The subject's expansion of `state`, its steps held to their
@@ -682,22 +746,30 @@ fn retained<'l, S: LiveSubject>(
 }
 
 impl<'a> LiveSubject for ModelSystem<'a> {
-    type Reconstruction = Vec<u8>;
+    type Reconstruction = ();
+
+    #[implements("FR-255-AC-42")]
+    fn successor_state_retained_bytes(&self, state: &Self::State) -> usize {
+        std::mem::size_of::<ModelSimState>()
+            .saturating_add(model_state_retained_bytes(state.state()))
+    }
 
     #[implements("FR-126-AC-32")]
     fn reconstruction(
         &self,
         _state: &ModelSimState,
-        model_key: &StateKey,
+        _model_key: &StateKey,
     ) -> Result<Self::Reconstruction, quire_canonical::Error> {
-        copy_canonical_key(model_key.as_bytes())
+        Ok(())
     }
 
+    #[implements("FR-126-AC-32")]
     fn restore_reconstruction(
         &self,
-        reconstruction: &Self::Reconstruction,
+        _reconstruction: &Self::Reconstruction,
+        model_key: &StateKey,
     ) -> Result<Self::State, StateRebuildError> {
-        self.restore_state_key_for_reconstruction(reconstruction, IdentityLimits::default())
+        self.restore_state_key_for_reconstruction(model_key.as_bytes(), IdentityLimits::default())
             .map_err(|error| StateRebuildError::Restore(error.to_string()))
     }
 
@@ -765,6 +837,7 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         for (transition, state) in &expansion.successors {
             bytes = bytes
                 .saturating_add(transition.retained_bytes())
+                .saturating_add(self.successor_state_retained_bytes(state))
                 .saturating_add(
                     self.canonical_state_key(state)
                         .map_or(usize::MAX, |key| key.as_bytes().len()),
@@ -795,9 +868,14 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         if !run.request.partial_order {
             return retained(run, product, &binding.group, None, limits);
         }
+        let source_atoms: Vec<_> = product
+            .atoms
+            .iter()
+            .map(|atom| SourceFormulaNodeId::from_arena_index(atom.index()))
+            .collect();
         let atoms = Atoms {
             letters: run.letters,
-            nodes: &product.atoms,
+            nodes: &source_atoms,
             guarded: product.automaton.borrow().when().is_some()
                 || product.captured != CaptureSite::Never,
         };
@@ -827,6 +905,21 @@ where
 {
     type Reconstruction = Self::State;
 
+    #[implements("FR-255-AC-42")]
+    fn successor_state_retained_bytes(&self, state: &Self::State) -> usize {
+        let model_state = model_state_retained_bytes(state.model().state());
+        let protocol_key = self
+            .canonical_state_key(state)
+            .map_or(usize::MAX, |key| key.as_bytes().len());
+        state
+            .retained_bytes(self.memory())
+            .saturating_add(state.over().retained_bytes())
+            .saturating_add(model_state)
+            // The canonical protocol key bounds the dynamic component,
+            // instance records, and their owned nested values.
+            .saturating_add(protocol_key)
+    }
+
     #[implements("FR-126-AC-32")]
     fn reconstruction(
         &self,
@@ -839,6 +932,7 @@ where
     fn restore_reconstruction(
         &self,
         reconstruction: &Self::Reconstruction,
+        _model_key: &StateKey,
     ) -> Result<Self::State, StateRebuildError> {
         Ok(reconstruction.clone())
     }
@@ -912,6 +1006,7 @@ where
                         .binder_record()
                         .map_or(0, |value| value.retained_bytes()),
                 )
+                .saturating_add(self.successor_state_retained_bytes(state))
                 .saturating_add(
                     self.canonical_state_key(state)
                         .map_or(usize::MAX, |key| key.as_bytes().len()),
@@ -1577,6 +1672,54 @@ mod cache_budget_tests {
     }
 }
 
+#[cfg(test)]
+mod successor_retained_bytes_tests {
+    use super::model_state_retained_bytes;
+    use filament_checked::key::DeclarationKey;
+    use filament_exact::Value;
+    use fsl_semantics::model::state::{ModelState, StateObject};
+    use ix_trace_rs::trace;
+    use std::collections::BTreeMap;
+
+    fn declaration(suffix: &str) -> DeclarationKey {
+        DeclarationKey {
+            package: "test/retained-state".to_owned(),
+            node: format!("ix://test/retained-state/{suffix}"),
+        }
+    }
+
+    fn state(value: String) -> (ModelState, Value) {
+        let value = Value::String(value);
+        let state = ModelState {
+            populations: BTreeMap::from([(
+                declaration("population"),
+                BTreeMap::from([(
+                    "object".to_owned(),
+                    StateObject {
+                        type_identity: declaration("Object"),
+                        fields: BTreeMap::from([(declaration("Object/value"), value.clone())]),
+                    },
+                )]),
+            )]),
+            extents: Vec::new(),
+        };
+        (state, value)
+    }
+
+    #[test]
+    #[trace("FR-255-AC-42")]
+    fn deep_model_successor_fields_contribute_to_retained_bytes() {
+        let (small_state, small_value) = state(String::new());
+        let (deep_state, deep_value) = state("owned-state-payload".repeat(512));
+        let small_bytes = model_state_retained_bytes(&small_state);
+        let deep_bytes = model_state_retained_bytes(&deep_state);
+        let value_growth = deep_value.retained_bytes() - small_value.retained_bytes();
+
+        assert!(deep_bytes > small_bytes);
+        assert!(deep_bytes - small_bytes >= value_growth);
+    }
+}
+
 /// An expansion returned to a caller, with successor keys reused separately.
 struct ExpansionReuse<T, State> {
     expansion: Arc<Bounded<T, State>>,
@@ -1590,15 +1733,15 @@ struct LassoSystem<'r, S: LiveSubject> {
     probe: Option<&'r super::probe::ModelCheckProbe>,
     letters: &'r dyn ModelLetters,
     binding: &'r ModelInstance,
-    atoms: Vec<FormulaNodeId>,
+    atoms: Vec<EvaluatorFormulaNodeId>,
     automaton: RefCell<PropertyAutomaton>,
     start: StateId,
     readings: RefCell<BTreeMap<(StateKey, bool), Reading>>,
     /// One worker batch of raw expansions, consumed by model-state identity.
     prefetched: PrefetchedExpansions<S::State, Tr<S>>,
-    /// Exact raw expansions by model key, shared by all monitor states and
-    /// charged to the run's one retained-byte budget.
-    expansions: RefCell<BTreeMap<StateKey, Arc<Bounded<Tr<S>, S::State>>>>,
+    /// Exact raw expansions by model key, shared by all bindings and monitor
+    /// states, and charged to the run's one retained-byte budget.
+    expansions: Rc<RefCell<BTreeMap<StateKey, Arc<Bounded<Tr<S>, S::State>>>>>,
     retained: &'r Budget,
     /// Complete product keys reused for repeated model/property pairs in this
     /// pass. The exact bytes remain the FR-101 identity.
@@ -1675,7 +1818,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         let key = (state.model_key.clone(), property, identity.input_bytes);
         let cached_key = self.product_keys.borrow().get(&key).cloned();
         if let Some(cached_key) = cached_key {
-            return copy_canonical_key(&cached_key);
+            return copy_product_key(&cached_key);
         }
         #[cfg(feature = "engine-probe")]
         if let Some(probe) = self.probe {
@@ -2007,7 +2150,9 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                 AtomReading::False => {}
                 AtomReading::Undefined(cause) => {
                     reading = Some(Reading::Undefined {
-                        locus: UndefinedLocus::Atom(*atom),
+                        locus: UndefinedLocus::Atom(SourceFormulaNodeId::from_arena_index(
+                            atom.index(),
+                        )),
                         cause,
                     });
                     break;
@@ -2127,8 +2272,8 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
 mod key_encoding_tests {
     use super::{canonical_api, PropertyKey};
     use crate::model_check::product::ProductKey;
+    use filament_semantic_value::identity_limits::IdentityLimits;
     use fsl_eval::automaton::GbaBuilder;
-    use fsl_foundation::IdentityLimits;
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
 
@@ -2395,7 +2540,7 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
             if properties.is_empty() {
                 if let Before::At(at) = before {
                     self.dead.borrow_mut().push(DeadRoot {
-                        via: Some((self.state_key_of(&state.model)?, at, transition.clone())),
+                        via: Some((state.model_key.clone(), at, transition.clone())),
                         model: model.clone(),
                         depth: state.depth.saturating_add(1),
                     });
@@ -2493,12 +2638,15 @@ impl<S: LiveSubject> RetainedTransitionSystem for LassoSystem<'_, S> {
         })
     }
 
+    #[implements("FR-126-AC-32")]
     fn restore(
         &self,
         reconstruction: &Self::Reconstruction,
     ) -> Result<Self::State, StateRebuildError> {
         Ok(LState {
-            model: self.system.restore_reconstruction(&reconstruction.model)?,
+            model: self
+                .system
+                .restore_reconstruction(&reconstruction.model, &reconstruction.model_key)?,
             model_key: reconstruction.model_key.clone(),
             property: reconstruction.property.clone(),
             depth: reconstruction.depth,
@@ -2506,9 +2654,10 @@ impl<S: LiveSubject> RetainedTransitionSystem for LassoSystem<'_, S> {
     }
 }
 
-/// Copy canonical bytes already admitted under the caller's identity limit.
+/// Copy a cached product key. The cache key includes the caller's canonical
+/// byte limit, so the canonical encoder already admitted these exact bytes.
 #[implements("FR-101-AC-2")]
-fn copy_canonical_key(bytes: &[u8]) -> Result<Vec<u8>, quire_canonical::Error> {
+fn copy_product_key(bytes: &[u8]) -> Result<Vec<u8>, quire_canonical::Error> {
     let mut copied = Vec::new();
     copied
         .try_reserve_exact(bytes.len())
@@ -2587,9 +2736,9 @@ struct Explored<'r, S: LiveSubject> {
 impl<S: LiveSubject> Explored<'_, S> {
     #[implements("FR-126-AC-32")]
     fn state_at(&self, id: ProductStateId) -> Result<LState<S::State>, ModelCheckRefusal> {
-        self.graph
-            .state_at(&self.product, id)
-            .map_err(|error| error.model_refusal(fsl_foundation::IdentityLimits::default()))
+        self.graph.state_at(&self.product, id).map_err(|error| {
+            error.model_refusal(filament_semantic_value::identity_limits::IdentityLimits::default())
+        })
     }
 }
 
@@ -2739,6 +2888,8 @@ struct Run<'r, S: LiveSubject> {
     constraint: Option<&'r str>,
     /// The item's `analysis.retained_bytes` allowance, one for all bindings.
     retained: &'r Budget,
+    /// Raw model expansions shared by every binding in this liveness run.
+    expansions: Rc<RefCell<BTreeMap<StateKey, Arc<Bounded<Tr<S>, S::State>>>>>,
     /// The model states the constraint cut in the model-only passes.
     dead_constrained: RefCell<BTreeSet<StateKey>>,
     instance_bound: Option<InstanceBound>,
@@ -3149,7 +3300,8 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         binding: &'r Binding,
         totals: &mut Totals,
     ) -> Result<Result<Explored<'r, S>, ModelCheckOutcome<Tr<S>>>, ModelCheckRefusal> {
-        let mut automaton = translate(self.clause, self.request.limits.max_automaton_states)
+        let evaluator_clause = self.clause.evaluator_view();
+        let mut automaton = translate(&evaluator_clause, self.request.limits.max_automaton_states)
             .map_err(LivenessRefusal::from)?;
         if automaton.kind() != AutomatonKind::Liveness {
             return Err(fault(
@@ -3179,7 +3331,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             start,
             readings: RefCell::new(BTreeMap::new()),
             prefetched: RefCell::new(BTreeMap::new()),
-            expansions: RefCell::new(BTreeMap::new()),
+            expansions: Rc::clone(&self.expansions),
             retained: self.retained,
             product_keys: RefCell::new(ByteCache::new(LASSO_CACHE_BYTES_PER_MAP)),
             successor_keys: RefCell::new(ByteCache::new(LASSO_CACHE_BYTES_PER_MAP)),
@@ -3339,17 +3491,13 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         let mut refused = false;
         for (index, state) in run.graph.states().iter().enumerate() {
             let id = ProductStateId(index);
-            let depth = state.reconstruction.depth;
-            let site = |locus, guard_of| {
-                let rebuilt = run.state_at(id)?;
-                self.site(&rebuilt, locus, guard_of)
-            };
             let violated = |kind| -> Result<Option<Ranked<Tr<S>>>, ModelCheckRefusal> {
                 let built = self.prefix_counterexample(run, id, kind)?;
-                Ok(Some((depth, FirstHit::from(built))))
+                Ok(Some((state.reconstruction.depth, FirstHit::from(built))))
             };
             if let Property::Undefined { locus, cause } = &state.reconstruction.property {
-                let site = site(locus.clone(), None)?;
+                let rebuilt = run.state_at(id)?;
+                let site = self.site(&rebuilt, locus.clone(), None)?;
                 return violated(CounterexampleKind::UndefinedEvaluation(
                     UndefinedEvaluation {
                         site,
@@ -3361,7 +3509,9 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 if let (Finding::ConstraintUndefined(cause), Some(name)) =
                     (finding, self.constraint)
                 {
-                    let site = site(UndefinedLocus::Constraint(name.to_owned()), None)?;
+                    let rebuilt = run.state_at(id)?;
+                    let site =
+                        self.site(&rebuilt, UndefinedLocus::Constraint(name.to_owned()), None)?;
                     return violated(CounterexampleKind::UndefinedEvaluation(
                         UndefinedEvaluation {
                             site,
@@ -3374,8 +3524,12 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 };
                 match guard_stop(std::slice::from_ref(contract)) {
                     Some(GuardStop::Undefined(GuardSite::Contract(contract))) => {
-                        let site =
-                            site(UndefinedLocus::Contract(contract.clause), contract.guard_of)?;
+                        let rebuilt = run.state_at(id)?;
+                        let site = self.site(
+                            &rebuilt,
+                            UndefinedLocus::Contract(contract.clause),
+                            contract.guard_of,
+                        )?;
                         return violated(CounterexampleKind::UndefinedEvaluation(
                             UndefinedEvaluation {
                                 site,
@@ -3384,7 +3538,8 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                         ));
                     }
                     Some(GuardStop::Undefined(GuardSite::Protocol { node, cause })) => {
-                        let site = site(UndefinedLocus::Protocol(node), None)?;
+                        let rebuilt = run.state_at(id)?;
+                        let site = self.site(&rebuilt, UndefinedLocus::Protocol(node), None)?;
                         return violated(CounterexampleKind::UndefinedEvaluation(
                             UndefinedEvaluation { site, cause },
                         ));
@@ -3394,7 +3549,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 }
             }
             if refused {
-                return Ok(Some((depth, FirstHit::Undecided)));
+                return Ok(Some((state.reconstruction.depth, FirstHit::Undecided)));
             }
         }
         Ok(None)
@@ -3484,10 +3639,11 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         let mut examined = Depths::default();
         let mut live: BTreeMap<(StateKey, StateId), ProductStateId> = BTreeMap::new();
         for (index, state) in run.graph.states().iter().enumerate() {
-            let state_key = state.reconstruction.model_key.clone();
-            examined.reach(state_key.clone(), state.reconstruction.depth);
-            if let Property::After(at) = &state.reconstruction.property {
-                live.insert((state_key.clone(), *at), ProductStateId(index));
+            let reconstruction = &state.reconstruction;
+            let state_key = reconstruction.model_key.clone();
+            examined.reach(state_key.clone(), reconstruction.depth);
+            if let Property::After(at) = &reconstruction.property {
+                live.insert((state_key, *at), ProductStateId(index));
             }
         }
         let mut nodes: Vec<DeadNode<S::State, Tr<S>>> = Vec::new();

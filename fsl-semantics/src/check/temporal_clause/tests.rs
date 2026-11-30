@@ -4,9 +4,10 @@
 //! the assembler, then [`TemporalTraceFamily::check`] directly.
 
 use filament_exact::NodeKey;
+use filament_semantic_value::bound::{DomainKey, TemporalInterval, TemporalUpper};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
-use fsl_foundation::bound::{DomainKey, DomainKind, TemporalInterval, TemporalUpper};
+use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::{Code, Locus, StageFailure};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
@@ -618,11 +619,11 @@ fn a_carried_aggregate_value_or_threshold_is_refused_at_the_carried_expression()
 #[test]
 fn a_window_aggregate_over_a_package_unit_keeps_that_unit() {
     use crate::check::lowering::{temporal_location, AggregatePart, TemporalSite};
-    use crate::model::domain_package::{
-        DomainPackage, DomainPackageRef, PackageDimensionRecord, PackageUnitRecord,
-    };
+    use crate::model::domain_package::{DomainPackage, PackageDimensionRecord, PackageUnitRecord};
+    use crate::model::domain_package_fixture::DomainPackageRefFixture as _;
     use crate::model::intake::SelectedModels;
     use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::DomainPackageRef;
 
     let time = DeclarationKey::fixture("dimension/PTime");
     let (s, ms) = (
@@ -1394,9 +1395,11 @@ fn a_unit_spelled_or_model_binding_role_over_a_trace_subject_is_refused() {
 #[test]
 fn a_retired_temporal_profile_spelling_is_an_unknown_profile() {
     use crate::check::profile::{resolve_profiles, ProfileCause};
-    let selection = |identity: &str| fsl_foundation::selection::ProfileSelection {
-        alias: "inf".to_owned(),
-        identity: identity.to_owned(),
+    let selection = |identity: &str| fsl_foundation::selection::AuthoredProfileSelection {
+        selection: filament_semantic_value::selection::ProfileSelection {
+            alias: "inf".to_owned(),
+            identity: identity.to_owned(),
+        },
         span: Span { start: 0, end: 0 },
         identity_span: Span { start: 0, end: 0 },
     };

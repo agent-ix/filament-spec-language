@@ -185,7 +185,7 @@ fn assert_exploration_charge_parity(
         let mut source_meter = Meter::new(input.limits.accounting);
         let mut package_meter = Meter::new(input.limits.accounting);
         if sample {
-            let sampler = fsl_foundation::selection::DefinitionRef::new(
+            let sampler = filament_semantic_value::selection::DefinitionRef::new(
                 "filament",
                 "filament.simulation.sampler/v1",
             )

@@ -26,7 +26,8 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
-use fsl_forms::{BinaryOperator, DeclaredClauseKind, ExprNode, Expression, StateClauseKind};
+use filament_semantic_value::temporal::StateClauseKind;
+use fsl_forms::{BinaryOperator, DeclaredClauseKind, ExprNode, Expression};
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;

@@ -57,7 +57,9 @@ pub(crate) use crate::timed::clock_constraints;
 pub use timed::digital_key_clocks;
 #[cfg(feature = "test-support")]
 pub use timed::timed_certificate_route;
-pub(super) use timed::{is_timed_witness_claim, replay_timed_witness};
+pub(super) use timed::{
+    is_timed_witness_claim, is_window_claim, replay_timed_witness, replay_window_subsystem,
+};
 mod unit;
 mod value_bounds;
 pub use value_bounds::{
@@ -211,6 +213,11 @@ pub enum TimedProbabilityForm {
     ExpectedElapsed,
     /// An elapsed-time quantile transform.
     ElapsedQuantile,
+    /// A bounded Steps or Elapsed event comparison.
+    BoundedMeasure,
+    /// A `steps` or `accumulate` measure within a time horizon, or a
+    /// weighted fraction over `[0, h]`, read `on origin` (FR-920).
+    TimeWindowMeasure,
 }
 
 /// FR-920's checker-compared timed objective metadata.
@@ -610,6 +617,7 @@ fn read_chain(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-203-AC-32", "FR-204-AC-21")]
 fn read_timed_objective(
     wire: WireTimedObjective,
     bits: u64,
@@ -640,6 +648,8 @@ fn read_timed_objective(
         "bounded-window" => TimedProbabilityForm::BoundedWindow,
         "expected-elapsed" => TimedProbabilityForm::ExpectedElapsed,
         "elapsed-quantile" => TimedProbabilityForm::ElapsedQuantile,
+        "bounded-measure" => TimedProbabilityForm::BoundedMeasure,
+        "time-window-measure" => TimedProbabilityForm::TimeWindowMeasure,
         _ => return Err(ProbabilityDocumentError::MalformedMember("objective")),
     };
     let unit: Value = serde_json::from_str(wire.unit.get())
@@ -813,10 +823,18 @@ struct WireDocument {
     identity: WireIdentity,
     objective: WireObjective,
     kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    conditional: Option<WireConditional>,
     values: Vec<WireValue>,
     ranking: Vec<WireRank>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     policy: Option<Vec<WirePolicy>>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireConditional {
+    mode: String,
 }
 
 fn poll(cancel: &Cancel) -> Result<(), ProbabilityDocumentError> {
@@ -1181,6 +1199,7 @@ impl quire_canonical::Reservation for CancellableReadReservation<'_> {
 
 #[allow(clippy::too_many_arguments)]
 #[ix_trace_rs::string_edge]
+#[implements("FR-877-AC-6", "FR-921-AC-16")]
 fn read_document_profile(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -1239,7 +1258,35 @@ fn read_document_profile(
                 .map(|node| node.node()),
             Some(quire_canonical::Node::String("expected-elapsed"))
         );
-    let outside_profile = matches!(root.get("kind").map(|node| node.node()), Some(quire_canonical::Node::String(kind)) if kind != "exact" && kind != "upper")
+    let empty_array = |name: &str| match root.get(name).map(|node| node.node()) {
+        Some(quire_canonical::Node::Array(mut values)) => values.next().is_none(),
+        _ => false,
+    };
+    let vacuous_elapsed = matches!(
+        root.get("kind").map(|node| node.node()),
+        Some(quire_canonical::Node::String("conditional"))
+    ) && matches!(
+        root.get("conditional")
+            .and_then(|node| node.get("mode"))
+            .map(|node| node.node()),
+        Some(quire_canonical::Node::String("vacuous"))
+    ) && empty_array("values")
+        && empty_array("ranking")
+        && match objective
+            .and_then(|node| node.get("targets"))
+            .map(|node| node.node())
+        {
+            Some(quire_canonical::Node::Array(mut targets)) => targets.next().is_none(),
+            _ => false,
+        }
+        && matches!(
+            objective
+                .and_then(|node| node.get("timed"))
+                .and_then(|node| node.get("form"))
+                .map(|node| node.node()),
+            Some(quire_canonical::Node::String("elapsed-quantile"))
+        );
+    let outside_profile = matches!(root.get("kind").map(|node| node.node()), Some(quire_canonical::Node::String(kind)) if kind != "exact" && kind != "upper" && !(kind == "conditional" && vacuous_elapsed))
         || matches!(objective.and_then(|node| node.get("profile")).map(|node| node.node()), Some(quire_canonical::Node::String(profile)) if if cyclic_mdp { !matches!(profile, CYCLIC_MDP_PROFILE | CYCLIC_MDP_REWARD_PROFILE | CYCLIC_MDP_STATE_PROFILE) } else { !(allow_fair && matches!(profile, BOUNDED_FAIR_PROFILE | FAIR_MDP_PROFILE)) && profile != PROFILE && profile != STATE_PROFILE && profile != REWARD_PROFILE && profile != CYCLIC_PROFILE && profile != CYCLIC_REWARD_PROFILE && profile != CYCLIC_STATE_PROFILE && profile != TIMED_PROFILE })
         || matches!(objective.and_then(|node| node.get("event")).map(|node| node.node()), Some(quire_canonical::Node::String(event)) if !matches!(event, "until" | "always"))
         || matches!(objective.and_then(|node| node.get("optimization")).map(|node| node.node()), Some(quire_canonical::Node::String(operator)) if !matches!(operator, "minimum" | "maximum" | "workload" | "workload-minimum" | "workload-maximum"))
@@ -1353,7 +1400,24 @@ fn read_document_profile(
             .as_ref()
             .is_some_and(|timed| timed.form == "elapsed-quantile");
     let timed_fair_profile = timed_fair_profile && !wire.objective.fairness.is_empty();
-    if (wire.kind != "exact" && !upper_kind)
+    let vacuous_kind = wire.kind == "conditional"
+        && wire.conditional.as_ref().is_some_and(|conditional| {
+            conditional.mode == "vacuous"
+                && wire.values.is_empty()
+                && wire.ranking.is_empty()
+                && wire.objective.targets.is_empty()
+                && wire
+                    .objective
+                    .timed
+                    .as_ref()
+                    .is_some_and(|timed| timed.form == "elapsed-quantile")
+        });
+    if wire.kind == "conditional" && !vacuous_kind
+        || wire.kind != "conditional" && wire.conditional.is_some()
+    {
+        return Err(ProbabilityDocumentError::MalformedMember("conditional"));
+    }
+    if wire.kind != "exact" && !upper_kind && !vacuous_kind
         || if cyclic_mdp {
             !matches!(
                 wire.objective.profile.as_str(),
@@ -1421,6 +1485,15 @@ fn read_document_profile(
         .timed
         .map(|timed| read_timed_objective(timed, limits.scalar_bits, meter, cancel))
         .transpose()?;
+    if timed
+        .as_ref()
+        .is_some_and(|objective| objective.form == TimedProbabilityForm::ElapsedQuantile)
+        && wire.values.is_empty()
+        && wire.ranking.is_empty()
+        && !vacuous_kind
+    {
+        return Err(ProbabilityDocumentError::MalformedMember("kind"));
+    }
     let extended_timed_value_profile = timed
         .as_ref()
         .is_some_and(|objective| objective.form == TimedProbabilityForm::ExpectedElapsed);
@@ -1556,6 +1629,7 @@ fn read_document_profile(
 }
 
 /// Write the single RFC 8785 representation admitted by the profile reader.
+#[implements("FR-877-AC-6", "FR-921-AC-21")]
 pub fn write_probability_certificate(
     document: &ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
@@ -1599,7 +1673,8 @@ type SubjectGraph = (
 /// The graph the checker rebuilds for `item`'s base. With `expand`, it is the
 /// explored part of a partial product, those states and their successors,
 /// which only a base `partial` admits.
-#[implements("FR-203-AC-30")]
+#[implements("FR-203-AC-30", "FR-201-AC-66", "FR-201-AC-68")]
+#[implements("FR-1042-AC-11", "FSpec-FR-412-AC-5")]
 #[allow(clippy::too_many_arguments)]
 fn subject_graph_with_identity(
     system: &ModelSystem<'_>,
@@ -1607,7 +1682,7 @@ fn subject_graph_with_identity(
     item: &ObligationIdentity,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     cyclic_dtmc: bool,
     allow_fair: bool,
     expand: Option<&BTreeSet<ProbabilityProductKey>>,
@@ -1616,7 +1691,7 @@ fn subject_graph_with_identity(
     control: &super::reward::RewardControl<'_>,
 ) -> Result<SubjectGraph, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
-    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+    if !super::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
     let claim = bind_claim(claims, item, cancel)?;
@@ -1642,7 +1717,7 @@ fn subject_graph_with_identity(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    if expand.is_some() && (allow_fair || partial::cyclic_dtmc(claim) != Some(cyclic_dtmc)) {
+    if expand.is_some() && (allow_fair || !partial::admits(claim)) {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     if allow_fair {
@@ -1789,7 +1864,7 @@ fn subject_graph_with_identity(
                 captured = Some(states);
                 Ok((graph, None))
             } else {
-                super::cyclic::enumerate_graph(
+                super::cyclic::enumerate_graph_expanding(
                     system,
                     Some(predicate),
                     reference,
@@ -1801,6 +1876,8 @@ fn subject_graph_with_identity(
                     storage,
                     true,
                     true,
+                    None,
+                    expand,
                 )
                 .map(|graph| (graph, None))
             }
@@ -2163,12 +2240,16 @@ impl Offer<'_> {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-1042-AC-11", "FSpec-FR-412-AC-5")]
 #[implements(
     "FR-203-AC-30",
     "FR-1042-AC-19",
     "FR-1042-AC-25",
     "FR-1042-AC-26",
-    "FR-1042-AC-33"
+    "FR-1042-AC-33",
+    "FR-201-AC-66",
+    "FR-201-AC-67",
+    "FR-201-AC-68"
 )]
 fn check_document_bytes(
     system: &ModelSystem<'_>,
@@ -2314,51 +2395,45 @@ fn check_document_bytes(
         }
     }
     fair_control.phase(fairness::BoundedFairProbabilityPhase::Graph)?;
-    // The whole graph first; its subject, or the reason it could not be built.
-    let whole = subject_graph_with_identity(
-        system,
-        claims,
-        item,
-        limits,
-        cancel,
-        fsl_foundation::IdentityLimits::default(),
-        document.cyclic_dtmc,
-        !fairness_records.is_empty(),
-        None,
-        &mut meter,
-        &mut storage,
-        control,
-    );
-    // FSpec FR-411 "Evidence on a partial product": where `max_states` stops
-    // the whole graph, a claim-side `lower` document is checked over the
-    // states it names and their successors.
-    let (subject, explored) = match whole {
-        Err(
-            exhausted @ ProbabilityDocumentError::Limit {
-                limit: ProbabilityDocumentLimit::States,
-                ..
-            },
-        ) if bound_side == Some(SubsystemBoundKind::Lower)
-            && offer.role == CertificateRole::Claim
-            && fairness_records.is_empty() =>
-        {
-            let subject = partial::explored_subject(
-                system,
-                claims,
-                item,
-                limits,
-                cancel,
-                document.cyclic_dtmc,
-                &document.values,
-                &document.targets,
-                exhausted,
-                &mut meter,
-                &mut storage,
-                control,
-            )?;
-            (subject, true)
-        }
-        whole => (whole?, false),
+    let explored = bound_side == Some(SubsystemBoundKind::Lower)
+        && offer.role == CertificateRole::Claim
+        && fairness_records.is_empty()
+        && partial::admits(claim);
+    let subject = if explored {
+        let bound = u64::try_from(limits.states).unwrap_or(u64::MAX);
+        partial::explored_subject(
+            system,
+            claims,
+            item,
+            limits,
+            cancel,
+            document.cyclic_dtmc,
+            &document.values,
+            &document.targets,
+            exceeded(
+                ProbabilityDocumentLimit::States,
+                bound,
+                bound.saturating_add(1),
+            ),
+            &mut meter,
+            &mut storage,
+            control,
+        )?
+    } else {
+        subject_graph_with_identity(
+            system,
+            claims,
+            item,
+            limits,
+            cancel,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            document.cyclic_dtmc,
+            !fairness_records.is_empty(),
+            None,
+            &mut meter,
+            &mut storage,
+            control,
+        )?
     };
     let (graph, objective, bound, bounded_ranks, event, failures, reward, _captured) = subject;
     if objective != document.optimization
@@ -3054,6 +3129,31 @@ mod tests {
             policy: None,
         }
     }
+
+    /// FR-921-AC-21: nonempty targets do not select the value-free wire kind.
+    #[trace("FR-921-AC-21")]
+    #[test]
+    fn elapsed_vacuous_kind_requires_empty_targets() {
+        let mut original = document();
+        original.values.clear();
+        original.ranking.clear();
+        original.timed = Some(TimedProbabilityObjective {
+            route: TimedProbabilityRoute::Digital,
+            unit: crate::fixture_node(2),
+            scale: 1,
+            form: TimedProbabilityForm::ElapsedQuantile,
+            chain: None,
+        });
+        let bytes = writer::encode_profile(&original, limits(), &Cancel::new(), false)
+            .expect("encodes the nonempty-target document without vacuity");
+        let wire: Value = serde_json::from_slice(&bytes).expect("wire document");
+        assert_eq!(wire["kind"], "exact");
+        assert!(wire.get("conditional").is_none());
+        assert!(!wire["objective"]["targets"].as_array().unwrap().is_empty());
+        assert!(wire["values"].as_array().unwrap().is_empty());
+        assert!(wire["ranking"].as_array().unwrap().is_empty());
+    }
+
     pub(super) fn model_bytes(index: usize) -> &'static [u8] {
         match index {
             0 => include_bytes!(

@@ -14,10 +14,10 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use filament_exact::{Cancel, Integer};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{
     TaskAutomaton, TaskProductSystem, TimedSystem, DEFAULT_MAX_CLOCKS,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_replay::{
     check_zone_certificate, explore_task_product, recomputed_member, CertEdge, CertNode,
     CertificateCheckLimits, CertificateItem, CertificateLocus, CertificateMember, CertificateRule,
@@ -974,7 +974,7 @@ fn no_release_certificate(world: &World, claim_name: &str) -> Certificate {
     let product = TaskProductSystem::new(timed, claim_name).expect("checked task product");
     let automaton = TaskAutomaton::new(&product);
     let (location, _) = automaton.initial().expect("initial").remove(0);
-    let rows = fsl_replay::TaskQueueBound::from_checked_task_set(product.plan().task_set)
+    let rows = fsl_replay::TaskQueueBound::from_evaluator_task_set(product.plan().task_set)
         .expect("queue bounds");
     let source_clocks = automaton.source_clocks();
     let dim = source_clocks + 1;

@@ -12,7 +12,8 @@ use filament_contract_model::{
     CheckedOccurrence, CheckedPackageV2, NativeJoinBudget, NativeJoinLocus,
 };
 use filament_exact::{NodeKey, Origin, Role};
-use fsl_foundation::source::provenance::{OccurrenceKey, SourceRegion};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::source::provenance::SourceRegion;
 
 use crate::native_row::{self, NativeRowError};
 

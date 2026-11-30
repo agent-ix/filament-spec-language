@@ -143,11 +143,11 @@ fn a_source_constraint_is_typed_and_selectable_by_name() {
     let graph = world.package.graph();
     assert_eq!(
         graph.state_clause("Low").expect("Low is checked").kind(),
-        fsl_forms::StateClauseKind::Constraint
+        filament_semantic_value::temporal::StateClauseKind::Constraint
     );
     assert_eq!(
         graph.state_clause("Wide").expect("Wide is checked").kind(),
-        fsl_forms::StateClauseKind::Invariant
+        filament_semantic_value::temporal::StateClauseKind::Invariant
     );
     let outcome = world
         .run(
@@ -792,7 +792,10 @@ fn every_state(system: &ModelSystem<'_>) -> Vec<ModelSimState> {
     let mut frontier = system.initial();
     while let Some(state) = frontier.pop() {
         let key = system
-            .state_key(&state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("encodes")
             .0;
         if seen.contains_key(&key) {
@@ -825,13 +828,19 @@ fn canonical_forms_coalesce_the_orbits_of_reachable_states() {
         for state in &states {
             let (canonical, permutation) = system.canonicalise(state, &classes).expect("canonical");
             let key = system
-                .state_key(&canonical, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &canonical,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .expect("encodes")
                 .0;
             let image = system.permute(state, &permutation).expect("permuted");
             assert_eq!(
                 system
-                    .state_key(&image, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        &image,
+                        filament_semantic_value::identity_limits::IdentityLimits::default()
+                    )
                     .expect("encodes")
                     .0,
                 key
@@ -841,7 +850,10 @@ fn canonical_forms_coalesce_the_orbits_of_reachable_states() {
                 .expect("canonical");
             assert_eq!(
                 system
-                    .state_key(&again, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        &again,
+                        filament_semantic_value::identity_limits::IdentityLimits::default()
+                    )
                     .expect("encodes")
                     .0,
                 key
@@ -902,7 +914,10 @@ fn objects_with_equal_sort_keys_canonicalise_into_their_orbit() {
     let full = group(&[&["a", "b", "c"]]);
     let key = |state: &ModelSimState| {
         system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("encodes")
             .0
     };
@@ -969,11 +984,17 @@ fn canonicalisation_is_a_function_of_the_state_and_the_group() {
     let (twice, second) = system.canonicalise(state, &full).expect("canonical");
     assert_eq!(
         system
-            .state_key(&once, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &once,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
             .expect("encodes")
             .0,
         system
-            .state_key(&twice, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &twice,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
             .expect("encodes")
             .0
     );
@@ -983,11 +1004,17 @@ fn canonicalisation_is_a_function_of_the_state_and_the_group() {
         .expect("canonical");
     assert_eq!(
         system
-            .state_key(&same, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &same,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
             .expect("encodes")
             .0,
         system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
             .expect("encodes")
             .0
     );
@@ -1113,7 +1140,10 @@ fn undefined_absent_and_initially_false_constraints_and_bounds() {
     assert_eq!(
         world
             .system()
-            .state_key(&last, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &last,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
             .expect("encodes")
             .1,
         evaluation.site.state_key

@@ -20,20 +20,21 @@ use std::sync::Arc;
 
 use crate::model::clause_observation::Observation;
 use filament_exact::{CollectionKind, EffectiveId, Identifier, NodeKey, ValueType};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessOperation};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use filament_semantic_value::provenance::OccurrenceKey;
+use filament_semantic_value::temporal::TemporalOperator;
 use fsl_forms::{
     BinaryOperator, ExprId, ExprNode, ExprRef, Expression, ExpressionSpans, HyperBehavioursForm,
     HyperFiniteForm, IntervalUpper, ModelRelationForm, NameForm, OperatorInterval, QuantifierForm,
-    QuantifierKind, SpanId, StepLabelForm, TemporalFormulaForm, TemporalNodeForm, TemporalOperator,
-    TypeFormHead,
+    QuantifierKind, SpanId, StepLabelForm, TemporalFormulaForm, TemporalNodeForm, TypeFormHead,
 };
-use fsl_foundation::bound::{DomainKey, DomainKind};
+use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::{Code, StageFailure, Staged};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
@@ -58,6 +59,7 @@ use crate::model::state::StateModel;
 pub(crate) mod emission;
 pub(crate) mod lowering;
 
+pub use crate::evaluator::decodable_argument;
 pub use lowering::{operation_text, AtomSlot, STUTTER_TEXT};
 
 /// The stage name this module's faults report.
@@ -648,13 +650,189 @@ impl CheckedFiniteHyperClause {
 }
 
 impl CheckedHyperClause {
+    /// Project evaluator-readable hyper data while retaining source metadata
+    /// (regions and component routing) on the FSL checked value.
+    #[implements("FR-400-AC-2")]
+    pub fn evaluator_view(&self) -> filament_checked::model::hyper::CheckedHyperClause {
+        use filament_checked::model::hyper as evaluator;
+        use filament_checked::model::operation::OperationKey as EvaluatorOperationKey;
+
+        let operation = |key: &OperationKey| EvaluatorOperationKey {
+            declaring: key.declaring.clone(),
+            operation: key.operation.clone(),
+        };
+        let parameters = self
+            .parameters
+            .iter()
+            .map(|parameter| {
+                filament_checked::construct::hyper_object_parameter(
+                    parameter.name.clone(),
+                    parameter.object.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let quantifiers = self
+            .quantifiers
+            .iter()
+            .map(|quantifier| {
+                filament_checked::construct::checked_quantifier(
+                    match quantifier.kind {
+                        QuantifierKind::Forall => evaluator::QuantifierKind::Forall,
+                        QuantifierKind::Exists => evaluator::QuantifierKind::Exists,
+                    },
+                    quantifier.variable.clone(),
+                    quantifier.alias.as_str().to_owned(),
+                    quantifier.fairness.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let align_skip = self.align_skip.iter().map(operation).collect();
+        let form = self.form.as_ref().map(|form| match form {
+            HyperForm::StepRelation => evaluator::HyperForm::StepRelation,
+            HyperForm::Universal => evaluator::HyperForm::Universal,
+            HyperForm::ForallExistsSafety => evaluator::HyperForm::ForallExistsSafety,
+            HyperForm::SingleExistential => evaluator::HyperForm::SingleExistential,
+            HyperForm::ProjectionAligned => evaluator::HyperForm::ProjectionAligned,
+            HyperForm::Other { reason } => evaluator::HyperForm::Other {
+                reason: match reason {
+                    HyperUnsupported::ExistentialBeforeUniversal => {
+                        evaluator::HyperUnsupported::ExistentialBeforeUniversal
+                    }
+                    HyperUnsupported::ExistentialOutsideSafety => {
+                        evaluator::HyperUnsupported::ExistentialOutsideSafety
+                    }
+                    HyperUnsupported::ProjectionOutsideSafety => {
+                        evaluator::HyperUnsupported::ProjectionOutsideSafety
+                    }
+                },
+            },
+        });
+        let copy_group = filament_checked::construct::copy_group(
+            self.copy_group.classes.clone(),
+            self.copy_group
+                .generators
+                .iter()
+                .map(|generator| {
+                    filament_checked::construct::copy_generator(
+                        generator.first,
+                        generator.second,
+                        generator.atoms.clone(),
+                    )
+                })
+                .collect(),
+        );
+        let step_read = |read: &StepRead| match read {
+            StepRead::Operation { trace } => evaluator::StepRead::Operation {
+                trace: trace.clone(),
+            },
+            StepRead::Receiver { trace, object } => evaluator::StepRead::Receiver {
+                trace: trace.clone(),
+                object: object.clone(),
+            },
+            StepRead::Argument(argument) => {
+                evaluator::StepRead::Argument(Box::new(filament_checked::construct::argument_read(
+                    argument.trace.clone(),
+                    operation(&argument.operation),
+                    argument.parameter.clone(),
+                    argument.index,
+                    argument.parameter_type.clone(),
+                )))
+            }
+            StepRead::Stutter => evaluator::StepRead::Stutter,
+        };
+        let predicates = |predicates: &[CheckedStepPredicate]| {
+            predicates
+                .iter()
+                .map(|predicate| {
+                    let condition = predicate.condition.body.evaluator_view().clone();
+                    filament_checked::construct::checked_step_predicate(
+                        predicate.variables.clone(),
+                        predicate.reads.iter().map(step_read).collect(),
+                        predicate.slots.iter().map(step_read).collect(),
+                        condition,
+                        predicate.condition.slots,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let atom_slots = self
+            .atom_slots
+            .iter()
+            .map(|slot| filament_checked::construct::atom_slot(slot.trace, slot.parameter))
+            .collect();
+        let atoms = self
+            .atoms
+            .iter()
+            .map(|(index, atom)| {
+                (
+                    *index,
+                    filament_checked::construct::checked_atom_condition(
+                        atom.body.evaluator_view().clone(),
+                        atom.slots,
+                        atom.components.clone(),
+                    ),
+                )
+            })
+            .collect();
+        let prefix = self
+            .identity
+            .prefix
+            .iter()
+            .map(|(kind, alias, fairness)| {
+                (
+                    match kind {
+                        QuantifierKind::Forall => evaluator::QuantifierKind::Forall,
+                        QuantifierKind::Exists => evaluator::QuantifierKind::Exists,
+                    },
+                    alias.as_str().to_owned(),
+                    fairness.clone(),
+                )
+            })
+            .collect();
+        let identity = filament_checked::construct::hyper_identity(
+            self.identity
+                .aliases
+                .iter()
+                .map(|alias| alias.as_str().to_owned())
+                .collect(),
+            parameters.clone(),
+            prefix,
+            self.identity.align_skip.iter().map(operation).collect(),
+            self.identity.body.clone(),
+        );
+        filament_checked::construct::checked_hyper_clause(
+            self.name.clone(),
+            self.profile.evaluator_view(),
+            quantifiers,
+            parameters,
+            align_skip,
+            self.body.evaluator_view(),
+            form,
+            copy_group,
+            predicates(&self.mu_universal),
+            predicates(&self.mu_existential),
+            atom_slots,
+            atoms,
+            self.package_atoms.clone(),
+            identity,
+            None,
+            self.occurrence.as_ref().map(|occurrence| {
+                filament_semantic_value::provenance::OccurrenceKey::new(
+                    occurrence.node().clone(),
+                    occurrence.origin().clone(),
+                )
+            }),
+            self.claim.evaluator_view(),
+        )
+    }
+
     /// Rebuild a source-free supported hyper clause from its package facts.
     /// Atom conditions retain only their node keys and slot counts.
     ///
     /// # Errors
     /// Refuses an unsupported profile, malformed arena, unknown alias or
     /// inconsistent atom slot; it never constructs a partial checked clause.
-    #[implements("FR-173-AC-3", "FR-940-AC-16")]
+    #[implements("FR-173-AC-3", "FR-940-AC-16", "FR-940-AC-17")]
     pub fn of_package_form(
         form: PackageHyperForm,
         types: &filament_semantic_value::declaration::TypeEnvironment,
@@ -707,24 +885,6 @@ impl CheckedHyperClause {
                 fairness: q.fairness,
             })
             .collect();
-        let hyper_form = match quantifiers.as_slice() {
-            [quantifier]
-                if quantifier.kind == QuantifierKind::Exists && quantifier.fairness.is_empty() =>
-            {
-                HyperForm::SingleExistential
-            }
-            quantifiers
-                if !quantifiers.is_empty()
-                    && quantifiers.iter().all(|quantifier| {
-                        quantifier.is_universal()
-                            && aliases.contains(&quantifier.alias)
-                            && quantifier.fairness.is_empty()
-                    }) =>
-            {
-                HyperForm::Universal
-            }
-            _ => return Err(Shape),
-        };
         if quantifiers.is_empty() || quantifiers.iter().any(|q| !aliases.contains(&q.alias)) {
             return Err(Shape);
         }
@@ -749,6 +909,18 @@ impl CheckedHyperClause {
             return Err(Shape);
         }
         let (body, operators) = CheckedFormula::of_package_nodes(&form.formula)?;
+        // FR-173 over the package facts, as S3 classifies them: the forms with
+        // a fairness set, a `match` block or `align skip` have no package form
+        // read yet, so only HP-2, HP-3 and HP-5 are rebuilt.
+        if quantifiers.iter().any(|q| !q.fairness.is_empty()) {
+            return Err(Shape);
+        }
+        let safety = form.profile == TemporalProfile::EventPositionFalseExtension
+            || in_safety_fragment(&body);
+        let hyper_form = classify(&quantifiers, false, safety);
+        if matches!(hyper_form, HyperForm::Other { .. }) {
+            return Err(Shape);
+        }
         let mut package_atoms = BTreeMap::new();
         for (index, node, slots) in form.atoms {
             if !matches!(
@@ -833,6 +1005,13 @@ impl CheckedHyperClause {
             body: form.normal_body,
         };
         let fairness_spans = vec![Vec::new(); quantifiers.len()];
+        // FR-174 detects swaps among the universal variables of a form with
+        // no existential one, as S3 does: any other form has none.
+        let copy_group = if hyper_form == HyperForm::Universal {
+            form.copy_group
+        } else {
+            CopyGroup::default()
+        };
         Ok(Self {
             name: form.name,
             span: form.span,
@@ -848,7 +1027,7 @@ impl CheckedHyperClause {
             operators,
             body,
             form: Some(hyper_form),
-            copy_group: form.copy_group,
+            copy_group,
             claim: TemporalClaim::new(domains, true, true),
             identity,
             atom_slots: form.atom_slots,
@@ -1037,7 +1216,7 @@ impl CheckedHyperClause {
     /// the clause's `hyperproperty` node: the `clause` member of FR-315's
     /// `HyperProductIdentity`. The emitter assigns it when the package is
     /// assembled, so a clause that was checked and not assembled has none.
-    /// A consumer reads clauses from `CheckedGraph::hyper_clauses()`, which
+    /// A consumer reads clauses from `FslCheckedGraph::hyper_clauses()`, which
     /// are all assembled, never from `HyperTraceFamily::check`.
     pub fn assembled_occurrence(&self) -> Option<&OccurrenceKey> {
         self.occurrence.as_ref()
@@ -1203,6 +1382,39 @@ impl OperationContractClaim {
 }
 
 impl CheckedModelRelation {
+    /// Project the relation's source-free body and identity for evaluators.
+    #[implements("FR-400-AC-2")]
+    pub fn evaluator_view(&self) -> filament_checked::model::hyper::CheckedModelRelation {
+        let executions = self
+            .executions
+            .iter()
+            .map(|(alias, operation)| {
+                filament_checked::construct::relation_execution(
+                    alias.clone(),
+                    filament_checked::model::operation::OperationKey {
+                        declaring: operation.declaring.clone(),
+                        operation: operation.operation.clone(),
+                    },
+                )
+            })
+            .collect();
+        filament_checked::construct::checked_model_relation(
+            self.name.clone(),
+            executions,
+            self.aliases.clone(),
+            self.typed_body.evaluator_view().clone(),
+            self.body_parameters.clone(),
+            self.claim.evaluator_view(),
+            self.identity.clone(),
+            self.occurrence.as_ref().map(|occurrence| {
+                filament_semantic_value::provenance::OccurrenceKey::new(
+                    occurrence.node().clone(),
+                    occurrence.origin().clone(),
+                )
+            }),
+        )
+    }
+
     /// The declared relation name.
     pub fn name(&self) -> &str {
         &self.name
@@ -3254,23 +3466,6 @@ fn step_read(
                 parameter_type: value_type.clone(),
             })))
         }
-    }
-}
-
-/// Whether the evaluator decodes a step argument of type `value_type` from
-/// the step's canonical argument text (FR-181): Booleans, integers, strings,
-/// references and options of them. The one statement of that list: S3 refuses
-/// a conjunct reading any other type, and the evaluator's decoder admits
-/// exactly these types.
-pub fn decodable_argument(value_type: &ValueType) -> bool {
-    match value_type {
-        ValueType::Boolean
-        | ValueType::Integer
-        | ValueType::Int(_)
-        | ValueType::String
-        | ValueType::Reference(_) => true,
-        ValueType::Option(payload) => decodable_argument(payload),
-        _ => false,
     }
 }
 

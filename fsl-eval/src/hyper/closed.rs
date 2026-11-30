@@ -11,13 +11,14 @@
 
 use std::collections::BTreeSet;
 
+use filament_checked::model::hyper::CheckedHyperClause;
+use filament_checked::model::temporal::{
+    CheckedFormula, CheckedInterval, FormulaNode, FormulaNodeId,
+};
 use filament_exact::{Cancel, Meter, ScalarLimits};
+use filament_semantic_value::bound::TemporalUpper;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::bound::TemporalUpper;
-use fsl_semantics::check::{
-    CheckedFormula, CheckedHyperClause, CheckedInterval, FormulaNode, FormulaNodeId,
-};
 use ix_trace_rs::implements;
 
 use crate::hyper::seam::{
@@ -274,7 +275,10 @@ pub fn closed_executions(
             let mut keyed = Vec::with_capacity(successors.len());
             for (transition, next) in successors {
                 let (key, post_state) = system
-                    .state_key(&next, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        &next,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .map_err(ClosedStop::Encoding)?;
                 let order = system
                     .transition_key(&transition)
@@ -344,7 +348,10 @@ pub fn shortest_undefined(
     let mut levels: Vec<Vec<usize>> = vec![Vec::new()];
     for (initial, state) in system.initial().into_iter().enumerate() {
         let (key, _) = system
-            .state_key(&state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(ClosedStop::Encoding)?;
         if let Some(level) = levels.first_mut() {
             level.push(nodes.len());
@@ -414,7 +421,10 @@ pub fn shortest_undefined(
             let mut keyed = Vec::with_capacity(expansion.successors.len());
             for (transition, next) in expansion.successors {
                 let (key, post_state) = system
-                    .state_key(&next, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        &next,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .map_err(ClosedStop::Encoding)?;
                 let order = system
                     .transition_key(&transition)
@@ -511,6 +521,7 @@ fn closed_fault(invariant: &'static str) -> ClosedVerdict {
 /// The body's atoms on a tuple of closed executions: component `c` at joint
 /// position `p` reads its own execution's state at `p`.
 struct ClosedStates<'a> {
+    clause: &'a CheckedHyperClause,
     letters: &'a dyn HyperLetters,
     instance: &'a [ParameterBinding],
     executions: &'a [&'a ClosedExecution],
@@ -539,6 +550,12 @@ impl TupleLetters for ClosedStates<'_> {
             .atom(atom, self.instance, &states, meter)
             .map_err(LetterStop::from)
     }
+
+    fn components_read(&self, atom: FormulaNodeId) -> Option<Vec<usize>> {
+        self.clause
+            .condition(atom)
+            .map(|condition| condition.components().values().copied().collect())
+    }
 }
 
 /// The reading of a `match` part at joint step `joint` (`1`-based). A component
@@ -562,7 +579,14 @@ pub fn match_closed_step(
         return Err(closed_fault("an-entering-closed-step-is-one-based"));
     };
     let components = match part {
-        MatchPart::Universal => inputs.clause.universals(),
+        MatchPart::Universal => inputs
+            .clause
+            .quantifiers()
+            .iter()
+            .filter(|quantifier| {
+                quantifier.kind() == filament_checked::model::hyper::QuantifierKind::Forall
+            })
+            .count(),
         MatchPart::Existential => executions.len(),
     };
     if components > executions.len() {
@@ -614,7 +638,13 @@ pub fn judge_closed_tuple(
         projected.iter().collect()
     };
     let executions = executions.as_slice();
-    let universals = clause.universals();
+    let universals = clause
+        .quantifiers()
+        .iter()
+        .filter(|quantifier| {
+            quantifier.kind() == filament_checked::model::hyper::QuantifierKind::Forall
+        })
+        .count();
     let parts = [
         (universals, false, !clause.mu_universal().is_empty()),
         (executions.len(), true, !clause.mu_existential().is_empty()),
@@ -720,28 +750,40 @@ fn earlier_body_atom(
 /// clause-node order.
 fn judge_closed_body(inputs: &ClosedInputs<'_>, executions: &[&ClosedExecution]) -> ClosedVerdict {
     let clause = inputs.clause;
+    let evaluator_clause = clause;
     let lens: Vec<u64> = executions
         .iter()
         .map(|execution| u64::try_from(execution.states.len()).unwrap_or(u64::MAX))
         .collect();
     let mut letters = ClosedStates {
+        clause: inputs.clause,
         letters: inputs.letters,
         instance: inputs.instance,
         executions,
     };
     let mut meter = Meter::new(inputs.meter).with_cancel(inputs.cancel.clone());
-    match evaluate_closed_tuple(clause, &lens, &mut letters, &mut meter) {
+    match evaluate_closed_tuple(&evaluator_clause, &lens, &mut letters, &mut meter) {
         Ok(TemporalOutcome::Holds) => ClosedVerdict::Holds,
         Ok(TemporalOutcome::Violated { at }) => ClosedVerdict::Violated { at: at.index() },
         Ok(TemporalOutcome::Undefined(found)) => {
             // The first undefined atom at that position, in clause-node order.
             let index = found.at.index();
-            for node in 0..clause.body().nodes().len() {
+            for node in 0..evaluator_clause.formula().nodes().len() {
                 let atom = FormulaNodeId::from_arena_index(node);
-                let Some(reads) = clause.component_reads(atom) else {
+                let Some(reads) = clause
+                    .condition(FormulaNodeId::from_arena_index(node))
+                    .map(|condition| condition.components())
+                else {
                     continue;
                 };
-                match read_closed_atom(clause, &lens, &mut letters, atom, index, &mut meter) {
+                match read_closed_atom(
+                    &evaluator_clause,
+                    &lens,
+                    &mut letters,
+                    atom,
+                    index,
+                    &mut meter,
+                ) {
                     Ok(AtomReading::Undefined(cause)) => {
                         let components: BTreeSet<usize> = reads.values().copied().collect();
                         return ClosedVerdict::Undefined(Box::new(ClosedUndefined {
@@ -976,7 +1018,10 @@ pub fn closed_state_key(
         return Ok(None);
     };
     system
-        .state_key(state, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map(|(_, key)| Some(key))
 }
 

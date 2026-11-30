@@ -181,8 +181,9 @@ impl ModelSystem<'_> {
         let mut found = Vec::new();
         let mut seen = BTreeSet::new();
         let mut charged: u128 = 0;
-        let limits =
-            quire_canonical::Limits::new(fsl_foundation::IdentityLimits::default().input_bytes);
+        let limits = quire_canonical::Limits::new(
+            filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
+        );
         let source = table.source_declarations();
         for population in &self.populations {
             let Some(keys) = self.universes.get(&population.key) else {

@@ -232,7 +232,10 @@ impl Fixture {
                 .find(|(transition, state)| {
                     *transition == step.transition
                         && system
-                            .state_key(state, fsl_foundation::IdentityLimits::default())
+                            .state_key(
+                                state,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            )
                             .expect("encodes")
                             .0
                             .as_slice()
@@ -302,7 +305,10 @@ pub(crate) fn assert_weakly_fair(
     let system = fixture.system();
     let state_key = |state: &ModelSimState| {
         system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("encodes")
             .1
     };

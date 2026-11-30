@@ -765,7 +765,7 @@ struct Context<'a> {
     cancel: &'a Cancel,
     meter: filament_exact::Meter,
     storage: u64,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     /// Compare the initial value strictly against the failing side of the bound.
     refutation: bool,
     /// The chain is the one a scheduler witness induces over every scheduler.
@@ -780,7 +780,7 @@ impl<'a> Context<'a> {
             cancel,
             meter: limits.accounting_meter(cancel),
             storage: 0,
-            identity: fsl_foundation::IdentityLimits::default(),
+            identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
             refutation: false,
             scheduled: false,
             #[cfg(feature = "test-support")]
@@ -888,7 +888,7 @@ fn subject(
     cx: &mut Context<'_>,
 ) -> Result<Subject, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
-    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+    if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
     let claim = bind_claim(claims, item, cx.cancel)?;
@@ -1343,7 +1343,7 @@ pub(crate) fn check_long_run_probability_certificate_with_identity(
     item: &ObligationIdentity,
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     cancel: &Cancel,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let mut cx = Context::new(limits, cancel);
@@ -2252,9 +2252,10 @@ fn check_mdp(
             false,
             cx.limits,
             cx.cancel,
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut cx.meter,
             &mut cx.storage,
+            None,
         )?;
         fair.into_iter()
             .map(|component| {

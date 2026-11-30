@@ -13,7 +13,7 @@ use ix_trace_rs::trace;
 use super::{CheckedLifetime, CheckedTerminalMember};
 use crate::check::protocol_clause::ProtocolNodeId;
 use crate::check::refusal::{ProtocolAnchorCause, ProtocolReferenceCause, SlotKind};
-use crate::check::{CheckCause, CheckedGraph, PackageDeclarations, SemanticCheckRefusal};
+use crate::check::{CheckCause, FslCheckedGraph, PackageDeclarations, SemanticCheckRefusal};
 
 mod fixture {
     use crate as semantics;
@@ -96,7 +96,7 @@ fn assembled(text: &str) -> PackageDeclarations {
     .unwrap_or_else(|refusal| panic!("{text}: the assembler refuses: {refusal:?}"))
 }
 
-fn check(text: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+fn check(text: &str) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
     assembled(text).check(
         CheckMode::Linked,
         CheckingLimits::default(),
@@ -107,7 +107,7 @@ fn check(text: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
 /// The checked graph of `text`, which must raise no refusal other than an
 /// emission refusal (`NotEmitted`): these tests read the S3 check of the
 /// protocol's slots, and what the lowering stage emits is its own contract.
-fn checks(text: &str) -> CheckedGraph {
+fn checks(text: &str) -> FslCheckedGraph {
     let graph = assembled(text)
         .check_with_protocol_results(
             CheckMode::Linked,
@@ -154,7 +154,7 @@ fn only(
     )
 }
 
-fn terminal(graph: &CheckedGraph) -> &CheckedTerminalMember {
+fn terminal(graph: &FslCheckedGraph) -> &CheckedTerminalMember {
     &graph
         .protocol("Fill")
         .expect("the checked protocol")

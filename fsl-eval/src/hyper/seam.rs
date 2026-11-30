@@ -13,7 +13,7 @@ use filament_exact::{Incomplete, Meter, ObjectReference};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 
-use fsl_semantics::check::FormulaNodeId;
+use filament_checked::model::temporal::FormulaNodeId;
 
 use crate::model_subject::{AtomStop, ModelInstance};
 use crate::simulation::model::ClauseOutcome;
@@ -118,7 +118,13 @@ pub enum HyperSlot {
 }
 
 /// Which part of a `match` block a conjunct belongs to.
-pub use fsl_semantics::check::MatchPart;
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MatchPart {
+    /// The universal prefix of the match block.
+    Universal,
+    /// Every component's existential part of the match block.
+    Existential,
+}
 
 /// Reads a hyper clause's `match` block over a joint step: its universal part
 /// `μ_U` (ADR-023 HC-1) and, for an HP-3 clause, its existential part `μ_E`

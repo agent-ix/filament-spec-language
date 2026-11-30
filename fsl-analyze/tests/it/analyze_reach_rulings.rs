@@ -343,7 +343,8 @@ fn several_instances_report_the_first_refuted_and_state_graph_replay_names_the_c
     assert!(
         refuted["counterexample"]["over_binding"]
             .to_string()
-            .contains("\"b\""),
+            // FSpec FR-181: the UTF-8 byte of the object identity "b".
+            .contains("\"62\""),
         "{refuted}"
     );
     assert_eq!(first.item(0), analyze(&path).item(0));
@@ -385,14 +386,15 @@ fn an_instance_refuted_only_after_a_step_is_reported_first_in_key_order() {
     let refuted = analyze(&path).item(0);
     assert_eq!(label(&refuted), "refuted", "{refuted}");
     let found = &refuted["counterexample"];
-    assert_eq!(found["over_binding"]["identity"], "a", "{refuted}");
+    // FSpec FR-181: `identity` is hex of the object identity's UTF-8 bytes.
+    assert_eq!(found["over_binding"]["identity"], "61", "{refuted}");
     assert_eq!(
         found["prefix"].as_array().map(Vec::len),
         Some(1),
         "{refuted}"
     );
     assert_eq!(
-        found["prefix"][0]["transition"]["receiver"]["identity"], "b",
+        found["prefix"][0]["transition"]["receiver"]["identity"], "62",
         "{refuted}"
     );
 }

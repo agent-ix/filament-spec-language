@@ -5,13 +5,13 @@
 //! guards.
 
 use filament_semantic_value::checking::CheckMode;
-use fsl_forms::ProtocolNodeKind;
+use filament_semantic_value::protocol::ProtocolNodeKind;
 use ix_trace_rs::trace;
 
 use super::{assemble, assemble_with, checks, protocol_causes, refusals, HEADER};
 use crate::check::protocol_clause::{CausalEdge, EdgeKind, Port, PortRef, ProtocolNodeId};
 use crate::check::refusal::{ArmFault, ObservationReason, ProtocolAnchorCause, SlotKind};
-use crate::check::{CheckedAwait, CheckedDeadline, CheckedGraph, SemanticCheckRefusal};
+use crate::check::{CheckedAwait, CheckedDeadline, FslCheckedGraph, SemanticCheckRefusal};
 
 /// A protocol `Flow` with roles `R` and `S` on `M::Actor`, a record type
 /// `Plain`, the `members` written before `run` and the `run` control.
@@ -59,7 +59,7 @@ fn port(node: ProtocolNodeId, port: Port) -> PortRef {
     PortRef { node, port }
 }
 
-fn edges(graph: &CheckedGraph) -> &[CausalEdge] {
+fn edges(graph: &FslCheckedGraph) -> &[CausalEdge] {
     &graph.protocol("Flow").expect("the checked protocol").edges
 }
 

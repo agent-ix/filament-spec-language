@@ -19,6 +19,8 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::probabilistic::CheckedProbabilisticModel;
+use filament_checked::model::task::Workload;
 use filament_exact::{
     EffectiveId, Identifier, Integer, ObjectReference, Outcome, Quantity, Rational, Value,
     ValueType,
@@ -26,15 +28,13 @@ use filament_exact::{
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics::check::{
-    CheckedProbabilisticModel, ProbabilisticOperation, ReadReward, Reward, Workload,
-};
 use fsl_semantics::model::observation::AdmissionFailure;
+use fsl_semantics::source::Reward;
 use ix_trace_rs::implements;
 
 use super::contracts::{verdict, Verdict};
 use super::domain::{Domain, Odometer};
-use super::encode::{value_enc, values_equal, Typing};
+use super::encode::{canonical_json, value_enc, values_equal, Typing};
 use super::frames::{identity_bytes, text_of};
 use super::input::PackageRewards;
 use super::walk::{exhausted, expand_enabled, stop};
@@ -319,13 +319,14 @@ impl Tables {
     /// The tables of `model`.
     pub(super) fn of(
         model: &CheckedProbabilisticModel,
+        source_model: Option<&fsl_semantics::source::CheckedProbabilisticModel>,
         read_rewards: Option<&PackageRewards>,
     ) -> Result<Self, AdmissionFailure> {
         let mut random: BTreeMap<(EffectiveId, String), Vec<RandomSupport>> = BTreeMap::new();
         for parameter in model.random_parameters() {
             let operation = parameter.operation();
             random
-                .entry((operation.declaring(), operation.name().to_owned()))
+                .entry((operation.declaring().clone(), operation.name().to_owned()))
                 .or_default()
                 .push(RandomSupport {
                     position: parameter.position(),
@@ -333,9 +334,9 @@ impl Tables {
                         .support()
                         .iter()
                         .map(|value| SupportItem {
-                            value: value.value.0.clone(),
-                            weight: value.weight.clone(),
-                            probability: value.probability.clone(),
+                            value: value.value().0.clone(),
+                            weight: value.weight().clone(),
+                            probability: value.probability().clone(),
                         })
                         .collect(),
                 });
@@ -348,10 +349,10 @@ impl Tables {
         if read_rewards.map_or(0, PackageRewards::len) != model.read_rewards().len() {
             return Err(super::fault("reward-projections"));
         }
-        let rewards = DeclaredReward::order(model, read_rewards);
+        let rewards = DeclaredReward::order(model, source_model, read_rewards);
         for reward in rewards
             .iter()
-            .filter_map(|slot| DeclaredReward::at(*slot, model, read_rewards))
+            .filter_map(|slot| DeclaredReward::at(*slot, model, source_model, read_rewards))
         {
             if !names.contains_key(reward.name()) {
                 let value_type = reward
@@ -404,7 +405,7 @@ impl Tables {
 enum DeclaredReward<'m> {
     Source(&'m Reward),
     Read {
-        reward: &'m ReadReward,
+        reward: &'m filament_checked::model::probabilistic::CheckedReadReward,
         projected: &'m PackageRewards,
         index: usize,
     },
@@ -424,18 +425,23 @@ impl<'m> DeclaredReward<'m> {
     /// refuses at the same one on either.
     fn order(
         model: &'m CheckedProbabilisticModel,
+        source_model: Option<&'m fsl_semantics::source::CheckedProbabilisticModel>,
         read: Option<&'m PackageRewards>,
     ) -> Vec<RewardSlot> {
-        let mut slots: Vec<RewardSlot> =
-            (0..model.rewards().len()).map(RewardSlot::Source).collect();
+        let source_rewards = source_model.map_or(0, |source| source.rewards().len());
+        let mut slots: Vec<RewardSlot> = (0..source_rewards).map(RewardSlot::Source).collect();
         if read.is_some() {
             slots.extend((0..model.read_rewards().len()).map(RewardSlot::Read));
         }
         slots.sort_by(|left, right| {
-            let (left, right) = (Self::at(*left, model, read), Self::at(*right, model, read));
+            let (left, right) = (
+                Self::at(*left, model, source_model, read),
+                Self::at(*right, model, source_model, read),
+            );
             match (left, right) {
-                (Some(left), Some(right)) => (left.operation().key(), left.name())
-                    .cmp(&(right.operation().key(), right.name())),
+                (Some(left), Some(right)) => {
+                    (left.operation_key(), left.name()).cmp(&(right.operation_key(), right.name()))
+                }
                 _ => std::cmp::Ordering::Equal,
             }
         });
@@ -446,10 +452,11 @@ impl<'m> DeclaredReward<'m> {
     fn at(
         slot: RewardSlot,
         model: &'m CheckedProbabilisticModel,
+        source_model: Option<&'m fsl_semantics::source::CheckedProbabilisticModel>,
         read: Option<&'m PackageRewards>,
     ) -> Option<Self> {
         match slot {
-            RewardSlot::Source(index) => model.rewards().get(index).map(Self::Source),
+            RewardSlot::Source(index) => source_model?.rewards().get(index).map(Self::Source),
             RewardSlot::Read(index) => Some(Self::Read {
                 reward: model.read_rewards().get(index)?,
                 projected: read?,
@@ -461,14 +468,28 @@ impl<'m> DeclaredReward<'m> {
     fn name(&self) -> &str {
         match self {
             Self::Source(reward) => reward.name(),
-            Self::Read { reward, .. } => &reward.name,
+            Self::Read { reward, .. } => reward.name(),
         }
     }
 
-    fn operation(&self) -> &ProbabilisticOperation {
+    fn operation_key(&self) -> &filament_checked::key::DeclarationKey {
         match self {
-            Self::Source(reward) => reward.operation(),
-            Self::Read { reward, .. } => &reward.operation,
+            Self::Source(reward) => reward.operation().key(),
+            Self::Read { reward, .. } => reward.operation().key(),
+        }
+    }
+
+    fn operation_name(&self) -> &str {
+        match self {
+            Self::Source(reward) => reward.operation().name(),
+            Self::Read { reward, .. } => reward.operation().name(),
+        }
+    }
+
+    fn operation_declaring(&self) -> EffectiveId {
+        match self {
+            Self::Source(reward) => reward.operation().declaring(),
+            Self::Read { reward, .. } => reward.operation().declaring().clone(),
         }
     }
 
@@ -476,7 +497,7 @@ impl<'m> DeclaredReward<'m> {
     fn parameters(&self) -> &[(String, ValueType)] {
         match self {
             Self::Source(reward) => reward.parameters(),
-            Self::Read { reward, .. } => &reward.parameters,
+            Self::Read { reward, .. } => reward.parameters(),
         }
     }
 
@@ -548,10 +569,51 @@ impl ModelSystem<'_> {
         }
     }
 
+    /// `value` in FR-181 typed canonical form under this system's
+    /// declarations, as a transition identity spells its arguments. `None`
+    /// when the value has no canonical form.
+    pub fn typed_value(&self, value: &Value) -> Option<serde_json::Value> {
+        canonical_json(&value_enc(value, self.typing()))
+    }
+
+    /// The scheduled identity of `transition` (ADR-024 PM-2, FSpec FR-405):
+    /// its operation, receiver and non-random arguments. `None` for an
+    /// operation this system does not apply, whose random parameters are
+    /// unknown.
+    #[implements("FSpec-FR-410-AC-6")]
+    pub fn scheduled_transition(&self, transition: &ModelTransition) -> Option<ModelTransition> {
+        self.operation_of_text(transition.operation())?;
+        let random = self.random_of_text(transition.operation());
+        let arguments: Vec<String> = transition
+            .arguments()
+            .iter()
+            .enumerate()
+            .filter(|(position, _)| random.iter().all(|support| support.position != *position))
+            .map(|(_, argument)| argument.clone())
+            .collect();
+        let longest = std::iter::once(transition.operation().len())
+            .chain(transition.receiver().map(str::len))
+            .chain(arguments.iter().map(String::len))
+            .max()?;
+        // Each text is already canonical, so its re-encoding is its length.
+        ModelTransition::new(
+            transition.operation().to_owned(),
+            transition.receiver().map(str::to_owned),
+            arguments,
+            quire_canonical::Limits::new(u64::try_from(longest).ok()?),
+        )
+        .ok()
+    }
+
     /// Every reward of the model, in canonical order.
     fn declared_rewards(&self) -> impl Iterator<Item = DeclaredReward<'_>> {
         self.probabilistic.rewards.iter().filter_map(|slot| {
-            DeclaredReward::at(*slot, self.declarations(), self.input.read_rewards)
+            DeclaredReward::at(
+                *slot,
+                self.declarations(),
+                self.input.source_probabilistic,
+                self.input.read_rewards,
+            )
         })
     }
 
@@ -621,8 +683,8 @@ impl ModelSystem<'_> {
             .iter()
             .map(|(reward_name, zero)| {
                 let declared = self.declared_rewards().find(|reward| {
-                    reward.operation().declaring() == declaring
-                        && reward.operation().name() == name
+                    reward.operation_declaring() == declaring
+                        && reward.operation_name() == name
                         && reward.name() == reward_name.as_str()
                 });
                 let value = match declared {
@@ -652,10 +714,9 @@ impl ModelSystem<'_> {
             .filter(|(name, _)| {
                 self.declared_rewards().any(|reward| {
                     reward.name() == name.as_str()
-                        && self.operation_text(
-                            reward.operation().declaring(),
-                            reward.operation().name(),
-                        ) == Some(operation)
+                        && self
+                            .operation_text(reward.operation_declaring(), reward.operation_name())
+                            == Some(operation)
                 })
             })
             .cloned()
@@ -702,15 +763,14 @@ impl ModelSystem<'_> {
     ) -> Result<(), super::ProbabilityAdmissionFailure> {
         let mut budget = 0u64;
         for reward in self.declared_rewards() {
-            let operation = reward.operation();
             let domains: Option<Vec<Domain>> = reward
                 .parameters()
                 .iter()
                 .enumerate()
                 .map(|(position, (_, value_type))| {
                     match self.probabilistic.support(
-                        operation.declaring(),
-                        operation.name(),
+                        reward.operation_declaring(),
+                        reward.operation_name(),
                         position,
                     ) {
                         Some(support) => Some(Domain::Listed(support.values())),
@@ -762,7 +822,7 @@ impl ModelSystem<'_> {
                         code,
                         cause,
                         &[
-                            ("operation", operation.key().node.clone()),
+                            ("operation", reward.operation_key().node.clone()),
                             ("reward", reward.name().to_owned()),
                             ("arguments", rendered.join(", ")),
                         ],
@@ -823,7 +883,7 @@ impl ModelSystem<'_> {
     pub fn actions_with_budget(
         &self,
         state: &ModelSimState,
-        identity: fsl_foundation::IdentityLimits,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
         budget: &mut dyn super::ModelKeyBudget,
         cancel: &filament_exact::Cancel,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, super::ModelKeyExpansionError> {
@@ -1050,7 +1110,7 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         workload: &Workload,
-        identity: fsl_foundation::IdentityLimits,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
         budget: &mut dyn super::ModelKeyBudget,
         cancel: &filament_exact::Cancel,
     ) -> Result<Result<Vec<WeightedStep>, Unsteppable>, super::ModelKeyExpansionError> {
@@ -1214,10 +1274,11 @@ impl ModelSystem<'_> {
         operation: &str,
     ) -> Result<Rational, ExpansionStop> {
         workload
-            .weights()
+            .operations()
             .iter()
             .find(|(weighted, _)| {
-                self.operation_text(weighted.declaring(), weighted.name()) == Some(operation)
+                self.operation_text(weighted.declaring().clone(), weighted.name())
+                    == Some(operation)
             })
             .map(|(_, weight)| weight.clone())
             .ok_or_else(|| stop(BROKEN))

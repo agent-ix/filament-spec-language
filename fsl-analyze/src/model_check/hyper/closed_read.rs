@@ -104,7 +104,8 @@ fn read_contracts(
     before: Option<u64>,
 ) -> ClosedRead {
     let clause = inputs.clause;
-    let Some(depth) = horizon(clause.body()) else {
+    let evaluator_clause = clause.evaluator_view();
+    let Some(depth) = horizon(evaluator_clause.formula()) else {
         return ClosedRead::Stopped(closed_fault("a-body-has-a-horizon"));
     };
     let limit = before.map_or(depth, |before| before.min(depth));
@@ -176,6 +177,9 @@ pub(crate) fn closed_found_state_key(
         return Ok(None);
     };
     system
-        .state_key(state, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map(|(_, key)| Some(key))
 }

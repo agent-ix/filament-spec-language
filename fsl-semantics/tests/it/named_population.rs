@@ -9,10 +9,12 @@ use filament_checked::node::{NodeKind, Visit};
 use filament_exact::{
     CardinalityBound, CollectionKind, CollectionType, Identifier, IntegerInterval, ValueType,
 };
-use fsl_foundation::bound::{DomainKey, DomainKind};
-use fsl_semantics::check::{BodyTerm, CheckedGraph, CheckedNode, LeafTerm, LiteralValue, NodeTag};
+use filament_semantic_value::bound::DomainKey;
+use fsl_foundation::bound::DomainKind;
+use fsl_semantics::check::{BodyTerm, CheckedNode, LeafTerm, LiteralValue, NodeTag};
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::model::clause_observation::Observation;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 #[path = "../support/named_population.rs"]
@@ -139,7 +141,10 @@ fn population(graph: &CheckedGraph, name: &str) -> DomainKey {
 fn a_precondition_and_an_invariant_name_a_population_as_an_operand() {
     let graph = checked(false, &format!("{ROOM}\n{CAP}")).graph;
     let room = graph.state_clause("Room").expect("Room");
-    assert_eq!(room.kind(), fsl_forms::StateClauseKind::Precondition);
+    assert_eq!(
+        room.kind(),
+        filament_semantic_value::temporal::StateClauseKind::Precondition
+    );
     let (query, operand) = named_query(&graph, "Room");
     assert_eq!(operand.value_type(), &ValueType::Population(None));
     let NodeKind::NamedPopulation { population, .. } = operand.kind() else {
@@ -358,7 +363,7 @@ fn a_population_is_the_domain_of_a_quantifier_a_count_and_a_holds_atom() {
     let graph = checked(false, &format!("{BOUND}\n{P}\n{Q}\n{COUNT}")).graph;
     assert_eq!(
         graph.state_clause("P").expect("P").kind(),
-        fsl_forms::StateClauseKind::Postcondition
+        filament_semantic_value::temporal::StateClauseKind::Postcondition
     );
     for (name, observation) in [
         ("P", Observation::Post),

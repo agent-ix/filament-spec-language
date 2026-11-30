@@ -24,7 +24,8 @@ use filament_contract_model::{
 use filament_exact::{
     EffectiveId, MemberId, MemberOwner, NodeKey, Origin, OriginalDeclarationKey, Role, UnitId,
 };
-use fsl_foundation::{source::provenance::OccurrenceKey, RequestIndex};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::RequestIndex;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
@@ -100,6 +101,9 @@ pub struct BarePackage<'p> {
     /// The selected object declarations the bare environment declares, or
     /// the refusal of their projection, retained for admission (FR-533).
     objects: Result<Vec<filament_semantic_value::declaration::ObjectTypeDeclaration>, ()>,
+    /// The one selected model-owned Call declaration used by raw snapshot
+    /// admission and subsequent reads, when configured for a model input.
+    pub(crate) call_model: Option<filament_semantic_value::declaration::ObjectTypeDeclaration>,
     pub(crate) source_enums: Option<crate::SourceEnumCatalog>,
     /// The population catalog: the declaration and member types of each
     /// selected population node, or the refusal of the read.
@@ -134,6 +138,7 @@ impl<'p> BarePackage<'p> {
             units: crate::bare_units::UnitDefinitions::default(),
             owner: std::sync::Arc::new(()),
             objects: Ok(Vec::new()),
+            call_model: None,
             source_enums: None,
             populations: Ok(BTreeMap::new()),
         }
@@ -261,11 +266,13 @@ impl<'p> BarePackage<'p> {
     }
 
     /// The model identities the package selects, ascending (FR-533).
-    pub fn model_selections(&self) -> Vec<fsl_semantics::model::domain_package::DomainPackageRef> {
+    pub fn model_selections(
+        &self,
+    ) -> Vec<filament_checked::model::domain_package::DomainPackageRef> {
         self.package
             .selected_model_packages()
             .map(
-                |identity| fsl_semantics::model::domain_package::DomainPackageRef {
+                |identity| filament_checked::model::domain_package::DomainPackageRef {
                     identity: identity.to_owned(),
                 },
             )

@@ -1427,7 +1427,7 @@ fn run_clause_reports_the_document_order_first_unknown_member_not_the_alphabetic
 fn population_universe_for_agrees_with_normalize_s_own_universe_assignment() {
     let document = domain_document();
     let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
-    let model_selection = fsl_semantics::model::domain_package::DomainPackageRef {
+    let model_selection = filament_checked::model::domain_package::DomainPackageRef {
         identity: PACKAGE_IDENTITY.to_owned(),
     };
 
@@ -3780,10 +3780,10 @@ fn state_clause_kind(node: &fsl_semantics::check::SemanticNode) -> &'static str 
     assert_eq!(operation.identity(), "filament.op.state.clause");
     match operation.member() {
         Some(fsl_semantics::value::Member::StateClause { clause, .. }) => match clause {
-            fsl_forms::StateClauseKind::Invariant => "invariant",
-            fsl_forms::StateClauseKind::Constraint => "constraint",
-            fsl_forms::StateClauseKind::Precondition => "precondition",
-            fsl_forms::StateClauseKind::Postcondition => "postcondition",
+            filament_semantic_value::temporal::StateClauseKind::Invariant => "invariant",
+            filament_semantic_value::temporal::StateClauseKind::Constraint => "constraint",
+            filament_semantic_value::temporal::StateClauseKind::Precondition => "precondition",
+            filament_semantic_value::temporal::StateClauseKind::Postcondition => "postcondition",
         },
         other => panic!("state_clause member must be StateClause, got {other:?}"),
     }
@@ -4190,7 +4190,7 @@ fn s4_state_package_emission_is_stable_across_compiles() {
 /// `resolve_declaration`, the model correspondence FR-088-AC-2 built during
 /// checking, independently of whatever anchor/frame/field-read this test
 /// is itself checking.
-fn config_version_node_key(graph: &fsl_semantics::check::CheckedGraph) -> NodeKey {
+fn config_version_node_key(graph: &fsl_semantics::CheckedGraph) -> NodeKey {
     let expected_declaration = filament_checked::key::DeclarationKey {
         package: CONFIG_VERSION_PACKAGE_IDENTITY.to_owned(),
         node: config_version_type(),
@@ -4211,7 +4211,7 @@ fn config_version_node_key(graph: &fsl_semantics::check::CheckedGraph) -> NodeKe
 /// identical content to one key, so every `Boolean`-typed expression in the
 /// unit -- including a `state_clause`'s own `semantic_type` (FR-105's
 /// Outputs table) -- shares this one node.
-fn boolean_scalar_type_node_key(graph: &fsl_semantics::check::CheckedGraph) -> NodeKey {
+fn boolean_scalar_type_node_key(graph: &fsl_semantics::CheckedGraph) -> NodeKey {
     graph
         .semantic_graph()
         .nodes()
@@ -4226,7 +4226,7 @@ fn boolean_scalar_type_node_key(graph: &fsl_semantics::check::CheckedGraph) -> N
 /// Every `state`/`state_clause` node of `graph`, each paired with its
 /// FR-105 clause kind ([`state_clause_kind`]).
 fn state_clause_nodes(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
 ) -> Vec<(&fsl_semantics::check::SemanticNode, &'static str)> {
     graph
         .semantic_graph()
@@ -4262,7 +4262,7 @@ fn state_clause_condition(
 /// `CheckedGraph::state_clause`'s own identity (FR-104's in-process record),
 /// never inferred from the body shape this file is checking.
 fn named_clause_node<'g>(
-    graph: &'g fsl_semantics::check::CheckedGraph,
+    graph: &'g fsl_semantics::CheckedGraph,
     name: &str,
 ) -> &'g fsl_semantics::check::SemanticNode {
     let identity = graph
@@ -4276,7 +4276,7 @@ fn named_clause_node<'g>(
 }
 
 /// The one `state`/`<form>` node of `graph` (`operation_anchor` or `frame`).
-fn single_state_node_key(graph: &fsl_semantics::check::CheckedGraph, form: &str) -> NodeKey {
+fn single_state_node_key(graph: &fsl_semantics::CheckedGraph, form: &str) -> NodeKey {
     let keys: Vec<NodeKey> = graph
         .semantic_graph()
         .nodes()
@@ -4295,7 +4295,7 @@ fn single_state_node_key(graph: &fsl_semantics::check::CheckedGraph, form: &str)
 /// application-node preimage: every nested application is its own node,
 /// named from its parent by reference), or `None` for any other leaf.
 fn resolve_expression<'g>(
-    graph: &'g fsl_semantics::check::CheckedGraph,
+    graph: &'g fsl_semantics::CheckedGraph,
     leaf: &fsl_semantics::check::LeafTerm,
 ) -> Option<&'g fsl_semantics::check::BodyTerm> {
     let fsl_semantics::check::LeafTerm::Reference { target } = leaf else {
@@ -4310,7 +4310,7 @@ fn resolve_expression<'g>(
 /// the first application `matches` accepts. The expression graph is
 /// content-addressed, so it is acyclic and the walk terminates.
 fn find_application<'g>(
-    graph: &'g fsl_semantics::check::CheckedGraph,
+    graph: &'g fsl_semantics::CheckedGraph,
     leaves: Vec<&fsl_semantics::check::LeafTerm>,
     matches: &dyn Fn(&fsl_semantics::check::ApplicationTerm) -> bool,
 ) -> Option<&'g fsl_semantics::check::ApplicationTerm> {
@@ -4330,7 +4330,7 @@ fn find_application<'g>(
 /// reaches_field` subterm FR-105-AC-2 requires, nested inside the
 /// equality/negation the clause's own condition wraps it in.
 fn find_application_by_operator<'g>(
-    graph: &'g fsl_semantics::check::CheckedGraph,
+    graph: &'g fsl_semantics::CheckedGraph,
     term: &fsl_semantics::check::MemberTerm,
     operator: fsl_semantics::check::Operator,
 ) -> Option<&'g fsl_semantics::check::ApplicationTerm> {
@@ -4341,7 +4341,7 @@ fn find_application_by_operator<'g>(
 /// naming `field_name` -- the member FR-093 gives `deref(self).f`
 /// (FR-105's condition-lowering rule).
 fn find_field_read_member<'g>(
-    graph: &'g fsl_semantics::check::CheckedGraph,
+    graph: &'g fsl_semantics::CheckedGraph,
     term: &fsl_semantics::check::MemberTerm,
     field_name: &str,
 ) -> Option<&'g fsl_semantics::value::Member> {
@@ -4366,7 +4366,7 @@ fn wire_node_id(key: impl std::borrow::Borrow<NodeKey>) -> serde_json::Value {
 /// `generated`), sorted, read from `CheckedGraph::occurrences` (ADR-013
 /// O-07): the in-process record `check` built. Not filtered by role, so a
 /// stray occurrence in an unexpected role fails the comparison.
-fn occurrences_of(graph: &fsl_semantics::check::CheckedGraph, key: NodeKey) -> Vec<(String, u64)> {
+fn occurrences_of(graph: &fsl_semantics::CheckedGraph, key: NodeKey) -> Vec<(String, u64)> {
     let mut occurrences: Vec<(String, u64)> = graph
         .occurrences()
         .filter(|(node, _, _)| *node == key)
@@ -4425,7 +4425,7 @@ fn emitted_dependencies_of(compiled: &ComposedUnit, key: NodeKey) -> Vec<serde_j
 /// argument), each member resolved to its `value`/`parameter` node's key
 /// and bound name, in aggregate order.
 fn clause_parameters(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     clause: &fsl_semantics::check::SemanticNode,
 ) -> Vec<(NodeKey, String)> {
     let fsl_semantics::check::BodyTerm::Application(fsl_semantics::check::ApplicationTerm {

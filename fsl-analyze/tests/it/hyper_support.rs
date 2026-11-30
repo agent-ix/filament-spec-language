@@ -78,7 +78,10 @@ pub(crate) fn positions(
             .find(|(transition, next)| {
                 *transition == step.transition
                     && system
-                        .state_key(next, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            next,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .expect("a key")
                         .0
                         .as_slice()

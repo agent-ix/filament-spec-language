@@ -14,10 +14,10 @@
 use std::cell::RefCell;
 
 use filament_exact::{Cancel, CancelCause, ObjectReference};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::automaton::AutomatonStateKey;
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
 use fsl_eval::simulation::EncodingRefusal;
-use fsl_foundation::IdentityLimits;
 use fsl_replay::{
     ProbabilityDocumentError, ProbabilityDocumentIoLimits, ProbabilityDocumentLimit,
     ProbabilityProductKey,

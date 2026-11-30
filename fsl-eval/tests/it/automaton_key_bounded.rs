@@ -10,11 +10,11 @@
 //! yet (Remaining work: QSL-878).
 
 use filament_exact::{Origin, Role};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
     bounded_shape, closure_shape, BoundedKind, BoundedState, BoundedTranslation, KeyRefusal,
     StateContext, TranslationRefusal,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use ix_trace_rs::trace;
 
 use crate::temporal_trace::{fixture, EVENT, INFINITE};

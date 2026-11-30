@@ -33,6 +33,100 @@ fn source(a: &str, b: &str, op: &str, threshold: &str, target: &str) -> String {
     };
     format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nprofile inf = \"filament.temporal.infinite-trace/v1\";\nmodel M = \"test/link\";\npre A using v on M::Msg::send_a {{ self.attempts = 0 }}\npost AD using v on M::Msg::send_a {{ {apost} }}\npre B using v on M::Msg::send_b {{ self.attempts = 0 }}\npost BD using v on M::Msg::send_b {{ {bpost} }}\npre C using v on M::Msg::send_c {{ false }}\npost CD using v on M::Msg::send_c {{ self.attempts = 0 and not self.delivered }}\nrandom Msg::send_a(lost) ~ {{ {a} }};\nrandom Msg::send_b(lost) ~ {{ {b} }};\nrandom Msg::send_c(lost) ~ {{ 0: 1, 1: 1, 2: 1 }};\nterminal Stop using v on M when {{ self.attempts = 2 and not self.delivered }};\nprobabilistic Likely using inf on M over (m: M::Msg) under every scheduler on origin {{ probability {op} {threshold} [ eventually holds({target}) ] }}\n")
 }
+/// A minimum reward lower checks every action at the named state, including
+/// the cheaper retry action that invalidates a forged bound.
+#[trace("TC-3151", "FSpec-FR-411-AC-8", "FSpec-FR-412-AC-5", "FR-201-AC-67")]
+#[test]
+fn a_partial_mdp_reward_lower_checks_every_enabled_action() {
+    let source = source("0: 1, 1: 1", "0: 1, 1: 1", ">=", "1.5", "m.delivered")
+        .replace(
+            "probability >= 1.5 [ eventually holds(m.delivered) ]",
+            "expected accumulate cost until holds(m.delivered) >= 1.5",
+        )
+        .replace(
+            "probabilistic Likely",
+            "reward cost on Msg::send_a = 1;\nreward cost on Msg::send_b = 2;\nreward cost on Msg::send_c = 0;\nprobabilistic Likely",
+        );
+    let mut limits = ExactProbLimits::default();
+    limits.model.limits.max_states = 1;
+    let mut accounting = fsl_replay::AccountingLimits::default().0;
+    accounting.work_units = CYCLIC_MDP_PRODUCER_WORK;
+    let (requests, settlement) = super::bounded::requests_with_accounting(
+        &source,
+        SNAPSHOT,
+        limits,
+        domain().as_bytes(),
+        accounting,
+        false,
+    );
+    let fsl_analyze::analyze::Settlement::Terminal(record) = &settlement else {
+        panic!("a partial reward lower settles terminal: {settlement:?}");
+    };
+    assert!(
+        matches!(record.value(), fsl_replay::TerminalValue::Proved {
+        basis: fsl_replay::ProofBasis::ValueBounds {
+            lower, upper: fsl_replay::ExactBound::Infinity,
+            exploration: fsl_replay::BoundsExploration::Partial, ..
+        }, certification: fsl_replay::Certification::Certified,
+    } if lower.value() == &filament_exact::Rational::from_integer(2_i64.into())),
+        "{record:?}"
+    );
+    let [request] = requests.as_slice() else {
+        panic!("one lower without a counterpart: {requests:?}");
+    };
+    let doc = document(request);
+    assert_eq!(
+        doc["objective"]["base"]["profile"],
+        "filament.probability-objective/cyclic-mdp-expected-reward/v1"
+    );
+    assert!(doc.get("ranking").is_none(), "{doc}");
+    assert_eq!(doc["values"].as_array().unwrap().len(), 1, "{doc}");
+    let mut named_target = mutate(request, |doc| {
+        let target = doc["objective"]["base"]["targets"]
+            .as_array()
+            .expect("the source target set")
+            .first()
+            .expect("the reached target key")
+            .clone();
+        doc["values"].as_array_mut().unwrap().push(json!({
+            "state": target, "value": {"numerator":"0", "denominator":"1"}
+        }));
+    });
+    named_target["limits"]["states"] = json!(2);
+    let (code, output) = run(&named_target);
+    assert_eq!(
+        code, 0,
+        "the explicit target row is a valid lower: {output}"
+    );
+    named_target["limits"]["states"] = json!(1);
+    let (code, output) = run(&named_target);
+    assert_eq!(code, 2, "two named rows exceed the state ceiling: {output}");
+    assert_eq!(
+        output["limit"]["setting"], "exact_prob.max_states",
+        "{output}"
+    );
+    let initial = doc["values"][0]["state"].clone();
+    for states in [1, 100] {
+        let mut request = request.clone();
+        request["limits"]["states"] = json!(states);
+        let (code, output) = run(&request);
+        assert_eq!(
+            code, 0,
+            "the minimum reward lower checks at {states}: {output}"
+        );
+        let forged = mutate(&request, |doc| {
+            doc["values"][0]["value"] = json!({"numerator":"3", "denominator":"1"})
+        });
+        let (code, output) = run(&forged);
+        assert_eq!(
+            code, 1,
+            "the cheaper action rejects the forged lower: {output}"
+        );
+        assert_eq!(output["rule"], "inequality-fails", "{output}");
+        assert_eq!(output["at"]["product_key"], initial, "{output}");
+    }
+}
+
 fn proof(source: &str) -> Value {
     let (request, settlement) = request_with(
         source,
@@ -61,6 +155,83 @@ fn replace_source(request: &mut Value, source: &str) {
 }
 fn initial(row: &Value) -> bool {
     row["value"]["denominator"] != "1"
+}
+
+/// Both enabled retry actions have eventual value one half. A stopped
+/// exploration can prove its minimum lower without completing the graph.
+#[trace("TC-3151", "FSpec-FR-411-AC-8", "FSpec-FR-412-AC-5", "FR-201-AC-67")]
+#[test]
+fn a_partial_mdp_lower_checks_every_enabled_action() {
+    let source = source(
+        "0: 1, 1: 1, 2: 1",
+        "0: 1, 1: 1, 2: 1",
+        ">=",
+        "rational(2,5)",
+        "m.delivered",
+    );
+    let mut limits = ExactProbLimits::default();
+    limits.model.limits.max_states = 2;
+    let (requests, settlement) =
+        super::bounded::requests_with_mode(&source, SNAPSHOT, limits, domain().as_bytes(), false);
+    let fsl_analyze::analyze::Settlement::Terminal(record) = &settlement else {
+        panic!("a partial MDP proof settles terminal: {settlement:?}");
+    };
+    assert!(
+        matches!(
+            record.value(),
+            fsl_replay::TerminalValue::Proved {
+                basis: fsl_replay::ProofBasis::ValueBounds {
+                    exploration: fsl_replay::BoundsExploration::Partial,
+                    ..
+                },
+                certification: fsl_replay::Certification::Certified,
+            }
+        ),
+        "the partial MDP lower proves without an exact value: {record:?}"
+    );
+    let [request] = requests.as_slice() else {
+        panic!("one partial MDP lower and no counterpart: {requests:?}");
+    };
+    let mut too_small = request.clone();
+    too_small["limits"]["states"] = json!(1);
+    let (code, output) = run(&too_small);
+    assert_eq!(code, 2, "two named rows exceed the state ceiling: {output}");
+    assert_eq!(
+        output["limit"]["setting"], "exact_prob.max_states",
+        "{output}"
+    );
+    let doc = document(request);
+    assert_eq!(doc["kind"], "lower");
+    assert_eq!(
+        doc["objective"]["base"]["profile"],
+        "filament.probability-objective/cyclic-mdp-eventual/v1"
+    );
+    let initial = doc["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| initial(row))
+        .expect("the initial value is one half")["state"]
+        .clone();
+    for states in [2, 100] {
+        let mut request = request.clone();
+        request["limits"]["states"] = json!(states);
+        let (code, output) = run(&request);
+        assert_eq!(code, 0, "all actions admit the lower at {states}: {output}");
+        let forged = mutate(&request, |doc| {
+            let row = doc["values"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|row| row["state"] == initial)
+                .unwrap();
+            row["value"] = json!({"numerator":"3", "denominator":"4"});
+        });
+        let (code, output) = run(&forged);
+        assert_eq!(code, 1, "false MDP lower rejects at {states}: {output}");
+        assert_eq!(output["rule"], "inequality-fails", "{output}");
+        assert_eq!(output["at"]["product_key"], initial, "{output}");
+    }
 }
 #[trace("TC-1404", "FR-201-AC-39", "FR-201-AC-40", "FR-201-AC-41")]
 #[test]

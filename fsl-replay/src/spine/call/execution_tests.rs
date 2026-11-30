@@ -867,7 +867,7 @@ impl Translator {
     /// The first construct, in node order, this backend does not translate.
     fn refusal(
         &self,
-        graph: &fsl_semantics::check::CheckedGraph,
+        graph: &fsl_semantics::CheckedGraph,
         node: fsl_semantics::check::CheckedNode<'_>,
     ) -> Option<UntranslatableConstruct> {
         use filament_checked::node::NodeKind;

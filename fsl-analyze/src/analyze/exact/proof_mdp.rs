@@ -62,7 +62,7 @@ pub(super) fn construct(
         reward: matches!(claim.form, ProbForm::ExpectedReward { .. }),
         fair,
     };
-    let found = subject(system, claim, cx, mode)?;
+    let found = subject(system, claim, cx, mode, None)?;
     let converted;
     let certificate = if found.event {
         converted = ExactProbabilityCertificate {
@@ -72,7 +72,7 @@ pub(super) fn construct(
     } else {
         certificate
     };
-    let values = rows(&found.graph, certificate, mode, cx)?;
+    let values = rows(&found.graph, certificate, mode, false, cx)?;
     let sums = sums(
         &found.graph,
         &values,
@@ -126,6 +126,84 @@ pub(super) fn construct(
     })
 }
 
+/// A lower document whose named states alone are expanded. Unnamed
+/// successors contribute zero, and fairness is retained as source data.
+///
+/// # Errors
+/// The subject's admission refusal, a named key outside the rebuilt graph,
+/// or a missing progress witness required by the ordinary MDP profile.
+#[implements("FSpec-FR-411-AC-8", "FSpec-FR-412-AC-5")]
+pub(super) fn partial_lower(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    item: &ObligationIdentity,
+    certificate: &ExactProbabilityCertificate,
+    cx: &mut Cx<'_>,
+) -> Result<fsl_replay::ProbabilityProofDocument, ProbabilityDocumentError> {
+    let mode = Mode {
+        reward: matches!(claim.form, ProbForm::ExpectedReward { .. }),
+        fair: !claim.fairness.is_empty(),
+    };
+    let mut named = BTreeSet::new();
+    for row in &certificate.values {
+        cx.tick()?;
+        cx.charge(std::mem::size_of::<Vec<u8>>().saturating_add(row.state.as_bytes().len()))?;
+        named.insert(row.state.as_bytes().to_vec());
+    }
+    let found = subject(system, claim, cx, mode, Some(&named))?;
+    if named
+        .iter()
+        .any(|key| !found.graph.states.contains_key(key))
+    {
+        return Err(ProbabilityDocumentError::MalformedMember("values"));
+    }
+    let values = rows(&found.graph, certificate, mode, true, cx)?;
+    let ranks = if mode.reward || mode.fair && found.optimization == ProbabilityObjective::Minimum {
+        BTreeMap::new()
+    } else {
+        let sums = sums(&found.graph, &values, None, cx)?;
+        ranks(
+            &found.graph,
+            &values,
+            &sums,
+            found.optimization,
+            None,
+            mode,
+            cx,
+        )?
+    };
+    let fairness = if mode.fair {
+        super::proof_document::records(system, claim, cx)?
+    } else {
+        Vec::new()
+    };
+    Ok(fsl_replay::assemble_probability_proof_document(
+        ProbabilityCertificateDocument {
+            cyclic_dtmc: false,
+            identity: item.clone(),
+            targets: targets(&found.graph),
+            event: None,
+            failures: Vec::new(),
+            reward: found.reward,
+            optimization: found.optimization,
+            timed: None,
+            values: certificate.values.clone(),
+            ranking: ranks
+                .into_iter()
+                .filter(|(key, _)| named.contains(key))
+                .map(|(label, rank)| (key(&label), rank))
+                .collect(),
+            policy: None,
+        },
+        if mode.fair {
+            fsl_replay::ProofProfile::FairMdp
+        } else {
+            fsl_replay::ProofProfile::CyclicMdp
+        },
+        fairness,
+    ))
+}
+
 struct Found {
     graph: Graph,
     optimization: ProbabilityObjective,
@@ -135,11 +213,13 @@ struct Found {
     models: BTreeMap<Vec<u8>, ModelSimState>,
 }
 
+#[implements("FSpec-FR-412-AC-5")]
 fn subject(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     cx: &mut Cx<'_>,
     mode: Mode,
+    expand: Option<&BTreeSet<Vec<u8>>>,
 ) -> Result<Found, ProbabilityDocumentError> {
     poll(cx.cancel)?;
     let binding = super::claim_subject::claim_binding(system, claim)?;
@@ -161,7 +241,7 @@ fn subject(
             cancel,
             identity,
             &mut cx.scope(),
-            None,
+            expand,
         )?;
         let objective = found
             .objective
@@ -214,9 +294,9 @@ fn subject(
             binding: reference,
             workload: None,
             stop_at_target: false,
-            full: false,
+            full: expand.is_some(),
             capture: false,
-            expand: None,
+            expand,
         },
         cx,
     )?;
@@ -253,7 +333,7 @@ fn subject(
             // states); a fair maximum stores none.
             capture: mode.fair
                 && claim_optimization(&claim.scheduler, bound) == ProbabilityObjective::Minimum,
-            expand: None,
+            expand,
         },
         cx,
     )?;
@@ -267,12 +347,14 @@ fn subject(
     })
 }
 
-/// The offered rows, which must be in range and name exactly the stopped
-/// graph's states, ascending.
+/// The offered rows, in range and ascending. A partial lower completes every
+/// unnamed successor with zero; other documents name the whole stopped graph.
+#[implements("FSpec-FR-412-AC-5")]
 fn rows(
     graph: &Graph,
     certificate: &ExactProbabilityCertificate,
     mode: Mode,
+    partial: bool,
     cx: &mut Cx<'_>,
 ) -> Result<Values, ProbabilityDocumentError> {
     let mut values = BTreeMap::new();
@@ -295,7 +377,21 @@ fn rows(
         previous = Some(label);
         values.insert(label.to_vec(), row.value.clone());
     }
-    if values.len() != graph.states.len() {
+    if partial {
+        for key in graph.states.keys() {
+            cx.tick()?;
+            // Entry owns its key even when the offered row already exists.
+            cx.charge(std::mem::size_of::<Vec<u8>>().saturating_add(key.len()))?;
+            if let std::collections::btree_map::Entry::Vacant(row) = values.entry(key.clone()) {
+                let zero = rational(0);
+                cx.charge(
+                    std::mem::size_of::<Rational>()
+                        .saturating_add(super::candidate::rational_bytes(&zero)),
+                )?;
+                row.insert(zero);
+            }
+        }
+    } else if values.len() != graph.states.len() {
         return Err(ProbabilityDocumentError::MalformedMember("values"));
     }
     Ok(values)

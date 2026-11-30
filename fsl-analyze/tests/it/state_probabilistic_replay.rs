@@ -199,7 +199,10 @@ fn empty(world: &World) -> ProbabilisticCounterexample {
     let reference = binding.as_ref().map(|binding| binding.reference.clone());
     let initial = system.initial().remove(0);
     let bytes = system
-        .state_key(&initial, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .unwrap()
         .0;
     ProbabilisticCounterexample {

@@ -3,13 +3,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::temporal::{Activation, CheckedFormula as EvaluatorFormula};
 use filament_exact::{Integer as ExactInteger, NodeKey, Rational};
-use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_semantics::check::{
-    Activation, BinaryTemporal, CheckedBody, CheckedFormula, FormulaNode, FormulaNodeId,
-    UnaryTemporal,
-};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::library::LibraryName;
+use fsl_semantics::source::{
+    BinaryTemporal, CheckedBody, CheckedFormula, FormulaNode, FormulaNodeId, UnaryTemporal,
+};
 
 /// The exact checked subject a monitor plan evaluates.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -204,6 +204,7 @@ impl MonitorAtom {
 pub struct MonitorProgram {
     root: SubformulaId,
     formula: CheckedFormula,
+    evaluator_formula: EvaluatorFormula,
     activation: Activation,
     atoms: Vec<MonitorAtom>,
     guard: Option<(CheckedBody, usize)>,
@@ -215,6 +216,7 @@ impl MonitorProgram {
     pub fn new(
         root: SubformulaId,
         formula: CheckedFormula,
+        evaluator_formula: EvaluatorFormula,
         activation: Activation,
         atoms: Vec<MonitorAtom>,
         guard: Option<(CheckedBody, usize)>,
@@ -222,6 +224,7 @@ impl MonitorProgram {
         Self {
             root,
             formula,
+            evaluator_formula,
             activation,
             atoms,
             guard,
@@ -251,6 +254,10 @@ impl MonitorProgram {
     /// Checked temporal formula topology.
     pub fn formula(&self) -> &CheckedFormula {
         &self.formula
+    }
+    /// Evaluator-readable formula paired to the FSL source formula.
+    pub fn evaluator_formula(&self) -> &EvaluatorFormula {
+        &self.evaluator_formula
     }
     /// Clause activation.
     pub fn activation(&self) -> Activation {
@@ -487,7 +494,7 @@ impl TimedMonitorPlan {
             rate_limit: self.rate_limit.clone(),
             root: program.root(),
             topology: program
-                .formula()
+                .evaluator_formula()
                 .nodes()
                 .iter()
                 .enumerate()

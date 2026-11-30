@@ -24,8 +24,9 @@ use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::identity::{DeclaredDomain, ProfileSelection, TracePosition};
 use crate::model_check::state_graph::GraphEvidenceEnvelope;
 use crate::target::{ReplayTarget, ReplayTargetMembers, TargetMember, TargetSelectionRefusal};
-use fsl_foundation::bound::{DomainKey, FiniteBound};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::bound::DomainKey;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::bound::FiniteBound;
 use fsl_foundation::BackendId;
 use fsl_package::ObligationIdentity;
 
@@ -1230,7 +1231,8 @@ mod envelope_tests {
     use crate::bounds::DEFAULT_INPUT_BYTES;
     use crate::identity::QualifiedName;
     use filament_exact::Identifier;
-    use fsl_foundation::bound::{DomainKind, ProofBound};
+    use fsl_foundation::bound::DomainKind;
+    use fsl_foundation::bound::ProofBound;
     use ix_trace_rs::trace;
 
     fn scalar_limits(seed: u64) -> ScalarLimits {

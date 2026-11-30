@@ -3,24 +3,26 @@
 
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
-use fsl_forms::{build_unit, AccessOrdering};
-use fsl_foundation::MemoryModelName;
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::protocol::AccessOrdering;
+use fsl_forms::build_unit;
 use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
 use crate::check::{
-    AccessClass, CheckCause, CheckedAccess, CheckedGraph, PackageDeclarations, ProtocolAnchorCause,
-    SemanticCheckRefusal,
+    AccessClass, CheckCause, CheckedAccess, FslCheckedGraph, PackageDeclarations,
+    ProtocolAnchorCause, SemanticCheckRefusal,
 };
 use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, Extent, FieldMemberRecord, Multiplicity,
-    NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord,
-    OperationParameterRecord, PopulationRecord, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, NativeValueType,
+    ObjectTypeRecord, OperationEffect, OperationMemberRecord, OperationParameterRecord,
+    PopulationRecord, ValueTypeRef,
 };
 use crate::model::intake::SelectedModel;
 use crate::model::normalize::{normalize, NormalizeOutcome};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 
 #[allow(dead_code)]
 mod attempt_fixture {
@@ -80,7 +82,7 @@ fn assemble(declarations: &str) -> (String, PackageDeclarations) {
     (text, assembled)
 }
 
-fn checks(declarations: &str) -> CheckedGraph {
+fn checks(declarations: &str) -> FslCheckedGraph {
     let (_, assembled) = assemble(declarations);
     assembled
         .check(
@@ -122,7 +124,7 @@ fn located<'t>(text: &'t str, cause: &ProtocolAnchorCause) -> &'t str {
     &text[span.start..span.end]
 }
 
-fn models(graph: &CheckedGraph) -> Vec<MemoryModelName> {
+fn models(graph: &FslCheckedGraph) -> Vec<MemoryModelName> {
     graph
         .protocol("Flow")
         .expect("the checked protocol")

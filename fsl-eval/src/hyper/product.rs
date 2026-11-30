@@ -35,11 +35,11 @@ use std::cell::{Cell, Ref, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use filament_checked::model::temporal::{CheckedFormula, FormulaNodeId, TemporalProfile};
 use filament_exact::{Cancel, CancelCause, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::IdentityLimits;
-use fsl_semantics::check::{CheckedFormula, FormulaNodeId, TemporalProfile};
 use ix_trace_rs::implements;
 use quire_canonical::{Encode, Sink, Writer};
 
@@ -111,7 +111,9 @@ pub struct HyperState {
 
 /// Compact data retained by EN-1 after releasing a product state's live model
 /// components. The witness/property payload remains exact, including partner
-/// provenance needed for counterexample reconstruction.
+/// provenance needed for counterexample reconstruction. The property key is
+/// not retained: `restore` derives it again from the product's
+/// automaton.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HyperReconstruction {
     components: Vec<Vec<u8>>,
@@ -184,9 +186,12 @@ impl HyperReconstruction {
         })
     }
 
+    /// The state [`Self::capture`] read, keyed as it was admitted: its
+    /// certificate member key (FR-163) is the same before and after.
     pub(super) fn restore(
         &self,
         systems: &[&ModelSystem<'_>],
+        automaton: &PropertyAutomaton,
     ) -> Result<HyperState, ModelRestoreError> {
         let components = systems
             .iter()
@@ -222,12 +227,14 @@ impl HyperReconstruction {
                 Property::Witnesses(WitnessSet::restored(members))
             }
         };
-        Ok(HyperState {
+        let state = HyperState {
             components,
             property,
             property_key: None,
             unknown_successors: self.unknown_successors,
-        })
+        };
+        let key = HyperKey::property_key(systems, &state, automaton);
+        Ok(state.with_property_key(key))
     }
 }
 
@@ -727,7 +734,7 @@ impl<'r, 's> HyperProduct<'r, 's> {
         &self,
         reconstruction: &HyperReconstruction,
     ) -> Result<HyperState, ModelRestoreError> {
-        reconstruction.restore(&self.joint.systems)
+        reconstruction.restore(&self.joint.systems, &self.automaton())
     }
 
     pub(super) fn property_key(&self, property: &Property) -> PropertyKey {
@@ -746,7 +753,7 @@ impl<'r, 's> HyperProduct<'r, 's> {
         let generators: Vec<Vec<usize>> = inputs
             .copy_swap
             .iter()
-            .flat_map(|swap| swap.group.generators.iter().map(|g| g.atoms.clone()))
+            .flat_map(|swap| swap.group.generators().iter().map(|g| g.atoms().to_vec()))
             .collect();
         let symmetry = inputs.copy_swap.as_ref().map(|_| AtomSymmetry {
             generators: &generators,

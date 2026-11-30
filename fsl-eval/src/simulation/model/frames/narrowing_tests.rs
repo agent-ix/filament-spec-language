@@ -356,7 +356,10 @@ fn keyed_applications(system: &ModelSystem<'_>, applications: &Applications) -> 
                 .expect("a completed assignment records its step effect");
             (
                 system
-                    .state_key(&applied.state, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        &applied.state,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .expect("a canonical key")
                     .0,
                 (applied.transition.clone(), Some(effect.clone())),

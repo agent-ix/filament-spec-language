@@ -31,9 +31,9 @@ use std::collections::BTreeMap;
 
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{CapacityBinding, RoleBinding};
 use fsl_eval::simulation::model::{PackageModelInput, PendingClauseForm, PendingPackageForm};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{AnalysisView, BarePackage, CheckedNodeId, UnreadModelForm};
 use fsl_replay::value_check::ValueTarget;
@@ -2005,7 +2005,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         use filament_contract_model::{
             CapabilityKind, DomainKey as WireDomain, DomainKind as WireKind, RequirementExtent,
         };
-        use fsl_foundation::bound::{DomainKey, DomainKind};
+        use filament_semantic_value::bound::DomainKey;
+        use fsl_foundation::bound::DomainKind;
         use fsl_semantics::family::{ClaimExtent, Requirements};
         let fault = || PackageRunError::Document(AnalyzeDocumentError::Fault);
         let pending = |fact| {
@@ -3012,8 +3013,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 note: None,
             })
         };
-        let clause = input
-            .hyper_clause(&claim, crate::plan::MODEL_BASED_POSITIONS)
+        let (source_clause, evaluator_clause, source) = input
+            .hyper_clause_with_source(&claim, crate::plan::MODEL_BASED_POSITIONS)
             .map_err(|refusal| match refusal {
                 PendingClauseForm::Read(fsl_package::BareClauseRefusal::Pending {
                     fact, ..
@@ -3022,16 +3023,13 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             })?;
         use fsl_eval::simulation::model::ModelEvaluator;
         package
-            .hyper_reference_literals(&clause)
+            .hyper_reference_literals(&evaluator_clause)
             .map_err(|_| pending("hyper-reference-bindings"))?;
         // Hyper requirements are reconstructed from the authenticated form.
         // requirement_items currently carries HP-1 rows only. Every admitted
         // object parameter is a Reference (a bounded type position); the
         // universal infinite-trace clause itself is the unbounded domain.
-        let requirements = clause
-            .claim()
-            .requirements(key, &[], &[], &[])
-            .map_err(|_| fault())?;
+        let requirements = source.requirements().as_ref().map_err(|_| fault())?.clone();
         let own_subject = self.own_subject(index, selection)?;
         let temporal = selection.temporal.clone().unwrap_or_default();
         let mut settings = temporal_settings(&temporal);
@@ -3103,7 +3101,9 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             }),
             Box::new(PackageHyperSubject::new(
                 input,
-                clause,
+                source_clause,
+                evaluator_clause,
+                source,
                 self.binding.clone(),
                 self.limits,
             )),
@@ -3122,7 +3122,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         use filament_contract_model::{
             CapabilityKind, DomainKey as WireDomain, DomainKind as WireKind, RequirementExtent,
         };
-        use fsl_foundation::bound::{DomainKey, DomainKind};
+        use filament_semantic_value::bound::DomainKey;
+        use fsl_foundation::bound::DomainKind;
         use fsl_semantics::family::{ClaimExtent, Requirements};
         let fault = || PackageRunError::Document(AnalyzeDocumentError::Fault);
         let input = self.input.ok_or_else(fault)?;
@@ -4639,7 +4640,7 @@ fn deadlock_selection(identity: String) -> ItemSelection {
 /// with the `generated` occurrence 0.
 fn model_deadlock_claim(identity: &str) -> Result<OccurrenceKey, PackageRunError> {
     let root = fsl_semantics::check::model_root_key(
-        &fsl_semantics::model::domain_package::DomainPackageRef {
+        &filament_checked::model::domain_package::DomainPackageRef {
             identity: identity.to_owned(),
         },
     )

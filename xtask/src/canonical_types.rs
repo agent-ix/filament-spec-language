@@ -1838,11 +1838,9 @@ mod tests {
 
     #[test]
     #[trace("TC-748", "FR-273-AC-45")]
-    fn replay_occurrence_key_reexport_names_foundation_owner_path() {
+    fn replay_occurrence_key_reexport_names_semantic_value_owner_path() {
         let source = include_str!("../../fsl-replay/src/lib.rs");
-        assert!(source.contains(
-            "pub use fsl_foundation::source::provenance::{OccurrenceKey, SourceRegion};"
-        ));
+        assert!(source.contains("pub use filament_semantic_value::provenance::OccurrenceKey;"));
         assert!(!source.contains("OccurrenceKey as"));
         assert_no_reexport_finding("OccurrenceKey");
     }

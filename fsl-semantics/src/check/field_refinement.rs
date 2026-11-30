@@ -39,7 +39,7 @@ pub(crate) fn checked_refinement_failures(
     checked: &[super::state_clause::TypedStateClause],
 ) -> Vec<RefinementFailure> {
     use filament_exact::Presence;
-    use fsl_forms::StateClauseKind;
+    use filament_semantic_value::temporal::StateClauseKind;
     use std::collections::BTreeSet;
 
     let index = model.model_index();

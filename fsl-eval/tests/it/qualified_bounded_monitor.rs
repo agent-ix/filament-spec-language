@@ -2,11 +2,11 @@
 //! Qualified bounded-event keys, real monitor debt and terminal closure.
 
 use filament_exact::{Origin, Role, Value};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
     translate_body, BoundedState, BoundedTranslation, ContextBinding, Letter, Monitor,
     QualifiedBoundedMonitor, StateContext,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use ix_trace_rs::trace;
 
 use crate::temporal_trace::{fixture, EVENT};

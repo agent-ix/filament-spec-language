@@ -173,10 +173,47 @@ fn correspondence_fixture(diamond: bool) -> (Emission, Vec<u8>) {
     )
 }
 
+/// A domain package of one scalar value type has no declaration in its view:
+/// such a view holds no text value, so its table is the integer type alone and
+/// its one member is the zero row count.
+#[trace("FR-400-AC-14", "FSpec-FR-322-AC-553", "FSpec-TC-195")]
+#[test]
+fn a_selected_view_with_no_declaration_emits_a_one_entry_literal_type_table() {
+    let amount = correspondence_fixture::declaration(
+        "Amount",
+        "value_type",
+        json!({"scalar": "integer", "constraints": []}),
+    );
+    let value_types = json!({
+        "kind": {"module": correspondence_fixture::BUSINESS, "name": "value_type"},
+        "moduleVersion": "1.0.0",
+        "construct": {"identity": "none", "shape": "record", "members": {},
+            "meaning": fsl_semantics::model::intake::meaning::VALUE_TYPE},
+    });
+    let (emission, document) = unit_over_types(
+        vec![amount],
+        value_types,
+        "model M = \"test/orders\";\nfunction keep(): Boolean pure { true }\n",
+    );
+    let mut wire = wire(&emission);
+    assert_eq!(correspondence_literal_kinds(&wire), ["integer"]);
+    assert_eq!(
+        *correspondence_members_mut(&mut wire),
+        [json!({"type_ref": 0, "value": "0"})]
+    );
+    assert_eq!(read_correspondence(&emission, &document), []);
+}
+
 /// The unit of `declarations` emitted against the TC-195 domain package, and
 /// that package's document.
 fn correspondence_unit(diamond: bool, declarations: &str) -> (Emission, Vec<u8>) {
-    use correspondence_fixture::{declaration, field, id};
+    let (package, document) = checked_correspondence_unit(diamond, declarations);
+    let emission = emit_checked(&package).expect("the package emits");
+    (emission, document)
+}
+
+fn checked_correspondence_unit(diamond: bool, declarations: &str) -> (CheckedPackage, Vec<u8>) {
+    use correspondence_fixture::{construct, declaration, domain_document, field, id};
 
     let mut types = vec![
         declaration(
@@ -227,19 +264,12 @@ fn correspondence_unit(diamond: bool, declarations: &str) -> (Emission, Vec<u8>)
             ),
         ]);
     }
-    let things = correspondence_fixture::construct(
-        "thing",
-        fsl_semantics::model::intake::meaning::OBJECT_TYPE,
-    );
-    unit_over_types(types, things, declarations)
-}
-
-/// The unit of `declarations` emitted against a domain package of `types`, and
-/// that package's document.
-fn unit_over_types(types: Vec<Value>, construct: Value, declarations: &str) -> (Emission, Vec<u8>) {
-    let document = crate::emit::tests::wire_bytes(&correspondence_fixture::domain_document(
+    let document = crate::emit::tests::wire_bytes(&domain_document(
         types,
-        vec![construct],
+        vec![construct(
+            "thing",
+            fsl_semantics::model::intake::meaning::OBJECT_TYPE,
+        )],
     ))
     .expect("the TC-195 domain package encodes");
     let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
@@ -258,8 +288,50 @@ fn unit_over_types(types: Vec<Value>, construct: Value, declarations: &str) -> (
         )
         .unwrap_or_else(|refusals| panic!("{:?}", pending.report(refusals)));
     let package = CheckedPackage::link(graph);
+    (package, document)
+}
+
+/// Emit a selected model backed by an arbitrary domain-package view.
+fn unit_over_types(types: Vec<Value>, construct: Value, source: &str) -> (Emission, Vec<u8>) {
+    let document = crate::emit::tests::wire_bytes(&correspondence_fixture::domain_document(
+        types,
+        vec![construct],
+    ))
+    .expect("the domain package encodes");
+    let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
+        .expect("the model package admits");
+    let text = format!("{HEADER}{source}");
+    let mut declarations = assemble_with_models(text.as_bytes(), &packages)
+        .expect("the unit assembles against the model package");
+    let pending = declarations
+        .link_dispatch(Default::default())
+        .unwrap_or_else(|refusals| panic!("{refusals:?}"));
+    let graph = declarations
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("{:?}", pending.report(refusals)));
+    let package = CheckedPackage::link(graph);
     let emission = emit_checked(&package).expect("the package emits");
     (emission, document)
+}
+
+#[trace("FSpec-FR-322-AC-553", "FR-400-AC-14")]
+#[test]
+fn model_correspondence_emission_is_byte_deterministic() {
+    let declarations = "model M = \"test/orders\";\nfunction keep(): Boolean pure { true }\n";
+    let (first_package, _) = checked_correspondence_unit(false, declarations);
+    let (second_package, _) = checked_correspondence_unit(false, declarations);
+    let first = emit_checked(&first_package).expect("the first package emits");
+    let second = emit_checked(&second_package).expect("the second package emits");
+
+    assert_eq!(
+        first.package().bytes(),
+        second.package().bytes(),
+        "repeated model-correspondence emission has identical canonical bytes"
+    );
 }
 
 pub(super) fn read_correspondence(
@@ -437,6 +509,57 @@ fn first_inherit_parent_key(members: &[Value], kinds: &[String]) -> (usize, usiz
         }
     }
     panic!("N01 has an inherited parent link")
+}
+
+/// The member range of each preimage row of a correspondence body, after its
+/// leading row count.
+fn preimage_rows(members: &[Value], kinds: &[String]) -> Vec<std::ops::Range<usize>> {
+    let row_count = literal_usize(members, kinds, 0);
+    let mut at = 1;
+    let mut rows = Vec::with_capacity(row_count);
+    for _ in 0..row_count {
+        let start = at;
+        skip_effective_id(members, kinds, &mut at);
+        skip_declaration(&mut at);
+        let fact_count = literal_usize(members, kinds, at);
+        at += 1;
+        for _ in 0..fact_count {
+            at += 2;
+            let input_count = literal_usize(members, kinds, at);
+            at += 1 + input_count * 2;
+            skip_effective_id(members, kinds, &mut at);
+        }
+        rows.push(start..at);
+    }
+    assert_eq!(at, members.len(), "the rows cover the body");
+    rows
+}
+
+/// The reader's link check does not depend on row order: a body whose rows are
+/// in the reverse of the emitted order, so that every child precedes its
+/// parent, is admitted and reads as the same preimages.
+#[trace("FR-400-AC-14", "FR-081-AC-9", "FSpec-TC-195")]
+#[test]
+fn tc195_reader_admits_correspondence_rows_in_any_order() {
+    let (emission, document) = correspondence_fixture(true);
+    let expected = read_correspondence(&emission, &document);
+    let mut edited = wire(&emission);
+    let kinds = correspondence_literal_kinds(&edited);
+    let members = correspondence_members_mut(&mut edited);
+    let rows = preimage_rows(members, &kinds);
+    assert!(rows.len() > 1, "there is an order to change");
+    let mut permuted = vec![members[0].clone()];
+    for row in rows.iter().rev() {
+        permuted.extend_from_slice(&members[row.clone()]);
+    }
+    assert_ne!(permuted, *members);
+    *members = permuted;
+
+    let Read::Verified { package, .. } = read_mutated_correspondence(&edited, &document, &emission)
+    else {
+        panic!("a correspondence with its rows reordered is admitted");
+    };
+    assert_eq!(package.model_correspondence(), expected);
 }
 
 fn effective_id_json(identity: &filament_exact::EffectiveId) -> Value {
@@ -781,37 +904,6 @@ fn tc195_reader_refuses_the_legacy_repeated_type_literal_body() {
         ),
         "the strict reader rejects the pre-FR-322-AC-553 repeated-type body"
     );
-}
-
-/// A domain package of one scalar value type has no declaration in its view:
-/// such a view holds no text value, so its table is the integer type alone and
-/// its one member is the zero row count.
-#[trace("FR-400-AC-14", "FSpec-FR-322-AC-553", "FSpec-TC-195")]
-#[test]
-fn a_selected_view_with_no_declaration_emits_a_one_entry_literal_type_table() {
-    let amount = correspondence_fixture::declaration(
-        "Amount",
-        "value_type",
-        json!({"scalar": "integer", "constraints": []}),
-    );
-    let value_types = json!({
-        "kind": {"module": correspondence_fixture::BUSINESS, "name": "value_type"},
-        "moduleVersion": "1.0.0",
-        "construct": {"identity": "none", "shape": "record", "members": {},
-            "meaning": fsl_semantics::model::intake::meaning::VALUE_TYPE},
-    });
-    let (emission, document) = unit_over_types(
-        vec![amount],
-        value_types,
-        "model M = \"test/orders\";\nfunction keep(): Boolean pure { true }\n",
-    );
-    let mut wire = wire(&emission);
-    assert_eq!(correspondence_literal_kinds(&wire), ["integer"]);
-    assert_eq!(
-        *correspondence_members_mut(&mut wire),
-        [json!({"type_ref": 0, "value": "0"})]
-    );
-    assert_eq!(read_correspondence(&emission, &document), []);
 }
 
 /// A decimal spelling is a valid Text value too, so IR admits the moved
