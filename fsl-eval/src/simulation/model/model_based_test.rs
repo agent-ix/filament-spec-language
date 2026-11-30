@@ -1597,6 +1597,7 @@ fn limit_record(
     undetermined_coverage(record, model, coverage_limit, limit)
 }
 
+#[implements("FR-752-AC-13", "FR-752-AC-22")]
 fn undetermined_coverage(
     mut record: ModelBasedTestResult,
     model: Option<&ModelSystem<'_>>,
