@@ -87,10 +87,6 @@ fn source_reference(source: &Source) -> DefinitionSourceRef {
 }
 
 impl PluginReplayContext {
-    pub(crate) fn package_bytes(&self) -> &[u8] {
-        &self.package
-    }
-
     /// The context of the package `checked` and `emitted`, compiled with
     /// `models` under `limits`: the `CheckedUnit` from `check`, the
     /// `EmittedUnit` that `package` emitted from it, the `AdmittedModels`

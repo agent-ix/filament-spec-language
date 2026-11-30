@@ -2365,6 +2365,7 @@ impl Disposition {
                     super::RunRefusal::Argument { defect, .. } => Some(defect.cause),
                     super::RunRefusal::UnsupportedParameter { .. } => Some("unsupported-feature"),
                     super::RunRefusal::MissingDeclaration { .. }
+                    | super::RunRefusal::RunTokenExhausted
                     | super::RunRefusal::UnsupportedResult { .. }
                     | super::RunRefusal::UnknownParameter { .. }
                     | super::RunRefusal::DuplicateArgument { .. }
@@ -2587,6 +2588,7 @@ impl Disposition {
                         ]));
                     }
                     super::RunRefusal::Fault(_)
+                    | super::RunRefusal::RunTokenExhausted
                     | super::RunRefusal::Cancelled(_)
                     | super::RunRefusal::Supplied(_)
                     | super::RunRefusal::UnsupportedHelper(_) => {}

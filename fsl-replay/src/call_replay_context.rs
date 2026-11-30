@@ -104,7 +104,7 @@ impl RunTokenAllocator {
     #[implements("FR-404-AC-10", "FR-404-AC-11")]
     fn next(&self) -> Option<ReplayRunToken> {
         self.issued
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |issued| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |issued| {
                 issued.checked_add(1).filter(|next| *next <= self.limit)
             })
             .ok()

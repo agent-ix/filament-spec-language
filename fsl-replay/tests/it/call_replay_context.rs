@@ -481,7 +481,8 @@ fn a_pairing_key_from_a_dropped_context_is_refused_by_a_later_run() {
             &plugin(),
             Vec::new(),
         )
-        .expect_err("a dropped run's pairing key remains foreign");
+        .err()
+        .expect("a dropped run's pairing key remains foreign");
     assert_eq!(
         refusal,
         PluginReplayRefusal::ForeignRun {
@@ -556,7 +557,8 @@ fn content_edits_keep_package_identity_but_receive_distinct_run_tokens() {
             &plugin(),
             Vec::new(),
         )
-        .expect_err("a content-equivalent identity pair does not bind runs");
+        .err()
+        .expect("a content-equivalent identity pair does not bind runs");
     assert_eq!(
         refusal,
         PluginReplayRefusal::ForeignRun {
@@ -573,7 +575,8 @@ fn content_edits_keep_package_identity_but_receive_distinct_run_tokens() {
             &plugin(),
             Vec::new(),
         )
-        .expect_err("the foreign-run refusal precedes item and bound checks");
+        .err()
+        .expect("the foreign-run refusal precedes item and bound checks");
     assert!(matches!(
         foreign_precedes_missing_index_and_duplicate_bounds,
         PluginReplayRefusal::ForeignRun { .. }
