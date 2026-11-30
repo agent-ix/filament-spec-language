@@ -1958,7 +1958,7 @@ fn a_timed_clause_is_not_keyed() {
 fn a_model_subject_is_keyed_by_its_checked_property_form() {
     let keyed = |body: &str| {
         let model = crate::temporal_trace::modelled(body);
-        assert!(model.clause.property_form().is_some(), "{body}");
+        assert!(model.source_clause.property_form().is_some(), "{body}");
         let context = StateContext::clause(&model.clause, occurrence(0), Vec::new());
         (
             SafetyStates::clause(&model.clause, &context, SubjectKind::Ordinary).is_ok(),

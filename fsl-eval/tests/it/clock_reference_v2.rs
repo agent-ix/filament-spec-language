@@ -2406,7 +2406,7 @@ fn clock_reference_set_aggregators_use_the_canonical_member_order() {
             .environment;
         evaluate_refinement_row(
             &package,
-            expression,
+            &expression.evaluator_view(),
             &environment,
             vec![Value::Reference(receiver.clone())],
             &mut Meter::new(LIMITS),

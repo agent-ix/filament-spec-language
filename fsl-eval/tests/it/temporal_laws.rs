@@ -241,7 +241,8 @@ mod operator_laws {
         WindowVerdict,
     };
     use fsl_proptest_policy as prop;
-    use fsl_semantics::check::{FormulaNode, FormulaNodeId, SCALAR_LIMITS_UNLIMITED};
+    use filament_checked::model::temporal::FormulaNodeId;
+    use fsl_semantics::check::{FormulaNode, SCALAR_LIMITS_UNLIMITED};
     use ix_trace_rs::trace;
     use proptest::prelude::*;
 
@@ -501,7 +502,11 @@ mod operator_laws {
         ) -> Result<AtomReading, LetterStop> {
             self.atom_reads += 1;
             let Some(FormulaNode::Holds { span }) =
-                self.fixture.clause.formula().nodes().get(atom.index())
+                self.fixture
+                    .source_clause
+                    .formula()
+                    .nodes()
+                    .get(atom.index())
             else {
                 panic!("the letter reads only holds atoms");
             };

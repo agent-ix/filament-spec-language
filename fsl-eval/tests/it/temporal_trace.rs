@@ -13,6 +13,7 @@ use filament_exact::{ChargePoint, LimitKind, Meter, ScalarLimits, Undefined};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use filament_checked::model::temporal::FormulaNodeId;
 use fsl_eval::temporal::{
     evaluate, evaluate_at, unrolling, AtomReading, CaptureReading, InsufficientData, LetterStop,
     PositionRefusal, TemporalLetters, TemporalOutcome, TemporalPosition, TemporalRefusal,
@@ -21,7 +22,7 @@ use fsl_eval::temporal::{
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{
-    check_clauses, CheckedTemporalClause, FormulaNode, FormulaNodeId, PackageDeclarations,
+    check_clauses, CheckedTemporalClause, FormulaNode, PackageDeclarations,
     SCALAR_LIMITS_UNLIMITED,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -37,7 +38,8 @@ const VALUE: &str = "filament.value.complete/v1";
 /// A unit with one `temporal` clause `C` whose formula is `body`.
 pub(crate) struct Fixture {
     pub(crate) text: String,
-    pub(crate) clause: CheckedTemporalClause,
+    pub(crate) clause: filament_checked::model::temporal::CheckedTemporalClause,
+    pub(crate) source_clause: CheckedTemporalClause,
 }
 
 pub(crate) fn fixture(profile: &str, over: &str, activation: &str, body: &str) -> Fixture {
@@ -98,7 +100,12 @@ pub(crate) fn try_fixture_within(
         Some(Err(StageFailure::Refused(refusal))) => panic!("{body}: refused: {refusal:?}"),
         other => panic!("{body}: one checked clause, not {other:?}"),
     };
-    Ok(Fixture { text, clause })
+    let evaluator_clause = clause.evaluator_view();
+    Ok(Fixture {
+        text,
+        clause: evaluator_clause,
+        source_clause: clause,
+    })
 }
 
 /// A unit over the `test/counters` model `M` with one infinite-trace `temporal`
@@ -149,7 +156,12 @@ fn modelled_with(operations: Vec<serde_json::Value>, body: &str) -> Fixture {
         Some(Ok(clause)) if checked.is_empty() => clause,
         other => panic!("{body}: one checked clause, not {other:?}"),
     };
-    Fixture { text, clause }
+    let evaluator_clause = clause.evaluator_view();
+    Fixture {
+        text,
+        clause: evaluator_clause,
+        source_clause: clause,
+    }
 }
 
 /// `c.level` over `Counter`, `on origin`.
@@ -285,7 +297,11 @@ impl TemporalLetters for Letters<'_> {
             return Err(LetterStop::Refused);
         }
         let Some(FormulaNode::Holds { span }) =
-            self.fixture.clause.formula().nodes().get(atom.index())
+            self.fixture
+                .source_clause
+                .formula()
+                .nodes()
+                .get(atom.index())
         else {
             panic!("the letter reads only holds atoms");
         };
@@ -894,8 +910,8 @@ fn an_undefined_letter_in_a_prefix_is_undefined_whatever_the_fragment() {
 fn the_weak_whole_increment(
     fixture: &Fixture,
 ) -> filament_semantic_value::fairness::FairnessConstraint {
-    let [constraint] = fixture.clause.fairness() else {
-        panic!("one constraint: {:?}", fixture.clause.fairness());
+    let [constraint] = fixture.source_clause.fairness() else {
+        panic!("one constraint: {:?}", fixture.source_clause.fairness());
     };
     assert_eq!(constraint.kind(), FairnessKind::Weak);
     assert_eq!(constraint.operation().name(), "increment");
@@ -1396,7 +1412,7 @@ fn a_fairness_constraint_over_a_supplied_lasso_names_the_first_constraint() {
         // operation the clause's first constraint names.
         let expected = filament_semantic_value::fairness::FairnessConstraint::new(
             kind,
-            fixture.clause.fairness()[0].operation().clone(),
+            fixture.source_clause.fairness()[0].operation().clone(),
             granularity,
         );
         assert_eq!(constraint, &expected, "{constraints}");

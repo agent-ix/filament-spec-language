@@ -35,11 +35,11 @@ fn atom_level(fixture: &Fixture, node: &FormulaNode) -> i64 {
 /// The monitor's definite verdict per position against the batch verdict.
 fn agree(body: &str, levels: &[i64]) {
     let fixture = counter(INFINITE, body);
-    let source_formula = fixture.clause.formula();
-    let evaluator_clause = fixture.clause.evaluator_view();
+    let source_formula = fixture.source_clause.formula();
+    let evaluator_clause = fixture.clause.clone();
     let formula = evaluator_clause.formula();
     let mut bounds = BTreeMap::new();
-    for operator in fixture.clause.operators() {
+    for operator in fixture.source_clause.operators() {
         if let Some(CheckedInterval::Steps(interval)) = &operator.interval {
             if let TemporalUpper::Open = interval.upper() {
                 bounds.insert(
@@ -172,8 +172,8 @@ fn monitor_and_batch(
     truth: fn(&str, i64) -> bool,
 ) -> (Option<TickOutcome>, TemporalOutcome) {
     let fixture = counter(INFINITE, body);
-    let source_formula = fixture.clause.formula();
-    let evaluator_clause = fixture.clause.evaluator_view();
+    let source_formula = fixture.source_clause.formula();
+    let evaluator_clause = fixture.clause.clone();
     let formula = evaluator_clause.formula();
     let root = formula.root().index();
     let mut capacities = BTreeMap::new();
