@@ -3938,6 +3938,7 @@ impl TransitionSystem for ModelRunView<'_, '_> {
         self.system.key(state)
     }
 
+    #[implements("FR-752-AC-22")]
     fn successors(
         &self,
         state: &Self::State,
@@ -3951,6 +3952,7 @@ impl TransitionSystem for ModelRunView<'_, '_> {
         }
     }
 
+    #[implements("FR-752-AC-22")]
     fn state_findings(
         &self,
         state: &Self::State,
@@ -3962,6 +3964,7 @@ impl TransitionSystem for ModelRunView<'_, '_> {
         }
     }
 
+    #[implements("FR-752-AC-22")]
     fn stopped_findings(&self, state: &Self::State, stop: ExpansionStop) -> Vec<Self::Finding> {
         if self.system.initial_domain {
             Vec::new()

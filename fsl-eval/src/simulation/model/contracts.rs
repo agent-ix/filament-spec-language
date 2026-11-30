@@ -8,6 +8,8 @@ use filament_exact::{ObjectReference, Outcome, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_semantics::model::observation::{AdmissionUsage, AdmittedObservations, SelfKind};
 
+use ix_trace_rs::implements;
+
 use super::walk::{exhausted, rows_of, stop, Row, Walk};
 use super::{ClauseInfo, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem, BROKEN};
 use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
@@ -113,6 +115,7 @@ fn reference_order(rows: &[Row]) -> Vec<usize> {
     order
 }
 
+#[implements("FR-120-AC-5", "FR-120-AC-6")]
 fn evaluate_invariants(
     walk: &Walk<'_, '_>,
     alone: bool,
@@ -147,6 +150,7 @@ fn evaluate_invariants(
 
 /// Native verdicts for the private generated-state oracle; no observation
 /// provenance is claimed by evaluating a predicate over a generated value.
+#[implements("FR-752-AC-22")]
 pub(super) fn invariant_values(
     walk: &Walk<'_, '_>,
     selected: Option<&str>,
@@ -159,6 +163,7 @@ pub(super) fn invariant_values(
     Ok(values)
 }
 
+#[implements("FR-120-AC-5", "FR-120-AC-6", "FR-752-AC-22")]
 fn visit_invariants(
     walk: &Walk<'_, '_>,
     alone: bool,

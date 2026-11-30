@@ -6,6 +6,8 @@
 //! [`ModelSystem`]'s own expansion calls; there is no second contract
 //! evaluator.
 
+use ix_trace_rs::implements;
+
 use filament_checked::key::DeclarationKey;
 use filament_exact::{EffectiveId, Integer, NodeKey, ObjectReference, Value};
 use filament_semantic_value::model_transition::ModelTransition;
@@ -220,6 +222,7 @@ impl<'a> ModelSystem<'a> {
     }
 
     /// The same native invariant evaluations without claiming an observation anchor.
+    #[implements("FR-752-AC-22")]
     pub(super) fn invariant_values(
         &self,
         state: &ModelSimState,

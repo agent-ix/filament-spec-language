@@ -3490,6 +3490,7 @@ fn attempted_precondition_satisfied(
     Ok(None)
 }
 
+#[implements("FR-752-AC-22")]
 fn has_false_invariant(
     system: &ModelSystem<'_>,
     state: &super::ModelSimState,

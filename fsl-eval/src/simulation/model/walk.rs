@@ -9,6 +9,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::model::object_environment::PlacePresences;
 use fsl_semantics::model::observation::Observation;
 use fsl_semantics::model::state::ModelState;
+use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 
 use super::footprints::Enforcement;
@@ -591,6 +592,7 @@ pub(super) fn expand_state_omitting_clause(
 
 /// A generated-state test view keeps predicate verdicts in its native oracle,
 /// rather than claiming anchored findings for generated values.
+#[implements("FR-752-AC-22")]
 pub(super) fn expand_state_for_test(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
@@ -698,6 +700,7 @@ struct ExpansionSelection<'s> {
     omitted_clause: Option<&'s filament_exact::NodeKey>,
 }
 
+#[implements("FR-752-AC-22")]
 fn expand<'s>(
     system: &'s ModelSystem<'_>,
     state: &'s ModelSimState,
