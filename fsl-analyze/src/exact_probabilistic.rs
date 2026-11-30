@@ -39,7 +39,7 @@ mod rows;
 mod settle;
 mod tail;
 mod unbounded;
-mod window;
+mod residual;
 mod witness;
 
 use ix_trace_rs::implements;
@@ -184,10 +184,10 @@ pub(crate) fn timed_certificate_scale(
 /// Whether the claim is read by FR-196's window monitor, so that its timed
 /// document states the `bounded-window` form (FR-920).
 pub(crate) fn timed_window_form(claim: &CheckedProbabilisticClaim) -> bool {
-    digital::window_form(claim)
+    digital::bounded_window_form(claim)
 }
 
-pub(crate) use window::ConcreteRun as WindowRun;
+pub(crate) use residual::ConcreteRun as WindowRun;
 
 /// The window monitor's run at the initial key `member` of a window-form
 /// claim (its model clocks of fraction classes `model_classes`); `None` for
@@ -199,7 +199,7 @@ pub(crate) fn window_run(
     member: &serde_json::Value,
     model_classes: &[u32],
 ) -> Option<WindowRun> {
-    WindowRun::start(digital::window_formula(system, timed, claim)?, member, model_classes)
+    WindowRun::start(digital::residual_formula(system, timed, claim)?, member, model_classes)
 }
 
 use filament_exact::{CancelCause, Rational, Value};

@@ -5,7 +5,7 @@
 //! meaning").
 //!
 //! Written from the spec text. The checker has its own monitor, normal form,
-//! encoder, reader and tail (`fsl-replay`, `document/timed/window.rs`); this
+//! encoder, reader and tail (`fsl-replay`, `document/timed/residual.rs`); this
 //! file shares no function with it and names no checker function (FR-921
 //! item 7, FR-1051). The two meet only in the key bytes, which the hand
 //! vectors of `testdata/timed/window_residual_bytes.json` and

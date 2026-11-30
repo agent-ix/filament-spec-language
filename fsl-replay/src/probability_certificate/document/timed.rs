@@ -20,7 +20,7 @@ mod chain_replay;
 mod elapsed;
 mod region;
 mod tail;
-mod window;
+mod residual;
 #[cfg(feature = "test-support")]
 pub use admission::timed_certificate_route;
 
@@ -163,7 +163,7 @@ pub(super) fn check(
     };
     // FR-920: a window monitor's document states `bounded-window` on the
     // region route, every other bounded form `deadline`.
-    let window = matches!(watch, Watch::Window { .. });
+    let window = matches!(watch, Watch::Residual { .. });
     if window != (objective.form == TimedProbabilityForm::BoundedWindow)
         || (window && route != TimedProbabilityRoute::Region)
     {
@@ -173,7 +173,7 @@ pub(super) fn check(
     // reader: the residual's normal form and the model and obligation
     // fraction ranks together, which the shared region key encoder leaves to
     // each side (FR-196 "Timed window monitor key").
-    if let Watch::Window { clause, .. } = &watch {
+    if let Watch::Residual { clause, .. } = &watch {
         let keys = document
             .values
             .iter()
@@ -181,7 +181,7 @@ pub(super) fn check(
             .chain(&document.targets);
         for key in keys {
             poll(cancel)?;
-            window::read_window_key(clause, key.as_bytes())
+            residual::read_window_key(clause, key.as_bytes())
                 .map_err(|_| ProbabilityDocumentError::Malformed)?;
         }
     }
@@ -2095,9 +2095,9 @@ fn window_written<'a>(
     index: usize,
     base: u64,
     predicates: &mut Vec<&'a fsl_semantics::check::CheckedPredicate>,
-) -> Option<window::Written> {
+) -> Option<residual::Written> {
     use fsl_semantics::check::{BinaryTemporal, CheckedInterval, FormulaNode, UnaryTemporal};
-    use window::{Span, Written};
+    use residual::{Span, Written};
     let span = |interval: &fsl_foundation::bound::TimedInterval| {
         Some(Span {
             from: time_units(interval.lower(), base)?,
@@ -2216,14 +2216,14 @@ fn window_event(
         scale / subdivisions,
         &mut predicates,
     )?;
-    let clause = window::Clause::new(&written);
+    let clause = residual::Clause::new(&written);
     let horizon = clause
         .horizon()
         .checked_add(1)?
         .checked_mul(subdivisions)?;
     Some((
         bound.clone(),
-        Watch::Window {
+        Watch::Residual {
             clause,
             predicates,
             horizon,
@@ -2364,7 +2364,7 @@ enum Phase {
     Bounded(fsl_eval::probabilistic::TimedOperatorState),
     /// FR-196's window residual, each obligation marked with its elapsed
     /// time in grid ticks.
-    Window(window::Owed<u64>),
+    Residual(residual::Owed<u64>),
 }
 
 impl Phase {
@@ -2375,7 +2375,7 @@ impl Phase {
             Self::Bounded(operator) => {
                 operator.phase != fsl_eval::probabilistic::DeadlinePhase::Pending
             }
-            Self::Window(owed) => owed.settled().is_some(),
+            Self::Residual(owed) => owed.settled().is_some(),
             _ => true,
         }
     }
@@ -2392,7 +2392,7 @@ fn phase_value(phase: &Phase) -> Option<bool> {
             MonitorPhase::Reject => Some(false),
             MonitorPhase::Pending => None,
         },
-        Phase::Window(owed) => owed.settled(),
+        Phase::Residual(owed) => owed.settled(),
         _ => None,
     }
 }
@@ -2407,8 +2407,8 @@ fn phase_value(phase: &Phase) -> Option<bool> {
 fn locked_terminal(phase: &Phase) -> bool {
     use fsl_eval::probabilistic::{DeadlineKind, MonitorVerdict};
     use fsl_eval::simulation::model::LOCKED_RUN_TERMINAL;
-    if let Phase::Window(owed) = phase {
-        return window::at_time_lock(owed);
+    if let Phase::Residual(owed) = phase {
+        return residual::at_time_lock(owed);
     }
     let kind = match phase {
         Phase::Pending => Some(DeadlineKind::Eventually),
@@ -2474,8 +2474,8 @@ enum Watch<'a> {
     /// FR-196's window monitor: the checker's negation normal form, its
     /// predicates by index, the horizon past which every residual is decided
     /// and the ticks per base unit, both in ticks.
-    Window {
-        clause: window::Clause,
+    Residual {
+        clause: residual::Clause,
         predicates: Vec<&'a fsl_semantics::check::CheckedPredicate>,
         horizon: u64,
         subdivisions: u64,
@@ -2493,7 +2493,7 @@ impl Watch<'_> {
             Self::Bounded { root, .. } => Phase::Bounded(*root),
             // Not yet read: `observe` at position zero gives `S` of the
             // formula.
-            Self::Window { .. } => Phase::Pending,
+            Self::Residual { .. } => Phase::Pending,
             Self::Elapsed(_) => Phase::Inactive,
             Self::Until(_) => Phase::Unmeasured,
         }
@@ -2502,7 +2502,7 @@ impl Watch<'_> {
     #[implements("FR-204-AC-21")]
     fn horizon(&self) -> u64 {
         match self {
-            Self::Bounded { horizon, .. } | Self::Window { horizon, .. } => *horizon,
+            Self::Bounded { horizon, .. } | Self::Residual { horizon, .. } => *horizon,
             _ => 0,
         }
     }
@@ -2540,13 +2540,13 @@ impl Watch<'_> {
             )),
             // A delay changes no discrete state, so no reading changes.
             Self::Until(_) => Ok((previous, 0)),
-            Self::Window {
+            Self::Residual {
                 clause,
                 subdivisions,
                 ..
             } => match previous {
-                Phase::Window(owed) => Ok((
-                    Phase::Window(window::grid_tick(clause, *subdivisions, &owed)),
+                Phase::Residual(owed) => Ok((
+                    Phase::Residual(residual::grid_tick(clause, *subdivisions, &owed)),
                     elapsed,
                 )),
                 _ => Err(ProbabilityDocumentError::Malformed),
@@ -2613,7 +2613,7 @@ impl Watch<'_> {
                 }
                 return Ok((Phase::Bounded(operator), elapsed));
             }
-            Self::Window {
+            Self::Residual {
                 clause,
                 predicates,
                 subdivisions,
@@ -2622,13 +2622,13 @@ impl Watch<'_> {
                 let truths = read_truths(system, predicates, binding, state, cancel)?;
                 let truth = |index: usize| truths.get(index).copied().unwrap_or(false);
                 let owed = match previous {
-                    Phase::Window(owed) if owed.settled().is_some() => owed,
-                    Phase::Window(owed) => {
-                        window::grid_read(clause, *subdivisions, &owed, &truth)
+                    Phase::Residual(owed) if owed.settled().is_some() => owed,
+                    Phase::Residual(owed) => {
+                        residual::grid_read(clause, *subdivisions, &owed, &truth)
                     }
-                    _ => window::grid_origin(clause, *subdivisions, &truth),
+                    _ => residual::grid_origin(clause, *subdivisions, &truth),
                 };
-                return Ok((Phase::Window(owed), elapsed));
+                return Ok((Phase::Residual(owed), elapsed));
             }
             Self::Until(predicate) => {
                 let readings = system
@@ -2822,7 +2822,7 @@ fn enumerate_digital_deadline(
 ) -> Result<CheckerGraph, ProbabilityDocumentError> {
     // FR-204 "Form shapes": a window formula is decided over the region MDP
     // only.
-    if matches!(watch, Watch::Window { .. }) {
+    if matches!(watch, Watch::Residual { .. }) {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let caps = place_caps(timed, key_scale)?;
@@ -2939,7 +2939,7 @@ fn enumerate_digital_deadline(
             | Phase::Inactive
             | Phase::Active
             | Phase::Bounded(_)
-            | Phase::Window(_) => {}
+            | Phase::Residual(_) => {}
         }
         if !current.tied.is_empty() {
             let (choices, admitted_edges) = digital_tie_choices(
@@ -3436,7 +3436,7 @@ fn enumerate_region_deadline(
             .ok_or(ProbabilityDocumentError::Malformed)?;
         // A window state's tail entry is decided by the checker's own tail
         // search over the key (FR-196 items 2 to 6), never a stated value.
-        if current.tail == DigitalTail::IdleEntry && matches!(watch, Watch::Window { .. }) {
+        if current.tail == DigitalTail::IdleEntry && matches!(watch, Watch::Residual { .. }) {
             let product = u64::try_from(reached.len()).unwrap_or(u64::MAX);
             let bound = u64::try_from(limits.states).unwrap_or(u64::MAX);
             let room = bound.saturating_sub(product.saturating_add(tail_states));
@@ -3451,13 +3451,13 @@ fn enumerate_region_deadline(
                 room,
                 cancel,
             )? {
-                window::TailEnd::Value {
+                residual::TailEnd::Value {
                     accepts, states, ..
                 } => {
                     tail_states = tail_states.saturating_add(states);
                     accepts
                 }
-                window::TailEnd::OverLimit { states } => {
+                residual::TailEnd::OverLimit { states } => {
                     return Err(ProbabilityDocumentError::Limit {
                         limit: ProbabilityDocumentLimit::States,
                         bound,
@@ -3484,16 +3484,16 @@ fn enumerate_region_deadline(
         // a pending state with as many fraction classes as the grid has
         // ticks a unit, less one, is refused rather than walked inexactly.
         if let (
-            Watch::Window {
+            Watch::Residual {
                 subdivisions,
                 ..
             },
-            Phase::Window(owed),
+            Phase::Residual(owed),
         ) = (watch, &current.phase)
         {
             if owed.settled().is_none() {
                 let model = clock_ticks(&current.timed, &caps, key_scale)?;
-                if window::grid_classes(*subdivisions, &model, owed)
+                if residual::grid_classes(*subdivisions, &model, owed)
                     >= usize::try_from(subdivisions.saturating_sub(1)).unwrap_or(usize::MAX)
                 {
                     return Err(ProbabilityDocumentError::Unsupported);
@@ -3589,7 +3589,7 @@ fn enumerate_region_deadline(
             | Phase::Inactive
             | Phase::Active
             | Phase::Bounded(_)
-            | Phase::Window(_) => {
+            | Phase::Residual(_) => {
                 if current.phase == Phase::Active {
                     activated.insert(key.clone());
                 }
@@ -3824,7 +3824,7 @@ fn enumerate_region_deadline(
         // plain-deadline table, or the window tail search) takes the one-move
         // tail entry below, never the interim idle-ready/idle-delayed walk,
         // which stays only for the forms still on the grid walk.
-        let entry_decides = matches!(watch, Watch::Window { .. })
+        let entry_decides = matches!(watch, Watch::Residual { .. })
             || tail_entry_value(
                 system,
                 watch,
@@ -3897,7 +3897,7 @@ fn enumerate_region_deadline(
                 tail: DigitalTail::IdleEntry,
                 ..current.clone()
             };
-            if matches!(watch, Watch::Window { .. })
+            if matches!(watch, Watch::Residual { .. })
                 || tail_entry_value(
                     system,
                     watch,
@@ -3994,36 +3994,36 @@ fn window_tail_value(
     scale: u64,
     limit: u64,
     cancel: &Cancel,
-) -> Result<window::TailEnd, ProbabilityDocumentError> {
+) -> Result<residual::TailEnd, ProbabilityDocumentError> {
     let (
-        Watch::Window {
+        Watch::Residual {
             clause,
             predicates,
             subdivisions,
             ..
         },
-        Phase::Window(owed),
+        Phase::Residual(owed),
     ) = (watch, &state.phase)
     else {
         return Err(ProbabilityDocumentError::Malformed);
     };
     let model = clock_ticks(&state.timed, caps, scale)?;
-    let (places, placed) = window::grid_key(*subdivisions, &model, owed);
+    let (places, placed) = residual::grid_key(*subdivisions, &model, owed);
     let region_caps: Vec<u64> = caps
         .iter()
         .map(|cap| u64::div_ceil(*cap, *subdivisions))
         .collect();
     let truths = read_truths(system, predicates, binding, state.timed.discrete(), cancel)?;
     let extremum = if maximise {
-        window::Extremum::Maximum
+        residual::Extremum::Maximum
     } else {
-        window::Extremum::Minimum
+        residual::Extremum::Minimum
     };
-    window::idle_tail_value(
+    residual::idle_tail_value(
         clause,
         &region_caps,
         &places,
-        &window::forget(&placed),
+        &residual::forget(&placed),
         &|index, _| truths.get(index).copied().unwrap_or(false),
         extremum,
         limit,
@@ -4286,10 +4286,10 @@ fn region_key(
     };
     // FR-920 "Keys": a window key ranks the model clocks' fractions together
     // with its obligations' and carries no claim clock.
-    if let Phase::Window(owed) = &state.phase {
+    if let Phase::Residual(owed) = &state.phase {
         let ticks: Vec<(u64, u64)> = clocks.iter().map(|(_, value, cap)| (*value, *cap)).collect();
-        let (places, placed) = window::grid_key(subdivisions, &ticks, owed);
-        let (member, _) = window::write_member(&placed);
+        let (places, placed) = residual::grid_key(subdivisions, &ticks, owed);
+        let (member, _) = residual::write_member(&placed);
         return crate::RegionKey {
             binding,
             discrete,
@@ -6260,9 +6260,9 @@ fn lower_fractions(
     scale: u64,
     deadline: u64,
 ) -> Result<RegionState, ProbabilityDocumentError> {
-    let window = matches!(watch, Watch::Window { .. });
+    let window = matches!(watch, Watch::Residual { .. });
     let marks = match &current.phase {
-        Phase::Window(owed) => window::marks(owed),
+        Phase::Residual(owed) => residual::marks(owed),
         _ => Vec::new(),
     };
     let mut units = Vec::with_capacity(caps.len() + 1 + marks.len());
@@ -6304,7 +6304,7 @@ fn lower_fractions(
     let elapsed = lowered.pop().ok_or(ProbabilityDocumentError::Malformed)?;
     lowered.truncate(caps.len());
     let phase = match &current.phase {
-        Phase::Window(owed) => Phase::Window(window::remark(owed, &|mark| {
+        Phase::Residual(owed) => Phase::Residual(residual::remark(owed, &|mark| {
             let fraction = mark % subdivisions;
             slots
                 .get(&fraction)
@@ -6809,7 +6809,7 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
     // A bounded monitor keeps the claim's whole horizon, as the certificate
     // check does: a nested window ends past its root operator's upper bound.
     let clock_bound = match &watch {
-        Watch::Bounded { .. } | Watch::Window { .. } => watch.horizon(),
+        Watch::Bounded { .. } | Watch::Residual { .. } => watch.horizon(),
         Watch::Deadline(_) | Watch::Elapsed(_) | Watch::Until(_) => {
             time_bound(claim, grid).map_err(from_document)?
         }

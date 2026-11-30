@@ -46,7 +46,7 @@ use num_traits::{One, ToPrimitive, Zero};
 use serde_json::{json, Value as JsonValue};
 
 use super::region::Region;
-use super::window::{self, Residual};
+use super::residual::{self, Residual};
 use super::unbounded::{maximal_end_components_from, same_action, Choice, Graph};
 use super::{
     DeadlineKind, DeadlinePhase, ExactProbLimits, FreeDelayRow, MeasurePhase, MonitorState,
@@ -94,7 +94,7 @@ pub(super) fn build<'s, 'a>(
     // Its grid holds a rank for every fraction a state can have: at most
     // `exact_prob.max_clocks` model and obligation clocks, each state checked.
     let (subdivisions, window) = match &form {
-        Form::Window { shape, .. } => {
+        Form::WindowFormula { shape, .. } => {
             let parts = limits
                 .max_clocks
                 .checked_add(1)
@@ -102,7 +102,7 @@ pub(super) fn build<'s, 'a>(
             let source = shape
                 .source(base_scale)
                 .ok_or_else(|| fault("window-constants-scale"))?;
-            (parts, Some(window::Formula::of(&source)))
+            (parts, Some(residual::Formula::of(&source)))
         }
         _ => (subdivisions, None),
     };
@@ -155,7 +155,7 @@ pub(super) fn build<'s, 'a>(
         bindings,
         plain_tail,
         maximise,
-        window,
+        window_formula: window,
         max_clocks: limits.max_clocks,
         max_states: limits.model.limits.max_states,
         max_transitions: limits.model.limits.max_transitions,
@@ -251,9 +251,9 @@ impl WindowShape {
 
     /// The window monitor's source formula, each interval end in units of
     /// `scale` (FR-196 "Timed window monitor key": scaled units).
-    fn source(&self, scale: u64) -> Option<window::Source> {
+    fn source(&self, scale: u64) -> Option<residual::Source> {
         let window = |bounds: &Bounds| {
-            Some(window::Window {
+            Some(residual::Window {
                 lower: units(&bounds.lower, scale)?,
                 lower_closed: bounds.lower_closed,
                 upper: units(&bounds.upper, scale)?,
@@ -262,30 +262,30 @@ impl WindowShape {
         };
         let boxed = |shape: &Self| shape.source(scale).map(Box::new);
         Some(match self {
-            Self::Constant(value) => window::Source::Constant(*value),
+            Self::Constant(value) => residual::Source::Constant(*value),
             // The predicates EN-5 reads at a position read no clock.
-            Self::Atom(atom) => window::Source::Atom {
+            Self::Atom(atom) => residual::Source::Atom {
                 atom: *atom,
                 clocked: false,
             },
-            Self::Not(operand) => window::Source::Not(boxed(operand)?),
-            Self::And(left, right) => window::Source::And(boxed(left)?, boxed(right)?),
-            Self::Or(left, right) => window::Source::Or(boxed(left)?, boxed(right)?),
-            Self::Implies(left, right) => window::Source::Implies(boxed(left)?, boxed(right)?),
+            Self::Not(operand) => residual::Source::Not(boxed(operand)?),
+            Self::And(left, right) => residual::Source::And(boxed(left)?, boxed(right)?),
+            Self::Or(left, right) => residual::Source::Or(boxed(left)?, boxed(right)?),
+            Self::Implies(left, right) => residual::Source::Implies(boxed(left)?, boxed(right)?),
             Self::Eventually(bounds, operand) => {
-                window::Source::Eventually(window(bounds)?, boxed(operand)?)
+                residual::Source::Eventually(window(bounds)?, boxed(operand)?)
             }
             Self::Always(bounds, operand) => {
-                window::Source::Always(window(bounds)?, boxed(operand)?)
+                residual::Source::Always(window(bounds)?, boxed(operand)?)
             }
             Self::Until(bounds, left, right) => {
-                window::Source::Until(window(bounds)?, boxed(left)?, boxed(right)?)
+                residual::Source::Until(window(bounds)?, boxed(left)?, boxed(right)?)
             }
             Self::Release(bounds, left, right) => {
-                window::Source::Not(Box::new(window::Source::Until(
+                residual::Source::Not(Box::new(residual::Source::Until(
                     window(bounds)?,
-                    Box::new(window::Source::Not(boxed(left)?)),
-                    Box::new(window::Source::Not(boxed(right)?)),
+                    Box::new(residual::Source::Not(boxed(left)?)),
+                    Box::new(residual::Source::Not(boxed(right)?)),
                 )))
             }
         })
@@ -307,7 +307,7 @@ enum Form<'c> {
     /// read by FR-196's `["window",residual]` monitor (FR-204 "Form
     /// shapes"): a single window not opening at zero or with an open end,
     /// and an interval operator nested under another.
-    Window {
+    WindowFormula {
         shape: WindowShape,
         reads: Vec<(UndefinedRead, &'c CheckedPredicate)>,
     },
@@ -431,7 +431,7 @@ impl<'c> Form<'c> {
                 let mut chain = vec![root_at];
                 let shape = window_shape(formula, &mut chain, &mut reads)
                     .map_err(|chain| shape_at(&chain))?;
-                Ok(Self::Window { shape, reads })
+                Ok(Self::WindowFormula { shape, reads })
             }
             ProbForm::Quantile {
                 measure:
@@ -470,7 +470,7 @@ impl<'c> Form<'c> {
             Self::Deadline { reads, .. }
             | Self::MeanTime { reads, .. }
             | Self::Elapsed { reads, .. }
-            | Self::Window { reads, .. }
+            | Self::WindowFormula { reads, .. }
             | Self::Labels(reads) => reads,
         }
     }
@@ -735,7 +735,7 @@ fn scale_of(
             note(lower);
             note(bound);
         }
-        Form::Window { shape, .. } => {
+        Form::WindowFormula { shape, .. } => {
             let mut constants = Vec::new();
             shape.constants(&mut constants);
             for constant in constants {
@@ -836,7 +836,7 @@ pub(super) fn certificate_scale(
     let (base, subdivisions) = scale_of(system, timed, &form, region)?;
     // A plain deadline form and a window form state the plain LCD (FR-920
     // "Keys"); the grid a window walk refines is the producer's own (`build`).
-    if plain_form(&form) || matches!(form, Form::Window { .. }) {
+    if plain_form(&form) || matches!(form, Form::WindowFormula { .. }) {
         return Ok(base);
     }
     base.checked_mul(subdivisions)
@@ -846,22 +846,22 @@ pub(super) fn certificate_scale(
 /// The window monitor's formula of a window-form claim, its interval ends in
 /// units of the plain LCD scale its keys state (FR-920 "Keys"); `None` for any
 /// other claim.
-pub(super) fn window_formula(
+pub(super) fn residual_formula(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
-) -> Option<window::Formula> {
+) -> Option<residual::Formula> {
     let form = Form::of(claim).ok()?;
-    let Form::Window { shape, .. } = &form else {
+    let Form::WindowFormula { shape, .. } = &form else {
         return None;
     };
     let (base, _) = scale_of(system, timed, &form, true).ok()?;
-    Some(window::Formula::of(&shape.source(base)?))
+    Some(residual::Formula::of(&shape.source(base)?))
 }
 
 /// Whether the claim is a window form, read by FR-196's window monitor.
-pub(super) fn window_form(claim: &CheckedProbabilisticClaim) -> bool {
-    matches!(Form::of(claim), Ok(Form::Window { .. }))
+pub(super) fn bounded_window_form(claim: &CheckedProbabilisticClaim) -> bool {
+    matches!(Form::of(claim), Ok(Form::WindowFormula { .. }))
 }
 
 /// Whether the form is a plain deadline monitor: one `eventually`, `until` or
@@ -947,7 +947,7 @@ struct DState {
     /// the model clocks are packed together: an open clock's grid value is
     /// its integer part times the grid plus its fraction class, the rank of
     /// its fraction among the model and obligation clocks.
-    window: Option<Residual<()>>,
+    residual: Option<Residual<()>>,
 }
 
 /// What a discrete model state offers, computed once per state.
@@ -1194,7 +1194,7 @@ struct Builder<'r, 'a, 'c> {
     maximise: bool,
     /// A window form's formula in negation normal form, its interval ends
     /// in units of the plain LCD scale.
-    window: Option<window::Formula>,
+    window_formula: Option<residual::Formula>,
     /// `exact_prob.max_clocks`, checked at every state of a window form.
     max_clocks: u64,
     max_states: usize,
@@ -1279,7 +1279,7 @@ impl<'c> Builder<'_, '_, 'c> {
         match &self.form {
             Form::Deadline { bound, .. } => self.bound_units(bound).map(Some),
             Form::Elapsed { window, .. } => self.bound_units(window).map(Some),
-            Form::Window { .. } | Form::MeanTime { .. } | Form::Labels(_) => Ok(None),
+            Form::WindowFormula { .. } | Form::MeanTime { .. } | Form::Labels(_) => Ok(None),
         }
     }
 
@@ -1293,8 +1293,8 @@ impl<'c> Builder<'_, '_, 'c> {
 
     // -- the window monitor (FR-196 "Timed window monitor key") --------------
 
-    fn formula(&self) -> Step<&window::Formula> {
-        self.window
+    fn formula(&self) -> Step<&residual::Formula> {
+        self.window_formula
             .as_ref()
             .ok_or_else(|| fault("a-window-form-has-its-formula").into())
     }
@@ -1347,7 +1347,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// with the obligation clocks: each fraction moved to its rank among
     /// them, so that grid and key agree on every class.
     #[implements("FR-204-AC-21", "FR-196-AC-19")]
-    fn window_after(
+    fn residual_after(
         &self,
         source: &Residual<()>,
         reached: &mut DState,
@@ -1357,25 +1357,25 @@ impl<'c> Builder<'_, '_, 'c> {
         let formula = self.formula()?;
         let parts = self.subdivisions;
         let mut places = self.tick_places(&reached.clocks);
-        let mut residual = window::advance(formula, &mut places, source.clone(), &mut |obligation| {
+        let mut residual = residual::advance(formula, &mut places, source.clone(), &mut |obligation| {
             let ticks = obligation
                 .place
                 .integer
                 .saturating_mul(parts)
                 .saturating_add(u64::from(obligation.place.class))
                 .saturating_add(elapsed);
-            window::Place {
+            residual::Place {
                 integer: ticks / parts,
                 class: u32::try_from(ticks % parts).unwrap_or(u32::MAX),
             }
         });
         for truths in letters {
             let letter = |atom: usize| truths.get(atom).copied().unwrap_or(false);
-            residual = window::read(formula, &mut places, residual, &letter, &());
+            residual = residual::read(formula, &mut places, residual, &letter, &());
         }
         reached.clocks = self.place_ticks(&places, &reached.clocks);
         self.admit_clocks(&residual)?;
-        reached.window = Some(residual);
+        reached.residual = Some(residual);
         Ok(())
     }
 
@@ -1383,7 +1383,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// obligation clocks; more than `exact_prob.max_clocks` stops the build.
     #[implements("FR-922-AC-8")]
     fn admit_clocks(&self, residual: &Residual<()>) -> Step<()> {
-        let clocks = window::clock_count(self.timed.places().len(), residual);
+        let clocks = residual::clock_count(self.timed.places().len(), residual);
         if u64::try_from(clocks).unwrap_or(u64::MAX) > self.max_clocks {
             return Err(ProductRefusal::Stopped(ProductStop::Limit {
                 limit: ModelCheckLimit::ExactProbMaxClocks,
@@ -1397,7 +1397,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// The fraction classes of `state`'s obligation clocks.
     fn obligation_fractions(&self, state: &DState) -> Vec<u64> {
         let mut found = Vec::new();
-        if let Some(residual) = &state.window {
+        if let Some(residual) = &state.residual {
             residual.obligations(&mut found);
         }
         found
@@ -1412,7 +1412,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// clocks together are `1..=K` with no gap.
     #[implements("FR-196-AC-19")]
     fn check_window_key(&self, state: &DState, clocks: &[RegionClock]) -> Step<()> {
-        let Some(residual) = &state.window else {
+        let Some(residual) = &state.residual else {
             return Ok(());
         };
         let classes: Vec<u32> = clocks
@@ -1422,7 +1422,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 ClockPlace::Integer(_) | ClockPlace::Saturated => 0,
             })
             .collect();
-        window::read_key(self.formula()?, &window::encode(residual), &classes)
+        residual::read_key(self.formula()?, &residual::encode(residual), &classes)
             .map(|_| ())
             .map_err(|_| fault("a-window-key-reads-back-in-normal-form").into())
     }
@@ -1745,8 +1745,8 @@ impl<'c> Builder<'_, '_, 'c> {
             ]),
             _ => JsonValue::Null,
         });
-        let monitor = match &state.window {
-            Some(residual) => Some(window::monitor_key(residual)),
+        let monitor = match &state.residual {
+            Some(residual) => Some(residual::monitor_key(residual)),
             None => monitor,
         };
         let tail = match state.tail {
@@ -1987,14 +1987,14 @@ impl<'c> Builder<'_, '_, 'c> {
                     ),
                 }))
             }
-            Form::Window { .. } => {
+            Form::WindowFormula { .. } => {
                 let formula = self.formula()?;
                 let mut places = self.tick_places(&state.clocks);
                 let letter = |atom: usize| truths.get(atom).copied().unwrap_or(false);
-                let residual = window::initial(formula, &mut places, &letter, &());
+                let residual = residual::initial(formula, &mut places, &letter, &());
                 state.clocks = self.place_ticks(&places, &state.clocks);
                 self.admit_clocks(&residual)?;
-                state.window = Some(residual);
+                state.residual = Some(residual);
                 Ok(None)
             }
             Form::MeanTime { .. } | Form::Labels(_) => Ok(None),
@@ -2086,7 +2086,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 deadline,
                 tail: Tail::Running,
                 tied: Vec::new(),
-                window: None,
+                residual: None,
             };
             if matches!(self.form, Form::MeanTime { .. }) {
                 state.corner = Some(state.clocks.clone());
@@ -2102,7 +2102,7 @@ impl<'c> Builder<'_, '_, 'c> {
                             }),
                             // The window key of an unread position: every
                             // atom read false.
-                            Form::Window { .. } => {
+                            Form::WindowFormula { .. } => {
                                 let mut unread = state.clone();
                                 self.deadline_start(&[], &mut unread)?;
                                 let key = self.key_of(&unread, binding, None, None)?;
@@ -2163,7 +2163,7 @@ impl<'c> Builder<'_, '_, 'c> {
         let decided = target.key.monitor.is_some_and(MonitorState::is_decided)
             || target
                 .state
-                .window
+                .residual
                 .as_ref()
                 .is_some_and(|residual| residual.decided().is_some())
             || target.state.tail == Tail::IdleEntry;
@@ -2297,8 +2297,8 @@ impl<'c> Builder<'_, '_, 'c> {
                 Ok(truths) => letters.push(truths),
                 Err(hit) => {
                     let source = self.nodes[at].key.monitor;
-                    if let Some(residual) = self.nodes[at].state.window.clone() {
-                        self.window_after(&residual, &mut reached, &letters, elapsed)?;
+                    if let Some(residual) = self.nodes[at].state.residual.clone() {
+                        self.residual_after(&residual, &mut reached, &letters, elapsed)?;
                     }
                     let key = self.key_of(&reached, binding, source, None)?;
                     let resolved = taken.is_none().then(|| key.clone());
@@ -2321,16 +2321,16 @@ impl<'c> Builder<'_, '_, 'c> {
             },
         };
         let source = self.nodes[at].key.monitor;
-        let monitor = match self.nodes[at].state.window.clone() {
+        let monitor = match self.nodes[at].state.residual.clone() {
             // A delay is no position: only the positions `landed` are read.
             Some(residual) => {
-                self.window_after(&residual, &mut reached, &letters, elapsed)?;
+                self.residual_after(&residual, &mut reached, &letters, elapsed)?;
                 None
             }
             None => self.control_after(source, &mut reached, &letters)?,
         };
         let window_decided = reached
-            .window
+            .residual
             .as_ref()
             .is_some_and(|residual| residual.decided().is_some());
         if window_decided || monitor_decided(monitor.as_ref()) {
@@ -2469,7 +2469,7 @@ impl<'c> Builder<'_, '_, 'c> {
             deadline: delayed.1,
             tail,
             tied: Vec::new(),
-            window: state.window.clone(),
+            residual: state.residual.clone(),
         };
         let taken = TraceStep {
             action: None,
@@ -2511,7 +2511,7 @@ impl<'c> Builder<'_, '_, 'c> {
     #[implements("FR-922-AC-4")]
     fn packed_representative(&self, state: &DState) -> Step<DState> {
         let parts = self.subdivisions;
-        if parts == 1 || matches!(self.form, Form::Window { .. }) {
+        if parts == 1 || matches!(self.form, Form::WindowFormula { .. }) {
             return Ok(state.clone());
         }
         // The deadline or measure clock has a fraction while it is inside the
@@ -2569,7 +2569,7 @@ impl<'c> Builder<'_, '_, 'c> {
             }
             return Ok(());
         }
-        if self.window.is_some() {
+        if self.window_formula.is_some() {
             // FR-196 item 1: a window form's quiescent running state takes the
             // tail-entry move in place of the idle tail's delays.
             if self.unit_delay(local, state)?.is_some() {
@@ -2823,7 +2823,7 @@ impl<'c> Builder<'_, '_, 'c> {
             }
             // A window form's obligation clocks still move: an undecided
             // residual holds one, so a later region follows within the grid.
-            if delayed.0 == cursor.clocks && delayed.1 == cursor.deadline && self.window.is_none()
+            if delayed.0 == cursor.clocks && delayed.1 == cursor.deadline && self.window_formula.is_none()
             {
                 // No later region: waiting stays here, which is still a
                 // move for a state not yet under `tail`.
@@ -3147,11 +3147,11 @@ impl<'c> Builder<'_, '_, 'c> {
             // A drawn delay is no position: it reads no letter (FR-204
             // "Positions"), so only expiry inside it can decide the monitor.
             let mut probe = start.clone();
-            let decided = match self.nodes[at].state.window.clone() {
+            let decided = match self.nodes[at].state.residual.clone() {
                 Some(residual) => {
-                    self.window_after(&residual, &mut probe, &[], least)?;
+                    self.residual_after(&residual, &mut probe, &[], least)?;
                     probe
-                        .window
+                        .residual
                         .as_ref()
                         .is_some_and(|residual| residual.decided().is_some())
                 }
@@ -3337,7 +3337,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     deadline: state.deadline,
                     tail: Tail::Running,
                     tied: Vec::new(),
-                    window: state.window.clone(),
+                    residual: state.residual.clone(),
                 };
                 reached.tied = self.still_enabled(&reached, rest)?;
                 let target = self.arrive(
@@ -3423,7 +3423,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         deadline: state.deadline,
                         tail: Tail::Running,
                         tied: Vec::new(),
-                        window: state.window.clone(),
+                        residual: state.residual.clone(),
                     })
                 })
                 .collect::<Step<Vec<_>>>()?;
@@ -4009,7 +4009,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         deadline: current.deadline,
                         tail: Tail::Running,
                         tied: Vec::new(),
-                        window: current.window.clone(),
+                        residual: current.residual.clone(),
                     });
                     next.push((
                         chain_probability.mul(&draw.probability),
@@ -4135,15 +4135,15 @@ impl<'c> Builder<'_, '_, 'c> {
     #[implements("FR-196-AC-19")]
     fn window_tails(&self) -> Result<Vec<(ProbStateId, MonitorVerdict)>, ProductRefusal> {
         let formula = self
-            .window
+            .window_formula
             .as_ref()
             .ok_or_else(|| fault("a-window-form-has-its-formula"))?;
         let parts = self.subdivisions;
         let caps: Vec<u64> = self.caps.iter().map(|cap| u64::div_ceil(*cap, parts)).collect();
         let optimization = if self.maximise {
-            window::Optimization::Maximum
+            residual::Optimization::Maximum
         } else {
-            window::Optimization::Minimum
+            residual::Optimization::Minimum
         };
         let limit = u64::try_from(self.max_states).unwrap_or(u64::MAX);
         let stop = || {
@@ -4158,13 +4158,13 @@ impl<'c> Builder<'_, '_, 'c> {
             if node.state.tail != Tail::IdleEntry {
                 continue;
             }
-            let Some(residual) = &node.state.window else {
+            let Some(residual) = &node.state.residual else {
                 return Err(fault("a-window-tail-entry-has-a-residual"));
             };
             let model = self.tick_places(&node.state.clocks);
             let letter = |atom: usize, _: &[ClockPlace]| node.truths.get(atom).copied().unwrap_or(false);
             let remaining = limit.checked_sub(count).ok_or_else(stop)?;
-            let outcome = window::tail_value(
+            let outcome = residual::tail_value(
                 formula,
                 &caps,
                 &model,
@@ -4175,8 +4175,8 @@ impl<'c> Builder<'_, '_, 'c> {
             )
             .ok_or_else(|| fault("a-window-tail-state-is-a-region"))?;
             let (value, searched) = match outcome {
-                window::TailOutcome::Decided { value, count, .. } => (value, count),
-                window::TailOutcome::Limit { .. } => return Err(stop()),
+                residual::TailOutcome::Decided { value, count, .. } => (value, count),
+                residual::TailOutcome::Limit { .. } => return Err(stop()),
             };
             count = count.saturating_add(searched);
             if count > limit {
@@ -4284,14 +4284,14 @@ impl<'c> Builder<'_, '_, 'c> {
                         },
                     ))
                 }
-                _ => match node.state.window.as_ref().and_then(Residual::decided) {
+                _ => match node.state.residual.as_ref().and_then(Residual::decided) {
                     Some(true) => Some((ProbStateId(index), MonitorVerdict::Accept)),
                     Some(false) => Some((ProbStateId(index), MonitorVerdict::Reject)),
                     None => None,
                 },
             })
             .collect();
-        if self.window.is_some() {
+        if self.window_formula.is_some() {
             decided.extend(self.window_tails()?);
         }
         // FR-196 item 2: a tail-entry state is valued from its key alone.
@@ -4333,11 +4333,11 @@ impl<'c> Builder<'_, '_, 'c> {
         // holds, an `eventually` or `until` is refuted (ADR-026 TD-2 reports
         // the lock; ADR-038 RL-7). A nested formula keeps the rejection.
         for state in &self.time_locked {
-            let verdict = match &self.nodes[*state].state.window {
+            let verdict = match &self.nodes[*state].state.residual {
                 // A pending `always` or `release` obligation holds at the
                 // lock; a pending `eventually` or `until` one is never met.
                 Some(residual) => {
-                    if window::time_lock_value(residual) {
+                    if residual::time_lock_value(residual) {
                         MonitorVerdict::Accept
                     } else {
                         MonitorVerdict::Reject
