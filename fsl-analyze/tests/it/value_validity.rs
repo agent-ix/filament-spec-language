@@ -1523,6 +1523,87 @@ fn negotiated_refusals_run_no_arm() {
     }
 }
 
+/// TC-1284 / FSpec TC-192 DIV-07: Contract Codegen settles the missing-bound
+/// request as `requires-bound`; routing gives it no target, and the analyzer
+/// records the disposition without running a value-check arm.
+#[trace("TC-1284", "FR-495-AC-7", "FSpec-TC-192")]
+#[test]
+fn missing_division_bound_is_negotiated_and_skips_value_evaluation() {
+    use filament_contract_codegen::{
+        negotiate_item, BackendDescriptor, BackendProfile, Candidate, Candidates, CapabilityKind,
+        Disposition as CodegenDisposition, ExtentClassification, ExtentDomain, ItemRequirements,
+        Mode as CodegenMode, ProviderOrigin as CodegenProviderOrigin, RequestItem, RequestedKind,
+    };
+    use fsl_foundation::bound::DomainKind;
+    use fsl_replay::{DomainKey, NodeKey};
+    use fsl_route::routing::Disposition;
+
+    let backend = "kani";
+    let request = RequestItem {
+        kind: RequestedKind::Known(CapabilityKind::ValueValidity),
+        extent: Some(ExtentClassification {
+            extent: CodegenMode::Unbounded,
+            finite_bound_available: true,
+            domains: vec![ExtentDomain {
+                domain: DomainKey::Node {
+                    node: NodeKey::new("fixture", Vec::new(), 0).expect("domain node"),
+                    path: Vec::new(),
+                },
+                kind: DomainKind::Integer,
+            }],
+            bounds: Vec::new(),
+        }),
+        named_backend: None,
+        candidates: Candidates::Set(vec![Candidate {
+            identity: backend.to_owned(),
+        }]),
+        kani_form: None,
+        requirements: ItemRequirements::default(),
+    };
+    let manifest = [BackendDescriptor {
+        identity: backend.to_owned(),
+        advertised: vec![(CapabilityKind::ValueValidity, CodegenMode::Bounded)],
+        origin: CodegenProviderOrigin::Linked,
+        domains: Some([DomainKind::Integer].into_iter().collect()),
+        bounds: None,
+        profile: BackendProfile::default(),
+    }];
+
+    let settled = negotiate_item(&manifest, &request).expect("one candidate settles the item");
+    assert_eq!(
+        serde_json::to_value(&settled).expect("the disposition serializes")["disposition"],
+        "requires-bound"
+    );
+    let disposition = match settled {
+        CodegenDisposition::RequiresBound { .. } => Disposition::RequiresBound,
+        other => panic!("the missing-bound request settles requires-bound, got {other:?}"),
+    };
+    assert_eq!(fsl_route::routing::route(&[disposition.clone()]), [None]);
+
+    let package = package_of("function subject using v(x: Int[0, 3]): Boolean pure { x >= 0 }");
+    let key = key_of(
+        &package,
+        "subject",
+        &serde_json::json!({"role": "claim", "ordinal": 0}),
+    );
+    let request = ValueTarget::select(&package, "subject", &key).map(|target| ValueRequest {
+        target,
+        max_cases: None,
+        reported: None,
+    });
+    let item: AnalyzeItem<'_> = value_item(index(), &package, &key, request).disposed(disposition, None);
+    let records = analyze_items(
+        &Engines::fsl().unwrap(),
+        vec![item],
+        &guarded(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
+    let Settlement::Disposed(disposed) = &records[0].settlement else {
+        panic!("a requires-bound disposition is settled without evaluating a value arm");
+    };
+    assert_eq!(disposed.kind, DispositionKind::RequiresBound);
+}
+
 /// The arm names an undefined subexpression by the `expression` occurrence
 /// the package locates at the evaluator's location. Two occurrences of one
 /// location would make that a guess, so the arm refuses to guess

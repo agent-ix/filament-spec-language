@@ -5301,6 +5301,10 @@ const STATUSES: &[(TestCase, &str, Status)] = &[
                 "tests/it/request_builder.rs":
                 requires_bound_division_items_route_to_no_target_in_both_runs
             ),
+            evidence!(
+                "fsl-analyze/tests/it/value_validity.rs":
+                missing_division_bound_is_negotiated_and_skips_value_evaluation
+            ),
         ]),
     ),
     (
