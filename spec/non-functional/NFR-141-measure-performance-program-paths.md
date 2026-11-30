@@ -16,7 +16,7 @@ When the FSL benchmark gate evaluates a change for QSL-1919, QSL-1921,
 QSL-1922, QSL-1923, QSL-1924, QSL-1925, QSL-1926, QSL-1927, QSL-1930, or
 the region-mapping, declared-composites, refinement-field and hybrid replay
 cost groups in QSL-2854, and the 100,000-step strict-reader and replay memory
-cost group in QSL-2894,
+and emission memory cost groups in QSL-2894,
 the FSL benchmark gate SHALL run the applicable named axis, check its
 acceptance criterion below, and compare candidate B with current
 `origin/main` A using live measurements from the same session as specified in
@@ -27,7 +27,7 @@ acceptance criterion below, and compare candidate B with current
 This requirement defines the benchmark inputs and acceptance criteria for the
 named QSL performance-program tickets, QSL-2854's region-mapping,
 declared-composites, refinement-field and hybrid replay cost groups, and
-QSL-2894's strict-reader and replay memory cost group. A
+QSL-2894's strict-reader and replay memory and emission memory cost groups. A
 baseline-relative comparison is
 used where a ticket gives no fixed numeric target; no historical measurement
 is a threshold.
@@ -92,6 +92,7 @@ change; no axis result SHALL be selectively replaced.
 | NFR-141-AC-26, refinement hidden-field membership | Ordered-index key comparisons for 512, 1,024 and 2,048 declared fields with half mapped in reverse order | At most 8 × (N + F) × ceil(log2(F + 1)) comparisons, with hidden keys exactly equal to the prior scan in declaration order; prior comparison count exceeds N × F / 2 | Deterministic comparison counter and exact output comparison |
 | NFR-141-AC-27, hybrid replay class walk | Visited nodes, named children and path operations on left-nested `HybridTerm` and `Exp` chains at 5,000, 10,000 and 20,000 nodes; behavior at depth 100,000 on a 512 KiB stack | The shared `filament-walk` toolkit enters/exits each node once; each node names at most three children; term-path storage is linear without per-child prefix cloning; identical first unsupported construct, preorder, form and `TermLocus`; both walkers complete depth 100,000 without depth refusal | Deterministic visit/child/path-operation counters, bounded recursive-oracle comparisons of branching, conditional and call behavior including locus, and isolated 100,000-depth small-stack test |
 | NFR-141-AC-28, strict-reader and replay memory | Read-stage allocation peak per step divided by emitted wire bytes per step with the checked graph, emitted bytes and evidence retained at 2,500 and 5,000 Sum and Lets steps; process peak RSS for the 100,000-step package and replay tests | Read-stage peak per step is at most 7.5 × emitted wire bytes per step; both 100,000-step process peaks are at most 10.0 GB | Allocation-counter class test with retained FSL objects and three isolated live A/B process-RSS runs per 100,000-step test |
+| NFR-141-AC-29, emission memory | Allocation-counter live peak while emitting, heap the returned emission retains and bytes allocated, each per step, for Sum and Lets at 2,500 and 5,000 steps | Sum: peak at most 38,600 B, retained at most 7,900 B, allocated at most 375,000 B; Lets: at most 69,800 B, 15,900 B and 640,000 B | Allocation-counter class test |
 
 ## Acceptance Criteria
 
@@ -125,6 +126,7 @@ change; no axis result SHALL be selectively replaced.
 | NFR-141-AC-26 | For QSL-2854's package-refinement hidden-field cost group, derive hidden fields for N = 512, 1,024 and 2,048 declared abstract fields with F = N / 2 mapped fields arranged in reverse declaration order. Build one ordered membership index over the mapped field keys, then query each declared key. Count every actual `Ord::cmp` key comparison made by index construction and lookup; the total is at most `8 × (N + F) × ceil(log2(F + 1))` at each size. Hidden keys must exactly equal the prior scan's result, in declaration order. The prior nested scan's actual key comparisons exceed N × F / 2 at each size. | Focused deterministic comparison-count test at all three sizes and exact comparison with the prior hidden-key projection |
 | NFR-141-AC-27 | For QSL-2854's hybrid replay class cost group, walk left-nested `HybridTerm` and `Exp` chains at 5,000, 10,000 and 20,000 nodes. The shared `filament-walk` toolkit enters and exits each node once, and each node names at most three children; term-path storage is linear in depth and does not clone a path prefix per child. The first unsupported construct, preorder, `form`, and `TermLocus` equal the prior recursive oracle on bounded branch, conditional and call fixtures. On a 512 KiB stack, both walkers complete at depth 100,000 without a refusal caused by depth; the prior recursive implementation's stack failure at that depth is isolated in a child process. | Focused deterministic visit/child/path-operation counters, recursive-oracle comparisons of branching and locus behavior, and isolated 100,000-depth small-stack test |
 | NFR-141-AC-28 | For QSL-2894's strict-reader memory cost group, the class test reads emitted Sum and Lets packages at 2,500 and 5,000 steps while retaining the checked graph, emitted package bytes and evidence across the strict read. At each size and for each family, the allocation-counter peak during the read divided by the emitted wire bytes per step is at most 7.5, which leaves less than the 17% growth caused by a second full-wire-sized buffer. The 100,000-step package and replay tests each run three times in isolation; every run's process peak RSS is at most 10.0 GB, and the test outcomes and admitted package data remain unchanged. | Retained-object allocation-counter test and three isolated live A/B RSS runs for each 100,000-step test |
+| NFR-141-AC-29 | For QSL-2894's emission memory cost group, the class test emits Sum and Lets packages at 2,500 and 5,000 steps. Per step, the allocation-counter live peak, the heap the returned emission retains and the bytes allocated are at most 38,600 B, 7,900 B and 375,000 B for Sum and 69,800 B, 15,900 B and 640,000 B for Lets; the retained heap is at most 2.5 times the emitted wire bytes; and doubling the steps raises the bytes allocated per step by at most 10%. The final encode holds each typed node body as its canonical bytes rather than as its typed term, and the package source map holds a node with one occurrence without an ordered tree. The emitted bytes are those the typed terms encode (FSpec FR-322-AC-553). | Allocation-counter class test |
 
 ## Verification
 
