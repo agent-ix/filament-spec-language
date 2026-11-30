@@ -26,7 +26,13 @@ impl super::super::ProbabilisticSchedulerChoice {
     ///
     /// # Errors
     /// Noncanonical or malformed syntax, scalar/work/storage limits, or cancellation.
-    #[implements("FR-201-AC-81", "FR-201-AC-82", "FSpec-FR-412-AC-29")]
+    #[implements(
+        "FR-201-AC-81",
+        "FR-201-AC-82",
+        "FSpec-FR-412-AC-29",
+        "FSpec-FR-412-AC-43",
+        "FSpec-FR-413-AC-21"
+    )]
     pub fn from_bytes(
         bytes: &[u8],
         limits: ProbabilityDocumentLimits,
@@ -99,7 +105,12 @@ impl super::super::ProbabilisticSchedulerChoice {
     ///
     /// # Errors
     /// Invalid actions or probabilities, limits, or cancellation.
-    #[implements("FR-201-AC-81", "FSpec-FR-412-AC-29")]
+    #[implements(
+        "FR-201-AC-81",
+        "FSpec-FR-412-AC-29",
+        "FSpec-FR-412-AC-43",
+        "FSpec-FR-413-AC-21"
+    )]
     pub fn to_bytes(
         &self,
         limits: ProbabilityDocumentLimits,

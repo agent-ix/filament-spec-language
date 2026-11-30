@@ -61,7 +61,7 @@ const COMPARISONS: [BoundComparison; 2] = [
 impl ProbabilisticBound {
     /// The bound of a mean-time claim, represented with its expected-elapsed
     /// wire form.
-    #[implements("FR-1042-AC-11")]
+    #[implements("FR-1042-AC-11", "FSpec-FR-413-AC-20")]
     pub fn expected_elapsed(bound: &Bound) -> Self {
         let (comparison, threshold) = match bound {
             Bound::AtLeast(threshold) => (BoundComparison::GreaterOrEqual, threshold),
@@ -77,7 +77,7 @@ impl ProbabilisticBound {
 
     /// The bound of the checked claim form `form`, `None` for a form with no
     /// claim bound.
-    #[implements("FR-1042-AC-11", "FR-202-AC-3")]
+    #[implements("FR-1042-AC-11", "FR-202-AC-3", "FSpec-FR-413-AC-20")]
     pub fn of_claim(form: &ProbForm) -> Option<Self> {
         let (form, bound, level) = match form {
             ProbForm::Reach { bound, .. } | ProbForm::Probability { bound, .. } => {
