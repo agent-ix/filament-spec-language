@@ -2920,6 +2920,13 @@ pub(crate) fn claim_clock_parts(
         construct: TimedConstruct::ClockReadingPredicate,
         span: read,
     };
+    // A `clock_predicate` constrains a `time dense` model's clocks.
+    if !input
+        .source
+        .is_some_and(|source| matches!(source.source, TimeSourceKind::Dense))
+    {
+        return Err(not_checked());
+    }
     let root = form.expression.root_id();
     let names = BTreeSet::from([input.binder]);
     // The binder reads as `self`, so an authored `self` would be taken for

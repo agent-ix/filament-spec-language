@@ -1448,7 +1448,10 @@ impl Pass<'_, '_> {
                     .any(|threshold| std::ptr::eq(*threshold, **expression))
             })
             .filter(|expression| {
-                claim.over.is_none() || guard.is_some_and(|guard| std::ptr::eq(guard, **expression))
+                !matches!(
+                    claim.over.map(|over| &over.value_type),
+                    Some(ValueType::Reference(_))
+                ) || guard.is_some_and(|guard| std::ptr::eq(guard, **expression))
             })
             .find_map(|expression| self.unadmitted_clock_read(claim, expression));
         // FR-230 "Clock constraints and guards": a threshold is a value the
