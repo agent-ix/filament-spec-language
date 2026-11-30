@@ -71,12 +71,14 @@ impl Keyed {
         .then_some(Self { members, window })
     }
 
-    /// The state members with every model clock's fraction position ranked
-    /// among the model clocks alone. A window key ranks them together with
-    /// its obligation clocks, which the run's state key does not hold; the
-    /// order of the model clocks' fractions is the same in both.
+    /// The state members up to the model clocks, with every model clock's
+    /// fraction position ranked among the model clocks alone. A window key
+    /// ranks them together with its obligation clocks and holds no claim
+    /// clock; the run's state key holds neither obligation clocks nor a
+    /// window, and the order of the model clocks' fractions is the same in
+    /// both.
     fn model_ranked(&self) -> Vec<JsonValue> {
-        let mut members = self.members[..STATE_MEMBERS].to_vec();
+        let mut members = self.members[..STATE_MEMBERS - 1].to_vec();
         let Some(clocks) = members.get_mut(4).and_then(JsonValue::as_array_mut) else {
             return members;
         };
