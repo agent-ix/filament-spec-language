@@ -4,15 +4,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use filament_contract_model::{CheckedPackageV2, ClockConfiguration, ClockExactNumber};
-use filament_exact::Cancel;
+use filament_contract_model::{
+    read_checked_package, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
+    ClockConfiguration, ClockExactNumber,
+};
+use filament_exact::{Cancel, Integer, Rational};
 use filament_verification_contracts::operation_catalog::CHECKED_OPERATION_CATALOG_V1;
+use fsl_analyze::monitor_root::{emit_plan_root, PlanRootRequest};
 use fsl_foundation::SourceIdentity;
 use fsl_package::{EmitLimits, SourceWitnessSupplier, V2ReadLimits};
 use fsl_replay::spine::{
     self, DependencyInput, ParseRequest, ProfileCatalogInput, RequestClocks, SpineLimits,
     SuppliedLibrary,
 };
+use fsl_replay::{MonitorTarget, TimingObligationSettings};
 use fsl_semantics::library::bundle::{
     Definition, DefinitionCatalog, DefinitionRole, PackageLimits, ReaderAuthority,
 };
@@ -59,6 +64,8 @@ struct Supplies {
     libraries: &'static [(&'static str, &'static str)],
     /// Extension definitions: the identity the source selects and its document.
     extensions: &'static [(&'static str, &'static [u8])],
+    /// A public monitor-plan handoff: the authored clause and target premise.
+    monitor_plan: Option<(&'static str, fn() -> MonitorTarget)>,
 }
 
 impl Supplies {
@@ -66,6 +73,7 @@ impl Supplies {
         clocks: &[],
         libraries: &[],
         extensions: &[],
+        monitor_plan: None,
     };
 }
 
@@ -383,6 +391,30 @@ source_cases! {
         &["filament.op.temporal.aggregate"],
         &[]
     ),
+    #[trace("FR-350-AC-24", "FR-251-AC-9")]
+    monitor_plan => Case {
+        name: "monitor-plan",
+        source: include_str!("../../cases/catalog-source/monitor-plan.native"),
+        documents: &[include_bytes!("../../cases/catalog-source/monitor-plan-domain.native")],
+        supplies: Supplies {
+            monitor_plan: Some(("C", monitor_plan_target)),
+            ..Supplies::NOTHING
+        },
+        operations: &[],
+        forms: &[("temporal", "monitor_plan")],
+    },
+}
+
+fn monitor_plan_target() -> MonitorTarget {
+    MonitorTarget {
+        counter: "counter".to_owned(),
+        unit: "us".to_owned(),
+        width_bits: 12,
+        uncertainty: Rational::new(Integer::from(0), Integer::from(1)).unwrap(),
+        max_event_rate: Some(Rational::new(Integer::from(1), Integer::from(500)).unwrap()),
+        max_reading_gap: 3600,
+        max_activations: 8,
+    }
 }
 
 fn catalog_identities() -> BTreeSet<String> {
@@ -612,6 +644,18 @@ fn try_compile_supplied_inspecting(
     supplies: Supplies,
     inspect: impl FnOnce(&CheckedPackageV2, &[u8]) -> Result<Value, Refusal>,
 ) -> Result<Value, Refusal> {
+    if let Some((clause, target)) = supplies.monitor_plan {
+        if !supplies.clocks.is_empty()
+            || !supplies.libraries.is_empty()
+            || !supplies.extensions.is_empty()
+        {
+            return Err(Refusal::new(
+                "plan-root",
+                "the public plan-root request takes model packages and a target",
+            ));
+        }
+        return try_compile_plan_root(name, source, inputs, clause, &target(), inspect);
+    }
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
     let identity = SourceIdentity::new("catalog-source", name);
@@ -688,6 +732,59 @@ fn try_compile_supplied_inspecting(
     inspect(read.admitted(), read.canonical_bytes())
 }
 
+/// The public source-to-plan handoff has its own emitter and is read through
+/// the same Contract IR admission boundary used by its consumers.
+fn try_compile_plan_root(
+    name: &str,
+    source: &str,
+    inputs: &PackageInput,
+    clause: &str,
+    target: &MonitorTarget,
+    inspect: impl FnOnce(&CheckedPackageV2, &[u8]) -> Result<Value, Refusal>,
+) -> Result<Value, Refusal> {
+    let identity = SourceIdentity::new("catalog-source", name);
+    let package_name = LibraryName::new("catalog-source").expect("package name");
+    let root = emit_plan_root(
+        &PlanRootRequest {
+            source: &identity,
+            path: name,
+            bytes: source.as_bytes(),
+            packages: inputs,
+            package_name: &package_name,
+            limits: SpineLimits::default(),
+            clause,
+            target,
+            settings: &TimingObligationSettings::default(),
+        },
+        &Cancel::new(),
+    )
+    .map_err(|error| Refusal::new("plan-root", error))?;
+    let emission = root.emission();
+    if !emission.omitted().is_empty() {
+        return Err(Refusal::new("admit", "omitted plan-root rows"));
+    }
+    let mut evidence = emission.evidence().clone();
+    for (identity, document) in inputs {
+        evidence
+            .insert_domain_package_document(identity.as_str(), document.clone())
+            .map_err(|error| Refusal::new("select", error))?;
+    }
+    let limits = CheckedPackageReadLimits {
+        bytes: 16_777_216,
+        nodes: 1_000_000,
+        edges: 10_000_000,
+        occurrences: 10_000_000,
+        diagnostics: 10_000,
+        work: 1_000_000_000,
+    };
+    match read_checked_package(emission.package().bytes(), limits, &evidence) {
+        CheckedPackageDispatchResult::AdmittedV2(admitted) => {
+            inspect(&admitted, emission.package().bytes())
+        }
+        other => Err(Refusal::new("admit", other)),
+    }
+}
+
 /// Compiles and reads a case's source over the domain packages it selects,
 /// with what its request supplies.
 fn try_compile_case(case: &Case) -> Result<Value, Refusal> {
@@ -697,6 +794,65 @@ fn try_compile_case(case: &Case) -> Result<Value, Refusal> {
 
 fn compile_and_read(case: &Case) -> Value {
     try_compile_case(case).unwrap_or_else(|refusal| panic!("{} is refused: {refusal:?}", case.name))
+}
+
+fn resolved_package_graph(admitted: &CheckedPackageV2, _: &[u8]) -> Result<Value, Refusal> {
+    serde_json::to_value(admitted.resolved_graph())
+        .map(|graph| serde_json::json!({"semantic_graph": graph}))
+        .map_err(|error| Refusal::new("admit", error))
+}
+
+#[test]
+#[trace("FR-350-AC-24", "FR-350-AC-25", "FR-251-AC-9")]
+fn monitor_plan_source_handoff_has_one_root_and_four_entry_functions() {
+    let case = CASES
+        .iter()
+        .find(|case| case.name == "monitor-plan")
+        .unwrap();
+    let inputs = pool_with(case.documents);
+    let package = try_compile_supplied_inspecting(
+        case.name,
+        case.source,
+        &inputs,
+        case.supplies,
+        resolved_package_graph,
+    )
+    .expect("the authored plan-root source passes the strict reader");
+    let roots: Vec<_> = graph_nodes(&package)
+        .iter()
+        .filter(|node| node["node_tag"] == "temporal" && node["semantic_form"] == "monitor_plan")
+        .collect();
+    assert_eq!(roots.len(), 1);
+    let members = roots[0]["body"]["members"].as_array().unwrap();
+    let mut entries = BTreeSet::new();
+    for name in ["init", "on_event", "on_watermark", "on_gap"] {
+        let binding = members
+            .iter()
+            .find(|member| member["name"] == name)
+            .unwrap_or_else(|| panic!("the root has its {name} entry"));
+        let target = &binding["value"]["target"];
+        let function = graph_nodes(&package)
+            .iter()
+            .find(|node| node["node_id"] == *target)
+            .unwrap_or_else(|| panic!("the root's {name} entry is in the package"));
+        assert_eq!(
+            function["node_tag"], "function",
+            "{name} is a source-checked entry"
+        );
+        assert!(
+            function["declaration"].is_null(),
+            "{name} has no authored declaration after handoff"
+        );
+        entries.insert(serde_json::to_string(target).unwrap());
+    }
+    assert_eq!(
+        entries.len(),
+        4,
+        "the root has four distinct entry functions"
+    );
+    assert!(UNPRODUCED
+        .iter()
+        .all(|entry| entry.id != "temporal/monitor_plan"));
 }
 
 #[test]
@@ -714,11 +870,7 @@ fn implicit_reference_upcast_keeps_its_target_and_argument_through_the_strict_re
         case.source,
         &inputs,
         case.supplies,
-        |admitted, _| {
-            serde_json::to_value(admitted.resolved_graph())
-                .map(|graph| serde_json::json!({"semantic_graph": graph}))
-                .map_err(|error| Refusal::new("admit", error))
-        },
+        resolved_package_graph,
     )
     .expect("the source is admitted and its operand slots are resolved by the reader");
     let upcasts: Vec<_> = graph_nodes(&package)
@@ -1146,15 +1298,6 @@ const UNPRODUCED: &[Unproduced] = &[
                 clocks: &[("timer", Clock::TimestampedEvent("s"))],
                 ..Supplies::NOTHING
             }),
-        },
-    },
-    Unproduced {
-        id: "temporal/monitor_plan",
-        keys: &["QSL-3049"],
-        probe: Probe {
-            source: "",
-            detect: Detect::Form("temporal/monitor_plan"),
-            expect: Expect::Unprobed,
         },
     },
     Unproduced {
