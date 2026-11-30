@@ -235,12 +235,11 @@ impl<'a> TransitionIdentity<'a> {
     #[implements("FR-069-AC-4", "FR-226-AC-6")]
     pub(crate) fn retained_payload_bytes(&self) -> u128 {
         let transition = self.0.as_ref();
-        transition.arguments.iter().fold(
-            u128::try_from(transition.operation.len())
+        transition.arguments().iter().fold(
+            u128::try_from(transition.operation().len())
                 .unwrap_or(u128::MAX)
                 .saturating_add(
-                    u128::try_from(transition.receiver.as_ref().map_or(0, String::len))
-                        .unwrap_or(u128::MAX),
+                    u128::try_from(transition.receiver().map_or(0, str::len)).unwrap_or(u128::MAX),
                 ),
             |bytes, argument| {
                 bytes

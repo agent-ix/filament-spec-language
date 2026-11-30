@@ -918,10 +918,14 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
         }
     };
     let payload = |transition: &ModelTransition| {
-        transition.operation.len()
-            + transition.receiver.as_ref().map_or(0, String::len)
-            + transition.arguments.len() * std::mem::size_of::<String>()
-            + transition.arguments.iter().map(String::len).sum::<usize>()
+        transition.operation().len()
+            + transition.receiver().map_or(0, str::len)
+            + transition.arguments().len() * std::mem::size_of::<String>()
+            + transition
+                .arguments()
+                .iter()
+                .map(String::len)
+                .sum::<usize>()
     };
     let RecordWarning::LoadBufferingShape { load, store } = warning;
     let base = "en-1".len() * 2
@@ -963,21 +967,48 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
         *text = serde_json::to_string(&value).unwrap();
         assert_eq!(text.len(), before + 1);
     };
+    let grow_receiver = |transition: &mut ModelTransition| {
+        let mut receiver = transition.receiver().unwrap().to_owned();
+        grow_reference(&mut receiver);
+        *transition = ModelTransition::new(
+            transition.operation().to_owned(),
+            Some(receiver),
+            transition.arguments().to_vec(),
+            quire_canonical::Limits::new(u64::MAX),
+        )
+        .unwrap();
+    };
     let mut grown_load_receiver = warning.clone();
     let RecordWarning::LoadBufferingShape { load, .. } = &mut grown_load_receiver;
-    grow_reference(load.receiver.as_mut().unwrap());
+    grow_receiver(load);
     refuse(vec![grown_load_receiver], 1);
     let mut grown_store_receiver = warning.clone();
     let RecordWarning::LoadBufferingShape { store, .. } = &mut grown_store_receiver;
-    grow_reference(store.receiver.as_mut().unwrap());
+    grow_receiver(store);
     refuse(vec![grown_store_receiver], 1);
     let mut grown_load_argument = warning.clone();
     let RecordWarning::LoadBufferingShape { load, .. } = &mut grown_load_argument;
-    grow_reference(&mut load.arguments[0]);
+    let mut arguments = load.arguments().to_vec();
+    grow_reference(&mut arguments[0]);
+    *load = ModelTransition::new(
+        load.operation().to_owned(),
+        load.receiver().map(str::to_owned),
+        arguments,
+        quire_canonical::Limits::new(u64::MAX),
+    )
+    .unwrap();
     refuse(vec![grown_load_argument], 1);
     let mut grown_store_arguments = warning.clone();
     let RecordWarning::LoadBufferingShape { load, store } = &mut grown_store_arguments;
-    store.arguments.push(load.arguments[0].clone());
-    let extra = std::mem::size_of::<String>() + load.arguments[0].len();
+    let mut arguments = store.arguments().to_vec();
+    arguments.push(load.arguments()[0].clone());
+    *store = ModelTransition::new(
+        store.operation().to_owned(),
+        store.receiver().map(str::to_owned),
+        arguments,
+        quire_canonical::Limits::new(u64::MAX),
+    )
+    .unwrap();
+    let extra = std::mem::size_of::<String>() + load.arguments()[0].len();
     refuse(vec![grown_store_arguments], extra);
 }
