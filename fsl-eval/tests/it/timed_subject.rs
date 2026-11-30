@@ -8005,6 +8005,7 @@ fn a_model_based_parameter_holding_a_clock_reference_is_refused() {
             member: "clause",
             code: "invalid_model_binding",
             cause: "malformed-declaration",
+            details: None,
         }
     );
 }

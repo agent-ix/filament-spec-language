@@ -604,6 +604,8 @@ pub struct ModelBasedTestRefusal {
     pub code: &'static str,
     /// Catalog cause under `code`.
     pub cause: &'static str,
+    /// Original unbounded roots, when admission requires finite universes.
+    pub details: Option<crate::simulation::RequiresBound>,
 }
 
 const INVALID_RUNTIME_INPUT: &str = "invalid_runtime_input";
@@ -613,6 +615,7 @@ fn refuse(member: &'static str, cause: &'static str) -> ModelBasedTestRefusal {
         member,
         code: INVALID_RUNTIME_INPUT,
         cause,
+        details: None,
     }
 }
 
@@ -622,6 +625,7 @@ fn refuse_binding(member: &'static str) -> ModelBasedTestRefusal {
         member,
         code: "invalid_model_binding",
         cause: "malformed-declaration",
+        details: None,
     }
 }
 
@@ -631,11 +635,23 @@ fn refuse_fault() -> ModelBasedTestRefusal {
         member: "clause",
         code: "runtime_invariant",
         cause: "runtime-invariant",
+        details: None,
     }
 }
 
 fn refusal_of(error: ModelBasedTestError) -> ModelBasedTestRefusal {
     match error {
+        ModelBasedTestError::NotSimulated(crate::simulation::NotSimulated::RequiresBound(
+            bounds,
+        ))
+        | ModelBasedTestError::Sample(ModelSampleError::NotSimulated(
+            crate::simulation::NotSimulated::RequiresBound(bounds),
+        )) => ModelBasedTestRefusal {
+            member: "subject",
+            code: "requires_bound",
+            cause: "requires-bound",
+            details: Some(bounds),
+        },
         ModelBasedTestError::InvalidClause { .. } => refuse("clause", "unknown-member"),
         ModelBasedTestError::InvalidLimit { member } => refuse(member, "invalid-value"),
         ModelBasedTestError::MissingValueBits => refuse("max_value_bits", "missing-member"),
@@ -766,7 +782,21 @@ fn run_selected_clause(
         meter: request.accounting,
         emit: request.emit,
     };
-    let system = ModelSystem::new(simulation).map_err(subject_refusal)?;
+    let system = if subject.initial.is_empty() {
+        ModelSystem::new_for_initial_domain(simulation)
+    } else {
+        ModelSystem::new(simulation)
+    }
+    .map_err(subject_refusal)?;
+    let _initial_bits = if subject.initial.is_empty() {
+        Some(install_value_bits(&system, request.max_value_bits, &[], true).map_err(refusal_of)?)
+    } else {
+        None
+    };
+    if subject.initial.is_empty() {
+        super::check_model_bounds(&system, request.position_limit)
+            .map_err(|error| refusal_of(ModelBasedTestError::NotSimulated(error)))?;
+    }
     if cancel.cause().is_some() {
         return Err(cancelled());
     }
@@ -845,6 +875,7 @@ fn cancelled() -> ModelBasedTestRefusal {
         member: "cancel",
         code: "cancelled",
         cause: "cancelled",
+        details: None,
     }
 }
 
@@ -856,6 +887,7 @@ fn subject_refusal(failure: AdmissionFailure) -> ModelBasedTestRefusal {
                 member: "subject",
                 code: record.catalog.code(),
                 cause: record.catalog.cause(),
+                details: None,
             }
         }
         AdmissionFailure::Fault(_) => refuse_fault(),
@@ -4102,7 +4134,7 @@ fn build_partition_trace(
         findings,
         provenance: None,
     };
-    let effects = super::effects_of_with_omitted_clause(system, &trace, Some(clause))
+    let effects = super::effects_of_with_omitted_clause(system, &trace, Some(clause), None)
         .map_err(ModelBasedTestError::Sample)?;
     Ok(ModelTrace {
         trace,

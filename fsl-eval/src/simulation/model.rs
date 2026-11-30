@@ -28,6 +28,7 @@ mod footprints;
 mod guard;
 pub use guard::{guard_stop, GuardSite, GuardStop};
 mod frames;
+mod initial_domain;
 mod input;
 mod relation_input;
 pub use input::{
@@ -905,6 +906,12 @@ type ClockCandidateCache = std::sync::Mutex<
     >,
 >;
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum InitialSet {
+    Snapshots,
+    Domain,
+}
+
 /// FR-120 transition system for exploring one checked package's state family.
 pub struct ModelSystem<'a> {
     /// The identity of the one domain package this system is over, when it
@@ -922,6 +929,8 @@ pub struct ModelSystem<'a> {
     clock_candidates: ClockCandidateCache,
     /// The initial documents' states, before any clock range.
     initial_base: Vec<ModelSimState>,
+    /// No supplied initial state: range every field over its active domain.
+    initial_domain: bool,
     /// The clock-collection and presence-bit ranges each initial state takes
     /// every combination of; the combinations are generated on demand.
     initial_stages: Vec<InitialStage>,
@@ -1450,6 +1459,21 @@ impl<'a> ModelSystem<'a> {
         Self::over(request, selections, None, None)
     }
 
+    /// Admit the complete initial-state domain over supplied universes when
+    /// no initial snapshot is selected; with snapshots, admit them as `new` does.
+    /// Population and value bounds are checked before exploration or sampling.
+    ///
+    /// # Errors
+    /// The same model and universe admission failures as [`Self::new`].
+    pub fn new_for_initial_domain(
+        request: ModelSimulationRequest<'a>,
+    ) -> Result<Self, AdmissionFailure> {
+        let selections = request.input.model_inputs();
+        let system = Self::over_scoped(request, selections, None, None, None, InitialSet::Domain)?;
+        system.check_rewards_with_cancel(None)?;
+        Ok(system)
+    }
+
     /// [`Self::new`] over the `model_selections` rows the subject reads: those
     /// of the identities its universes cover (FR-124-AC-12). Only the derived
     /// deadlock-freedom item reads a subject this way: it classifies the
@@ -1509,7 +1533,14 @@ impl<'a> ModelSystem<'a> {
         cancel: &filament_exact::Cancel,
     ) -> Result<Self, ProbabilityAdmissionFailure> {
         let selections = request.input.model_inputs();
-        let system = Self::over_scoped(request, selections, Some(cancel), None, Some(scope))?;
+        let system = Self::over_scoped(
+            request,
+            selections,
+            Some(cancel),
+            None,
+            Some(scope),
+            InitialSet::Snapshots,
+        )?;
         system.check_rewards_metered(Some(cancel))?;
         Ok(system)
     }
@@ -1525,7 +1556,7 @@ impl<'a> ModelSystem<'a> {
         request: ModelSimulationRequest<'a>,
     ) -> Result<(), AdmissionFailure> {
         let selections = request.input.model_inputs();
-        Self::over_scoped(request, selections, None, None, None).map(|_| ())
+        Self::over_scoped(request, selections, None, None, None, InitialSet::Snapshots).map(|_| ())
     }
 
     /// The model system's selected populations in ascending declaration-key
@@ -1714,7 +1745,14 @@ impl<'a> ModelSystem<'a> {
         cancel: Option<&filament_exact::Cancel>,
         other_models: Option<&StateModel>,
     ) -> Result<Self, AdmissionFailure> {
-        let system = Self::over_scoped(request, selections, cancel, other_models, None)?;
+        let system = Self::over_scoped(
+            request,
+            selections,
+            cancel,
+            other_models,
+            None,
+            InitialSet::Snapshots,
+        )?;
         system.check_rewards_with_cancel(cancel)?;
         Ok(system)
     }
@@ -1726,6 +1764,7 @@ impl<'a> ModelSystem<'a> {
         cancel: Option<&filament_exact::Cancel>,
         other_models: Option<&StateModel>,
         probability_work: Option<filament_exact::WorkScope>,
+        initial_set: InitialSet,
     ) -> Result<Self, AdmissionFailure> {
         let input = request.input;
         let types = input.types;
@@ -1797,6 +1836,7 @@ impl<'a> ModelSystem<'a> {
             }
         }
 
+        let initial_domain = initial_set == InitialSet::Domain && request.initial.is_empty();
         let mut initial = Vec::new();
         for document in &request.initial {
             let (state, anchor) = match other_models {
@@ -1833,6 +1873,48 @@ impl<'a> ModelSystem<'a> {
                 }
             }
             initial.push(ModelSimState::anchored(state, anchor));
+        }
+
+        if initial_domain {
+            let mut supplied_types = BTreeMap::new();
+            for reference in request.snapshots.keys() {
+                let (environment, _) = fsl_semantics::model::observation::admit_current_snapshot(
+                    selections,
+                    types,
+                    request.packages,
+                    request.normalization,
+                    request.snapshots,
+                    reference,
+                    request.observation,
+                )?;
+                for population in &populations {
+                    for object in environment
+                        .population_members(&population.key.node)
+                        .into_iter()
+                        .flatten()
+                    {
+                        let Some(type_key) = model.type_key(object.object_type().clone()) else {
+                            return Err(fault("admitted-universe-object-type"));
+                        };
+                        let key = (population.key.clone(), object.object().as_str().to_owned());
+                        if supplied_types
+                            .insert(key, type_key.clone())
+                            .is_some_and(|previous| previous != *type_key)
+                        {
+                            return Err(refused(
+                                Code::InvalidRuntimeInput,
+                                "conflicting-identity",
+                                &[("object", object.object().as_str().to_owned())],
+                            ));
+                        }
+                    }
+                }
+            }
+            initial.push(initial_domain::basis(
+                &populations,
+                &universes,
+                &supplied_types,
+            )?);
         }
 
         // Before reference bindings or any instance is formed: otherwise one
@@ -2028,6 +2110,7 @@ impl<'a> ModelSystem<'a> {
             model,
             universes,
             initial_base: initial,
+            initial_domain,
             initial_stages,
             #[cfg(feature = "test-support")]
             generated_initial: std::sync::atomic::AtomicU64::new(0),
@@ -2845,7 +2928,7 @@ impl<'a> ModelSystem<'a> {
         // grants it: with no declared maximum it is then unbounded. An
         // ungranted one ranges its initial count up to `max_clocks` (FR-230
         // "Initial element count").
-        let root_fields: Vec<_> = if preserve_types {
+        let root_fields: Vec<_> = if preserve_types || self.initial_domain {
             field_types.keys().copied().collect()
         } else {
             granted.iter().collect()
@@ -3661,6 +3744,7 @@ impl TransitionSystem for ModelSystem<'_> {
 pub(super) struct ModelRunView<'s, 'a> {
     system: &'s ModelSystem<'a>,
     omitted_clause: Option<NodeKey>,
+    initial_override: Option<ModelSimState>,
 }
 
 impl<'s, 'a> ModelRunView<'s, 'a> {
@@ -3668,6 +3752,7 @@ impl<'s, 'a> ModelRunView<'s, 'a> {
         Self {
             system,
             omitted_clause,
+            initial_override: None,
         }
     }
 
@@ -3688,7 +3773,11 @@ impl TransitionSystem for ModelRunView<'_, '_> {
     type InitialError = std::convert::Infallible;
 
     fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        self.system.generated_initial().map(Ok)
+        let states: Box<dyn Iterator<Item = ModelSimState> + '_> = match &self.initial_override {
+            Some(state) => Box::new(std::iter::once(state.clone())),
+            None => self.system.generated_initial(),
+        };
+        states.map(Ok)
     }
 
     fn key(&self, state: &Self::State) -> Self::Key {
@@ -3749,6 +3838,46 @@ fn check_model_bounds_with_clock_selectors(
         .collect();
     let extent = fsl_semantics::family::classify_extent_at(&borrowed, system.types, position_limit)
         .map_err(NotSimulated::Extent)?;
+    let extent = if system.initial_domain {
+        let mut domains: BTreeMap<_, _> = match extent {
+            ClaimExtent::Bounded => BTreeMap::new(),
+            ClaimExtent::Unbounded(domains) => domains
+                .iter()
+                .map(|(key, kind)| (key.clone(), kind))
+                .collect(),
+        };
+        for population in &system.populations {
+            if system.universes.contains_key(&population.key) {
+                continue;
+            }
+            let ordinal = system
+                .populations
+                .iter()
+                .filter(|other| other.key.package == population.key.package)
+                .position(|other| other.key == population.key);
+            let member = population
+                .member_types
+                .first()
+                .and_then(|key| system.model.type_identity(key));
+            if let (Some(ordinal), Some(member)) = (ordinal, member) {
+                let canonical = system.model.overlapping_populations(member.clone()).iter().filter_map(|domain| system.model.population_domain_key(domain)).find(|key| matches!(key, DomainKey::Population { ordinal: actual, .. } if usize::try_from(*actual).ok() == Some(ordinal)));
+                if let Some(key) = canonical {
+                    if let Ok(node) =
+                        fsl_semantics::model::key::population_node_key(&population.key)
+                    {
+                        domains.remove(&DomainKey::Node {
+                            node,
+                            path: Vec::new(),
+                        });
+                    }
+                    domains.insert(key, DomainKind::Population);
+                }
+            }
+        }
+        ClaimExtent::from_domains(domains)
+    } else {
+        extent
+    };
     let domains = match extent {
         ClaimExtent::Bounded => None,
         ClaimExtent::Unbounded(domains) => Some(domains),
@@ -3916,20 +4045,61 @@ pub(super) fn sample_model_with_omitted_clause(
         .iter()
         .map(|(id, base, value_type)| (id.clone(), base.clone(), value_type))
         .collect();
-    let view = ModelRunView::new(system, omitted_clause.clone());
-    let trace = sample_request(
-        &view,
-        &roots,
-        system.types,
-        position_limit,
-        sampler,
-        seed,
-        trace,
-        max_steps,
-        identity_limits(),
-    )?;
+    let mut view = ModelRunView::new(system, omitted_clause.clone());
+    if system.initial_domain {
+        if !crate::simulation::sample::is_pinned_sampler(sampler) {
+            return Err(NotSimulated::GeneratorMismatch {
+                supplied: sampler.clone(),
+            }
+            .into());
+        }
+        view.initial_override = Some(
+            initial_domain::draw(
+                system,
+                crate::simulation::ChoicePoint {
+                    seed,
+                    trace,
+                    step: 0,
+                    choice: 0,
+                },
+            )
+            .ok_or(NotSimulated::EmptyInitial)?,
+        );
+    }
+    let trace = if system.initial_domain {
+        crate::simulation::sample::sample_request_from_initial_domain(
+            &view,
+            SampleRequest {
+                domains: &roots,
+                types: system.types,
+                position_limit,
+                sampler,
+                seed,
+                trace,
+                max_steps,
+                identity: identity_limits(),
+            },
+        )
+    } else {
+        sample_request(
+            &view,
+            &roots,
+            system.types,
+            position_limit,
+            sampler,
+            seed,
+            trace,
+            max_steps,
+            identity_limits(),
+        )
+    }?;
     replay(&view, &trace, identity_limits()).map_err(ModelSampleError::Replay)?;
-    let effects = effects_of_with_omitted_clause(system, &trace, omitted_clause.as_ref())?;
+    let effects = effects_of_with_omitted_clause(
+        system,
+        &trace,
+        omitted_clause.as_ref(),
+        view.initial_override.as_ref(),
+    )?;
     let boundary_partitions = system.boundary_partitions();
     Ok(ModelTrace {
         trace,
@@ -4194,12 +4364,13 @@ fn rebuild_model_trace(
         }
         other => ModelShrinkError::Replay(other),
     })?;
-    let effects = effects_of_with_omitted_clause(system, &trace, omitted_clause).map_err(
-        |error| match error {
-            ModelSampleError::NotSimulated(cause) => ModelShrinkError::NotSimulated(cause),
-            ModelSampleError::Replay(cause) => ModelShrinkError::Replay(cause),
-        },
-    )?;
+    let effects =
+        effects_of_with_omitted_clause(system, &trace, omitted_clause, None).map_err(|error| {
+            match error {
+                ModelSampleError::NotSimulated(cause) => ModelShrinkError::NotSimulated(cause),
+                ModelSampleError::Replay(cause) => ModelShrinkError::Replay(cause),
+            }
+        })?;
     let boundary_partitions = system.boundary_partitions();
     Ok(Some((
         ModelTrace {
@@ -4717,8 +4888,10 @@ fn effects_of_with_omitted_clause(
     system: &ModelSystem<'_>,
     trace: &Trace<ModelTransition, ModelFinding>,
     omitted_clause: Option<&NodeKey>,
+    initial: Option<&ModelSimState>,
 ) -> Result<Vec<StepEffect>, ModelSampleError> {
-    let view = ModelRunView::new(system, omitted_clause.cloned());
+    let mut view = ModelRunView::new(system, omitted_clause.cloned());
+    view.initial_override = initial.cloned();
     let identity = identity_limits();
     let encoding = |error| ModelSampleError::NotSimulated(NotSimulated::KeyEncoding(error));
     let mut current = sorted_initial(&view, identity)

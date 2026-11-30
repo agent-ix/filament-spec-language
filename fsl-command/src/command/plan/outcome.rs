@@ -293,7 +293,22 @@ fn result_value(result: &PlanResult, package: &str) -> Result<Value, serde_json:
             code,
             cause,
             member,
-        } => json!({"refusal": {"code": code, "cause": cause, "member": member}}),
+            details,
+        } => {
+            let mut refusal = json!({"code": code, "cause": cause, "member": member});
+            if let Some(bounds) = details {
+                let domains: Vec<_> = bounds.domains.iter().flat_map(|domains| domains.iter()).map(|(key, kind)| {
+                    use fsl_foundation::bound::DomainKey;
+                    let key = match key {
+                        DomainKey::Node { node, path } => json!({"kind":"node", "node":fsl_foundation::node_wire::NodeId(node.clone()), "path":path}),
+                        DomainKey::Population { member_type, ordinal } => json!({"kind":"population", "member_type":fsl_foundation::node_wire::NodeId(member_type.clone()), "ordinal":ordinal}),
+                    };
+                    json!({"key":key, "kind":kind.to_wire()})
+                }).collect();
+                refusal["details"] = json!({"domains":domains});
+            }
+            json!({"refusal":refusal})
+        }
     })
 }
 

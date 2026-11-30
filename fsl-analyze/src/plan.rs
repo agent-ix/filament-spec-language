@@ -187,6 +187,8 @@ pub enum PlanResult {
         cause: &'static str,
         /// The request member at fault.
         member: &'static str,
+        /// Original requires-bound domains, retained for the request writer.
+        details: Option<fsl_eval::simulation::RequiresBound>,
     },
 }
 
@@ -513,6 +515,7 @@ fn model_based_test(
             code,
             cause,
             member,
+            details: None,
         }),
     };
     // FSpec FR-192: a step with no `bound` asks for the method's unbounded
@@ -539,22 +542,6 @@ fn model_based_test(
         .find(|declaration| declaration.function_body().as_ref() == Some(key.node()))
         .map_or_else(|| key.node().clone(), |declaration| declaration.key());
     let state_subject = consumes_initial(package, node);
-    // FSpec FR-824: a step that consumes `initial` and finds none starts from
-    // every state its `domain` admits. The FR-752 entry draws initial states
-    // from admitted snapshots only and cannot enumerate a domain's states, so
-    // such a step settles `unsupported` with a stated cause, never `failed`.
-    if state_subject
-        && inputs
-            .bindings
-            .get(&node.name)
-            .is_some_and(|binding| binding.initial.is_empty())
-    {
-        return Ok(not_run(
-            "unsupported_projection",
-            "unsupported-requested-capability",
-            "initial",
-        ));
-    }
     let consumes = |steps: &[String]| steps.contains(&node.name);
     let subject = if state_subject {
         let binding = inputs
@@ -604,6 +591,9 @@ fn model_based_test(
             // The entry refused the request before any case ran: a refusal
             // as it is outside a plan, never an internal failure.
             let mut settled = not_run(refusal.code, refusal.cause, refusal.member);
+            if let Some(PlanResult::NotRun { details, .. }) = settled.result.as_mut() {
+                *details = refusal.details;
+            }
             // A stop by cancellation or the run's deadline is incomplete.
             settled.status = if refusal.code == "cancelled" {
                 PlanStatus::Incomplete
@@ -686,6 +676,7 @@ impl Execution<'_> {
                 code,
                 cause,
                 member,
+                details: None,
             }),
         };
         let (kind, mut form, evidence) = match node.method.name.as_str() {
@@ -962,6 +953,7 @@ fn simulate(
                         code: "invalid_runtime_input",
                         cause: "invalid-value",
                         member: "initial",
+                        details: None,
                     }),
                 });
             }
