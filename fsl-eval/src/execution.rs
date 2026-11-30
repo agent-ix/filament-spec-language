@@ -113,9 +113,9 @@ use filament_semantic_value::supplied_stop::SuppliedRun;
 use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::{Setting, SettingLimits};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::CheckedExpression;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::AdmittedObservations;
+use fsl_semantics::source::CheckedExpression;
 use ix_trace_rs::implements;
 
 use crate::value::{CheckedPackageEvaluation, QualifiedName};

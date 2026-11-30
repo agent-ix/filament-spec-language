@@ -18,7 +18,7 @@ use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::bound::TemporalUpper;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::check::CheckedHyperClause;
+use fsl_semantics::source::CheckedHyperClause;
 use ix_trace_rs::implements;
 
 use crate::hyper::seam::{

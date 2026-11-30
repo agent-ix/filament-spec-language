@@ -1,6 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source-free evaluator projections shared with downstream evaluator crates.
 
+/// The canonical operation text used for a terminal stutter step.
+pub const STUTTER_TEXT: &str = "stutter";
+
+/// Whether a checked step argument has a canonical value-text decoder.
+pub fn decodable_argument(value_type: &filament_exact::ValueType) -> bool {
+    use filament_exact::ValueType;
+
+    match value_type {
+        ValueType::Boolean
+        | ValueType::Integer
+        | ValueType::Int(_)
+        | ValueType::String
+        | ValueType::Reference(_) => true,
+        ValueType::Option(payload) => decodable_argument(payload),
+        _ => false,
+    }
+}
+
 /// Project an authored channel delivery premise into its source-free
 /// evaluator value.
 pub fn channel_delivery(

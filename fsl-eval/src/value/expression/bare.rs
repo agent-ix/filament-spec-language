@@ -768,7 +768,7 @@ pub(crate) fn evaluate_state_graph_predicate(
     package: &BarePackage<'_>,
     types: &filament_semantic_value::declaration::TypeEnvironment,
     claim: &fsl_foundation::source::provenance::OccurrenceKey,
-    role: fsl_semantics::check::PredicateRole,
+    role: fsl_semantics::source::PredicateRole,
     objects: &ObjectEnvironment,
     over: StateGraphOver,
     further: Vec<Value>,
@@ -940,7 +940,7 @@ impl ProjectedReward {
     /// the projection cannot read, or of a node that is no function.
     pub fn of(
         package: &BarePackage<'_>,
-        reward: &fsl_semantics::check::ReadReward,
+        reward: &fsl_semantics::source::ReadReward,
     ) -> Result<Self, BareSelectionFailure> {
         let projection = package.project_clause_function(&reward.function)?;
         let selected = projection.selected_function().ok_or_else(|| {
@@ -1154,7 +1154,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
 
     fn evaluate(
         &self,
-        _expression: &fsl_semantics::check::CheckedExpression,
+        _expression: &fsl_semantics::source::CheckedExpression,
         _arguments: Vec<Value>,
         _objects: &ObjectEnvironment,
         _meter: &mut Meter,
@@ -1164,7 +1164,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
 
     fn evaluate_with_session_limits(
         &self,
-        _expression: &fsl_semantics::check::CheckedExpression,
+        _expression: &fsl_semantics::source::CheckedExpression,
         _arguments: Vec<Value>,
         _objects: &ObjectEnvironment,
         _session: filament_eval::SessionLimits,
@@ -1514,7 +1514,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         _clause: &QualifiedName,
         _observations: &fsl_semantics::model::observation::AdmittedObservations,
         _field: &str,
-        _written: &fsl_semantics::check::Written,
+        _written: &fsl_semantics::source::Written,
         _meter: &mut Meter,
     ) -> Result<Option<super::collection_write::WrittenCollection>, CallFailure> {
         Err(unmet(self, SOURCE_DECLARATION))

@@ -6,7 +6,7 @@ use std::str::FromStr;
 
 use filament_checked::model::hyper::StepRead;
 use filament_exact::{Integer, OptionValue, Value, ValueType};
-use fsl_semantics::check::{decodable_argument, STUTTER_TEXT};
+use fsl_semantics::evaluator::{decodable_argument, STUTTER_TEXT};
 
 use crate::hyper::StepLabel;
 use crate::simulation::model::encode::parse_reference;

@@ -9,9 +9,9 @@ pub use crate::check::footprint;
 pub use crate::check::{operation_text, OperationKey};
 pub use crate::check::{
     AggregateWindow, ApplicationTerm, AssemblyRefusal, BodyTerm, CheckedAggregate,
-    CheckedAggregateConditionsRef, CheckedBody, CheckedExpression, CheckedModelRelation,
-    CheckedNode, CheckedProtocolNodeKeys, Operator, Scope, TemporalClauseNode, TimeSourceKind,
-    TimedPropertyForm,
+    CheckedAggregateConditionsRef, CheckedBody, CheckedExpression, CheckedHyperClause,
+    CheckedModelRelation, CheckedNode, CheckedProtocolNodeKeys, Operator, PredicateRole,
+    ReadReward, Scope, TemporalClauseNode, TimeSourceKind, TimedPropertyForm, Written,
 };
 
 /// Source-owned metadata paired with a provider hyper-clause projection.

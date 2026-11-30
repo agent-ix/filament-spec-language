@@ -58,6 +58,7 @@ use crate::model::state::StateModel;
 pub(crate) mod emission;
 pub(crate) mod lowering;
 
+pub use crate::evaluator::decodable_argument;
 pub use lowering::{operation_text, AtomSlot, STUTTER_TEXT};
 
 /// The stage name this module's faults report.
@@ -3463,23 +3464,6 @@ fn step_read(
                 parameter_type: value_type.clone(),
             })))
         }
-    }
-}
-
-/// Whether the evaluator decodes a step argument of type `value_type` from
-/// the step's canonical argument text (FR-181): Booleans, integers, strings,
-/// references and options of them. The one statement of that list: S3 refuses
-/// a conjunct reading any other type, and the evaluator's decoder admits
-/// exactly these types.
-pub fn decodable_argument(value_type: &ValueType) -> bool {
-    match value_type {
-        ValueType::Boolean
-        | ValueType::Integer
-        | ValueType::Int(_)
-        | ValueType::String
-        | ValueType::Reference(_) => true,
-        ValueType::Option(payload) => decodable_argument(payload),
-        _ => false,
     }
 }
 

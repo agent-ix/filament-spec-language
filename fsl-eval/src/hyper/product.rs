@@ -605,7 +605,7 @@ impl<'r, 's> HyperProduct<'r, 's> {
         let generators: Vec<Vec<usize>> = inputs
             .copy_swap
             .iter()
-            .flat_map(|swap| swap.group.generators.iter().map(|g| g.atoms.clone()))
+            .flat_map(|swap| swap.group.generators().iter().map(|g| g.atoms().to_vec()))
             .collect();
         let symmetry = inputs.copy_swap.as_ref().map(|_| AtomSymmetry {
             generators: &generators,
