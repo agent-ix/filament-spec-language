@@ -30,7 +30,7 @@ use ix_trace_rs::implements;
 
 mod model_read;
 use crate::shared_wire::StateLocus;
-pub use model_read::{ModelBindingRead, ModelStepRead, ModelTransitionRead};
+pub use model_read::{ModelBindingRead, ModelStepRead, ModelTransitionRead, StepTag};
 
 /// The largest integer RFC 8785 serializes exactly (FSpec's `Count` bound).
 const MAX_COUNT: u64 = 9_007_199_254_740_991;
@@ -54,7 +54,7 @@ const RETAINED_IDENTITIES_SETTING: &str = "monitor.retained_identities";
 
 /// The undefined cause an FR-100 `reason` names: a kernel reason, or a
 /// family reason with the empty payload (the outcome carries no `fields`).
-fn undefined_cause(reason: &str) -> Option<TemporalUndefinedCause> {
+pub(crate) fn undefined_cause(reason: &str) -> Option<TemporalUndefinedCause> {
     use filament_exact::Undefined;
     use filament_semantic_value::catalog::{UndefinedReason, UndefinedRecord};
     let kernel = [
@@ -1521,9 +1521,19 @@ impl<'de> Deserialize<'de> for StepRead {
                 sample: step.sample,
             })
         } else {
-            serde_path_to_error::deserialize(value)
-                .map(Self::Model)
-                .map_err(serde::de::Error::custom)
+            let step: ModelStepRead =
+                serde_path_to_error::deserialize(value).map_err(serde::de::Error::custom)?;
+            // A temporal result step is a source transition or a terminal
+            // stutter; graph steps and task transitions are not its arm.
+            if step.kind.is_some()
+                || step.delay.is_some()
+                || matches!(step.transition, ModelTransitionRead::Task(_))
+            {
+                return Err(serde::de::Error::custom(
+                    "a temporal model step has transition and post_state only",
+                ));
+            }
+            Ok(Self::Model(step))
         }
     }
 }

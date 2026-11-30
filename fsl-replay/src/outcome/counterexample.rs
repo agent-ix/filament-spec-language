@@ -25,6 +25,12 @@ use crate::model_check::counterexample::{
     UndefinedEvaluation, UndefinedLocus,
 };
 use crate::refinement::{RefinementFailure, StepRejection};
+use crate::shared_wire::graph_evidence::{
+    GraphArm, GraphBinding, GraphEvidenceDocument, GraphEvidenceTag, GraphInstanceDocument,
+    GraphUndefinedDocument, GraphWhereDocument, GraphWitnessDocument, ModelPathDocument,
+    ModelPathTag, PredicateLetter, UndefinedEvaluationTag,
+};
+use crate::spine::{ModelStepRead, ModelTransitionRead, StepTag};
 use crate::shared_wire::{
     write_reference_identities, ProbabilisticBound, StateLocus, TransitionIdentity, WireDefect,
     WireDefectKind,
@@ -2437,59 +2443,49 @@ pub fn probabilistic_undefined_wire(
 
 fn graph_step(
     step: &crate::model_check::counterexample::ModelStep,
-) -> Result<Json, CounterexampleWireError> {
-    let mut written = json!({
-        "type": "step",
-        "transition": task_source_transition_wire(&step.transition)?,
-        "post_state": state(&step.post_state)?,
-    });
-    if let Some(delay) = &step.delay {
-        written["delay"] = rational(delay);
+) -> ModelStepRead {
+    ModelStepRead {
+        kind: Some(StepTag::Step),
+        transition: ModelTransitionRead::Transition(step.transition.clone()),
+        post_state: StateLocus::from(&step.post_state),
+        delay: step.delay.as_ref().map(rational),
     }
-    Ok(written)
 }
 
-fn graph_steps(
-    steps: &[crate::model_check::counterexample::ModelStep],
-) -> Result<Vec<Json>, CounterexampleWireError> {
+fn graph_steps(steps: &[crate::model_check::counterexample::ModelStep]) -> Vec<ModelStepRead> {
     steps.iter().map(graph_step).collect()
 }
 
-fn model_path(
-    path: &crate::model_check::state_graph::ModelPath,
-) -> Result<Json, CounterexampleWireError> {
-    Ok(json!({
-        "type": "model-path",
-        "initial": path.initial.to_string(),
-        "steps": graph_steps(&path.steps)?,
-    }))
+fn model_path(path: &crate::model_check::state_graph::ModelPath) -> ModelPathDocument {
+    ModelPathDocument {
+        kind: ModelPathTag::ModelPath,
+        initial: path.initial.to_string(),
+        steps: graph_steps(&path.steps),
+    }
 }
 
 fn graph_witness(
     path: &crate::model_check::state_graph::WitnessPath,
     source: &crate::model_check::state_graph::WitnessSource,
-) -> Result<Json, CounterexampleWireError> {
+) -> GraphWitnessDocument {
     let (path, loop_entry) = match path {
-        crate::model_check::state_graph::WitnessPath::Path(path) => (model_path(path)?, None),
+        crate::model_check::state_graph::WitnessPath::Path(path) => (model_path(path), None),
         crate::model_check::state_graph::WitnessPath::Lasso(lasso) => {
-            (model_path(&lasso.path)?, Some(lasso.loop_entry))
+            (model_path(&lasso.path), Some(lasso.loop_entry.to_string()))
         }
     };
-    let mut wire = json!({
-        "path": path,
-        "source": serde_json::to_value(source)
-            .map_err(|_| CounterexampleWireError::Unspelled("witness source"))?,
-    });
-    if let Some(entry) = loop_entry {
-        wire["loop_entry"] = json!(entry.to_string());
+    GraphWitnessDocument {
+        path,
+        source: source.into(),
+        loop_entry,
     }
-    Ok(wire)
 }
 
 /// FSpec FR-393's spelling of the state-graph `evidence` of the instance
 /// bound to `over` (the claim's `over` parameter `parameter`), with
-/// `claim` the claim occurrence, the `locus` of an `undefined` arm's
-/// expression (FR-628 "Evidence encoding").
+/// `locus` the `{node, occurrence}` an `undefined` arm writes: the occurrence
+/// of the expression with no value, or the claim's where the evaluator located
+/// none (see [`graph_undefined_occurrence`]).
 ///
 /// # Errors
 ///
@@ -2499,11 +2495,11 @@ pub fn graph_evidence_wire(
     form: crate::model_check::state_graph::StateGraphPropertyForm,
     parameter: Option<&str>,
     over: Option<&ObjectReference>,
-    claim: Option<&OccurrenceKey>,
+    locus: Option<&OccurrenceKey>,
 ) -> Result<Json, CounterexampleWireError> {
-    let instance = serde_json::to_value(super::StateGraphInstance::new(parameter, over)?)
-        .map_err(|_| CounterexampleWireError::Unspelled("evidence instance"))?;
-    graph_evidence_wire_with_instance(evidence, form, instance, claim)
+    let instance =
+        GraphInstanceDocument::Single(super::StateGraphInstance::new(parameter, over)?);
+    graph_evidence_wire_with_instance(evidence, form, instance, locus)
 }
 
 /// FSpec FR-393's spelling of HP-5 evidence, whose `instance` names every
@@ -2519,51 +2515,144 @@ pub fn graph_evidence_wire_for_parameters(
     evidence: &crate::model_check::state_graph::GraphEvidence,
     form: crate::model_check::state_graph::StateGraphPropertyForm,
     parameters: &[(&str, &ObjectReference)],
-    claim: Option<&OccurrenceKey>,
+    locus: Option<&OccurrenceKey>,
 ) -> Result<Json, CounterexampleWireError> {
     let one = |parameter, over| {
-        serde_json::to_value(super::StateGraphInstance::new(parameter, over)?)
-            .map_err(|_| CounterexampleWireError::Unspelled("evidence instance"))
+        super::StateGraphInstance::new(parameter, over).map(GraphInstanceDocument::Single)
     };
     let instance = match parameters {
         [] => one(None, None)?,
         [(parameter, reference_value)] => one(Some(*parameter), Some(*reference_value))?,
-        bindings => Json::Array(
+        bindings => GraphInstanceDocument::List(
             bindings
                 .iter()
                 .map(|(parameter, reference_value)| {
-                    Ok(json!({
-                        "parameter": parameter,
-                        "key": typed_reference(reference_value)?,
-                    }))
+                    Ok(GraphBinding {
+                        parameter: (*parameter).to_owned(),
+                        key: typed_reference(reference_value)?,
+                    })
                 })
                 .collect::<Result<Vec<_>, CounterexampleWireError>>()?,
         ),
     };
-    graph_evidence_wire_with_instance(evidence, form, instance, claim)
+    graph_evidence_wire_with_instance(evidence, form, instance, locus)
+}
+
+/// The occurrence an `undefined` arm's `locus` names for `evidence` over a
+/// source package: the expression the evaluator located, or `claim` where it
+/// located none, which a reader reads as no location.
+#[implements("FSpec-FR-393-AC-1")]
+pub fn graph_undefined_occurrence(
+    package: &fsl_package::CheckedPackage,
+    evidence: &crate::model_check::state_graph::GraphEvidence,
+    claim: Option<&OccurrenceKey>,
+) -> Option<OccurrenceKey> {
+    let location = match evidence {
+        crate::model_check::state_graph::GraphEvidence::Undefined { undefined, .. } => {
+            undefined.locus.as_ref()
+        }
+        _ => None,
+    };
+    let Some(location) = location else {
+        return claim.cloned();
+    };
+    fsl_eval::value::expression_locus(package, location)
+}
+
+/// [`graph_undefined_occurrence`] over a package-route subject, whose
+/// predicates, state clauses and `terminal when` predicates carry their
+/// occurrences in their projections.
+#[implements("FSpec-FR-393-AC-1")]
+pub fn package_graph_undefined_occurrence(
+    input: &fsl_eval::simulation::model::PackageModelInput<'_>,
+    evidence: &crate::model_check::state_graph::GraphEvidence,
+    claim: Option<&OccurrenceKey>,
+) -> Option<OccurrenceKey> {
+    use fsl_eval::simulation::model::{ModelTerminalDeclaration, TerminalWhen};
+    let location = match evidence {
+        crate::model_check::state_graph::GraphEvidence::Undefined { undefined, .. } => {
+            undefined.locus.as_ref()
+        }
+        _ => None,
+    };
+    let Some(location) = location else {
+        return claim.cloned();
+    };
+    let expression = filament_exact::Role::new("expression");
+    let at = |projection: &fsl_package::ReaderProtocolProjection| {
+        projection
+            .located_applications()
+            .find(|(found, occurrence)| {
+                *found == location && *occurrence.origin().role() == expression
+            })
+            .map(|(_, occurrence)| occurrence.clone())
+    };
+    if let Some(claim) = claim {
+        for role in [
+            fsl_semantics::check::PredicateRole::From,
+            fsl_semantics::check::PredicateRole::Target,
+        ] {
+            // A claim with no written predicate for the role has none to read.
+            let Ok(predicate) = input.package().project_state_graph_predicate(claim, role) else {
+                continue;
+            };
+            if let Some(found) = at(predicate.projection()) {
+                return Some(found);
+            }
+        }
+    }
+    for entry in input.state_clauses() {
+        let body = input
+            .package()
+            .project_state_clause(&entry.identity, &entry.name)
+            .ok()?;
+        if let Some(found) = at(body.projection()) {
+            return Some(found);
+        }
+    }
+    let lent = input.input();
+    lent.terminals
+        .as_ref()
+        .ok()?
+        .iter()
+        .find_map(|terminal| match terminal.declaration {
+            ModelTerminalDeclaration::When(TerminalWhen::Package(predicate)) => {
+                at(predicate.projection())
+            }
+            ModelTerminalDeclaration::When(TerminalWhen::Source(_))
+            | ModelTerminalDeclaration::Any => None,
+        })
 }
 
 fn graph_evidence_wire_with_instance(
     evidence: &crate::model_check::state_graph::GraphEvidence,
     form: crate::model_check::state_graph::StateGraphPropertyForm,
-    instance: Json,
-    claim: Option<&OccurrenceKey>,
+    instance: GraphInstanceDocument,
+    locus: Option<&OccurrenceKey>,
 ) -> Result<Json, CounterexampleWireError> {
     use crate::model_check::state_graph::{GraphEvidence, StateGraphPropertyForm};
-    let mut written = json!({"type": "graph-evidence", "instance": instance});
+    let mut written = GraphEvidenceDocument {
+        kind: GraphEvidenceTag::GraphEvidence,
+        arm: GraphArm::Witness,
+        instance,
+        paths: None,
+        stem: None,
+        first: None,
+        second: None,
+        undefined: None,
+    };
     match evidence {
         GraphEvidence::Witness { paths, .. } => {
-            written["arm"] = json!("witness");
-            written["paths"] = Json::Array(
+            written.paths = Some(
                 paths
                     .iter()
                     .map(|(path, source)| graph_witness(path, source))
-                    .collect::<Result<Vec<_>, _>>()?,
+                    .collect(),
             );
         }
         GraphEvidence::Trap { stem, .. } => {
-            written["arm"] = json!("trap");
-            written["stem"] = model_path(stem)?;
+            written.arm = GraphArm::Trap;
+            written.stem = Some(model_path(stem));
         }
         GraphEvidence::PathPair {
             stem,
@@ -2571,47 +2660,48 @@ fn graph_evidence_wire_with_instance(
             second,
             ..
         } => {
-            written["arm"] = json!("path-pair");
-            written["stem"] = model_path(stem)?;
-            written["first"] = Json::Array(graph_steps(first)?);
-            written["second"] = Json::Array(graph_steps(second)?);
+            written.arm = GraphArm::PathPair;
+            written.stem = Some(model_path(stem));
+            written.first = Some(graph_steps(first));
+            written.second = Some(graph_steps(second));
         }
         GraphEvidence::Undefined {
             stem, undefined, ..
         } => {
-            let role = undefined.predicate.map(|role| match (role, form) {
+            let predicate = undefined.predicate.map(|role| match (role, form) {
                 (
                     fsl_semantics::check::PredicateRole::Target,
                     StateGraphPropertyForm::UniquePath,
-                ) => "Y",
-                (fsl_semantics::check::PredicateRole::Target, _) => "P",
+                ) => PredicateLetter::Y,
+                (fsl_semantics::check::PredicateRole::Target, _) => PredicateLetter::P,
                 (
                     fsl_semantics::check::PredicateRole::From,
                     StateGraphPropertyForm::AlwaysPossible,
-                ) => "Q",
-                (fsl_semantics::check::PredicateRole::From, _) => "X",
+                ) => PredicateLetter::Q,
+                (fsl_semantics::check::PredicateRole::From, _) => PredicateLetter::X,
             });
-            let mut at = json!({
-                "position": stem.steps.len(),
-                "state_key": state(&undefined.state_key)?,
-                "locus": locus(claim)?,
-            });
-            if let Some(role) = role {
-                at["predicate"] = json!(role);
-            }
-            if let Some(guard) = &undefined.transition {
-                at["transition"] = task_source_transition_wire(guard)?;
-            }
-            written["arm"] = json!("undefined");
-            written["stem"] = model_path(stem)?;
-            written["undefined"] = json!({
-                "type": "undefined-evaluation",
-                "where": at,
-                "cause": undefined_reason(&undefined.cause),
+            let locus = locus.ok_or(CounterexampleWireError::Unspelled("undefined locus"))?;
+            written.arm = GraphArm::Undefined;
+            written.stem = Some(model_path(stem));
+            written.undefined = Some(GraphUndefinedDocument {
+                kind: UndefinedEvaluationTag::UndefinedEvaluation,
+                at: GraphWhereDocument {
+                    position: u64::try_from(stem.steps.len())
+                        .map_err(|_| CounterexampleWireError::Unspelled("undefined position"))?,
+                    state_key: StateLocus::from(&undefined.state_key),
+                    locus: super::WireLocus::of(locus),
+                    predicate,
+                    transition: undefined
+                        .transition
+                        .clone()
+                        .map(ModelTransitionRead::Transition),
+                },
+                cause: undefined_reason(&undefined.cause).to_owned(),
             });
         }
     }
-    Ok(written)
+    serde_json::to_value(written)
+        .map_err(|_| CounterexampleWireError::Unspelled("graph evidence"))
 }
 
 /// FSpec FR-331's `TransitionIdentity` spelling of one task-derived

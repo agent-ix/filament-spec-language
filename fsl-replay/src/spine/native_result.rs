@@ -46,10 +46,11 @@ pub use protocol::{
 };
 mod temporal;
 pub(crate) use temporal::{replay_locus_wire, replay_outcome_wire};
+pub(crate) use temporal::undefined_cause;
 pub use temporal::{
     ClosureRead, CounterexampleRead, DimensionRead, EffectiveIdRead, FairnessGranularityRead,
     FairnessKindRead, FairnessOperationRead, FairnessRead, GuardRead, IndeterminateReasonRead,
-    ModelBindingRead, ModelStepRead, ModelTransitionRead, ProgressValueRead, TemporalRecord,
+    ModelBindingRead, ModelStepRead, ModelTransitionRead, ProgressValueRead, StepTag, TemporalRecord,
     UndefinedLocusRead,
 };
 

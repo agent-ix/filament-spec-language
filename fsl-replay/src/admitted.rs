@@ -708,6 +708,7 @@ impl From<ReplayRefusal> for AdmittedRefusal {
             | ReplayRefusal::WrongObservedTemporalSource
             | ReplayRefusal::WrongModelGraphEntry
             | ReplayRefusal::ModelGraphMismatch { .. }
+            | ReplayRefusal::ModelGraphEvidence { .. }
             | ReplayRefusal::WrongModelGraphSource
             | ReplayRefusal::WrongProtocolAnalysisEntry
             | ReplayRefusal::TargetMismatch { .. }

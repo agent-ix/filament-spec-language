@@ -491,7 +491,7 @@ pub use outcome::StateGraphInstance;
 pub use outcome::{
     assignments_wire, assignments_wire_with_enum_members, certificate_identity_wire,
     claim_locus_wire, graph_evidence_wire, graph_evidence_wire_for_parameters,
-    hyper_counterexample_wire, omitted_witnesses, probabilistic_undefined_wire, probabilistic_wire,
+    graph_undefined_occurrence, hyper_counterexample_wire, package_graph_undefined_occurrence, omitted_witnesses, probabilistic_undefined_wire, probabilistic_wire,
     protocol_temporal_wire, read_outcome_diagnostics, read_outcome_document,
     read_task_temporal_counterexample, read_task_temporal_document, read_temporal_counterexample,
     replay_model_trace_document, replay_task_product_trace, sampled_witness_wire, state_key_wire,

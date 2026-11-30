@@ -11,6 +11,7 @@
 
 mod bound;
 mod dbm;
+pub mod graph_evidence;
 mod rational;
 mod state;
 mod transition;

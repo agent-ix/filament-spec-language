@@ -43,13 +43,13 @@ use crate::model_check::state_graph::{
 /// fairness filter that FR-181 assigns to those evidence arms.
 #[implements("FR-940-AC-17")]
 #[allow(clippy::too_many_arguments)]
-pub(super) fn replay_evidence(
+pub(super) fn replay_evidence<S>(
     system: &ModelSystem<'_>,
     evaluator: &dyn ModelEvaluator,
     checked_package: Option<&fsl_package::CheckedPackage>,
     contract_name: Option<&str>,
     clause: &CheckedHyperClause,
-    evidence: &GraphEvidence,
+    evidence: &GraphEvidence<S>,
     max_states: usize,
     max_transitions: usize,
     max_automaton_states: u64,
@@ -415,6 +415,12 @@ fn replay_undefined(
         let Some(clause_name) = clause_name else {
             return Ok(false);
         };
+        if let Some(transition) = &undefined.transition {
+            let last = positions
+                .last()
+                .ok_or_else(|| fault("an-HP-5-undefined-path-has-an-initial-state"))?;
+            super::graph_replay::admit_tested_transition(system, &last.0, transition)?;
+        }
         for (index, (state, _)) in positions.iter().enumerate() {
             let expansion = system
                 .successors(state)
