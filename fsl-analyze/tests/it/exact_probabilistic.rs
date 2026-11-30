@@ -222,8 +222,7 @@ fn a_timed_undefined_read_keeps_its_complete_pre_read_product_key() {
             "inputIdentities": [crate::timed_world::ident("Call/drop/b")]
         }}
     }]);
-    operation["frame"]["deletes"] =
-        serde_json::json!([crate::timed_world::ident("Call")]);
+    operation["frame"]["deletes"] = serde_json::json!([crate::timed_world::ident("Call")]);
     let body = format!(
         "{}\
          post Drop using v on M::Call::drop {{ (b = 0 and count(o in M::calls where true) = 0) or (b = 1 and count(o in M::calls where true) = 1) }}\n\
@@ -260,7 +259,10 @@ fn a_timed_undefined_read_keeps_its_complete_pre_read_product_key() {
         panic!("the timed product returns an undefined path");
     };
     let [step] = path.steps.as_slice() else {
-        panic!("one delayed drop reaches the undefined read: {:?}", path.steps);
+        panic!(
+            "one delayed drop reaches the undefined read: {:?}",
+            path.steps
+        );
     };
     assert_eq!(path.position, 1);
     assert_eq!(path.probability, ratio(1, 2));
@@ -268,7 +270,10 @@ fn a_timed_undefined_read_keeps_its_complete_pre_read_product_key() {
     assert_eq!(step.elapsed, ratio(1, 1));
     assert_eq!(step.target, path.key);
     assert!(matches!(path.read, UndefinedRead::Atom(_)));
-    assert!(path.key.monitor.is_some(), "the bounded control is retained");
+    assert!(
+        path.key.monitor.is_some(),
+        "the bounded control is retained"
+    );
     assert!(path.key.accumulator.is_none());
     assert!(path.key.pending.is_none());
     let timed_key = path
@@ -276,7 +281,8 @@ fn a_timed_undefined_read_keeps_its_complete_pre_read_product_key() {
         .certificate_state
         .as_ref()
         .expect("the product key carries its independently checkable timed state");
-    assert!(fsl_replay::digital_key_clocks(&world.system(), claim, timed_key).is_some(),
+    assert!(
+        fsl_replay::digital_key_clocks(&world.system(), claim, timed_key).is_some(),
         "the pre-read key carries the delayed clock valuation"
     );
 }

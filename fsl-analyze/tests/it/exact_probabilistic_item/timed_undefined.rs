@@ -18,8 +18,7 @@ const ZZ_KEEP_OPERATION: &str = r#"{"node":"ix://test/timed/Call/zz_keep","packa
     "FR-196-AC-13",
     "FR-203-AC-5",
     "FSpec-FR-411-AC-12",
-    "FSpec-FR-413-AC-7",
-    "FSpec-FR-413-AC-11"
+    "FSpec-FR-413-AC-7"
 )]
 #[test]
 fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control() {
@@ -414,8 +413,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
     "FR-196-AC-13",
     "FR-203-AC-5",
     "FSpec-FR-411-AC-12",
-    "FSpec-FR-413-AC-7",
-    "FSpec-FR-413-AC-11"
+    "FSpec-FR-413-AC-7"
 )]
 #[test]
 fn timed_undefined_replays_every_hop_of_a_tied_race() {
@@ -526,8 +524,7 @@ fn timed_undefined_replays_every_hop_of_a_tied_race() {
     "FR-196-AC-13",
     "FR-203-AC-5",
     "FSpec-FR-411-AC-12",
-    "FSpec-FR-413-AC-7",
-    "FSpec-FR-413-AC-11"
+    "FSpec-FR-413-AC-7"
 )]
 #[test]
 fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
@@ -600,16 +597,12 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
         .actions_with_cancel(&initial, &Cancel::new())
         .unwrap()
         .unwrap();
-    assert!(
-        initially_enabled
-            .iter()
-            .any(|action| action.identity.operation == AA_DROP_OPERATION)
-    );
-    assert!(
-        initially_enabled
-            .iter()
-            .any(|action| action.identity.operation == ZZ_KEEP_OPERATION)
-    );
+    assert!(initially_enabled
+        .iter()
+        .any(|action| action.identity.operation == AA_DROP_OPERATION));
+    assert!(initially_enabled
+        .iter()
+        .any(|action| action.identity.operation == ZZ_KEEP_OPERATION));
     let drop = system
         .actions_with_cancel(&initial, &Cancel::new())
         .unwrap()
@@ -720,8 +713,7 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
     "FR-196-AC-13",
     "FR-203-AC-5",
     "FSpec-FR-411-AC-12",
-    "FSpec-FR-413-AC-7",
-    "FSpec-FR-413-AC-11"
+    "FSpec-FR-413-AC-7"
 )]
 #[test]
 fn timed_region_undefined_replays_its_exact_clock_key() {
@@ -808,4 +800,141 @@ fn timed_region_undefined_replays_its_exact_clock_key() {
         witness.wire.as_ref().unwrap()["evidence"]["undefined"]["cause"],
         "absent-key"
     );
+}
+
+/// Infinite timed paths may revisit the same digital product key under a
+/// workload. The checked replay admits that cycle, while an every-scheduler
+/// witness must reject the repeated key as parity.
+#[trace(
+    "TC-3153",
+    "FR-202-AC-26",
+    "FR-203-AC-5",
+    "FSpec-FR-411-AC-12",
+    "FSpec-FR-413-AC-7"
+)]
+#[test]
+fn timed_infinite_undefined_replay_checks_repeated_product_keys() {
+    use fsl_eval::simulation::model::TransitionId;
+    use fsl_replay::ProbabilityWitnessReplay;
+
+    let mut document: Value = serde_json::from_slice(&crate::timed_world::document(
+        &[],
+        &[("drop", &[]), ("keep", &[])],
+    ))
+    .expect("the timed fixture emits JSON");
+    let operations = document["types"][1]["operations"]
+        .as_array_mut()
+        .expect("the fixture declares operations");
+    let drop = operations
+        .iter_mut()
+        .find(|operation| operation["identity"] == crate::timed_world::ident("Call/drop"))
+        .expect("the drop operation is present");
+    drop["frame"]["deletes"] = serde_json::json!([crate::timed_world::ident("Call")]);
+
+    let body = format!(
+        "{}\
+         delay M::Call::drop ~ discrete {{ 0 ms: 1 }};\n\
+         delay M::Call::keep ~ discrete {{ 0 ms: 1 }};\n\
+         workload Even on M {{ weight Call::drop = 1; weight Call::keep = 1; }}\n\
+         probabilistic Work using timed on M over (c: M::Call) under Even on origin\n\
+             with alpha 0.4, beta 0.4, indifference 0.005\n\
+             {{ probability >= 0.5 [ eventually holds(c.phase = 1) ] }}\n\
+         probabilistic Every using timed on M over (c: M::Call) under every scheduler on origin\n\
+             with alpha 0.4, beta 0.4, indifference 0.005\n\
+             {{ probability >= 0.5 [ eventually holds(c.phase = 1) ] }}\n",
+        crate::timed_world::DENSE,
+    );
+    let world = crate::timed_world::world(
+        &document.to_string().into_bytes(),
+        "profile timed = \"filament.temporal.timed/v1\";\nprofile inf = \"filament.temporal.infinite-trace/v1\";\n",
+        &body,
+    );
+    let engines = Engines::fsl().expect("the linked engines are admitted");
+    let mut witnesses = Vec::new();
+    for name in ["Work", "Every"] {
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim(name)
+            .expect("the infinite timed claim checks");
+        let records = analyze_items(
+            &engines,
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                fsl_analyze::exact_probabilistic::ProductRequest {
+                    subject: fsl_eval::model_subject::ModelSubject {
+                        simulation: world.request(),
+                        proof_bounds: Vec::new(),
+                    },
+                    claim,
+                    limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+                },
+            )],
+            &Cancel::new(),
+        );
+        let record = &records[0];
+        assert_eq!(record.terminal().unwrap().value(), &TerminalValue::Refuted);
+        witnesses.push(
+            record
+                .probabilistic_counterexample
+                .as_ref()
+                .unwrap()
+                .undefined()
+                .expect("the deletion read is undefined")
+                .clone(),
+        );
+    }
+
+    let (mut workload, every) = (witnesses.remove(0), witnesses.remove(0));
+    let pre_read: Value = serde_json::from_slice(workload.product_state.as_bytes()).unwrap();
+    assert_eq!(pre_read[4][1][0], "digital");
+    assert!(pre_read[5].is_null(), "infinite monitor is null");
+    assert!(pre_read[6].is_null(), "infinite accumulator is null");
+    let system = world.system();
+    let initial = system.initial().remove(0);
+    let workload_decl = system.input().probabilistic.workload("Even").unwrap();
+    let returning = system
+        .weighted_steps_with_cancel(&initial, workload_decl, &Cancel::new())
+        .unwrap()
+        .unwrap()
+        .into_iter()
+        .find(|step| step.identity.as_ref().unwrap().operation.ends_with("/keep"))
+        .expect("the zero-delay keep step returns to the complete state");
+    assert_eq!(returning.post, initial, "the step repeats the model state");
+    let transition = match returning.transition {
+        TransitionId::Operation(transition) => transition,
+        other => panic!("expected an operation transition, got {other:?}"),
+    };
+    let action = returning.identity.unwrap();
+    let repeated = fsl_replay::ProbabilityWitnessStep {
+        choice: fsl_replay::ProductAction::Identity(
+            fsl_replay::Schedule::of(&system, &action).unwrap(),
+        ),
+        action: Some(action),
+        transition: Some(transition),
+        draw: Some(returning.random),
+        post: returning.post,
+        post_key: workload.path.initial_key.clone(),
+        elapsed: ratio(0, 1),
+    };
+    workload.path.paths[0].steps.insert(0, repeated);
+    workload.evaluation.site.position = 2;
+    let subject = world.checker();
+    let limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
+    let replay = |offered: &fsl_replay::ProbabilityUndefinedWitness| {
+        subject.replay_undefined(&offered.path.item, offered, &limits, &Cancel::new())
+    };
+    let Ok(ProbabilityWitnessReplay::Reproduced(token)) = replay(&workload) else {
+        panic!("a workload admits the repeated timed product key");
+    };
+    assert_eq!(token.mass(), &ratio(1, 4));
+
+    let mut repeated_under_every = workload;
+    repeated_under_every.path.item = every.path.item;
+    repeated_under_every.path.scheduler = every.path.scheduler;
+    assert!(matches!(
+        replay(&repeated_under_every),
+        Ok(ProbabilityWitnessReplay::Parity)
+    ));
 }

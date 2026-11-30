@@ -66,7 +66,9 @@ pub(super) fn replay(
             cancel,
         )? {
             update_elapsed_phase(
-                elapsed_phase.as_mut().ok_or(ProbabilityWitnessError::Refused)?,
+                elapsed_phase
+                    .as_mut()
+                    .ok_or(ProbabilityWitnessError::Refused)?,
                 &mut measure_started_at,
                 &from,
                 &until,
@@ -144,9 +146,7 @@ pub(super) fn replay(
             .map_err(|_| ProbabilityWitnessError::Refused)?
             .ok_or(ProbabilityWitnessError::Refused)?;
         elapsed_total = elapsed_total.add(&supplied.elapsed);
-        if let (Some(phase), Some((_, _, window))) =
-            (elapsed_phase.as_mut(), elapsed_quantile)
-        {
+        if let (Some(phase), Some((_, _, window))) = (elapsed_phase.as_mut(), elapsed_quantile) {
             if phase == "active"
                 && measure_started_at
                     .as_ref()
@@ -206,7 +206,9 @@ pub(super) fn replay(
                 cancel,
             )? {
                 update_elapsed_phase(
-                    elapsed_phase.as_mut().ok_or(ProbabilityWitnessError::Refused)?,
+                    elapsed_phase
+                        .as_mut()
+                        .ok_or(ProbabilityWitnessError::Refused)?,
                     &mut measure_started_at,
                     &from,
                     &until,
@@ -219,14 +221,17 @@ pub(super) fn replay(
             claim,
             &supplied.post_key,
             &current,
-            elapsed_measure_monitor(elapsed_phase.as_deref()).or_else(|| monitor.clone()).map(|mut value| {
-                if elapsed_quantile.is_none() {
-                    if let Some(phase) = value.as_array_mut().and_then(|parts| parts.get_mut(2)) {
-                        *phase = serde_json::Value::String(monitor_phase.clone());
+            elapsed_measure_monitor(elapsed_phase.as_deref())
+                .or_else(|| monitor.clone())
+                .map(|mut value| {
+                    if elapsed_quantile.is_none() {
+                        if let Some(phase) = value.as_array_mut().and_then(|parts| parts.get_mut(2))
+                        {
+                            *phase = serde_json::Value::String(monitor_phase.clone());
+                        }
                     }
-                }
-                value
-            }),
+                    value
+                }),
             elapsed_total.clone(),
             measure_started_at.as_ref(),
         )? {
@@ -263,14 +268,17 @@ pub(super) fn replay(
             claim,
             &witness.product_state,
             &current,
-            elapsed_measure_monitor(elapsed_phase.as_deref()).or_else(|| monitor.clone()).map(|mut value| {
-                if elapsed_quantile.is_none() {
-                    if let Some(phase) = value.as_array_mut().and_then(|parts| parts.get_mut(2)) {
-                        *phase = serde_json::Value::String(monitor_phase.clone());
+            elapsed_measure_monitor(elapsed_phase.as_deref())
+                .or_else(|| monitor.clone())
+                .map(|mut value| {
+                    if elapsed_quantile.is_none() {
+                        if let Some(phase) = value.as_array_mut().and_then(|parts| parts.get_mut(2))
+                        {
+                            *phase = serde_json::Value::String(monitor_phase.clone());
+                        }
                     }
-                }
-                value
-            }),
+                    value
+                }),
             elapsed_total.clone(),
             measure_started_at.as_ref(),
         )?
@@ -636,7 +644,10 @@ fn elapsed_quantile_predicates(
         ProbForm::Quantile {
             measure:
                 fsl_semantics::check::BoundedMeasure::Elapsed {
-                    from, until, within, ..
+                    from,
+                    until,
+                    within,
+                    ..
                 },
             ..
         } => Some((from.as_ref(), until.as_ref(), within)),

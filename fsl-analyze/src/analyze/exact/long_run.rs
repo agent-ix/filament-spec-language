@@ -33,9 +33,7 @@ pub(super) fn run(
     let delay_weight = matches!(weight, Some(fsl_semantics::check::Weighting::Delay));
     let weight = match weight {
         Some(fsl_semantics::check::Weighting::Reward(name)) => Some(name),
-        Some(fsl_semantics::check::Weighting::Delay) => {
-            None
-        }
+        Some(fsl_semantics::check::Weighting::Delay) => None,
         None => None,
     };
     if !matches!(

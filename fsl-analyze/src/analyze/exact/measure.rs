@@ -115,38 +115,37 @@ pub(super) fn run(
         Some(built) => Ok(built),
         None => build_retaining_monitor_in_scope(request, work.clone(), cancel),
     };
-    let (mut product, lower_product) =
-        match built {
-            Ok((ProbBuild::Built(product), _)) => (product, None),
-            Ok((
-                ProbBuild::Partial {
-                    product,
-                    lower_product,
-                },
-                _,
-            )) => {
-                if matches!(claim.form, ProbForm::MeanOfFraction { .. })
-                    && matches!(claim.scheduler, ProbScheduler::Workload(_))
-                {
-                    return max_states_limit(&limits, subject);
-                }
-                (product, Some(lower_product))
+    let (mut product, lower_product) = match built {
+        Ok((ProbBuild::Built(product), _)) => (product, None),
+        Ok((
+            ProbBuild::Partial {
+                product,
+                lower_product,
+            },
+            _,
+        )) => {
+            if matches!(claim.form, ProbForm::MeanOfFraction { .. })
+                && matches!(claim.scheduler, ProbScheduler::Workload(_))
+            {
+                return max_states_limit(&limits, subject);
             }
-            Ok((ProbBuild::Undefined(path), monitor)) => {
-                return undefined::run(
-                    simulation,
-                    claim,
-                    path,
-                    monitor,
-                    &limits,
-                    cancel,
-                    subject,
-                    tamper_witness,
-                    &work,
-                );
-            }
-            Err(error) => return build_refusal(error, subject),
-        };
+            (product, Some(lower_product))
+        }
+        Ok((ProbBuild::Undefined(path), monitor)) => {
+            return undefined::run(
+                simulation,
+                claim,
+                path,
+                monitor,
+                &limits,
+                cancel,
+                subject,
+                tamper_witness,
+                &work,
+            );
+        }
+        Err(error) => return build_refusal(error, subject),
+    };
     let checker = check_subject(&simulation, cancel);
     if let Some(cause) = cancel.tripped() {
         return settled(&ExactProbBuildIssue::Cancelled(cause), subject);

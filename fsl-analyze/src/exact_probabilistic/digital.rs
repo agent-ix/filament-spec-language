@@ -4276,7 +4276,15 @@ impl<'c> Builder<'_, '_, 'c> {
         )];
         for (order_index, identity) in ordered.iter().enumerate() {
             let mut next: Vec<Chain> = Vec::new();
-            for (chain_probability, states, first_draw, summed, weights, mut hops, pending_factor) in chains
+            for (
+                chain_probability,
+                states,
+                first_draw,
+                summed,
+                weights,
+                mut hops,
+                pending_factor,
+            ) in chains
             {
                 let choice_factor = order_factors
                     .get(order_index)

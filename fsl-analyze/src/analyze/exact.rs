@@ -2033,7 +2033,14 @@ fn run(
         return measure::run(request, cancel, tamper, tamper_witness);
     }
     if matches!(&request.claim.form, ProbForm::MeanTime { .. }) {
-        return run_timed_mean(request, cancel, region, tamper, tamper_chain, tamper_witness);
+        return run_timed_mean(
+            request,
+            cancel,
+            region,
+            tamper,
+            tamper_chain,
+            tamper_witness,
+        );
     }
     if matches!(
         &request.claim.form,
