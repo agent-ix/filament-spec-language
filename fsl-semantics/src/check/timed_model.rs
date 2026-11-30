@@ -2997,7 +2997,10 @@ pub(crate) fn claim_clock_parts(
         guard(&located, &clocks, input.context, &mut budget).map_err(|cause| match &cause {
             CheckCause::Temporal(temporal) => match temporal.as_ref() {
                 TemporalCause::ClockReadOutsideConstraint { span } if !own_place(*span) => {
-                    not_checked()
+                    CheckCause::TimedNotChecked {
+                        construct: TimedConstruct::ClockReadingPredicate,
+                        span: *span,
+                    }
                 }
                 _ => cause,
             },
