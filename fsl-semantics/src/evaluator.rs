@@ -50,6 +50,35 @@ pub fn channel_capacity(
     }
 }
 
+/// Project an authored access ordering into its source-free evaluator value.
+pub fn access_ordering(
+    ordering: fsl_forms::AccessOrdering,
+) -> filament_semantic_value::protocol::AccessOrdering {
+    use filament_semantic_value::protocol::AccessOrdering as EvaluatorOrdering;
+
+    match ordering {
+        fsl_forms::AccessOrdering::Relaxed => EvaluatorOrdering::Relaxed,
+        fsl_forms::AccessOrdering::Acquire => EvaluatorOrdering::Acquire,
+        fsl_forms::AccessOrdering::Release => EvaluatorOrdering::Release,
+        fsl_forms::AccessOrdering::AcqRel => EvaluatorOrdering::AcqRel,
+        fsl_forms::AccessOrdering::SeqCst => EvaluatorOrdering::SeqCst,
+    }
+}
+
+/// Project the checker-classified access family into its evaluator value.
+pub fn access_class(
+    class: crate::check::AccessClass,
+) -> filament_checked::model::protocol::AccessClass {
+    use filament_checked::model::protocol::AccessClass as EvaluatorClass;
+
+    match class {
+        crate::check::AccessClass::Load => EvaluatorClass::Load,
+        crate::check::AccessClass::Store => EvaluatorClass::Store,
+        crate::check::AccessClass::Rmw => EvaluatorClass::Rmw,
+        crate::check::AccessClass::Local => EvaluatorClass::Local,
+    }
+}
+
 /// Project FSL's closed temporal profile enum to the provider evaluator enum.
 pub fn temporal_profile(
     profile: crate::check::TemporalProfile,

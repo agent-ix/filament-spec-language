@@ -16,9 +16,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{EffectiveId, NodeKey, ValueType};
-use filament_semantic_value::protocol::{ChannelDelivery, ChannelOverflow, LossSelector};
+use filament_semantic_value::protocol::{
+    AccessOrdering, ChannelDelivery, ChannelOverflow, LossSelector,
+};
 use fsl_semantics::check::{
-    AccessOrdering, CaptureOwner, CheckedActivation, CheckedBody, CheckedCommit, CheckedJoinPolicy,
+    CaptureOwner, CheckedActivation, CheckedBody, CheckedCommit, CheckedJoinPolicy,
     CheckedLifetime, CheckedOrdering, CheckedOutstanding, CheckedProtocol, CheckedTerminalMember,
     ControlStep, EdgeKind, Port, ProtocolNodeId,
 };
@@ -957,7 +959,12 @@ impl<'a> Program<'a> {
                 .memory
                 .fences
                 .iter()
-                .map(|fence| (fence.node, fence.ordering))
+                .map(|fence| {
+                    (
+                        fence.node,
+                        fsl_semantics::evaluator::access_ordering(fence.ordering),
+                    )
+                })
                 .collect(),
             events,
             related,

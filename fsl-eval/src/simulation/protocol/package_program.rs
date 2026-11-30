@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use filament_eval::CallFailure;
 use filament_exact::{Meter, NodeKey};
 use filament_semantic_value::protocol::{
-    ChannelCapacity, ChannelDelivery, ChannelOverflow, LossSelector,
+    AccessOrdering, ChannelCapacity, ChannelDelivery, ChannelOverflow, LossSelector,
 };
 use fsl_foundation::MemoryModelName;
 use fsl_package::protocol_view::{
@@ -83,7 +83,7 @@ pub struct PackageControl {
     /// The admitted send selected by a receive's `of` member.
     pub(super) from: Option<ProtocolNodeId>,
     /// The attempt's explicit memory ordering.
-    pub ordering: Option<fsl_semantics::check::AccessOrdering>,
+    pub ordering: Option<AccessOrdering>,
     /// The state clauses selected by the operation call's `contracts` member.
     pub contracts: Vec<fsl_package::CheckedNodeId>,
     /// The FR-531 identities of the selected state clauses.
@@ -149,7 +149,7 @@ pub struct PackageAttemptContext {
     /// The branch label within that parallel.
     pub branch: String,
     /// The attempt's explicit ordering.
-    pub ordering: Option<fsl_semantics::check::AccessOrdering>,
+    pub ordering: Option<AccessOrdering>,
 }
 
 /// The package-native protocol program needed by selection and execution.
@@ -1044,6 +1044,7 @@ impl<'a> PackageProtocolProgram<'a> {
                 }
                 _ => return Err(PackageProgramRefusal::Unsupported(control.operation)),
             };
+            let ordering = ordering.map(fsl_semantics::evaluator::access_ordering);
             let constraint = if control.operation == ControlOperation::Repeat
                 || matches!(
                     &control.body,
