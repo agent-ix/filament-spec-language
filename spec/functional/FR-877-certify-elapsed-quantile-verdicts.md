@@ -61,6 +61,13 @@ every scheduler delivers within 2 ms with probability at least `9/10`:
   reject an offered numeric certificate for such a claim as `InequalityFails`
   at the initial product key, and SHALL reject a `vacuous` certificate for a
   claim with reachable activation as `InequalityFails`.
+- Before an elapsed `<=` claim is refused because its ordinary route does not
+  admit a digital product, EN-5 SHALL use the region product to check activation
+  reachability. If activation is unreachable, EN-5 SHALL emit the value-free
+  vacuous certificate with route `region`; otherwise it SHALL retain the
+  ordinary route-admission result. The checker SHALL independently make this
+  region-product check for a `region` vacuous certificate on an elapsed `<=`
+  claim.
 - The measure SHALL activate at the first observation where `A` holds,
   complete at the first observation at or after activation where `B`
   holds, with `M = 0` when `B` holds at the activating observation (FR-196,
@@ -93,7 +100,7 @@ every scheduler delivers within 2 ms with probability at least `9/10`:
 | FR-877-AC-3 | `quantile 0.5 of (M) >= 1 ms` settles `proved` with a `region` `upper` document of initial value `−1/2` that the checker accepts. | Test (TC-2494) |
 | FR-877-AC-4 | `quantile 0.9 of (M) >= 2 ms` settles `refuted` (sending at 1 ms gives `Pr(M < 2 ms) = 9/10`): the transform's maximum is exactly 0 and the tight actions reach the activated initial state, so an `upper` document of initial value 0 for it is rejected `InequalityFails` at the initial state, the first activated state its tight actions reach (FSpec FR-753-AC-5). | Test (TC-2494) |
 | FR-877-AC-5 | Over `Retx` with `M` = `elapsed from holds(not c.late) until holds(c.late) within 4 ms`, `quantile 0.5 of (M) <= 4 ms` under workload `One` (the scheduler-selected send delay and minimum `99/100` of FR-204-AC-5) settles `proved` with an accepted `timed-product/v1` exact certificate. | Test |
-| FR-877-AC-6 | With `A` unreachable because `send` requires `x >= 3 ms` under invariant `x <= 2 ms`, the `quantile 0.5 of (elapsed from holds(c.late) until holds(c.late) within 4 ms) >= 2 ms` settles `proved`, `Exhaustive`, `Certified` with a value-free `conditional` `vacuous` timed-product certificate with empty `targets`, `values`, and `ranking` that the checker accepts. An all-zero numeric certificate is rejected `InequalityFails`; the same `vacuous` certificate offered for a reachable activation is rejected `InequalityFails`. | Test |
+| FR-877-AC-6 | With `A` unreachable because `send` requires `x >= 3 ms` under invariant `x <= 2 ms`, `quantile 0.5 of (elapsed from holds(c.late) until holds(c.late) within 4 ms) >= 2 ms` settles `proved`, `Exhaustive`, `Certified` with a value-free `conditional` `vacuous` region timed-product certificate with empty `targets`, `values`, and `ranking` that the checker accepts. The same claim with `<= 2 ms`, whose ordinary route does not admit a digital product, settles with that same region certificate. An all-zero numeric certificate is rejected `InequalityFails`; the same `vacuous` certificate offered for a reachable activation is rejected `InequalityFails`. | Test |
 
 ## Dependencies
 
