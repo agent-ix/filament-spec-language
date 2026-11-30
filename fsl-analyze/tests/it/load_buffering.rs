@@ -574,3 +574,50 @@ fn load_buffering_keeps_parent_and_sibling_thread_paths_separate() {
     let case = Case::with_three_cells(&rmw_unit(&nested));
     assert_source_and_package_shapes(&case, Ra, &[]);
 }
+
+/// A local post-state change does not make the unchanged shared RMW a
+/// write: the real RA execution records a read and allocates no message.
+#[trace("FR-226-AC-4", "FR-229-AC-3", "FSpec-FR-435-AC-5")]
+#[test]
+fn a_no_write_rmw_load_can_change_a_local_field_without_writing_shared_memory() {
+    use filament_semantic_value::protocol::AccessOrdering;
+    use fsl_eval::simulation::protocol::{Ra as RaMemory, StepKind};
+    use fsl_eval::simulation::TransitionSystem;
+
+    let body = format!("{} {}", rmw("F", "X", "acq_rel", "Keep"), store("Sy", "Y"));
+    let case = Case::with_three_cells(&rmw_unit(&body));
+    let system = case
+        .system(&selection(Ra), RaMemory::default())
+        .expect("RA system");
+    let initial = system.try_initial().expect("initial states").remove(0);
+    let forked = system
+        .successors(&initial)
+        .expect("fork expansion")
+        .successors
+        .into_iter()
+        .find_map(|(step, next)| (step.kind() == StepKind::Fork).then_some(next))
+        .expect("the outer fork");
+    let (step, after) = system
+        .successors(&forked)
+        .expect("application expansion")
+        .successors
+        .into_iter()
+        .find(|(step, _)| {
+            step.node() == Some("Both/t/T/F")
+                && step.memory_choice().and_then(|choice| choice.read_depth) == Some(0)
+        })
+        .expect("the no-write RMW is enabled");
+    assert_eq!(crate::litmus::field(forked.model(), "cells", "x", "v"), 0);
+    assert_eq!(crate::litmus::field(after.model(), "cells", "x", "v"), 0);
+    assert_eq!(crate::litmus::field(forked.model(), "cells", "x", "w"), 0);
+    assert_eq!(crate::litmus::field(after.model(), "cells", "x", "w"), 1);
+    let choice = step.memory_choice().expect("a real memory choice");
+    assert_eq!((choice.read_depth, choice.slot_depth), (Some(0), None));
+    let access = step.access().expect("the effective access");
+    assert!(access.reads);
+    assert!(!access.writes);
+    assert_eq!(access.ordering, Some(AccessOrdering::Acquire));
+    let accesses = case.accesses(&selection(Ra));
+    let cell = accesses.cell(&access.location).expect("the shared x cell");
+    assert_eq!(after.memory().values(cell), forked.memory().values(cell));
+}
