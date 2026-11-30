@@ -16,7 +16,7 @@ relationships:
 
 Verify timed statistical measurement, exact delays on the `2^-q` grid, witness replay with draw recomputation, latency measures, regeneration, the exact route and time windows.
 
-Scope: FR-254-AC-1 to FR-254-AC-13, FR-193-AC-7 and FR-204-AC-27, FR-204-AC-28, FR-204-AC-36 and FR-204-AC-37.
+Scope: FR-254-AC-1 to FR-254-AC-13, FR-193-AC-7 and FR-204-AC-27, FR-204-AC-28, FR-204-AC-36, FR-204-AC-37 and FR-204-AC-39.
 
 ## Test Procedure
 
@@ -44,7 +44,18 @@ Fixtures: the stochastic `Rpc` variant and its `uniform` reply variant; a model 
 | `probability >= 0.5 [steps from holds(c.phase = 1) until holds(c.phase = 2) within 11 ms <= 5]` and its `accumulate cost` form | `Send` | `refuted`, 0 |
 | the FR-204-AC-28, AC-36 and AC-37 claims | their variants | as those criteria state |
 
-Tag the tests `#[trace("TC-709", "FR-254-AC-n")]`, and step 7's `#[trace("TC-709", "FR-193-AC-7")]`. A step 8 test also carries the FSpec criterion it asserts, `#[trace("TC-709", "FR-254-AC-11", "FSpec-TC-374", "FSpec-FR-420-AC-20")]`, or the AC-12 and AC-21 pair, or the AC-13 and AC-22 pair. Step 9's tests carry `#[trace("TC-709", "FR-204-AC-27")]`, or AC-28, AC-36 or AC-37.
+10. On `Send`, use one `M::Call` on-each instance, `send` at 2 ms with cost 1 and `reply` at 12 ms with cost 3, with the no-choice workload. Decide the three exact claims of FR-204-AC-39, each `on each (c: M::Call) when (c.phase = 1)`. The time window begins at the first activating position for the instance; the step leaving that position carries its reward even when it lands after the window horizon.
+
+Also decide the `Fork` variant: one `M::Call` begins in phase 0; equally weighted workload operations `activate` and `skip` each take 1 ms, moving phase 0 to 1 and phase 0 to 2 respectively; `reply` moves phase 1 to 2 at 1 ms. The claim `probability >= 0.75 [steps from holds(c.phase = 1) until holds(c.phase = 2) within 10 ms <= 1]`, read `on each (c: M::Call) when (c.phase = 1)`, conditions on activation. The `skip` branch does not activate and must not contribute a zero to its value.
+
+| Claim | Exact |
+| --- | --- |
+| `mean of (fraction holds(c.phase = 1) over [0 ms, 5 ms] weighted by cost) <= 0.25` | `refuted`, 1 |
+| `probability >= 0.5 [steps from holds(c.phase = 1) until holds(c.phase = 2) within 10 ms <= 1]` | `proved`, 1 |
+| `probability >= 0.5 [accumulate cost from holds(c.phase = 1) until holds(c.phase = 2) within 10 ms <= 3]` | `proved`, 1 |
+| `probability >= 0.75 [steps from holds(c.phase = 1) until holds(c.phase = 2) within 10 ms <= 1]` on `Fork` | `proved`, 1 conditional on activation (the activation probability is 1/2; the unactivated half is excluded) |
+
+Tag the tests `#[trace("TC-709", "FR-254-AC-n")]`, and step 7's `#[trace("TC-709", "FR-193-AC-7")]`. A step 8 test also carries the FSpec criterion it asserts, `#[trace("TC-709", "FR-254-AC-11", "FSpec-TC-374", "FSpec-FR-420-AC-20")]`, or the AC-12 and AC-21 pair, or the AC-13 and AC-22 pair. Step 9's tests carry `#[trace("TC-709", "FR-204-AC-27")]`, or AC-28, AC-36 or AC-37. Step 10's test carries `#[trace("TC-709", "FR-204-AC-39")]`.
 
 ## Expected Results
 
@@ -57,3 +68,4 @@ Tag the tests `#[trace("TC-709", "FR-254-AC-n")]`, and step 7's `#[trace("TC-709
 - Step 7: the step records both racers' delay draws at consecutive choice indices; the recorded witness replays `Reproduced`; each changed copy settles `Inconclusive(ReplayParity)`. A tied race records every delay and tie-break draw on its first taken step and none on the later tied steps, including when a middle pick is not taken, and replays `Reproduced`.
 - Step 8: by hand, the positions are stamped 0 (`x = 0`) and 1 ms (`x = 1 ms`, the idle tail's first), and `x >= 2 ms` holds only at stutter positions stamped 2 ms or later. The `elapsed` claim is a quantile, conditioned on activation: the empty completion is not counted, and a completion with a stutter position at 2 ms is counted and censored. Each FR-254-AC-11 claim settles at trace 0 with one typed stop, `Unsupported(NotStochasticIdleTail{state})` or `Incomplete(IdleTailUndecided{state, reason: ClockPredicate})`, `state` the timed state just after `go`; the test asserts the stop EN-4 takes, by its typed cause. None settles `measured`, and no sample is read as a window that never starts. A recorded run of trace 0 ends `idle-tail`, never `complete`, since `x >= 2 ms` can still start its window at a stutter position of the idle tail, and the record checker reads it so (FSpec FR-410 "Sampled witness"). The FR-254-AC-12 claims settle `Accepted`, estimates 1 and 0; the `elapsed` claim's witnesses end `idle-tail`. The FR-254-AC-13 `on each` claim is refused at checking `unsupported_construct`/`not-yet-implemented` (`TimedNotChecked{ClockReadingPredicate}`) at the read `k.x`, never `UnknownField`; the unit emits no package, so no sample is drawn and no item settles. Note (not an expected result; sampling it is tracked in QSL-3703): by hand, the empty completion is not activated, and one with a stutter position at 2 ms is activated with its event false.
 - Step 9: the exact words and values of the table, each verdict with a `time-window-measure` certificate FR-921 accepts; each FR-204-AC-27 claim's sampled estimate equals its exact value; no item settles `unsupported` or `not-yet-implemented` except FR-204-AC-28's zero-weight window and FR-204-AC-37's pending stops.
+- Step 10: the values and verdicts in FR-204-AC-39's table; every `Send` window starts at 2 ms and its instance clock is reset there; the fraction counts `reply`'s cost 3 on the step leaving the activating position. On `Fork`, only the 1/2 activation branch is in the denominator and the conditional value is 1; treating the non-activating branch as zero yields an incorrect value of 1/2 and fails the claim. The outer instance envelope carries an inner `time-window-measure` document per instance, which FR-921 accepts. The statistical `on each` time-window form remains refused by FR-875-AC-5.
