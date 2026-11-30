@@ -349,8 +349,16 @@ fn settle_on_each(read: &OnEachRead) -> Result<StatisticalRecord, UnsettledRefus
         OnEachRead::Document(Document::Graph(Graph::ExtentLimit)) => StatisticalRecord::of(
             TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
         ),
+        OnEachRead::Document(Document::Graph(Graph::NoInitialState)) => StatisticalRecord::of(
+            TerminalValue::Inconclusive(InconclusiveCause::NoInitialState),
+        ),
+        OnEachRead::Document(Document::Graph(Graph::NoInstance)) => {
+            StatisticalRecord::of(TerminalValue::Inconclusive(InconclusiveCause::NoInstance))
+        }
         OnEachRead::Document(
-            Document::Graph(Graph::UnsupportedBinding | Graph::ExpansionRefused)
+            Document::Graph(
+                Graph::UnsupportedBinding | Graph::ExpansionRefused | Graph::ConflictingIdentity,
+            )
             | Document::Unsupported,
         ) => not_yet(),
         OnEachRead::Document(_) => StatisticalRecord::failed(BROKEN),

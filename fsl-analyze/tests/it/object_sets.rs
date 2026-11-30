@@ -8,6 +8,29 @@
 //! of the expected list is given `age` `i + 1`, and the claim `x.age <= i`
 //! is refuted at the `i`-th instance for each `i < n` and proved at `i = n`.
 //! An excluded key holds no object, so an extra instance changes a verdict.
+//!
+//! The analyze routes are driven from a `program` request and from a
+//! `package` request over the same unit's handoff (the `package_` rows).
+//!
+//! Not driven here:
+//!
+//! - HP-5 (single-existential) from a package: an object parameter is not yet
+//!   implemented there (FR-181-AC-10).
+//! - The hyper replay and settlement entries of `fsl_replay` called directly
+//!   (`replay_hyper_trace_tuple`, `replay_model_relation_tuple`,
+//!   `check_match_witness`, `replay_finite_hyper_refutation`,
+//!   `check_package_hyper_closure`, `check_model_relation_closure` and the
+//!   `settle_*hyper*` and `settle_model_relation_check` functions). The
+//!   analyze routes reach them only for the instances their engine decided,
+//!   so no row here gives one of them an empty or conflicting set.
+//! - Statistical settlement from a package: a bounded probability claim is
+//!   refused `not-yet-implemented` (`missing-claim-profile`), since
+//!   `probability_claim_form` reads no such form.
+//! - The timed routes (zone, digital clocks, timed state graph) from a
+//!   package: the request is refused `not-yet-implemented`, since the
+//!   fixture's timed form has no package form in the model-check input.
+//! - The package form of the library rows (state-graph and closure checkers,
+//!   product-closure checker, SMT encoders, plan policy).
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -40,7 +63,7 @@ use fsl_semantics::model::observation::{document_reference, AdmissionFailure, Do
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
-use crate::analyze_cli_support::{analyze, request_over, Run, Workspace};
+use crate::analyze_cli_support::{analyze, package_selection, request_over, Run, Workspace};
 use crate::counter::{declarations_in, unit_text_with_profiles, UNLIMITED};
 use crate::model_instances::{document, ident, universes, world, Held, World, PACKAGE};
 use crate::timed_world::{unit_text, DENSE};
@@ -377,6 +400,11 @@ impl Case {
 
     /// `native-analyze/1` over `unit` with this case's subject.
     fn analyze(&self, unit: &str, items: Vec<Json>) -> Run {
+        self.analyze_from(Subject::Program, unit, items)
+    }
+
+    /// [`Self::analyze`], with the unit given as `from` says.
+    fn analyze_from(&self, from: Subject, unit: &str, items: Vec<Json>) -> Run {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let initial = if self.initial {
             json!([{"authority": "test", "identity": "s0"}])
@@ -387,7 +415,7 @@ impl Case {
             "object-sets-{}",
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        analyze(&request_over(
+        let program = request_over(
             &ws,
             unit,
             &self.model(),
@@ -396,7 +424,18 @@ impl Case {
                 "initial_states": initial,
                 "universes": [{"authority": "test", "identity": "u0"}],
                 "proof_bounds": []}}),
-        ))
+        );
+        match from {
+            Subject::Program => analyze(&program),
+            Subject::Package => {
+                let document: Json =
+                    serde_json::from_slice(&std::fs::read(&program).expect("the request"))
+                        .expect("request JSON");
+                let (selected, _) = package_selection(&ws, &document["request"]);
+                let selected = json!({"format": "native-analyze/1", "request": selected});
+                analyze(&ws.write("analyze-package.json", selected.to_string().as_bytes()))
+            }
+        }
     }
 
     /// The probes of this case: one per bound `0..=n` over a non-empty set,
@@ -410,7 +449,14 @@ impl Case {
     }
 }
 
+/// What a request names its unit by.
 #[derive(Clone, Copy)]
+enum Subject {
+    Program,
+    Package,
+}
+
+#[derive(Clone, Copy, Debug)]
 enum Route {
     Temporal,
     Liveness,
@@ -554,6 +600,11 @@ fn assert_clean(wrong: Vec<String>) {
 }
 
 fn check_route(route: Route, cases: &[Case]) {
+    assert_clean(route_findings(Subject::Program, route, cases));
+}
+
+/// What is wrong with `route` over `cases`, the unit given as `from` says.
+fn route_findings(from: Subject, route: Route, cases: &[Case]) -> Vec<String> {
     let mut wrong = Vec::new();
     for case in cases {
         let mut probes = case.probes();
@@ -577,15 +628,18 @@ fn check_route(route: Route, cases: &[Case]) {
             .iter()
             .map(|(i, _)| route.item(&format!("C{i}")))
             .collect();
-        let document = case.analyze(&route.unit(&claims), items).document();
+        let document = case
+            .analyze_from(from, &route.unit(&claims), items)
+            .document();
         wrong.extend(
             probes
                 .iter()
                 .enumerate()
-                .filter_map(|(at, (i, _))| judge(case, *i, &document, at)),
+                .filter_map(|(at, (i, _))| judge(case, *i, &document, at))
+                .map(|finding| format!("{route:?} {finding}")),
         );
     }
-    assert_clean(wrong);
+    wrong
 }
 
 #[derive(Clone, Copy)]
@@ -597,6 +651,11 @@ enum Probabilistic {
 /// The probabilistic routes list every binding they decided: the exact
 /// route in its basis, the statistical one in its tests.
 fn check_probabilistic(route: Probabilistic, cases: &[Case]) {
+    assert_clean(probabilistic_findings(Subject::Program, route, cases));
+}
+
+/// What is wrong with `route` over `cases`, the unit given as `from` says.
+fn probabilistic_findings(from: Subject, route: Probabilistic, cases: &[Case]) -> Vec<String> {
     let mut wrong = Vec::new();
     for case in cases {
         let n = case.instances().len();
@@ -635,7 +694,7 @@ fn check_probabilistic(route: Probabilistic, cases: &[Case]) {
                 )
             }
         };
-        let document = case.analyze(&unit, vec![item]).document();
+        let document = case.analyze_from(from, &unit, vec![item]).document();
         let Expect::Instances(expected) = case.expect else {
             wrong.extend(judge(case, 0, &document, 0));
             continue;
@@ -658,13 +717,14 @@ fn check_probabilistic(route: Probabilistic, cases: &[Case]) {
             .collect();
         if listed != expected {
             wrong.push(format!(
-                "{}: expected {expected:?}, listed {listed:?}, item {}",
+                "{}: expected {expected:?}, listed {listed:?}, item {} {}",
                 case.name,
-                short(item)
+                short(item),
+                short(&document["diagnostics"])
             ));
         }
     }
-    assert_clean(wrong);
+    wrong
 }
 
 /// Global protocol conformance over a protocol whose first send admits a
@@ -2012,4 +2072,91 @@ fn smt_temporal_refuses_requires_bound_before_no_initial_state() {
 #[test]
 fn smt_temporal_names_a_missing_universe_before_a_conflict() {
     check_smt_temporal(&[(CONFLICT_NO_UNIVERSE, Some("RequiresBound"))]);
+}
+
+#[trace("TC-520", "FR-125-AC-7", "FR-125-AC-8", "FR-125-AC-13")]
+#[trace("TC-520", "FR-125-AC-23")]
+#[test]
+fn package_temporal_matches_the_source_route() {
+    let wrong = [INSTANCES, CAUSES, &[CONFLICT_NO_UNIVERSE]]
+        .into_iter()
+        .flat_map(|cases| route_findings(Subject::Package, Route::Temporal, cases))
+        .collect();
+    assert_clean(wrong);
+}
+
+#[trace("TC-520", "FR-125-AC-7", "FR-125-AC-8", "FR-125-AC-13")]
+#[trace("TC-520", "FR-125-AC-23")]
+#[test]
+fn package_liveness_matches_the_source_route() {
+    let mut wrong = route_findings(Subject::Package, Route::Liveness, INSTANCES);
+    for cases in [CAUSES, &[CONFLICT_NO_UNIVERSE]] {
+        wrong.extend(route_findings(
+            Subject::Package,
+            Route::LivenessOrder,
+            cases,
+        ));
+    }
+    assert_clean(wrong);
+}
+
+#[trace("TC-520", "FR-125-AC-7", "FR-125-AC-8", "FR-125-AC-13")]
+#[trace("TC-520", "FR-125-AC-23")]
+#[test]
+fn package_state_graph_matches_the_source_route() {
+    let wrong = [INSTANCES, CAUSES, &[CONFLICT_NO_UNIVERSE]]
+        .into_iter()
+        .flat_map(|cases| route_findings(Subject::Package, Route::StateGraph, cases))
+        .collect();
+    assert_clean(wrong);
+}
+
+#[trace("TC-3219", "FR-125-AC-19", "FR-125-AC-21", "FR-940-AC-17")]
+#[test]
+fn package_hyper_matches_the_source_route() {
+    let causes: &[Case] = &[
+        EMPTY_UNIVERSE,
+        ONLY_UNADMITTED,
+        NO_INITIAL,
+        EMPTY_UNIVERSE_NO_INITIAL,
+        NO_UNIVERSE,
+        CONFLICT_NO_UNIVERSE,
+    ];
+    let sets: [&[Case]; 5] = [
+        &[UNADMITTED_KEY],
+        &[SUBTYPE_ONLY],
+        &[UNADMITTED_ACROSS],
+        &[TWO_POPULATIONS],
+        causes,
+    ];
+    let mut wrong = Vec::new();
+    for route in [Route::ForallForall, Route::ForallExists] {
+        for cases in sets {
+            wrong.extend(route_findings(Subject::Package, route, cases));
+        }
+    }
+    assert_clean(wrong);
+}
+
+#[trace("TC-520", "FR-125-AC-8", "FR-125-AC-13")]
+#[trace("TC-3241", "FR-203-AC-34")]
+#[test]
+fn package_exact_probabilistic_matches_the_source_route() {
+    let causes: &[Case] = &[
+        EMPTY_UNIVERSE,
+        ONLY_UNADMITTED,
+        NO_INITIAL,
+        NO_UNIVERSE,
+        CONFLICT,
+    ];
+    let mut wrong = Vec::new();
+    let sets: [&[Case]; 2] = [&[UNADMITTED_KEY], causes];
+    for cases in sets {
+        wrong.extend(probabilistic_findings(
+            Subject::Package,
+            Probabilistic::Exact,
+            cases,
+        ));
+    }
+    assert_clean(wrong);
 }
