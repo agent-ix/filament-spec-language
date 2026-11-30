@@ -171,19 +171,19 @@ fn steps_tied() -> World {
 fn steps_late_activation() -> World {
     let body = format!(
         "{}\
-         pre Arm using v on M::Call::arm {{ self.phase = 1 and self.x >= 1 ms }}\n\
-         post Armed using v on M::Call::arm {{ self.phase = 0 }}\n\
+         pre Arm using v on M::Call::arm {{ self.phase = 0 and self.x >= 1 ms }}\n\
+         post Armed using v on M::Call::arm {{ self.phase = 1 }}\n\
          delay M::Call::arm ~ discrete {{ 1 ms: 1 }};\n\
-         pre Send using v on M::Call::send {{ self.phase = 0 and self.x >= 2 ms }}\n\
-         post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
+         pre Send using v on M::Call::send {{ self.phase = 1 and self.x >= 2 ms }}\n\
+         post Sent using v on M::Call::send {{ self.phase = 2 }}\n\
          delay M::Call::send ~ discrete {{ 2 ms: 1 }};\n\
-         pre Reply using v on M::Call::reply {{ self.phase = 1 }}\n\
-         post Replied using v on M::Call::reply {{ self.phase = 2 }}\n\
+         pre Reply using v on M::Call::reply {{ self.phase = 2 }}\n\
+         post Replied using v on M::Call::reply {{ self.phase = 3 }}\n\
          delay M::Call::reply ~ discrete {{ 0 ms: 1 }};\n\
          workload All on M {{ weight Call::arm = 1; weight Call::send = 1; weight Call::reply = 1; }}\n\
          probabilistic LateActivation using ev on M over (c: M::Call) under All \
-           on each (q: M::Call) when (q.phase = 0) {{ probability >= 0.5 [ steps from \
-           holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 1 ] }}\n",
+           on each (q: M::Call) when (q.phase = 1) {{ probability >= 0.5 [ steps from \
+           holds(c.phase = 1) until holds(c.phase = 3) within 5 ms <= 1 ] }}\n",
         timed_world::DENSE,
     );
     timed_world::world_holding(
@@ -197,7 +197,7 @@ fn steps_late_activation() -> World {
         ),
         PROFILES,
         &body,
-        &json!({"phase": {"integer": "1"}}),
+        &json!({}),
     )
 }
 
