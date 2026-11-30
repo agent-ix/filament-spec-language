@@ -571,8 +571,8 @@ impl<'a> Run<'_, 'a> {
             }
             let mut here: Vec<ModelTransition> = expansion
                 .successors
-                .into_iter()
-                .map(|(transition, _)| transition)
+                .iter()
+                .map(|(transition, _)| transition.clone())
                 .collect();
             here.sort();
             here.dedup();

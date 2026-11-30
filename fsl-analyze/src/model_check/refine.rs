@@ -136,6 +136,8 @@ struct UndeterminedContract<'a> {
 struct Node {
     state: ModelSimState,
     position: RefinementPosition,
+    /// Model candidate keys in the position's canonical candidate order.
+    abstract_keys: Vec<Vec<u8>>,
     depth: usize,
     parent: Option<(usize, ModelStep)>,
     initial_index: usize,
@@ -2210,6 +2212,7 @@ impl Run<'_, '_> {
                 Node {
                     state: state.clone(),
                     position,
+                    abstract_keys: Vec::new(),
                     depth: 0,
                     parent: None,
                     initial_index: index,
@@ -2506,11 +2509,37 @@ impl Run<'_, '_> {
             });
             let initial_index = self.nodes[at].initial_index;
             let (position, taken) = self.judge(verdict, Some(at), step.clone(), initial_index)?;
+            let abstract_keys = if self.abstract_protocol.is_none() {
+                match &taken {
+                    Taken::CandidateSteps(steps) => {
+                        let mut keys = vec![Vec::new(); position.abstract_states.len()];
+                        for step in steps {
+                            if let Some(key) = keys.get_mut(step.post_candidate) {
+                                *key = step.post_state.clone();
+                            }
+                        }
+                        if keys.iter().all(|key| !key.is_empty()) {
+                            keys
+                        } else {
+                            Vec::new()
+                        }
+                    }
+                    Taken::Stutter
+                        if position.abstract_states.len() == self.nodes[at].abstract_keys.len() =>
+                    {
+                        self.nodes[at].abstract_keys.clone()
+                    }
+                    _ => Vec::new(),
+                }
+            } else {
+                Vec::new()
+            };
             let post = self.create(
                 key,
                 Node {
                     state,
                     position,
+                    abstract_keys,
                     depth: depth.saturating_add(1),
                     parent: step.map(|step| (at, step)),
                     initial_index,
@@ -2643,7 +2672,7 @@ impl Run<'_, '_> {
 
     /// The index of the product state of `node`: the one with its key if it
     /// exists, else the new one.
-    fn create(&mut self, key: Vec<u8>, node: Node) -> Result<usize, End> {
+    fn create(&mut self, key: Vec<u8>, mut node: Node) -> Result<usize, End> {
         let history = Self::encoding(node.position.history.key(self.concrete))?;
         let mut candidates = if let Some(protocol) = self.abstract_protocol {
             let mut candidates = Vec::with_capacity(node.position.abstract_protocol_states.len());
@@ -2652,11 +2681,13 @@ impl Run<'_, '_> {
             }
             candidates
         } else {
-            let mut candidates = Vec::with_capacity(node.position.abstract_states.len());
-            for candidate in &node.position.abstract_states {
-                candidates.push(Self::encoding(self.abstract_system.state_key_of(candidate))?.0);
+            if node.abstract_keys.is_empty() {
+                for candidate in &node.position.abstract_states {
+                    node.abstract_keys
+                        .push(Self::encoding(self.abstract_system.state_key_of(candidate))?.0);
+                }
             }
-            candidates
+            node.abstract_keys.clone()
         };
         candidates.sort();
         let product = (key, history, candidates);
@@ -2689,19 +2720,24 @@ impl Run<'_, '_> {
                 .map_err(encodes)?
                 .0;
             let concrete = fsl_eval::simulation::StateKey::from_canonical_bytes(concrete_bytes);
-            let abstract_states = node
-                .position
-                .abstract_states
-                .iter()
-                .map(|state| {
-                    self.abstract_system
-                        .state_key_of(state)
-                        .map(|(bytes, _)| {
-                            fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
-                        })
-                        .map_err(encodes)
-                })
-                .collect::<Result<_, _>>()?;
+            let abstract_states = if self.abstract_protocol.is_some() {
+                node.position
+                    .abstract_states
+                    .iter()
+                    .map(|state| {
+                        self.abstract_system
+                            .state_key_of(state)
+                            .map(|(_, key)| key)
+                            .map_err(encodes)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+            } else {
+                node.abstract_keys
+                    .iter()
+                    .cloned()
+                    .map(fsl_eval::simulation::StateKey::from_canonical_bytes)
+                    .collect()
+            };
             let history = node.position.history.key(self.concrete).map_err(encodes)?;
             positions.push(CertifiedPosition {
                 concrete,
@@ -2840,11 +2876,8 @@ impl Run<'_, '_> {
                 node.position
                     .abstract_states
                     .iter()
-                    .map(|candidate| {
-                        let (key, _) =
-                            Self::encoding(self.abstract_system.state_key_of(candidate))?;
-                        Ok((key, candidate.clone(), None))
-                    })
+                    .zip(&node.abstract_keys)
+                    .map(|(candidate, key)| Ok((key.clone(), candidate.clone(), None)))
                     .collect::<Result<Vec<_>, End>>()?
             };
             for (ordinal, (key, candidate, protocol_candidate)) in

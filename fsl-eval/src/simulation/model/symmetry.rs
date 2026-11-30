@@ -26,6 +26,52 @@ use super::{identity_limits, ModelSimState, ModelSystem, BROKEN};
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::reduction::{Permutation, SymmetryGroup};
 
+#[derive(Default)]
+pub(super) struct PreparedGroups(std::sync::Mutex<Vec<std::sync::Arc<PreparedGroup>>>);
+
+struct PreparedGroup {
+    group: SymmetryGroup,
+    classes: Vec<PreparedClass>,
+}
+
+struct PreparedClass {
+    universes: Vec<UniverseId>,
+    placeholder: Enc,
+}
+
+impl ModelSystem<'_> {
+    fn prepared_group(
+        &self,
+        group: &SymmetryGroup,
+    ) -> Result<std::sync::Arc<PreparedGroup>, ExpansionStop> {
+        let mut groups = self.symmetry_groups.0.lock().expect("symmetry groups lock");
+        if let Some(prepared) = groups.iter().find(|prepared| prepared.group == *group) {
+            return Ok(prepared.clone());
+        }
+        let limits = Limits::new(identity_limits().input_bytes);
+        let classes = group
+            .classes
+            .iter()
+            .map(|class| {
+                let text = declaration_text(&class.population, limits).map_err(|_| stop(BROKEN))?;
+                Ok(PreparedClass {
+                    universes: self.universes_of(&class.population),
+                    placeholder: Enc::Object(vec![
+                        ("type", Enc::text("symmetric")),
+                        ("population", Enc::text(text)),
+                    ]),
+                })
+            })
+            .collect::<Result<Vec<_>, ExpansionStop>>()?;
+        let prepared = std::sync::Arc::new(PreparedGroup {
+            group: group.clone(),
+            classes,
+        });
+        groups.push(prepared.clone());
+        Ok(prepared)
+    }
+}
+
 /// Where a permutation's keys live: each moved population's universes and
 /// its key map.
 struct Renaming<'p> {
@@ -363,28 +409,20 @@ impl ModelSystem<'_> {
         let mut permutation = Permutation::identity();
         if !group.is_trivial() {
             let limits = Limits::new(identity_limits().input_bytes);
-            let mut placeholders: Vec<(Vec<UniverseId>, &DeclarationKey, &[String], Enc)> =
-                Vec::new();
-            for class in &group.classes {
-                let text = declaration_text(&class.population, limits).map_err(|_| stop(BROKEN))?;
-                placeholders.push((
-                    self.universes_of(&class.population),
-                    &class.population,
-                    &class.keys,
-                    Enc::Object(vec![
-                        ("type", Enc::text("symmetric")),
-                        ("population", Enc::text(text)),
-                    ]),
-                ));
-            }
+            let prepared = self.prepared_group(group)?;
             let placeholder = |reference: &ObjectReference| {
-                placeholders
+                prepared
+                    .classes
                     .iter()
-                    .find(|(universes, _, keys, _)| {
-                        universes.contains(reference.universe())
-                            && keys.iter().any(|key| key == reference.object().as_str())
+                    .zip(&prepared.group.classes)
+                    .find(|(prepared, class)| {
+                        prepared.universes.contains(reference.universe())
+                            && class
+                                .keys
+                                .iter()
+                                .any(|key| key == reference.object().as_str())
                     })
-                    .map(|(_, _, _, enc)| enc.clone())
+                    .map(|(prepared, _)| prepared.placeholder.clone())
             };
             for class in &group.classes {
                 let objects = state.state().populations.get(&class.population);
@@ -548,6 +586,42 @@ mod tests {
             assert!(
                 shares_canonical_key,
                 "permutation {images:?} of distinct values must share one representative",
+            );
+        }
+    }
+
+    #[trace("FR-152-AC-2")]
+    #[test]
+    fn prepared_symmetry_metadata_is_shared_and_distinguishes_stabilisers() {
+        let (world, group) = fixture();
+        let system = world.system();
+        let state = distinct_state(&system, &group);
+        let subgroup = group.stabiliser(&group.classes[0].population, "a");
+        let prepared = system.prepared_group(&group).expect("prepares");
+        assert!(std::sync::Arc::ptr_eq(
+            &prepared,
+            &system.prepared_group(&group).expect("reuses")
+        ));
+        assert!(!std::sync::Arc::ptr_eq(
+            &prepared,
+            &system.prepared_group(&subgroup).expect("another group")
+        ));
+        for selected in [&group, &subgroup, &group] {
+            let (actual, permutation) = system
+                .canonicalise(&state, selected)
+                .expect("canonicalises after cache warming");
+            let fresh = world.system();
+            let (expected, expected_permutation) = fresh
+                .canonicalise(&state, selected)
+                .expect("fresh canonicalisation");
+            assert_eq!(permutation, expected_permutation);
+            assert_eq!(
+                system
+                    .state_key(&actual, fsl_foundation::IdentityLimits::default())
+                    .expect("actual key"),
+                fresh
+                    .state_key(&expected, fsl_foundation::IdentityLimits::default())
+                    .expect("expected key")
             );
         }
     }

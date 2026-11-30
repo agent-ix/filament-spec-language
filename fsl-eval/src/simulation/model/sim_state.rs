@@ -3,7 +3,7 @@
 //! private to this module, so the one way to write a state's populations,
 //! `ModelSimState::state_mut`, is the one that drops the memo.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_semantics::model::observation::SelectedAnchor;
@@ -20,7 +20,13 @@ pub struct ModelSimState {
     provenance: ModelStateProvenance,
     /// The canonical key of `state`, shared with the clones that hold the same
     /// `state`.
-    canonical_key: Arc<OnceLock<Arc<StateKey>>>,
+    canonical_key: Arc<KeyMemo>,
+}
+
+#[derive(Default)]
+struct KeyMemo {
+    key: OnceLock<Arc<StateKey>>,
+    encoding: Mutex<()>,
 }
 
 impl std::fmt::Debug for ModelSimState {
@@ -112,11 +118,23 @@ impl ModelSimState {
         &self,
         encode: impl FnOnce(&ModelState) -> Result<StateKey, E>,
     ) -> Result<&StateKey, E> {
-        if let Some(key) = self.canonical_key.get() {
+        if let Some(key) = self.canonical_key.key.get() {
+            return Ok(key.as_ref());
+        }
+        let _encoding = self
+            .canonical_key
+            .encoding
+            .lock()
+            .expect("state key memo lock");
+        if let Some(key) = self.canonical_key.key.get() {
             return Ok(key.as_ref());
         }
         let key = encode(&self.state)?;
-        Ok(self.canonical_key.get_or_init(|| Arc::new(key)).as_ref())
+        Ok(self
+            .canonical_key
+            .key
+            .get_or_init(|| Arc::new(key))
+            .as_ref())
     }
 
     /// Whether this state and `other` hold one key memo.

@@ -13,7 +13,7 @@ use quire_canonical::Encode;
 use crate::simulation::expansion::{Expansion, ExpansionStop, StateFindings};
 use crate::simulation::footprint::Footprint;
 use crate::simulation::frontier::{Frontier, Limit};
-use crate::simulation::key::StateKey;
+use crate::simulation::key::{EncodingRefusal, StateKey};
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
 use crate::simulation::order::{expand, sort_initial, Expanded};
 use crate::simulation::reduction::{
@@ -74,6 +74,31 @@ pub trait TransitionSystem {
     /// the same state to the engine exactly when their encoded key bytes are
     /// equal.
     fn key(&self, state: &Self::State) -> Self::Key;
+
+    /// The canonical bytes of [`Self::key`], reusing an immutable identity
+    /// when the system already holds it.
+    ///
+    /// # Errors
+    /// An identity with no canonical encoding or beyond the caller's byte bound.
+    fn encoded_state_key(
+        &self,
+        state: &Self::State,
+        identity: IdentityLimits,
+    ) -> Result<StateKey, EncodingRefusal> {
+        crate::simulation::key::canonical_state_key(&self.key(state), identity)
+    }
+
+    /// Canonical transition-order bytes under the caller's byte bound.
+    ///
+    /// # Errors
+    /// An identity with no canonical encoding or beyond the caller's byte bound.
+    fn encoded_transition_key(
+        &self,
+        transition: &Self::TransitionId,
+        identity: IdentityLimits,
+    ) -> Result<Vec<u8>, EncodingRefusal> {
+        crate::simulation::key::canonical_bytes(transition, identity)
+    }
 
     /// Expand `state`: its enabled transitions and its findings, or a stop.
     /// The engine calls this once per expanded state and orders the

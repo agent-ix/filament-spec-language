@@ -5,7 +5,7 @@
 
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::explore::TransitionSystem;
-use crate::simulation::key::{canonical_bytes, canonical_state_key, EncodingRefusal, StateKey};
+use crate::simulation::key::{EncodingRefusal, StateKey};
 use fsl_foundation::IdentityLimits;
 
 /// One initial state, keyed before admission.
@@ -36,7 +36,7 @@ pub(crate) fn sort_initial<S: TransitionSystem>(
     let mut items: Vec<InitialState<S::State>> = states
         .into_iter()
         .map(|state| -> Result<InitialState<S::State>, EncodingRefusal> {
-            let key = canonical_state_key(&system.key(&state), identity)?;
+            let key = system.encoded_state_key(&state, identity)?;
             Ok(InitialState { state, key })
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -96,8 +96,8 @@ pub(crate) fn expand<S: TransitionSystem>(
         .successors
         .into_iter()
         .map(|(transition, next)| -> Result<_, EncodingRefusal> {
-            let transition_bytes = canonical_bytes(&transition, identity)?;
-            let key = canonical_state_key(&system.key(&next), identity)?;
+            let transition_bytes = system.encoded_transition_key(&transition, identity)?;
+            let key = system.encoded_state_key(&next, identity)?;
             Ok((
                 transition_bytes,
                 OrderedSuccessor {

@@ -2098,11 +2098,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                     })??;
                     &canonical
                 };
-                let key = quire_canonical::to_vec(
-                    &self.key(keyed),
-                    quire_canonical::Limits::new(identity.input_bytes),
-                )
-                .map_err(|error| {
+                let key = self.encoded_key(keyed, identity).map_err(|error| {
                     self.record(Halt::Refusal(ModelCheckRefusal::Encoding(
                         EncodingRefusal::of(&error, identity),
                     )))

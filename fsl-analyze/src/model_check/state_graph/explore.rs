@@ -93,16 +93,21 @@ impl Initial {
             system.initial_for_check_with_symmetry(max_states, symmetry),
             max_states,
             |_, start| {
-                let (state, _) = system
-                    .canonicalise(&start, symmetry)
-                    .map_err(Keying::Stop)?;
+                if retain_starts {
+                    starts.push(start.clone());
+                }
+                let state = if symmetry.is_trivial() {
+                    start
+                } else {
+                    system
+                        .canonicalise(&start, symmetry)
+                        .map_err(Keying::Stop)?
+                        .0
+                };
                 let (key, _) = system
                     .state_key(&state, fsl_foundation::IdentityLimits::default())
                     .map_err(|refused| Keying::Refused(refused.into()))?;
                 keys.push(key.clone());
-                if retain_starts {
-                    starts.push(start);
-                }
                 Ok((key, state))
             },
         );
@@ -471,10 +476,14 @@ impl Exploration<'_, '_, '_> {
         }
         let mut successors = Vec::with_capacity(expansion.successors.len());
         for (transition, state) in expansion.successors {
-            let order = self.system.transition_key(&transition)?;
-            let (state, permutation) = match self.system.canonicalise(&state, self.symmetry) {
-                Ok(canonical) => canonical,
-                Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
+            let order = self.system.shared_transition_key(&transition)?;
+            let (state, permutation) = if self.symmetry.is_trivial() {
+                (state, fsl_eval::simulation::Permutation::identity())
+            } else {
+                match self.system.canonicalise(&state, self.symmetry) {
+                    Ok(canonical) => canonical,
+                    Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
+                }
             };
             let (key, _) = self
                 .system
