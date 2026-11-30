@@ -1313,7 +1313,7 @@ fn strongly_connected(
 /// `UnsupportedClaimForm` for a state with no formula control; the
 /// monitor's refusal; the rank or key ceiling; the fair profile's or the
 /// records' refusal; or the cancellation cause.
-#[implements("FR-201-AC-48")]
+#[implements("FR-201-AC-48", "FR-203-AC-39")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn bounded_proof_document(
     system: &ModelSystem<'_>,

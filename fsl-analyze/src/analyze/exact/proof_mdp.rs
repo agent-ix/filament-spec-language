@@ -49,7 +49,13 @@ struct Mode {
 /// `Unsupported` outside the profile or where no progress order exists;
 /// `MalformedMember("values")` for rows that do not cover the stopped graph
 /// or do not meet its equations; and as the graph build.
-#[implements("FR-201-AC-39", "FR-201-AC-42", "FR-1041-AC-3")]
+#[implements(
+    "FR-201-AC-39",
+    "FR-201-AC-42",
+    "FR-1041-AC-3",
+    "FR-203-AC-38",
+    "FR-203-AC-39"
+)]
 pub(super) fn construct(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -647,7 +653,7 @@ struct FairState {
 /// constraint enabled somewhere in it, has an action taken inside it; a
 /// strong constraint left untaken splits the component without its enabled
 /// states, and a weak one rejects it.
-#[implements("FR-1041-AC-3", "FR-200-AC-5")]
+#[implements("FR-1041-AC-3", "FR-200-AC-5", "FR-203-AC-38", "FR-203-AC-39")]
 fn fair_zero_states(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
