@@ -27,6 +27,7 @@ pub use check::{
     CheckedBody, CheckedExpression, CheckedNode, FormedUnits, FslCheckedGraph as CheckedGraph,
 };
 pub use check::{RewardEvaluationFailure, RewardEvaluator};
+pub use check::evaluator;
 pub mod family;
 pub mod library;
 pub mod model;
