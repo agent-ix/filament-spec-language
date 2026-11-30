@@ -433,14 +433,94 @@ pub(super) fn graph(
     Ok((built, reading.capture.unwrap_or_default()))
 }
 
-/// The keys of the graph's target states, ascending.
-pub(super) fn targets(graph: &Graph) -> Vec<ProbabilityProductKey> {
-    graph
-        .states
-        .iter()
-        .filter(|(_, node)| node.terminal == Some(true))
-        .map(|(label, _)| key(label))
-        .collect()
+/// The keys of the graph's target states, ascending: one unit for each graph
+/// state taken up and each retained key's bytes and inline size charged
+/// before the copy is made (FR-203-AC-38, FR-203-AC-39).
+#[implements("FR-203-AC-38", "FR-203-AC-39")]
+pub(super) fn charged_targets(
+    graph: &Graph,
+    cx: &mut Cx<'_>,
+) -> Result<Vec<ProbabilityProductKey>, ProbabilityDocumentError> {
+    let mut targets = Vec::new();
+    for (label, node) in &graph.states {
+        cx.tick()?;
+        if node.terminal == Some(true) {
+            cx.charge(std::mem::size_of::<ProbabilityProductKey>().saturating_add(label.len()))?;
+            targets.push(key(label));
+        }
+    }
+    Ok(targets)
+}
+
+/// The ranking entries of `ranks`, ascending: one unit for each rank taken up
+/// and each retained entry charged before it is made.
+#[implements("FR-203-AC-38", "FR-203-AC-39")]
+pub(super) fn charged_ranking(
+    ranks: impl IntoIterator<Item = (Vec<u8>, u64)>,
+    cx: &mut Cx<'_>,
+) -> Result<Vec<(ProbabilityProductKey, u64)>, ProbabilityDocumentError> {
+    let mut ranking = Vec::new();
+    for (label, rank) in ranks {
+        cx.tick()?;
+        cx.charge(std::mem::size_of::<(ProbabilityProductKey, u64)>().saturating_add(label.len()))?;
+        ranking.push((key(&label), rank));
+    }
+    Ok(ranking)
+}
+
+/// A copy of each of `rows`: one unit for each row taken up and each retained
+/// row's key bytes and inline size charged before it is copied. A value's
+/// rational was charged when the row was admitted.
+#[implements("FR-203-AC-38", "FR-203-AC-39")]
+pub(super) fn charged_rows<'r>(
+    rows: impl IntoIterator<Item = &'r ExactProbabilityValue>,
+    cx: &mut Cx<'_>,
+) -> Result<Vec<ExactProbabilityValue>, ProbabilityDocumentError> {
+    let mut copied = Vec::new();
+    for row in rows {
+        cx.tick()?;
+        cx.charge(
+            std::mem::size_of::<ExactProbabilityValue>().saturating_add(row.state.as_bytes().len()),
+        )?;
+        copied.push(row.clone());
+    }
+    Ok(copied)
+}
+
+/// The members a certificate document retains from one assembly pass.
+pub(super) struct Retained {
+    pub(super) targets: Vec<ProbabilityProductKey>,
+    pub(super) failures: Vec<ProbabilityProductKey>,
+    pub(super) values: Vec<ExactProbabilityValue>,
+    pub(super) ranking: Vec<(ProbabilityProductKey, u64)>,
+}
+
+/// The targets, failures, value rows and ranking one assembly pass retains,
+/// each charged as [`charged_targets`], [`charged_rows`] and
+/// [`charged_ranking`] charge theirs; each failure key is one unit and its
+/// bytes and inline size.
+#[implements("FR-203-AC-38", "FR-203-AC-39")]
+pub(super) fn charged_members<'r>(
+    graph: &Graph,
+    failures: &[Vec<u8>],
+    rows: impl IntoIterator<Item = &'r ExactProbabilityValue>,
+    ranks: impl IntoIterator<Item = (Vec<u8>, u64)>,
+    cx: &mut Cx<'_>,
+) -> Result<Retained, ProbabilityDocumentError> {
+    let values = charged_rows(rows, cx)?;
+    let targets = charged_targets(graph, cx)?;
+    let mut retained = Vec::new();
+    for label in failures {
+        cx.tick()?;
+        cx.charge(std::mem::size_of::<ProbabilityProductKey>().saturating_add(label.len()))?;
+        retained.push(key(label));
+    }
+    Ok(Retained {
+        targets,
+        failures: retained,
+        values,
+        ranking: charged_ranking(ranks, cx)?,
+    })
 }
 
 /// A stopped subject graph and the members its profile reads from it.
@@ -479,8 +559,9 @@ fn unbounded_base(
     document(claim, item, certificate, subject, chain, cx)
 }
 
-/// The base document of `subject`: its targets, rows, ranks and objective.
-#[implements("FR-201-AC-11")]
+/// The base document of `subject`: its targets, rows, ranks and objective,
+/// each retained entry charged by FR-203 "Certificate-production charges".
+#[implements("FR-201-AC-11", "FR-203-AC-38", "FR-203-AC-39")]
 fn document(
     claim: &CheckedProbabilisticClaim,
     item: &ObligationIdentity,
@@ -501,36 +582,36 @@ fn document(
         }
         None => heights(&subject.graph, cx)?,
     };
-    let values = if chain && subject.event.is_some() {
-        violated_values(&subject.graph, certificate, claim_bound(claim)?, cx)?
+    // An `eventually`, `until`, `always` or reward graph stops at its decided
+    // states, so rows held only past them are dropped.
+    let stopped = matches!(
+        claim.form,
+        ProbForm::Reach { .. } | ProbForm::ExpectedReward { .. }
+    );
+    let mut values = Vec::new();
+    let rows: Vec<&ExactProbabilityValue> = if chain && subject.event.is_some() {
+        values = violated_values(&subject.graph, certificate, claim_bound(claim)?, cx)?;
+        Vec::new()
     } else {
-        // An `eventually`, `until`, `always` or reward graph stops at its
-        // decided states, so rows held only past them are dropped.
-        let stopped = matches!(
-            claim.form,
-            ProbForm::Reach { .. } | ProbForm::ExpectedReward { .. }
-        );
         certificate
             .values
             .iter()
             .filter(|row| !stopped || subject.graph.states.contains_key(row.state.as_bytes()))
-            .cloned()
             .collect()
     };
+    let retained = charged_members(&subject.graph, &subject.failures, rows, ranks, cx)?;
+    values.extend(retained.values);
     Ok(ProbabilityCertificateDocument {
         cyclic_dtmc: chain,
         identity: item.clone(),
-        targets: targets(&subject.graph),
+        targets: retained.targets,
         event: subject.event,
-        failures: subject.failures.iter().map(|label| key(label)).collect(),
+        failures: retained.failures,
         reward: subject.reward,
         optimization: subject.optimization,
         timed: None,
         values,
-        ranking: ranks
-            .into_iter()
-            .map(|(label, rank)| (key(&label), rank))
-            .collect(),
+        ranking: retained.ranking,
         policy: None,
     })
 }
@@ -592,6 +673,7 @@ fn heights(
 /// The claim's own quantity for a violated quantity `v`: `1 - v` for a
 /// `>= θ` claim and `v` for a `<= θ` one, over exactly the graph's rows
 /// (FR-201 "cyclic until and always").
+#[implements("FR-203-AC-38", "FR-203-AC-39")]
 pub(super) fn violated_values(
     graph: &Graph,
     certificate: &ExactProbabilityCertificate,
@@ -616,6 +698,9 @@ pub(super) fn violated_values(
             }
             Bound::AtMost(_) => row.value.clone(),
         };
+        cx.charge(
+            std::mem::size_of::<ExactProbabilityValue>().saturating_add(row.state.as_bytes().len()),
+        )?;
         values.push(ExactProbabilityValue {
             state: row.state.clone(),
             value,
@@ -1304,6 +1389,38 @@ fn strongly_connected(
     Ok(parts)
 }
 
+/// Retain one bounded product state's ranking entry, and its target copy when
+/// it is accepted: one unit for the state, then each copy's key bytes and
+/// inline size, charged before the copy is made.
+#[implements("FR-203-AC-38", "FR-203-AC-39")]
+fn retain_bounded_state(
+    cx: &mut Cx<'_>,
+    label: ProbabilityProductKey,
+    rank: u64,
+    accepted: bool,
+    targets: &mut Vec<ProbabilityProductKey>,
+    ranking: &mut Vec<(ProbabilityProductKey, u64)>,
+) -> Result<(), ProbabilityDocumentError> {
+    cx.tick()?;
+    cx.charge(
+        label
+            .as_bytes()
+            .len()
+            .saturating_add(std::mem::size_of::<(ProbabilityProductKey, u64)>()),
+    )?;
+    if accepted {
+        cx.charge(
+            label
+                .as_bytes()
+                .len()
+                .saturating_add(std::mem::size_of::<ProbabilityProductKey>()),
+        )?;
+        targets.push(label.clone());
+    }
+    ranking.push((label, rank));
+    Ok(())
+}
+
 /// The producer's bounded formula document, read from its own product and
 /// monitor (FR-201, FR-338): every product state's row key, the accepting
 /// decided states as targets, each running state's monitor rank and 0 at a
@@ -1313,7 +1430,7 @@ fn strongly_connected(
 /// `UnsupportedClaimForm` for a state with no formula control; the
 /// monitor's refusal; the rank or key ceiling; the fair profile's or the
 /// records' refusal; or the cancellation cause.
-#[implements("FR-201-AC-48", "FR-203-AC-39")]
+#[implements("FR-201-AC-48", "FR-203-AC-38", "FR-203-AC-39")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn bounded_proof_document(
     system: &ModelSystem<'_>,
@@ -1345,9 +1462,9 @@ pub(super) fn bounded_proof_document(
     let mut targets = Vec::new();
     let mut ranking = Vec::with_capacity(product.states.len());
     for state in &product.states {
-        // The rows are read from the product EN-5 already built and charged;
-        // reading them charges no further work (FR-203-AC-29), as the
-        // checker-side writer this replaces did not.
+        // Each product state is taken up once for the document (one unit,
+        // FR-203-AC-38, in `retain_bounded_state`); building the product was
+        // charged by its owner.
         poll(cancel)?;
         let (rank, accepted) = match state.monitor {
             Some(MonitorState::Formula(FormulaState::Running(running))) => (
@@ -1365,19 +1482,11 @@ pub(super) fn bounded_proof_document(
             return Err(rank_limit(rank));
         }
         let label = super::bounded_product_key(state, binding, monitor, io, cancel)?;
-        cx.charge(
-            label
-                .as_bytes()
-                .len()
-                .saturating_add(std::mem::size_of::<(ProbabilityProductKey, u64)>()),
-        )?;
-        if accepted {
-            targets.push(label.clone());
-        }
-        ranking.push((label, rank));
+        retain_bounded_state(&mut cx, label, rank, accepted, &mut targets, &mut ranking)?;
     }
     targets.sort();
     ranking.sort();
+    let values = charged_rows(&certificate.values, &mut cx)?;
     Ok(assemble_probability_proof_document(
         ProbabilityCertificateDocument {
             cyclic_dtmc: false,
@@ -1388,7 +1497,7 @@ pub(super) fn bounded_proof_document(
             reward: None,
             optimization: claim_optimization(&claim.scheduler, bound),
             timed: None,
-            values: certificate.values.clone(),
+            values,
             ranking,
             policy: None,
         },
@@ -1471,5 +1580,81 @@ mod charge_tests {
             assert_eq!(found.states.len(), 3);
             Ok(())
         });
+    }
+
+    fn row(label: &str) -> ExactProbabilityValue {
+        ExactProbabilityValue {
+            state: key(label.as_bytes()),
+            value: rational(1),
+        }
+    }
+
+    fn members_graph() -> Graph {
+        graph(&[
+            ("a", None, &["b", "c"]),
+            ("b", Some(true), &[]),
+            ("c", Some(false), &[]),
+        ])
+    }
+
+    /// The targets, failure, rows and ranking one assembly pass retains over
+    /// `a -> {b, c}`: the rows `a`, `b` (2 units), the three graph states
+    /// (3), the failure `c` (1) and the ranks of `a` and `b` (2), 8 units;
+    /// every key is one byte, so the storage is two rows, the target `b`,
+    /// the failure `c` and two ranking entries.
+    fn members_pass(cx: &mut Cx<'_>) -> Result<(), ProbabilityDocumentError> {
+        let rows = [row("a"), row("b")];
+        let retained = charged_members(
+            &members_graph(),
+            &[b"c".to_vec()],
+            &rows,
+            [(b"a".to_vec(), 1_u64), (b"b".to_vec(), 0)],
+            cx,
+        )?;
+        assert_eq!(retained.values.len(), 2);
+        assert_eq!(retained.targets, vec![key(b"b")]);
+        assert_eq!(retained.failures, vec![key(b"c")]);
+        assert_eq!(retained.ranking.len(), 2);
+        Ok(())
+    }
+
+    #[trace("FR-203-AC-38")]
+    #[test]
+    fn assembly_charges_each_row_state_failure_and_rank() {
+        work_limit(2 + 3 + 1 + 2, &members_pass);
+    }
+
+    #[trace("FR-203-AC-39")]
+    #[test]
+    fn assembly_charges_each_retained_row_and_key_copy() {
+        let rows = 2 * (std::mem::size_of::<ExactProbabilityValue>() + 1);
+        let targets = std::mem::size_of::<ProbabilityProductKey>() + 1;
+        let failures = std::mem::size_of::<ProbabilityProductKey>() + 1;
+        let ranking = 2 * (std::mem::size_of::<(ProbabilityProductKey, u64)>() + 1);
+        storage_limit(rows + targets + failures + ranking, &members_pass);
+    }
+
+    /// Two bounded states, `x` accepted and `y` not: two units, and the
+    /// ranking entry of each plus the target copy of `x`.
+    fn bounded_pass(cx: &mut Cx<'_>) -> Result<(), ProbabilityDocumentError> {
+        let (mut targets, mut ranking) = (Vec::new(), Vec::new());
+        retain_bounded_state(cx, key(b"x"), 0, true, &mut targets, &mut ranking)?;
+        retain_bounded_state(cx, key(b"y"), 3, false, &mut targets, &mut ranking)?;
+        assert_eq!((targets.len(), ranking.len()), (1, 2));
+        Ok(())
+    }
+
+    #[trace("FR-203-AC-38")]
+    #[test]
+    fn the_bounded_document_charges_each_product_state() {
+        work_limit(2, &bounded_pass);
+    }
+
+    #[trace("FR-203-AC-39")]
+    #[test]
+    fn the_bounded_document_charges_each_retained_key_copy() {
+        let entry = std::mem::size_of::<(ProbabilityProductKey, u64)>() + 1;
+        let target = std::mem::size_of::<ProbabilityProductKey>() + 1;
+        storage_limit(2 * entry + target, &bounded_pass);
     }
 }

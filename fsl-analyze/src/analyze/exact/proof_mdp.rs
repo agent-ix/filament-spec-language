@@ -28,7 +28,7 @@ use ix_trace_rs::implements;
 use super::model_graph::{poll, Graph};
 use super::proof_document::{
     arithmetic, claim_bound, claim_optimization, graph, infinite_trace, key, rank_limit, rational,
-    state_classes, state_event, targets, untimed, violated_values, Ask, Cx, MAX_RANK,
+    state_classes, state_event, untimed, violated_values, Ask, Cx, MAX_RANK,
 };
 use super::reward_admission::{self, Profile};
 
@@ -141,36 +141,17 @@ fn members(
     ranks: BTreeMap<Vec<u8>, u64>,
     cx: &mut Cx<'_>,
 ) -> Result<Members, ProbabilityDocumentError> {
-    let entry = |cx: &mut Cx<'_>, inline: usize, label: &[u8]| {
-        cx.charge(inline.saturating_add(label.len()))
-    };
-    let mut targets = Vec::new();
-    for (label, node) in &graph.states {
-        cx.tick()?;
-        if node.terminal == Some(true) {
-            entry(cx, std::mem::size_of::<ProbabilityProductKey>(), label)?;
-            targets.push(key(label));
-        }
-    }
+    let targets = super::proof_document::charged_targets(graph, cx)?;
     let mut rows = Vec::new();
     for (label, value) in values {
         cx.tick()?;
-        entry(cx, std::mem::size_of::<ExactProbabilityValue>(), &label)?;
+        cx.charge(std::mem::size_of::<ExactProbabilityValue>().saturating_add(label.len()))?;
         rows.push(ExactProbabilityValue {
             state: key(&label),
             value,
         });
     }
-    let mut ranking = Vec::new();
-    for (label, rank) in ranks {
-        cx.tick()?;
-        entry(
-            cx,
-            std::mem::size_of::<(ProbabilityProductKey, u64)>(),
-            &label,
-        )?;
-        ranking.push((key(&label), rank));
-    }
+    let ranking = super::proof_document::charged_ranking(ranks, cx)?;
     Ok((targets, rows, ranking))
 }
 
@@ -180,7 +161,12 @@ fn members(
 /// # Errors
 /// The subject's admission refusal, a named key outside the rebuilt graph,
 /// or a missing progress witness required by the ordinary MDP profile.
-#[implements("FSpec-FR-411-AC-8", "FSpec-FR-412-AC-5")]
+#[implements(
+    "FSpec-FR-411-AC-8",
+    "FSpec-FR-412-AC-5",
+    "FR-203-AC-38",
+    "FR-203-AC-39"
+)]
 pub(super) fn partial_lower(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -225,22 +211,25 @@ pub(super) fn partial_lower(
     } else {
         Vec::new()
     };
+    let retained = super::proof_document::charged_members(
+        &found.graph,
+        &[],
+        &certificate.values,
+        ranks.into_iter().filter(|(key, _)| named.contains(key)),
+        cx,
+    )?;
     Ok(fsl_replay::assemble_probability_proof_document(
         ProbabilityCertificateDocument {
             cyclic_dtmc: false,
             identity: item.clone(),
-            targets: targets(&found.graph),
+            targets: retained.targets,
             event: None,
             failures: Vec::new(),
             reward: found.reward,
             optimization: found.optimization,
             timed: None,
-            values: certificate.values.clone(),
-            ranking: ranks
-                .into_iter()
-                .filter(|(key, _)| named.contains(key))
-                .map(|(label, rank)| (key(&label), rank))
-                .collect(),
+            values: retained.values,
+            ranking: retained.ranking,
             policy: None,
         },
         if mode.fair {
