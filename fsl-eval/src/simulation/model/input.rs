@@ -966,6 +966,25 @@ impl<'p> PackageModelInput<'p> {
         claim: &fsl_foundation::source::provenance::OccurrenceKey,
         position_limit: u64,
     ) -> Result<CheckedTemporalClause, PendingClauseForm> {
+        self.temporal_run_clause_with_source(claim, position_limit)
+            .map(|(_, evaluator)| evaluator)
+    }
+
+    /// [`Self::temporal_run_clause`] paired with its source-side clause data.
+    /// The replay boundary uses the source value for profiles and provenance,
+    /// while evaluator calls use the provider projection.
+    #[implements("FR-940-AC-39")]
+    pub fn temporal_run_clause_with_source(
+        &self,
+        claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        position_limit: u64,
+    ) -> Result<
+        (
+            fsl_semantics::check::CheckedTemporalClause,
+            CheckedTemporalClause,
+        ),
+        PendingClauseForm,
+    > {
         let mut form = self
             .package
             .temporal_clause_run_form(claim)
@@ -973,13 +992,14 @@ impl<'p> PackageModelInput<'p> {
         if let ValueType::Reference(object) = &form.over.1 {
             form.populations = self.model.overlapping_populations(object.clone());
         }
-        fsl_semantics::check::CheckedTemporalClause::of_package_run_form(
+        let source = fsl_semantics::check::CheckedTemporalClause::of_package_run_form(
             form,
             self.world.types(),
             position_limit,
         )
-        .map(|clause| clause.evaluator_view())
-        .map_err(PendingClauseForm::Build)
+        .map_err(PendingClauseForm::Build)?;
+        let evaluator = source.evaluator_view();
+        Ok((source, evaluator))
     }
 
     /// FR-940: the hyper clause declared at the `claim` occurrence `claim`,
