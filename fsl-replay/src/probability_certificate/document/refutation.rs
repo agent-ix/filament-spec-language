@@ -900,6 +900,7 @@ fn classified_union(
 
 /// Admit any subsystem certificate a probabilistic counterexample may carry:
 /// long-run, this role's value bounds, or FR-1043's mean evidence.
+#[implements("FR-1042-AC-11", "FR-201-AC-81")]
 pub(in crate::probability_certificate) fn admit_subsystem(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -907,9 +908,14 @@ pub(in crate::probability_certificate) fn admit_subsystem(
 ) -> Result<(), ProbabilityDocumentError> {
     match profile_dispatch(bytes, limits, cancel)? {
         ProfileDispatch::LongRun => return super::long_run::admit(bytes, limits, cancel),
-        // A time-window fraction's subsystem is its timed-product document.
+        // A time-window fraction's subsystem is its timed-product document,
+        // exact or a bound of it.
         ProfileDispatch::Timed => {
-            return super::read_probability_certificate(bytes, limits, cancel).map(|_| ());
+            let wrapped = super::value_bounds::unwrap(bytes, limits, cancel)?;
+            let exact = wrapped
+                .as_ref()
+                .map_or(bytes, |wrapped| wrapped.exact.as_slice());
+            return super::read_probability_certificate(exact, limits, cancel).map(|_| ());
         }
         _ => {}
     }

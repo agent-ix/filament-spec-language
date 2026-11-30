@@ -627,15 +627,17 @@ fn reader_view_over(
     let mut emission = emit_checked(&package).expect("fixture emits");
     let mut edited = wire(&emission);
     edit(&mut edited);
-    let name = emission.package.name().to_owned();
-    emission.package =
-        crate::checked::EmittedPackage::new(&name, |_| Ok::<_, ()>(jcs(&edited))).unwrap();
+    let identity = emission.package.identity().clone();
+    emission.package = crate::checked::EmittedPackage::new(&identity.name, &identity.lock, |_| {
+        Ok::<_, ()>(jcs(&edited))
+    })
+    .unwrap();
     let document = domain();
     let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
     let read = crate::read_evaluation_emission(
         &package,
         &emission,
-        LibraryName::new(name).unwrap(),
+        LibraryName::new(identity.name.to_string()).unwrap(),
         &packages,
         V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),

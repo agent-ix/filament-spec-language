@@ -25,7 +25,6 @@
 use std::collections::BTreeSet;
 
 use filament_checked::key::DeclarationKey;
-use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::hyper::{CopyGenerator, CopyGroup};
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_semantic_value::catalog::InternalFault;
@@ -37,50 +36,14 @@ use crate::simulation::{
     EncodingRefusal, ExpansionStop, Permutation, SymmetryClass, SymmetryGroup,
 };
 
+pub use fsl_semantics::evaluator::fairness_preserving_copy_group;
+
 /// The population whose "keys" are a clause's trace variables.
 pub fn copy_population() -> DeclarationKey {
     DeclarationKey {
         package: "fsl/copy-swap".to_owned(),
         node: "ix://fsl/copy-swap/trace-variables".to_owned(),
     }
-}
-
-/// The compiler's copy group restricted to classes without fairness.
-/// A fair variable must retain its own slot throughout a concrete behaviour.
-pub fn fairness_preserving_copy_group(clause: &CheckedHyperClause) -> CopyGroup {
-    let group = clause.copy_group();
-    let quantifiers = clause.quantifiers();
-    let fair = |name: &str| {
-        quantifiers
-            .iter()
-            .any(|quantifier| quantifier.variable() == name && !quantifier.fairness().is_empty())
-    };
-    let classes: Vec<Vec<String>> = group
-        .classes()
-        .iter()
-        .filter(|class| !class.iter().any(|name| fair(name)))
-        .cloned()
-        .collect();
-    let kept = |position: usize| {
-        quantifiers.get(position).is_some_and(|quantifier| {
-            classes
-                .iter()
-                .any(|class| class.contains(&quantifier.variable().to_owned()))
-        })
-    };
-    let generators: Vec<CopyGenerator> = group
-        .generators()
-        .iter()
-        .filter(|generator| kept(generator.first()))
-        .map(|generator| {
-            filament_checked::construct::copy_generator(
-                generator.first(),
-                generator.second(),
-                generator.atoms().to_vec(),
-            )
-        })
-        .collect();
-    filament_checked::construct::copy_group(classes, generators)
 }
 
 /// The symmetry group of `copy`: one class of trace variables for each class

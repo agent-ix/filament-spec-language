@@ -189,7 +189,7 @@ pub use checked_v2::{
     HyperRootUnresolved, ImportViewRefusal, NativeJoinLimits, PackageTerminal,
     PackageTerminalDeclaration, ReadHybridClaim, ReadHybridModel, ReadTerminal,
     ReadTerminalDeclaration, ResolvedClockPathStep, SchedulabilityRoot, SourceMapDefect,
-    SourceWitnessSupplier, StateGraphKind, StateGraphRoot, TerminalResolveRefusal,
+    SourceRead, SourceWitnessSupplier, StateGraphKind, StateGraphRoot, TerminalResolveRefusal,
     TimedLiteralTypes, TimedNodeMetadata, UnsupportedWire, V2ReadLimits, V2ReadRefusal,
     WitnessSupplyFailure,
 };
@@ -250,11 +250,11 @@ pub use reader_protocol_projection::{
 };
 #[cfg(feature = "std")]
 pub use verification_plan::{
-    emit_verification_plans, read_verification_plan, VerificationPlan, VerificationPlanClaim,
-    VerificationPlanDeclarationKey, VerificationPlanEdge, VerificationPlanIdentity,
-    VerificationPlanMethod, VerificationPlanNode, VerificationPlanNodeIdentity,
-    VerificationPlanPathSegment, VerificationPlanRefusal, VerificationPlanSource,
-    VerificationPlanSourceLocation, VERIFICATION_PLAN_FORMAT,
+    clock_claim_unnamed, emit_verification_plans, read_verification_plan, VerificationPlan,
+    VerificationPlanClaim, VerificationPlanDeclarationKey, VerificationPlanEdge,
+    VerificationPlanIdentity, VerificationPlanMethod, VerificationPlanNode,
+    VerificationPlanNodeIdentity, VerificationPlanPathSegment, VerificationPlanRefusal,
+    VerificationPlanSource, VerificationPlanSourceLocation, VERIFICATION_PLAN_FORMAT,
 };
 
 #[cfg(feature = "std")]
@@ -285,6 +285,12 @@ pub use emit::{
 #[doc(hidden)]
 pub mod test_support {
     pub use crate::emit::EmitProbe;
+
+    /// How many strict `filament.checked-package/v2` reads the calling thread
+    /// has started; a test takes the difference across one operation.
+    pub fn strict_read_count() -> usize {
+        crate::checked_v2::strict_read_count()
+    }
     /// Timings for major S4 emission subphases, in microseconds.
     #[derive(Clone, Copy, Debug, Default)]
     pub struct S4PhaseTimes {

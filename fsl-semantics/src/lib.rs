@@ -21,12 +21,12 @@
 //! depend on this crate, never the other way.
 
 pub mod check;
+pub use check::evaluator;
 pub use check::{clock_reference_target, PackageDeclarations};
 pub use check::{
     CheckedBody, CheckedExpression, CheckedNode, FormedUnits, FslCheckedGraph as CheckedGraph,
 };
 pub use check::{RewardEvaluationFailure, RewardEvaluator};
-pub mod evaluator;
 pub mod family;
 pub mod library;
 pub mod model;

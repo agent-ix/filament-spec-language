@@ -313,19 +313,18 @@ fn package_release_backing_admits_task_product_candidates() {
     assert_eq!(release_bindings[0].operation_member(), "inc");
     let operation_declarer = checked
         .graph()
-        .nodes
-        .iter()
+        .nodes()
         .find(|node| {
             matches!(
-                node.owner.as_ref(),
+                node.owner(),
                 Some(filament_contract_model::CheckedNodeOwner::Model { identity, node })
                     if identity.as_ref() == "test/counter"
                         && node.as_ref() == "ix://test/counter/Counter"
             )
         })
         .expect("the checked model graph carries Counter's structural identity")
-        .node_id
-        .clone();
+        .node_id()
+        .into_owned();
     assert_eq!(
         release_bindings[0].operation_declaring_identity(),
         &operation_declarer

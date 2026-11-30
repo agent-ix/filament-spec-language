@@ -1390,15 +1390,25 @@ pub(super) fn object_enc(
     projection::object(model, object, typing, placeholder)
 }
 
+#[implements("FR-120-AC-37", "FR-126-AC-26")]
 pub(super) fn initial_object_enc(
     model: &StateModel,
     object: &fsl_semantics::model::state::StateObject,
+    identity: (&DeclarationKey, &str),
     typing: Typing<'_>,
     placeholder: &Placeholder<'_>,
     overrides: &InitialOverrides,
     renaming: &InitialRenaming,
 ) -> Enc {
-    projection::initial_object(model, object, typing, placeholder, overrides, renaming)
+    projection::initial_object(
+        model,
+        object,
+        identity,
+        typing,
+        placeholder,
+        overrides,
+        renaming,
+    )
 }
 
 /// A declaration's identity text, or `None` when it has no canonical

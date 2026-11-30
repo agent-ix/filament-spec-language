@@ -24,7 +24,7 @@
 //! non-proof evaluation outcome such as `execute`.
 
 mod counterexample;
-pub(crate) use counterexample::model_clause_wire;
+pub(crate) use counterexample::{binding_wire, model_clause_wire};
 pub mod hint;
 pub use counterexample::{
     assignments_wire, assignments_wire_with_enum_members, graph_evidence_wire,
@@ -337,21 +337,39 @@ impl Serialize for WireNode {
 
 /// A claim's checked-package `{node, occurrence}` locus on the wire (FSpec
 /// FR-331's Locus); `node` is the claim's declaration `NodeRef`.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireLocus {
     node: WireNode,
     occurrence: WireOccurrence,
 }
 
 /// A node occurrence's `{role, ordinal}`.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct WireOccurrence {
     role: String,
     ordinal: u64,
 }
 
 impl WireLocus {
-    fn of(claim: &filament_semantic_value::provenance::OccurrenceKey) -> Self {
+    /// The occurrence this claim locus names, or `None` when its role is not
+    /// `claim`. The one place the wire role spelling selects a claim.
+    #[ix_trace_rs::string_edge]
+    #[implements("FR-267-AC-40")]
+    pub(crate) fn claim_key(&self) -> Option<filament_semantic_value::provenance::OccurrenceKey> {
+        (self.occurrence.role == "claim").then(|| {
+            filament_semantic_value::provenance::OccurrenceKey::new(
+                self.node.0.clone(),
+                filament_exact::Origin::new(
+                    filament_exact::Role::new("claim"),
+                    self.occurrence.ordinal,
+                ),
+            )
+        })
+    }
+
+    pub(crate) fn of(claim: &filament_semantic_value::provenance::OccurrenceKey) -> Self {
         Self {
             node: WireNode::of(claim.node()),
             occurrence: WireOccurrence {
@@ -5207,6 +5225,7 @@ mod tests {
 
     fn clause_document(disposition: ClauseDisposition) -> Value {
         let report = ClauseRunReport {
+            binding: None,
             disposition,
             usage: Default::default(),
             basis: crate::proof_result::SettlementBasis::Unavailable,

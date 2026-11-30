@@ -30,7 +30,9 @@ use fsl_semantics::check::{
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
-use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
+use fsl_semantics::model::observation::{
+    declared_type_universe_for, DocumentRef, ObservationLimits,
+};
 use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value as Json};
 
@@ -758,13 +760,14 @@ impl World {
     /// Run `check` once over a checker subject of each route: the source
     /// route (`from_checked`) and the package route (`from_package`, over the
     /// package emitted, read back and rebuilt from its wire bytes). `check`
-    /// gets the route's name, its subject and the claims that subject binds.
+    /// gets the route's name, its subject and the claim list that subject's
+    /// system was built from, which is the only list its entries take.
     pub(crate) fn on_both_routes(
         &self,
         mut check: impl FnMut(
             &str,
             &fsl_replay::ProbabilityCheckSubject<'_>,
-            &[filament_checked::model::probabilistic::CheckedProbabilisticClaim],
+            &[CheckedProbabilisticClaim],
         ),
     ) {
         let cancel = filament_exact::Cancel::new();
@@ -774,15 +777,11 @@ impl World {
             &cancel,
         )
         .expect("the source subject admits");
-        let source_claims: Vec<_> = self
-            .package
-            .graph()
-            .probabilistic_model()
-            .claims()
-            .iter()
-            .map(fsl_semantics::evaluator::probabilistic_claim)
-            .collect();
-        check("source", &source, &source_claims);
+        check(
+            "source",
+            &source,
+            self.package.graph().probabilistic_model().claims(),
+        );
         let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
         let emission = fsl_package::emit_checked(&self.package, fsl_package::EmitLimits::fixture())
             .expect("the checked package emits");
@@ -817,7 +816,32 @@ impl World {
             &cancel,
         )
         .expect("the package subject admits");
-        check("package", &package, owner.input().probabilistic.claims());
+        let input = owner.input();
+        let package_claims = input
+            .source_probabilistic
+            .expect("the package route keeps its source claims")
+            .claims();
+        check("package", &package, package_claims);
+    }
+
+    /// The reference of the object `key` of `model`'s object type.
+    pub(crate) fn reference(&self, model: &Model, key: &str) -> filament_exact::ObjectReference {
+        let (effective, universe) = declared_type_universe_for(
+            self.package.graph().model_selections(),
+            &self.packages,
+            ModelNormalizationLimits::default(),
+            &filament_checked::key::DeclarationKey {
+                package: model.package.to_owned(),
+                node: model.ident(model.object),
+            },
+        )
+        .expect("the universe derives")
+        .expect("the type is declared");
+        filament_exact::ObjectReference::new(
+            universe,
+            effective,
+            filament_exact::ObjectId::new(key).expect("an id"),
+        )
     }
 
     /// The claim declared `name`.

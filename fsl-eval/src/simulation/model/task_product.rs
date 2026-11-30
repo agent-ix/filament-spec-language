@@ -889,7 +889,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 preexisting.sort_by(|left, right| {
                     self.plan.task_set.tasks()[left.task_index]
                         .name()
-                        .cmp(&self.plan.task_set.tasks()[right.task_index].name())
+                        .cmp(self.plan.task_set.tasks()[right.task_index].name())
                         .then_with(|| left.activated_at.cmp(&right.activated_at))
                         .then_with(|| left.occurrence.cmp(&right.occurrence))
                 });
@@ -1473,7 +1473,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 step,
                 "/transition/taskset",
                 &supplied.task_set,
-                &set.name(),
+                set.name(),
             ));
         }
         let Some(task) = set.tasks().iter().find(|task| task.name() == supplied.task) else {
@@ -1544,7 +1544,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             SchedulingPolicy::Edf => left
                 .deadline
                 .cmp(&right.deadline)
-                .then_with(|| left_task.name().cmp(&right_task.name()))
+                .then_with(|| left_task.name().cmp(right_task.name()))
                 .then_with(|| left.activated_at.cmp(&right.activated_at))
                 .then_with(|| left.occurrence.cmp(&right.occurrence)),
         }

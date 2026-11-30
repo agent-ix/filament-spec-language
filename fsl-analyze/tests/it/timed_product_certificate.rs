@@ -31,8 +31,11 @@ mod elapsed_region;
 mod region_idle;
 mod region_successor;
 mod region_walks;
+mod tie_elapsed;
+mod window_witness;
 mod witness_delays;
 mod witness_run;
+mod witness_ties;
 
 const PROFILES: &str = "profile ev = \"filament.temporal.timed/v1\";\n\
      profile inf = \"filament.temporal.infinite-trace/v1\";\n";

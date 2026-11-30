@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Conservative storage admission for optional task-source expansion reuse.
 
+use std::alloc::Layout;
 use std::mem::size_of;
+use std::sync::{atomic::AtomicUsize, Arc};
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Integer, ObjectReference, Rational, Value};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::model::state::{ModelState, StateObject};
+use fsl_semantics::model::state::{ModelState, StateObject, StateObjects};
 
 use super::{StepEffect, WrittenSlots};
 use crate::value::Provenance;
@@ -68,20 +70,31 @@ pub(super) fn transition(transition: &ModelTransition) -> usize {
     size_of::<ModelTransition>().saturating_add(transition.retained_bytes())
 }
 
+fn arc_allocation<T: ?Sized>(payload: &T) -> usize {
+    // ArcInner has its strong/weak atomic counters before the payload.
+    // Include both the payload alignment gap and the allocation's tail pad.
+    Layout::new::<[AtomicUsize; 2]>()
+        .extend(Layout::for_value(payload))
+        .map(|(layout, _)| layout.pad_to_align().size())
+        .unwrap_or(usize::MAX)
+}
+
 pub(super) fn model(state: &ModelState) -> usize {
     let mut bytes = size_of::<ModelState>()
-        .saturating_add(map::<
-            DeclarationKey,
-            std::collections::BTreeMap<String, StateObject>,
-        >(state.populations.len()))
+        .saturating_add(map::<DeclarationKey, Arc<StateObjects>>(
+            state.populations.len(),
+        ))
         .saturating_add(vector(&state.extents));
     for (population, objects) in &state.populations {
         bytes = bytes
             .saturating_add(declaration(population))
-            .saturating_add(map::<String, StateObject>(objects.len()));
-        for (name, object) in objects {
+            .saturating_add(arc_allocation(objects.as_ref()))
+            .saturating_add(map::<Arc<str>, Arc<StateObject>>(objects.len()));
+        // Shared allocations are conservatively charged at every occurrence.
+        for (name, object) in objects.iter() {
             bytes = bytes
-                .saturating_add(name.capacity())
+                .saturating_add(arc_allocation(name.as_ref()))
+                .saturating_add(arc_allocation(object.as_ref()))
                 .saturating_add(declaration(&object.type_identity))
                 .saturating_add(map::<DeclarationKey, Value>(object.fields.len()));
             for (field, value) in &object.fields {
@@ -161,13 +174,13 @@ mod tests {
         let state = ModelState {
             populations: std::collections::BTreeMap::from([(
                 key("objects"),
-                std::collections::BTreeMap::from([(
-                    "one".to_owned(),
-                    StateObject {
+                Arc::new(std::collections::BTreeMap::from([(
+                    Arc::<str>::from("one"),
+                    Arc::new(StateObject {
                         type_identity: key("Object"),
                         fields: std::collections::BTreeMap::from([(key("value"), nested)]),
-                    },
-                )]),
+                    }),
+                )])),
             )]),
             extents: Vec::with_capacity(16),
         };
@@ -207,6 +220,60 @@ mod tests {
         assert!(
             transition(&applied) >= size_of::<ModelTransition>() + text_capacity + argument_slots,
             "transition text and argument spare capacities are retained too"
+        );
+    }
+
+    #[trace("FR-277-AC-1")]
+    #[test]
+    fn shared_state_allocations_include_padding_and_survive_a_detached_write() {
+        #[repr(align(64))]
+        struct Aligned;
+        assert_eq!(arc_allocation(&Aligned), 64);
+        let atomic = size_of::<AtomicUsize>();
+        let text = "x".repeat(17);
+        let padded = (2 * atomic + text.len()).next_multiple_of(atomic);
+        assert_eq!(arc_allocation(text.as_str()), padded);
+
+        let key = |name: &str| DeclarationKey {
+            package: "retained".to_owned(),
+            node: name.to_owned(),
+        };
+        let population = key("objects");
+        let name = Arc::<str>::from("x".repeat(65_537));
+        let object = Arc::new(StateObject {
+            type_identity: key("Object"),
+            fields: std::collections::BTreeMap::new(),
+        });
+        let objects = Arc::new(std::collections::BTreeMap::from([(
+            name.clone(),
+            object.clone(),
+        )]));
+        let parent = ModelState {
+            populations: std::collections::BTreeMap::from([(population.clone(), objects.clone())]),
+            extents: Vec::new(),
+        };
+        let admitted = model(&parent);
+        assert!(
+            admitted
+                >= arc_allocation(objects.as_ref())
+                    + arc_allocation(name.as_ref())
+                    + arc_allocation(object.as_ref())
+        );
+        let mut returned = parent.clone();
+        assert!(Arc::ptr_eq(&returned.populations[&population], &objects));
+        returned
+            .object_mut(&population, name.as_ref())
+            .expect("held object")
+            .fields
+            .insert(key("new"), Value::String(String::with_capacity(1 << 17)));
+        assert_eq!(
+            model(&parent),
+            admitted,
+            "retained shared storage stays fixed"
+        );
+        assert!(
+            model(&returned) > admitted,
+            "the writer owns its new payload"
         );
     }
 

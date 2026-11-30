@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The one place the external test oracles are pinned (FR-1051). Neither tool is
+# linked or vendored, and nothing here is downloaded by a test.
+
+[storm]
+# GPL-3.0. Source tag commit 44567cd73fd907f963248fe3652022fba4524869.
+version = "2.0.0"
+image = "movesrwth/storm@sha256:99d5a50daba4b814f34667d7383a720c723cde71fe7d572022443ab7ffd67eaf"
+
+[tchecker]
+# MIT. TChecker v0.8, built from this commit.
+commit = "fa36f8aa26bc642510d92b56def4b6220845a588"
+# SHA-256 of the provisioned `tck-reach` binary. Empty until one is
+# provisioned, and while it is empty the runner refuses to run it.
+tck-reach-sha256 = ""

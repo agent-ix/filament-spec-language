@@ -729,7 +729,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -783,7 +783,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 [[package]]
 name = "filament-checked"
 version = "0.1.6"
-source = "git+https://github.com/agent-ix/filament-eval?rev=fb9a158a705ad89536c7ec49f16cc8aa56d64dc3#fb9a158a705ad89536c7ec49f16cc8aa56d64dc3"
+source = "git+https://github.com/agent-ix/filament-eval?rev=d556683b7641760e8226238f3370502edaad52ec#d556683b7641760e8226238f3370502edaad52ec"
 dependencies = [
  "filament-exact",
  "filament-semantic-value",
@@ -796,7 +796,7 @@ dependencies = [
 [[package]]
 name = "filament-contract-codegen"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=90a6b925443e55339353662272a5efd93f8b8b23#90a6b925443e55339353662272a5efd93f8b8b23"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=e1fcd51b13f8090636f881a9498d12687b20f7b7#e1fcd51b13f8090636f881a9498d12687b20f7b7"
 dependencies = [
  "filament-contract-ir",
  "filament-contract-model",
@@ -823,7 +823,7 @@ dependencies = [
 [[package]]
 name = "filament-contract-ir"
 version = "0.1.5"
-source = "git+https://github.com/agent-ix/filament-contract-ir?rev=51ecbe2f83109e5f8084405e2e02bb598abbbe47#51ecbe2f83109e5f8084405e2e02bb598abbbe47"
+source = "git+https://github.com/agent-ix/filament-contract-ir?rev=ad4b133a0c43510f310cd992d1d657401edf6594#ad4b133a0c43510f310cd992d1d657401edf6594"
 dependencies = [
  "filament-contract-model",
  "ix-trace-rs 0.1.2",
@@ -835,7 +835,7 @@ dependencies = [
 [[package]]
 name = "filament-contract-model"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-ir?rev=51ecbe2f83109e5f8084405e2e02bb598abbbe47#51ecbe2f83109e5f8084405e2e02bb598abbbe47"
+source = "git+https://github.com/agent-ix/filament-contract-ir?rev=ad4b133a0c43510f310cd992d1d657401edf6594#ad4b133a0c43510f310cd992d1d657401edf6594"
 dependencies = [
  "filament-exact",
  "filament-semantic-value",
@@ -861,12 +861,12 @@ dependencies = [
 [[package]]
 name = "filament-contract-runtime"
 version = "0.1.1"
-source = "git+https://github.com/agent-ix/filament-contract-runtime?rev=2707c971c018c4bd8912a417aa6aeaf9e42930e3#2707c971c018c4bd8912a417aa6aeaf9e42930e3"
+source = "git+https://github.com/agent-ix/filament-contract-runtime?rev=42c8f051b6ffcdf6a58cf0c8284a4bc0ba65d641#42c8f051b6ffcdf6a58cf0c8284a4bc0ba65d641"
 
 [[package]]
 name = "filament-eval"
 version = "0.1.6"
-source = "git+https://github.com/agent-ix/filament-eval?rev=fb9a158a705ad89536c7ec49f16cc8aa56d64dc3#fb9a158a705ad89536c7ec49f16cc8aa56d64dc3"
+source = "git+https://github.com/agent-ix/filament-eval?rev=d556683b7641760e8226238f3370502edaad52ec#d556683b7641760e8226238f3370502edaad52ec"
 dependencies = [
  "filament-exact",
  "filament-semantic-value",
@@ -876,7 +876,7 @@ dependencies = [
 [[package]]
 name = "filament-exact"
 version = "0.3.0"
-source = "git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31#2123da1768598d3f8476afb547f60ca019b36b31"
+source = "git+https://github.com/agent-ix/filament-exact?rev=804138f0845ac16a1740a6315cd8bd57289c1e3f#804138f0845ac16a1740a6315cd8bd57289c1e3f"
 dependencies = [
  "allocator-api2",
  "arrayvec",
@@ -897,7 +897,7 @@ dependencies = [
 [[package]]
 name = "filament-mltl"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-mltl?rev=6be9052c4b965e9d28889c81a79b4ac251e551bb#6be9052c4b965e9d28889c81a79b4ac251e551bb"
+source = "git+https://github.com/agent-ix/filament-mltl?rev=7733445286b42da9ca8f6bae9fa54c42397840f1#7733445286b42da9ca8f6bae9fa54c42397840f1"
 dependencies = [
  "filament-observation",
  "serde",
@@ -911,7 +911,7 @@ dependencies = [
 [[package]]
 name = "filament-observation"
 version = "0.1.1"
-source = "git+https://github.com/agent-ix/filament-observation?rev=1c48ba8a04f5aa5c96e6fd1cb6fc179db2339203#1c48ba8a04f5aa5c96e6fd1cb6fc179db2339203"
+source = "git+https://github.com/agent-ix/filament-observation?rev=0e7e8909307b962549fbe92b7f0cf7f78d118c18#0e7e8909307b962549fbe92b7f0cf7f78d118c18"
 dependencies = [
  "filament-exact",
  "quire-canonical",
@@ -924,7 +924,7 @@ dependencies = [
 [[package]]
 name = "filament-semantic-value"
 version = "0.1.5"
-source = "git+https://github.com/agent-ix/filament-semantic-value?rev=5c57349c34152ad7989f45be5b0f806678a29ed1#5c57349c34152ad7989f45be5b0f806678a29ed1"
+source = "git+https://github.com/agent-ix/filament-semantic-value?rev=8c4aa62e02dcd10442197622900a5f92eaf95594#8c4aa62e02dcd10442197622900a5f92eaf95594"
 dependencies = [
  "filament-exact",
  "ix-trace-rs 0.1.2",
@@ -1094,7 +1094,9 @@ dependencies = [
  "quire-canonical",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
+ "toml",
 ]
 
 [[package]]
@@ -1120,6 +1122,7 @@ dependencies = [
  "nix",
  "proptest",
  "quire-canonical",
+ "regex",
  "serde",
  "serde_json",
 ]
@@ -1140,6 +1143,7 @@ dependencies = [
 name = "fsl-command"
 version = "0.1.0"
 dependencies = [
+ "allocation-counter",
  "base64 0.22.1",
  "filament-checked",
  "filament-contract-model",
@@ -1395,6 +1399,7 @@ dependencies = [
  "filament-checked",
  "filament-exact",
  "filament-semantic-value",
+ "filament-specification-qualification",
  "fsl-analyze",
  "fsl-certificate-mutation",
  "fsl-command",
@@ -1406,6 +1411,7 @@ dependencies = [
  "fsl-route",
  "fsl-semantics",
  "ix-trace-rs 0.1.2",
+ "jsonschema 0.17.1",
  "quire-canonical",
  "serde",
  "serde_json",
@@ -2685,7 +2691,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3014,7 +3020,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3485,7 +3491,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

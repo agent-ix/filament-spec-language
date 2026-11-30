@@ -530,9 +530,7 @@ fn contract_verdict(row: ContractRow) -> fsl_analyze::provider::ProviderVerdict 
                 .as_mut()
                 .expect("a preservation violation reads its post-state");
             let value = post
-                .populations
-                .get_mut(&crate::counter::key("counters"))
-                .and_then(|objects| objects.get_mut("a"))
+                .object_mut(&crate::counter::key("counters"), "a")
                 .and_then(|object| object.fields.get_mut(&crate::counter::key("Counter/value")))
                 .expect("the counter holds value");
             *value = filament_exact::Value::Integer(1_i64.into());

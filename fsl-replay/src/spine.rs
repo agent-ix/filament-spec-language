@@ -50,6 +50,7 @@ use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{UnitIntakeCause, UnitIntakeRefusal};
 use fsl_semantics::model::refusal::MemberPath;
+use ix_trace_rs::implements;
 
 mod clocks;
 mod lifecycle;
@@ -289,14 +290,14 @@ pub use clause::{
     ProgramBatchOutcome, ProgramBatchRefusal, ProgramBatchSelection, ProgramCompilationRequest,
     ProgressAssertion, ProgressClosure, ProgressCompleteness, ProgressContradiction,
     ProgressLedger, ProgressLedgerEntry, ProgressLimitReached, ProgressLowerBoundary,
-    ProgressRefusal, ProgressValue, RenderedClauseAtom, RunRelation, TemporalAuthentication,
-    TemporalIndeterminateReason, TemporalPositionRefusal, TemporalTraceRefusal,
-    TemporalUndefinedCause, TemporalValuation, TemporalVerdict, TemporalWindowRefusal,
-    TimedObservation, TimestampedCover, TimestampedMissingValuation, TimestampedObservation,
-    TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput, TraceRefusal,
-    TraceSubjectClauseRequest, ValueInvariantsBatchFailure, ValueInvariantsBatchOutcome,
-    ValueInvariantsBatchRequest, CLAUSE_STATE_FORMAT, DEFAULT_MODEL_MAX_CANDIDATES,
-    EVIDENCE_LEDGER_FORMAT, SAMPLE_AUTHORITY,
+    ProgressRefusal, ProgressValue, RenderedClauseAtom, RunBinding, RunRelation,
+    TemporalAuthentication, TemporalIndeterminateReason, TemporalPositionRefusal,
+    TemporalTraceRefusal, TemporalUndefinedCause, TemporalValuation, TemporalVerdict,
+    TemporalWindowRefusal, TimedObservation, TimestampedCover, TimestampedMissingValuation,
+    TimestampedObservation, TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput,
+    TraceRefusal, TraceSubjectClauseRequest, ValueInvariantsBatchFailure,
+    ValueInvariantsBatchOutcome, ValueInvariantsBatchRequest, CLAUSE_STATE_FORMAT,
+    DEFAULT_MODEL_MAX_CANDIDATES, EVIDENCE_LEDGER_FORMAT, SAMPLE_AUTHORITY,
 };
 mod refinement;
 pub use refinement::{
@@ -510,6 +511,7 @@ impl CompileRefusal {
     /// This refusal's message with a reached limit's advice rendered for
     /// `request` (FR-255-AC-2), keeping the library prefix of a dependency
     /// chain. Every other refusal renders as its `Display`.
+    #[implements("FR-255-AC-2")]
     pub fn render_for(&self, request: fsl_foundation::diagnostic::RequestKind) -> String {
         match self {
             Self::Limit(limit) => limit.render(request).to_string(),

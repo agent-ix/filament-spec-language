@@ -194,7 +194,7 @@ impl ModelLetters for FieldLetters {
             .state()
             .populations
             .get(&self.population)
-            .and_then(|objects| objects.get(&instance.key))
+            .and_then(|objects| objects.get(instance.key.as_str()))
             .and_then(|object| object.fields.get(&self.field));
         match value {
             Some(filament_exact::Value::Integer(integer)) => {
@@ -447,6 +447,7 @@ pub fn run_liveness(world: &World) -> Result<(Work, u64), AxisError> {
 /// Run a two-atom safety or liveness clause while collecting engine-owned
 /// counters for one focused measurement.
 #[cfg(feature = "engine-probe")]
+#[ix_trace_rs::string_edge]
 pub fn run_engine_probe(
     axis: &str,
     objects: usize,
@@ -868,6 +869,7 @@ pub fn run_sample(world: &World, workers: usize) -> Result<Work, AxisError> {
 /// Run an existing model-check/key axis once with the shared engine probe.
 /// Timing measurements use the ordinary observer-free entry points.
 #[cfg(feature = "engine-probe")]
+#[ix_trace_rs::string_edge]
 pub fn run_identity_probe(
     axis: &str,
     objects: usize,

@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 
 use filament_exact::{Cancel, Identifier, Meter, ScalarLimits, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::Source;
 use fsl_foundation::source_map::NativeLanguage;
 use fsl_foundation::SourceIdentity;
@@ -28,6 +29,7 @@ use fsl_semantics::model::observation::{
     ObservationLimits, OperationFacts, Provisions,
 };
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 mod clause_state;
 mod correction;
@@ -1462,6 +1464,9 @@ impl ClauseRunUsage {
 /// reached it.
 #[derive(Debug)]
 pub struct ClauseRunReport {
+    /// The compiled package and driven claim of a run that compiled its unit;
+    /// `None` before compile completed and for a run over a held package.
+    pub binding: Option<Box<RunBinding>>,
     /// The disposition.
     pub disposition: ClauseDisposition,
     /// FR-109 Outputs' usage.
@@ -1523,6 +1528,90 @@ pub struct AuthenticatedTemporalSelection {
     pub clock_name: Box<str>,
     /// The selected typed clock configuration.
     pub clock: filament_contract_model::ClockConfiguration,
+}
+
+/// FR-267 "Run identity wire": what a run binds its report to.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RunBinding {
+    /// The compiled package's `{name, lock}` identity.
+    pub package_id: filament_contract_model::ContractSourceV1,
+    /// The claim occurrence of the selected state or temporal clause.
+    pub claim: Option<OccurrenceKey>,
+}
+
+impl RunBinding {
+    /// The binding of a run of the temporal clause `name` over the admitted
+    /// `package`: its `{name, lock}` identity and, when it has a clause-name
+    /// row for `name`, that row's claim. `None` when the row's declaration is
+    /// no keyed clause node, which an admitted package does not hold.
+    #[implements("FR-267-AC-42")]
+    pub fn of_admitted(
+        package: &filament_contract_model::CheckedPackageV2,
+        name: &str,
+    ) -> Option<Self> {
+        let row = package
+            .temporal_clause_names()
+            .unwrap_or_default()
+            .iter()
+            .find(|row| *row.name == *name);
+        let claim = match row {
+            Some(row) => {
+                let key = fsl_package::checked_views::temporal_subject(package, &row.declaration)
+                    .ok()?
+                    .declaration_key()?;
+                Some(OccurrenceKey::new(
+                    key,
+                    filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
+                ))
+            }
+            None => None,
+        };
+        Some(Self {
+            package_id: filament_contract_model::ContractSourceV1 {
+                name: package.name().into(),
+                lock: package.lock().clone(),
+            },
+            claim,
+        })
+    }
+
+    /// The binding of a run of `selection` over the compiled `package`,
+    /// emitted as `emitted`.
+    #[implements("FR-267-AC-38", "FR-267-AC-39")]
+    fn of(
+        package: &fsl_package::CheckedPackage,
+        emitted: &fsl_package::EmittedPackage,
+        selection: &ClauseRunSelection,
+    ) -> Box<Self> {
+        let claim = match selection {
+            ClauseRunSelection::Clause(selection)
+            | ClauseRunSelection::ClauseWithPath { selection, .. } => package
+                .graph()
+                .state_clause(&selection.name)
+                .map(|clause| OccurrenceKey::new(clause.node().clone(), clause.claim().clone())),
+            ClauseRunSelection::Temporal { name, .. }
+            | ClauseRunSelection::SampledTemporal { name, .. } => temporal_claim(package, name),
+            ClauseRunSelection::Function { .. }
+            | ClauseRunSelection::CanonicalFunction { .. }
+            | ClauseRunSelection::Frame { .. } => None,
+        };
+        Box::new(Self {
+            package_id: emitted.identity().clone(),
+            claim,
+        })
+    }
+}
+
+/// The claim occurrence of the temporal clause `name`, when `package`
+/// declares one.
+#[implements("FR-267-AC-38")]
+fn temporal_claim(package: &fsl_package::CheckedPackage, name: &str) -> Option<OccurrenceKey> {
+    package
+        .graph()
+        .temporal_clauses()
+        .iter()
+        .find(|node| node.clause().name() == name)
+        .map(|node| OccurrenceKey::new(node.identity(), node.claim().clone()))
 }
 
 impl ClauseRunReport {
@@ -1823,14 +1912,40 @@ fn run_clause_reading(
     )
 }
 
-#[ix_trace_rs::implements("NFR-141-AC-10")]
 fn run_clause_reading_with_source_map(
     request: ClauseRunRequest,
     temporal_selections: &[fsl_package::TemporalClockSelection],
     valuation: bool,
     function_modes: Option<&BTreeMap<String, filament_semantic_value::checking::CheckMode>>,
     behaviours: Option<(&DocumentRef, usize)>,
+    retain_source_map: Option<&mut dyn FnMut(&fsl_package::Emission)>,
+) -> Result<ClauseRunReport, ClauseRunRefusal> {
+    let mut binding = None;
+    let mut report = run_compiling(
+        request,
+        temporal_selections,
+        valuation,
+        function_modes,
+        behaviours,
+        retain_source_map,
+        &mut binding,
+    )?;
+    report.binding = binding;
+    Ok(report)
+}
+
+/// The run of one request from its unit's source; `binding` is set once the
+/// unit has compiled.
+#[ix_trace_rs::implements("NFR-141-AC-10")]
+#[implements("FR-109-AC-1", "FR-109-AC-2", "FR-109-AC-3", "FR-109-AC-6")]
+fn run_compiling(
+    request: ClauseRunRequest,
+    temporal_selections: &[fsl_package::TemporalClockSelection],
+    valuation: bool,
+    function_modes: Option<&BTreeMap<String, filament_semantic_value::checking::CheckMode>>,
+    behaviours: Option<(&DocumentRef, usize)>,
     mut retain_source_map: Option<&mut dyn FnMut(&fsl_package::Emission)>,
+    binding: &mut Option<Box<RunBinding>>,
 ) -> Result<ClauseRunReport, ClauseRunRefusal> {
     let unit = request.source.unit();
     if unit.bytes.is_empty() {
@@ -1838,6 +1953,7 @@ fn run_clause_reading_with_source_map(
     }
     // The usage is empty until an evaluation meter has run.
     let report = |disposition: ClauseDisposition| ClauseRunReport {
+        binding: None,
         basis: undecided_basis(&disposition),
         witness: None,
         state_clause_counterexample: None,
@@ -1963,6 +2079,11 @@ fn run_clause_reading_with_source_map(
         retain_source_map(emitted.emission());
     }
     let package = checked.package();
+    *binding = Some(RunBinding::of(
+        package,
+        emitted.package(),
+        &request.selection,
+    ));
     // FND-016: the unit's and every resolved library's source, reused
     // exactly as the check already read them (mirroring `call::run`'s own
     // `sources` build), so a locus resolves without a second read of
@@ -2238,6 +2359,9 @@ pub struct ProgramBatchCallOutcome {
 /// Results from one whole-request compilation, including the checked unit
 /// needed by command-layer settlement callbacks.
 pub struct ProgramBatchOutcome {
+    /// The `{name, lock}` identity of the compiled package, when the request
+    /// compiled one.
+    pub package_id: Option<filament_contract_model::ContractSourceV1>,
     /// Per-selection results in the same order as the request.
     pub items: Vec<ProgramBatchItemResult>,
     /// The checked unit shared by every result.
@@ -2395,6 +2519,7 @@ fn run_program_batch_with_compile(
     }
     if selections.is_empty() {
         return Ok(ProgramBatchOutcome {
+            package_id: None,
             items: Vec::new(),
             checked: None,
         });
@@ -2460,6 +2585,7 @@ fn run_program_batch_with_compile(
         })
         .collect();
     Ok(ProgramBatchOutcome {
+        package_id: Some(compiled.program.emitted.package().identity().clone()),
         items,
         checked: Some(compiled.program.checked),
     })
@@ -2526,6 +2652,7 @@ fn compile_program_parts(
     needs_temporal: bool,
 ) -> Result<CompiledClauseProgram, Box<ClauseRunReport>> {
     let report = |disposition: ClauseDisposition| ClauseRunReport {
+        binding: None,
         basis: undecided_basis(&disposition),
         witness: None,
         state_clause_counterexample: None,
@@ -2657,11 +2784,26 @@ fn compile_program_parts(
     })
 }
 
+#[implements("FR-267-AC-38")]
 fn run_compiled_clause_selection(
     compiled: &CompiledClauseProgram,
     request: &ClauseRunRequest,
 ) -> ClauseRunReport {
+    let mut report = evaluate_compiled_selection(compiled, request);
+    report.binding = Some(RunBinding::of(
+        compiled.checked.package(),
+        compiled.emitted.package(),
+        &request.selection,
+    ));
+    report
+}
+
+fn evaluate_compiled_selection(
+    compiled: &CompiledClauseProgram,
+    request: &ClauseRunRequest,
+) -> ClauseRunReport {
     let report = |disposition: ClauseDisposition| ClauseRunReport {
+        binding: None,
         basis: undecided_basis(&disposition),
         witness: None,
         state_clause_counterexample: None,
@@ -2849,6 +2991,7 @@ pub(crate) struct CompiledRun<'a> {
 impl CompiledRun<'_> {
     fn report(&self, disposition: ClauseDisposition) -> ClauseRunReport {
         ClauseRunReport {
+            binding: None,
             basis: undecided_basis(&disposition),
             witness: None,
             state_clause_counterexample: None,
@@ -3013,6 +3156,14 @@ pub(crate) struct FrameCheck<'a> {
 }
 
 /// [`check_clause`], keeping the admitted observations and the meter.
+#[implements(
+    "FR-107-AC-4",
+    "FR-107-AC-5",
+    "FR-107-AC-6",
+    "FR-107-AC-7",
+    "FR-107-AC-8",
+    "FR-107-AC-9"
+)]
 pub(crate) fn check_clause_admitted(
     run: &CompiledRun<'_>,
     clause: &CheckedStateClause,
@@ -3579,6 +3730,7 @@ fn run_canonical_function(
     report
 }
 
+#[implements("FR-109-AC-4")]
 fn run_function(
     run: &CompiledRun<'_>,
     models: &[fsl_semantics::model::intake::SelectedModel],
@@ -3597,6 +3749,7 @@ fn run_function(
     let package_name = run.package_name;
     let sources = run.sources;
     let report = |disposition: ClauseDisposition| ClauseRunReport {
+        binding: None,
         basis: undecided_basis(&disposition),
         witness: None,
         state_clause_counterexample: None,

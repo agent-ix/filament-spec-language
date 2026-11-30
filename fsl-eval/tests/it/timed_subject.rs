@@ -8,6 +8,8 @@
 //! `ix://filament/native/Clock`. The guards, resets and time invariants are
 //! the unit's own clauses, checked at S3 (FR-230).
 
+use std::sync::Arc;
+
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
@@ -5374,13 +5376,13 @@ fn clock_state(
     let state = ModelState {
         populations: BTreeMap::from([(
             clock_fixture_key("calls"),
-            BTreeMap::from([(
-                "c".to_owned(),
-                StateObject {
+            Arc::new(BTreeMap::from([(
+                Arc::<str>::from("c"),
+                Arc::new(StateObject {
                     type_identity: clock_fixture_key("Call"),
                     fields,
-                },
-            )]),
+                }),
+            )])),
         )]),
         extents: Vec::new(),
     };
