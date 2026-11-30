@@ -158,7 +158,10 @@ impl Context<'_, '_, '_> {
     fn discrete(&self, state: &ModelSimState) -> Result<JsonValue, Error> {
         let (bytes, _) = self
             .system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(Error::KeyEncoding)?;
         serde_json::from_slice(&bytes).map_err(|_| Error::Malformed)
     }
