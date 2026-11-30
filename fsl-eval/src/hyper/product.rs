@@ -138,15 +138,15 @@ impl HyperReconstruction {
         state: &HyperState,
     ) -> Result<Self, quire_canonical::Error> {
         let components = systems
-                .iter()
-                .zip(&state.components)
-                .map(|(system, component)| {
-                    quire_canonical::to_vec(
-                        &system.key(component),
-                        quire_canonical::Limits::new(IdentityLimits::default().input_bytes),
-                    )
-                })
-                .collect::<Result<Vec<_>, _>>()?;
+            .iter()
+            .zip(&state.components)
+            .map(|(system, component)| {
+                quire_canonical::to_vec(
+                    &system.key(component),
+                    quire_canonical::Limits::new(IdentityLimits::default().input_bytes),
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let property = match &state.property {
             Property::Witnesses(witnesses) => {
                 let existential = systems.iter().skip(state.components.len());

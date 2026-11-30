@@ -16,3 +16,4 @@ At substantial PR checkpoints, `/code-review` includes the actual
 `agent-skills/rust-review/SKILL.md`; QUOIN `/gap-analysis` is also required.
 Choose applicable `/spec-review` analyses rather than automatically running all
 seven optional analyses. Rust idioms and code smells remain review requirements.
+ESCALATION TRIAGE IS REQUIRED: BEFORE ESCALATING ANY QUESTION TO A USER YOU MUST DETERMINE IF IT REALLY REQUIRES ESCALATION. DO NOT ESCALATE TRIVIAL MATTERS.
