@@ -4858,14 +4858,6 @@ enum Status {
         remainder: &'static str,
         owner: &'static str,
     },
-    /// The compiler disagrees with the row: `source` is refused with `code`
-    /// and `cause` today.
-    Deviation {
-        source: &'static str,
-        code: &'static str,
-        cause: &'static str,
-        owner: &'static str,
-    },
     /// No test runs the row.
     NotRun {
         reason: &'static str,
@@ -4914,8 +4906,6 @@ const ZERO_AND_NAN_ROWS: &[Evidence] = &[evidence!(
     f01_f02_f02b_zeros_and_nans_separate_equality_order_and_identity
 )];
 
-const FUNCTION_LOCUS: &str = "a function declaration under `filament.state.core/v1` is \
-    refused at the declaration, not at the operator";
 const RETAINED_NAMES: &str = "the retained dimension and unit names are not asserted";
 
 const STATUSES: &[(TestCase, &str, Status)] = &[
@@ -5032,18 +5022,11 @@ const STATUSES: &[(TestCase, &str, Status)] = &[
     (
         TestCase::Tc187,
         "U02",
-        Status::Deviation {
-            source: "dimension L;\n\
-                dimension T;\n\
-                unit m : L = rational(1, 1);\n\
-                unit s : T = rational(1, 1);\n\
-                dimension X = L * T / T;\n\
-                unit u : X = rational(1, 1);\n\
-                function f using v(): Boolean pure { convert<Quantity<m>>(1 u) = 1 m }",
-            code: "ill_typed",
-            cause: "type-mismatch",
-            owner: "QSL-3084",
-        },
+        Status::Elsewhere(&[evidence!(
+            "fsl-semantics/tests/it/quantities.rs":
+            u02_dimension_maps_normalize,
+            a_normalized_derived_dimension_keeps_its_declared_conversion_boundary
+        )]),
     ),
     (TestCase::Tc187, "U06", Status::Elsewhere(NAMED_UNIT_ROWS)),
     (
@@ -5419,36 +5402,30 @@ const STATUSES: &[(TestCase, &str, Status)] = &[
     (
         TestCase::Tc192,
         "DIV-17",
-        Status::Partial {
-            evidence: &[evidence!(
-                "tests/it/checked_package_state_core.rs":
-                state_core_refuses_each_division_as_one_function_declaration,
-                state_core_locates_live_and_dead_division_in_each_state_clause
-            )],
-            remainder: FUNCTION_LOCUS,
-            owner: "QSL-3089",
-        },
+        Status::Elsewhere(&[evidence!(
+            "tests/it/checked_package_state_core.rs":
+            state_core_refuses_each_division_as_one_function_declaration,
+            state_core_locates_live_and_dead_division_in_each_state_clause,
+            complete_value_div17_preserves_results_and_operator_spans
+        )]),
     ),
     (
         TestCase::Tc192,
         "DIV-18",
-        Status::Partial {
-            evidence: &[
-                evidence!(
-                    "tests/it/checked_package_state_core.rs":
-                    state_core_refuses_each_division_as_one_function_declaration,
-                    state_core_locates_live_and_dead_division_in_each_state_clause
-                ),
-                evidence!(
-                    "fsl-eval/tests/it/source_call.rs":
-                    integer_slash_needs_complete_value_and_a_rational_result_type,
-                    complete_value_slash_promotes_integers_only_with_a_rational_context,
-                    state_only_and_complete_clause_slash_keep_the_rational_context_explicit
-                ),
-            ],
-            remainder: FUNCTION_LOCUS,
-            owner: "QSL-3089",
-        },
+        Status::Elsewhere(&[
+            evidence!(
+                "tests/it/checked_package_state_core.rs":
+                state_core_refuses_each_division_as_one_function_declaration,
+                state_core_locates_live_and_dead_division_in_each_state_clause,
+                clause_slash_refusals_locate_the_operator_under_each_profile
+            ),
+            evidence!(
+                "fsl-eval/tests/it/source_call.rs":
+                integer_slash_needs_complete_value_and_a_rational_result_type,
+                complete_value_slash_promotes_integers_only_with_a_rational_context,
+                state_only_and_complete_clause_slash_keep_the_rational_context_explicit
+            ),
+        ]),
     ),
     (TestCase::Tc193, "F01", Status::Elsewhere(ZERO_AND_NAN_ROWS)),
     (
@@ -5650,26 +5627,6 @@ fn every_published_vector_has_an_explicit_source_qualification_status() {
                 );
                 failures.extend(missing_evidence(&identity, evidence));
                 short.push(format!("{identity} partial [{owner}]: {remainder}"));
-            }
-            Some(Status::Deviation {
-                source,
-                code,
-                cause,
-                owner,
-            }) => {
-                assert!(!runs_here, "{identity}: a deviating row has an adapter");
-                let recorded = Expected::Refused {
-                    code: (*code).to_owned(),
-                    cause: Some((*cause).to_owned()),
-                };
-                let probe = program((*source).to_owned(), recorded);
-                let actual = observed(&probe).result;
-                if actual != probe.expected {
-                    failures.push(format!(
-                        "{identity}: the recorded deviation no longer occurs: {actual:?}"
-                    ));
-                }
-                short.push(format!("{identity} deviates [{owner}]"));
             }
             Some(Status::NotRun { reason, owner }) => {
                 assert!(!runs_here, "{identity}: a row not run has an adapter");
