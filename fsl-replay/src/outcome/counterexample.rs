@@ -1084,7 +1084,7 @@ pub(super) fn sampled_undefined_wire(
 pub(super) fn binding_wire(
     binding: Option<&ObjectReference>,
 ) -> Result<Json, CounterexampleWireError> {
-    binding.map_or(Ok(Json::Null), reference)
+    binding.map_or(Ok(Json::Null), typed_reference)
 }
 
 /// Why `witness` cannot be written to a verdict's `witnesses`: the first
@@ -2257,12 +2257,12 @@ fn probabilistic_wire_using(
     let mut written = json!({
         "type": "probabilistic",
         "initial_state": 0,
-        "binding": witness.binding.as_ref().map(reference).transpose()?,
+        "binding": witness.binding.as_ref().map(typed_reference).transpose()?,
         "bound": bound,
         "evidence": {"type": "path-set", "paths": paths},
     });
     if let Some(instance) = &witness.instance {
-        written["instance"] = reference(instance)?;
+        written["instance"] = typed_reference(instance)?;
     }
     if let Some(subsystem) = &witness.subsystem {
         if !witness.paths.is_empty() {
