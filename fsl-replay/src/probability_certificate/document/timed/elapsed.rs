@@ -520,6 +520,21 @@ pub(super) fn replay(
     else {
         return Ok(Replay::Parity);
     };
+    // The graph prices the keys; the stated delays have to run them.
+    let subject = super::run::RunSubject {
+        system,
+        timed: &timed,
+        claim,
+        binding: reference.as_ref(),
+        route,
+        grid: scale,
+        bound: time_units(&query.within, scale).ok_or_else(unsupported)?,
+    };
+    if !super::run::paths_run(&subject, witness, &kept, cancel, &mut meter)
+        .map_err(from_document)?
+    {
+        return Ok(Replay::Parity);
+    }
     let mut validated = witness.clone();
     validated.paths = kept
         .into_iter()
