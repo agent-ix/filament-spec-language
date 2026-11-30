@@ -223,15 +223,14 @@ fn clock_predicates(world: &crate::timed_world::World) -> Vec<NodeKey> {
     // A written id names its operands by their position in this package, so
     // ids of two packages compare by the structural key each rebuilds.
     let bare = BarePackage::new(&admitted);
-    let wire: serde_json::Value = serde_json::from_slice(emission.package().bytes()).expect("JSON");
-    let mut ids: Vec<NodeKey> = wire["semantic_graph"]["nodes"]
-        .as_array()
-        .expect("nodes")
+    let mut ids: Vec<NodeKey> = admitted
+        .resolved_graph()
+        .nodes
         .iter()
-        .filter(|node| node["semantic_form"] == "clock_predicate")
+        .filter(|node| node.semantic_form.as_ref() == "clock_predicate")
         .map(|node| {
-            let id = serde_json::from_value(node["node_id"].clone()).expect("a node id");
-            bare.node_key(&id).expect("the node has a structural key")
+            bare.node_key(&node.node_id)
+                .expect("the node has a structural key")
         })
         .collect();
     ids.sort();
