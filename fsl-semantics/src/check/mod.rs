@@ -11548,7 +11548,7 @@ fn register_protocol_sites(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use filament_exact::{Origin, Role};
     use ix_trace_rs::trace;

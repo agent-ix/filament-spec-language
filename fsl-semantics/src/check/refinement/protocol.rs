@@ -1108,5 +1108,5 @@ fn applied_operation(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests;

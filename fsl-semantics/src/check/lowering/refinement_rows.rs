@@ -359,7 +359,7 @@ fn rows_fault(location: &Location, invariant: &'static str) -> SemanticCheckRefu
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use std::sync::Arc;
 
@@ -370,7 +370,7 @@ mod tests {
     use crate::check::family::fixtures::{empty_scope, fixture_source};
     use crate::check::family::OccurrenceMap;
     use crate::check::lowering::generated_location;
-    use crate::check::lowering::tests::view::preimage;
+    use crate::check::lowering::test_support::view::preimage;
     use crate::check::node_key::SourceOwner;
 
     /// A present option holding an absent one, of type

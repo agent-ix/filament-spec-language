@@ -6489,7 +6489,7 @@ pub(crate) fn not_emitted(model: &TimedModel) -> Option<SemanticCheckRefusal> {
     })))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use fsl_forms::{parse_clause_text, ExpressionForm, ExpressionSpans};
     use ix_trace_rs::trace;

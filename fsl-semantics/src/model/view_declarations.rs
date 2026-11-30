@@ -57,7 +57,7 @@ pub(crate) enum StoredDeclarations {
     /// The rows normalization wrote, shared by every copy of the view.
     Rows(Arc<RowStore>),
     /// Hand-built entries, for a view no normalization produces.
-    #[cfg(test)]
+    #[cfg(all(test, not(feature = "test-heavy")))]
     Entries(Vec<ViewEntry>),
 }
 
@@ -65,7 +65,7 @@ impl StoredDeclarations {
     pub(crate) fn view(&self) -> Declarations<'_> {
         match self {
             Self::Rows(store) => Declarations(Backing::Rows(store)),
-            #[cfg(test)]
+            #[cfg(all(test, not(feature = "test-heavy")))]
             Self::Entries(entries) => Declarations::from(entries),
         }
     }
