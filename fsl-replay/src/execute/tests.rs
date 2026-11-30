@@ -1978,6 +1978,7 @@ fn every_received_kernel_cause_survives_both_replay_fault_adapters() {
 #[trace("TC-136", "FR-049-AC-2")]
 fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_replay() {
     use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use filament_exact::{
         ChargePoint, FieldValue, Integer, IntegerInterval, Meter, Value, ValueType,
     };
@@ -1991,8 +1992,9 @@ fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_rep
     use fsl_semantics::check::{AdmittedModel, PackageDeclarations};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::domain_package::{
-        DomainPackage, DomainPackageRecord, DomainPackageRef, ObjectTypeRecord,
+        DomainPackage, DomainPackageRecord, ObjectTypeRecord,
     };
+    use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
     use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     let owner_key = DeclarationKey::fixture("model.A");
@@ -2133,6 +2135,7 @@ fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_rep
 #[trace("TC-919", "FR-090-AC-13", "FR-096-AC-19")]
 fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_failure() {
     use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use filament_exact::{ChargePoint, Meter, Value, ValueType};
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use filament_semantic_value::declaration::{ObjectTypeDeclaration, TypeEnvironment};
@@ -2142,9 +2145,9 @@ fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_fail
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::domain_package::{
-        DomainPackage, DomainPackageRecord, DomainPackageRef, Extent, ObjectTypeRecord,
-        PopulationRecord,
+        DomainPackage, DomainPackageRecord, Extent, ObjectTypeRecord, PopulationRecord,
     };
+    use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
     use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     use fsl_semantics::model::population::{

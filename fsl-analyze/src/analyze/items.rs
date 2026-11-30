@@ -624,7 +624,7 @@ enum JoinPackage<'p> {
     /// records, and the terminal node keys its declarations carry, by the
     /// selection identity of their model.
     Package(
-        &'p [fsl_semantics::model::domain_package::DomainPackageRef],
+        &'p [filament_checked::model::domain_package::DomainPackageRef],
         TerminalKeys,
     ),
 }

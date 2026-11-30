@@ -85,12 +85,13 @@ use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use super::state_clause::{observation_of, ClauseDeclarations, ClauseOperation, PopulationDomain};
 use crate::family::CheckContext;
 use crate::model::clause_observation::Observation;
-use crate::model::domain_package::{DomainPackageRef, PopulationRecord};
+use crate::model::domain_package::PopulationRecord;
 use crate::model::intake::type_identity_segment;
 use crate::model::operation::OperationLookup;
 use crate::model::state::MemberBound;
 use crate::value::layer::HeaderLayer;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use ix_trace_rs::implements;
 
 /// One `refinement` declaration the assembler resolved: its form and the

@@ -4,10 +4,10 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_semantic_value::admission::{AdmissionRecord, ObservationAdmission};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::domain_package::DomainPackageRef;
 use fsl_semantics::model::intake::PackageInput;
 use fsl_semantics::model::observation::{
     admit_current_snapshot, AdmissionFailure, DocumentRef, Observation, ObservationLimits,

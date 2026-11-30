@@ -4,14 +4,16 @@
 //! Fixtures F1/F2 are transcribed from the TC-195 procedure.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use fsl_semantics::model::accounting::{
     ModelNormalizationLimits, NormalizationChargePoint, NormalizationIncomplete,
     NormalizationLimitKind,
 };
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, FieldMemberRecord, Multiplicity,
-    ObjectTypeRecord, OperationEffect, OperationMemberRecord, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
+    OperationEffect, OperationMemberRecord, ValueTypeRef,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::key::{
     EffectiveId, Fact, RuleRef, RULE_INHERIT, RULE_QUALIFY, RULE_REDEFINE, RULE_SUBSET,
 };

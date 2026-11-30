@@ -14,6 +14,7 @@
 
 use std::collections::BTreeSet;
 
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_eval::{CallFailure, Evaluation};
 use filament_exact::{EffectiveId, Meter, NodeKey, ObjectReference, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
@@ -35,7 +36,7 @@ use fsl_semantics::check::{
     TimedModel, VariantTypeDeclaration, Written,
 };
 use fsl_semantics::model::clause_observation::Observation;
-use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRef};
+use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{AdmittedObservations, ModelSelections};
 use fsl_semantics::model::operation::{OperationDeclaration, OperationTable};

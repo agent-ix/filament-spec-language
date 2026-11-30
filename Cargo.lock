@@ -1318,6 +1318,7 @@ dependencies = [
 name = "fsl-inspect"
 version = "0.1.0"
 dependencies = [
+ "filament-checked",
  "filament-contract-model",
  "filament-exact",
  "filament-semantic-value",

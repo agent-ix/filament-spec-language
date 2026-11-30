@@ -105,8 +105,8 @@ use crate::model::accounting::{
     NormalizationLimitKind, NormalizationMeter,
 };
 use crate::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, Multiplicity, NativeValueType,
-    PopulationRecord, ScalarValueDomain, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, Multiplicity, NativeValueType, PopulationRecord,
+    ScalarValueDomain, ValueTypeRef,
 };
 use crate::model::index::{ModelIndex, RecordIndex, Redefiner};
 use crate::model::key::{
@@ -114,6 +114,7 @@ use crate::model::key::{
     RULE_REDEFINE, RULE_SUBSET,
 };
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{length_amount, Cancel, Presence};
 use fsl_foundation::diagnostic::{Code, JsonPointer};
 
@@ -4497,6 +4498,7 @@ fn into_outcome(
 
 #[cfg(test)]
 mod tests {
+    use crate::model::domain_package_fixture::DomainPackageRefFixture as _;
     use ix_trace_rs::trace;
 
     use crate::model::domain_package::{

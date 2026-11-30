@@ -1497,7 +1497,7 @@ mod tests {
         use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
         use fsl_semantics::model::refusal::OfferedSelection;
 
-        let expected = fsl_semantics::model::domain_package::DomainPackageRef {
+        let expected = filament_checked::model::domain_package::DomainPackageRef {
             identity: "test/orders".to_owned(),
         };
         let model = RunError {

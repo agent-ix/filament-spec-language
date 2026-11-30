@@ -4639,7 +4639,7 @@ fn deadlock_selection(identity: String) -> ItemSelection {
 /// with the `generated` occurrence 0.
 fn model_deadlock_claim(identity: &str) -> Result<OccurrenceKey, PackageRunError> {
     let root = fsl_semantics::check::model_root_key(
-        &fsl_semantics::model::domain_package::DomainPackageRef {
+        &filament_checked::model::domain_package::DomainPackageRef {
             identity: identity.to_owned(),
         },
     )

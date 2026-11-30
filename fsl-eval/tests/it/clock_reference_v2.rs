@@ -602,7 +602,7 @@ fn capture(
 ) -> Value {
     let view = package.evaluation_view();
     let observation = view.admit_protocol_observation(
-        &fsl_semantics::model::domain_package::DomainPackageRef {
+        &filament_checked::model::domain_package::DomainPackageRef {
             identity: CLOCKS.to_owned(),
         },
         packages,
@@ -861,7 +861,7 @@ fn supplied_clock_data_validates_owner_population_on_source_and_bare() {
         member: "captures".to_owned(),
         index: Some(4),
     };
-    let model = fsl_semantics::model::domain_package::DomainPackageRef {
+    let model = filament_checked::model::domain_package::DomainPackageRef {
         identity: CLOCKS.to_owned(),
     };
     for complete in [true, false] {
@@ -1454,7 +1454,7 @@ fn clock_reference_scope_disagreement_is_invalid_input_on_source_and_bare() {
         member: "captures".to_owned(),
         index: Some(4),
     };
-    let selection = fsl_semantics::model::domain_package::DomainPackageRef {
+    let selection = filament_checked::model::domain_package::DomainPackageRef {
         identity: CLOCKS.to_owned(),
     };
     let source_view = package.evaluation_view();
@@ -1622,7 +1622,7 @@ fn declared_table_collision_refuses_both_origins_and_aliases_admit_on_both_route
             aliases.entries().collect::<Vec<_>>(),
             table.entries().collect::<Vec<_>>()
         );
-        let selections = [fsl_semantics::model::domain_package::DomainPackageRef {
+        let selections = [filament_checked::model::domain_package::DomainPackageRef {
             identity: CLOCKS.to_owned(),
         }];
         let model = StateModel::new(
@@ -1689,7 +1689,7 @@ fn raw_clock_data_admits_declared_and_refuses_undeclared_identities() {
         "place/v1/not-supported".to_owned(),
     ] {
         let snapshots = snapshot(&target, &expected_place("c2", "x"), true);
-        let selected = fsl_semantics::model::domain_package::DomainPackageRef {
+        let selected = filament_checked::model::domain_package::DomainPackageRef {
             identity: CLOCKS.to_owned(),
         };
         let source = package.evaluation_view().admit_protocol_observation(
@@ -2568,7 +2568,7 @@ fn observe<'p>(
     snapshots: &BTreeMap<DocumentRef, Vec<u8>>,
 ) -> ObservationAdmission<fsl_package::AdmittedProtocolObservation<'p>> {
     package.evaluation_view().admit_protocol_observation(
-        &fsl_semantics::model::domain_package::DomainPackageRef {
+        &filament_checked::model::domain_package::DomainPackageRef {
             identity: CLOCKS.to_owned(),
         },
         packages,

@@ -938,10 +938,10 @@ fn synthetic_model(
     DeclarationKey,
     DeclarationKey,
 ) {
+    use filament_checked::model::domain_package::DomainPackageRef;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::domain_package::{
-        DomainPackage, DomainPackageRecord, DomainPackageRef, Extent, ObjectTypeRecord,
-        PopulationRecord,
+        DomainPackage, DomainPackageRecord, Extent, ObjectTypeRecord, PopulationRecord,
     };
     use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
 
@@ -984,9 +984,10 @@ fn synthetic_reference_hierarchy(
     DeclarationKey,
     DeclarationKey,
 ) {
+    use filament_checked::model::domain_package::DomainPackageRef;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::domain_package::{
-        DomainPackage, DomainPackageRecord, DomainPackageRef, ObjectTypeRecord,
+        DomainPackage, DomainPackageRecord, ObjectTypeRecord,
     };
     use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
 

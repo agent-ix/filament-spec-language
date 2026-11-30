@@ -3,6 +3,7 @@
 
 use std::str::FromStr;
 
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_eval::{Evaluation, FamilyOutcome};
 use filament_exact::{
     admit_text, ChargePoint, IeeeFlag, Integer, Meter, Outcome, Rational, Refusal, RoundingMode,
@@ -15,7 +16,7 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRef, PackageDimensionRecord, PackageUnitRecord,
+    DomainPackage, PackageDimensionRecord, PackageUnitRecord,
 };
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;

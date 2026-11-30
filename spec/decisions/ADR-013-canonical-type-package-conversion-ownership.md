@@ -155,7 +155,7 @@ it.
 | --- | --- |
 | Owner | FCD produces the semantic IR bytes. FSL `model::intake` is the only translation point (AD-016 intake boundary) and owns the identity at the intake stage. |
 | Implementing ticket | #131 (FSL PR #200) wires intake to the existing `DomainPackageRef` on main; #213 S-2 then adds the single-selection rule below. |
-| Public type | FSL `DomainPackageRef` (FR-321): `identity`. Constructed only by intake after the document is read and its own identity equals the selection's. A package selects at most one domain package for an `identity`; a second selection of the same `identity` refuses at intake (§8 QC-5). |
+| Public type | `filament-checked` `DomainPackageRef` (FR-321, FR-400): `identity`. Constructed only by intake after the document is read and its own identity equals the selection's. A package selects at most one domain package for an `identity`; a second selection of the same `identity` refuses at intake (§8 QC-5). |
 | Serialized authority | FCD → FSL: the Semantic IR 2.0.0 schema, admitted under the FSpec FR-154 admission table. FSL → IR: FSpec FR-321; the model is recorded by its `model_root` node only (FSpec #510). |
 | Conversions | FCD bytes → `DomainPackageRef` (intake only, C-01). `DomainPackageRef` → v2 `model_root` node (FSL emitter) → IR `CheckedDomainPackageRef` (read-only, C-17). No reverse conversion. |
 | Validation and diagnostics | Intake refuses before name binding: a document whose own identity differs from the selection's `invalid_model_binding`/`wrong-model-selection`, duplicate identity (QC-5). |

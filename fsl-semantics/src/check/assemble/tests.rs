@@ -22,17 +22,19 @@ use super::{
 use crate::check::{CheckCause, Owner, PackageDeclarations, SourceOwner, TypeFormFault};
 use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::{
-    AliasTypeRecord, ClauseRecord, DomainPackage, DomainPackageRecord, DomainPackageRef,
-    EnumRecord, FieldMemberRecord, MapTypeRecord, Multiplicity, NamespaceRecord, NativeValueType,
+    AliasTypeRecord, ClauseRecord, DomainPackage, DomainPackageRecord, EnumRecord,
+    FieldMemberRecord, MapTypeRecord, Multiplicity, NamespaceRecord, NativeValueType,
     OperationEffect, OperationMemberRecord, OperationParameterRecord, OperationResult,
     OptionTypeRecord, RecordValueTypeRecord, ScalarTypeRecord, ScalarValueDomain,
     SequenceTypeRecord, StateMachineRecord, StateMachineStateRecord, StateMachineTransitionRecord,
     TuplePositionRecord, TupleValueTypeRecord, ValueTypeRef, VariantRecord,
 };
+use crate::model::domain_package_fixture::DomainPackageRefFixture as _;
 use crate::model::intake::SelectedModel;
 use crate::model::normalize::{normalize, NormalizeOutcome};
 use crate::value::layer::{HeaderLayer, LayerForm};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{

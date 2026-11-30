@@ -39,7 +39,7 @@ use fsl_foundation::Setting;
 use ix_trace_rs::implements;
 
 use crate::model::accounting::ModelNormalizationLimits;
-use crate::model::domain_package::{DomainPackage, DomainPackageRef, OperationEffect};
+use crate::model::domain_package::{DomainPackage, OperationEffect};
 use crate::model::intake::{admit_selections, read_records, PackageInput};
 use crate::model::intake::{
     normalize_model_with_provenance, NormalizedModel, NormalizedModelProvenance, UnitIntakeCause,
@@ -48,6 +48,7 @@ use crate::model::normalize::{normalize, EffectiveView, NormalizeOutcome};
 use crate::model::object_environment::{ObjectEnvironment, ReferenceOrigins};
 use crate::model::operation::{OperationDeclaration, OperationLookup, OperationTable};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_semantic_value::declaration::TypeEnvironment;
 
 // ---------------------------------------------------------------------------
