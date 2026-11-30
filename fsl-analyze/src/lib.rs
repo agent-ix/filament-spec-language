@@ -108,6 +108,14 @@ pub(crate) mod units;
 pub(crate) mod timed_world;
 
 #[cfg(test)]
+#[allow(
+    dead_code,
+    reason = "private solver tests reuse the concrete timed hand models"
+)]
+#[path = "../tests/it/timed_oracle/models.rs"]
+pub(crate) mod timed_hand_models;
+
+#[cfg(test)]
 #[path = "../tests/it/zone_orbit_support.rs"]
 pub(crate) mod zone_search;
 
