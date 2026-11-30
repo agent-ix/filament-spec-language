@@ -27,4 +27,4 @@ Tag each test with `#[trace("TC-2491", ...)]` and the FR-922 criterion it assert
 - `MeanTime`'s maximum `20/9 ms` has an accepted boundary-region document.
 - AC-4's two-clock subjects settle as stated there.
 - AC-9's nested window, over a strict and a closed guard, has the product minimum `0` at the initial state.
-- AC-10: eleven live clocks settle without a verdict under a raised `exact_prob.max_clocks`; fewer settle with their value.
+- AC-10: ten model clocks, each reset at a time of its own, settle without a verdict under a raised `exact_prob.max_clocks`; nine settle with their value.
