@@ -1356,6 +1356,23 @@ type Fair<S> = <Tr<S> as SubjectTransition>::Fairness;
 /// A product edge's identity over a subject's identities `T`.
 type PT<T> = ProductTransition<T>;
 
+/// The model expansions shared by every binding in a liveness run.
+type SharedExpansions<S> =
+    Rc<RefCell<BTreeMap<StateKey, Arc<Bounded<Tr<S>, <S as TransitionSystem>::State>>>>>;
+
+/// A retained expansion, or the reason it could not be retained.
+type RetainedExpansion<S> =
+    Result<Arc<Bounded<Tr<S>, <S as TransitionSystem>::State>>, ExpansionStop>;
+
+/// The retained fair graph over the subject `S`.
+type LiveFairGraph<'g, S> = RetainedFairGraph<
+    'g,
+    LState<<S as TransitionSystem>::State>,
+    PT<Tr<S>>,
+    Finding<Tr<S>>,
+    LStateReconstruction<<S as LiveSubject>::Reconstruction>,
+>;
+
 /// One binding's explored product over the subject `S`.
 type Exploration<S> = GraphExploration<
     LState<<S as TransitionSystem>::State>,
@@ -1741,7 +1758,7 @@ struct LassoSystem<'r, S: LiveSubject> {
     prefetched: PrefetchedExpansions<S::State, Tr<S>>,
     /// Exact raw expansions by model key, shared by all bindings and monitor
     /// states, and charged to the run's one retained-byte budget.
-    expansions: Rc<RefCell<BTreeMap<StateKey, Arc<Bounded<Tr<S>, S::State>>>>>,
+    expansions: SharedExpansions<S>,
     retained: &'r Budget,
     /// Complete product keys reused for repeated model/property pairs in this
     /// pass. The exact bytes remain the FR-101 identity.
@@ -1961,7 +1978,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         &self,
         key: StateKey,
         expansion: Bounded<Tr<S>, S::State>,
-    ) -> Result<Arc<Bounded<Tr<S>, S::State>>, ExpansionStop> {
+    ) -> RetainedExpansion<S> {
         if let Some(expansion) = self.expansions.borrow().get(&key).cloned() {
             return Ok(expansion);
         }
@@ -2889,7 +2906,7 @@ struct Run<'r, S: LiveSubject> {
     /// The item's `analysis.retained_bytes` allowance, one for all bindings.
     retained: &'r Budget,
     /// Raw model expansions shared by every binding in this liveness run.
-    expansions: Rc<RefCell<BTreeMap<StateKey, Arc<Bounded<Tr<S>, S::State>>>>>,
+    expansions: SharedExpansions<S>,
     /// The model states the constraint cut in the model-only passes.
     dead_constrained: RefCell<BTreeSet<StateKey>>,
     instance_bound: Option<InstanceBound>,
@@ -4439,18 +4456,7 @@ impl FairModel {
         system: &S,
         fairness: &[Fair<S>],
         run: &'g Explored<'_, S>,
-    ) -> Result<
-        FairModel<
-            RetainedFairGraph<
-                'g,
-                LState<<S as TransitionSystem>::State>,
-                PT<Tr<S>>,
-                Finding<Tr<S>>,
-                LStateReconstruction<<S as LiveSubject>::Reconstruction>,
-            >,
-        >,
-        ModelCheckRefusal,
-    > {
+    ) -> Result<FairModel<LiveFairGraph<'g, S>>, ModelCheckRefusal> {
         let graph = &run.graph;
         let mut seen: BTreeSet<&Tr<S>> = BTreeSet::new();
         for edge in graph.edges() {
@@ -4491,16 +4497,7 @@ impl FairModel {
     fn graph<'g, S: LiveSubject>(
         run: &'g Explored<'_, S>,
         identity: &dyn Fn(&Tr<S>) -> Result<Identity, ModelCheckRefusal>,
-    ) -> Result<
-        RetainedFairGraph<
-            'g,
-            LState<<S as TransitionSystem>::State>,
-            PT<Tr<S>>,
-            Finding<Tr<S>>,
-            LStateReconstruction<<S as LiveSubject>::Reconstruction>,
-        >,
-        ModelCheckRefusal,
-    > {
+    ) -> Result<LiveFairGraph<'g, S>, ModelCheckRefusal> {
         let graph = &run.graph;
         let mut enabled_at = Vec::with_capacity(graph.states().len());
         for state in graph.states() {
