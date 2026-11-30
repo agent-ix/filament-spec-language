@@ -1086,4 +1086,26 @@ mod tests {
             "{record}"
         );
     }
+
+    /// FSpec FR-190-AC-31 (the writer's half): the cause of an undefined
+    /// value clause is `where.locus`, the undefined expression's occurrence,
+    /// and the catalogued reason.
+    #[trace("FSpec-TC-1600", "FSpec-FR-190-AC-31")]
+    #[test]
+    fn a_division_by_zero_is_written_as_the_undefined_evaluation_cause() {
+        let node =
+            NodeKey::new("test", vec![PathSegment::Text("Recip".to_owned())], 0).expect("a node");
+        let written = serde_json::to_value(undefined_cause_record(&ModelBasedUndefined {
+            locus: OccurrenceKey::new(node.clone(), Origin::new(Role::new("expression"), 2)),
+            cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
+        }))
+        .expect("a cause is JSON");
+        let node = serde_json::to_value(fsl_foundation::node_wire::NodeId(node)).expect("a NodeId");
+        assert_eq!(
+            written,
+            json!({"type": "undefined-evaluation", "cause": "division-by-zero",
+                "where": {"locus": {"node": node,
+                    "occurrence": {"role": "expression", "ordinal": 2}}}})
+        );
+    }
 }
