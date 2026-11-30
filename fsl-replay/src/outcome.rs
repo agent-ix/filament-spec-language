@@ -3807,6 +3807,7 @@ impl OutcomeDocument {
         document
     }
 
+    #[implements("FR-404-AC-11")]
     fn run_refusal_document(operation: Operation, refusal: &RunRefusal) -> Self {
         match refusal {
             RunRefusal::RelationshipRequest { .. } => {
@@ -3939,6 +3940,7 @@ impl OutcomeDocument {
                 )
             }
             RunRefusal::MissingDeclaration { .. }
+            | RunRefusal::RunTokenExhausted
             | RunRefusal::UnknownParameter { .. }
             | RunRefusal::DuplicateArgument { .. }
             | RunRefusal::UnboundParameter { .. }
