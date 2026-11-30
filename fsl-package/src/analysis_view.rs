@@ -180,7 +180,7 @@ pub trait AnalysisView: sealed::Sealed {
     ///
     /// # Errors
     ///
-    /// [`protocol_view::ViewRefusal`] when the clause or one of its controls
+    /// `protocol_view::ViewRefusal` when the clause or one of its controls
     /// lacks a readable package form.
     fn protocol_execution(
         &self,

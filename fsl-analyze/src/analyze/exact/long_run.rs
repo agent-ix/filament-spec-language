@@ -436,8 +436,8 @@ fn every_scheduler(
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
 ) -> EngineReport {
     use crate::exact_probabilistic::{
-        decide_fair_long_run_mdp, decide_long_run_mdp, deterministic_policy_is_fair, induced_chain,
-        policy_action, FairProductError, LongRunResult, ProbStateId, ProductAction,
+        decide_fair_long_run_mdp_with_meter, decide_long_run_mdp, deterministic_policy_is_fair,
+        induced_chain, policy_action, FairProductError, LongRunResult, ProbStateId, ProductAction,
     };
     let EveryScheduler {
         system,
@@ -483,7 +483,16 @@ fn every_scheduler(
             Err(error) => return stopped(error),
         }
     } else {
-        match decide_fair_long_run_mdp(product, predicate, None, bound, limits, cancel) {
+        let mut refinement_meter = candidate.work_scope().meter().with_cancel(cancel.clone());
+        match decide_fair_long_run_mdp_with_meter(
+            product,
+            predicate,
+            None,
+            bound,
+            limits,
+            cancel,
+            &mut refinement_meter,
+        ) {
             Ok(solution) => {
                 let fair_witness = solution.witness.clone();
                 let component_solution = LongRunResult {

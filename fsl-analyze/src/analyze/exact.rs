@@ -1237,8 +1237,8 @@ fn same_mean_time_choice(
     use crate::exact_probabilistic::ProductAction;
     match (left, right) {
         (ProductAction::Identity(left), ProductAction::Identity(right)) => left == right,
-        (ProductAction::PostState(_), ProductAction::PostState(_))
-        | (ProductAction::TerminalStutter, ProductAction::TerminalStutter)
+        (ProductAction::PostState(left), ProductAction::PostState(right)) => left == right,
+        (ProductAction::TerminalStutter, ProductAction::TerminalStutter)
         | (ProductAction::UnitDelay, ProductAction::UnitDelay)
         | (ProductAction::EnterIdleDelay, ProductAction::EnterIdleDelay)
         | (ProductAction::EnterIdleTail, ProductAction::EnterIdleTail)
@@ -1671,6 +1671,11 @@ fn run(
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
 ) -> EngineReport {
+    // FSpec FR-420 "Windows on an idle tail": the exact routes do not read a
+    // claim predicate at a timed state's clocks, so none is read as discrete.
+    if request.claim.reads_clock() {
+        return not_yet();
+    }
     // The one reading of the route, and so of the time-lock search, per claim.
     let region = match region_not_built(&request, cancel) {
         Ok(region) => region,

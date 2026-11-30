@@ -2356,9 +2356,17 @@ fn resolve_quantifier<'g>(
     None
 }
 
-/// [`CheckedPackageEvaluation::evaluate`], admitting the object environment
-/// at entry when `admit_environment`. The one caller that does not is
-/// [`evaluate_over_admitted_environment`].
+/// How [`evaluate_expression`] enters an expression.
+#[derive(Clone, Copy)]
+struct Entry {
+    /// Admit the object environment at entry. The one caller that does not
+    /// is [`evaluate_over_admitted_environment`].
+    admit_environment: bool,
+    /// Refuse an expression that reads `pre` outside the value family.
+    reject_pre_outside_value_family: bool,
+}
+
+/// [`CheckedPackageEvaluation::evaluate`], entering as `entry` states.
 #[implements("FR-279-AC-6", "FR-403-AC-13")]
 fn evaluate_expression(
     package: &CheckedPackage,
@@ -2367,9 +2375,12 @@ fn evaluate_expression(
     objects: &ObjectEnvironment,
     session_limits: SessionLimits,
     meter: &mut Meter,
-    admit_environment: bool,
-    reject_pre_outside_value_family: bool,
+    entry: Entry,
 ) -> Result<Evaluation, CallFailure> {
+    let Entry {
+        admit_environment,
+        reject_pre_outside_value_family,
+    } = entry;
     if !expression.is_from_graph(package.graph()) {
         return Err(protocol_slot::resolve::refused(
             "invalid_runtime_input",
@@ -2548,8 +2559,10 @@ pub(crate) fn evaluate_over_admitted_environment(
         objects,
         SessionLimits::default(),
         meter,
-        false,
-        false,
+        Entry {
+            admit_environment: false,
+            reject_pre_outside_value_family: false,
+        },
     )
 }
 
@@ -2790,7 +2803,16 @@ impl CheckedPackageEvaluation for CheckedPackage {
         meter: &mut Meter,
     ) -> Result<Evaluation, CallFailure> {
         evaluate_expression(
-            self, expression, arguments, objects, session, meter, true, false,
+            self,
+            expression,
+            arguments,
+            objects,
+            session,
+            meter,
+            Entry {
+                admit_environment: true,
+                reject_pre_outside_value_family: false,
+            },
         )
     }
 
@@ -2804,7 +2826,16 @@ impl CheckedPackageEvaluation for CheckedPackage {
         meter: &mut Meter,
     ) -> Result<Evaluation, CallFailure> {
         evaluate_expression(
-            self, expression, arguments, objects, session, meter, true, true,
+            self,
+            expression,
+            arguments,
+            objects,
+            session,
+            meter,
+            Entry {
+                admit_environment: true,
+                reject_pre_outside_value_family: true,
+            },
         )
     }
 

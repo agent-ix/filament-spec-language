@@ -8109,7 +8109,7 @@ fn is_map(content: &NodeContent) -> bool {
 /// hybrid and bounded-domain nodes retain their compact first-occurrence
 /// spelling; this computation-key rule does not revise their encodings. A
 /// decimal or integer range retains repeated text, so equal bounds repeat.
-#[implements("FSpec-FR-322-AC-545", "FSpec-FR-322-AC-546")]
+#[implements("FSpec-FR-322-AC-545", "FSpec-FR-322-AC-546", "FSpec-FR-322-AC-548")]
 #[ix_trace_rs::string_edge]
 fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
     use filament_exact::PathSegment;
@@ -8163,6 +8163,58 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
                         }
                         _ => {}
                     }
+                }
+                return operands;
+            }
+            // A state transition's path has its named operands before the
+            // operation identity, selected profile, member operator,
+            // operator and result type. It has no separate semantic-type
+            // segment.
+            ("transition", BodyTerm::Application(application)) => {
+                let mut operands = Vec::new();
+                for argument in &application.arguments {
+                    let MemberTerm::Binding(binding) = argument else {
+                        continue;
+                    };
+                    operands.push(PathSegment::Text(binding.name.clone()));
+                    match &binding.value {
+                        BindingValue::Leaf(LeafTerm::Reference {
+                            target: NodeRef::Admitted(key),
+                        }) => operands.push(PathSegment::Node(key.clone())),
+                        BindingValue::Group(group) => {
+                            for member in &group.members {
+                                match member {
+                                    GroupMember::Leaf(LeafTerm::Reference {
+                                        target: NodeRef::Admitted(key),
+                                    })
+                                    | GroupMember::Binding(Binding {
+                                        value:
+                                            LeafTerm::Reference {
+                                                target: NodeRef::Admitted(key),
+                                            },
+                                        ..
+                                    }) => operands.push(PathSegment::Node(key.clone())),
+                                    _ => {}
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                operands.push(PathSegment::Text(
+                    application.operation.identity().to_owned(),
+                ));
+                for law in application.operation.laws() {
+                    operands.push(PathSegment::Text(law.definition.identity.clone()));
+                }
+                if let Some(Member::ProfileOperator { operator }) = application.operation.member() {
+                    operands.push(PathSegment::Text(operator.as_str().to_owned()));
+                }
+                operands.push(PathSegment::Text(
+                    application.operator.wire_name().to_owned(),
+                ));
+                if let NodeRef::Admitted(result_type) = &application.result_type {
+                    operands.push(PathSegment::Node(result_type.clone()));
                 }
                 return operands;
             }

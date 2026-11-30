@@ -94,7 +94,10 @@ and only a stage constructor produces one. The gate is a prerequisite of
   argument, a method named like a configuration type's stage method (such
   as `parser.parse_source(..)`), then the gate SHALL report a
   `reconstruction` finding, whatever the receiver's type, since a
-  configuration value may be held.
+  configuration value may be held. Where several configuration types have a
+  stage method of that name and the receiver is a parameter, not rebound in
+  the body, whose declared type is one of them, the finding names that
+  type's method only; otherwise the gate names each.
 - If such a function calls a method named like the S3 stage constructor
   (`.check(..)`), then the gate SHALL report a `reconstruction` finding,
   whatever the receiver's type, since a `pub` function can hand back the S3

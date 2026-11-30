@@ -39,6 +39,9 @@ on every build of the full gate, not only by inspection of the source.
   the root crate and `fsl-replay`, gives each seam `match` in `fsl-eval` its
   probe arm; the second, set only by the root crate's probe build, gives
   `fsl-replay`'s seam its probe arm.
+- The `seam_probe_route_downstream` build-configuration flag: set by the
+  probe builds of the root crate and `fsl-replay`, which depend on
+  `fsl-route`, it gives `fsl-route`'s seam its probe arm.
 - The `seam_probe_forms` build-configuration flag: set only by
   `fsl-forms`' own probe build, it adds `LeadingTokenKind::__SeamProbe`, so
   `dispatch` is non-exhaustive there and in no other build.
@@ -95,19 +98,22 @@ SHALL construct or match on a probe variant, and the `seam_probe` and `seam_prob
    the crates above `fsl-forms` compiling in the other builds;
 2. `fsl-semantics` with `RUSTFLAGS=--cfg seam_probe`;
 3. the root crate (`filament-spec-language`) with `RUSTFLAGS=--cfg seam_probe
-   --cfg seam_probe_downstream --cfg seam_probe_eval_downstream --cfg
-   seam_probe_replay_downstream`. The root crate depends on `fsl-replay`,
-   which depends on `fsl-eval`;
+   --cfg seam_probe_downstream --cfg seam_probe_route_downstream --cfg
+   seam_probe_eval_downstream --cfg seam_probe_replay_downstream`. The root
+   crate depends on `fsl-replay`, which depends on `fsl-eval` and
+   `fsl-route`;
 4. `fsl-route` with `RUSTFLAGS=--cfg seam_probe --cfg
-   seam_probe_downstream`. The root crate names `fsl-route` only as a dev
-   dependency, so building the root crate's library never compiles it;
+   seam_probe_downstream`, which reports `fsl-route`'s own seam. The builds
+   of the crates that depend on `fsl-route` set
+   `seam_probe_route_downstream`, so only this build reports it;
 5. `fsl-eval` (layer 5) with `RUSTFLAGS=--cfg seam_probe --cfg
    seam_probe_downstream`, which reports `fsl-eval`'s own seams. The root
    crate's build reaches `fsl-eval` through `fsl-replay` but sets
    `seam_probe_eval_downstream`, which gives those seams their probe arms,
    so only this build reports them;
 6. `fsl-replay` (layer 6) with `RUSTFLAGS=--cfg seam_probe --cfg
-   seam_probe_downstream --cfg seam_probe_eval_downstream`, which reports
+   seam_probe_downstream --cfg seam_probe_route_downstream --cfg
+   seam_probe_eval_downstream`, which reports
    the replay executor's seam over `FamilyOutcome`.
 
 A crate that fails to compile stops every crate that depends on it, so one
@@ -197,7 +203,7 @@ comment.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-063-AC-1 | Building `fsl-forms` with `RUSTFLAGS=--cfg seam_probe_forms`, then `fsl-semantics` with `RUSTFLAGS=--cfg seam_probe`, and then the root crate, `fsl-route`, `fsl-eval` and `fsl-replay` each with `RUSTFLAGS=--cfg seam_probe --cfg seam_probe_downstream` (plus the layered downstream cfgs Behavior names for the root crate and `fsl-replay`), each fails to compile with rustc error code `E0004` specifically, and the six builds together report every seam function in the checked-in list and no other location; `seam_probe_downstream` gates only the probe arms that let builds 3 to 6 compile `fsl-semantics`, and `seam_probe_eval_downstream` and `seam_probe_replay_downstream` only those that let the builds above `fsl-eval` and `fsl-replay` compile them; a build that fails for any other reason (a typo, an unrelated compile error, a misconfigured build) does not satisfy this criterion merely by failing -- the error code and the exact sites must match. Removing one seam function's exhaustive-match arm from the checked-in list without removing the corresponding compiler error causes `xtask seam-probe` to fail with a diagnostic naming that location as unexpected-but-present. | Test (TC-161) |
+| FR-063-AC-1 | Building `fsl-forms` with `RUSTFLAGS=--cfg seam_probe_forms`, then `fsl-semantics` with `RUSTFLAGS=--cfg seam_probe`, and then the root crate, `fsl-route`, `fsl-eval` and `fsl-replay` each with `RUSTFLAGS=--cfg seam_probe --cfg seam_probe_downstream` (plus the layered downstream cfgs Behavior names for the root crate and `fsl-replay`), each fails to compile with rustc error code `E0004` specifically, and the six builds together report every seam function in the checked-in list and no other location; `seam_probe_downstream` gates only the probe arms that let builds 3 to 6 compile `fsl-semantics`, and `seam_probe_route_downstream`, `seam_probe_eval_downstream` and `seam_probe_replay_downstream` only those that let the builds above `fsl-route`, `fsl-eval` and `fsl-replay` compile them; a build that fails for any other reason (a typo, an unrelated compile error, a misconfigured build) does not satisfy this criterion merely by failing -- the error code and the exact sites must match. Removing one seam function's exhaustive-match arm from the checked-in list without removing the corresponding compiler error causes `xtask seam-probe` to fail with a diagnostic naming that location as unexpected-but-present. | Test (TC-161) |
 | FR-063-AC-2 | Adding a match arm for the probe variant at one seam function, without adding it at the others, leaves `xtask seam-probe` reporting that seam's location as no longer present while every other checked-in location still appears; `xtask seam-probe` fails, naming the missing location. | Test (TC-161) |
 | FR-063-AC-3 | Building the root crate, `fsl-route` and `fsl-eval` with no `RUSTFLAGS=--cfg seam_probe` set (the three normal builds) compiles cleanly, with `xtask seam-probe` confirming both that each build succeeds and that it reports zero `E0004` locations -- a probe variant reachable from a non-probe code path would surface as an `E0004` in this same build, not merely as an absent Cargo feature. A test inspects the repository for anything that could set `seam_probe` outside `xtask seam-probe`'s own build invocation -- a `[features]` table entry, `build.rs`, `.cargo/config.toml`, or a `RUSTFLAGS`/`rustflags` setting in any `Makefile` target or CI workflow -- and asserts none exists; this is a grep-shaped check over those specific files, not a proof that no code path anywhere could set the cfg (a `build.rs` added later, for instance, would need this check re-run, not exempt it from the pattern it greps for). | Test (TC-161) |
 | FR-063-AC-4 | `xtask seam-probe` runs to completion and exits non-zero when the checked-in list and the actual `E0004` location set differ in either direction (extra or missing), and exits zero only when the two sets are equal; a test with a deliberately wrong checked-in list (one entry removed) demonstrates the non-zero exit with a concrete example, not only an assertion that the tool "checks" the list. | Test (TC-161) |

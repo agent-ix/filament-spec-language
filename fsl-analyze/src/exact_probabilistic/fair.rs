@@ -12,9 +12,9 @@ use ix_trace_rs::implements;
 use super::rows::Evaluation;
 use super::unbounded::{
     charge_refinement_work, decide_expected_reward, decide_reachability, decide_until,
-    maximal_end_components, maximal_end_components_from_with_work, optimize_mec_fraction,
-    policy_iteration, unlimited_refinement_meter, Choice, ComponentValue, ExtRational, GainBias,
-    Graph, LongRunResult, UnboundedError, UnboundedObjective,
+    default_refinement_meter, maximal_end_components, maximal_end_components_from_with_work,
+    optimize_mec_fraction, policy_iteration, Choice, ComponentValue, ExtRational, GainBias, Graph,
+    LongRunResult, UnboundedError, UnboundedObjective,
 };
 use super::{
     decide_bounded_event, FhError, FhResult, ProbProduct, ProbStateId, ProductAction, ProductKind,
@@ -402,7 +402,7 @@ pub fn decide_fair_reachability(
     limits: &ExactProbLimits,
     cancel: &Cancel,
 ) -> Result<FairUnboundedResult, FairProductError> {
-    let mut meter = unlimited_refinement_meter(cancel);
+    let mut meter = default_refinement_meter(cancel);
     decide_fair_reachability_with_meter(
         product, from, target, objective, limits, cancel, &mut meter,
     )
@@ -586,6 +586,23 @@ pub fn decide_fair_long_run_mdp(
     limits: &ExactProbLimits,
     cancel: &Cancel,
 ) -> Result<FairLongRunResult, FairProductError> {
+    let mut meter = default_refinement_meter(cancel);
+    decide_fair_long_run_mdp_with_meter(
+        product, predicate, weight, bound, limits, cancel, &mut meter,
+    )
+}
+
+/// [`decide_fair_long_run_mdp`], charging fair end-component refinement to the
+/// caller's `refinement_meter`.
+pub(crate) fn decide_fair_long_run_mdp_with_meter(
+    product: &ProbProduct,
+    predicate: &[bool],
+    weight: Option<&str>,
+    bound: &Bound,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    refinement_meter: &mut filament_exact::Meter,
+) -> Result<FairLongRunResult, FairProductError> {
     if product.kind != ProductKind::Mdp || predicate.len() != product.states.len() {
         return Err(FairProductError::InvalidForm);
     }
@@ -594,11 +611,10 @@ pub fn decide_fair_long_run_mdp(
         Bound::AtMost(_) => UnboundedObjective::Max,
     };
     let graph = Graph::new(product)?;
-    let mut refinement_meter = unlimited_refinement_meter(cancel);
     let fair_components = maximal_fair_end_components_with_meter(
         product,
         &product.fairness,
-        &mut refinement_meter,
+        refinement_meter,
         cancel,
     )?;
     let normal_mecs = maximal_end_components(&graph)?;
@@ -796,6 +812,7 @@ pub fn decide_fair_expected_reward(
     let target = evaluation
         .extend(target)
         .ok_or(FairProductError::InvalidForm)?;
+    let mut meter = default_refinement_meter(cancel);
     let mut result = fair_expected_reward(
         &evaluation.product,
         &target,
@@ -803,6 +820,7 @@ pub fn decide_fair_expected_reward(
         objective,
         limits,
         cancel,
+        &mut meter,
     )?;
     result.values = evaluation.restrict(result.values);
     Ok(result)
@@ -815,6 +833,7 @@ fn fair_expected_reward(
     objective: UnboundedObjective,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    refinement_meter: &mut filament_exact::Meter,
 ) -> Result<FairExpectedRewardResult, FairProductError> {
     if product.kind != ProductKind::Mdp || target.len() != product.states.len() {
         return Err(FairProductError::InvalidForm);
@@ -832,13 +851,14 @@ fn fair_expected_reward(
     }
 
     let graph = Graph::new(product)?;
-    let fair_reach = decide_fair_reachability(
+    let fair_reach = decide_fair_reachability_with_meter(
         product,
         None,
         target,
         UnboundedObjective::Min,
         limits,
         cancel,
+        refinement_meter,
     )?;
     // Reward accumulates only before the target, so the end components that
     // can hold a run in it, or collapse, are those of the non-target states.
@@ -914,11 +934,10 @@ fn fair_expected_reward(
     }
     let mut base_policy =
         expand_collapsed_policy(&graph, &finite.policy, &collapse_map, &collapsed_mecs)?;
-    let mut refinement_meter = unlimited_refinement_meter(cancel);
     let fair_components = maximal_fair_end_components_with_meter(
         product,
         &product.fairness,
-        &mut refinement_meter,
+        refinement_meter,
         cancel,
     )?;
     // In positive-reward fair MECs the unbounded value is realized by taking

@@ -67,6 +67,7 @@ use crate::model_check::admit;
 use crate::model_check::false_extension::false_extension_rejects;
 use fsl_route::reductions::SymmetryDeclaration;
 
+pub(crate) mod idle_clock;
 mod window;
 
 use window::{ReplayHalt, Replayed};
@@ -139,7 +140,7 @@ fn read_on_each(
 /// The claim is refused before the subject is read when only exact evidence
 /// decides it ([`require_statistical`]) or the method does not decide its
 /// form; the subject is then admitted, its tests listed, and the claim
-/// decided by [`check_sampled`] over FR-188's behaviours.
+/// decided by `check_sampled` over FR-188's behaviours.
 ///
 /// # Errors
 ///
@@ -150,7 +151,7 @@ fn read_on_each(
 /// [`StatisticalRefusal::RequiresBound`] when the `over` type's population has
 /// no universe; [`StatisticalRefusal::Workers`] for zero workers;
 /// [`StatisticalRefusal::GeneratorMismatch`]; and every refusal
-/// of [`check_sampled`].
+/// of `check_sampled`.
 pub fn check_statistical(
     request: StatisticalRequest<'_>,
     cancel: &Cancel,
