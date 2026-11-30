@@ -274,19 +274,34 @@ mod tests {
             expansion: ExpansionLimits { max_candidates: 2 },
             meter: &meter,
         };
-        let state = super::super::ProbKey {
+        let first = super::super::ProbKey {
             binding: None,
-            model: vec![0x01, 0x02],
+            model: vec![0x02],
             monitor: None,
             accumulator: None,
             pending: None,
             certificate_state: None,
         };
-        let identity = state.digital_cycle_identity();
+        let second = super::super::ProbKey {
+            binding: None,
+            model: vec![0x01],
+            monitor: None,
+            accumulator: None,
+            pending: None,
+            certificate_state: None,
+        };
+        let identities = vec![
+            first.digital_cycle_identity(),
+            second.digital_cycle_identity(),
+        ];
+        assert!(
+            identities[0] > identities[1],
+            "the input order is non-sorted"
+        );
 
         let record = settle_product_refusal(
             ProductRefusal::ZeroDelayCycle {
-                states: vec![state],
+                states: vec![first, second],
             },
             subject,
         )
@@ -294,9 +309,7 @@ mod tests {
 
         assert_eq!(
             record.value(),
-            &TerminalValue::Unsupported(UnavailabilityCause::ZeroDelayCycle {
-                states: vec![identity],
-            })
+            &TerminalValue::Unsupported(UnavailabilityCause::ZeroDelayCycle { states: identities })
         );
         assert_eq!(record.diagnostic(), None);
     }

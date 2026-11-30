@@ -536,17 +536,26 @@ fn exact_proof_summary_and_obligation_identity_follow_the_claim() {
         "confidence parameters change the obligation identity",
     );
 
-    let exact_claim = "probabilistic Exact using inf on M over (m: M::Msg) under Even on origin \
-         { probability >= rational(9, 10) [ eventually holds(m.delivered) ] }";
-    let exact_world = World::new(&prob_world::link(exact_claim));
-    let requested_identity = |precision_bits| {
-        let mut request = exact_world.request("Exact", ModelCheckLimits::default());
-        request.limits.precision_bits = precision_bits;
-        claim_identity(request.claim).expect("the request claim has an identity")
-    };
+    let precision_results = run(
+        "exact-precision-identity",
+        EVENTUALLY,
+        json!([
+            {"claim": "Eventually", "probabilistic": {
+                "evidence": "exact", "limits": {"precision_bits": 32}}},
+            {"claim": "Eventually", "probabilistic": {
+                "evidence": "exact", "limits": {"precision_bits": 64}}}
+        ]),
+    );
+    let precision_items = precision_results["items"]
+        .as_array()
+        .expect("both exact requests have item results");
+    assert!(
+        precision_items.iter().all(|item| label(item) == "proved"),
+        "both precision variants prove: {precision_results}"
+    );
     assert_eq!(
-        requested_identity(32),
-        requested_identity(64),
+        precision_items[0]["certificate"]["identity"],
+        precision_items[1]["certificate"]["identity"],
         "changing exact precision does not change the obligation identity",
     );
 }
