@@ -97,9 +97,14 @@ fn a_partial_mean_time_lower_has_an_infinite_upper_without_a_counterpart() {
     "FR-201-AC-82",
     "FR-201-AC-83",
     "FR-201-AC-84",
+    "FR-204-AC-2",
     "FR-204-AC-22",
     "FR-204-AC-23",
-    "FR-202-AC-3"
+    "FR-202-AC-3",
+    "FSpec-FR-412-AC-43",
+    "FSpec-FR-412-AC-44",
+    "FSpec-FR-413-AC-20",
+    "FSpec-FR-413-AC-21"
 )]
 #[test]
 fn the_cap_two_mean_time_lower_replays_and_passes_a_fresh_checker() {
@@ -164,10 +169,35 @@ fn the_cap_two_mean_time_lower_replays_and_passes_a_fresh_checker() {
             .find(|rank| rank["state"] == row["state"])
             .expect("each finite lower row has an observation-progress rank");
         assert_eq!(ranking["rank"], rank);
+        let policy = doc["policy"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|policy| policy["state"] == row["state"])
+            .expect("each pretarget key retains the actual offered choice");
+        let expected_choice = match clock {
+            "0" => json!(["enter-idle-delay"]),
+            "1" => json!(["idle-delay"]),
+            "2" => json!({"type":"randomized", "choices":[
+                {"choice":["idle-delay"], "probability":{"numerator":"3", "denominator":"4"}},
+                {"choice":["idle-observe"], "probability":{"numerator":"1", "denominator":"4"}}
+            ]}),
+            _ => unreachable!(),
+        };
+        assert_eq!(policy["choice"], expected_choice);
         if clock == "0" {
             initial = Some(row["state"].clone());
         }
     }
+    assert_eq!(doc["policy"].as_array().unwrap().len(), 4);
+    let continuation = doc["policy"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| key(&row["state"])[4][1][6] == "idle-ready")
+        .expect("the original continuation after the first observation is present");
+    assert_eq!(key(&continuation["state"])[4][1][4][0][1], "2");
+    assert_eq!(continuation["choice"], json!(["idle-delay"]));
     let initial = initial.unwrap();
     let states = 100;
     let mut request = request.clone();
