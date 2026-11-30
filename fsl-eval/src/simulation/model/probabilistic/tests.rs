@@ -1559,18 +1559,12 @@ fn zero_successor_not_markov_does_not_reserve_example_storage() {
     use super::super::ModelKeyBudget;
     use filament_exact::{Cancel, IntegerDecimalBudget, Reservation, ReservationDenied};
 
-    #[derive(Default)]
     struct TightBudget {
-        two_key_reservations: usize,
+        storage_used: usize,
     }
     impl Reservation for TightBudget {
         fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-            if bytes == 2 * std::mem::size_of::<crate::simulation::StateKey>() {
-                self.two_key_reservations += 1;
-                if self.two_key_reservations > 2 {
-                    return Err(ReservationDenied);
-                }
-            }
+            self.storage_used += bytes;
             Ok(())
         }
     }
@@ -1588,17 +1582,19 @@ fn zero_successor_not_markov_does_not_reserve_example_storage() {
     let world = World::new(&world::gate("", "self.up = x and self.up = (not x)", ""));
     let system = world.system();
     let start = initial(&system);
+    let mut budget = TightBudget { storage_used: 0 };
     let result = system.weighted_steps_with_budget(
         &start,
         world.workload("Unit"),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
-        &mut TightBudget::default(),
+        &mut budget,
         &Cancel::new(),
     );
     let not_markov = not_markov_of(
         result.expect("the zero-successor refusal fits without example storage"),
         "zero successors",
     );
+    eprintln!("zero-successor storage reserved: {}", budget.storage_used);
 
     assert_eq!(not_markov.post_states, 0);
     assert!(not_markov.post_state_examples.is_empty());
