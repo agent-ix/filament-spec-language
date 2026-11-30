@@ -10,6 +10,7 @@ pub use crate::check::{
     AggregateWindow, ApplicationTerm, AssemblyRefusal, BodyTerm, CheckedAggregate,
     CheckedAggregateConditionsRef, CheckedBody, CheckedExpression, CheckedModelRelation,
     CheckedNode, CheckedProtocolNodeKeys, Operator, Scope, TemporalClauseNode, TimeSourceKind,
+    TimedPropertyForm,
 };
 
 /// Resolve a source-owned relation record by its admitted claim occurrence.

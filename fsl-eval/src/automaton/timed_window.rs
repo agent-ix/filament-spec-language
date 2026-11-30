@@ -49,8 +49,7 @@ use filament_checked::model::temporal::{
 };
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::bound::TimedInterval;
-use fsl_semantics::check::TemporalClauseNode;
-use fsl_semantics::check::TimedPropertyForm;
+use fsl_semantics::source::{TemporalClauseNode, TimedPropertyForm};
 
 /// Why a clause has no TT-2 window automaton.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]

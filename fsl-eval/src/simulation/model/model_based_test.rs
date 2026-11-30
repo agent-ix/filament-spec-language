@@ -6,14 +6,15 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::Deref;
 
+use filament_checked::model::function::CallableFunction;
 use filament_eval::{CallFailure, FamilyOutcome, FamilyResult};
 use filament_exact::{Integer, IntegerInterval, Meter, NodeKey, Outcome, Value, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_foundation::selection::DefinitionRef;
 use fsl_foundation::Setting;
-use fsl_semantics::check::{CallableFunction, TemporalClauseNode};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::source::TemporalClauseNode;
 use serde::{Deserialize, Serialize};
 
 use crate::simulation::order::Expanded;
@@ -511,7 +512,10 @@ pub fn run_model_based_test(
             .temporal_clauses()
             .iter()
             .any(|clause| clause.identity() == *identity);
-    let is_value = graph.callable_by_identity(identity.clone()).is_some();
+    let is_value = graph
+        .evaluator_functions()
+        .callable_by_identity(&identity)
+        .is_some();
     if !is_state && !is_value {
         return Err(refuse("clause", "unknown-member"));
     }
@@ -1082,10 +1086,10 @@ fn dispatch_model_based_test(
             step_cut,
         );
     }
-    if let Some(function) = graph.callable_by_identity(identity.clone()) {
+    if let Some(function) = graph.evaluator_functions().callable_by_identity(identity) {
         validate_case_limit(max_cases)?;
         let parameter_types: Vec<ValueType> = function
-            .parameters
+            .parameters()
             .iter()
             .map(|(_, value_type)| value_type.clone())
             .collect();
@@ -1404,7 +1408,8 @@ fn run_model_based_value_function_entry(
     validate_case_limit(max_cases)?;
     let function = package
         .graph()
-        .callable_by_identity(identity.clone())
+        .evaluator_functions()
+        .callable_by_identity(identity)
         .ok_or_else(|| ModelBasedTestError::InvalidClause {
             clause: format!("{identity:?}"),
         })?;
@@ -1416,7 +1421,7 @@ fn run_model_based_value_function_entry(
             clause: format!("{identity:?}"),
         })?;
     let requires_value_bits = function
-        .parameters
+        .parameters()
         .iter()
         .any(|(_, value_type)| matches!(value_type, ValueType::Integer));
     match (requires_value_bits, max_value_bits) {
@@ -1442,7 +1447,7 @@ fn run_model_based_value_function_entry(
     })?;
     let mut meter = Meter::new(accounting);
     if let Err(stop) = prepare_text_roots(
-        function.parameters.iter().map(|(_, ty)| ty.clone()),
+        function.parameters().iter().map(|(_, ty)| ty.clone()),
         &mut meter,
     ) {
         return Ok(limit_record(
@@ -1517,12 +1522,12 @@ fn run_model_based_value_function(
             clause: name.clone(),
         }
     })?;
-    let mut domains = Vec::with_capacity(function.parameters.len());
+    let mut domains = Vec::with_capacity(function.parameters().len());
     let mut text_cache = super::domain::TextCache::default();
     let types = package.graph().scope().types();
     let orders = BTreeMap::new();
     let mut partitions = Vec::new();
-    for (index, (parameter, value_type)) in function.parameters.iter().enumerate() {
+    for (index, (parameter, value_type)) in function.parameters().iter().enumerate() {
         let bits = max_value_bits.and_then(|bits| u8::try_from(bits).ok());
         // A Clock reference is a place of an admitted object: a bare function
         // parameter has no population or declaration table to range it over,
@@ -1798,7 +1803,7 @@ fn run_model_based_value_function(
     while case_index < max_cases && counterexample.is_none() {
         let mut assignment = Vec::with_capacity(domains.len());
         for (parameter_index, ((parameter, _), domain)) in
-            function.parameters.iter().zip(&domains).enumerate()
+            function.parameters().iter().zip(&domains).enumerate()
         {
             let count = domain
                 .exact_len_with_cache(&mut text_cache)
@@ -1873,7 +1878,7 @@ fn run_model_based_value_function(
     let cause = (evidence == ModelBasedTestEvidence::Inconclusive)
         .then_some(ModelBasedTestCause::NoEvaluatedCase);
     let size_bounded = function
-        .parameters
+        .parameters()
         .iter()
         .enumerate()
         .filter_map(|(index, (_, value_type))| {
