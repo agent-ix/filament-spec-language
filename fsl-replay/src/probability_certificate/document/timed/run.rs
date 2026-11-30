@@ -820,7 +820,7 @@ fn apply(
             step.transition,
             step.elapsed,
             system.actions_with_cancel(from.state.discrete(), cancel).ok().and_then(Result::ok).map(|items| items.into_iter().map(|item| item.identity).collect::<Vec<_>>()),
-            clocked.iter().map(|(identity, _, _)| identity.clone()).collect::<Vec<_>()
+            clocked.iter().map(|(identity, _, _)| identity.clone()).collect::<Vec<_>>()
         );
     }
     Ok(reached)
