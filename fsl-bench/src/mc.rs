@@ -51,6 +51,9 @@ type Reads = Result<
 
 use crate::world::{Model, Operation, World, WorldError, BOOLEAN};
 
+/// Solved assignments and their enumerated reference forms, measured per expansion.
+pub mod frame_candidates;
+
 /// Why an axis did not run: the generator and a layer disagree.
 #[derive(Debug)]
 pub struct AxisError(pub String);
