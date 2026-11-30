@@ -1734,7 +1734,7 @@ mod tests {
         let mut checked = 0usize;
         for domain_package in &packages {
             let index = RecordIndex::build(domain_package);
-            let mut names: Vec<DeclarationKey> = index.keys.clone();
+            let mut names: Vec<DeclarationKey> = index.keys.to_vec();
             names.push(key("model.Unknown"));
             for s in &names {
                 for t in &names {

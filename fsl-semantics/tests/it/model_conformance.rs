@@ -527,31 +527,26 @@ fn operation_parameter_presence_is_kept_under_redefinition() {
 /// Finds the effective TYPE entry (no owner) declared with original identity
 /// `identity` — mirrors `tests/model_normalization.rs`'s own helper, which
 /// this integration-test binary cannot import directly.
-fn find_type<'a>(view: &'a EffectiveView, identity: &str) -> &'a ViewEntry {
+fn find_type(view: &EffectiveView, identity: &str) -> ViewEntry {
     view.declarations()
         .iter()
-        .find(|entry| {
-            entry.preimage.owner_effective_type.is_none()
-                && entry.preimage.original.node == identity
-        })
+        .find(|entry| entry.owner_effective_type().is_none() && entry.original().node == identity)
         .unwrap_or_else(|| panic!("no effective type {identity} in {view:?}"))
+        .to_entry()
 }
 
 /// Finds the effective MEMBER entry declared with original identity
 /// `original_identity` under owner effective type `owner`, regardless of its
 /// `visible` bit — phase 4 retains hidden entries in the view.
-fn find_member<'a>(
-    view: &'a EffectiveView,
-    owner: &EffectiveId,
-    original_identity: &str,
-) -> &'a ViewEntry {
+fn find_member(view: &EffectiveView, owner: &EffectiveId, original_identity: &str) -> ViewEntry {
     view.declarations()
         .iter()
         .find(|entry| {
-            entry.preimage.owner_effective_type.as_ref() == Some(owner)
-                && entry.preimage.original.node == original_identity
+            entry.owner_effective_type().as_ref() == Some(owner)
+                && entry.original().node == original_identity
         })
         .unwrap_or_else(|| panic!("no member {original_identity} owned by {owner:?} in {view:?}"))
+        .to_entry()
 }
 
 /// A compatible field redefinition (FR-151's own variance rule admits it)
@@ -655,9 +650,7 @@ fn r01_a_compatible_field_redefinition_yields_one_effective_member_with_complete
     let visible_members_at_b: Vec<_> = view
         .declarations()
         .iter()
-        .filter(|entry| {
-            entry.preimage.owner_effective_type.as_ref() == Some(&owner_b) && entry.visible
-        })
+        .filter(|entry| entry.owner_effective_type().as_ref() == Some(&owner_b) && entry.visible())
         .collect();
     assert_eq!(
         visible_members_at_b.len(),

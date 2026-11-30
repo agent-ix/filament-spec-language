@@ -422,9 +422,9 @@ fn object_clauses_preserve_order_identity_and_effective_declarations() {
             view.declarations()
                 .iter()
                 .filter(|entry| {
-                    entry.visible
-                        && entry.preimage.original == clause.key
-                        && entry.preimage.owner_effective_type == Some(owner.clone())
+                    entry.visible()
+                        && *entry.original() == clause.key
+                        && entry.owner_effective_type() == Some(owner.clone())
                 })
                 .count(),
             1,
@@ -499,7 +499,7 @@ fn process_clause_is_read_and_normalized_exactly_once() {
     assert_eq!(
         view.declarations()
             .iter()
-            .filter(|entry| { entry.visible && entry.preimage.original == clause_key })
+            .filter(|entry| { entry.visible() && *entry.original() == clause_key })
             .count(),
         1
     );
@@ -546,7 +546,7 @@ fn business_container_quire_clauses_refuse_and_foreign_clauses_are_retained() {
         assert!(!view
             .declarations()
             .iter()
-            .any(|entry| entry.preimage.original == clause_key));
+            .any(|entry| *entry.original() == clause_key));
     }
 }
 
@@ -606,7 +606,7 @@ fn business_type_invariant_owner_matrix_is_admitted() {
         assert_eq!(
             view.declarations()
                 .iter()
-                .filter(|entry| entry.visible && entry.preimage.original == clause_key)
+                .filter(|entry| entry.visible() && *entry.original() == clause_key)
                 .count(),
             1
         );
@@ -779,10 +779,8 @@ fn same_meaning_record_specialization_inherits_effective_fields() {
     let mut fields: Vec<_> = view
         .declarations()
         .iter()
-        .filter(|entry| {
-            entry.visible && entry.preimage.owner_effective_type.as_ref() == Some(derived)
-        })
-        .map(|entry| entry.preimage.original.clone())
+        .filter(|entry| entry.visible() && entry.owner_effective_type().as_ref() == Some(derived))
+        .map(|entry| entry.original().clone())
         .collect();
     fields.sort();
     assert_eq!(
@@ -910,10 +908,8 @@ fn record_subtype_inherits_invariant_without_an_object_universe() {
     let mut inherited: Vec<_> = view
         .declarations()
         .iter()
-        .filter(|entry| {
-            entry.visible && entry.preimage.owner_effective_type == Some(subtype.clone())
-        })
-        .map(|entry| entry.preimage.original.clone())
+        .filter(|entry| entry.visible() && entry.owner_effective_type() == Some(subtype.clone()))
+        .map(|entry| entry.original().clone())
         .collect();
     inherited.sort();
     assert_eq!(
@@ -1276,13 +1272,12 @@ fn inherited_business_members_derive_the_inherit_fact_only() {
             .declarations()
             .iter()
             .find(|entry| {
-                entry.preimage.owner_effective_type == Some(owner.clone())
-                    && entry.preimage.original == key(p, member)
+                entry.owner_effective_type() == Some(owner.clone())
+                    && *entry.original() == key(p, member)
             })
             .unwrap_or_else(|| panic!("{member} is an effective member"));
         entry
-            .preimage
-            .derivation
+            .derivation()
             .iter()
             .map(|fact| (fact.rule.identity, fact.inputs.clone()))
             .collect::<Vec<_>>()

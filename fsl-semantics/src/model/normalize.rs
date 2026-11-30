@@ -3478,7 +3478,6 @@ fn type_segment(handles: &[DeclIdx], parents: &[Vec<usize>]) -> Segment {
 struct RedefinitionEdge {
     owner: DeclarationKey,
     redefining: DeclarationKey,
-    target: DeclarationKey,
 }
 
 /// One `redefines` property, classified once: everything about it that does
@@ -3722,7 +3721,6 @@ fn resolve_redefinitions(
         let named = |edge: &Redefinition| RedefinitionEdge {
             owner: types.keys[edge.owner].clone(),
             redefining: types.index.key(edge.redefining).clone(),
-            target: target_key.clone(),
         };
         let reachable = store.contains(at, target) && group.iter().any(|edge| edge.inherited);
         let unreachable: Vec<RedefinitionEdge> = group
@@ -4414,6 +4412,63 @@ mod tests {
         assert_eq!(shared, borrowed);
     }
 
+    /// Re-indexing a view over resolved member types moves key positions in
+    /// the new index. The view's declarations still read the keys they were
+    /// normalized with, and the same identities.
+    #[trace("FR-081-AC-1", "FSpec-TC-195")]
+    #[test]
+    fn resolving_source_member_types_leaves_every_original_and_identity() {
+        let package = package(vec![
+            object_type("model.A", &[]),
+            field("model.A.f", "model.A"),
+        ]);
+        let NormalizeOutcome::Completed(view) =
+            normalize(&package, ModelNormalizationLimits::UNLIMITED)
+        else {
+            panic!("one type and one field normalize");
+        };
+        let read = |view: &EffectiveView| -> Vec<(DeclarationKey, EffectiveId)> {
+            view.declarations()
+                .iter()
+                .map(|declaration| (declaration.original().clone(), declaration.effective_id()))
+                .collect()
+        };
+        let before = read(&view);
+        assert_eq!(
+            before
+                .iter()
+                .map(|(original, _)| original.clone())
+                .collect::<Vec<_>>(),
+            [
+                DeclarationKey::fixture("model.A"),
+                DeclarationKey::fixture("model.A.f")
+            ]
+        );
+        // A key sorting before every key of the package, so every position
+        // after it moves.
+        let resolved = view.with_resolved_source_member_types(
+            &BTreeMap::from([(
+                DeclarationKey::fixture("model.A.f"),
+                (
+                    crate::model::domain_package::ValueTypeRef::Package(DeclarationKey::fixture(
+                        "model.0",
+                    )),
+                    crate::model::domain_package::Multiplicity {
+                        lower: 1,
+                        upper: Some(1),
+                        ordered: false,
+                        unique: true,
+                    },
+                ),
+            )]),
+            &BTreeMap::new(),
+            Vec::new(),
+            Arc::default(),
+        );
+        assert_ne!(resolved.domain_package(), view.domain_package());
+        assert_eq!(read(&resolved), before);
+    }
+
     fn object_type(name: &str, supertypes: &[String]) -> DomainPackageRecord {
         DomainPackageRecord::ObjectType(crate::model::domain_package::ObjectTypeRecord {
             key: DeclarationKey::fixture(name),
@@ -5062,7 +5117,7 @@ mod tests {
             NormalizeOutcome::Completed(view) => view
                 .declarations()
                 .iter()
-                .map(|entry| entry.preimage.derivation.len())
+                .map(|entry| entry.derivation().len())
                 .sum::<usize>(),
             other => panic!("the lattice completes within its facts, got {other:?}"),
         };
@@ -5130,9 +5185,9 @@ mod tests {
                 panic!("an inherited member holds exactly one fact");
             };
             assert_eq!(fact.rule, RULE_INHERIT);
-            let parent = by_id[fact.parent.as_ref().expect("an inherit fact links")];
+            let parent = &by_id[fact.parent.as_ref().expect("an inherit fact links")];
             assert_eq!(parent.preimage.original, entry.preimage.original);
-            let parent_type = by_id[parent
+            let parent_type = &by_id[parent
                 .preimage
                 .owner_effective_type
                 .as_ref()

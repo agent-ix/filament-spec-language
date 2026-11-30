@@ -665,18 +665,19 @@ fn r07_a_same_node_owner_genuinely_dominated_across_packages_is_excluded_from_th
 /// Finds the effective member declared with original identity
 /// `original_identity` under owner effective type `owner`, regardless of
 /// its `visible` bit — phase 4 retains hidden entries in the view.
-fn find_member<'a>(
-    view: &'a fsl_semantics::model::normalize::EffectiveView,
+fn find_member(
+    view: &fsl_semantics::model::normalize::EffectiveView,
     owner: &EffectiveId,
     original_identity: &str,
-) -> &'a fsl_semantics::model::normalize::ViewEntry {
+) -> fsl_semantics::model::normalize::ViewEntry {
     view.declarations()
         .iter()
         .find(|entry| {
-            entry.preimage.owner_effective_type.as_ref() == Some(owner)
-                && entry.preimage.original.node == original_identity
+            entry.owner_effective_type().as_ref() == Some(owner)
+                && entry.original().node == original_identity
         })
         .unwrap_or_else(|| panic!("no member {original_identity} owned by {owner:?} in {view:?}"))
+        .to_entry()
 }
 
 fn completed(
@@ -691,17 +692,17 @@ fn completed(
 
 /// Finds the type-level effective declaration with original identity
 /// `original_identity` (an object type has no owner).
-fn find_type<'a>(
-    view: &'a fsl_semantics::model::normalize::EffectiveView,
+fn find_type(
+    view: &fsl_semantics::model::normalize::EffectiveView,
     original_identity: &str,
-) -> &'a fsl_semantics::model::normalize::ViewEntry {
+) -> fsl_semantics::model::normalize::ViewEntry {
     view.declarations()
         .iter()
         .find(|entry| {
-            entry.preimage.owner_effective_type.is_none()
-                && entry.preimage.original.node == original_identity
+            entry.owner_effective_type().is_none() && entry.original().node == original_identity
         })
         .unwrap_or_else(|| panic!("no type declaration {original_identity} in {view:?}"))
+        .to_entry()
 }
 
 #[trace("FSpec-TC-195", "FSpec-FR-150-AC-1", "FSpec-FR-150-AC-3")]
@@ -777,9 +778,7 @@ fn n02_normalizes_f2_diamond_inheritance_to_stable_deterministic_identities() {
             assert_ne!(entry.effective_id, other.effective_id);
         }
     }
-    let [type_a, type_b, type_c, type_d] = types[..] else {
-        unreachable!("exactly four types were looked up")
-    };
+    let [type_a, type_b, type_c, type_d] = &types;
     assert_eq!(
         type_d.preimage.derivation.len(),
         3,
@@ -796,7 +795,7 @@ fn n02_normalizes_f2_diamond_inheritance_to_stable_deterministic_identities() {
             );
         }
     }
-    let member_d_x = members[3];
+    let member_d_x = &members[3];
     let path = |nodes: [&str; 2]| -> Vec<DeclarationKey> {
         nodes
             .map(|node| DeclarationKey::fixture(format!("ix://test/orders/{node}")))
@@ -879,8 +878,8 @@ fn n03_equal_shaped_members_from_distinct_originals_stay_distinct_effective_decl
         d_cy.preimage.derivation[0].inputs,
         keys(&["ix://test/orders/C", "ix://test/orders/C/y"])
     );
-    assert_eq!(rules_of(d_by), vec![RULE_INHERIT.identity]);
-    assert_eq!(rules_of(d_cy), vec![RULE_INHERIT.identity]);
+    assert_eq!(rules_of(&d_by), vec![RULE_INHERIT.identity]);
+    assert_eq!(rules_of(&d_cy), vec![RULE_INHERIT.identity]);
     // The declaring owners keep their own qualify-only members.
     for (owner, member) in [("B", "B/y"), ("C", "C/y")] {
         let own = find_member(
@@ -888,7 +887,7 @@ fn n03_equal_shaped_members_from_distinct_originals_stay_distinct_effective_decl
             &type_of(owner).effective_id,
             &format!("ix://test/orders/{member}"),
         );
-        assert_eq!(rules_of(own), vec![RULE_QUALIFY.identity]);
+        assert_eq!(rules_of(&own), vec![RULE_QUALIFY.identity]);
     }
 }
 
@@ -2727,14 +2726,13 @@ fn n06_wide_ancestry_with_a_single_uncontested_redefiner_completes() {
             .declarations()
             .iter()
             .find(|entry| {
-                entry.preimage.original.node == "model.Owner.x2"
-                    && entry.preimage.owner_effective_type.is_some()
+                entry.original().node == "model.Owner.x2" && entry.owner_effective_type().is_some()
             })
             .unwrap_or_else(|| {
                 panic!("no declaration for model.Owner.x2 in {n_parents}-parent view")
             });
         assert!(
-            winner.visible,
+            winner.visible(),
             "Owner.x2 is the only redefiner and must win outright"
         );
     }
@@ -2835,11 +2833,10 @@ fn n06_wide_ancestry_with_two_contesting_redefiners_completes() {
             .declarations()
             .iter()
             .find(|entry| {
-                entry.preimage.owner_effective_type.is_none()
-                    && entry.preimage.original.node == "model.O"
+                entry.owner_effective_type().is_none() && entry.original().node == "model.O"
             })
             .unwrap_or_else(|| panic!("no type declaration for model.O in {n_parents}-parent view"))
-            .effective_id
+            .effective_id()
             .clone();
 
         let winner = find_member(&view, &owner_o, "model.O.z");
@@ -2931,24 +2928,23 @@ fn operation_redefinition_is_charged_like_a_field_redefinition() {
         .declarations()
         .iter()
         .find(|entry| {
-            entry.preimage.owner_effective_type.as_ref() == Some(owner_a)
-                && entry.preimage.original == DeclarationKey::fixture("model.A.op")
+            entry.owner_effective_type().as_ref() == Some(owner_a)
+                && *entry.original() == DeclarationKey::fixture("model.A.op")
         })
         .expect("A contains its direct operation");
     assert_eq!(
         direct
-            .preimage
-            .derivation
+            .derivation()
             .iter()
             .map(|fact| fact.rule.identity)
             .collect::<Vec<_>>(),
         vec![RULE_QUALIFY.identity]
     );
     assert_eq!(
-        direct.preimage.derivation[0].inputs,
+        direct.derivation()[0].inputs,
         vec![DeclarationKey::fixture("model.A.op")]
     );
-    assert!(direct.visible);
+    assert!(direct.visible());
     let owner = view
         .type_identities()
         .get(&DeclarationKey::fixture("model.B"))
@@ -2957,59 +2953,57 @@ fn operation_redefinition_is_charged_like_a_field_redefinition() {
         .declarations()
         .iter()
         .find(|entry| {
-            entry.preimage.owner_effective_type.as_ref() == Some(owner)
-                && entry.preimage.original == DeclarationKey::fixture("model.A.op")
+            entry.owner_effective_type().as_ref() == Some(owner)
+                && *entry.original() == DeclarationKey::fixture("model.A.op")
         })
         .expect("B contains inherited A.op");
     assert_eq!(
         inherited
-            .preimage
-            .derivation
+            .derivation()
             .iter()
             .map(|fact| fact.rule.identity)
             .collect::<Vec<_>>(),
         vec![RULE_INHERIT.identity, RULE_REDEFINE.identity]
     );
     assert_eq!(
-        inherited.preimage.derivation[0].inputs,
+        inherited.derivation()[0].inputs,
         vec![
             DeclarationKey::fixture("model.A"),
             DeclarationKey::fixture("model.A.op")
         ]
     );
     assert_eq!(
-        inherited.preimage.derivation[1].inputs,
+        inherited.derivation()[1].inputs,
         vec![
             DeclarationKey::fixture("model.B.op2"),
             DeclarationKey::fixture("model.A.op")
         ]
     );
-    assert!(!inherited.visible);
+    assert!(!inherited.visible());
     let redefining = view
         .declarations()
         .iter()
         .find(|entry| {
-            entry.preimage.owner_effective_type.as_ref() == Some(owner)
-                && entry.preimage.original == DeclarationKey::fixture("model.B.op2")
+            entry.owner_effective_type().as_ref() == Some(owner)
+                && *entry.original() == DeclarationKey::fixture("model.B.op2")
         })
         .expect("B contains direct B.op2");
     assert_eq!(
         redefining
-            .preimage
-            .derivation
+            .derivation()
             .iter()
             .map(|fact| fact.rule.identity)
             .collect::<Vec<_>>(),
         vec![RULE_QUALIFY.identity, RULE_REDEFINE.identity]
     );
     assert_eq!(
-        redefining.preimage.derivation[1].inputs,
+        redefining.derivation()[1].inputs,
         vec![
             DeclarationKey::fixture("model.B.op2"),
             DeclarationKey::fixture("model.A.op")
         ]
     );
-    assert!(redefining.visible);
+    assert!(redefining.visible());
 
     for (fact_limit, expected_work) in [(4, 9), (7, 14)] {
         let mut limits = ModelNormalizationLimits::UNLIMITED;
@@ -4941,7 +4935,7 @@ fn a_subsetting_field_derives_one_phase_4_subset_fact() {
     let b = type_owner(&view, "model.B");
     let subsetting = find_member(&view, &b, "model.B.y");
     assert_eq!(
-        rules_of(subsetting),
+        rules_of(&subsetting),
         vec![RULE_QUALIFY.identity, RULE_SUBSET.identity]
     );
     assert_eq!(
@@ -4950,7 +4944,7 @@ fn a_subsetting_field_derives_one_phase_4_subset_fact() {
     );
     assert!(subsetting.visible, "subsetting derives no replacement");
     let inherited = find_member(&view, &b, "model.A.x");
-    assert_eq!(rules_of(inherited), vec![RULE_INHERIT.identity]);
+    assert_eq!(rules_of(&inherited), vec![RULE_INHERIT.identity]);
     assert!(inherited.visible);
 
     let mut limits = ModelNormalizationLimits::UNLIMITED;
@@ -5002,7 +4996,7 @@ fn an_inherited_subsetting_field_derives_a_subset_fact_at_each_descendant() {
     );
     let at_b = find_member(&view, &type_owner(&view, "model.B"), "model.B.y");
     assert_eq!(
-        rules_of(at_b),
+        rules_of(&at_b),
         vec![RULE_QUALIFY.identity, RULE_SUBSET.identity]
     );
     assert_eq!(
@@ -5011,7 +5005,7 @@ fn an_inherited_subsetting_field_derives_a_subset_fact_at_each_descendant() {
     );
     let at_c = find_member(&view, &type_owner(&view, "model.C"), "model.B.y");
     assert_eq!(
-        rules_of(at_c),
+        rules_of(&at_c),
         vec![RULE_INHERIT.identity, RULE_SUBSET.identity]
     );
     assert_eq!(
@@ -5058,7 +5052,7 @@ fn subset_and_redefine_facts_of_one_member_are_ordered_together() {
     );
     let member = find_member(&view, &type_owner(&view, "model.B"), "model.B.y");
     assert_eq!(
-        rules_of(member),
+        rules_of(&member),
         vec![
             RULE_QUALIFY.identity,
             RULE_SUBSET.identity,
