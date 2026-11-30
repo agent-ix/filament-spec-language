@@ -569,6 +569,7 @@ pub struct CertificateCheckLimits {
 }
 
 impl Default for CertificateCheckLimits {
+    #[implements("FR-239-AC-7", "FR-255-AC-27")]
     fn default() -> Self {
         Self {
             max_certificate_edges: 1 << 24,
