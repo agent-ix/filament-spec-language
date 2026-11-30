@@ -24,6 +24,7 @@ use fsl_semantics::check::{
     Reward, SchedulerRead, Statement, Workload,
 };
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 use super::{
     body_reference_targets, checked_literal_json, claim_aggregate, claim_binding, encoding,
@@ -600,6 +601,7 @@ fn reward_node(
 /// The key `key` has now: the timed writer gives a `clock_constraint`, the
 /// `clock_predicate` holding it and the claim naming that one new ids after
 /// S3 keyed them (`renamed`, oldest first).
+#[implements("FR-254-AC-14")]
 fn current_key<'k>(renamed: &'k [(NodeKey, NodeKey)], key: &'k NodeKey) -> &'k NodeKey {
     renamed.iter().fold(
         key,
@@ -667,6 +669,7 @@ fn statement_term(
 ///
 /// A claim that is not keyed, or that reads a workload, reward or other node
 /// that has no emitted node.
+#[implements("FR-254-AC-14")]
 pub(super) fn write_claim_bodies(
     ids: &StructuralIds,
     graph: &CheckedGraph,

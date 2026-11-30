@@ -1443,6 +1443,7 @@ impl Pass<'_, '_> {
     /// measure's threshold, `invalid_timed_model`/
     /// `clock-read-outside-constraint` (FR-230).
     #[implements("FR-254-AC-13")]
+    #[implements("FR-254-AC-15")]
     fn clock_reading_predicate(&self, claim: &ClaimCx<'_>) -> Option<SemanticCheckRefusal> {
         let thresholds = claim_thresholds(claim.form);
         let guard = match &claim.form.activation {
@@ -1483,6 +1484,7 @@ impl Pass<'_, '_> {
 
     /// `unsupported_construct`/`not-yet-implemented` at the first clock read
     /// of `expression`, at a position that admits none.
+    #[implements("FR-254-AC-15")]
     fn unadmitted_clock_read(
         &self,
         claim: &ClaimCx<'_>,

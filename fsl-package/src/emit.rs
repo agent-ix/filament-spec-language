@@ -6568,6 +6568,7 @@ fn occur(
 /// so it is emitted with the graph and only listed here; one equal to a
 /// guard's or invariant's constraint is listed once, by that constraint, and
 /// the two nodes merge once their ids are final.
+#[implements("FR-254-AC-14")]
 fn list_claim_constraints(
     ids: &StructuralIds,
     model: &mut CheckedTimedModel,

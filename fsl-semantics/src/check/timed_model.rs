@@ -2901,6 +2901,7 @@ pub(crate) struct ClaimClockInput<'a> {
 /// A part constrains the `over` object's own clocks. A read through another
 /// object or a collection, or a presence read, is not checked yet; a
 /// disjunct that constrains no clock has no package form.
+#[implements("FR-254-AC-15")]
 pub(crate) fn claim_clock_parts(
     input: &ClaimClockInput<'_>,
     meter: &mut Meter,
