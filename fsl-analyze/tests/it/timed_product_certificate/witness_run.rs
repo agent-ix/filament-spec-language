@@ -222,14 +222,24 @@ fn has_operation(witness: &ProbabilisticCounterexample, name: &str) -> bool {
 }
 
 fn operation_count(witness: &ProbabilisticCounterexample) -> usize {
-    steps(witness)
-        .filter(|step| {
-            matches!(
-                &step.choice,
-                ProductAction::Identity(_) | ProductAction::WorkloadResolve { .. }
-            )
+    let mut operations = steps(witness)
+        .filter_map(|step| match &step.choice {
+            ProductAction::Identity(schedule)
+            | ProductAction::WorkloadResolve { schedule, .. } => Some(schedule),
+            _ => None,
         })
-        .count()
+        .filter_map(|schedule| serde_json::from_slice::<serde_json::Value>(schedule.as_bytes()).ok())
+        .filter_map(|schedule| {
+            schedule
+                .get(0)
+                .and_then(|operation| operation.get("node"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+        .collect::<Vec<_>>();
+    operations.sort();
+    operations.dedup();
+    operations.len()
 }
 
 #[derive(Debug, Eq, PartialEq)]
