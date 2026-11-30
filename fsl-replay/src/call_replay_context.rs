@@ -619,7 +619,7 @@ mod tests {
 
     /// The issuer refuses exhaustion without wrapping or reissuing, and the
     /// entry checks it before parsing the supplied source.
-    #[trace("TC-1173", "FR-404-AC-10", "FR-404-AC-11")]
+    #[trace("TC-1173", "FR-404-AC-11")]
     #[test]
     fn an_exhausted_token_issuer_refuses_before_compile() {
         let allocator = RunTokenAllocator::new(1);

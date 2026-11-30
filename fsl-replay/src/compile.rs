@@ -6,6 +6,7 @@
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::package_input;
+use ix_trace_rs::implements;
 
 use crate::bounds::ReplayLimits;
 use crate::execute::{
@@ -47,7 +48,7 @@ impl CompiledPackage {
     }
 
     /// The checked package's identity and document-type contract version.
-    #[ix_trace_rs::implements("FR-404-AC-1")]
+    #[implements("FR-404-AC-1")]
     pub fn package_id(&self) -> crate::PackageId {
         crate::PackageId::from_identity(self.emitted.package().name())
     }
