@@ -444,12 +444,15 @@ fn native_mean_time_replay_requires_the_offered_original_continuation() {
     let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
         panic!("the changed continuation reaches a replay verdict: {settlement:?}");
     };
-    assert!(matches!(
-        record.value(),
-        fsl_replay::TerminalValue::Inconclusive(_)
-    ));
-    let written = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(&record)).unwrap();
-    assert_eq!(written["cause"]["type"], "replay-refused");
+    assert!(
+        matches!(
+            record.value(),
+            fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ReplayRefused(
+                _
+            ))
+        ),
+        "a mismatched original policy has no replay token: {record:?}"
+    );
 }
 
 #[trace("FR-1042-AC-11", "FR-202-AC-3")]
@@ -496,12 +499,13 @@ fn a_finite_lower_equal_to_the_claim_threshold_acquires_no_replay_token() {
     let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
         panic!("the changed lower reaches a replay verdict: {settlement:?}");
     };
-    assert!(matches!(
-        record.value(),
-        fsl_replay::TerminalValue::Inconclusive(_)
-    ));
-    let written = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(&record)).unwrap();
-    assert_eq!(written["cause"]["type"], "replay-parity");
+    assert!(
+        matches!(
+            record.value(),
+            fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ReplayParity(_))
+        ),
+        "an equal lower has no strict refutation token: {record:?}"
+    );
 }
 
 #[trace("FR-201-AC-82", "FR-202-AC-3")]
@@ -558,14 +562,15 @@ fn a_delay_only_original_policy_is_rejected_without_a_replay_token() {
     let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
         panic!("the original policy has an explicit replay rejection: {settlement:?}");
     };
-    assert!(matches!(
-        record.value(),
-        fsl_replay::TerminalValue::Inconclusive(_)
-    ));
-    let written = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(&record)).unwrap();
-    assert_eq!(written["cause"]["type"], "certificate-rejected");
-    assert_eq!(written["cause"]["rule"], "malformed");
-    assert_eq!(written["cause"]["at"]["member"], "policy");
+    assert!(
+        matches!(record.value(), fsl_replay::TerminalValue::Inconclusive(
+        fsl_replay::InconclusiveCause::CertificateRejected {
+            rule: fsl_replay::CertificateRule::Malformed,
+            at: fsl_replay::CertificateLocus::CertificateMember(member),
+        }
+    ) if member.as_str() == "policy"),
+        "an inadmissible delay-only policy has no replay token: {record:?}"
+    );
 }
 
 #[trace("FR-1042-AC-11", "FR-201-AC-81")]
