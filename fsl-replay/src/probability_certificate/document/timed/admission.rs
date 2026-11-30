@@ -91,7 +91,7 @@ fn delays_of(
     let (mut given, mut free) = (false, false);
     for (declaring, name, _) in system.operations() {
         let has_delay = declared.iter().any(|delay| {
-            delay.operation().declaring() == declaring && delay.operation().name() == name
+            delay.operation().declaring() == &declaring && delay.operation().name() == name
         });
         given |= has_delay;
         free |= !has_delay;

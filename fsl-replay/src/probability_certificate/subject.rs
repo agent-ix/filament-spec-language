@@ -634,7 +634,11 @@ impl<'p> ProbabilityCheckSubject<'p> {
         work: Option<&WorkScope>,
     ) -> Replay {
         super::witness::replay_undefined_owned(
-            self.system.input().probabilistic.claims(),
+            self.system
+                .input()
+                .source_probabilistic
+                .ok_or(ProbabilityWitnessError::Refused)?
+                .claims(),
             &self.system,
             item,
             witness,
@@ -657,7 +661,13 @@ impl<'p> ProbabilityCheckSubject<'p> {
         item: &ObligationIdentity,
         cancel: &Cancel,
     ) -> Result<Option<ExactProbabilityCertificateCheck>, ProbabilityDocumentError> {
-        if !std::ptr::eq(self.system.input().probabilistic.claims(), claims) {
+        let source_claims = self
+            .system
+            .input()
+            .source_probabilistic
+            .ok_or(ProbabilityDocumentError::IdentityMismatch)?
+            .claims();
+        if !std::ptr::eq(source_claims, claims) {
             return Err(ProbabilityDocumentError::IdentityMismatch);
         }
         let claim = bind_claim(claims, item, cancel).map_err(ProbabilityDocumentError::from)?;

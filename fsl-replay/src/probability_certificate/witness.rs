@@ -477,7 +477,10 @@ pub(in crate::probability_certificate) fn replay_witness_owned(
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     poll_cancel(cancel)?;
     replay_probabilistic_witness_impl(
-        system.input().probabilistic,
+        system
+            .input()
+            .source_probabilistic
+            .ok_or(ProbabilityWitnessError::Refused)?,
         system,
         item,
         witness,
@@ -662,7 +665,9 @@ fn replay_probabilistic_witness_impl(
     let workload = match &claim.scheduler {
         ProbScheduler::Every => None,
         ProbScheduler::Workload(name) => Some(
-            probabilistic
+            system
+                .input()
+                .probabilistic
                 .workload(name)
                 .ok_or(ProbabilityWitnessError::Refused)?,
         ),
