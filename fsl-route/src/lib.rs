@@ -328,11 +328,11 @@ pub struct ManifestMembers<'a> {
 /// advertises none.
 ///
 /// `memory_models` is the manifest's `memory_models` member (FSpec
-/// FR-331-AC-30), `None` when it has none. It is judged last, after
-/// `evidence_kinds`. A temporal backend's member that is empty or repeats a
+/// FR-331-AC-30), `None` when it has none. It is judged after
+/// `evidence_kinds` and before `reductions`. A temporal backend's member that is empty or repeats a
 /// model refuses with the cause `invalid-memory-models` retaining the
 /// [`MemoryModelsDefect`], as does the member on a backend that does not
-/// advertise `temporal-satisfaction`); a descriptor with no
+/// advertise `temporal-satisfaction`; a descriptor with no
 /// member advertises `sc` only (FR-226-AC-2).
 ///
 /// `reductions` is the manifest's `reductions` member (FR-159
