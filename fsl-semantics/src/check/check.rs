@@ -2498,6 +2498,7 @@ impl Scope {
 
     /// Build the bounded, source-free scope view consumed by evaluators.
     #[implements("FR-400-AC-2")]
+    #[implements("FR-383-AC-25")]
     pub fn evaluator_view(&self) -> filament_checked::model::scope::CheckedScopeView {
         use filament_checked::construct;
         use filament_checked::model::dispatch::DispatchOperation as EvaluatorDispatchOperation;
