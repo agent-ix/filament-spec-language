@@ -142,7 +142,7 @@ fn read_on_each(
 /// The claim is refused before the subject is read when only exact evidence
 /// decides it ([`require_statistical`]) or the method does not decide its
 /// form; the subject is then admitted, its tests listed, and the claim
-/// decided by [`super::check_sampled_with_meter`] over FR-188's behaviours.
+/// decided by the sampled-checking route over FR-188's behaviours.
 ///
 /// # Errors
 ///
@@ -153,7 +153,7 @@ fn read_on_each(
 /// [`StatisticalRefusal::RequiresBound`] when the `over` type's population has
 /// no universe; [`StatisticalRefusal::Workers`] for zero workers;
 /// [`StatisticalRefusal::GeneratorMismatch`]; and every refusal
-/// of [`super::check_sampled_with_meter`].
+/// and every refusal returned by sampled checking.
 #[implements("FR-191-AC-8")]
 pub fn check_statistical(
     request: StatisticalRequest<'_>,
