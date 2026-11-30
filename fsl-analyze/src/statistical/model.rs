@@ -250,19 +250,20 @@ fn check_statistical_inner(
         .source_package()
         .ok_or_else(|| fault("the-statistical-check-reads-source-forms"))?;
     let scope = filament_exact::WorkScope::new(scalar_limits);
+    let worker_reading = reading.worker_copy();
     let worker_factory = WorkerFactory {
         simulation: subject.simulation.clone(),
         scope: scope.clone(),
         package,
         claim,
-        reading: reading.worker_copy().into_reading(),
+        reading: worker_reading.into_reading(),
         sampler: sampler.clone(),
         timed_sampling,
         cancel: cancel.clone(),
     };
     let system =
-        ModelSystem::new_with_work_scope(subject.simulation, scope, cancel).map_err(|failure| {
-            match failure {
+        ModelSystem::new_with_work_scope(subject.simulation.clone(), scope.clone(), cancel)
+            .map_err(|failure| match failure {
                 fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
                     StatisticalRefusal::Admission(Box::new(failure))
                 }
@@ -271,8 +272,7 @@ fn check_statistical_inner(
                 ) => StatisticalRefusal::PredicateRefused(
                     fsl_eval::simulation::model::ClauseOutcome::Incomplete(incomplete),
                 ),
-            }
-        })?;
+            })?;
     let group = if symmetry.is_empty() {
         None
     } else {
@@ -317,6 +317,7 @@ fn check_statistical_inner(
 
 /// The sampler state over an admitted `system`, and the claim's tests in
 /// subject order: one per (initial state, `over` binding) pair.
+#[implements("FR-191-AC-8")]
 fn open<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
     package: &'s CheckedPackage,
@@ -1230,6 +1231,7 @@ impl<'c> Shared<'_, '_, 'c> {
         trace: u64,
         evaluating: &mut dyn FnMut(),
     ) -> Result<Drawn, SampleHalt> {
+        self.truths.clear();
         let (binding, start) = self.start(test)?;
         // A timed formula, measure or delay-weighted fraction reads a time
         // window.
@@ -1661,6 +1663,9 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                             drop(ticket);
                             break 'work;
                         }
+                        if let Some(observer) = &observer {
+                            observer(trace, WorkerSampleEvent::Finished);
+                        }
                         let (acknowledge, acknowledged) = std::sync::mpsc::channel();
                         if sender.send((index, trace, result, acknowledge)).is_err() {
                             ordered.cancel();
@@ -1676,9 +1681,6 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                         }
                         if let Some(system) = &system {
                             system.set_probability_admission(None);
-                        }
-                        if let Some(observer) = &observer {
-                            observer(trace, WorkerSampleEvent::Finished);
                         }
                         drop(ticket);
                         if stopped.load(std::sync::atomic::Ordering::Acquire) {
