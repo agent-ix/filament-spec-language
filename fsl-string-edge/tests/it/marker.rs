@@ -19,12 +19,33 @@ fn marker_crate() -> PathBuf {
     assert!(output.status.success(), "cargo metadata failed");
     let metadata: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("cargo metadata emits JSON");
-    let manifest = metadata["packages"]
-        .as_array()
-        .expect("a package list")
+    let packages = metadata["packages"].as_array().expect("a package list");
+    let named = |id: &serde_json::Value| {
+        packages
+            .iter()
+            .find(|package| package["id"] == *id)
+            .expect("a resolved package")
+    };
+    // The `ix-trace-rs` this crate itself depends on: the workspace may
+    // resolve several versions, so follow the dependency edge.
+    let own = packages
         .iter()
+        .find(|package| package["name"] == "fsl-string-edge")
+        .expect("fsl-string-edge is resolved")["id"]
+        .clone();
+    let node = metadata["resolve"]["nodes"]
+        .as_array()
+        .expect("a resolve graph")
+        .iter()
+        .find(|node| node["id"] == own)
+        .expect("fsl-string-edge is in the resolve graph");
+    let manifest = node["dependencies"]
+        .as_array()
+        .expect("a dependency list")
+        .iter()
+        .map(named)
         .find(|package| package["name"] == "ix-trace-rs")
-        .expect("ix-trace-rs is resolved")["manifest_path"]
+        .expect("fsl-string-edge depends on ix-trace-rs")["manifest_path"]
         .as_str()
         .expect("a manifest path")
         .to_owned();
