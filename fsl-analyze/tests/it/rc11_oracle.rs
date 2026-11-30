@@ -6,9 +6,9 @@
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::num::NonZeroUsize;
 
+use filament_semantic_value::memory::MemoryModelName;
 use fsl_eval::simulation::protocol::{ProtocolSystem, Ra, Sc, Tso};
 use fsl_eval::simulation::{StateKey, SubjectSystem, TransitionSystem};
-use fsl_foundation::MemoryModelName;
 use ix_trace_rs::trace;
 
 use crate::fill::{reachable, reachable_with_workers, Explored};

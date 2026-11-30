@@ -19,6 +19,7 @@ use filament_exact::{
     length_amount, Cancel, Charge, ChargePoint, Meter, ObjectReference, ScalarLimits,
 };
 use filament_semantic_value::model_transition::ModelTransition;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::simulation::model::{
     sample_model_walk_observed_keyed, ModelSimState, ModelSystem, ModelWalkSettings,
     PredicateReading, WalkMemo,
@@ -27,7 +28,6 @@ use fsl_eval::simulation::{
     NotSimulated, ObservedSample, ObserverDecision, SampleExpansion, SampleObservation,
     SampleProvenance, StateKey, StopReason,
 };
-use fsl_foundation::selection::DefinitionRef;
 use fsl_replay::{
     GraphWitness, ModelCheckLimit, ModelCheckLimits, ModelPath, ModelStep, WitnessSource,
 };
@@ -614,7 +614,7 @@ mod tests {
                 seed: DEFAULT_WITNESS_SEED,
                 trace,
                 max_steps: ceiling,
-                identity: fsl_foundation::IdentityLimits::default(),
+                identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
             },
             |observation| {
                 if closure.observe(observation) {
@@ -654,7 +654,7 @@ mod tests {
             seed: DEFAULT_WITNESS_SEED,
             trace: 19,
             max_steps: 32,
-            identity: fsl_foundation::IdentityLimits::default(),
+            identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
         };
         let ordinary = sample_request(
             &graph,
@@ -665,7 +665,7 @@ mod tests {
             DEFAULT_WITNESS_SEED,
             19,
             32,
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .expect("ordinary trace");
         let observed = sample_request_observed(&graph, request(), |_| ObserverDecision::Continue)
@@ -697,7 +697,7 @@ mod tests {
                 seed: DEFAULT_WITNESS_SEED,
                 trace: 0,
                 max_steps: 4,
-                identity: fsl_foundation::IdentityLimits::default(),
+                identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
             },
             |observation| {
                 observations += 1;

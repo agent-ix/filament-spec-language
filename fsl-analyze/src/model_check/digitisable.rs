@@ -9,8 +9,8 @@
 //! state-graph item.
 
 use filament_exact::{Integer, Rational};
+use filament_semantic_value::bound::TemporalUpper;
 use fsl_eval::simulation::model::{SearchItem, TimedSystem, EN1_DIGITAL};
-use fsl_foundation::bound::TemporalUpper;
 use fsl_replay::{NotDigitisable, NotDigitisableRule};
 use fsl_semantics::check::{
     BinaryTemporal, CheckedInterval, CheckedStateGraphClaim, CheckedTemporalClause, FormulaNode,

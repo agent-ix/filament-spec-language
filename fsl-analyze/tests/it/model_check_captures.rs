@@ -7,11 +7,11 @@
 //! subject.
 
 use filament_exact::{Cancel, Meter};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSystem};
 use fsl_eval::temporal::{CaptureReading, UndefinedCause};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_replay::{
     check_closure, replay_model_trace, CertificateRequest, CertificateRule, CounterexampleKind,
     DisagreementCause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceSettlement,

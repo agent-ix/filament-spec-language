@@ -67,8 +67,9 @@ use filament_semantic_value::catalog::CatalogCode;
 #[cfg(test)]
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::FairnessKind;
+use filament_semantic_value::memory::MemoryModelName;
 use fsl_foundation::bound::DomainKind;
-use fsl_foundation::{BackendId, MemoryModelName, ReductionKind};
+use fsl_foundation::{BackendId, ReductionKind};
 #[cfg(test)]
 use fsl_foundation::{Code, EmptyBackendIdentity};
 use fsl_semantics::check::Capability;

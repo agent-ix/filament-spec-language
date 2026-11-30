@@ -10,7 +10,8 @@ use filament_exact::{
     ReservationDenied, Value, VariantId,
 };
 use filament_semantic_value::declaration::{CompositeDeclaration, TypeEnvironment};
-use fsl_foundation::{IdentityLimits, Setting};
+use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_foundation::Setting;
 use fsl_semantics::model::state::{ModelState, StateField, StateModel, StateObject};
 use ix_trace_rs::implements;
 use quire_canonical::{Encode, Error, Limits, NodeRef, Sink, Writer};

@@ -1590,6 +1590,36 @@ fn evaluate_declaration(
     })
 }
 
+/// The `{node, occurrence}` the evaluator's `location` stands for: the one
+/// `expression` occurrence of an operation node the package locates there. A
+/// `value` node (a literal, or a parameter, which the package also records at
+/// the body's root) is a leaf, and no evaluation is undefined at a leaf, so
+/// leaves are not candidates. `None` when no candidate or more than one
+/// remains, so a locus is never a guess (FSpec FR-484: the innermost
+/// undefined subexpression).
+pub fn expression_locus(
+    package: &fsl_package::CheckedPackage,
+    location: &filament_semantic_value::location::ExpressionLocation,
+) -> Option<filament_semantic_value::provenance::OccurrenceKey> {
+    let graph = package.graph();
+    let expression = filament_exact::Role::new("expression");
+    let mut found = graph
+        .occurrences()
+        .filter(|(node, origin, at)| {
+            *at == location
+                && *origin.role() == expression
+                && graph
+                    .semantic_graph()
+                    .node(node.clone())
+                    .is_some_and(|n| n.node_tag() != fsl_semantics::check::NodeTag::Value)
+        })
+        .map(|(node, origin, _)| {
+            filament_semantic_value::provenance::OccurrenceKey::new(node.clone(), origin)
+        });
+    let only = found.next()?;
+    found.next().is_none().then_some(only)
+}
+
 /// `call` and `evaluate` over a
 /// [`CheckedPackage`] (ADR-011 §4, ADR-013 T-1, AD-016 Owner decision 6).
 /// Once `CheckedPackage` is `fsl-package`'s own foreign type (X-7), an
@@ -2360,7 +2390,7 @@ pub(super) fn bind_clause<'a>(
 fn resolve_quantifier<'g>(
     graph: &'g fsl_semantics::check::CheckedGraph,
     clause: &'g fsl_semantics::check::CheckedStateClause,
-    quantifier: &fsl_foundation::source::provenance::OccurrenceKey,
+    quantifier: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> Option<(
     Vec<fsl_semantics::check::CheckedNode<'g>>,
     fsl_semantics::check::CheckedNode<'g>,
@@ -3626,7 +3656,7 @@ mod tests {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.functions = vec![identity_function()];
             declarations
@@ -3731,7 +3761,7 @@ mod tests {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.functions = vec![FunctionDeclaration::new(
                 "flip",
@@ -3855,7 +3885,7 @@ mod tests {
                 let mut declarations = PackageDeclarations::new(
                     fsl_semantics::check::fixture_source(),
                     "fixture".to_owned(),
-                    fsl_foundation::IdentityLimits::default(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
                 );
                 declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
                     [crate::test_ids::declared_type()],
@@ -3923,7 +3953,7 @@ mod tests {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.functions = vec![identity_function()];
             declarations

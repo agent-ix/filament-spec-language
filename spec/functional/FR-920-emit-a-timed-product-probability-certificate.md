@@ -74,7 +74,7 @@ would have refused the certificate before reading a value.
   product, and a document that states another spelling is rejected. `timed` is
   `{"route": "digital" | "region", "unit": <UnitId>, "scale": "<n>", "form": <form>}`
   with `form` one of `reach`, `until`, `always`, `deadline`, `bounded-window`,
-  `expected-elapsed`, `elapsed-quantile`. The checker compares these with its
+  `expected-elapsed`, `elapsed-quantile`, `time-window-measure`. The checker compares these with its
   own derivation and never uses them to build the product (FR-921).
 - The document SHALL carry no component, exit, time-lock, race, region
   successor, activation or transition member. A list of these would be a
@@ -147,6 +147,60 @@ would have refused the certificate before reading a value.
   capped at `W + 1`. The monitor member SHALL be FR-196's
   `["measure",remaining,phase]` with `remaining` `null`, because the measure's
   window is the clock, not a count of positions.
+- For `time-window-measure` (FR-204 "Time-window measures", digital route
+  only), the model member's `deadline` slot SHALL be `["window",H,w]`: `H` is
+  the scaled horizon `scale · h` and `w` the window clock, 0 at position 0,
+  advanced by every delay move while the measure is undecided, capped at
+  `H + 1`, reset by no step and frozen once the measure is decided. The
+  monitor and accumulator members SHALL be FR-196's alternatives with the
+  monitor's `remaining` `null`, the window being the clock and not a count of
+  positions: the monitor is `["measure",null,phase]` for `steps` and
+  `accumulate`, `phase` exactly one of `inactive`, `active`, `complete`,
+  `censored` and `unactivated`, and `["fraction",null,phase]` for the
+  weighted fraction, `phase` `collecting` until the reward of the step
+  leaving the window's last position has been read and `complete` after it.
+  The accumulator is `["steps",activated,amount]` for `steps`,
+  `["reward",activated,reward,unit,amount]` for `accumulate` and
+  `["weighted-fraction",weight,unit,true_sum,total_sum]` for the weighted
+  fraction, each member in FR-196's encoding: `amount` the exact amount
+  reached since `a`, or `["above-bound"]` for every amount above the claim's
+  threshold `c`, and `true_sum` and `total_sum` the exact weighted count `t`
+  and total weight `T` of the window's positions read so far. Censoring is a
+  phase, never an amount. Both sides derive these members by these rules,
+  each with its own code (FR-921):
+  - A discrete post-state reached while `w <= H` is a position of the window;
+    a delay move reads no position.
+  - `steps` and `accumulate`: at position 0, `A` makes the measure `active`
+    (`complete` with amount 0 when `B` holds as well), otherwise `inactive`.
+    A discrete step taken while `active` adds 1 (`steps`) or the step's `R`
+    (`accumulate`) to the amount; a window post-state then completes the
+    measure where `B` holds, and activates an `inactive` one where `A` holds
+    (`complete` where `B` holds too). A post-state outside the window, or a
+    delay that takes `w` past `H`, censors an `active` measure and leaves an
+    `inactive` one `unactivated`. Entering the idle tail does the same, its
+    stutters repeating a state where `B` (and, while `inactive`, `A`) is
+    false. `activated` is whether `A` has held at a window position.
+  - Weighted fraction: the step leaving a window position, taken at any
+    window clock, adds its `R` to `total_sum` and, where `P` holds at that
+    position, to `true_sum`. The window's positions are fixed when it
+    completes, but its last position weighs the reward of the step that
+    leaves it, which lands past `H`: the fraction stays `collecting` until
+    that step is taken, then is `complete`. Entering the idle tail completes
+    it, the last position being left only by the zero-reward stutter step.
+    Over FSpec TC-374's `Send` with `reward cost` 1 on `send` and 3 on
+    `reply`, the window `[0, 5]` completes at 5 ms and the fraction at 12 ms,
+    when `reply` leaves the position stamped 2 ms: `3/(1 + 3)`.
+  - A time-locked state (FR-204 "Zero-delay cycles" and "Time-locks") is read
+    from its own `w` and monitor: `inactive` gives `unactivated`, `active`
+    gives `censored`, a `collecting` fraction with `w < H` has value 0, and
+    one with `w >= H` is `complete` with its sums, the locked position
+    weighing 0 (FSpec FR-407-AC-27).
+  - Terminal payoff: `probability op θ [M op c]` pays `[amount op c]` for a
+    complete measure, `[+infinity op c]` for a censored one and 0 for an
+    unactivated one; `mean of (fraction ...)` pays `t/T`, and
+    `probability op θ [fraction ... op θ']` pays `[t/T op θ']`, a time-locked
+    value 0 reading as `t/T = 0`. A complete fraction with `T = 0` has no
+    value, a division by zero (FSpec FR-407-AC-28).
 - Over every scheduler, a tie decision state (FR-204 "Ties under every
   scheduler") SHALL be keyed by the complete key of the state it is, with
   FR-196's `pending` member `["tied",remaining]`: `remaining` is the

@@ -303,7 +303,7 @@ fn expression_and_real_protocol_choice_cases_coexist_in_one_admitted_unit() {
     let cases = protocol
         .declarations
         .iter()
-        .filter(|node| node.kind == fsl_forms::ProtocolNodeKind::Case)
+        .filter(|node| node.kind == filament_semantic_value::protocol::ProtocolNodeKind::Case)
         .collect::<Vec<_>>();
     assert_eq!(
         cases

@@ -32,10 +32,11 @@ use filament_semantic_value::declaration::CompositeShape;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_forms::{
     ActivationForm, AnchorSite, BinderKind, CaptureForm, ClauseKind, CompensationCommit,
     CompensationForm, DeclaredName, ExprNode, ExpressionForm, IntervalUpper,
-    ProtocolDeclarationForm, StateClauseKind, TypeForm, TypeFormHead,
+    ProtocolDeclarationForm, TypeForm, TypeFormHead,
 };
 use fsl_foundation::Span;
 use ix_trace_rs::implements;

@@ -283,11 +283,27 @@ pub struct RequirementResults {
 
 /// Successful compilation with the core's document and exact emitted bytes.
 pub struct CompileOutcome {
-    package_bytes: Vec<u8>,
+    artifact: CompileArtifact,
     document: fsl_replay::OutcomeDocument,
     handoff_compiled: Option<crate::emit_checked_v2::Compiled>,
     handoff_temporal_selections: Vec<crate::emit_checked_v2::ClockSelection>,
     sources: crate::Sources,
+}
+
+/// The compilation artifact is either an encoded checked package or a native
+/// model unit. Keeping the artifact lets callers share its owned bytes.
+enum CompileArtifact {
+    Package(fsl_package::EmittedPackage),
+    ModelUnit(fsl_semantics::model::intake::CompiledModelUnit),
+}
+
+impl CompileArtifact {
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Package(package) => package.bytes(),
+            Self::ModelUnit(unit) => unit.bytes(),
+        }
+    }
 }
 
 /// Caller-selected model/library files and stage ceilings for `check` (FR-866).
@@ -622,7 +638,7 @@ fn check_source_file(
 impl CompileOutcome {
     /// The completed package artifact, with no command wrapper.
     pub fn package_bytes(&self) -> &[u8] {
-        &self.package_bytes
+        self.artifact.bytes()
     }
 
     /// The outcome projected from the actual staged package result.
@@ -2462,6 +2478,17 @@ struct ExtensionSetFile {
 /// FR-562: route the in-process `check --extensions` command surface to the
 /// source-only check API used by FSL's integration harness.
 #[ix_trace_rs::string_edge]
+#[implements(
+    "FR-355-AC-1",
+    "FR-355-AC-2",
+    "FR-355-AC-3",
+    "FR-355-AC-4",
+    "FR-355-AC-5",
+    "FR-355-AC-6",
+    "FR-355-AC-7",
+    "FR-355-AC-8",
+    "FR-355-AC-9"
+)]
 fn check_argv(
     directory: &Path,
     bytes: &[u8],
@@ -2493,8 +2520,12 @@ fn check_argv(
     }
     overrides::admit(overrides::RunRoute::Check, overrides)?;
     let mut markdown = false;
+    let mut fences = false;
     let mut format = None;
     let mut extensions_file = None;
+    let mut inventory_root = None;
+    let mut fence_alias = None;
+    let mut module_roots = Vec::new();
     let mut positionals = Vec::new();
     let mut index = 1;
     let mut options_enabled = true;
@@ -2519,6 +2550,37 @@ fn check_argv(
                 }
                 markdown = true;
                 index += 1;
+            }
+            "--fences" => {
+                if fences {
+                    return Err(check_option_refusal("--fences", "is given more than once"));
+                }
+                fences = true;
+                index += 1;
+            }
+            option @ ("--root" | "--alias" | "--module-root") => {
+                let slot = match option {
+                    "--root" => &mut inventory_root,
+                    "--alias" => &mut fence_alias,
+                    _ => {
+                        module_roots.push(
+                            arguments
+                                .get(index + 1)
+                                .copied()
+                                .ok_or_else(|| check_option_refusal(option, "expects a value"))?,
+                        );
+                        index += 2;
+                        continue;
+                    }
+                };
+                if slot.is_some() {
+                    return Err(check_option_refusal(option, "is given more than once"));
+                }
+                match arguments.get(index + 1) {
+                    Some(value) if !value.starts_with("--") => *slot = Some(*value),
+                    _ => return Err(check_option_refusal(option, "expects a value")),
+                }
+                index += 2;
             }
             option @ ("--format" | "--extensions") => {
                 let slot = if option == "--format" {
@@ -2549,6 +2611,38 @@ fn check_argv(
             member: "format".to_owned(),
             reason: "check supports only json".to_owned(),
         });
+    }
+    if fences {
+        if markdown
+            || extensions_file.is_some()
+            || inventory_root.is_none()
+            || fence_alias.is_none()
+        {
+            return Err(check_option_refusal(
+                "--fences",
+                "requires --root and --alias and cannot be combined with --markdown or --extensions",
+            ));
+        }
+        if positionals.is_empty() || module_roots.is_empty() {
+            return Err(check_option_refusal(
+                "--fences",
+                "requires at least one artifact path and one --module-root",
+            ));
+        }
+        return check_fences_argv(
+            directory,
+            inventory_root.expect("validated root"),
+            fence_alias.expect("validated alias"),
+            &module_roots,
+            &positionals,
+        )
+        .map(Some);
+    }
+    if inventory_root.is_some() || fence_alias.is_some() || !module_roots.is_empty() {
+        return Err(check_option_refusal(
+            "--root/--alias/--module-root",
+            "are valid only with --fences",
+        ));
     }
     let (identity, source) = match positionals.as_slice() {
         [source] if !markdown => (None, *source),
@@ -2611,6 +2705,117 @@ fn check_argv(
 }
 
 #[cfg(feature = "quire-extraction")]
+#[implements(
+    "FR-355-AC-1",
+    "FR-355-AC-2",
+    "FR-355-AC-3",
+    "FR-355-AC-4",
+    "FR-355-AC-5",
+    "FR-355-AC-6",
+    "FR-355-AC-7",
+    "FR-355-AC-8",
+    "FR-355-AC-9"
+)]
+fn check_fences_argv(
+    directory: &Path,
+    root: &str,
+    alias: &str,
+    module_roots: &[&str],
+    artifact_paths: &[&str],
+) -> Result<RunResult> {
+    struct LoadedArtifact {
+        path: String,
+        bytes: Vec<u8>,
+    }
+    let root = Path::new(root);
+    let root = if root.is_absolute() {
+        root.to_path_buf()
+    } else {
+        directory.join(root)
+    };
+    let mut loaded = Vec::with_capacity(artifact_paths.len());
+    for path in artifact_paths {
+        let relative = Path::new(path);
+        if relative.is_absolute()
+            || relative
+                .components()
+                .any(|part| part == std::path::Component::ParentDir)
+        {
+            return Err(RunCause::ClauseRequest {
+                member: "artifacts".to_owned(),
+                reason: format!("artifact path {path:?} must stay under --root"),
+            });
+        }
+        let bytes = read_file(&root.join(relative), TOTAL_BYTES)?;
+        loaded.push(LoadedArtifact {
+            path: relative.to_string_lossy().into_owned(),
+            bytes,
+        });
+    }
+    let artifacts: Vec<_> = loaded
+        .iter()
+        .map(|artifact| fsl_replay::spine::FenceArtifact {
+            input: fsl_semantics::model::intake::ArtifactInput {
+                path: &artifact.path,
+                bytes: &artifact.bytes,
+            },
+            identity: fsl_foundation::SourceIdentity::new(
+                "file",
+                format!("{}#{}", root.display(), artifact.path),
+            ),
+        })
+        .collect();
+    let module_roots: Vec<_> = module_roots
+        .iter()
+        .map(|path| {
+            let path = Path::new(path);
+            if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                directory.join(path)
+            }
+        })
+        .collect();
+    let request = fsl_replay::spine::FenceCheckRequest {
+        root: &root,
+        inventory: &artifacts,
+        module_roots: &module_roots,
+        alias,
+    };
+    let outcome = match fsl_replay::spine::check_fences(
+        &request,
+        fsl_replay::spine::CheckLimits::default(),
+        &filament_exact::Cancel::new(),
+    ) {
+        Ok(report) => fsl_replay::OutcomeDocument::from_quire_fences(&report.into_value()),
+        Err(failure) => fsl_replay::OutcomeDocument::from_quire_fence_failure(&failure),
+    };
+    let exit_code = outcome.category().exit_code();
+    let document = serde_json::to_value(&outcome).map_err(RunCause::Output)?;
+    Ok(RunResult {
+        exit_code,
+        value: NativeResult::check_document(document),
+        outcome: None,
+        requirements: None,
+        sources: crate::Sources::default(),
+    })
+}
+
+#[cfg(not(feature = "quire-extraction"))]
+fn check_fences_argv(
+    _directory: &Path,
+    _root: &str,
+    _alias: &str,
+    _module_roots: &[&str],
+    _artifact_paths: &[&str],
+) -> Result<RunResult> {
+    Err(RunCause::ClauseRequest {
+        member: "--fences".to_owned(),
+        reason: "this build has no Quire extraction (feature quire-extraction)".to_owned(),
+    })
+}
+
+#[cfg(feature = "quire-extraction")]
 fn check_markdown_argv(
     directory: &Path,
     authority: &str,
@@ -2655,7 +2860,7 @@ fn check_option_refusal(option: &str, reason: &str) -> RunCause {
 fn check_argv_refusal() -> RunCause {
     RunCause::ClauseRequest {
         member: "argv".to_owned(),
-        reason: "check expects [--markdown] [--extensions <file>] [--format json] a source, or <authority> <name> <source> (--markdown requires the labels)"
+        reason: "check expects [--markdown] [--extensions <file>] [--format json] a source, or --fences --root <path> --module-root <path> --alias <name> <artifact>..."
             .to_owned(),
     }
 }
@@ -3179,7 +3384,7 @@ fn extraction_record(
 /// Compile a `1-draft` source-only job through the spine (FR-027).
 /// Failures expose no partial artifact.
 pub fn compile(path: &Path) -> std::result::Result<Vec<u8>, Box<RunError>> {
-    compile_outcome(path).map(|outcome| outcome.package_bytes)
+    compile_outcome(path).map(|outcome| outcome.artifact.bytes().to_vec())
 }
 
 /// Compile once, retaining the actual core outcome document and package bytes.
@@ -3199,7 +3404,7 @@ pub fn compile_with_overrides(
     path: &Path,
     overrides: &RequestOverrides<'_>,
 ) -> std::result::Result<Vec<u8>, Box<RunError>> {
-    compile_outcome_with_overrides(path, overrides).map(|outcome| outcome.package_bytes)
+    compile_outcome_with_overrides(path, overrides).map(|outcome| outcome.artifact.bytes().to_vec())
 }
 
 /// Compile once, taking request members supplied beside the request file
@@ -3372,7 +3577,7 @@ fn compile_outcome_inner(
                 filament_semantic_value::catalog::Category::Success,
             );
             let mut outcome = CompileOutcome {
-                package_bytes: compiled.bytes().to_vec(),
+                artifact: CompileArtifact::ModelUnit(compiled),
                 document,
                 handoff_compiled: None,
                 handoff_temporal_selections: Vec::new(),
@@ -3383,12 +3588,12 @@ fn compile_outcome_inner(
                 .as_deref()
                 .map(|output| output.to_string_lossy().into_owned());
             if let Some(output) = &output {
-                output_file::write_new_file(output, &outcome.package_bytes)?;
+                output_file::write_new_file(output, outcome.artifact.bytes())?;
             }
             outcome.document =
                 outcome
                     .document
-                    .with_packaged(outcome.package_bytes.len(), written, None);
+                    .with_packaged(outcome.artifact.bytes().len(), written, None);
             return Ok(outcome);
         }
         if request.models.is_none() {
@@ -3420,7 +3625,7 @@ fn compile_outcome_inner(
                 directory,
                 &request,
                 handoff,
-                &outcome.package_bytes,
+                outcome.artifact.bytes(),
                 compiled,
                 std::mem::take(&mut outcome.handoff_temporal_selections),
             )?;
@@ -3429,7 +3634,7 @@ fn compile_outcome_inner(
             .as_deref()
             .map(|output| output.to_string_lossy().into_owned());
         if let Some(output) = &output {
-            output_file::write_new_file(output, &outcome.package_bytes)?;
+            output_file::write_new_file(output, outcome.artifact.bytes())?;
         }
         let handoff = request.handoff.as_ref().map(|handoff| {
             directory
@@ -3440,7 +3645,7 @@ fn compile_outcome_inner(
         outcome.document =
             outcome
                 .document
-                .with_packaged(outcome.package_bytes.len(), written, handoff);
+                .with_packaged(outcome.artifact.bytes().len(), written, handoff);
         Ok(outcome)
     });
     if request_limit_is_configured {
@@ -3987,7 +4192,7 @@ fn complete_sources(
                 fsl_replay::locate_in_checked(&checked, &program_identity, &selection)
                     .map_err(RunCause::CallSite)?;
             }
-            let package_bytes = emitted.package().bytes().to_vec();
+            let artifact = CompileArtifact::Package(emitted.package().clone());
             let handoff_temporal_selections = if request.handoff.is_some() {
                 handoff_clock_selections(&checked, selections)
             } else {
@@ -4010,7 +4215,7 @@ fn complete_sources(
                         emitted,
                     });
             Ok(CompileOutcome {
-                package_bytes,
+                artifact,
                 document,
                 handoff_compiled,
                 handoff_temporal_selections,
@@ -4385,7 +4590,7 @@ fn extension_catalog(
     extensions: &[wire::Extension],
     intake: &mut Intake<'_>,
 ) -> Result<fsl_semantics::library::bundle::DefinitionCatalog> {
-    use fsl_foundation::selection::DefinitionRef;
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::bundle::{CapabilityId, ExtensionDefinitionSource};
 
     validate_extension_entries(extensions)?;
@@ -6185,5 +6390,73 @@ mod host_allocation_tests {
         assert_eq!(diagnostic.code(), "runtime_invariant");
         assert!(diagnostic.message().contains("Envelope"));
         assert!(diagnostic.message().contains("32 bytes"));
+    }
+}
+
+#[cfg(all(test, feature = "quire-extraction"))]
+mod quire_fence_route_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+    use std::fs;
+
+    const MODULE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/fixtures/quire-fences/modules/fixture-domain"
+    );
+
+    #[test]
+    #[trace("TC-901", "FR-355-AC-5")]
+    fn check_fences_reads_only_named_artifacts_and_is_distinct_from_markdown_check() {
+        let directory = tempfile::tempdir().expect("temporary CLI bundle");
+        let root = directory.path();
+        fs::create_dir_all(root.join("spec/functional")).expect("bundle folders");
+        fs::write(
+            root.join("spec/spec.md"),
+            "---\norg: fixture\nname: domain\ntitle: Account test bundle\n---\n# Account test bundle\n",
+        )
+        .expect("bundle metadata");
+        fs::write(
+            root.join("spec/functional/account.md"),
+            "---\nid: account\ntitle: Account\nobject: entity\ntype: entity\nname: Account\n---\n# Account\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| account_id | Integer | 1 | identity |\n\n## Invariants\n\n### display\n\n```text\nnot a quire expression\n```\n",
+        )
+        .expect("named artifact");
+        fs::write(
+            root.join("ignored.md"),
+            "malformed frontmatter : [\n```quire\n(",
+        )
+        .expect("unlisted artifact");
+        let root_arg = root.to_string_lossy().into_owned();
+        let request = serde_json::json!({
+            "argv": [
+                "check", "--fences", "--root", root_arg.clone(),
+                "--module-root", MODULE, "--alias", "Accounts",
+                "spec/spec.md", "spec/functional/account.md"
+            ]
+        });
+        let result = check_argv(
+            root,
+            request.to_string().as_bytes(),
+            &RequestOverrides::default(),
+        )
+        .expect("fence command parses")
+        .expect("check route matches");
+        let document = serde_json::to_value(result.value).expect("outcome JSON");
+        assert_eq!(document["operation"], "check_fences");
+        assert_eq!(document["items"], serde_json::json!([]));
+
+        let mixed = serde_json::json!({
+            "argv": [
+                "check", "--markdown", "--fences", "--root", root_arg,
+                "--module-root", MODULE, "--alias", "Accounts",
+                "spec/spec.md", "spec/functional/account.md"
+            ]
+        });
+        let refusal = check_argv(
+            root,
+            mixed.to_string().as_bytes(),
+            &RequestOverrides::default(),
+        )
+        .expect_err("--markdown and --fences are distinct routes");
+        assert!(matches!(refusal, RunCause::ClauseRequest { member, .. } if member == "--fences"));
     }
 }

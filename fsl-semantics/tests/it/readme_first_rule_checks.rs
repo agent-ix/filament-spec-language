@@ -2,7 +2,7 @@
 //! The README's first rule, checked against the model it imports.
 
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use fsl_forms::StateClauseKind;
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::{diagnostic::Code, SourceIdentity};
 use fsl_semantics::check::{CheckedGraph, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;

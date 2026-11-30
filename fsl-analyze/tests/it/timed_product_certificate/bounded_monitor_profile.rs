@@ -2,7 +2,10 @@
 //! FR-186-AC-7: the admitted bounded timed Eventually form.
 
 use super::*;
-use fsl_analyze::exact_probabilistic::{DeadlineKind, DeadlinePhase, MonitorState};
+use fsl_analyze::exact_probabilistic::{
+    build_product, decide_bounded_event, DeadlineKind, DeadlinePhase, FhResult, MonitorState,
+    ProbBuild,
+};
 
 /// FR-204-AC-14: a false initial observation refutes bounded Always with an
 /// empty, unit-mass witness whose initial key is the product's initial key.
@@ -772,6 +775,66 @@ fn a_strict_nested_window_reads_no_position_inside_a_delay() {
             Ok(ExactProbabilityCertificateCheck::Accepted(_))
         ),
         "a strict nested window's stated value 1 is not accepted"
+    );
+}
+
+/// FR-922-AC-9: the public builder reads no admission table and builds the
+/// nested window above with FR-196's window monitor, strict or closed. By
+/// hand (FSpec FR-416): `step` runs no earlier than 3 ms, so position 0 is the
+/// only position at 0 ms and none is at 2 ms; the minimum is 0, never the 1
+/// a reading at the 2 ms instant inside the delay would give.
+#[trace("TC-2491", "FR-922-AC-9")]
+#[test]
+fn the_public_builder_gives_a_nested_window_its_pointwise_value() {
+    let formula = "always[0 ms, 0 ms] eventually[2 ms, 2 ms] holds(not c.late)";
+    let claims = claim_under("Low", "under every scheduler", ">= 0.99", formula);
+    for guard in [" and self.x > 2 ms", " and self.x >= 3 ms"] {
+        let world = one_step(guard, "", &claims);
+        let built = build_product(request(&world, "Low"), &Cancel::new());
+        let Ok(ProbBuild::Built(product)) = built else {
+            panic!("{guard}: {built:?}");
+        };
+        let decided = decide_bounded_event(
+            &product,
+            &fsl_semantics::check::Bound::AtLeast(ratio(99, 100)),
+            &ExactProbLimits::default(),
+            &Cancel::new(),
+        );
+        let Ok(FhResult::Exact { values, .. }) = decided else {
+            panic!("{guard}: {decided:?}");
+        };
+        assert_eq!(
+            values[product.initial[0].2.index()],
+            ratio(0, 1),
+            "{guard}"
+        );
+    }
+}
+
+/// The certificate main emitted for the claim above before the window
+/// monitor, value 1 for a true value of 0, which the checker then accepted:
+/// grid-walk keys with a nested deadline monitor. The checker reads the claim
+/// with its own window monitor on the region route and does not accept it.
+#[trace("FR-921-AC-5", "FR-204-AC-21")]
+#[test]
+fn the_checker_refuses_the_false_nested_window_certificate() {
+    let formula = "always[0 ms, 0 ms] eventually[2 ms, 2 ms] holds(not c.late)";
+    let claims = claim_under("Low", "under every scheduler", ">= 0.99", formula);
+    let world = one_step(" and self.x > 2 ms", "", &claims);
+    let certificate: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../testdata/timed/false_nested_window_certificate.json"
+    ))
+    .expect("a JSON document");
+    let values = certificate["values"].as_array().expect("the values");
+    let one = serde_json::json!({ "denominator": "1", "numerator": "1" });
+    assert!(
+        !values.is_empty() && values.iter().all(|entry| entry["value"] == one),
+        "the false certificate states 1/1: {values:?}"
+    );
+    let checked = check(&world, "Low", &certificate);
+    assert!(
+        !matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
+        "{checked:?}"
     );
 }
 

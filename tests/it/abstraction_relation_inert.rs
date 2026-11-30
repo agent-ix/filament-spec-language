@@ -7,7 +7,8 @@
 
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
-use fsl_foundation::source::provenance::{OccurrenceKey, SourceRegion};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::{BackendId, SourceIdentity};
 use fsl_package::{emit_package, export_bindings, CheckedPackage, ExportRefusal};
 use fsl_replay::spine::{run_clause, ClauseRunStage};

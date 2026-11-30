@@ -12,8 +12,8 @@
 //! expansion stop or the cancellation cause.
 
 use filament_exact::{Cancel, Rational};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyError, ModelSimState, ModelSystem};
-use fsl_foundation::IdentityLimits;
 use fsl_replay::{
     ExactProbLimits, ExactProbabilityGraphError, ProbabilityDocumentError,
     ProbabilityDocumentLimit, ProbabilityKeyAdmission,

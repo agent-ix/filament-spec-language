@@ -122,9 +122,10 @@ fn conditions(
         _ => ReadFrom::Later,
     };
     Some(RouteConditions {
-        // FR-204 "Strict constraints" and FR-877 (`M < c`): the one reading
-        // the product's own scale and certificate use.
-        closed: !digital::region_route(timed, claim),
+        // FR-204 "Strict constraints" and FR-877 (`M < c`): strictness only,
+        // as the certificate checker reads it. A closed formula the region
+        // process alone reads is named by `form`.
+        closed: !digital::strict_reading(timed, claim),
         delays,
         fairness: !claim.fairness.is_empty(),
         form,
@@ -133,6 +134,15 @@ fn conditions(
         workload_mean_time: workload_mean_time(claim),
         workload: matches!(claim.scheduler, ProbScheduler::Workload(_)),
     })
+}
+
+/// Whether every operation of `claim`'s subject has a `discrete` delay, so
+/// that no delay is the scheduler's (FR-204 "Admission").
+pub(crate) fn every_delay_given(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+) -> bool {
+    matches!(delay_class(system, claim), Some(DelayClass::Given))
 }
 
 /// `given` when every operation of the subject has a `discrete` delay,

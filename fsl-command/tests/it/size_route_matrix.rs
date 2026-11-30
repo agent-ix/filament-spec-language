@@ -69,7 +69,7 @@ impl ProbeStats {
                     *target = target.saturating_add(elapsed);
                 }
             }
-            E::TypedGraph(_, _) => {}
+            E::TypedGraph(_, _) | E::OperandNodeBuffer(_) => {}
         }
     }
 }
@@ -539,6 +539,17 @@ fn analyze_admits_one_thousand_enums_at_its_request_byte_bound() {
 fn analyze_admits_the_thousand_link_inheritance_model_at_the_request_byte_bound() {
     let directory = tempfile::tempdir().expect("analyze workspace");
     let model = counter_model_with_one_thousand_links(false);
+    let path = analyze_request_with_model(directory.path(), &analyze_source(""), &model);
+    assert_analyze_request_exact_and_one_byte_over(&path);
+}
+
+/// Analyze admits the 1,000-link redefinition model at exact request bytes
+/// and settles the bounded claim; one extra request byte stays document-level.
+#[trace("TC-3242", "FR-620-AC-15")]
+#[test]
+fn analyze_admits_the_thousand_link_redefinition_model_at_the_request_byte_bound() {
+    let directory = tempfile::tempdir().expect("analyze workspace");
+    let model = counter_model_with_one_thousand_links(true);
     let path = analyze_request_with_model(directory.path(), &analyze_source(""), &model);
     assert_analyze_request_exact_and_one_byte_over(&path);
 }

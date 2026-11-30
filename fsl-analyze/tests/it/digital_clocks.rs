@@ -666,7 +666,10 @@ fn not_markov_evidence_uses_the_actual_filtered_digital_posts() {
         })
         .map(|(_, post)| {
             system
-                .state_key(post, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    post,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .expect("an actual model post-state")
                 .1
         })
@@ -750,7 +753,7 @@ fn free_delays_under_a_workload_are_decided_by_minimum_and_maximum() {
 #[test]
 fn exact_timed_claims_route_to_en5_and_statistical_ones_to_en4() {
     use filament_exact::{Origin, Role};
-    use fsl_foundation::source::provenance::OccurrenceKey;
+    use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_route::request::{items_with_evidence, EvidenceSelection};
     use fsl_semantics::check::{RequirementMap, RequirementRecord};
 
@@ -1734,7 +1737,7 @@ fn timed_form_shape(
     world: &World,
     claim: &str,
 ) -> (
-    Option<fsl_foundation::source::provenance::OccurrenceKey>,
+    Option<filament_semantic_value::provenance::OccurrenceKey>,
     Option<fsl_semantics::check::ClaimMemberPath>,
 ) {
     match refusal(world, claim) {

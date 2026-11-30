@@ -364,7 +364,10 @@ pub(crate) fn check<R: PlanRules>(
         return reject(CertificateRule::Initial, 0);
     };
     let start_key = system
-        .state_key(&start, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &start,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map(|(key, _)| key)
         .ok();
     if start_key.as_ref() != Some(&first.key.state)
@@ -382,7 +385,10 @@ pub(crate) fn check<R: PlanRules>(
         // The entry's stored state is the state its key names, and (past
         // entry 0) its parent record names an earlier entry that records
         // the step into it.
-        match system.state_key(&entry.state, fsl_foundation::IdentityLimits::default()) {
+        match system.state_key(
+            &entry.state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        ) {
             Ok((key, _)) if key == entry.key.state => {}
             _ => return reject(CertificateRule::Closure, index),
         }
@@ -588,9 +594,10 @@ pub(crate) fn check<R: PlanRules>(
             let Some(successor) = entries.get(*target) else {
                 return reject(CertificateRule::Closure, index);
             };
-            let Ok((state_key, _)) =
-                system.state_key(&state, fsl_foundation::IdentityLimits::default())
-            else {
+            let Ok((state_key, _)) = system.state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            ) else {
                 return reject(CertificateRule::Closure, index);
             };
             // With no cost dominance the node keeps its accumulated value,
@@ -702,7 +709,10 @@ fn invariants_hold(
         Ok(super::Admission::Violated) => Ok(Some(false)),
         Ok(super::Admission::Undetermined(invariant)) => {
             let key = system
-                .state_key(state, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map(|(key, _)| key)
                 .unwrap_or_default();
             Err(PlanStopCause::InvariantUndetermined {
@@ -1033,7 +1043,10 @@ mod tests {
     fn qsl3561_checker_reports_reachable_undefined_contract() {
         with_system(|system, state| {
             let key = system
-                .state_key(&state, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .expect("the initial state keys")
                 .0;
             let certificate = Certificate {

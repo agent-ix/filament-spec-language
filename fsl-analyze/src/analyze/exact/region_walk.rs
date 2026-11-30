@@ -111,7 +111,11 @@ pub(super) fn region_key_places(
         places.push(place(number(clock.get(1)?)?, cap, number(clock.get(3)?)?)?);
         caps.push(cap);
     }
-    if let Some(deadline) = keyed.get(5).filter(|value| !value.is_null()) {
+    // An elapsed measure's clock is `null` before activation and has no place.
+    let claim_clock = keyed
+        .get(5)
+        .filter(|value| value.get(2).is_some_and(|integer| !integer.is_null()));
+    if let Some(deadline) = claim_clock {
         let limit = number(deadline.get(1)?)?;
         let cap = limit.checked_add(1)?;
         places.push(place(
@@ -129,12 +133,14 @@ pub(super) fn region_key_places(
 }
 
 /// The concrete valuation threaded through a region path (D-001): the model
-/// clocks and the never-reset deadline clock, recomputed from the delays the
-/// path states, never read from a key. A window form's walk also threads its
-/// monitor's obligation clocks (`window`), which are clocks of the region.
+/// clocks and the claim clock, recomputed from the delays the path states,
+/// never read from a key. The claim clock is the never-reset deadline clock, or
+/// an elapsed measure's clock, `None` before activation; a key says only
+/// whether it runs. A window form's walk also threads its monitor's
+/// obligation clocks (`window`), which are clocks of the region.
 pub(super) struct Walk {
     pub(super) clocks: ClockValuation,
-    z: Rational,
+    z: Option<Rational>,
     window: Option<crate::exact_probabilistic::WindowRun>,
 }
 
@@ -157,12 +163,21 @@ fn classes(places: &[ClockPlace]) -> Vec<u32> {
         .collect()
 }
 
-/// The walk at the subject's one initial state, whose product key is
-/// `initial_key`.
+/// Whether `key` holds a claim clock after its model clocks.
+fn holds_claim_clock(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    key: &fsl_replay::ProbabilityProductKey,
+) -> Option<bool> {
+    let timed = TimedSystem::new(system, &claim.subject.alias).ok()?;
+    Some(region_key_places(system, claim, key)?.places.len() > timed.places().len())
+}
+
+/// The walk at the subject's one initial state, whose key is `key`.
 pub(super) fn initial_walk(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
-    initial_key: &fsl_replay::ProbabilityProductKey,
+    key: &fsl_replay::ProbabilityProductKey,
 ) -> Option<Walk> {
     let timed = TimedSystem::new(system, &claim.subject.alias).ok()?;
     let mut initial = timed.initial().into_iter();
@@ -170,9 +185,9 @@ pub(super) fn initial_walk(
     if initial.next().is_some() {
         return None;
     }
-    let window = match window_member(initial_key) {
+    let window = match window_member(key) {
         Some(member) => {
-            let places = region_key_places(system, claim, initial_key)?;
+            let places = region_key_places(system, claim, key)?;
             Some(crate::exact_probabilistic::window_run(
                 system,
                 &timed,
@@ -185,15 +200,16 @@ pub(super) fn initial_walk(
     };
     Some(Walk {
         clocks: first.clocks().clone(),
-        z: whole(0),
+        z: holds_claim_clock(system, claim, key)?.then(|| whole(0)),
         window,
     })
 }
 
 impl Walk {
-    /// The exact elapsed time of a product step: a region delay edge takes
-    /// the realised delay into the target region, entering the idle tail takes
-    /// none, any other step keeps the delay the product states.
+    /// The exact elapsed time of a product step: a region delay edge, running
+    /// or idle, takes the realised delay into the target region, entering the
+    /// idle tail takes none, any other step keeps the delay the product
+    /// states.
     pub(super) fn elapsed_of(
         &self,
         system: &ModelSystem<'_>,
@@ -204,11 +220,11 @@ impl Walk {
     ) -> Option<Rational> {
         match action {
             ProductAction::EnterIdleTail => Some(whole(0)),
-            ProductAction::UnitDelay => {
+            ProductAction::UnitDelay | ProductAction::EnterIdleDelay | ProductAction::IdleDelay => {
                 let target = region_key_places(system, claim, post)?;
                 let mut values = self.clocks.values().to_vec();
                 if target.places.len() == values.len() + 1 {
-                    values.push(self.z.clone());
+                    values.push(self.z.clone()?);
                 }
                 if target.places.len() != values.len() {
                     return None;
@@ -228,11 +244,11 @@ impl Walk {
         }
     }
 
-    /// The walk after a step of `elapsed` that reached `post`: the valuation
-    /// the timed step produced, or the delayed one for a step that takes no
-    /// model step, and a window monitor's obligation clocks as `post` holds
-    /// them. `None` when the window run has no one exact continuation to
-    /// `post`.
+    /// The walk after a step of `elapsed` into `post`: the valuation the
+    /// timed step produced, or the delayed one for a step that takes no model
+    /// step. A claim clock `post` first holds starts at zero, and a window
+    /// monitor's obligation clocks are threaded as `post` holds them; `None`
+    /// when the window run has no one exact continuation to `post`.
     pub(super) fn advance(
         &mut self,
         system: &ModelSystem<'_>,
@@ -241,7 +257,11 @@ impl Walk {
         stepped: Option<ClockValuation>,
         post: &fsl_replay::ProbabilityProductKey,
     ) -> Option<()> {
-        self.z = self.z.add(elapsed);
+        self.z = holds_claim_clock(system, claim, post)?.then(|| {
+            self.z
+                .as_ref()
+                .map_or_else(|| whole(0), |clock| clock.add(elapsed))
+        });
         self.clocks = stepped.unwrap_or_else(|| self.clocks.delayed(elapsed));
         let Some(run) = self.window.as_mut() else {
             return Some(());

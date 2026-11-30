@@ -258,7 +258,7 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
                 Some(source_record.result_bound().node())
             );
             let converted = record.conversion.as_ref().map(|(node, ordinal)| {
-                fsl_foundation::source::provenance::OccurrenceKey::new(
+                filament_semantic_value::provenance::OccurrenceKey::new(
                     bare.node_key(node)
                         .expect("the conversion node is admitted"),
                     filament_exact::Origin::new(filament_exact::Role::new("expression"), *ordinal),
@@ -274,7 +274,7 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
                     .get(id.0)
                     .expect("each path-condition frame is admitted");
                 frames.push((
-                    fsl_foundation::source::provenance::OccurrenceKey::new(
+                    filament_semantic_value::provenance::OccurrenceKey::new(
                         bare.node_key(&row.guard)
                             .expect("the guard node is admitted"),
                         filament_exact::Origin::new(

@@ -30,8 +30,8 @@
 
 use filament_contract_model::ClockConfiguration;
 use filament_exact::{Integer, Rational, ValueType};
+use filament_semantic_value::bound::TimedInterval;
 use fsl_forms::{QuantityForm, TimedIntervalForm, TimedUpper};
-use fsl_foundation::bound::TimedInterval;
 use fsl_foundation::diagnostic::{LimitExceeded, StageFailure};
 use fsl_foundation::source::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,

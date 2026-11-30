@@ -6,7 +6,7 @@
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::{canonical_bytes, canonical_state_key, EncodingRefusal, StateKey};
-use fsl_foundation::IdentityLimits;
+use filament_semantic_value::identity_limits::IdentityLimits;
 
 /// One initial state, keyed before admission.
 pub(crate) struct InitialState<S> {

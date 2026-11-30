@@ -13,10 +13,12 @@ use ix_trace_rs::implements;
 /// measure's terminal reward `[M op c] - q`, otherwise the minimum over the
 /// state's choices of the expected successor value. `None` when the product
 /// has a cycle, a pending dead end or a decided state that is no measure's end.
+#[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
 fn transform_values(
     product: &ProbProduct,
     q: &Rational,
     maximum: bool,
+    workload: bool,
     cancel: &Cancel,
     tripped: &mut Option<filament_exact::CancelCause>,
 ) -> Option<Vec<Rational>> {
@@ -81,8 +83,11 @@ fn transform_values(
                             }
                         }
                         {
-                            let totals = choices.into_iter().map(|(_, total)| total);
-                            if maximum {
+                            let mut totals = choices.into_iter().map(|(_, total)| total);
+                            if workload {
+                                let value = totals.next()?;
+                                totals.next().is_none().then_some(value)?
+                            } else if maximum {
                                 totals.max()?
                             } else {
                                 totals.min()?
@@ -320,6 +325,7 @@ fn refute(request: Refutation<'_>) -> EngineReport {
 
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
 #[implements("FR-877-AC-6", "FR-940-AC-39")]
+#[implements("FSpec-FR-421-AC-8")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -333,12 +339,15 @@ pub(super) fn run(
     // `<= c` is decided by the transform's minimum over the digital product;
     // `>= c` by its maximum over the region product, whose `M < c` is strict.
     let at_least = matches!(threshold, Bound::AtLeast(_));
-    let optimization = if at_least {
+    let workload = matches!(claim.scheduler, ProbScheduler::Workload(_));
+    let optimization = if workload {
+        ProbabilityObjective::Workload
+    } else if at_least {
         ProbabilityObjective::Maximum
     } else {
         ProbabilityObjective::Minimum
     };
-    if !matches!(claim.scheduler, ProbScheduler::Every) || !claim.fairness.is_empty() {
+    if !claim.fairness.is_empty() {
         return not_yet();
     }
     let simulation = request.subject.simulation.clone();
@@ -410,14 +419,27 @@ pub(super) fn run(
         claim,
         limits,
     };
-    let (built, _) =
+    let (built, monitor) =
         match build_retaining_monitor_routed(product_request, work.clone(), region_route, cancel) {
             Ok(built) => built,
             Err(refusal) => return build_refusal(refusal, subject),
         };
-    let product = match timed_product(built, &limits, subject) {
-        Ok(product) => product,
-        Err(report) => return *report,
+    let product = match built {
+        ProbBuild::Built(product) => product,
+        ProbBuild::Partial { .. } => return not_yet(),
+        ProbBuild::Undefined(path) => {
+            return undefined::run(
+                simulation,
+                claim,
+                path,
+                monitor,
+                &limits,
+                cancel,
+                subject,
+                tamper_witness,
+                &work,
+            );
+        }
     };
     let [(_, _, start)] = product.initial.as_slice() else {
         return not_yet();
@@ -482,7 +504,16 @@ pub(super) fn run(
         return settled(&ExactProbBuildIssue::RegionNotBuilt(cause), subject);
     }
     let mut tripped = None;
-    let values = transform_values(&product, q, at_least, cancel, &mut tripped);
+    let zero = Rational::from_integer(0_i64.into());
+    let reward_offset = if workload { &zero } else { q };
+    let values = transform_values(
+        &product,
+        reward_offset,
+        at_least,
+        workload,
+        cancel,
+        &mut tripped,
+    );
     if let Some(cause) = tripped {
         return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
     }
@@ -495,13 +526,20 @@ pub(super) fn run(
     // `quantile q of M <= c` holds exactly when the minimum is not negative and
     // `>= c` when the maximum is negative; the converse is a refutation, read
     // as a witness path set under a scheduler attaining the extremum.
-    let zero = Rational::from_integer(0_i64.into());
     // A maximum of exactly 0 proves the claim only when no tight action leads
     // to an activated state (FR-201, ADR-028 CE-4).
-    if (at_least && *value > zero)
-        || (at_least && *value == zero && tight_actions_activate(&product, &values, start.index()))
-        || (!at_least && *value < zero)
-    {
+    let misses_bound = if workload {
+        (at_least && value > q)
+            || (at_least && value == q && tight_actions_activate(&product, &values, start.index()))
+            || (!at_least && value < q)
+    } else {
+        (at_least && *value > zero)
+            || (at_least
+                && *value == zero
+                && tight_actions_activate(&product, &values, start.index()))
+            || (!at_least && *value < zero)
+    };
+    if misses_bound {
         let binding = match claim_binding(&system, claim) {
             Ok(binding) => binding,
             Err(error) => return graph_failure(error, &limits, subject),

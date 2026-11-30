@@ -3,7 +3,7 @@
 //! `Counter` subject (`crate::counter`) made timed by a `time` member.
 
 use filament_exact::{Origin, Role};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_route::deadlock::{ItemObligation, ModelTemporalItem, ObligationKind};
 use fsl_route::request::{ExtentClassification, ItemKind, RequestItem};
 use fsl_semantics::check::Capability;

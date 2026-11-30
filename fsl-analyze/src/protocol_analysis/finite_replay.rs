@@ -8,6 +8,7 @@
 //! `fsl-eval` protocol system steps the trace.
 
 use filament_exact::{Identifier, ScalarLimits};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{
     ModelInstance, ModelLetters, ModelSubject, ProtocolSubject, RoleBinding,
 };
@@ -19,7 +20,6 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::{StateKey, TransitionSystem};
 use fsl_eval::temporal::{TemporalOutcome, TemporalRefusal};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
 use fsl_replay::shared_wire::{StateLocus, WireDefectKind};
 use fsl_replay::{

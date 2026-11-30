@@ -44,6 +44,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::{Cancel, Meter, ScalarLimits};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::fairness::{
     analyze, check_loop, Analysis, EdgeLabel, FairnessError, Graph, Identity, LassoFairness,
@@ -57,7 +58,6 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{check_model_bounds, ModelSimState, ModelSystem, WalkMemo};
 use fsl_eval::simulation::{Limit, Outcome, SampleProvenance, StopReason, TransitionSystem};
 use fsl_eval::temporal::{evaluate_tuple, ComponentTrace, TemporalOutcome};
-use fsl_foundation::IdentityLimits;
 use fsl_replay::{
     ExistentialInstanceOutcome, ExistentialOutcome, IncompleteCause, LassoWitness, ModelCheckLimit,
     ModelCheckLimits, ModelLasso, ModelPath, ModelStep, OpenCause, ReachedLimit, RunEnd, RunStats,
@@ -222,9 +222,9 @@ struct Product<'x, 'a> {
 
 impl Product<'_, '_> {
     fn state_at(&self, id: ProductStateId) -> Result<HyperState, ModelCheckRefusal> {
-        self.graph
-            .state_at(&self.product, id)
-            .map_err(|error| error.model_refusal(fsl_foundation::IdentityLimits::default()))
+        self.graph.state_at(&self.product, id).map_err(|error| {
+            error.model_refusal(filament_semantic_value::identity_limits::IdentityLimits::default())
+        })
     }
 }
 
@@ -311,7 +311,7 @@ impl<'a> Run<'_, 'a> {
                         .iter()
                         .map(|state| {
                             self.system
-                                .state_key(state, fsl_foundation::IdentityLimits::default())
+                                .state_key(state, filament_semantic_value::identity_limits::IdentityLimits::default())
                                 .map(|(bytes, _)| {
                                     fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
                                 })
@@ -460,7 +460,7 @@ impl<'a> Run<'_, 'a> {
     /// Walk `trace` from `initial` to its first revisit of a state.
     fn walk(
         &self,
-        sampler: &fsl_foundation::selection::DefinitionRef,
+        sampler: &filament_semantic_value::selection::DefinitionRef,
         initial: usize,
         trace: u64,
     ) -> Result<Result<Walked, Halt>, ModelCheckRefusal> {
@@ -484,10 +484,10 @@ impl<'a> Run<'_, 'a> {
                     stop = Some(Ok(halt));
                     return true;
                 }
-                let key = match self
-                    .system
-                    .state_key(state, fsl_foundation::IdentityLimits::default())
-                {
+                let key = match self.system.state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                ) {
                     Ok((key, _)) => key,
                     Err(refusal) => {
                         stop = Some(Err(ModelCheckRefusal::Encoding(refusal)));
@@ -989,7 +989,10 @@ impl<'a> Decision<'_, '_, 'a> {
             .ok_or_else(|| fault("a-product-state-has-its-component"))?;
         self.run
             .system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map(|(bytes, _)| fsl_eval::simulation::StateKey::from_canonical_bytes(bytes))
             .map_err(ModelCheckRefusal::Encoding)
     }

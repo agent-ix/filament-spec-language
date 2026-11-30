@@ -7,6 +7,7 @@ use crate::{TaskProductTransition, TaskTransitionIdentity};
 use filament_exact::{ObjectReference, Rational, Value};
 use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::model_transition::ModelTransition;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::protocol::{
     blocked_json, fairness_json, location_json, send_record_json, transition_json,
@@ -14,7 +15,6 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::SubjectTransition;
 use fsl_foundation::node_wire::node_key_to_json;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use ix_trace_rs::implements;
 use serde_json::{json, Value as Json};
 use std::any::{Any, TypeId};
@@ -1532,6 +1532,50 @@ pub fn temporal_wire(
     claim: Option<&OccurrenceKey>,
 ) -> Result<Json, CounterexampleWireError> {
     temporal(counterexample, over, claim, None)
+}
+
+/// FSpec FR-190's test-trace counterexample as FR-364 writes it: the model
+/// trace `steps` from the initial state `initial_state`, `kind` `formula`,
+/// no fairness, and, for a trace that ended at a terminal state the clause is
+/// false on, the one terminal-stutter loop. `over` is the typed reference the
+/// clause's `over` parameter is bound to; the document names the binding by
+/// that reference alone. `final_state` is the key of the trace's last state,
+/// the terminal state a terminal-stutter loop repeats.
+///
+/// # Errors
+///
+/// [`CounterexampleWireError`] as for [`temporal_wire`].
+pub fn test_trace_wire(
+    initial_state: usize,
+    steps: Vec<crate::ModelStep>,
+    over: Option<&ObjectReference>,
+    terminal_stutter: bool,
+    final_state: &fsl_eval::simulation::StateKey,
+) -> Result<Json, CounterexampleWireError> {
+    let entry = steps.len();
+    let behaviour = TemporalCounterexample {
+        initial_state,
+        prefix: steps,
+        over_binding: over.map(|_| ModelInstance {
+            population: filament_checked::key::DeclarationKey {
+                package: String::new(),
+                node: String::new(),
+            },
+            key: String::new(),
+        }),
+        fairness: Vec::new(),
+        kind: CounterexampleKind::Formula,
+        lasso: terminal_stutter.then_some(crate::Lasso {
+            entry,
+            terminal_stutter: true,
+            terminal_stutter_delay: None,
+        }),
+        blocked: Vec::new(),
+        refinement: None,
+        final_delay: None,
+        closure_stutters: Vec::new(),
+    };
+    temporal(&behaviour, over, None, Some(final_state))
 }
 
 /// Serialize a native authored-clause witness with the same model codec.

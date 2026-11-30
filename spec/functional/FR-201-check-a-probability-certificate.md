@@ -178,7 +178,8 @@ explicitly unsupported rather than be encoded as this profile.
 - The objective SHALL have exactly `profile`, `targets`, `optimization` and
   `fairness`. `profile` SHALL be
   `"filament.probability-objective/reachability/v1"`; `targets` SHALL be the
-  complete set of reachable target product keys, transported using FSpec
+  complete set of reachable target product keys in the certificate's checking
+  scope, transported using FSpec
   FR-331's `ProbabilityProductKey`; `optimization` SHALL be `"minimum"`,
   `"maximum"` or `"workload"`; `fairness` SHALL be the empty array. An empty
   target set is valid. Targets are extensional evidence, not an expression
@@ -186,6 +187,17 @@ explicitly unsupported rather than be encoded as this profile.
   evaluate the checked claim's target over its own reachable product and
   compare the exact set before acceptance. It SHALL rederive optimization
   from the checked claim, not from certificate values.
+- For a claim-side FR-1042 `lower` over an unbounded eventual base, the
+  checking scope SHALL be the initial key, the states named in `values` and
+  their immediate successors, expanding only named states. Its `targets`
+  SHALL contain exactly the targets independently derived in that scope.
+  The checker SHALL use this scope even when its limits admit the whole
+  product; increasing `max_states` SHALL NOT change the objective or cause
+  an otherwise valid partial document to be refused. Every named state
+  SHALL be reachable from the initial key through named states. For this
+  check, `max_states` SHALL bound the number of named value rows; unnamed
+  successors SHALL instead consume the existing edge and storage budgets.
+  Exact, upper and counterpart documents retain their whole-product scope.
 - Admission SHALL require one subject initial state, at most one admitted
   claim binding, no clocks, reward or authored fairness. The unbounded
   subset SHALL retain its acyclic continuation graph restriction apart
@@ -1025,6 +1037,16 @@ change the bytes or interpretation of either existing probability profile.
   with one post-state per draw, and an acyclic original reachable graph
   apart from implicit terminal stutter. Establish original-graph acyclicity
   before stopping at targets, so a cycle hidden beyond B is unsupported.
+  For a claim-side FR-1042 `lower`, these acyclicity and terminal conditions
+  SHALL instead apply only to the independently reconstructed named-state
+  scope above: only a named state is expanded and tested for being a
+  non-target terminal. Targets SHALL be exactly those derived in this scope,
+  and `max_states` SHALL count named value rows, independently of whether
+  the caller could enumerate the whole product. Unnamed successors consume
+  edge and storage budgets and contribute value 0. A continuation past that
+  boundary cannot invalidate this lower bound: nonreachability has value
+  positive infinity. Exact, upper and counterpart documents retain the
+  original whole-graph admission conditions.
   Every reachable original terminal SHALL satisfy B. A non-target terminal,
   even with zero reward, SHALL make this finite-only profile unsupported:
   FR-198 assigns positive infinity to nonreachability, rather than the
@@ -1789,6 +1811,9 @@ initial states/bindings and refutations remain outside this profile.
 | FR-201-AC-63 | Pre-cancellation, Requested or Deadline cancellation and byte, state, edge, work, storage, representation and arithmetic exhaustion during original admission, classification-graph construction, end-component and bottom-component decomposition, certificate-graph construction, predicate evaluation, full-key materialization, Bellman or harmonic sums and rank passes over AC-59 and AC-60 preserve the actual typed cause with no accepted truth or proof. An undefined predicate is not read as false. | Test |
 | FR-201-AC-64 | FR-201-AC-58's chain over every scheduler, each live state having one semantic enabled distribution. For `probability >= 1/2 [always holds(P)]` the `cyclic-dtmc-state-predicate/v1` document with optimization `maximum`, targets `{t}`, values `s = 1/2`, `t = 1`, `u = 0` and ranks 1, 0, 0 is accepted, and for `probability <= 1/2` the document with optimization `maximum`, targets `{u}` and AC-58's accepting-union values and ranks is accepted. Either document with optimization `minimum` or `workload` refuses objective mismatch. EN-5 settles both claims `proved` and emits the DTMC profile, not `cyclic-mdp-state-predicate/v1`, for this subject. | Test |
 | FR-201-AC-65 | FR-201-AC-59's `probability >= 1/4 [holds(A) until holds(B)]` claim, whose exact violated quantity is `3/4`, with `max_rational_bits` 1 settles `Incomplete(LimitReached{MaxRationalBits, 1, exact_prob.max_rational_bits})` with no certificate and no truth value, and not `proved`, `unsupported` or `failed`; EN-5 emits no FR-1042 document for it. With the default setting the claim settles `proved` as in FR-201-AC-62. | Test |
+| FR-201-AC-66 | FR-1042-AC-1's chain with the partial lower document of FR-1042-AC-18 is accepted by a fresh checker both at `max_states` 2 and at default limits, with initial value 7/16. A target reachable only after an unnamed successor is absent from this document's target set under either setting; omitting a target in the named-state scope refuses objective mismatch under both settings. | Test |
+| FR-201-AC-67 | A claim-side lower naming two rows and reaching a third unnamed successor is admitted at `max_states` 2 and stops at 1. Edges to unnamed successors consume `max_edges`; setting it below the reconstructed edge count stops the check. The same document offered as a counterpart retains whole-product limits. | Test |
+| FR-201-AC-68 | A claim-side expected-reward lower over an acyclic named prefix accepts with the same finite initial lower value at its named-row state limit and at default limits even when an unnamed continuation contains a cycle or a non-target terminal. Naming that continuation invokes the profile's acyclicity or terminal restriction; an Exact or upper document retains whole-graph admission. | Test |
 | FR-201-AC-70 | FR-199-AC-2's `Avail2`: `up` (P) steps to `up` with 1999/2000 and to `down` with 1/2000; not-P `down` chooses `repair_fast` (to `up` 9/10, `down` 1/10) or `repair_slow` (to `up` 1/2, `down` 1/2). The checker derives the single MEC `{up, down}` with both repairs staying. Minimum: component value and gain 1000/1001, bias `up` 0 and `down` -2000/1001 (`repair_slow` tight; `repair_fast` gives -1200/1001 >= -2000/1001), V(up) = V(down) = 1000/1001, both ranks 0; it accepts Every AtLeast 999/1000 and AtLeast 1000/1001, and AtLeast 1001/1002 rejects ThresholdMissed. Maximum: value and gain 1800/1801, bias `down` -2000/1801 (`repair_fast` tight; `repair_slow` gives -2800/1801 <= -2000/1801), V 1800/1801; it accepts Every AtMost 1800/1801, and AtMost 999/1000 rejects ThresholdMissed. A minimum document carrying the maximum's component (value and gain 1800/1801, bias `down` -2000/1801) rejects InequalityFails at `down`, since -2000/1801 > -2800/1801 under `repair_slow`; one carrying the equal-weight workload value 1400/1401 as value and gain, with the bias -2000/1401 that satisfies `up`, rejects InequalityFails at `down` (-2000/1401 > -2400/1401). | Test (TC-3190) |
 | FR-201-AC-71 | `Loop`: P state `c1` has `stay` to not-P `c2` and `quit` to P-terminal `g` with 3/4 and not-P-terminal `f` with 1/4; `c2` steps to `c1`; initial `c1`. The checker derives MECs `{c1, c2}` (staying actions `stay` and `c2`'s step, `quit` leaving), `{g}` and `{f}` (terminal stutter), with rho 1/2, 1 and 0 and biases `c1` 0, `c2` -1/2 (choose the fixture's canonical key order `c1` before `c2`). Minimum: V(c1) = V(c2) = 1/2, V(g) = 1, V(f) = 0, every state in S with rank 0; it accepts Every AtLeast 1/2 and AtLeast 2/5, and AtLeast 3/5 rejects ThresholdMissed. Maximum: V(c1) = V(c2) = 3/4 through `quit`, S = {g, f}, ranks c1 = 1, c2 = 2; it accepts Every AtMost 3/4 and AtMost 4/5, and AtMost 7/10 rejects ThresholdMissed. | Test (TC-3190) |
 | FR-201-AC-72 | In AC-71, the bogus maximum V(c1) = V(c2) = 1 and the bogus minimum V(c1) = V(c2) = 0 satisfy every Bellman equation through the `stay` cycle but leave c1 and c2 outside S with only the cycle tight, so each rejects RankBroken at c1 when rank(c1) <= rank(c2) and otherwise at c2. Giving component `{c1, c2}` value and gain 3/4 (so c1 and c2 would join S) rejects InequalityFails in the component check before V is read: with bias c2 = -3/4 at c1, with c2 = -1/4 at c2. | Test (TC-3190) |

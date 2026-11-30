@@ -13,6 +13,7 @@ use std::collections::{BTreeSet, VecDeque};
 
 use filament_contract_model::ClockConfiguration;
 use filament_exact::{Cancel, FieldValue, Value};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal, ProtocolCheckRequest};
 use fsl_eval::simulation::protocol::{
@@ -21,7 +22,7 @@ use fsl_eval::simulation::protocol::{
     RegistrationKey, RestKind, Sc, StepKind, ThreadPath, WaitCause,
 };
 use fsl_eval::simulation::{independent, Footprint, Location, SubjectSystem};
-use fsl_foundation::bound::{DomainKey, DomainKind};
+use fsl_foundation::bound::DomainKind;
 use fsl_package::TemporalClockSelection;
 use fsl_replay::{
     CounterexampleKind, IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,

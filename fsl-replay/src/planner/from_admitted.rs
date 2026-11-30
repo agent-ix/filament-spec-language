@@ -10,7 +10,8 @@ use filament_exact::{EffectiveId, NodeKey, Origin, OriginalDeclarationKey, Role}
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation, PropertyForm,
 };
-use fsl_foundation::source::provenance::{OccurrenceKey, SourceRegion};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::source::provenance::SourceRegion;
 use fsl_package::{
     BareClauseFormRefusal, BarePackage, CompositionMemberValue, CompositionModelContextRefusal,
     CompositionView, CompositionViewRefusal, OwnedNodeRef,
