@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Finite MeanTime lower evidence, its native replay and a fresh checker.
 
-use super::super::bounded::{document, key, mutate, refutation_request, requests_with_mode, run};
+use super::super::bounded::{
+    document, key, mutate, refutation_offering, refutation_request, requests_with_mode, run,
+};
 use super::{domain, snapshot};
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use ix_trace_rs::trace;
@@ -80,7 +82,11 @@ fn a_partial_mean_time_lower_has_an_infinite_upper_without_a_counterpart() {
     "TC-639",
     "FR-1042-AC-11",
     "FR-201-AC-81",
+    "FR-201-AC-82",
+    "FR-201-AC-83",
+    "FR-201-AC-84",
     "FR-204-AC-22",
+    "FR-204-AC-23",
     "FR-202-AC-3"
 )]
 #[test]
@@ -209,6 +215,87 @@ fn the_cap_two_mean_time_lower_replays_and_passes_a_fresh_checker() {
     let (code, output) = run(&no_continuation);
     assert_eq!(
         code, 1,
-        "pret arget equations cannot replace the original continuation: {output}"
+        "pretarget equations cannot replace the original continuation: {output}"
     );
+}
+
+#[trace("FR-1042-AC-11", "FR-201-AC-82", "FR-202-AC-3")]
+#[test]
+fn native_mean_time_replay_requires_the_offered_original_continuation() {
+    let tampered = std::cell::Cell::new(false);
+    let (requests, settlement) = refutation_offering(
+        no_operation_source(),
+        &snapshot(),
+        ExactProbLimits::default(),
+        &no_operation_domain(),
+        &|witness| {
+            tampered.set(true);
+            witness.scheduler.retain(|(state, _)| {
+                let decoded: Value = serde_json::from_slice(state.as_bytes()).unwrap();
+                decoded[4][1][6] != "idle-ready"
+            });
+        },
+    );
+    assert!(
+        tampered.get(),
+        "the producer must reach the native replay seam"
+    );
+    assert!(requests.is_empty());
+    if let fsl_analyze::analyze::Settlement::Terminal(record) = settlement {
+        assert_ne!(
+            record.value(),
+            &fsl_replay::TerminalValue::Refuted,
+            "missing continuation never acquires a replay token"
+        );
+    }
+}
+
+#[trace("FR-1042-AC-11", "FR-202-AC-3")]
+#[test]
+fn a_finite_lower_equal_to_the_claim_threshold_acquires_no_replay_token() {
+    let tampered = std::cell::Cell::new(false);
+    let (requests, settlement) = refutation_offering(
+        no_operation_source(),
+        &snapshot(),
+        ExactProbLimits::default(),
+        &no_operation_domain(),
+        &|witness| {
+            tampered.set(true);
+            let mut document: Value =
+                serde_json::from_slice(witness.subsystem.as_ref().unwrap().as_bytes()).unwrap();
+            for row in document["values"].as_array_mut().unwrap() {
+                let value = row["value"]["numerator"]
+                    .as_str()
+                    .unwrap()
+                    .parse::<u64>()
+                    .unwrap();
+                row["value"]["numerator"] = json!((value - 2).to_string());
+            }
+            let bytes = quire_canonical::to_vec(&document, quire_canonical::Limits::new(1_000_000))
+                .unwrap();
+            witness.subsystem = Some(Box::new(
+                fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
+                    &bytes,
+                    fsl_replay::ProbabilityDocumentLimits::for_exact(
+                        &ExactProbLimits::default(),
+                        fsl_replay::AccountingLimits::default().0,
+                    ),
+                    &filament_exact::Cancel::new(),
+                )
+                .unwrap(),
+            ));
+        },
+    );
+    assert!(
+        tampered.get(),
+        "the producer must reach the native replay seam"
+    );
+    assert!(requests.is_empty());
+    if let fsl_analyze::analyze::Settlement::Terminal(record) = settlement {
+        assert_ne!(
+            record.value(),
+            &fsl_replay::TerminalValue::Refuted,
+            "an accepted lower equal to the bound is no strict refutation"
+        );
+    }
 }

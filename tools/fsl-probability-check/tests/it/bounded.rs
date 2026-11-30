@@ -249,7 +249,7 @@ pub(super) fn refutation_request(
         exact,
         domain,
         false,
-        Offering::Counterexample,
+        Offering::Counterexample(None),
         fsl_replay::AccountingLimits::default().0,
     );
     (requests.pop(), settlement)
@@ -260,7 +260,25 @@ type Tamper<'a> = &'a dyn Fn(&mut fsl_replay::ExactProbabilityCertificate);
 
 enum Offering<'a> {
     Certificates(Option<Tamper<'a>>),
-    Counterexample,
+    Counterexample(Option<&'a dyn Fn(&mut fsl_replay::ProbabilisticCounterexample)>),
+}
+
+pub(super) fn refutation_offering(
+    source: &str,
+    snapshot: &[u8],
+    exact: ExactProbLimits,
+    domain: &[u8],
+    offered: &dyn Fn(&mut fsl_replay::ProbabilisticCounterexample),
+) -> (Vec<Value>, Settlement) {
+    requests_for(
+        source,
+        snapshot,
+        exact,
+        domain,
+        false,
+        Offering::Counterexample(Some(offered)),
+        fsl_replay::AccountingLimits::default().0,
+    )
 }
 
 /// [`requests_with_mode`] over the certificate `offered` leaves in place of
@@ -382,12 +400,19 @@ fn requests_for(
         claim,
         limits: exact,
     };
-    let counterexample = matches!(offering, Offering::Counterexample);
+    let counterexample = matches!(offering, Offering::Counterexample(_));
     let item = match offering {
         Offering::Certificates(Some(offered)) => {
             exact_probabilistic_item_tampered(RequestIndex::new(0), request, offered)
         }
-        Offering::Certificates(None) | Offering::Counterexample => {
+        Offering::Counterexample(Some(offered)) => {
+            fsl_analyze::analyze::exact_probabilistic_item_witness_tampered(
+                RequestIndex::new(0),
+                request,
+                offered,
+            )
+        }
+        Offering::Certificates(None) | Offering::Counterexample(None) => {
             exact_probabilistic_item(RequestIndex::new(0), request)
         }
     };

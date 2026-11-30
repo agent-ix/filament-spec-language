@@ -274,7 +274,11 @@ fn verify(
         return Err(ProbabilityDocumentError::MalformedMember("policy"));
     }
     recurrent_progress(
-        &graph, &costs, &policy, &reachable, limits, cancel, meter, storage,
+        &graph,
+        &costs,
+        &policy,
+        &reachable,
+        (limits, cancel, meter, storage),
     )?;
     let mut values = BTreeMap::new();
     for row in &document.values {
@@ -497,11 +501,14 @@ fn recurrent_progress(
     costs: &RegionPolicyWeights,
     policy: &Policy,
     reached: &BTreeSet<ProbabilityProductKey>,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-    storage: &mut u64,
+    accounting: (
+        ProbabilityDocumentLimits,
+        &Cancel,
+        &mut filament_exact::Meter,
+        &mut u64,
+    ),
 ) -> Result<(), ProbabilityDocumentError> {
+    let (limits, cancel, meter, storage) = accounting;
     let keys = reached.iter().collect::<Vec<_>>();
     reserve_storage(
         storage,

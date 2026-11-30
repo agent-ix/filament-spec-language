@@ -4705,7 +4705,14 @@ impl<'c> Builder<'_, '_, 'c> {
         mut self,
         initial: Vec<(u32, Option<ModelInstance>, ProbStateId)>,
     ) -> Result<ProbProduct, ProductRefusal> {
-        for component in self.zero_delay_components() {
+        // A prefix does not establish that a zero-time component is closed:
+        // its omitted successors remain exits in the lower completion.
+        let components = if self.partial {
+            Vec::new()
+        } else {
+            self.zero_delay_components()
+        };
+        for component in components {
             let members: BTreeSet<_> = component.iter().copied().collect();
             let has_exit = component.iter().any(|state| {
                 let mut groups: Vec<(&ProductAction, Vec<usize>)> = Vec::new();
