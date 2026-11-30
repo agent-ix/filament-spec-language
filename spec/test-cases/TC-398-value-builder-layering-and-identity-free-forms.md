@@ -41,10 +41,11 @@ Tag the test `#[trace("FR-091-AC-11", "TC-398")]`.
 
 ## Expected Results
 
-- Step 1 resolves only to the `forms` core, `fsl_cst`, `fsl_foundation` and
-  `filament_exact`, and to nothing under another family module,
+- Step 1 resolves only to the `forms` core, `fsl_cst`, `fsl_foundation`,
+  `filament_exact` and the `ix_trace_rs` marker macros (`implements`, `trace`,
+  `string_edge`), and to nothing under another family module,
   `crate::check`, `crate::value` or `crate::model`.
-- Step 1's normal dependencies are exactly `fsl-cst`, `fsl-foundation` and
+- Step 1's normal workspace-crate dependencies are exactly `fsl-cst`, `fsl-foundation` and
   `filament-exact`, and its dev dependencies name no other workspace crate.
 - Step 2 finds no field of type `ValueType` or `NodeKey`, including
   `Expression::Convert`'s target and `FunctionDeclaration`'s parameters and
