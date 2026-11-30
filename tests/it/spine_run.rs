@@ -259,7 +259,7 @@ fn matching_map_key_guards_evaluate_present_and_absent_keys() {
 /// FR-267-AC-3: the clause-run transition changes command failures to the
 /// closed /2 envelope, including failures before the source can compile.
 #[test]
-#[trace("TC-742", "FR-267-AC-3")]
+#[trace("TC-742", "FR-267-AC-3", "FR-267-AC-37")]
 fn unknown_edition_uses_native_run_result_two_command_error() {
     let program = std::fs::read_to_string(SEVEN_FIXTURE)
         .unwrap()
@@ -303,6 +303,28 @@ fn unknown_edition_uses_native_run_result_two_command_error() {
         read.details().get("path").unwrap().node(),
         quire_canonical::Node::String("program.native")
     ));
+    let literal = program.find("\"9-draft\"").unwrap();
+    assert_eq!(error["details"]["span"]["start"]["byte"], literal);
+
+    let edits: &[fn(&mut Value)] = &[
+        |details| {
+            details.as_object_mut().unwrap().remove("span");
+        },
+        |details| details["extra"] = json!(1),
+        |details| details["message"] = json!(1),
+        |details| details["source"] = json!("agent-ix"),
+        |details| details["span"]["end"]["byte"] = json!("1"),
+        |details| details["upstream"] = json!({}),
+    ];
+    for edit in edits {
+        let mut changed = error.clone();
+        edit(&mut changed["details"]);
+        let bytes = serde_json::to_vec(&changed).unwrap();
+        assert!(
+            fsl_replay::spine::read_native_run_result(&bytes).is_err(),
+            "{changed}"
+        );
+    }
 }
 
 /// FR-267-AC-10: command errors have their own closed shape and cannot be
