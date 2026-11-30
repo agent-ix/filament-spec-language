@@ -1847,7 +1847,11 @@ impl<'c> Builder<'_, '_, 'c> {
 
     // -- keys and truths ---------------------------------------------------
 
-    #[implements("FR-196-AC-6", "FR-196-AC-10")]
+    /// The key of a state the build keeps. The symbolic elapsed argument
+    /// covers a fixed clock universe only (ADR-038 L), so a kept state whose
+    /// clock universe changed refuses the form. The source graph reads no
+    /// claim predicate, so it leaves that refusal to the objective product,
+    /// which reads them first and so ends at an undefined read reached there.
     #[implements("FR-877-AC-9", "FR-877-AC-10")]
     fn key_of(
         &self,
@@ -1856,7 +1860,8 @@ impl<'c> Builder<'_, '_, 'c> {
         monitor: Option<MonitorState>,
         pending: Option<Pending>,
     ) -> Step<ProbKey> {
-        if symbolic_elapsed_claim(self.system, self.claim)
+        if !self.source_mode
+            && symbolic_elapsed_claim(self.system, self.claim)
             && (self.timed.live_clocks(&state.model)
                 != u64::try_from(self.caps.len()).unwrap_or(u64::MAX)
                 || self
@@ -1872,6 +1877,21 @@ impl<'c> Builder<'_, '_, 'c> {
             }
             .into());
         }
+        self.read_key_of(state, binding, monitor, pending)
+    }
+
+    /// The complete pre-read key of a state, also at an undefined read. An
+    /// undefined read ends the build there (FR-196-AC-13, FR-196-AC-21), so
+    /// it settles before the symbolic elapsed shape refusal [`Self::key_of`]
+    /// applies to the states the build keeps.
+    #[implements("FR-196-AC-6", "FR-196-AC-10", "FR-196-AC-13")]
+    fn read_key_of(
+        &self,
+        state: &DState,
+        binding: usize,
+        monitor: Option<MonitorState>,
+        pending: Option<Pending>,
+    ) -> Step<ProbKey> {
         let certificate_state = self.certificate_key(state, binding, monitor, pending.as_ref())?;
         // A window fraction keeps its exact sums in the product key, read as
         // its terminal value `t/T` (FR-920).
@@ -2546,7 +2566,7 @@ impl<'c> Builder<'_, '_, 'c> {
                             }),
                             Form::Window(_) | Form::MeanTime { .. } | Form::Labels(_) => None,
                         };
-                        let key = self.key_of(&state, binding, monitor, None)?;
+                        let key = self.read_key_of(&state, binding, monitor, None)?;
                         return Err(self.undefined(None, None, None, at, key, hit));
                     }
                 };
@@ -2769,8 +2789,12 @@ impl<'c> Builder<'_, '_, 'c> {
                 let truths = match self.truths(&taken.chain[hop_index].reached.model, binding)? {
                     Ok(truths) => truths,
                     Err(hit) => {
-                        let key =
-                            self.key_of(&taken.chain[hop_index].reached, binding, source, None)?;
+                        let key = self.read_key_of(
+                            &taken.chain[hop_index].reached,
+                            binding,
+                            source,
+                            None,
+                        )?;
                         taken.chain[hop_index].target = Some(key.clone());
                         taken.probability = taken
                             .chain
@@ -2847,7 +2871,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 Ok(truths) => letters.push(truths),
                 Err(hit) => {
                     let source = self.nodes[at].key.monitor;
-                    let key = self.key_of(&reached, binding, source, None)?;
+                    let key = self.read_key_of(&reached, binding, source, None)?;
                     let resolved = taken.is_none().then(|| key.clone());
                     return Err(self.undefined(
                         Some(at),
