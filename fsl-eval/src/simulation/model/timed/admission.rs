@@ -61,7 +61,8 @@ pub enum ClaimForm {
     OtherFormula,
     /// A Boolean combination (`and`, `or`) of timed windows and state
     /// predicates, read the same way (QSL-3693), or a timed `eventually` or
-    /// `always` whose operand is a timed `eventually` or `always`, nested to any depth over one state predicate, such as
+    /// `always` whose operand is a timed `eventually` or `always`, nested to any
+    /// depth over one state predicate, such as
     /// `always[0, 0] eventually[2, 2] P` or `always[0, 4] always[2, 2] P`. No
     /// table row admits it on digital clocks; the region process reads it
     /// with FR-196's window monitor (QSL-3324).
@@ -210,7 +211,8 @@ pub enum RegionCause {
     /// One timed window over state predicates that does not open at zero
     /// ([`ClaimForm::SingleWindow`]).
     SingleWindow,
-    /// A timed window nested under another ([`ClaimForm::NestedWindow`]).
+    /// A timed window nested under another, or an `and`/`or` combination of
+    /// bounded windows ([`ClaimForm::NestedWindow`]).
     NestedWindow,
     /// An unweighted fraction over a time window.
     UnweightedTimeFraction,
@@ -391,7 +393,8 @@ pub enum RouteChoice {
 /// separately construct and validate their products. A strict claim is built
 /// for every form it has a route for (the grid walk). A reachable time-lock is
 /// built for the deadline event, and a single window not opening at zero or a
-/// nested window (FR-196's window monitor, QSL-3324) only over free delays;
+/// nested window or an `and`/`or` combination of bounded windows (FR-196's
+/// window monitor, QSL-3324, QSL-3693) only over free delays;
 /// none under a workload scheduler (QSL-3495 6.4). Free-delay elapsed
 /// quantiles use the symbolic region quotient, including later activation and
 /// source time-locks. Workload and fairness capabilities remain distinct. A

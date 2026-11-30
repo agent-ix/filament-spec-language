@@ -615,6 +615,10 @@ fn a_nested_window_over_free_delays_needs_regions() {
 /// nested window, over the region process on both sides (QSL-3693). A window
 /// whose operand is itself a combination holding a window is no combination
 /// of windows: the table reads it as another formula, which is not built.
+///
+/// Remaining work: QSL-3857. A window over a combination
+/// (`eventually[0,4](P and eventually[0,1] Q)`) and `not` or `implies` over
+/// windows are still refused as `OtherFormula`.
 #[trace("TC-2490", "FR-921-AC-5")]
 #[trace("FR-204-AC-21")]
 #[test]
