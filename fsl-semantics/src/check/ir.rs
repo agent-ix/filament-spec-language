@@ -449,7 +449,7 @@ impl Node {
 /// ```
 #[derive(Clone)]
 pub struct CheckedBody {
-    /// Keep the arena and its derived cache together without growing the
+    /// Keep the arena and its derived evaluator view together without growing the
     /// inline bodies embedded in other checked IR values.
     data: Box<CheckedBodyData>,
     identity: Arc<()>,
@@ -463,7 +463,7 @@ struct CheckedBodyData {
     lowered_integer: Vec<bool>,
     /// The source-free node arena used by evaluator consumers. Node indices
     /// are identical to `nodes`, while source-bearing facts stay here.
-    evaluator_view: Arc<std::sync::OnceLock<filament_checked::CheckedBody>>,
+    evaluator_view: Arc<filament_checked::CheckedBody>,
 }
 
 impl fmt::Debug for CheckedBody {
@@ -483,11 +483,12 @@ impl PartialEq for CheckedBody {
 
 impl CheckedBody {
     fn new(nodes: Vec<Node>) -> Self {
+        let evaluator_view = Arc::new(Self::project_evaluator_view(&nodes));
         Self {
             data: Box::new(CheckedBodyData {
                 lowered_integer: lowered_integer_types(&nodes),
                 nodes,
-                evaluator_view: Arc::new(std::sync::OnceLock::new()),
+                evaluator_view,
             }),
             identity: Arc::default(),
         }
@@ -543,14 +544,29 @@ impl CheckedBody {
     /// Link the reachability `id`, over a relationship end or a field edge,
     /// to the authored bound of the population it walks (FR-380). A node
     /// that is no such reachability is left as it is.
-    pub(in crate::check) fn link_population(&mut self, id: NodeId, bound: AuthoredBound) {
-        let Some(node) = self.data.nodes.get_mut(id.0) else {
-            return;
-        };
-        match &mut node.kind {
-            NodeKind::ReachesEnd { population, .. } => *population = Some(bound),
-            NodeKind::Reaches { .. } => node.field_population = Some(Box::new(bound)),
-            _ => {}
+    pub(in crate::check) fn link_populations(
+        &mut self,
+        linked: impl IntoIterator<Item = (NodeId, AuthoredBound)>,
+    ) {
+        let mut changed = false;
+        for (id, bound) in linked {
+            let Some(node) = self.data.nodes.get_mut(id.0) else {
+                continue;
+            };
+            changed |= match &mut node.kind {
+                NodeKind::ReachesEnd { population, .. } => {
+                    *population = Some(bound);
+                    true
+                }
+                NodeKind::Reaches { .. } => {
+                    node.field_population = Some(Box::new(bound));
+                    true
+                }
+                _ => false,
+            };
+        }
+        if changed {
+            self.data.evaluator_view = Arc::new(Self::project_evaluator_view(&self.data.nodes));
         }
     }
 
@@ -586,6 +602,7 @@ impl CheckedBody {
     pub(in crate::check) fn cut_back_to(&mut self, root: NodeId) {
         self.data.nodes.truncate(root.0 + 1);
         self.data.lowered_integer.truncate(root.0 + 1);
+        self.data.evaluator_view = Arc::new(Self::project_evaluator_view(&self.data.nodes));
     }
 
     /// Process-local ownership, preserved by exact body clones. This token
@@ -608,6 +625,7 @@ impl CheckedBody {
                 node.location = moved;
             }
         }
+        self.data.evaluator_view = Arc::new(Self::project_evaluator_view(&self.data.nodes));
     }
 
     /// The root node.
@@ -641,13 +659,11 @@ impl CheckedBody {
         self.data.nodes.is_empty()
     }
 
-    /// Copy the evaluator-readable operation arena into `filament_checked`,
+    /// The evaluator-readable operation arena in `filament_checked`,
     /// mapping each child index while leaving this source-bearing body intact.
     #[implements("FR-400-AC-2")]
     pub fn evaluator_view(&self) -> &filament_checked::CheckedBody {
-        self.data
-            .evaluator_view
-            .get_or_init(|| Self::project_evaluator_view(&self.data.nodes))
+        self.data.evaluator_view.as_ref()
     }
 
     fn project_evaluator_view(nodes: &[Node]) -> filament_checked::CheckedBody {
