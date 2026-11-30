@@ -120,8 +120,6 @@ pub struct AbstractProtocolBinding {
 
 /// A product state's key: the concrete state's key bytes, its history
 /// values' key and its candidates' sorted state keys.
-type ProductKey<'a> = (&'a [u8], &'a [u8], &'a [Vec<u8>]);
-
 /// The protocol operation whose checked contract could not be evaluated,
 /// and the contract clause that was undefined.
 #[derive(Clone, Copy)]

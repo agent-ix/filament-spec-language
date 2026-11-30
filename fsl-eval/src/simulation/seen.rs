@@ -66,6 +66,7 @@ impl SeenIndex {
 }
 
 #[cfg(feature = "test-support")]
+/// Test-only control for whether a simulation engine packs states.
 #[derive(Clone, Copy, Debug, Default)]
 pub enum Packing {
     /// Use the engine's default representation.
