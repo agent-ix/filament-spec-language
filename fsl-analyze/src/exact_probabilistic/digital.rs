@@ -1343,6 +1343,7 @@ impl Iterator for Odometer {
 /// replacement by the operations' weights, and uniformly within an operation
 /// (ADR-026 SD-3). One ordering is held at a time, so a visitor that checks
 /// the transition budget bounds the work done before it stops.
+#[implements("FR-204-AC-18", "FR-204-AC-19", "FR-204-AC-20")]
 fn each_ordering(
     tied: &[(ScheduledIdentity, Rational)],
     probability: Rational,
@@ -4340,6 +4341,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     /// The edges of one race outcome: `(delay, tied identities, probability)`.
+    #[implements("FR-204-AC-18", "FR-204-AC-19", "FR-204-AC-20")]
     fn race_edges(
         &mut self,
         at: usize,
