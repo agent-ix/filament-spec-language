@@ -492,6 +492,7 @@ mod tests {
             draw: None,
             probability: half,
             rewards: Vec::new(),
+            elapsed: Rational::from_integer(Integer::zero()),
         };
         let completed = lower_completion(&product, vec![(0, omitted)]);
         // `outgoing` reads the row, so it holds only when the omitted edge
@@ -623,15 +624,16 @@ struct Planned {
 }
 
 /// The solver edge for a successor omitted from partial exploration.
-struct OmittedEdge {
+pub(super) struct OmittedEdge {
     /// How many edges the product held when this one was omitted: its place
     /// in exploration order.
-    kept_before: usize,
-    choice: ProductAction,
-    action: Option<ScheduledIdentity>,
-    draw: Option<Vec<Value>>,
-    probability: Rational,
-    rewards: Vec<(Identifier, Value)>,
+    pub(super) kept_before: usize,
+    pub(super) choice: ProductAction,
+    pub(super) action: Option<ScheduledIdentity>,
+    pub(super) draw: Option<Vec<Value>>,
+    pub(super) probability: Rational,
+    pub(super) rewards: Vec<(Identifier, Value)>,
+    pub(super) elapsed: Rational,
 }
 
 /// The step retained during exploration. Its complete product target is
@@ -718,7 +720,10 @@ struct Hit {
 /// renormalized and each omitted successor contributes exactly its original
 /// mass at the least continuation value.
 #[implements("FR-1042-AC-25", "FSpec-FR-411-AC-8", "FSpec-FR-412-AC-5")]
-fn lower_completion(product: &ProbProduct, omitted: Vec<(usize, OmittedEdge)>) -> ProbProduct {
+pub(super) fn lower_completion(
+    product: &ProbProduct,
+    omitted: Vec<(usize, OmittedEdge)>,
+) -> ProbProduct {
     let mut completed = product.clone();
     if omitted.is_empty() {
         return completed;
@@ -754,7 +759,7 @@ fn lower_completion(product: &ProbProduct, omitted: Vec<(usize, OmittedEdge)>) -
         draw: edge.draw,
         to: ProbStateId(sink),
         probability: edge.probability,
-        elapsed: Rational::from_integer(Integer::from(0_i64)),
+        elapsed: edge.elapsed,
         rewards: edge.rewards,
     };
     // Each omitted edge returns to its place in exploration order, so the
@@ -1676,6 +1681,7 @@ impl Builder<'_, '_, '_, '_> {
                         draw: edge.draw,
                         probability: edge.probability,
                         rewards: edge.rewards,
+                        elapsed: Rational::from_integer(Integer::from(0_i64)),
                     },
                 ));
                 continue;

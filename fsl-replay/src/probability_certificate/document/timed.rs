@@ -18,6 +18,7 @@ mod admission;
 mod chain;
 mod chain_replay;
 mod elapsed;
+mod mean_bounds;
 mod region;
 mod run;
 mod tail;
@@ -99,6 +100,15 @@ pub(super) fn check(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     let deadline = objective.form == TimedProbabilityForm::Deadline;
+    if objective.form == TimedProbabilityForm::ExpectedElapsed
+        && matches!(relation, super::super::ValueRelation::Lower(_))
+    {
+        return mean_bounds::check(
+            system, claim, bytes, document, &timed, &mut mean_bounds::Context {
+                route, scale, relation, limits, cancel, meter: &mut meter, storage: &mut storage,
+            },
+        );
+    }
     if relation != super::super::ValueRelation::Exact && !deadline {
         return Err(ProbabilityDocumentError::Unsupported);
     }
@@ -474,6 +484,7 @@ fn check_expected_elapsed(
         cancel,
         meter,
         storage,
+        None,
     )?;
     if workload {
         return check_workload_mean_time(
@@ -1222,6 +1233,7 @@ type RegionPolicyWeights = BTreeMap<ProbabilityProductKey, Vec<Vec<Rational>>>;
 struct MeanRegionState {
     timed: TimedState,
     target: bool,
+    tail: DigitalTail,
     /// The corner named by the product key, in full-scale tick units.
     corner: Vec<u64>,
 }
@@ -1239,12 +1251,26 @@ fn enumerate_region_mean_time(
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
+    expand: Option<&BTreeSet<ProbabilityProductKey>>,
 ) -> Result<MeanTimeGraph, ProbabilityDocumentError> {
+    let limits = if expand.is_some() {
+        ProbabilityDocumentLimits { states: usize::MAX, ..limits }
+    } else { limits };
     let (base_scale, subdivisions) = match route {
         TimedProbabilityRoute::Region => region_scale_parts(timed, claim, scale)?,
         TimedProbabilityRoute::Digital => (scale, 1),
     };
-    let caps = place_caps(timed, scale)?;
+    let mut caps = place_caps(timed, scale)?;
+    for part in predicate.clock_parts().into_iter().flatten() {
+        for constraint in part.clocks() {
+            let bound = time_units(constraint.bound(), scale).ok_or(ProbabilityDocumentError::Unsupported)?;
+            for (place, cap) in timed.places().iter().zip(&mut caps) {
+                if place.clock() == constraint.clock() {
+                    *cap = (*cap).max(bound.checked_add(1).ok_or(ProbabilityDocumentError::Unsupported)?);
+                }
+            }
+        }
+    }
     let mut initial = timed.initial();
     if initial.len() != 1 {
         return Err(ProbabilityDocumentError::Unsupported);
@@ -1252,7 +1278,8 @@ fn enumerate_region_mean_time(
     let initial = initial.pop().ok_or(ProbabilityDocumentError::Unsupported)?;
     let first_clocks = quantized_clocks(&initial, &caps, scale)?;
     let first = MeanRegionState {
-        target: mean_target(system, predicate, binding, initial.discrete(), cancel)?,
+        target: mean_target(timed, predicate, binding, &initial, cancel)?,
+        tail: DigitalTail::Running,
         timed: TimedState::new(
             initial.discrete().clone(),
             ClockValuation::new(first_clocks.clone()),
@@ -1294,6 +1321,15 @@ fn enumerate_region_mean_time(
             .get(&key)
             .cloned()
             .ok_or(ProbabilityDocumentError::Malformed)?;
+        if expand.is_some_and(|named| !named.contains(&key)) {
+            insert_checker_state(
+                key.clone(),
+                CheckerState { terminal: current.target.then_some(true), choices: Vec::new() },
+                &mut states, storage, limits,
+            )?;
+            costs.insert(key, Vec::new());
+            continue;
+        }
         if current.target {
             costs.insert(key.clone(), Vec::new());
             insert_checker_state(
@@ -1349,6 +1385,19 @@ fn enumerate_region_mean_time(
             edges = edges.saturating_add(1);
             charge_work(meter, cancel, 1)?;
         }
+        if route == TimedProbabilityRoute::Digital && current.tail == DigitalTail::IdleDelayed {
+            let observed = MeanRegionState {
+                tail: DigitalTail::IdleReady,
+                target: mean_target(timed, predicate, binding, &current.timed, cancel)?,
+                ..current.clone()
+            };
+            let observed_key = mean_region_key(system, timed, binding, &observed, &caps, base_scale, subdivisions, scale, route)?;
+            admit_mean_region_state(observed_key.clone(), observed, &mut reached, &mut pending, limits, storage)?;
+            choices.push(vec![ProbabilityEdge { target: observed_key, probability: one() }]);
+            choice_costs.push(vec![zero()]);
+            edges = edges.saturating_add(1);
+            charge_work(meter, cancel, 1)?;
+        }
         let clocked_steps = timed
             .steps(&current.timed)
             .map_err(|_| ProbabilityDocumentError::Unsupported)?;
@@ -1357,7 +1406,7 @@ fn enumerate_region_mean_time(
             .map_err(|_| ProbabilityDocumentError::Unsupported)?
             .map_err(|_| ProbabilityDocumentError::Unsupported)?;
         admit_workload(system, claim, &actions)?;
-        for action in actions {
+        for action in actions.into_iter().filter(|_| current.tail == DigitalTail::Running) {
             charge_work(meter, cancel, 1)?;
             let mut choice: Vec<ProbabilityEdge> = Vec::new();
             let mut enabled = true;
@@ -1391,7 +1440,8 @@ fn enumerate_region_mean_time(
                 let corner =
                     mean_region_corner_after_step(&current, step, timed_post, &caps, scale)?;
                 let target = MeanRegionState {
-                    target: mean_target(system, predicate, binding, post.discrete(), cancel)?,
+                    target: mean_target(timed, predicate, binding, &post, cancel)?,
+                    tail: DigitalTail::Running,
                     timed: post,
                     corner,
                 };
@@ -1462,22 +1512,22 @@ fn enumerate_region_mean_time(
 }
 
 fn mean_target(
-    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
     predicate: &fsl_semantics::check::CheckedPredicate,
     binding: Option<&filament_exact::ObjectReference>,
-    state: &ModelSimState,
+    state: &TimedState,
     cancel: &Cancel,
 ) -> Result<bool, ProbabilityDocumentError> {
-    let readings = system
-        .state_predicates_with_cancel(state, &[(predicate, binding)], cancel)
+    poll(cancel)?;
+    let readings = timed
+        .claim_readings(state, &[(predicate, binding)])
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     match readings.as_slice() {
-        [fsl_eval::simulation::model::PredicateReading::True] => Ok(true),
-        [fsl_eval::simulation::model::PredicateReading::False] => Ok(false),
-        [fsl_eval::simulation::model::PredicateReading::Undefined { .. }
-        | fsl_eval::simulation::model::PredicateReading::Refused(_)] => {
-            Err(ProbabilityDocumentError::Unsupported)
-        }
+        [reading] => match reading.at(state.clocks()) {
+            fsl_eval::simulation::model::PredicateReading::True => Ok(true),
+            fsl_eval::simulation::model::PredicateReading::False => Ok(false),
+            _ => Err(ProbabilityDocumentError::Unsupported),
+        },
         _ => Err(ProbabilityDocumentError::Unsupported),
     }
 }
@@ -1574,7 +1624,7 @@ fn mean_region_key(
             deadline: None,
             elapsed: None,
             window: None,
-            tail: crate::DigitalTail::Running,
+            tail: state.tail,
             monitor: None,
             accumulator: None,
             pending: None,
@@ -1769,7 +1819,11 @@ fn next_mean_region_delay(
         };
         let quantized = quantized_clocks(&delayed, caps, scale)?;
         let reached = MeanRegionState {
-            target: mean_target(system, predicate, binding, delayed.discrete(), cancel)?,
+            target: current.target,
+            tail: match current.tail {
+                DigitalTail::IdleReady => DigitalTail::IdleDelayed,
+                other => other,
+            },
             timed: TimedState::new(
                 delayed.discrete().clone(),
                 ClockValuation::new(quantized.clone()),
@@ -1790,12 +1844,18 @@ fn next_mean_region_delay(
             scale,
             route,
         )?;
-        if key == current_key {
-            return Ok(Vec::new());
-        }
         if elapsed == max_steps {
             let cost = rational_units(elapsed, scale)?;
-            return Ok(vec![(key, reached, cost)]);
+            let mut result = Vec::new();
+            if key != current_key || current.tail != DigitalTail::Running {
+                result.push((key, reached.clone(), cost.clone()));
+            }
+            if current.tail == DigitalTail::Running && timed.is_quiescent(current.timed.discrete()).map_err(|_| ProbabilityDocumentError::Unsupported)? {
+                let entered = MeanRegionState { tail: DigitalTail::IdleDelayed, ..reached };
+                let entered_key = mean_region_key(system, timed, binding, &entered, caps, base_scale, subdivisions, scale, route)?;
+                result.push((entered_key, entered, cost));
+            }
+            return Ok(result);
         }
         state = delayed;
     }
@@ -1849,6 +1909,7 @@ fn next_mean_region_corner_delays(
     }
     let representative = MeanRegionState {
         target: current.target,
+        tail: current.tail,
         timed: TimedState::new(
             current.timed.discrete().clone(),
             ClockValuation::new(
@@ -6653,6 +6714,13 @@ fn certificate_scale(
     let mut denominators = Vec::new();
     for constraint in clock_constraints(timed) {
         denominators.push(constraint.bound().denominator().as_big().clone());
+    }
+    if let fsl_semantics::check::ProbForm::MeanTime { until, .. } = &claim.form {
+        for part in until.clock_parts().into_iter().flatten() {
+            for constraint in part.clocks() {
+                denominators.push(constraint.bound().denominator().as_big().clone());
+            }
+        }
     }
     for reset in timed.model().resets() {
         for reset in reset.resets() {

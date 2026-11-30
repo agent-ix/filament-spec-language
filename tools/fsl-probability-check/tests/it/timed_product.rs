@@ -12,6 +12,8 @@ use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
+mod partial;
+
 const SNAPSHOT: &[u8] = include_bytes!("../fixtures/link.snapshot.json");
 
 /// The `link` snapshot with the added Boolean `spun` set false (clocks carry no snapshot value).

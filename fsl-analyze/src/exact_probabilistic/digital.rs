@@ -103,7 +103,7 @@ pub(super) fn build<'s, 'a>(
     let scale = base_scale
         .checked_mul(subdivisions)
         .ok_or_else(|| fault("region-scale-fits-u64"))?;
-    let caps = caps_of(&timed, &scale)?;
+    let caps = caps_of(&timed, &form, &scale)?;
     if subdivisions > 1 {
         region_preflight(limits, &timed, &form, base_scale, subdivisions, &caps)?;
     }
@@ -164,6 +164,8 @@ pub(super) fn build<'s, 'a>(
         time_locked: Vec::new(),
         window_reward,
         step_weights: None,
+        partial: false,
+        omitted: Vec::new(),
     };
     builder.run()
 }
@@ -920,6 +922,13 @@ fn scale_of(
     for constraint in model_constraints(timed) {
         note(constraint.bound());
     }
+    for (_, predicate) in form.reads() {
+        for part in predicate.clock_parts().into_iter().flatten() {
+            for constraint in part.clocks() {
+                note(constraint.bound());
+            }
+        }
+    }
     for resets in timed.model().resets() {
         for reset in resets.resets() {
             note(reset.value());
@@ -1069,7 +1078,7 @@ fn units(value: &Rational, scale: u64) -> Option<u64> {
 /// Each clock place's cap: one plus the largest scaled constant its value is
 /// compared with, in its clock field or in one a collection write carries it
 /// into (FR-196 "Canonical probability product key").
-fn caps_of(timed: &TimedSystem<'_, '_>, scale: &u64) -> Result<Vec<u64>, ProductRefusal> {
+fn caps_of(timed: &TimedSystem<'_, '_>, form: &Form<'_>, scale: &u64) -> Result<Vec<u64>, ProductRefusal> {
     let mut largest = vec![0_u64; timed.model().clocks().len()];
     for constraint in model_constraints(timed) {
         let constant = units(constraint.bound(), *scale).ok_or_else(|| fault("constant-scales"))?;
@@ -1077,6 +1086,15 @@ fn caps_of(timed: &TimedSystem<'_, '_>, scale: &u64) -> Result<Vec<u64>, Product
             .get_mut(constraint.clock().index())
             .ok_or_else(|| fault("clock-field-exists"))?;
         *entry = (*entry).max(constant);
+    }
+    for (_, predicate) in form.reads() {
+        for part in predicate.clock_parts().into_iter().flatten() {
+            for constraint in part.clocks() {
+                let constant = units(constraint.bound(), *scale).ok_or_else(|| fault("constant-scales"))?;
+                let entry = largest.get_mut(constraint.clock().index()).ok_or_else(|| fault("clock-field-exists"))?;
+                *entry = (*entry).max(constant);
+            }
+        }
     }
     timed.raise_by_carries(&mut largest);
     timed
@@ -1401,7 +1419,7 @@ struct Builder<'r, 'a, 'c> {
     nodes: Vec<Node>,
     index: BTreeMap<ProbKey, usize>,
     pending_keys: BTreeSet<ProbKey>,
-    readings: BTreeMap<(usize, Vec<u8>), Vec<bool>>,
+    readings: BTreeMap<(usize, Vec<u8>), Vec<fsl_eval::simulation::model::TimedReading>>,
     edges: Vec<ProbEdge>,
     zero_delay: Vec<bool>,
     queue: VecDeque<usize>,
@@ -1412,6 +1430,8 @@ struct Builder<'r, 'a, 'c> {
     /// The window reward of each step of the chain the next `arrive` reads,
     /// one per landed model state (FR-204: each tied identity's own step).
     step_weights: Option<Vec<Rational>>,
+    partial: bool,
+    omitted: Vec<(usize, super::build::OmittedEdge)>,
 }
 
 fn timed_refusal(stop: TimedStop) -> Halt {
@@ -1424,7 +1444,19 @@ fn timed_refusal(stop: TimedStop) -> Halt {
 impl<'c> Builder<'_, '_, 'c> {
     fn run(mut self) -> Result<ProbBuild, ProductRefusal> {
         match self.explore() {
-            Ok(initial) => self.finish(initial).map(ProbBuild::Built),
+            Ok(initial) => {
+                if self.partial {
+                    let omitted = std::mem::take(&mut self.omitted);
+                    let product = self.finish(initial)?;
+                    let lower_product = super::build::lower_completion(&product, omitted);
+                    Ok(ProbBuild::Partial {
+                        product,
+                        lower_product,
+                    })
+                } else {
+                    self.finish(initial).map(ProbBuild::Built)
+                }
+            }
             Err(Halt::Refusal(refusal)) => Err(refusal),
             Err(Halt::Undefined(path)) => Ok(ProbBuild::Undefined(*path)),
         }
@@ -2003,7 +2035,7 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok((region_clocks, claim_clocks))
     }
 
-    fn truths(&mut self, state: &ModelSimState, binding: usize) -> Step<Result<Vec<bool>, Hit>> {
+    fn truths(&mut self, state: &ModelSimState, clocks: &[u64], binding: usize) -> Step<Result<Vec<bool>, Hit>> {
         let (model, state_key) = self
             .system
             .state_key(
@@ -2011,9 +2043,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
             .map_err(|_| fault("state-key-encodes"))?;
-        if let Some(known) = self.readings.get(&(binding, model.clone())) {
-            return Ok(Ok(known.clone()));
-        }
+        let valuation = self.valuation(clocks)?;
         let over = self.bindings[binding].1.as_ref();
         let predicates: Vec<(&CheckedPredicate, Option<&ObjectReference>)> = self
             .form
@@ -2021,13 +2051,20 @@ impl<'c> Builder<'_, '_, 'c> {
             .iter()
             .map(|(_, predicate)| (*predicate, over))
             .collect();
-        let readings = self
-            .system
-            .state_predicates(state, &predicates)
-            .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop)))?;
+        let readings = match self.readings.get(&(binding, model.clone())) {
+            Some(readings) => readings.clone(),
+            None => {
+                let readings = self.timed.claim_readings(
+                    &fsl_eval::simulation::model::TimedState::new(state.clone(), valuation.clone()),
+                    &predicates,
+                ).map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop)))?;
+                self.readings.insert((binding, model), readings.clone());
+                readings
+            }
+        };
         let mut truths = Vec::with_capacity(readings.len());
         for ((read, _), reading) in self.form.reads().iter().zip(readings) {
-            match reading {
+            match reading.at(&valuation) {
                 PredicateReading::True => truths.push(true),
                 PredicateReading::False => truths.push(false),
                 PredicateReading::Undefined { cause, .. } => {
@@ -2042,7 +2079,6 @@ impl<'c> Builder<'_, '_, 'c> {
                 }
             }
         }
-        self.readings.insert((binding, model), truths.clone());
         Ok(Ok(truths))
     }
 
@@ -2338,7 +2374,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 state.corner = Some(state.clocks.clone());
             }
             for binding in 0..self.bindings.len() {
-                let truths = match self.truths(&state.model, binding)? {
+                let truths = match self.truths(&state.model, &state.clocks, binding)? {
                     Ok(truths) => truths,
                     Err(hit) => {
                         let monitor = match &self.form {
@@ -2427,6 +2463,10 @@ impl<'c> Builder<'_, '_, 'c> {
             return Ok(());
         }
         if self.nodes.len().saturating_add(self.pending_keys.len()) >= self.max_states {
+            if matches!(self.form, Form::MeanTime { .. }) && !self.nodes.is_empty() {
+                self.partial = true;
+                return Ok(());
+            }
             return Err(Self::stopped(
                 ModelCheckLimit::ExactProbMaxStates,
                 self.max_states,
@@ -2438,7 +2478,13 @@ impl<'c> Builder<'_, '_, 'c> {
 
     fn admit_edge(&self, pending: usize) -> Step<()> {
         self.poll()?;
-        if self.edges.len().saturating_add(pending) >= self.max_transitions {
+        if self
+            .edges
+            .len()
+            .saturating_add(self.omitted.len())
+            .saturating_add(pending)
+            >= self.max_transitions
+        {
             return Err(Self::stopped(
                 ModelCheckLimit::ExactProbMaxTransitions,
                 self.max_transitions,
@@ -2548,7 +2594,7 @@ impl<'c> Builder<'_, '_, 'c> {
             let mut source = self.nodes[at].key.monitor;
             let mut letters = Vec::with_capacity(taken.chain.len());
             for hop_index in 0..taken.chain.len() {
-                let truths = match self.truths(&taken.chain[hop_index].reached.model, binding)? {
+                let truths = match self.truths(&taken.chain[hop_index].reached.model, &taken.chain[hop_index].reached.clocks, binding)? {
                     Ok(truths) => truths,
                     Err(hit) => {
                         let key =
@@ -2601,7 +2647,7 @@ impl<'c> Builder<'_, '_, 'c> {
         }
         let mut letters = Vec::with_capacity(landed.len());
         for model in landed {
-            match self.truths(model, binding)? {
+            match self.truths(model, &reached.clocks, binding)? {
                 Ok(truths) => letters.push(truths),
                 Err(hit) => {
                     let source = self.nodes[at].key.monitor;
@@ -2620,7 +2666,8 @@ impl<'c> Builder<'_, '_, 'c> {
         }
         let truths = match letters.last() {
             Some(last) => last.clone(),
-            None => match self.truths(&reached.model, binding)? {
+            None if matches!(self.form, Form::MeanTime { .. }) => self.nodes[at].truths.clone(),
+            None => match self.truths(&reached.model, &reached.clocks, binding)? {
                 Ok(truths) => truths,
                 Err(_) => return Err(fault("a-pure-delay-reads-what-the-parent-read").into()),
             },
@@ -2674,15 +2721,16 @@ impl<'c> Builder<'_, '_, 'c> {
             self.time_locked.push(at);
         }
         for edge in planned {
-            if self.edges.len() >= self.max_transitions {
+            if self.edges.len().saturating_add(self.omitted.len()) >= self.max_transitions {
                 return Err(Self::stopped(
                     ModelCheckLimit::ExactProbMaxTransitions,
                     self.max_transitions,
                 ));
             }
             let zero_delay = edge.zero_delay;
-            let step = edge.target.trace_step.clone().or(edge.step);
-            let to = self.intern(edge.target, Some(at), step, self.nodes[at].initial)?;
+            let elapsed =
+                Rational::new(Integer::from(edge.elapsed_ticks), Integer::from(self.scale))
+                    .map_err(|_| fault("elapsed-reward-scale-is-positive"))?;
             let mut rewards = edge.rewards;
             if matches!(self.form, Form::MeanTime { .. }) {
                 let name = Identifier::new(ELAPSED_REWARD)
@@ -2693,6 +2741,24 @@ impl<'c> Builder<'_, '_, 'c> {
                 let unit = filament_exact::UnitId::declared(self.timed.source().unit_node.clone());
                 rewards.push((name, Value::Quantity(Quantity::new(magnitude, unit))));
             }
+            if self.nodes.len() >= self.max_states && !self.index.contains_key(&edge.target.key) {
+                self.partial = true;
+                self.omitted.push((
+                    at,
+                    super::build::OmittedEdge {
+                        kept_before: self.edges.len(),
+                        choice: edge.choice,
+                        action: edge.action,
+                        draw: edge.draw,
+                        probability: edge.probability,
+                        rewards,
+                        elapsed,
+                    },
+                ));
+                continue;
+            }
+            let step = edge.target.trace_step.clone().or(edge.step);
+            let to = self.intern(edge.target, Some(at), step, self.nodes[at].initial)?;
             self.edges.push(ProbEdge {
                 from: ProbStateId(at),
                 choice: edge.choice,
@@ -2700,11 +2766,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 draw: edge.draw,
                 to: ProbStateId(to),
                 probability: edge.probability,
-                elapsed: Rational::new(
-                    Integer::from(edge.elapsed_ticks),
-                    Integer::from(self.scale),
-                )
-                .map_err(|_| fault("elapsed-reward-scale-is-positive"))?,
+                elapsed,
                 rewards,
             });
             self.zero_delay.push(zero_delay);

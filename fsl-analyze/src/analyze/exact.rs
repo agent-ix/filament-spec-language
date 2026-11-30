@@ -1621,9 +1621,9 @@ fn run_timed_mean(
             return build_refusal(refusal, subject);
         }
     };
-    let product = match built {
-        ProbBuild::Built(product) => product,
-        ProbBuild::Partial { .. } => return not_yet(),
+    let (product, lower_product) = match built {
+        ProbBuild::Built(product) => (product, None),
+        ProbBuild::Partial { product, lower_product } => (product, Some(lower_product)),
         ProbBuild::Undefined(path) => {
             return undefined::run(
                 simulation,
@@ -1641,20 +1641,24 @@ fn run_timed_mean(
     let [(_, _, start)] = product.initial.as_slice() else {
         return not_yet();
     };
-    let target = product
+    let solve_product = lower_product.as_ref().unwrap_or(&product);
+    let mut target = solve_product
         .labels
         .iter()
         .map(|labels| labels.first().copied().unwrap_or(false))
         .collect::<Vec<_>>();
-    if target.len() != product.states.len() {
+    if target.len() != solve_product.states.len() {
         return broken();
+    }
+    for omitted in target.iter_mut().skip(product.states.len()) {
+        *omitted = true;
     }
     let (objective, extremum) = match bound {
         Bound::AtLeast(_) => (UnboundedObjective::Min, Some(Extremum::Min)),
         Bound::AtMost(_) => (UnboundedObjective::Max, Some(Extremum::Max)),
     };
     let solved = match decide_expected_reward(
-        &product,
+        solve_product,
         &target,
         crate::exact_probabilistic::ELAPSED_REWARD,
         objective,
@@ -1708,6 +1712,46 @@ fn run_timed_mean(
         (Some(ExtRational::Finite(value)), Bound::AtMost(threshold)) => value <= threshold,
         _ => false,
     };
+    if lower_product.is_some() {
+        if !holds || !matches!(bound, Bound::AtLeast(_)) || fair || workload {
+            return max_states_limit(&limits, subject);
+        }
+        let checked = (|| {
+            let identity = claim_subject::claim_identity(claim)?;
+            let mut certificate = certificate_of(
+                &product, None, &solved.values[..product.states.len()],
+                fsl_replay::ProbabilityDocumentIoLimits { bytes: document_limits.bytes, storage_bytes: document_limits.storage_bytes }, cancel,
+            )?;
+            if let Some(tamper) = tamper { tamper(&mut certificate); }
+            let mut targets = product.labels.iter().enumerate().filter(|(_, labels)| labels.first().copied().unwrap_or(false))
+                .filter_map(|(at, _)| product.states[at].certificate_state.clone()).collect::<Vec<_>>();
+            targets.sort();
+            targets.dedup();
+            let base = fsl_replay::assemble_probability_proof_document(ProbabilityCertificateDocument {
+                cyclic_dtmc: false, identity: identity.clone(), targets, event: None, failures: Vec::new(), reward: None,
+                optimization: ProbabilityObjective::Minimum,
+                timed: Some(TimedProbabilityObjective { route, unit: timed.source().unit_node.clone(), scale, form: TimedProbabilityForm::ExpectedElapsed, chain: None }),
+                values: certificate.values.clone(), ranking: Vec::new(), policy: None,
+            }, fsl_replay::ProofProfile::Exact, Vec::new());
+            let bytes = fsl_replay::write_value_bounds_proof_document(
+                &base, fsl_replay::SubsystemBoundKind::Lower,
+                fsl_replay::BoundMembers { ranking: false, policy: false }, document_limits, cancel, Some(&work),
+            )?;
+            let checked = checker.check_document_as_with_work_scope(claims, &identity, &bytes, fsl_replay::CertificateRole::Claim, document_limits, cancel, &work)?;
+            Ok::<_, ProbabilityDocumentError>((certificate, checked))
+        })();
+        let (certificate, check) = match checked { Ok(result) => result, Err(error) => return document_failure(error, subject) };
+        let binding = match claim_binding(&system, claim) { Ok(binding) => binding, Err(error) => return graph_failure(error, &limits, subject) };
+        let ExactProbabilityCertificateCheck::Accepted(accepted) = &check else {
+            return checked_report(Ok(check), certificate, binding, extremum, subject);
+        };
+        let evidence = Box::new(ExactProbabilityEvidence { certificate, value: accepted.value().clone(), side: accepted.side() });
+        return EngineReport::Exact(Box::new(ExactReport::ProvedPartialBounds {
+            claim: check, upper: fsl_replay::ExactBound::Infinity,
+            method: fsl_replay::BoundsMethod::IntervalIteration { precision_bits: limits.max_precision_bits, sweeps: 0 },
+            extremum, binding: binding.map(|bound| bound.reference), evidence,
+        }));
+    }
     // FR-922-AC-6: where the grid does not state the dense value (a region
     // route: it proves 39/10 for `<= 3.9` where a dense run reaches 98/25) or
     // the bound already fails, a finite chain the checker solves itself
@@ -1982,7 +2026,7 @@ fn run(
     // claim predicate at a timed state's clocks, so none is read as discrete.
     // FR-125 instancing precedes every form check (FR-203 "Initial states
     // and instances"), these two included.
-    if request.claim.reads_clock() {
+    if request.claim.reads_clock() && !matches!(request.claim.form, ProbForm::MeanTime { .. }) {
         return instancing_stop(&request, cancel).unwrap_or_else(not_yet);
     }
     // The one reading of the route, and so of the time-lock search, per claim.
