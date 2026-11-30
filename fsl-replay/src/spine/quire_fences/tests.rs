@@ -118,7 +118,7 @@ fn accepted_and_refused_invariants_are_reported_in_order_deterministically() {
     valid_clauses.extend([
         ("verified_is_not_optional", "present(self.verified)"),
         ("account_id_is_not_boolean", "self.account_id"),
-        ("unknown_nickname", "deref(self).nickname"),
+        ("unknown_nickname", "self.nickname"),
         ("truncated_expression", "self.suspended and"),
     ]);
     let invalid = inventory(account(&valid_clauses, false), None);
@@ -145,7 +145,7 @@ fn accepted_and_refused_invariants_are_reported_in_order_deterministically() {
         [
             ("ill_typed", Some("type-mismatch")),
             ("ill_typed", Some("non-boolean-root")),
-            ("missing_declaration", Some("missing-name")),
+            ("ill_typed", Some("type-mismatch")),
             ("invalid_syntax", Some("unexpected-token")),
         ]
     );
@@ -172,12 +172,13 @@ fn enumeration_references_are_checked_against_the_bundle() {
         "self.verified implies Accounts::tier::Gold = Accounts::tier::Gold",
     ));
     source_clauses.push((
-        "unsupported_filter_query",
+        "enum_sequence_query",
         "let tiers: Sequence<Accounts::tier>[1, 1] = sequence[Accounts::tier::Gold] in size(filter(x in tiers: true)) = 1",
     ));
+    source_clauses.push(("unsupported_object_navigation", "deref(self).verified"));
     let entries = inventory(account(&source_clauses, false), Some(tier()));
     let report = run(&entries, CheckLimits::default(), &Cancel::new()).expect("inventory intake");
-    assert_eq!(report.fences.len(), 4);
+    assert_eq!(report.fences.len(), 5);
     assert!(
         report.fences[..2]
             .iter()
@@ -187,25 +188,27 @@ fn enumeration_references_are_checked_against_the_bundle() {
     );
     assert_eq!(report.fences[2].category, Category::Success);
     assert!(report.fences[2].diagnostics.is_empty());
+    assert_eq!(report.fences[3].category, Category::Success);
+    assert!(report.fences[3].diagnostics.is_empty());
 
-    let Some(diagnostic) = report.fences[3].diagnostics.first() else {
+    let Some(diagnostic) = report.fences[4].diagnostics.first() else {
         panic!(
-            "expected an unsupported sequence query: {:#?}",
-            report.fences[3]
+            "expected unsupported object navigation: {:#?}",
+            report.fences[4]
         );
     };
     let diagnostic = &diagnostic.diagnostic;
     assert_eq!(
         diagnostic.code(),
         "unsupported_construct",
-        "unexpected sequence-query result: {:#?}",
-        report.fences[3]
+        "unexpected object-navigation result: {:#?}",
+        report.fences[4]
     );
     assert_eq!(
         diagnostic.cause(),
         Some("expression-form"),
-        "unexpected sequence-query cause: {:#?}",
-        report.fences[3]
+        "unexpected object-navigation cause: {:#?}",
+        report.fences[4]
     );
 }
 
