@@ -224,13 +224,15 @@ fn the_state_graph_pipeline_runs_and_settles_each_instance() {
         .all(|record| record.method == EXPLICIT_STATE));
 }
 
-/// FR-167-AC-8: worker count does not change the retained graph or decisions.
-#[trace("FR-167-AC-8")]
+/// FR-167-AC-8: worker count preserves results, including the state-limit
+/// frontier where only the first two successors fit.
+#[trace("TC-592", "FR-167-AC-8")]
 #[test]
 fn state_graph_worker_counts_preserve_ordered_results() {
-    let world = config_world(REACHES_TWO, &[(0, 0)]);
+    let keys = ["a", "b", "c", "d"];
+    let world = config_world_over("", REACHES_TWO, &keys, &[vec![0, 0, 0, 0]]);
     let request = || StateGraphRequest {
-        subject: world.subject(AB, UNLIMITED),
+        subject: world.subject(&keys, UNLIMITED),
         temporal_clock_selections: Vec::new(),
         items: vec![StateGraphItem::new(world.claim("ReachesTwo"))],
         reductions: Default::default(),
@@ -247,6 +249,44 @@ fn state_graph_worker_counts_preserve_ordered_results() {
         parallel.workers = workers;
         let parallel = check_state_graph(parallel, &Cancel::new()).expect("workers run");
         assert_eq!(parallel, sequential, "{workers} workers");
+    }
+    let limited_request = |workers| {
+        let mut limits = no_samples();
+        limits.limits.max_states = 3;
+        let mut request = request();
+        request.limits = limits;
+        request.workers = workers;
+        request
+    };
+    let limited = check_state_graph(limited_request(1), &Cancel::new())
+        .expect("the one-worker state budget stops normally");
+    assert_eq!(limited.graph.nodes.len(), 3);
+    assert_eq!(limited.graph.edges.len(), 2);
+    assert_eq!(
+        limited.graph.end,
+        RunEnd::Stopped {
+            cause: IncompleteCause::ResourceExhausted,
+            limit: Some(ReachedLimit {
+                limit: ModelCheckLimit::MaxStates,
+                value: 3,
+            }),
+        }
+    );
+    let not_expanded: Vec<_> = limited
+        .graph
+        .open
+        .iter()
+        .filter(|(_, cause)| **cause == OpenCause::NotExpanded)
+        .map(|(node, _)| node.index())
+        .collect();
+    assert_eq!(not_expanded, vec![0, 1, 2]);
+    for workers in [2, 4, 64] {
+        let parallel = check_state_graph(limited_request(workers), &Cancel::new())
+            .expect("the parallel state budget stops normally");
+        assert_eq!(
+            parallel, limited,
+            "{workers} workers preserve the stop frontier"
+        );
     }
     let mut zero = request();
     zero.workers = 0;

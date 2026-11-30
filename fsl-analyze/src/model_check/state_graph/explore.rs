@@ -37,12 +37,11 @@ use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::automaton::{SafetyState, SafetyTranslation};
 use fsl_eval::simulation::model::{
-    guard_stop, GuardSite, GuardStop, ModelFinding, ModelSimState, ModelSystem, TerminalClass,
-    UndefinedContract,
+    guard_stop, GuardSite, GuardStop, ModelSimState, ModelSystem, TerminalClass, UndefinedContract,
 };
 use fsl_eval::simulation::{
-    ConstraintValue, Expansion, ExpansionStop, InitialStateRefusal, StateKey, SubjectSystem,
-    SymmetryGroup, TransitionSystem,
+    ConstraintValue, ExpansionStop, InitialStateRefusal, StateKey, SubjectSystem, SymmetryGroup,
+    TransitionSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
 use fsl_replay::{
@@ -315,49 +314,13 @@ impl Exploration<'_, '_, '_> {
             })
             .collect::<Result<Vec<_>, _>>()?;
         walk.graph.initial = of_initial;
-        'levels: while let Some(first) = walk.queue.pop_front() {
-            let depth = walk.graph.nodes[first].depth;
-            let mut level = vec![first];
-            while walk
-                .queue
-                .front()
-                .is_some_and(|node| walk.graph.nodes[*node].depth == depth)
-            {
-                level.push(walk.queue.pop_front().expect("front node exists"));
-            }
-            let chunk_size = self.workers.max(1);
-            for (chunk_index, chunk) in level.chunks(chunk_size).enumerate() {
-                if let Some(halt) = cancelled(self.cancel) {
-                    let completed = chunk_index * chunk_size;
-                    walk.queue.extend(level.iter().skip(completed).copied());
-                    walk.halt(chunk[0]);
+        while let Some(at) = walk.queue.pop_front() {
+            match self.visit(&mut walk, at, &mut known)? {
+                Ok(()) => {}
+                Err(halt) => {
+                    walk.halt(at);
                     walk.graph.end = halt.end();
-                    break 'levels;
-                }
-                let states = chunk
-                    .iter()
-                    .map(|&at| {
-                        walk.states[at]
-                            .as_ref()
-                            .expect("frontier payload exists")
-                            .clone()
-                    })
-                    .collect();
-                let expansions = super::super::check::parallel_map(states, self.workers, |state| {
-                    self.system.successors(state)
-                });
-                for (position, (at, expansion)) in chunk.iter().copied().zip(expansions).enumerate()
-                {
-                    match self.visit(&mut walk, at, &mut known, expansion)? {
-                        Ok(()) => {}
-                        Err(halt) => {
-                            let completed = chunk_index * chunk_size + position;
-                            walk.queue.extend(level.iter().skip(completed + 1).copied());
-                            walk.halt(at);
-                            walk.graph.end = halt.end();
-                            break 'levels;
-                        }
-                    }
+                    break;
                 }
             }
         }
@@ -378,7 +341,6 @@ impl Exploration<'_, '_, '_> {
         walk: &mut Walk,
         at: usize,
         known: &mut BTreeMap<StateKey, usize>,
-        expansion: Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop>,
     ) -> Result<Result<(), Halt>, ModelCheckRefusal> {
         if let Some(halt) = cancelled(self.cancel) {
             return Ok(Err(halt));
@@ -441,7 +403,7 @@ impl Exploration<'_, '_, '_> {
                 Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
             }
         }
-        let expansion = match expansion {
+        let expansion = match self.system.successors(&state) {
             Ok(expansion) => expansion,
             Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
         };
@@ -504,15 +466,29 @@ impl Exploration<'_, '_, '_> {
             }
             return Ok(Ok(()));
         }
-        let mut successors = Vec::with_capacity(expansion.successors.len());
-        for (transition, state) in expansion.successors {
-            let order = self.system.transition_key(&transition)?;
-            let (state, permutation) = match self.system.canonicalise(&state, self.symmetry) {
-                Ok(canonical) => canonical,
+        let keyed = super::super::check::parallel_map(
+            expansion.successors,
+            self.workers,
+            |(transition, state)| {
+                let result = (|| {
+                    let order = self.system.transition_key(&transition)?;
+                    let (state, permutation) = match self.system.canonicalise(&state, self.symmetry)
+                    {
+                        Ok(canonical) => canonical,
+                        Err(stop) => return Ok(Err(stop)),
+                    };
+                    let key = self.system.canonical_state_key(&state)?;
+                    Ok(Ok((order, key, transition, state, permutation)))
+                })();
+                result
+            },
+        );
+        let mut successors = Vec::with_capacity(keyed.len());
+        for result in keyed {
+            match result? {
+                Ok(successor) => successors.push(successor),
                 Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
-            };
-            let key = self.system.canonical_state_key(&state)?;
-            successors.push((order, key, transition, state, permutation));
+            }
         }
         successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
         let root = walk.graph.root[at];

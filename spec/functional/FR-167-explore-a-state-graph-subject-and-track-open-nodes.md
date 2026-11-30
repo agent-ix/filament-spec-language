@@ -170,10 +170,12 @@ pub enum RunEnd {
   edges are exactly its FR-120 successors; in a reduced run its selected
   quotient or ample-set expansion is complete.
 - `StateGraphRequest` SHALL take a `workers: usize` setting. `workers` 1
-  expands on the calling thread; values above 1 may expand one breadth-first
-  level concurrently, while admitting successors and charging shared budgets
-  in parent discovery order. `workers` 0 SHALL be refused before the subject
-  is explored.
+  runs on the calling thread. When a state's expansion has at least two
+  successors, `workers` above 1 SHALL canonicalise and encode those
+  successors concurrently, using up to `workers` workers. The state
+  expansion, successor merge, graph mutation and shared-budget charges SHALL
+  remain in parent discovery order. `workers` 0 SHALL be refused before the
+  subject is explored.
 
 ### Placement
 
@@ -198,7 +200,7 @@ pub enum RunEnd {
 | FR-167-AC-5 | Running AC-1's §7.2 request twice gives byte-equal explored graphs, labels and open sets. | Test (TC-592) |
 | FR-167-AC-6 | Over ADR-021 §7.1 with the admitted `config_history` symmetry declaration and `ReachesTwo` instance `c = a`, whose binding stabilizer is `[[a], [b, c]]` (SYM-6), EN-1 stores the 18 states of that quotient rather than 27; every retained edge targets a canonical state and carries the permutation mapping its concrete successor to that target, and predicate labels remain keyed to `c = a`. The same request without symmetry stores 27 states. | Test (TC-592) |
 | FR-167-AC-7 | Over §7.1's subject with universe `{a}`, the selected constraint `Low` (`self.versionNumber <= 0`) and `ReachesTwo` for `c = a` with `witness_samples` 0: from the initial state `va = 0` the run stores 2 nodes and 1 edge, and from `va = 1` 1 node and no edge; the node `va = 1` is open `ConstraintBoundary` and never expanded, `end` is `Completed`, and the outcome is `NoDecision` with open cause `ConstraintBoundary`. A request naming `Absent`, the invariant `Bounded` or the postcondition `Advance` as its constraint is refused before any expansion, naming it. | Test (TC-592) |
-| FR-167-AC-8 | On §7.1's subject, `workers` 1, 2, 4 and 64 return byte-equal graphs and item outcomes, including node and edge discovery order, labels, counterexamples and the same limit-stop frontier. `workers` 0 is refused before any state-graph predicate or successor is read. | Test (TC-592) |
+| FR-167-AC-8 | On a subject whose initial state has at least four successors, `workers` 1, 2, 4 and 64 return byte-equal graphs and item outcomes, including node and edge discovery order, labels and counterexamples; the four-worker run uses four workers. With `max_states` 3, all worker counts return the same stopped graph and the same `NotExpanded` nodes. `workers` 0 is refused before any state-graph predicate or successor is read. | Test (TC-592) |
 
 ## Dependencies
 
