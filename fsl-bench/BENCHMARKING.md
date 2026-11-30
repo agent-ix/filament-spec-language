@@ -279,3 +279,25 @@ instance and quotients by the subgroup that fixes it. For `n` interchangeable
 rings of `k` values that is `k * C(k + n - 2, n - 1)` states (18 at 3x3), not
 the 10 orbits of the full group, and two objects reduce nothing. A
 `symmetric` size therefore measures this reduced graph.
+
+### Canonical identity diagnostics
+
+With the default-off `engine-probe` feature, `fsl-bench-probe
+mc-identity-probe <state_graph|state_graph_symmetric|liveness|encode> <n> <k>`
+runs the existing axis once with the caller-owned `ModelCheckProbe`.
+For `encode`, `k` is the field count and the probe reads the same initial
+identity twice. Ordinary Criterion builds omit the feature and the model
+input contains no observer field.
+
+The snapshot separates whole raw-state writes by the unmetered provider,
+caller-budgeted provider and tree-based `ModelKey` encoder. These count writer
+attempts, including refusals, rather than individual JSON events or identity
+leaf-cache writes. Transition counts are transition-order memo misses;
+symmetry counts are object sort-key writes, not whole-state identities.
+The raw counters include renamed states produced by nontrivial symmetry.
+Object sort-key counts are reported separately. Product framing counts are writes in liveness's `encoded_key` method on
+product-key cache misses; they are not raw-state writes. Completed raw model
+expansions and their emitted successor counts include revisits before
+explorer deduplication. The returned `Work` reports the engine's stored graph
+or product states and edges separately. Existing generator fingerprints are
+not engine encode counts.

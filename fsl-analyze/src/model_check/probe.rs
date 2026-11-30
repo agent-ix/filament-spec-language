@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Per-run work counters for focused model-check measurements.
 
+use fsl_eval::simulation::model::probe::{ModelWorkEvent, ModelWorkObserver};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -13,11 +14,29 @@ pub struct ModelCheckProbe {
     raw_liveness_expansions: AtomicU64,
     product_states: AtomicU64,
     model_keys: Mutex<BTreeSet<Vec<u8>>>,
+    identity_work: [AtomicU64; 7],
+    product_key_encodes: AtomicU64,
 }
 
 /// A stable snapshot of one model-check probe.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ModelCheckProbeSnapshot {
+    /// Whole raw-state writes through the unmetered identity provider.
+    pub raw_state_encodes: u64,
+    /// Whole raw-state writes under caller admission.
+    pub budgeted_state_encodes: u64,
+    /// Whole raw-state writes through the generic ModelKey encoder.
+    pub tree_state_encodes: u64,
+    /// Canonical transition-order writes on memo misses.
+    pub transition_encodes: u64,
+    /// Object sort-key writes during symmetry canonicalisation.
+    pub symmetry_object_encodes: u64,
+    /// Completed raw model expansions before explorer deduplication.
+    pub model_expansions: u64,
+    /// Successors emitted by raw model expansions, including revisits.
+    pub generated_successors: u64,
+    /// Liveness product-key framing writes on product-key memo misses.
+    pub product_key_encodes: u64,
     /// Safety atom evaluations performed by the engine.
     pub safety_atom_evaluations: u64,
     /// Liveness atom evaluations performed by the engine.
@@ -34,6 +53,14 @@ impl ModelCheckProbe {
     /// Snapshot the counters accumulated by the run using this probe.
     pub fn snapshot(&self) -> ModelCheckProbeSnapshot {
         ModelCheckProbeSnapshot {
+            raw_state_encodes: self.identity_work[0].load(Ordering::Relaxed),
+            budgeted_state_encodes: self.identity_work[1].load(Ordering::Relaxed),
+            tree_state_encodes: self.identity_work[2].load(Ordering::Relaxed),
+            transition_encodes: self.identity_work[3].load(Ordering::Relaxed),
+            symmetry_object_encodes: self.identity_work[4].load(Ordering::Relaxed),
+            model_expansions: self.identity_work[5].load(Ordering::Relaxed),
+            generated_successors: self.identity_work[6].load(Ordering::Relaxed),
+            product_key_encodes: self.product_key_encodes.load(Ordering::Relaxed),
             safety_atom_evaluations: self.safety_atom_evaluations.load(Ordering::Relaxed),
             liveness_atom_evaluations: self.liveness_atom_evaluations.load(Ordering::Relaxed),
             raw_liveness_expansions: self.raw_liveness_expansions.load(Ordering::Relaxed),
@@ -46,6 +73,10 @@ impl ModelCheckProbe {
             )
             .unwrap_or(u64::MAX),
         }
+    }
+
+    pub(super) fn product_key_encode(&self) {
+        saturating_increment(&self.product_key_encodes);
     }
 
     pub(super) fn safety_atom(&self) {
@@ -83,4 +114,10 @@ fn saturating_add(counter: &AtomicU64, amount: u64) {
     let _ = counter.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
         Some(current.saturating_add(amount))
     });
+}
+
+impl ModelWorkObserver for ModelCheckProbe {
+    fn record(&self, event: ModelWorkEvent, count: u64) {
+        saturating_add(&self.identity_work[event as usize], count);
+    }
 }

@@ -1674,6 +1674,10 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         if let Some(cached_key) = cached_key {
             return copy_product_key(&cached_key);
         }
+        #[cfg(feature = "engine-probe")]
+        if let Some(probe) = self.probe {
+            probe.product_key_encode();
+        }
         let model = ProductKey::<canonical_api::CanonicalValue, PropertyKey>::read_model_value(
             state.model_key.as_bytes(),
             identity.input_bytes,

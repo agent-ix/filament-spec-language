@@ -434,11 +434,20 @@ impl ModelSystem<'_> {
                 let mut sorted = Vec::with_capacity(class.keys.len());
                 for key in &class.keys {
                     let bytes = match objects.and_then(|objects| objects.get(key)) {
-                        Some(object) => quire_canonical::to_vec(
-                            &encode::object_enc(&self.model, object, self.typing(), &placeholder),
-                            limits,
-                        )
-                        .map_err(|_| stop(BROKEN))?,
+                        Some(object) => {
+                            #[cfg(feature = "engine-probe")]
+                            self.record_work(super::probe::ModelWorkEvent::SymmetryObjectEncode, 1);
+                            quire_canonical::to_vec(
+                                &encode::object_enc(
+                                    &self.model,
+                                    object,
+                                    self.typing(),
+                                    &placeholder,
+                                ),
+                                limits,
+                            )
+                            .map_err(|_| stop(BROKEN))?
+                        }
                         None => Vec::new(),
                     };
                     sorted.push((bytes, key));

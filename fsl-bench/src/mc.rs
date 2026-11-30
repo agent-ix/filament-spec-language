@@ -252,6 +252,14 @@ pub fn ring_state_graph(
 ///
 /// [`AxisError`] when the run does not complete the graph.
 pub fn run_state_graph(world: &World, symmetric: bool) -> Result<Work, AxisError> {
+    run_state_graph_subject(world, symmetric, world.subject())
+}
+
+fn run_state_graph_subject(
+    world: &World,
+    symmetric: bool,
+    subject: fsl_eval::model_subject::ModelSubject<'_>,
+) -> Result<Work, AxisError> {
     let claim = world
         .package
         .graph()
@@ -280,7 +288,7 @@ pub fn run_state_graph(world: &World, symmetric: bool) -> Result<Work, AxisError
     };
     let run = check_state_graph(
         StateGraphRequest {
-            subject: world.subject(),
+            subject,
             temporal_clock_selections: Vec::new(),
             items: vec![StateGraphItem::new(claim)],
             reductions,
@@ -465,12 +473,14 @@ pub fn run_engine_probe(
         clause,
         letters: &letters,
     };
-    let probe = ModelCheckProbe::default();
+    let probe = std::sync::Arc::new(ModelCheckProbe::default());
+    let mut subject = world.subject();
+    subject.simulation.input = subject.simulation.input.with_work_observer(probe.clone());
     let outcome = check_model_with_probe_counters(
         ModelCheckRequest {
             workers: 1,
             temporal_clock_selections: &[],
-            subject: world.subject(),
+            subject,
             item,
             max_depth: None,
             limits: ModelCheckLimits::default(),
@@ -815,6 +825,69 @@ pub fn run_sample(world: &World) -> Result<Work, AxisError> {
     }
 }
 
+/// Run an existing model-check/key axis once with the shared engine probe.
+/// Timing measurements use the ordinary observer-free entry points.
+#[cfg(feature = "engine-probe")]
+pub fn run_identity_probe(
+    axis: &str,
+    objects: usize,
+    values: usize,
+    parser: &ParserContext,
+) -> Result<(Work, fsl_analyze::model_check::ModelCheckProbeSnapshot), AxisError> {
+    use fsl_analyze::model_check::{check_model_with_probe_counters, ModelCheckProbe};
+    let world = match axis {
+        "state_graph" | "state_graph_symmetric" => {
+            ring_state_graph(objects, values, axis == "state_graph_symmetric", parser)?
+        }
+        "liveness" => ring_liveness(objects, values, parser)?,
+        "encode" => keys(objects, values, parser)?,
+        _ => return Err(fail("identity probe axis", axis)),
+    };
+    let probe = std::sync::Arc::new(ModelCheckProbe::default());
+    let mut subject = world.subject();
+    subject.simulation.input = subject.simulation.input.with_work_observer(probe.clone());
+    let work = match axis {
+        "state_graph" | "state_graph_symmetric" => {
+            run_state_graph_subject(&world, axis == "state_graph_symmetric", subject)?
+        }
+        "liveness" => {
+            let letters = FieldLetters::new(&world, "Cell", "v", |value| value == 0);
+            let outcome = check_model_with_probe_counters(
+                ModelCheckRequest {
+                    workers: 1,
+                    temporal_clock_selections: &[],
+                    subject,
+                    item: ModelCheckItem::Clause {
+                        clause: first_clause(&world)?,
+                        letters: &letters,
+                    },
+                    max_depth: None,
+                    limits: ModelCheckLimits::default(),
+                    smt_encoding: Default::default(),
+                    smt_run: Default::default(),
+                    reductions: Default::default(),
+                },
+                &Cancel::new(),
+                &probe,
+            )
+            .map_err(|error| fail("identity probe", error))?;
+            model_work(&outcome, letters.evaluations())?.0
+        }
+        "encode" => {
+            let system = ModelSystem::new(subject.simulation)
+                .map_err(|error| fail("identity probe", error))?;
+            let first = run_encode(&system)?;
+            let second = run_encode(&system)?;
+            if first != second {
+                return Err(fail("identity probe", "warm and cold identities differ"));
+            }
+            second
+        }
+        _ => unreachable!("validated axis"),
+    };
+    Ok((work, probe.snapshot()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -826,6 +899,41 @@ mod tests {
             edges,
             ..Work::default()
         }
+    }
+
+    #[cfg(feature = "engine-probe")]
+    #[test]
+    #[trace("NFR-141-AC-10")]
+    fn identity_probe_observes_the_actual_explorers_and_warm_key_reuse() {
+        let parser = ParserContext::new();
+        for axis in ["state_graph", "state_graph_symmetric", "liveness"] {
+            let (work, counts) = run_identity_probe(axis, 2, 2, &parser).expect("axis completes");
+            assert!(work.states > 0, "{axis}: explorer stores states");
+            assert!(
+                counts.model_expansions > 0,
+                "{axis}: model expansion observed"
+            );
+            assert!(
+                counts.generated_successors > 0,
+                "{axis}: successors observed"
+            );
+            assert!(
+                counts.raw_state_encodes > 0,
+                "{axis}: raw provider observed"
+            );
+            if axis == "state_graph_symmetric" {
+                assert!(
+                    counts.symmetry_object_encodes > 0,
+                    "symmetry object writes observed"
+                );
+            }
+        }
+        let (work, counts) = run_identity_probe("encode", 1, 1, &parser).expect("key encodes");
+        assert!(work.key_bytes > 0);
+        assert_eq!(
+            counts.raw_state_encodes, 1,
+            "two public reads share one raw write"
+        );
     }
 
     #[test]

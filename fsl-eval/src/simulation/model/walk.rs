@@ -758,6 +758,14 @@ fn expand<'s>(
         }
         None => findings.extend(sorted_contract_findings(contract)),
     }
+    #[cfg(feature = "engine-probe")]
+    {
+        system.record_work(super::probe::ModelWorkEvent::ModelExpansion, 1);
+        system.record_work(
+            super::probe::ModelWorkEvent::GeneratedSuccessor,
+            successors.len(),
+        );
+    }
     Ok(Expansion {
         successors: successors
             .into_iter()

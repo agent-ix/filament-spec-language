@@ -36,6 +36,8 @@ pub use input::{
     ProtocolNodeReadError, StateClauseEntry, TerminalWhen,
 };
 pub use relation_input::{ModelRelationDescriptor, ModelRelationTuple};
+#[cfg(feature = "engine-probe")]
+pub mod probe;
 mod sim_state;
 pub use sim_state::ModelSimState;
 mod outcome;
@@ -2110,6 +2112,8 @@ impl<'a> ModelSystem<'a> {
         #[cfg(feature = "test-support")]
         self.canonical_encodes
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        #[cfg(feature = "engine-probe")]
+        self.record_work(probe::ModelWorkEvent::RawStateEncode, 1);
         let mut budget = UnmeteredModelKeyBudget;
         let bytes = encode::bounded::model_bytes(
             &self.model,
@@ -2154,6 +2158,8 @@ impl<'a> ModelSystem<'a> {
         budget: &mut dyn ModelKeyBudget,
         cancel: &filament_exact::Cancel,
     ) -> Result<Vec<u8>, ModelKeyError> {
+        #[cfg(feature = "engine-probe")]
+        self.record_work(probe::ModelWorkEvent::BudgetedStateEncode, 1);
         encode::bounded::model_bytes(
             &self.model,
             state.state(),
@@ -2186,6 +2192,13 @@ impl<'a> ModelSystem<'a> {
     pub fn canonical_encode_count(&self) -> u64 {
         self.canonical_encodes
             .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    #[cfg(feature = "engine-probe")]
+    fn record_work(&self, event: probe::ModelWorkEvent, count: usize) {
+        if let Some(observer) = &self.input.work_observer {
+            observer.record(event, u64::try_from(count).unwrap_or(u64::MAX));
+        }
     }
 
     /// The canonical writer of this system's keys.
@@ -2243,6 +2256,8 @@ impl<'a> ModelSystem<'a> {
         if let Some(key) = keys.entries.get(transition) {
             return Ok(key.clone());
         }
+        #[cfg(feature = "engine-probe")]
+        self.record_work(probe::ModelWorkEvent::TransitionEncode, 1);
         let bytes: std::sync::Arc<[u8]> =
             crate::simulation::key::canonical_bytes(transition, identity_limits())?.into();
         let units = length_amount(bytes.len())
@@ -3613,7 +3628,10 @@ impl TransitionSystem for ModelSystem<'_> {
     }
 
     fn key(&self, state: &Self::State) -> Self::Key {
-        encode::model_key(&self.model, state.state(), self.typing())
+        let key = encode::model_key(&self.model, state.state(), self.typing());
+        #[cfg(feature = "engine-probe")]
+        let key = encode::ModelKey(key.0, self.input.work_observer.clone());
+        key
     }
 
     #[implements("FR-101-AC-2")]

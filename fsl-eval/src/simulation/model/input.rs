@@ -211,6 +211,8 @@ pub struct ModelCheckInput<'a> {
     pub admitted: Option<&'a fsl_package::CheckedPackageV2>,
     /// Retain the constructor's owner so replay can reject mixed public tables.
     package_owner: Option<&'a PackageModelInput<'a>>,
+    #[cfg(feature = "engine-probe")]
+    pub(super) work_observer: Option<std::sync::Arc<dyn super::probe::ModelWorkObserver>>,
 }
 
 /// A protocol definition in the form the selected analysis route reads.
@@ -224,6 +226,17 @@ pub enum ProtocolDefinition<'a> {
 }
 
 impl<'a> ModelCheckInput<'a> {
+    /// Attach the caller's untimed model-check work probe to every system
+    /// constructed from this input. Ordinary builds have no observer field.
+    #[cfg(feature = "engine-probe")]
+    pub fn with_work_observer(
+        mut self,
+        observer: std::sync::Arc<dyn super::probe::ModelWorkObserver>,
+    ) -> Self {
+        self.work_observer = Some(observer);
+        self
+    }
+
     /// The source route's input (FR-531): every table read from the source
     /// package's `CheckedGraph`, and the package itself as the evaluator.
     pub fn source(package: &'a CheckedPackage) -> Self {
@@ -280,6 +293,8 @@ impl<'a> ModelCheckInput<'a> {
             source: Some(package),
             admitted: None,
             package_owner: None,
+            #[cfg(feature = "engine-probe")]
+            work_observer: None,
         }
     }
 
@@ -1153,6 +1168,8 @@ impl<'p> PackageModelInput<'p> {
             source: None,
             admitted: Some(self.package.package()),
             package_owner: Some(self),
+            #[cfg(feature = "engine-probe")]
+            work_observer: None,
         }
     }
 }
