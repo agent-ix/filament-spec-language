@@ -64,6 +64,10 @@ engine-probe = ["fsl-eval/engine-probe"]
 
 [dev-dependencies]
 fsl-definitional-reference = { path = "../fsl-definitional-reference" }
+# FR-1051: the external test oracles' pins file and the SHA-256 of a pinned
+# binary.
+sha2 = "0.10.9"
+toml = "0.8.23"
 fsl-certificate-mutation = { path = "../fsl-certificate-mutation" }
 # QSL-3162: exercise the real CG temporal SMT runner against FSL's production
 # typed settlement API; kept dev-only because CG is not an analysis runtime dep.
