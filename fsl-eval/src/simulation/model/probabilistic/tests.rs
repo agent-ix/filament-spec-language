@@ -1542,9 +1542,11 @@ fn a_zero_work_model_walk_has_the_same_no_successor_trace_with_a_memo() {
     let world = World::new(&model);
     let mut system = world.system();
     system.meter.work_units = 0;
-    let sampler =
-        fsl_foundation::selection::DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
-            .expect("the pinned sampler");
+    let sampler = filament_semantic_value::selection::DefinitionRef::new(
+        "agent-ix",
+        "filament.simulation.sampler/v1",
+    )
+    .expect("the pinned sampler");
     let memo = WalkMemo::new();
     let draw = |memo| {
         sample_model_walk(
