@@ -490,7 +490,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
 
     /// Narrows a region and its part of the zone by `cuts`; `None` when the
     /// part is empty. One unit of work per call.
-    #[implements("FR-239-AC-8", "FR-249-AC-8")]
+    #[implements("FR-239-AC-9", "FR-249-AC-8")]
     fn narrow<'r, 'm>(
         &self,
         region: &'r Dbm,
