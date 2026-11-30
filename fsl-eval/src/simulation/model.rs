@@ -728,7 +728,24 @@ fn trace_view<'s, 'a>(
         let (_, key) = system
             .state_key(root, identity_limits())
             .map_err(|e| ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(e)))?;
-        if key != trace.initial || draw != context.draw {
+        let prescribed = match &context.draw {
+            Some((_, seed, trace_index)) if system.initial_domain => initial_domain::draw(
+                system,
+                crate::simulation::ChoicePoint {
+                    seed: *seed,
+                    trace: *trace_index,
+                    step: 0,
+                    choice: 0,
+                },
+            )
+            .map(|state| system.state_key(&state, identity_limits()))
+            .transpose()
+            .map_err(|e| ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(e)))?
+            .is_some_and(|(_, prescribed)| prescribed == key),
+            Some(_) => false,
+            None => true,
+        };
+        if key != trace.initial || draw != context.draw || !prescribed {
             return Err(ModelShrinkError::Replay(ReplayError::UnknownInitial {
                 expected: trace.initial.clone(),
             }));

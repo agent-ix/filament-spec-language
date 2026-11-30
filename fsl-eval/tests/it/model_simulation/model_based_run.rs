@@ -3300,10 +3300,20 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
     assert_ne!(other.trace.initial, sampled.trace.initial);
     let mut tampered = sampled.clone();
     tampered.trace.initial = other.trace.initial;
-    assert!(fsl_eval::simulation::model::shrink_model_trace(&wide, &tampered, |_| true).is_err());
+    assert!(matches!(
+        fsl_eval::simulation::model::shrink_model_trace(&wide, &tampered, |_| true),
+        Err(fsl_eval::simulation::model::ModelShrinkError::Replay(
+            fsl_eval::simulation::ReplayError::UnknownInitial { .. }
+        ))
+    ));
     let mut tampered = sampled;
     tampered.trace.provenance.as_mut().unwrap().seed = 8;
-    assert!(fsl_eval::simulation::model::shrink_model_trace(&wide, &tampered, |_| true).is_err());
+    assert!(matches!(
+        fsl_eval::simulation::model::shrink_model_trace(&wide, &tampered, |_| true),
+        Err(fsl_eval::simulation::model::ModelShrinkError::Replay(
+            fsl_eval::simulation::ReplayError::UnknownInitial { .. }
+        ))
+    ));
 }
 
 #[trace("TC-3018", "FR-120-AC-38", "FR-752-AC-12")]
