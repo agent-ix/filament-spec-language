@@ -134,6 +134,34 @@ pub struct ExactEntry { pub initial: u32, pub binding: Option<Binding>, pub inst
   is the configured bound; it SHALL emit no proof, refutation, accepted
   certificate, or replayed witness for that item.
 
+### Certificate-production charges
+
+The passes this section names read a product that is already built: proof
+and ranking assembly of a certificate document, the state-event and
+eventually-chain passes, the fair-minimum zero states, the admission of a
+weighted run's step weights and the subsystem witness base.
+
+- **Work.** EN-5 SHALL debit one `work_units` unit, before the work, for
+  each state, work-queue entry or document row such a pass takes up and for
+  each stored graph edge such a traversal follows. Each separate pass over
+  the states takes them up again. The fair-minimum pass also debits one unit
+  for each candidate component it examines and, for a check of each of
+  several obligations against each of the candidate's states, one for each
+  (obligation, state) pair. Model expansion, canonical-key encoding, the
+  strongly connected component analysis that several passes share and exact
+  arithmetic SHALL be charged by the rules of their owners; an edge found by
+  expanding a state adds no unit here. Entering a pass and reserving storage
+  cost no work, and a value a pass does not derive costs nothing.
+- **Storage.** Before such a pass retains a document row or a copy of a
+  canonical key in its result, EN-5 SHALL charge the key bytes plus the
+  inline size of the entry against `certificate_check.max_working_bytes`.
+  Moving a charged value into another container, and reading a value without
+  keeping it, add nothing; a working collection the pass drops when it ends
+  is bounded by the admitted graph and is not charged. A pass MAY reserve the
+  bytes of several copies of one key together, as the certificate-graph walk
+  of an `until` or `always` claim does. A value a pass does not retain is not
+  charged.
+
 ### Initial states and instances
 
 - Before it admits the claim's form, builds a product, writes a certificate
@@ -345,6 +373,8 @@ pub struct ExactEntry { pub initial: u32, pub binding: Option<Binding>, pub inst
 | FR-203-AC-35 | FR-201's certificate checker, called directly with a well-formed document of the claim's identity, returns `NoInitialState` for AC-20's subjects and `NoInstance` for AC-34's, for an `on each` claim and for a claim that is not, and neither accepts the document nor reports it rejected, malformed or unsupported. The test states each expected cause itself and takes none from an engine result. | Test (TC-3241) |
 | FR-203-AC-36 | Over FR-125-AC-13's records, an `Animal` under `c` in `animals` and a `Dog` under `c` in `dogs`, an exact claim over `Animal` is a request refusal `invalid_runtime_input/conflicting-identity` with no terminal record; with the universe of a third overlapping population removed it is `RequiresBound`. | Test (TC-3241) |
 | FR-203-AC-37 | An exact item whose claim form EN-5 does not admit, over a subject with an empty `initial` list, settles `inconclusive`, `no-initial-state`, never `unsupported`. | Test (TC-3241) |
+| FR-203-AC-38 | Each certificate-production pass of "Certificate-production charges" debits one `work_units` unit for each state, work-queue entry or row it takes up, each stored edge it follows and each fair-minimum candidate and (obligation, state) pair it checks, and none for entering the pass. Over a hand-written graph whose count `N` is derived from that rule, the pass completes with `accounting.work_units = N` and stops with the work refusal with `N - 1`. | Test |
+| FR-203-AC-39 | Each such pass charges `certificate_check.max_working_bytes` for each key copy and document row it retains in its result and nothing for a value it does not retain. Over a hand-written graph whose byte total `S` is derived from that rule, the pass completes under a bound of `S` and stops with `Incomplete(LimitReached{CertificateMaxWorkingBytes, S - 1, certificate_check.max_working_bytes})` under `S - 1`. | Test |
 
 ## Dependencies
 

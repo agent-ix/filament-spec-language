@@ -11,6 +11,8 @@
 mod bound_members;
 mod candidate;
 mod chain_search;
+#[cfg(test)]
+mod charge_tests;
 mod claim_subject;
 mod cyclic_admission;
 mod elapsed;

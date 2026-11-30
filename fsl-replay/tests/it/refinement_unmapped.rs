@@ -1126,8 +1126,9 @@ fn an_inherited_operation_row_lifts_its_receiver_against_its_target_subtype() {
             .clone();
         let view = fsl_package::AnalysisView::refinement(&bare, &refinement_node)
             .expect("the admitted refinement view");
-        let refinement = PackageRefinement::read(view, &bare, &input)
-            .expect("the package refinement reads its target_type rows");
+        let refinement =
+            PackageRefinement::read(view, &bare, &input, fsl_replay::OpenArgumentRows::Refuse)
+                .expect("the package refinement reads its target_type rows");
 
         let concrete = world.concrete_system(UNLIMITED);
         let abstracted = world.abstract_system(UNLIMITED);

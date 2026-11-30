@@ -230,7 +230,12 @@ impl<'a> PackageRefinementSubject<'a> {
             .package()
             .refinement(declaration)
             .map_err(|refusal| fsl_replay::PackageRefinementRefusal::Unsupported(refusal.fact))?;
-        let refinement = fsl_replay::PackageRefinement::read(view, input.package(), input)?;
+        let refinement = fsl_replay::PackageRefinement::read(
+            view,
+            input.package(),
+            input,
+            fsl_replay::OpenArgumentRows::Refuse,
+        )?;
         Ok(Self {
             input,
             refinement,

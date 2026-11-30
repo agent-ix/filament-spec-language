@@ -21,7 +21,7 @@ use fsl_semantics::check::{CheckedProbabilisticClaim, ProbForm, ProbScheduler, R
 use ix_trace_rs::implements;
 
 use super::model_graph::{poll, Graph};
-use super::proof_document::{key, proof_base, rational, subject, targets, Cx};
+use super::proof_document::{charged_members, proof_base, rational, subject, Cx};
 
 /// The first `cyclic_dtmc` flag a partial product's `lower` document tries:
 /// the cyclic chain for an `eventually`, the acyclic profile for an expected
@@ -45,7 +45,14 @@ pub(super) fn chain_of(claim: &CheckedProbabilisticClaim) -> Option<bool> {
 /// ceiling where the explored part cannot show the document (more named
 /// states than `max_states`, a form with no partial base, or a named state
 /// the part does not reach); and as the explored part's graph build.
-#[implements("FR-1042-AC-11", "FR-1042-AC-25", "FR-1042-AC-26", "FR-203-AC-29")]
+#[implements(
+    "FR-1042-AC-11",
+    "FR-1042-AC-25",
+    "FR-1042-AC-26",
+    "FR-203-AC-29",
+    "FR-203-AC-38",
+    "FR-203-AC-39"
+)]
 pub fn partial_lower_proof_document(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -153,21 +160,19 @@ pub fn partial_lower_proof_document(
             })
             .collect::<Result<BTreeMap<_, _>, _>>()?
     };
+    let retained = charged_members(&part.graph, &[], &certificate.values, ranks, &mut cx)?;
     Ok(fsl_replay::assemble_probability_proof_document(
         ProbabilityCertificateDocument {
             cyclic_dtmc: chain,
             identity: item.clone(),
-            targets: targets(&part.graph),
+            targets: retained.targets,
             event: None,
             failures: Vec::new(),
             reward: part.reward,
             optimization: part.optimization,
             timed: None,
-            values: certificate.values.clone(),
-            ranking: ranks
-                .into_iter()
-                .map(|(label, rank)| (key(&label), rank))
-                .collect(),
+            values: retained.values,
+            ranking: retained.ranking,
             policy: None,
         },
         ProofProfile::Exact,
