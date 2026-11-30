@@ -238,6 +238,22 @@ fn carried_rational_and_variable_scale_decimal_sums_check() {
     );
 }
 
+#[trace("FR-046-AC-5")]
+#[test]
+fn carried_sums_refuse_prefixes_outside_their_authored_carriers() {
+    let refusals = check(&format!(
+        "{UNITS}\
+         function rational using v(xs: Sequence<Quantity<ms, Rational[1, 1; 3, 3]>>[2, 2]): Quantity<ms, Rational[1, 1; 3, 3]> pure {{ sum<Quantity<ms, Rational[1, 1; 3, 3]>>(q in xs: q) }}\n\
+         function decimal using v(xs: Sequence<Quantity<ms, Decimal[-2, 2; 1, 3; exact]>>[2, 2]): Quantity<ms, Decimal[-2, 2; 1, 3; exact]> pure {{ sum<Quantity<ms, Decimal[-2, 2; 1, 3; exact]>>(q in xs: q) }}\n"
+    ))
+    .expect_err("the two-element prefixes leave their authored carrier domains");
+    assert_eq!(refusals.len(), 2, "both carried sums require a proof");
+    assert!(refusals.iter().all(|refusal| {
+        refusal.cause.code() == Code::UndefinedExpression
+            && refusal.cause.cause() == Some("unproved-range")
+    }));
+}
+
 #[trace("TC-1196", "FR-093-AC-35")]
 #[test]
 fn exact_decimal_conversion_retains_text_law_and_exact_mode() {
