@@ -300,3 +300,25 @@ fn a_finite_lower_equal_to_the_claim_threshold_acquires_no_replay_token() {
         );
     }
 }
+
+#[trace("FR-1042-AC-11", "FR-201-AC-81")]
+#[test]
+fn a_strict_clock_target_cannot_use_the_closed_digital_lower_route() {
+    let source = no_operation_source()
+        .replace("m.x >= 1 ms", "m.x > 1 ms")
+        .replace("<= 3 ms", ">= 2 ms");
+    let mut limits = ExactProbLimits::default();
+    limits.model.limits.max_states = 1;
+    let (requests, settlement) =
+        requests_with_mode(&source, &snapshot(), limits, &no_operation_domain(), false);
+    assert!(
+        requests.is_empty(),
+        "a strict dense target has no closed digital proof"
+    );
+    if let fsl_analyze::analyze::Settlement::Terminal(record) = settlement {
+        assert!(
+            !matches!(record.value(), fsl_replay::TerminalValue::Proved { .. }),
+            "rounding a strict dense clock must not certify the false 2 ms minimum: {record:?}"
+        );
+    }
+}

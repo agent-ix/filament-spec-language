@@ -103,6 +103,12 @@ pub(super) fn check(
     }
     let deadline = objective.form == TimedProbabilityForm::Deadline;
     if objective.form == TimedProbabilityForm::ExpectedElapsed
+        && claim.reads_clock()
+        && route != TimedProbabilityRoute::Digital
+    {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+    if objective.form == TimedProbabilityForm::ExpectedElapsed
         && matches!(relation, super::super::ValueRelation::Lower(_))
     {
         if document.optimization == ProbabilityObjective::Maximum {
@@ -6749,7 +6755,8 @@ fn region_route(
             constraint.op(),
             fsl_semantics::check::ClockOp::Less | fsl_semantics::check::ClockOp::Greater
         )
-    }) || elapsed::query(claim).is_some_and(|query| matches!(query.bound, Bound::AtLeast(_)))
+    }) || matches!(&claim.form, fsl_semantics::check::ProbForm::MeanTime { until, .. } if until.clock_parts().into_iter().flatten().any(|part| part.clocks().iter().any(|constraint| matches!(constraint.op(), fsl_semantics::check::ClockOp::Less | fsl_semantics::check::ClockOp::Greater))))
+        || elapsed::query(claim).is_some_and(|query| matches!(query.bound, Bound::AtLeast(_)))
         || matches!(
             &claim.form,
             fsl_semantics::check::ProbForm::Probability {
