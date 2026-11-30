@@ -111,7 +111,8 @@ pub(super) fn check(
     let deadline = objective.form == TimedProbabilityForm::Deadline;
     if objective.form == TimedProbabilityForm::ExpectedElapsed
         && claim.reads_clock()
-        && route != TimedProbabilityRoute::Digital
+        && (route != TimedProbabilityRoute::Digital
+            || !matches!(relation, super::super::ValueRelation::Lower(_)))
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
@@ -516,6 +517,7 @@ fn check_expected_elapsed(
         graph,
         costs,
         quiescent,
+        ..
     } = enumerate_region_mean_time(
         system,
         timed,
@@ -666,6 +668,8 @@ fn quiescent_finite_verdict(
 struct MeanTimeGraph {
     graph: CheckerGraph,
     costs: RegionPolicyWeights,
+    /// First-hit boundaries on actual observation edges, including key-preserving steps.
+    goal_hits: BTreeMap<ProbabilityProductKey, Vec<Vec<bool>>>,
     /// Whether a reached non-target state is quiescent.
     quiescent: bool,
 }
@@ -1369,6 +1373,7 @@ fn enumerate_region_mean_time(
     let mut reached = BTreeMap::from([(first_key.clone(), first)]);
     let mut states = BTreeMap::new();
     let mut costs = BTreeMap::new();
+    let mut goal_hits = BTreeMap::new();
     let mut scheduler_actions = BTreeMap::new();
     let mut edges = 0_u64;
     let mut quiescent = false;
@@ -1380,6 +1385,7 @@ fn enumerate_region_mean_time(
             .cloned()
             .ok_or(ProbabilityDocumentError::Malformed)?;
         if expand.is_some_and(|named| !named.contains(&key)) {
+            insert_mean_goal_hits(&mut goal_hits, key.clone(), Vec::new(), limits, storage)?;
             insert_checker_state(
                 key.clone(),
                 CheckerState {
@@ -1394,6 +1400,7 @@ fn enumerate_region_mean_time(
             continue;
         }
         if current.target && absorb_targets {
+            insert_mean_goal_hits(&mut goal_hits, key.clone(), Vec::new(), limits, storage)?;
             costs.insert(key.clone(), Vec::new());
             insert_checker_state(
                 key,
@@ -1419,6 +1426,7 @@ fn enumerate_region_mean_time(
         }
         let mut choices = Vec::new();
         let mut choice_costs = Vec::new();
+        let mut choice_goals = Vec::new();
         let mut aliases = Vec::new();
         for (delayed_key, delayed, delay_cost) in next_mean_region_delay(
             system,
@@ -1451,6 +1459,12 @@ fn enumerate_region_mean_time(
                 probability: one(),
             }]);
             choice_costs.push(vec![delay_cost]);
+            reserve_storage(
+                storage,
+                std::mem::size_of::<Vec<bool>>() + std::mem::size_of::<bool>(),
+                limits,
+            )?;
+            choice_goals.push(vec![false]);
             edges = edges.saturating_add(1);
             charge_work(meter, cancel, 1)?;
         }
@@ -1471,6 +1485,7 @@ fn enumerate_region_mean_time(
                 scale,
                 route,
             )?;
+            let goal = observed.target;
             admit_mean_region_state(
                 observed_key.clone(),
                 observed,
@@ -1485,6 +1500,12 @@ fn enumerate_region_mean_time(
             }]);
             aliases.push(vec![crate::ProductAction::IdleObserve]);
             choice_costs.push(vec![zero()]);
+            reserve_storage(
+                storage,
+                std::mem::size_of::<Vec<bool>>() + std::mem::size_of::<bool>(),
+                limits,
+            )?;
+            choice_goals.push(vec![goal]);
             edges = edges.saturating_add(1);
             charge_work(meter, cancel, 1)?;
         }
@@ -1504,6 +1525,8 @@ fn enumerate_region_mean_time(
             let schedule = crate::Schedule::of(system, &action.identity)
                 .map_err(|_| ProbabilityDocumentError::Unsupported)?;
             let mut choice: Vec<ProbabilityEdge> = Vec::new();
+            reserve_storage(storage, std::mem::size_of::<Vec<bool>>(), limits)?;
+            let mut goals = Vec::new();
             let mut enabled = true;
             for draw in action.draws {
                 if draw.successors.len() != 1 {
@@ -1551,6 +1574,7 @@ fn enumerate_region_mean_time(
                     scale,
                     route,
                 )?;
+                let goal = target.target;
                 admit_mean_region_state(
                     target_key.clone(),
                     target,
@@ -1559,9 +1583,15 @@ fn enumerate_region_mean_time(
                     limits,
                     storage,
                 )?;
-                if let Some(edge) = choice.iter_mut().find(|edge| edge.target == target_key) {
-                    edge.probability = edge.probability.add(&draw.probability);
+                if let Some(index) = choice
+                    .iter()
+                    .zip(&goals)
+                    .position(|(edge, hit)| edge.target == target_key && *hit == goal)
+                {
+                    choice[index].probability = choice[index].probability.add(&draw.probability);
                 } else {
+                    reserve_storage(storage, std::mem::size_of::<bool>(), limits)?;
+                    goals.push(goal);
                     choice.push(ProbabilityEdge {
                         target: target_key,
                         probability: draw.probability.clone(),
@@ -1573,6 +1603,7 @@ fn enumerate_region_mean_time(
             if enabled && !choice.is_empty() {
                 aliases.push(vec![crate::ProductAction::Identity(schedule)]);
                 choice_costs.push(vec![zero(); choice.len()]);
+                choice_goals.push(goals);
                 choices.push(choice);
             }
         }
@@ -1624,6 +1655,7 @@ fn enumerate_region_mean_time(
             }
         }
         scheduler_actions.insert(key.clone(), aliases);
+        insert_mean_goal_hits(&mut goal_hits, key.clone(), choice_goals, limits, storage)?;
         costs.insert(key, choice_costs);
     }
     Ok(MeanTimeGraph {
@@ -1634,8 +1666,27 @@ fn enumerate_region_mean_time(
             actions_by_state: None,
         },
         costs,
+        goal_hits,
         quiescent,
     })
+}
+
+fn insert_mean_goal_hits(
+    hits: &mut BTreeMap<ProbabilityProductKey, Vec<Vec<bool>>>,
+    key: ProbabilityProductKey,
+    choices: Vec<Vec<bool>>,
+    limits: ProbabilityDocumentLimits,
+    storage: &mut u64,
+) -> Result<(), ProbabilityDocumentError> {
+    reserve_storage(
+        storage,
+        key.as_bytes()
+            .len()
+            .saturating_add(std::mem::size_of::<(ProbabilityProductKey, Vec<Vec<bool>>)>()),
+        limits,
+    )?;
+    hits.insert(key, choices);
+    Ok(())
 }
 
 #[implements("FR-1042-AC-11", "FR-201-AC-81")]

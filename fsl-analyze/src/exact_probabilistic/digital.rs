@@ -166,6 +166,7 @@ pub(super) fn build<'s, 'a>(
         step_weights: None,
         partial: false,
         omitted: Vec::new(),
+        observed_goals: Vec::new(),
     };
     builder.run()
 }
@@ -1443,6 +1444,8 @@ struct Builder<'r, 'a, 'c> {
     step_weights: Option<Vec<Rational>>,
     partial: bool,
     omitted: Vec<(usize, super::build::OmittedEdge)>,
+    /// Kept observation edges that hit the MeanTime goal, including no-ops.
+    observed_goals: Vec<usize>,
 }
 
 fn timed_refusal(stop: TimedStop) -> Halt {
@@ -1459,8 +1462,10 @@ impl<'c> Builder<'_, '_, 'c> {
             Ok(initial) => {
                 if self.partial {
                     let omitted = std::mem::take(&mut self.omitted);
+                    let observed_goals = std::mem::take(&mut self.observed_goals);
                     let product = self.finish(initial)?;
-                    let lower_product = super::build::lower_completion(&product, omitted);
+                    let lower_product =
+                        super::build::lower_completion(&product, omitted, &observed_goals);
                     Ok(ProbBuild::Partial {
                         product,
                         lower_product,
@@ -2074,16 +2079,25 @@ impl<'c> Builder<'_, '_, 'c> {
         let readings = match self.readings.get(&(binding, model.clone())) {
             Some(readings) => readings.clone(),
             None => {
-                let readings = self
-                    .timed
-                    .claim_readings(
+                let readings = if matches!(self.form, Form::MeanTime { .. }) {
+                    self.timed.claim_readings(
                         &fsl_eval::simulation::model::TimedState::new(
                             state.clone(),
                             valuation.clone(),
                         ),
                         &predicates,
                     )
-                    .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop)))?;
+                } else {
+                    self.system
+                        .state_predicates(state, &predicates)
+                        .map(|readings| {
+                            readings
+                                .into_iter()
+                                .map(fsl_eval::simulation::model::TimedReading::Discrete)
+                                .collect()
+                        })
+                }
+                .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop)))?;
                 self.readings.insert((binding, model), readings.clone());
                 readings
             }
@@ -2792,6 +2806,12 @@ impl<'c> Builder<'_, '_, 'c> {
                 continue;
             }
             let step = edge.target.trace_step.clone().or(edge.step);
+            if matches!(self.form, Form::MeanTime { .. })
+                && edge.target.truths.first() == Some(&true)
+                && (edge.action.is_some() || matches!(edge.choice, ProductAction::IdleObserve))
+            {
+                self.observed_goals.push(self.edges.len());
+            }
             let to = self.intern(edge.target, Some(at), step, self.nodes[at].initial)?;
             self.edges.push(ProbEdge {
                 from: ProbStateId(at),

@@ -82,7 +82,12 @@ pub(super) fn check(
     let binding = claim_binding(system, claim)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?
         .map(|binding| binding.reference);
-    let MeanTimeGraph { graph, costs, .. } = enumerate_region_mean_time(
+    let MeanTimeGraph {
+        graph,
+        costs,
+        goal_hits,
+        ..
+    } = enumerate_region_mean_time(
         system,
         timed,
         claim,
@@ -120,12 +125,23 @@ pub(super) fn check(
             ));
         }
         let action_costs = costs.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
-        for (choice, edge_costs) in state.choices.iter().zip(action_costs) {
+        for (index, (choice, edge_costs)) in state.choices.iter().zip(action_costs).enumerate() {
+            let goals = goal_hits
+                .get(key)
+                .and_then(|choices| choices.get(index))
+                .ok_or(ProbabilityDocumentError::Malformed)?;
+            if goals.len() != choice.len() {
+                return Err(ProbabilityDocumentError::Malformed);
+            }
             let mut sum = zero();
-            for (edge, cost) in choice.iter().zip(edge_costs) {
+            for ((edge, cost), goal) in choice.iter().zip(edge_costs).zip(goals) {
                 charge_work(meter, cancel, 1)?;
                 check_scalar(cost, limits)?;
-                let next = values.get(&edge.target).cloned().unwrap_or_else(zero);
+                let next = if *goal {
+                    zero()
+                } else {
+                    values.get(&edge.target).cloned().unwrap_or_else(zero)
+                };
                 let step = arithmetic(
                     filament_exact::RationalArithmetic::Add(cost, &next),
                     meter,

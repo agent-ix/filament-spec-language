@@ -494,7 +494,7 @@ mod tests {
             rewards: Vec::new(),
             elapsed: Rational::from_integer(Integer::zero()),
         };
-        let completed = lower_completion(&product, vec![(0, omitted)]);
+        let completed = lower_completion(&product, vec![(0, omitted)], &[]);
         // `outgoing` reads the row, so it holds only when the omitted edge
         // stands before state 1's edge.
         let source_mass = completed
@@ -724,9 +724,10 @@ struct Hit {
 pub(super) fn lower_completion(
     product: &ProbProduct,
     omitted: Vec<(usize, OmittedEdge)>,
+    observed_goals: &[usize],
 ) -> ProbProduct {
     let mut completed = product.clone();
-    if omitted.is_empty() {
+    if omitted.is_empty() && observed_goals.is_empty() {
         return completed;
     }
     let sink = completed.states.len();
@@ -767,9 +768,12 @@ pub(super) fn lower_completion(
     // edges stay ordered by source and one choice's edges stay adjacent.
     let kept = std::mem::take(&mut completed.edges);
     let mut omitted = omitted.into_iter().peekable();
-    for (position, edge) in kept.into_iter().enumerate() {
+    for (position, mut edge) in kept.into_iter().enumerate() {
         while let Some(missing) = omitted.next_if(|(_, missing)| missing.kept_before <= position) {
             completed.edges.push(to_sink(missing));
+        }
+        if observed_goals.binary_search(&position).is_ok() {
+            edge.to = ProbStateId(sink);
         }
         completed.edges.push(edge);
     }
@@ -802,7 +806,7 @@ impl Builder<'_, '_, '_, '_> {
                 let omitted = std::mem::take(&mut self.omitted);
                 let (product, monitor) = self.finish(initial);
                 let build = if partial {
-                    let lower_product = lower_completion(&product, omitted);
+                    let lower_product = lower_completion(&product, omitted, &[]);
                     ProbBuild::Partial {
                         product,
                         lower_product,

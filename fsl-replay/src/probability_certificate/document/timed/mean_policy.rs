@@ -227,7 +227,12 @@ fn verify(
     let binding = claim_binding(system, claim)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?
         .map(|binding| binding.reference);
-    let MeanTimeGraph { graph, costs, .. } = enumerate_region_mean_time(
+    let MeanTimeGraph {
+        graph,
+        costs,
+        goal_hits,
+        ..
+    } = enumerate_region_mean_time(
         system,
         timed,
         claim,
@@ -321,22 +326,41 @@ fn verify(
     if ranks.len() != values.len() || ranks.keys().any(|key| !values.contains_key(key)) {
         return Err(ProbabilityDocumentError::MalformedMember("ranking"));
     }
-    let targets = target_keys(&graph)
-        .into_iter()
-        .filter(|key| values.contains_key(key))
-        .collect::<Vec<_>>();
-    if targets != document.targets {
+    if !document.targets.is_empty() {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
+    let initial_goal = graph
+        .states
+        .get(&initial)
+        .ok_or(ProbabilityDocumentError::Malformed)?
+        .terminal
+        == Some(true);
     let mut pretarget = BTreeSet::new();
-    let mut pending = VecDeque::from([initial.clone()]);
+    let mut pending = VecDeque::new();
+    if initial_goal {
+        if values.get(&initial) != Some(&zero()) {
+            return Ok((
+                rejected(ProbabilityCertificateRule::InequalityFails, initial.clone()),
+                initial,
+            ));
+        }
+        if ranks.get(&initial) != Some(&0) {
+            return Ok((
+                rejected(ProbabilityCertificateRule::RankBroken, initial.clone()),
+                initial,
+            ));
+        }
+        pretarget.insert(initial.clone());
+    } else {
+        pending.push_back(initial.clone());
+    }
     while let Some(key) = pending.pop_front() {
         charge_work(meter, cancel, 1)?;
         let state = graph
             .states
             .get(&key)
             .ok_or(ProbabilityDocumentError::Malformed)?;
-        if state.terminal == Some(true) || pretarget.contains(&key) {
+        if pretarget.contains(&key) {
             continue;
         }
         let value = values
@@ -359,16 +383,19 @@ fn verify(
                 .get(&key)
                 .and_then(|costs| costs.get(*index))
                 .ok_or(ProbabilityDocumentError::Malformed)?;
-            for (edge, cost) in choice.iter().zip(edge_costs) {
+            let goals = goal_hits
+                .get(&key)
+                .and_then(|choices| choices.get(*index))
+                .ok_or(ProbabilityDocumentError::Malformed)?;
+            if goals.len() != choice.len() {
+                return Err(ProbabilityDocumentError::Malformed);
+            }
+            for ((edge, cost), goal) in choice.iter().zip(edge_costs).zip(goals) {
                 charge_work(meter, cancel, 1)?;
                 if edge.probability <= zero() {
                     continue;
                 }
-                let target = graph
-                    .states
-                    .get(&edge.target)
-                    .ok_or(ProbabilityDocumentError::Malformed)?;
-                let (next, next_rank) = if target.terminal == Some(true) {
+                let (next, next_rank) = if *goal {
                     (zero(), 0)
                 } else {
                     pending.push_back(edge.target.clone());
@@ -568,8 +595,12 @@ fn recurrent_progress(
             let key = keys[*at];
             for (choice, _) in &policy[key] {
                 charge_work(meter, cancel, 1)?;
-                observation |= graph.scheduler_actions[key][*choice]
-                    .contains(&crate::ProductAction::IdleObserve);
+                observation |= graph.scheduler_actions[key][*choice].iter().any(|action| {
+                    matches!(
+                        action,
+                        crate::ProductAction::IdleObserve | crate::ProductAction::Identity(_)
+                    )
+                });
                 elapsed |= graph.states[key].choices[*choice]
                     .iter()
                     .zip(&costs[key][*choice])

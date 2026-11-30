@@ -37,7 +37,7 @@ fn no_operation_source() -> &'static str {
 #[test]
 fn a_partial_mean_time_lower_has_an_infinite_upper_without_a_counterpart() {
     let source = no_operation_source().replace("<= 3 ms", ">= 1 ms");
-    assert_partial_mean_time_lower(&source);
+    assert_partial_mean_time_lower(&source, 1, 1);
 }
 
 /// An ordinary data target on the same no-operation model never holds, so
@@ -49,12 +49,12 @@ fn an_ordinary_data_target_also_retains_its_partial_mean_time_lower() {
     let source = no_operation_source()
         .replace("c.x >= 1 ms", "c.delivered")
         .replace("<= 3 ms", ">= 1 ms");
-    assert_partial_mean_time_lower(&source);
+    assert_partial_mean_time_lower(&source, 1, 1);
 }
 
-fn assert_partial_mean_time_lower(source: &str) {
+fn assert_partial_mean_time_lower(source: &str, expected: i64, states: usize) -> Value {
     let mut limits = ExactProbLimits::default();
-    limits.model.limits.max_states = 1;
+    limits.model.limits.max_states = states;
     let (requests, settlement) =
         requests_with_mode(source, &snapshot(), limits, &no_operation_domain(), false);
     let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
@@ -71,9 +71,9 @@ fn assert_partial_mean_time_lower(source: &str) {
                     ..
                 },
                 certification: fsl_replay::Certification::Certified,
-            } if lower.value() == &filament_exact::Rational::from_integer(1_i64.into())
+            } if lower.value() == &filament_exact::Rational::from_integer(expected.into())
         ),
-        "the partial minimum lower is 1 ms, never the maximum witness's 5 ms: {record:?}"
+        "the partial minimum lower is {expected} ms: {record:?}"
     );
     let [request] = requests.as_slice() else {
         panic!("one finite lower without a counterpart: {requests:?}");
@@ -96,7 +96,7 @@ fn assert_partial_mean_time_lower(source: &str) {
     assert!(entry["instance"].is_null());
     assert_eq!(
         entry["value"],
-        json!({"type":"bounds", "lower":{"numerator":"1", "denominator":"1"}, "upper":"infinity"})
+        json!({"type":"bounds", "lower":{"numerator":expected.to_string(), "denominator":"1"}, "upper":"infinity"})
     );
     crate::provider_schema_support::assert_valid(
         &crate::provider_schema_support::provider_definition("TypedValue"),
@@ -113,7 +113,7 @@ fn assert_partial_mean_time_lower(source: &str) {
         &doc,
         "partial MeanTime lower document",
     );
-    for states in [1, 100] {
+    for states in [states, 100] {
         let mut request = request.clone();
         request["limits"]["states"] = json!(states);
         let (code, output) = run(&request);
@@ -121,7 +121,92 @@ fn assert_partial_mean_time_lower(source: &str) {
             code, 0,
             "the finite partial minimum lower at {states}: {output}"
         );
+        assert_eq!(
+            output["value"],
+            json!({"numerator":expected.to_string(), "denominator":"1"})
+        );
+    }
+    request.clone()
+}
+
+#[trace("FR-1042-AC-11", "FR-201-AC-88")]
+#[test]
+fn an_initially_holding_clock_goal_has_zero_elapsed_lower() {
+    let source = no_operation_source()
+        .replace("c.x >= 1 ms", "c.x >= 0 ms")
+        .replace("<= 3 ms", ">= 0 ms");
+    let request = assert_partial_mean_time_lower(&source, 0, 1);
+    let inflated = mutate(&request, |doc| {
+        doc["values"][0]["value"] = json!({"numerator":"1", "denominator":"1"});
+    });
+    let (code, output) = run(&inflated);
+    assert_eq!(
+        code, 1,
+        "a goal holding initially has elapsed zero: {output}"
+    );
+    assert_eq!(output["rule"], "inequality-fails");
+}
+
+#[trace("FR-1042-AC-11", "FR-201-AC-88")]
+#[test]
+fn a_no_op_observation_hits_the_goal_without_changing_its_physical_key() {
+    let mut domain: Value = serde_json::from_slice(&domain()).unwrap();
+    domain["types"][1]["operations"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    domain["types"][1]["operations"][0]["frame"]["modifies"] =
+        json!(["ix://test/link/Msg/delivered"]);
+    let domain = serde_json::to_vec(&domain).unwrap();
+    let source = no_operation_source()
+        .replace(
+            "time M dense unit ms;",
+            concat!(
+                "time M dense unit ms;\n",
+                "pre Observe using v on M::Msg::send_a { self.x >= 1 ms }\n",
+                "post Keep using v on M::Msg::send_a { self.delivered = pre(self.delivered) }\n",
+                "random M::Msg::send_a(lost) ~ { true: 1, false: 1 };\n"
+            ),
+        )
+        .replace("<= 3 ms", ">= 1 ms");
+    let mut limits = ExactProbLimits::default();
+    limits.model.limits.max_states = 3;
+    let (requests, settlement) = requests_with_mode(&source, &snapshot(), limits, &domain, false);
+    let [request] = requests.as_slice() else {
+        panic!("the observed no-op has a finite partial lower: {settlement:?}");
+    };
+    let doc = document(request);
+    let row = doc["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| {
+            let state = key(&row["state"]);
+            state[4][1][6] == "running" && state[4][1][4][0][1] == "1"
+        })
+        .expect("the running key first reached by an unobserved delay");
+    assert_eq!(row["value"], json!({"numerator":"0", "denominator":"1"}));
+    for states in [3, 100] {
+        let mut request = request.clone();
+        request["limits"]["states"] = json!(states);
+        let (code, output) = run(&request);
+        assert_eq!(code, 0, "the no-op lower at {states}: {output}");
         assert_eq!(output["value"], json!({"numerator":"1", "denominator":"1"}));
+        let inflated = mutate(&request, |doc| {
+            doc["values"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|candidate| candidate["state"] == row["state"])
+                .unwrap()["value"] = json!({"numerator":"1", "denominator":"1"});
+        });
+        let (code, output) = run(&inflated);
+        assert_eq!(
+            code, 1,
+            "a no-op observation has zero continuation: {output}"
+        );
+        assert_eq!(output["rule"], "inequality-fails");
+        assert_eq!(output["at"]["product_key"], row["state"]);
     }
 }
 
@@ -307,12 +392,18 @@ fn the_cap_two_mean_time_lower_replays_and_passes_a_fresh_checker() {
                 row["choice"] = json!(["idle-delay"]);
             }
         }
+        doc["policy"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|row| key(&row["state"])[4][1][6] != "idle-ready");
     });
     let (code, output) = run(&no_observations);
     assert_eq!(
-        code, 1,
+        code, 2,
         "a delay-only recurrent continuation is inadmissible: {output}"
     );
+    assert_eq!(output["status"], "refused");
+    assert!(output.get("value").is_none());
     let no_continuation = mutate(&request, |doc| {
         doc["policy"]
             .as_array_mut()
@@ -321,9 +412,11 @@ fn the_cap_two_mean_time_lower_replays_and_passes_a_fresh_checker() {
     });
     let (code, output) = run(&no_continuation);
     assert_eq!(
-        code, 1,
+        code, 2,
         "pretarget equations cannot replace the original continuation: {output}"
     );
+    assert_eq!(output["status"], "refused");
+    assert!(output.get("value").is_none());
 }
 
 #[trace("FR-1042-AC-11", "FR-201-AC-82", "FR-202-AC-3")]
@@ -351,11 +444,12 @@ fn native_mean_time_replay_requires_the_offered_original_continuation() {
     let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
         panic!("the changed continuation reaches a replay verdict: {settlement:?}");
     };
-    assert_ne!(
+    assert!(matches!(
         record.value(),
-        &fsl_replay::TerminalValue::Refuted,
-        "missing continuation never acquires a replay token"
-    );
+        fsl_replay::TerminalValue::Inconclusive(_)
+    ));
+    let written = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(&record)).unwrap();
+    assert_eq!(written["cause"]["type"], "replay-refused");
 }
 
 #[trace("FR-1042-AC-11", "FR-202-AC-3")]
@@ -402,11 +496,76 @@ fn a_finite_lower_equal_to_the_claim_threshold_acquires_no_replay_token() {
     let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
         panic!("the changed lower reaches a replay verdict: {settlement:?}");
     };
-    assert_ne!(
+    assert!(matches!(
         record.value(),
-        &fsl_replay::TerminalValue::Refuted,
-        "an accepted lower equal to the bound is no strict refutation"
+        fsl_replay::TerminalValue::Inconclusive(_)
+    ));
+    let written = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(&record)).unwrap();
+    assert_eq!(written["cause"]["type"], "replay-parity");
+}
+
+#[trace("FR-201-AC-82", "FR-202-AC-3")]
+#[test]
+fn a_delay_only_original_policy_is_rejected_without_a_replay_token() {
+    let tampered = std::cell::Cell::new(false);
+    let (requests, settlement) = refutation_offering(
+        no_operation_source(),
+        &snapshot(),
+        ExactProbLimits::default(),
+        &no_operation_domain(),
+        &|witness| {
+            tampered.set(true);
+            witness.scheduler.retain(|(state, _)| {
+                let state: Value = serde_json::from_slice(state.as_bytes()).unwrap();
+                state[4][1][6] != "idle-ready"
+            });
+            for (_, choice) in &mut witness.scheduler {
+                if matches!(
+                    choice,
+                    fsl_replay::ProbabilisticSchedulerChoice::Randomized(_)
+                ) {
+                    *choice = fsl_replay::ProbabilisticSchedulerChoice::Deterministic(
+                        fsl_replay::ProductAction::IdleDelay,
+                    );
+                }
+            }
+            let mut document: Value =
+                serde_json::from_slice(witness.subsystem.as_ref().unwrap().as_bytes()).unwrap();
+            let policy = document["policy"].as_array_mut().unwrap();
+            policy.retain(|row| key(&row["state"])[4][1][6] != "idle-ready");
+            for row in policy {
+                if row["choice"]["type"] == "randomized" {
+                    row["choice"] = json!(["idle-delay"]);
+                }
+            }
+            let bytes = quire_canonical::to_vec(&document, quire_canonical::Limits::new(1_000_000))
+                .unwrap();
+            witness.subsystem = Some(Box::new(
+                fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
+                    &bytes,
+                    fsl_replay::ProbabilityDocumentLimits::for_exact(
+                        &ExactProbLimits::default(),
+                        fsl_replay::AccountingLimits::default().0,
+                    ),
+                    &filament_exact::Cancel::new(),
+                )
+                .unwrap(),
+            ));
+        },
     );
+    assert!(tampered.get(), "the producer reaches native policy replay");
+    assert!(requests.is_empty());
+    let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
+        panic!("the original policy has an explicit replay rejection: {settlement:?}");
+    };
+    assert!(matches!(
+        record.value(),
+        fsl_replay::TerminalValue::Inconclusive(_)
+    ));
+    let written = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(&record)).unwrap();
+    assert_eq!(written["cause"]["type"], "certificate-rejected");
+    assert_eq!(written["cause"]["rule"], "malformed");
+    assert_eq!(written["cause"]["at"]["member"], "policy");
 }
 
 #[trace("FR-1042-AC-11", "FR-201-AC-81")]
