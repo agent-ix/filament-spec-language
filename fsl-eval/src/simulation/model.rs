@@ -681,20 +681,16 @@ pub struct ModelTrace {
     pub boundary_partitions: Vec<ModelBoundaryPartition>,
 }
 
-/// Which edge of a finite integer domain a generated partition represents.
+/// FSpec FR-190 "Partitions": the name of a generated partition.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ModelBoundaryKind {
     /// The empty text value when the declared minimum length is zero.
-    TextEmpty,
-    /// The shortest, least-content text at the declared minimum length.
-    TextLowerEndpoint,
-    /// The least text of length one when that length is admitted.
-    TextSingleton,
-    /// The longest, least-content text at the declared maximum length.
-    TextUpperEndpoint,
+    Empty,
+    /// A text of length one when that length is admitted.
+    Singleton,
     /// A normalization witness retained by the declared text profile.
-    TextNormalization,
+    Normalization,
     /// The least value of a size-bounded domain.
     SizeLeast,
     /// A size-one value in the pinned size order.
@@ -705,9 +701,11 @@ pub enum ModelBoundaryKind {
     SizeExtremeHigh,
     /// The representable value immediately below the inclusive lower bound.
     LowerRefusal,
-    /// The inclusive lower bound.
+    /// The inclusive lower bound; of a text, the least content at the least
+    /// length.
     LowerEndpoint,
-    /// The inclusive upper bound.
+    /// The inclusive upper bound; of a text, the least content at the greatest
+    /// length.
     UpperEndpoint,
     /// The representable value immediately above the inclusive upper bound.
     UpperRefusal,
@@ -3512,14 +3510,14 @@ fn text_boundary_specs(
     let max = text_type.max();
     let mut boundaries = Vec::new();
     if min == 0 {
-        boundaries.push((ModelBoundaryKind::TextEmpty, 0));
+        boundaries.push((ModelBoundaryKind::Empty, 0));
     } else {
-        boundaries.push((ModelBoundaryKind::TextLowerEndpoint, min));
+        boundaries.push((ModelBoundaryKind::LowerEndpoint, min));
     }
     if min <= 1 && 1 <= max {
-        boundaries.push((ModelBoundaryKind::TextSingleton, 1));
+        boundaries.push((ModelBoundaryKind::Singleton, 1));
     }
-    boundaries.push((ModelBoundaryKind::TextUpperEndpoint, max));
+    boundaries.push((ModelBoundaryKind::UpperEndpoint, max));
     if min > 0 {
         boundaries.push((ModelBoundaryKind::LowerRefusal, min - 1));
     }
@@ -3561,7 +3559,7 @@ fn text_normalization_specs(
             {
                 return None;
             }
-            Some((ModelBoundaryKind::TextNormalization, length, retained))
+            Some((ModelBoundaryKind::Normalization, length, retained))
         })
         .collect()
 }
@@ -5057,27 +5055,19 @@ mod tests {
         assert_eq!(
             actual,
             [
-                (ModelBoundaryKind::TextEmpty, 0, String::new()),
-                (ModelBoundaryKind::TextSingleton, 1, "\0".to_owned()),
-                (ModelBoundaryKind::TextUpperEndpoint, 2, "\0\0".to_owned()),
+                (ModelBoundaryKind::Empty, 0, String::new()),
+                (ModelBoundaryKind::Singleton, 1, "\0".to_owned()),
+                (ModelBoundaryKind::UpperEndpoint, 2, "\0\0".to_owned()),
                 (ModelBoundaryKind::UpperRefusal, 3, "\0\0\0".to_owned()),
-                (ModelBoundaryKind::TextNormalization, 1, "\u{e9}".to_owned(),),
+                (ModelBoundaryKind::Normalization, 1, "\u{e9}".to_owned(),),
                 (
-                    ModelBoundaryKind::TextNormalization,
+                    ModelBoundaryKind::Normalization,
                     2,
                     "\u{1e0d}\u{307}".to_owned(),
                 ),
-                (
-                    ModelBoundaryKind::TextNormalization,
-                    1,
-                    "\u{ac00}".to_owned(),
-                ),
-                (ModelBoundaryKind::TextNormalization, 1, "\u{c5}".to_owned(),),
-                (
-                    ModelBoundaryKind::TextNormalization,
-                    1,
-                    "\u{fb01}".to_owned(),
-                ),
+                (ModelBoundaryKind::Normalization, 1, "\u{ac00}".to_owned(),),
+                (ModelBoundaryKind::Normalization, 1, "\u{c5}".to_owned(),),
+                (ModelBoundaryKind::Normalization, 1, "\u{fb01}".to_owned(),),
             ]
         );
     }

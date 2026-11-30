@@ -298,6 +298,7 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
 /// The model alphabet reads the formula-kind, unfair, untimed-interval subset
 /// of the model arm that [`read_task_temporal_document`] reads.
 #[allow(private_bounds)] // The reader accepts only subject types with sealed FR-364 spellings.
+#[implements("FSpec-FR-190-AC-33")]
 pub fn read_temporal_counterexample<T: Spelling + Clone + 'static>(
     document: &Json,
 ) -> Result<TemporalCounterexample<T>, TemporalCounterexampleReadRefusal> {
@@ -575,6 +576,7 @@ fn read_document(
     fn check_step_shape(
         value: &Json,
         pointer: &str,
+        model_alphabet: bool,
     ) -> Result<(), TemporalCounterexampleReadRefusal> {
         exact_members(value, &["transition", "post_state"], &["delay"], pointer)?;
         let transition_pointer = format!("{pointer}/transition");
@@ -624,11 +626,14 @@ fn read_document(
             }
             _ => {}
         }
-        // A source step of the model alphabet may omit its delay; a task step
-        // and the terminal stutter carry theirs (FR-237 "Reading the wire"). A
-        // closure stutter carries none, and a `delay` member is read so that
-        // replay can refuse it at its own pointer.
-        if matches!(kind, "transition" | "closure-stutter") && value.get("delay").is_none() {
+        // A source step may omit its delay, and a task step carries its own
+        // (FR-237 "Reading the wire"). The terminal stutter carries a delay
+        // over a task product and none over the model alphabet. A closure
+        // stutter carries none, and a `delay` member is read so that replay can
+        // refuse it at its own pointer.
+        let delay_optional = matches!(kind, "transition" | "closure-stutter")
+            || (model_alphabet && kind == "terminal-stutter");
+        if delay_optional && value.get("delay").is_none() {
             return Ok(());
         }
         let _ = rational(
@@ -751,10 +756,10 @@ fn read_document(
     // Shape-check the entire payload before classifying a foreign transition
     // alphabet, so a later malformed member wins over an earlier type.
     for (index, step) in prefix.iter().enumerate() {
-        check_step_shape(step, &format!("/prefix/{index}"))?;
+        check_step_shape(step, &format!("/prefix/{index}"), closure_alphabet)?;
     }
     for (index, step) in looped.iter().enumerate() {
-        check_step_shape(step, &format!("/loop/{index}"))?;
+        check_step_shape(step, &format!("/loop/{index}"), closure_alphabet)?;
     }
     let initial_state = required(document, "initial_state", "")?
         .as_u64()

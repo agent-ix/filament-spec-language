@@ -29,7 +29,7 @@ const PLAN_HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
        (result implies convert<Integer>(self.versionNumber) = pre(self.versionNumber) + 1)\n\
        and (not result implies self.versionNumber = pre(self.versionNumber)) }\n";
 
-const MODEL_HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
+pub(crate) const MODEL_HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
      profile v = \"filament.model.complete/v1\";\n\
      model Config = \"example/config-version\";\n";
 
@@ -46,7 +46,7 @@ const BRAKING: &str = "language \"ix:native\" edition \"1-draft\";\n\
      temporal SlowEnough using p over (h: Braking) clock \"model-time\" \
      on origin { always holds(h.v < 30) }\n";
 
-fn source(file: &str) -> Value {
+pub(crate) fn source(file: &str) -> Value {
     json!({"file": file, "authority": "agent-ix", "identity": format!("test:s1-16:{file}"),
         "document": "S116", "formal_revision": 1})
 }
@@ -129,7 +129,7 @@ fn run_plan(unit: &str, mut synthesis: Value) -> (u8, Value) {
     )
 }
 
-fn write_request(directory: &Path, request: &Value) -> (u8, Value) {
+pub(crate) fn write_request(directory: &Path, request: &Value) -> (u8, Value) {
     let path = directory.join("request.json");
     std::fs::write(&path, serde_json::to_vec(request).unwrap()).unwrap();
     match fsl_command::command::run(&path, &crate::negotiation::Fr290) {

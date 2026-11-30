@@ -653,7 +653,7 @@ pub type ModelBasedTestRecord = ModelBasedTestResult;
 pub const MAX_CASES_COUNT: u64 = (1 << 53) - 1;
 
 /// FR-752's single public model-based test entry.
-#[implements("FSpec-FR-190-AC-9")]
+#[implements("FSpec-FR-190-AC-9", "FSpec-FR-190-AC-29", "FSpec-FR-190-AC-37")]
 pub fn run_model_based_test(
     package: &fsl_package::CheckedPackage,
     request: &ModelBasedTestRequest<'_>,
@@ -699,12 +699,29 @@ fn run_selected_clause(
         return Err(refuse("max_value_bits", "invalid-value"));
     }
     let graph = package.graph();
-    let is_state = graph.state_clause_by_identity(identity.clone()).is_some()
+    // FSpec FR-485 "Forms": an operation's `frame` clause is named by its
+    // `state`/`operation_anchor` node, when its frame has an effect set.
+    let frame = graph
+        .operation_frame_by_anchor(identity.clone())
+        .map(|frame| frame.operation())
+        .filter(|operation| !operation.declaration.effect().is_empty());
+    let is_state = frame.is_some()
+        || graph.state_clause_by_identity(identity.clone()).is_some()
         || graph
             .temporal_clauses()
             .iter()
             .any(|clause| clause.identity() == *identity);
-    let is_value = graph.callable_by_identity(identity.clone()).is_some();
+    // A value clause of a directly imported package runs over the package
+    // that declares it.
+    let value_package = std::iter::once(package)
+        .chain(package.dependencies().values().map(|library| &**library))
+        .find(|declaring| {
+            declaring
+                .graph()
+                .callable_by_identity(identity.clone())
+                .is_some()
+        });
+    let is_value = value_package.is_some();
     if !is_state && !is_value {
         return Err(refuse("clause", "unknown-member"));
     }
@@ -729,12 +746,12 @@ fn run_selected_clause(
         .is_some_and(|length| length > request.max_steps)
         .then_some(request.max_steps);
 
-    if is_value {
+    if let Some(declaring) = value_package {
         if cancel.cause().is_some() {
             return Err(cancelled());
         }
         return run_model_based_value_function_entry(
-            package,
+            declaring,
             identity,
             &request.profile,
             request.seed,
@@ -770,10 +787,26 @@ fn run_selected_clause(
     if cancel.cause().is_some() {
         return Err(cancelled());
     }
-    if bound_postcondition(package, &system, identity) {
-        let Some(name) = clause_name(&system, identity) else {
-            return Err(refuse("clause", "unknown-member"));
-        };
+    // A `frame` clause with no implementation binding has no contract-level
+    // reading; a bound one is not selectable. A bound `postcondition` has no
+    // implementation engine. Both settle before any case.
+    let caseless = match frame {
+        Some(operation) => {
+            let name = operation.declaration.name();
+            if bound_operation(package, operation.declaring.clone(), name) {
+                return Err(refuse("clause", "unknown-member"));
+            }
+            Some((name.to_owned(), ModelBasedTestCause::NoContractLevelReading))
+        }
+        None if bound_postcondition(package, &system, identity) => {
+            let Some(name) = clause_name(&system, identity) else {
+                return Err(refuse("clause", "unknown-member"));
+            };
+            Some((name, ModelBasedTestCause::NoImplementationEngine))
+        }
+        None => None,
+    };
+    if let Some((name, cause)) = caseless {
         let max_trace_length = usize::try_from(max_trace_length.unwrap_or(1))
             .map_err(|_| refuse("max_trace_length", "invalid-value"))?;
         return Ok(caseless_record(
@@ -785,7 +818,7 @@ fn run_selected_clause(
             max_trace_length,
             request.max_value_bits,
             ModelBasedTestEvidence::Unsupported,
-            ModelBasedTestCause::NoImplementationEngine,
+            cause,
         ));
     }
     let result = run_model_based_test_with_system_and_admission(
@@ -815,9 +848,6 @@ fn bound_postcondition(
     system: &ModelSystem<'_>,
     clause: &NodeKey,
 ) -> bool {
-    let Some(relation) = package.abstraction() else {
-        return false;
-    };
     system
         .contract_clauses()
         .into_iter()
@@ -825,18 +855,31 @@ fn bound_postcondition(
             found.identity == *clause && found.kind == ContractClauseKind::Postcondition
         })
         .filter_map(|found| found.operation)
-        .any(|(declaring, name)| {
-            let declaring = package.graph().object_type_key(declaring).cloned();
-            declaring
-                .zip(Identifier::new(&name).ok())
-                .is_some_and(|(declaring, operation)| {
-                    relation
-                        .get(&AbstractionKey::Frame(OperationKey {
-                            declaring,
-                            operation,
-                        }))
-                        .is_some()
-                })
+        .any(|(declaring, name)| bound_operation(package, declaring, &name))
+}
+
+/// Whether the operation `name` that `declaring` declares has an FSpec FR-353
+/// implementation binding.
+fn bound_operation(
+    package: &fsl_package::CheckedPackage,
+    declaring: EffectiveId,
+    name: &str,
+) -> bool {
+    let Some(relation) = package.abstraction() else {
+        return false;
+    };
+    package
+        .graph()
+        .object_type_key(declaring)
+        .cloned()
+        .zip(Identifier::new(name).ok())
+        .is_some_and(|(declaring, operation)| {
+            relation
+                .get(&AbstractionKey::Frame(OperationKey {
+                    declaring,
+                    operation,
+                }))
+                .is_some()
         })
 }
 
@@ -2038,11 +2081,9 @@ fn run_model_based_value_function(
             | super::ModelBoundaryKind::SizeUnit
             | super::ModelBoundaryKind::SizeExtremeLow
             | super::ModelBoundaryKind::SizeExtremeHigh
-            | super::ModelBoundaryKind::TextEmpty
-            | super::ModelBoundaryKind::TextLowerEndpoint
-            | super::ModelBoundaryKind::TextSingleton
-            | super::ModelBoundaryKind::TextUpperEndpoint
-            | super::ModelBoundaryKind::TextNormalization => {
+            | super::ModelBoundaryKind::Empty
+            | super::ModelBoundaryKind::Singleton
+            | super::ModelBoundaryKind::Normalization => {
                 if !admitted {
                     return Err(ModelBasedTestError::OracleDisagreement {
                         parameter: parameter.clone(),
