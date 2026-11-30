@@ -81,7 +81,7 @@ use std::collections::BTreeSet;
 
 use filament_checked::model::protocol::AccessClass;
 use filament_semantic_value::protocol::ChannelOverflow;
-use fsl_semantics::check::{CheckedJoinPolicy, CheckedOutstanding, ControlStep, ProtocolNodeId};
+use fsl_semantics::source::{CheckedJoinPolicy, CheckedOutstanding, ControlStep, ProtocolNodeId};
 
 use filament_checked::model::temporal::FormulaNodeId;
 use fsl_semantics::source::footprint::FootprintRefusal;

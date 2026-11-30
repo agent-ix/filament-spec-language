@@ -19,7 +19,7 @@ use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::protocol::{
     AccessOrdering, ChannelDelivery, ChannelOverflow, LossSelector,
 };
-use fsl_semantics::check::{
+use fsl_semantics::source::{
     CaptureOwner, CheckedActivation, CheckedBody, CheckedCommit, CheckedJoinPolicy,
     CheckedLifetime, CheckedOrdering, CheckedOutstanding, CheckedProtocol, CheckedTerminalMember,
     ControlStep, EdgeKind, Port, ProtocolNodeId,
@@ -92,7 +92,7 @@ pub(super) struct Loop<'a> {
 /// The native proof authority retained by a repeat on either input route.
 #[derive(Clone, Copy)]
 pub(super) enum LoopProof<'a> {
-    Source(&'a fsl_semantics::check::CheckedLoopProof),
+    Source(&'a fsl_semantics::source::CheckedLoopProof),
     Package(super::package_program::PackageLoopInvariant<'a>),
 }
 

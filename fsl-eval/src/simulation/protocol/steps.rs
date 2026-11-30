@@ -23,7 +23,7 @@ use filament_exact::{Meter, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::protocol::AccessOrdering;
 use fsl_foundation::MemoryModelName;
-use fsl_semantics::check::{
+use fsl_semantics::source::{
     CheckedBody, CheckedJoinPolicy, CheckedOutstanding, ControlStep, ProtocolNodeId,
 };
 

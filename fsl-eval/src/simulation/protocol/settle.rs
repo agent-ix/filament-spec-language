@@ -11,7 +11,7 @@
 //! evaluator does not decide ends the settling with its finding instead of
 //! a rest point, and the step that caused it is not taken.
 
-use fsl_semantics::check::{CheckedBody, ControlStep, ProtocolNodeId};
+use fsl_semantics::source::{CheckedBody, ControlStep, ProtocolNodeId};
 
 use super::identity::ThreadPath;
 use super::memory::MemoryModel;

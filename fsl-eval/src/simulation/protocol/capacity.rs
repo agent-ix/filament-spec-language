@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use filament_semantic_value::protocol::ChannelCapacity;
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics::check::CheckedProtocol;
+use fsl_semantics::source::CheckedProtocol;
 
 use super::ProtocolRefusal;
 use crate::model_subject::CapacityBinding;

@@ -27,7 +27,7 @@ use filament_exact::{Value, ValueType};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::protocol::AccessOrdering;
 use fsl_foundation::MemoryModelName;
-use fsl_semantics::check::{CheckedProtocol, ControlStep, ProtocolNodeId};
+use fsl_semantics::source::{CheckedProtocol, ControlStep, ProtocolNodeId};
 
 use super::identity::ThreadPath;
 use super::program::Program;
@@ -1335,7 +1335,7 @@ impl Walk<'_, '_> {
         pending: Pending,
         found: &mut BTreeSet<LoadBufferingShape>,
     ) -> Result<Pending, ProtocolRefusal> {
-        use fsl_semantics::check::ControlStep;
+        use fsl_semantics::source::ControlStep;
         let control = self.program.control(node)?;
         match control.step {
             ControlStep::Parallel => {

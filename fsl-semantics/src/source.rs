@@ -10,13 +10,16 @@ pub use crate::check::NodeId;
 pub use crate::check::{operation_text, OperationKey};
 pub use crate::check::{
     AggregateComparison, AggregateKind, AggregateWindow, ApplicationTerm, AssemblyRefusal,
-    BodyTerm, CheckedAggregate, CheckedAggregateConditionsRef, CheckedBody, CheckedExpression,
-    CheckedHyperClause, CheckedModelRelation, CheckedNode, CheckedProtocolNodeKeys,
-    CheckedStateClause, CheckedStateGraphClaim, CheckedTemporalClause, CheckedTerminalPredicate,
-    CheckedTimedPredicate, ClockConstraint, ClockId, CollectionWrite, ConvexPart, ElementBinding,
-    EnumBinding, ModelTimeSource, Operator, PlaceStep, PredicateRole, QuantifiedFamily, ReadReward,
-    Reward, Scope, SlotRef, StatePredicate, TemporalClauseNode, TimeSourceKind, TimedModel,
-    TimedPropertyForm, Urgency, VariantTypeDeclaration, Written,
+    BodyTerm, CaptureOwner, CheckedActivation, CheckedAggregate, CheckedAggregateConditionsRef,
+    CheckedBody, CheckedCommit, CheckedExpression, CheckedHyperClause, CheckedJoinPolicy,
+    CheckedLifetime, CheckedLoopProof, CheckedModelRelation, CheckedNode, CheckedOrdering,
+    CheckedOutstanding, CheckedProtocol, CheckedProtocolNodeKeys, CheckedScheduling,
+    CheckedStateClause, CheckedStateGraphClaim, CheckedTemporalClause, CheckedTerminalMember,
+    CheckedTerminalPredicate, CheckedTimedPredicate, ClockConstraint, ClockId, CollectionWrite,
+    ControlStep, ConvexPart, EdgeKind, ElementBinding, EnumBinding, ModelTimeSource, Operator,
+    PlaceStep, Port, PredicateRole, ProtocolNodeId, QuantifiedFamily, ReadReward, Reward, Scope,
+    SlotRef, StatePredicate, TemporalClauseNode, TimeSourceKind, TimedModel, TimedPropertyForm,
+    Urgency, VariantTypeDeclaration, Written,
 };
 
 /// Source-owned metadata paired with a provider hyper-clause projection.
