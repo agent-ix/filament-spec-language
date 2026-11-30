@@ -839,7 +839,6 @@ fn assert_supplied_clock_data(
 /// complete-population admission still precedes declared-place membership.
 #[trace("FR-390-AC-23", "TC-464")]
 #[test]
-#[ignore = "QSL-2897: finish typed ClockReference owner-population and declared-target admission"]
 fn supplied_clock_data_validates_owner_population_on_source_and_bare() {
     let checked = clock_reference_admission_fixture(false, QSlots::None);
     let package = CheckedPackage::link(checked.graph);
