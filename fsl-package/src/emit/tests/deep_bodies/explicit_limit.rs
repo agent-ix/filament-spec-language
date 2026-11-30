@@ -610,17 +610,19 @@ fn read_heap_while_fsl_objects_are_live(family: Family, count: usize) -> ReadHea
 /// QSL-2894: emitting a deep chain holds a bounded heap per step, allocates
 /// a bounded number of bytes per step, and returns an emission (which the
 /// package remembers) that holds the bytes and the source map but not the
-/// typed nodes. Each ceiling is the value measured at 5,000 steps with about
-/// 12% headroom (Sum: live peak 53.8 KB, retained 8.8 KB, allocated 337 KB;
-/// Lets: 77.3 KB, 14.5 KB, 580 KB per step). Doubling the chain must not
-/// raise the bytes allocated per step beyond 10%, which a per-node rebuild
-/// of a growing prefix would.
+/// typed nodes. The live-peak and retained ceilings are the values measured
+/// at 5,000 steps with about 12% headroom (Sum: live peak 34.5 KB, retained
+/// 7.1 KB; Lets: 62.3 KB, 14.2 KB per step). A live peak over them means the
+/// final encode holds typed bodies again, or the source map an ordered tree
+/// per node. Doubling the chain must not raise the bytes allocated per step
+/// beyond 10%, which a per-node rebuild of a growing prefix would.
+#[trace("NFR-141-AC-29")]
 #[test]
 fn deep_chain_emission_heap_and_allocation_per_step_are_bounded() {
     // (family, live peak, retained, allocated) in bytes per step.
     for (family, peak, retained, total) in [
-        (Family::Sum, 60_000, 10_500, 375_000),
-        (Family::Lets, 86_000, 17_000, 640_000),
+        (Family::Sum, 38_600, 7_900, 375_000),
+        (Family::Lets, 69_800, 15_900, 640_000),
     ] {
         let single = emit_heap(family, 2_500);
         let double = emit_heap(family, 5_000);

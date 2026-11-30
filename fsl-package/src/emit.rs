@@ -8891,7 +8891,7 @@ fn emit_package_nodes(
     });
     let retained_nodes = RetainedNodes::of_nodes(&nodes);
     let graph_node_count = nodes.len();
-    let nodes = nodes
+    let mut nodes = nodes
         .into_iter()
         .zip(streaming_views)
         .map(|(node, view)| {
@@ -8928,6 +8928,8 @@ fn emit_package_nodes(
             })
         })
         .collect::<Result<Vec<_>, EmitRefusal>>()?;
+    // The collection reuses the typed nodes' larger allocation.
+    nodes.shrink_to_fit();
     let semantic_graph = CheckedSemanticGraphV2 {
         graph_version: GRAPH_V2.into(),
         nodes,
