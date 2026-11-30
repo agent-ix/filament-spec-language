@@ -131,6 +131,7 @@ impl<'a> Prepared<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use filament_semantic_value::identity_limits::IdentityLimits;
     use fsl_eval::simulation::ExpansionLimit;
     use ix_trace_rs::trace;
 
@@ -174,7 +175,7 @@ mod tests {
                         transition.clone(),
                         exact
                             .system
-                            .state_key(state, fsl_foundation::IdentityLimits::default())
+                            .state_key(state, IdentityLimits::default())
                             .expect("a canonical state key")
                             .0,
                         state
