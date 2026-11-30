@@ -37,6 +37,24 @@ macro_rules! probe_package {
         let package = $package;
         let graph = package.graph();
         let objects = $objects;
+        let dispatch_tables = graph.evaluator_dispatch_tables();
+        probe_package_with_dispatch_tables!(
+            $identifier,
+            $machine,
+            graph,
+            objects,
+            $charges,
+            dispatch_tables,
+            $action
+        )
+    }};
+}
+
+macro_rules! probe_package_with_dispatch_tables {
+    ($identifier:expr, $machine:ident, $graph:expr, $objects:expr, $charges:expr, $dispatch_tables:expr, $action:block) => {{
+        let graph = $graph;
+        let objects = $objects;
+        let dispatch_tables = $dispatch_tables;
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let _fault = {
             let mut __probe_machine_storage = CheckedMachine::new(
@@ -44,7 +62,7 @@ macro_rules! probe_package {
                 graph,
                 &objects,
                 &mut meter,
-                graph.evaluator_dispatch_tables(),
+                &dispatch_tables,
             );
             let $machine = &mut __probe_machine_storage;
             let result: Result<(), Halt> = $action;
@@ -201,9 +219,25 @@ fn earlier_charge_controls<'a>(
     package: &'a fsl_package::CheckedPackage,
     objects: &'a ObjectEnvironment,
     point: ChargePoint,
-    mut action: impl for<'meter> FnMut(&mut CheckedMachine<'a, 'meter>) -> Result<(), Halt>,
+    action: impl for<'meter> FnMut(&mut CheckedMachine<'a, 'meter>) -> Result<(), Halt>,
 ) {
     let graph = package.graph();
+    earlier_charge_controls_with_dispatch_tables(
+        graph,
+        objects,
+        point,
+        graph.evaluator_dispatch_tables(),
+        action,
+    );
+}
+
+fn earlier_charge_controls_with_dispatch_tables<'a>(
+    graph: &'a fsl_semantics::CheckedGraph,
+    objects: &'a ObjectEnvironment,
+    point: ChargePoint,
+    dispatch_tables: &'a [filament_checked::model::dispatch::DispatchTable],
+    mut action: impl for<'meter> FnMut(&mut CheckedMachine<'a, 'meter>) -> Result<(), Halt>,
+) {
     for cause in [
         None,
         Some(filament_exact::CancelCause::Requested),
@@ -228,7 +262,7 @@ fn earlier_charge_controls<'a>(
             graph,
             objects,
             &mut meter,
-            graph.evaluator_dispatch_tables(),
+            dispatch_tables,
         );
         let stop = match action(&mut machine) {
             Err(Halt::Stop(Stop::Incomplete(record))) => record,
@@ -331,6 +365,23 @@ fn checked_dispatch_package_with_candidate(
     )
 }
 
+fn evaluator_dispatch_table_with_candidate(
+    candidate: fsl_semantics::check::DispatchCandidate,
+) -> Vec<filament_checked::model::dispatch::DispatchTable> {
+    let receiver = reference().object_type().clone();
+    vec![filament_checked::construct::dispatch_table(
+        vec![(
+            receiver,
+            filament_checked::construct::dispatch_candidate(
+                candidate.body,
+                candidate.precondition,
+                candidate.precondition_clauses,
+            ),
+        )],
+        1,
+    )]
+}
+
 fn set_values(machine: &mut CheckedMachine<'_, '_>, values: Vec<Value>) {
     machine.values = values;
     machine.value_guard_provenance = vec![false; machine.values.len()];
@@ -409,26 +460,30 @@ fn dispatch_table_candidate_and_each_callable_consumer_fault_at_its_own_site() {
         (Some(1), usize::MAX),
         (None, usize::MAX),
     ] {
-        let package = checked_dispatch_package_with_candidate(DispatchCandidate {
+        let package = checked_dispatch_package();
+        let graph = package.graph();
+        let dispatch_tables = evaluator_dispatch_table_with_candidate(DispatchCandidate {
             body: selected,
             precondition,
             precondition_clauses: vec![],
         });
-        probe_package!(
+        probe_package_with_dispatch_tables!(
             "evaluation-callable-unresolved",
             m,
-            &package,
+            graph,
             ObjectEnvironment::default(),
             [ChargePoint::DispatchSelect],
+            dispatch_tables,
             {
                 m.push_value(Value::Reference(reference()), false);
                 m.apply(node.root())
             }
         );
-        earlier_charge_controls(
-            &package,
+        earlier_charge_controls_with_dispatch_tables(
+            graph,
             &ObjectEnvironment::default(),
             ChargePoint::DispatchSelect,
+            &dispatch_tables,
             |m| {
                 m.push_value(Value::Reference(reference()), false);
                 m.apply(node.root())
