@@ -8,6 +8,22 @@ use ix_trace_rs::implements;
 
 use crate::{clean_clone, Outcome};
 
+#[cfg(test)]
+thread_local! {
+    static CLEAN_CLONE_RUNNER: std::cell::RefCell<Option<Box<dyn Fn(&Path, &str, bool) -> Outcome>>> =
+        std::cell::RefCell::new(None);
+}
+
+#[cfg(test)]
+struct CleanCloneRunnerGuard;
+
+#[cfg(test)]
+impl Drop for CleanCloneRunnerGuard {
+    fn drop(&mut self) {
+        CLEAN_CLONE_RUNNER.with(|runner| *runner.borrow_mut() = None);
+    }
+}
+
 /// Check a release tag by running the clean-clone build and source steps at its
 /// commit. The documented examples step is skipped because examples change
 /// between releases.
@@ -41,9 +57,21 @@ where
 /// if the checked commit is still HEAD and the gate passed.
 #[implements("NFR-018-AC-3")]
 pub fn tag_release(workspace_root: &Path, tag: &str) -> Outcome {
-    tag_release_with(workspace_root, tag, |repository, commit| {
-        clean_clone::run_at(repository.as_os_str(), commit, true)
-    })
+    tag_release_with(workspace_root, tag, run_full_clean_clone_gate)
+}
+
+#[implements("NFR-018-AC-3")]
+fn run_full_clean_clone_gate(repository: &Path, commit: &str) -> Outcome {
+    #[cfg(test)]
+    if let Some(outcome) = CLEAN_CLONE_RUNNER.with(|runner| {
+        runner
+            .borrow()
+            .as_ref()
+            .map(|runner| runner(repository, commit, true))
+    }) {
+        return outcome;
+    }
+    clean_clone::run_at(repository.as_os_str(), commit, true)
 }
 
 #[implements("NFR-018-AC-3")]
@@ -253,6 +281,14 @@ mod tests {
         assert!(!output.status.success(), "unexpected tag {tag_ref}");
     }
 
+    fn install_clean_clone_runner<F>(runner: F) -> CleanCloneRunnerGuard
+    where
+        F: Fn(&Path, &str, bool) -> Outcome + 'static,
+    {
+        CLEAN_CLONE_RUNNER.with(|slot| *slot.borrow_mut() = Some(Box::new(runner)));
+        CleanCloneRunnerGuard
+    }
+
     #[test]
     #[trace("TC-1399", "NFR-018-AC-1")]
     fn release_check_builds_the_tagged_commit_without_running_examples() {
@@ -424,23 +460,29 @@ mod tests {
 
     #[test]
     #[trace("TC-1399", "NFR-018-AC-3")]
-    fn successful_clean_clone_gate_creates_annotated_tag_at_head() {
+    fn production_tag_release_runs_full_gate_before_creating_annotated_tag() {
         let root = tempfile::tempdir().expect("fixture root");
         let repository = scratch_repo(root.path(), BASE_MANIFEST, BASE_LOCK);
         let expected = resolve_commit(&repository, "HEAD").expect("fixture commit");
-        let gate_ran = std::cell::Cell::new(false);
-
-        let outcome = tag_release_with(&repository, "v9.9.9", |repo, commit| {
-            gate_ran.set(true);
-            assert_eq!(commit, expected);
+        let gate_ran = std::rc::Rc::new(std::cell::Cell::new(false));
+        let gate_ran_for_runner = std::rc::Rc::clone(&gate_ran);
+        let expected_for_runner = expected.clone();
+        let _runner = install_clean_clone_runner(move |repo, commit, include_examples| {
+            gate_ran_for_runner.set(true);
+            assert_eq!(commit, expected_for_runner);
+            assert!(include_examples, "tag release must run step 5");
             assert_no_tag(repo, "v9.9.9");
             Outcome {
-                stdout: "full clean-clone gate passed\n".to_owned(),
+                stdout: "full NFR-017 clean-clone gate passed\n".to_owned(),
                 code: 0,
             }
         });
+        let outcome = tag_release(&repository, "v9.9.9");
 
-        assert!(gate_ran.get(), "tag release skipped the clean-clone gate");
+        assert!(
+            gate_ran.get(),
+            "production tag release skipped the clean-clone gate"
+        );
         assert_eq!(outcome.code, 0, "{}", outcome.stdout);
         assert!(
             outcome.stdout.contains("annotated tag created"),
