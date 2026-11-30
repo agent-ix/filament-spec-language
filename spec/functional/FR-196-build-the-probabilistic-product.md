@@ -1304,7 +1304,15 @@ are not stages subject to the recurrent positive-delay bound.
 
 The state key SHALL use the existing shared boundary-region key and its
 validator/encoder, with one typed monitor control in their qualified-core
-owner. Its alternatives are:
+owner.
+
+This staged `on origin` family SHALL retain `instance = null` and
+`activation = null` in every complete key; the original `over` binding and
+initial-state scope remain intact. Nonnull instance/activation is malformed
+for this projection, not permission to discard an `on each` instance or its
+conditioned reading.
+
+The monitor alternatives are:
 
 | State | Monitor | Other key members |
 | --- | --- | --- |

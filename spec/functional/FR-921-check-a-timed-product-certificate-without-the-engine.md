@@ -146,7 +146,12 @@ For an elapsed-quantile objective:
 
 For the exact conditional family in
 [FR-920](FR-920-emit-a-timed-product-probability-certificate.md), the checker
-SHALL establish [FR-204](FR-204-check-probabilistic-timed-automata-through-digital-clocks.md)'s
+SHALL first establish `on origin` from the original checked claim, not from
+the document's null instance/activation keys; it SHALL NOT certify an
+`on each` claim through this unconditional family. Such claims retain their
+required general-route outcome under
+[FR-204](FR-204-check-probabilistic-timed-automata-through-digital-clocks.md).
+The checker SHALL establish that requirement's
 entire R premise scan with its own code, including every authored operation,
 full positive draw support, every feasible post choice, next-live-clock reset,
 whole-flow conditions and terminal payoffs. It SHALL reconstruct
@@ -242,9 +247,13 @@ reachable state of the rebuilt product SHALL have a row in an `exact` or
 `upper` document, except a document of an infinite expected time ("Infinite
 expected time"), which has none; a missing row, or a row for a key the rebuilt product does
 not reach, rejects `Malformed` at `values`. A key with a wrong cap, clock
-set, unit or scale rejects `Malformed` at `values`. No transition, race,
-component, time-lock or phase is read from the document, because it has none
-(FR-920).
+set, unit or scale rejects `Malformed` at `values`. For the old timed families,
+no transition, race, component, time-lock or phase is read from the document,
+because those documents have none. The conditional long-run family reads
+FR-920's candidate component value/gain/bias/policy pairs; the checker SHALL
+independently reconstruct the actual components and compare their complete
+membership before checking those pairs. No supplied grouping, policy or row
+is trusted as a component, transition, race, lock or phase classification.
 
 ### Order
 

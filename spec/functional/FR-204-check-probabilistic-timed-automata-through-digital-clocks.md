@@ -461,6 +461,14 @@ divergence, zero-time alternatives and authored fairness.
 The producer SHALL establish all of the following independently of a selected
 policy; the checker establishes them again with its own code:
 
+- The original checked claim is read `on origin`. The producer SHALL leave an
+  `on each` claim on its required general region route, including an
+  always-true guard or a guard activated with probability below 1; while that
+  route is unavailable it SHALL stop with `RouteUnavailableRegionMdp`.
+  Neither source admission nor the admitted history domain is restricted by
+  this staged boundary. The checker SHALL bind activation from the original
+  checked claim independently before product construction or numerical
+  checking; an origin-shaped document cannot change an `on each` reading.
 - All initial live clocks are zero. Reachable complete nonclock states,
   identities, finite nonrandom arguments, draws and feasible posts are finite
   within the request limits; P reads only that nonclock state.
@@ -576,6 +584,7 @@ product key and that edge label.
 | FR-204-AC-43 | A current draw with two feasible posts retains both post choices; a boundary whose complete post law differs from the neighboring open cell remains a separate singleton. A changed collection shape/new clock/carry that leaves a next live age nonzero prevents R, even if every syntactically assigned clock resets. | Test |
 | FR-204-AC-44 | A true-P lock or reachable operation-free flow-to-lock contributes 0; constant true/false terminal idle tails contribute 1/0. A nonterminal root with an optional idle tail prevents R. A stricter unproved classifier never fabricates a locked endpoint or a numerical answer. | Test |
 | FR-204-AC-45 | An admitted free-delay weighted long-run subject outside R stops with route-unavailable/region-mdp while its required general construction is unavailable, without Unsupported or an invented limit. Each existing clock/state/edge/storage/work/rational limit and cancellation stops before a verdict at the actual interrupted phase. | Test |
+| FR-204-AC-46 | The otherwise-valid two-phase model of AC-41 read on origin is eligible for R. Its on-each claim with an always-true guard, or a guard reached with probability below 1, remains admitted and stops with RouteUnavailableRegionMdp while its required general route is unavailable; neither the producer nor checker silently treats it as on-origin or emits Unsupported at source admission. | Test |
 
 ## Worked example: given delays racing under weights
 

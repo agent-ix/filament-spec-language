@@ -93,7 +93,7 @@ For [FR-204](FR-204-check-probabilistic-timed-automata-through-digital-clocks.md
 class R only, the timed-product profile SHALL have the joint discriminator
 `kind: "long-run"`, `timed.form: "delay-weighted-long-run"`,
 `timed.route: "region"`, `timed.projection: "reset-position/v1"`, and the
-original every-scheduler claim. The exact top-level members SHALL be
+original every-scheduler claim read `on origin`. The exact top-level members SHALL be
 `identity`, `objective`, `kind`, `values`, `ranking`, `policy`, `components`,
 `realization`, all required. Other form/kind combinations retain their exact
 existing member sets and reject these additional long-run members.
@@ -107,6 +107,15 @@ existing member sets and reject these additional long-run members.
 and positive plain LCD scale are independently derived; fairness is the
 original checked set, empty in R. The checker SHALL compare this semantic
 metadata with the checked claim before reading numerical values.
+
+The producer and checker SHALL bind this `on origin` boundary from the
+original checked claim independently. The staged complete keys require null
+instance and activation as
+[FR-196](FR-196-build-the-probabilistic-product.md) states. The family carries
+no `on each` activation/conditioning machinery; an admitted `on each` claim
+requires its general route as FR-204 states, even when its guard is always
+true. A document with origin-shaped keys does not establish that claim's
+activation mode.
 
 `values` SHALL contain every independently reachable R/B/D/L key of
 [FR-196](FR-196-build-the-probabilistic-product.md)'s projection exactly once,
@@ -326,6 +335,7 @@ literal enabledness assertion about an excluded closure point.
 | FR-920-AC-6 | The accepted two-phase maximum encodes value and transported gain as the exact rational object {numerator:"3",denominator:"4"}; its centered gain is 0. Changing transported gain alone to 0 rejects. Existing ordinary long-run round trips remain byte-identical. | Test |
 | FR-920-AC-7 | The conditional long-run document requires the exact member sets and directional projection metadata above. Old reach/deadline/expected-elapsed/window forms continue rejecting components or realization. A quoted PostState key target, slash-rational anchor, foreign key scope, missing/extra member or mismatched reading is rejected. | Test |
 | FR-920-AC-8 | A reset-epsilon document has exactly one scoped anchor for each open selected root action in both top and every component policy, none for closed or intermediate actions. Missing, duplicated, unselected, wrong-interval or noninterior anchors reject; an empty anchors array rejects while the corresponding closed-only fixed/v1 document accepts. | Test |
+| FR-920-AC-9 | Nonnull instance or activation in a staged raw key is rejected. An otherwise honest origin-shaped certificate offered for either on-each claim of FR-204-AC-46 is rejected by independent original-claim binding before numerical checks; the on-origin counterpart retains its accepted result. | Test |
 
 ## Dependencies
 
