@@ -258,7 +258,7 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                     }
                 }
             }
-            if clause.captures().len() != 0 {
+            if !clause.captures().is_empty() {
                 match letters.captures(at, meter) {
                     Ok(CaptureReading::Fixed) => {}
                     Ok(CaptureReading::Undefined { capture, cause }) => {
@@ -286,7 +286,7 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                     }
                 }
             }
-            if clause.captures().len() != 0 {
+            if !clause.captures().is_empty() {
                 letters.select_activation(at).map_err(|stop| match stop {
                     LetterStop::Fault(fault) => TemporalRefusal::Fault(fault),
                     _ => TemporalRefusal::Fault(InternalFault::new(
@@ -650,7 +650,7 @@ fn evaluate_window_over(
         .formula()
         .nodes()
         .iter()
-        .any(|node| matches!(node, FormulaNode::Aggregate { .. }));
+        .any(|node| matches!(node, FormulaNode::Aggregate));
     if aggregated {
         match trace.timed_window_trace() {
             Ok(windows) => letters.windows = Some(windows),
@@ -784,7 +784,7 @@ impl CarriedWindow {
                 .formula()
                 .nodes()
                 .iter()
-                .any(|node| matches!(node, FormulaNode::Aggregate { .. }))
+                .any(|node| matches!(node, FormulaNode::Aggregate))
         {
             match trace.timed_window_trace() {
                 Ok(windows) => letters.windows = Some(windows),
@@ -1388,7 +1388,7 @@ impl ObservedLetters<'_> {
     /// The captures a `holds` atom reads: those of the selected activation
     /// (FR-860), none for a clause that declares no capture.
     fn active_captures(&self) -> Result<&[Value], LetterStop> {
-        if self.clause.clause().captures().len() == 0 {
+        if self.clause.clause().captures().next().is_none() {
             return Ok(&[]);
         }
         self.active
@@ -1412,7 +1412,7 @@ impl ObservedLetters<'_> {
         meter: &mut Meter,
     ) -> Result<CaptureReading, LetterStop> {
         let clause = self.clause.clause();
-        if clause.captures().len() == 0 {
+        if clause.captures().next().is_none() {
             return Ok(CaptureReading::Fixed);
         }
         let (objects, over) = self.subject(position)?;
@@ -1994,7 +1994,7 @@ impl TemporalLetters for PackageLetters<'_> {
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<CaptureReading, LetterStop> {
-        if self.clause.captures().len() == 0 {
+        if self.clause.captures().is_empty() {
             return Ok(CaptureReading::Fixed);
         }
         let (objects, over) = self.subject(position)?;
@@ -2042,7 +2042,7 @@ impl TemporalLetters for PackageLetters<'_> {
         // condition bodies needed to distinguish which atom reads them.
         // Conservatively defer every atom of a captured clause so its
         // activation's values are selected before evaluation.
-        self.clause.captures().len() != 0
+        !self.clause.captures().is_empty()
     }
 
     fn select_activation(&mut self, activation: TemporalPosition) -> Result<(), LetterStop> {
@@ -2059,7 +2059,7 @@ impl TemporalLetters for PackageLetters<'_> {
 
 impl PackageLetters<'_> {
     fn active_captures(&self) -> Result<&[Value], LetterStop> {
-        if self.clause.captures().len() == 0 {
+        if self.clause.captures().is_empty() {
             return Ok(&[]);
         }
         self.active
@@ -2340,12 +2340,7 @@ pub fn letters_valuation<L: TemporalLetters>(
         .nodes()
         .iter()
         .enumerate()
-        .filter(|(_, node)| {
-            matches!(
-                node,
-                filament_checked::model::temporal::FormulaNode::Holds { .. }
-            )
-        })
+        .filter(|(_, node)| matches!(node, filament_checked::model::temporal::FormulaNode::Holds))
         .map(|(index, _)| FormulaNodeId::from_arena_index(index))
         .collect();
     let mut readings = Vec::new();
@@ -2427,7 +2422,7 @@ pub fn read_anchor_letter(
     meter: &mut Meter,
 ) -> Option<TapeLetter> {
     let checked = clause.clause().evaluator_view();
-    if checked.captures().len() != 0
+    if !checked.captures().is_empty()
         || matches!(checked.activation(), Activation::Each { guarded: true })
     {
         return None;
@@ -2446,10 +2441,7 @@ pub fn read_anchor_letter(
     let formula = evaluator_clause.formula();
     let mut atoms = Vec::new();
     for (index, node) in formula.nodes().iter().enumerate() {
-        if matches!(
-            node,
-            FormulaNode::Holds { .. } | FormulaNode::Aggregate { .. }
-        ) {
+        if matches!(node, FormulaNode::Holds | FormulaNode::Aggregate) {
             let id = formula.node_id(index)?;
             if absent.contains(&(at, u64::try_from(index).ok()?)) {
                 return None;

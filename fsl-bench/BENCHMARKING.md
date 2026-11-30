@@ -29,6 +29,11 @@ through `BENCH_ARGS`. Run benches with `-p fsl-bench`, never `--workspace`;
 other crates' dev-dependencies can enable `filament-exact/test-support` and make
 the meter log every charge.
 
+The EN-4 harness applies Criterion's filter before building the model or
+running its sample-count preflight. A filtered cell such as
+`make bench-en4 BENCH_ARGS='en4/sample/400/1'` builds only epsilon 400 and runs
+only the one-worker cell; it does not preflight or build epsilon 120 or 48.
+
 The assignment suite measures one expansion of a prepared Cell with two
 fields over `Int[0, r]`, at ranges 3, 10 and 30. `swap` assigns both fields;
 `step` assigns `a` and leaves `b` open. The solved clauses and their equivalent

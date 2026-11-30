@@ -2,19 +2,15 @@
 //! Model-refinement execution over original admitted package rows.
 
 use filament_checked::key::DeclarationKey;
-use filament_checked::node::NodeKind;
-use filament_contract_model::{CheckedNodeId, CheckedTerm, RefinementKey, RefinementStepTarget};
-use filament_exact::{NodeKey, Value, ValueType};
-use filament_semantic_value::bound::DomainKey;
+use filament_contract_model::{CheckedNodeId, RefinementKey, RefinementStepTarget};
+use filament_exact::{NodeKey, Value};
 use filament_semantic_value::fairness::FairnessConstraint;
 use fsl_eval::simulation::model::{ModelSystem, PackageModelInput, RowReading, StateObservation};
 use fsl_eval::simulation::ExpansionStop;
-use fsl_foundation::bound::DomainKind;
 use fsl_package::{
     BarePackage, BareWorld, ReaderProtocolProjection, RefinementRowRefusal, RefinementView,
 };
 use fsl_semantics::check::{AbstractSide, AbstractStepClass, HistoryRow, StepClass};
-use fsl_semantics::family::ClaimExtent;
 use ix_trace_rs::implements;
 
 use super::read::{
@@ -230,221 +226,7 @@ pub struct PackageRefinement<'a> {
     populations: Vec<Population>,
     objects: Vec<Object<'a>>,
     steps: Vec<Step<'a>>,
-    operation_identities: Vec<crate::contract_check::ContractOperationIdentity>,
     occurrences: &'a [filament_contract_model::CheckedOccurrence],
-    simulation_extents: Vec<ClaimExtent>,
-}
-
-impl PackageRefinement<'_> {
-    /// The authenticated concrete operation anchor for step row `row`.
-    #[implements("FR-940-AC-54")]
-    pub fn operation_identity(
-        &self,
-        row: usize,
-    ) -> Option<crate::contract_check::ContractOperationIdentity> {
-        self.operation_identities.get(row).cloned()
-    }
-
-    /// The FR-146 extent of generated simulation occurrence `ordinal`,
-    /// rebuilt from the admitted mappings, operation and clause inputs.
-    #[implements("FR-940-AC-54")]
-    pub fn simulation_extent(&self, ordinal: usize) -> Option<&ClaimExtent> {
-        self.simulation_extents.get(ordinal)
-    }
-}
-
-#[implements("FR-940-AC-54")]
-fn add_covering_population(
-    model: &fsl_semantics::model::state::StateModel,
-    object: filament_exact::EffectiveId,
-    domains: &mut std::collections::BTreeMap<DomainKey, DomainKind>,
-) -> Result<(), PackageRefinementRefusal> {
-    let population = model
-        .covering_population(object)
-        .map_err(|_| PackageRefinementRefusal::Unsupported("ambiguous simulation population"))?;
-    let Some(population) = population else {
-        return Ok(());
-    };
-    if population.maximum().is_some() {
-        return Ok(());
-    }
-    let key =
-        model
-            .population_domain_key(&population)
-            .ok_or(PackageRefinementRefusal::Unsupported(
-                "simulation population identity",
-            ))?;
-    domains.insert(key, DomainKind::Population);
-    Ok(())
-}
-
-#[implements("FR-940-AC-54")]
-fn add_projection_populations(
-    projection: &ReaderProtocolProjection,
-    model: &fsl_semantics::model::state::StateModel,
-    domains: &mut std::collections::BTreeMap<DomainKey, DomainKind>,
-) -> Result<(), PackageRefinementRefusal> {
-    let mut pending = vec![projection.root()];
-    let mut visited = BTreeSet::new();
-    while let Some(index) = pending.pop() {
-        if !visited.insert(index) {
-            continue;
-        }
-        match projection
-            .kind(index)
-            .ok_or(PackageRefinementRefusal::Unsupported(
-                "simulation projection node",
-            ))? {
-            NodeKind::Reaches { edge, .. } => {
-                add_covering_population(model, edge.owner.clone(), domains)?;
-            }
-            NodeKind::ReachesEnd {
-                relationship, near, ..
-            } => {
-                let side = *near;
-                let object = model.relationship_end_object(relationship, side).ok_or(
-                    PackageRefinementRefusal::Unsupported("simulation relationship end identity"),
-                )?;
-                add_covering_population(model, object, domains)?;
-            }
-            _ => {}
-        }
-        pending.extend(
-            projection
-                .children(index)
-                .ok_or(PackageRefinementRefusal::Unsupported(
-                    "simulation projection children",
-                ))?
-                .iter()
-                .copied(),
-        );
-    }
-    Ok(())
-}
-
-#[implements("FR-940-AC-54")]
-fn add_clause_populations(
-    package: &BarePackage<'_>,
-    clause: &fsl_eval::simulation::model::StateClauseEntry,
-    model: &fsl_semantics::model::state::StateModel,
-    domains: &mut std::collections::BTreeMap<DomainKey, DomainKind>,
-) -> Result<(), PackageRefinementRefusal> {
-    add_covering_population(model, clause.context.clone(), domains)?;
-    let projected = package
-        .project_state_clause(&clause.identity, &clause.name)
-        .map_err(|_| PackageRefinementRefusal::Unsupported("simulation clause projection"))?;
-    add_projection_populations(projected.projection(), model, domains)
-}
-
-#[implements("FR-940-AC-54")]
-fn operation_type_domains(
-    input: &PackageModelInput<'_>,
-    identity: &crate::contract_check::ContractOperationIdentity,
-    open_parameter_types: &[ValueType],
-    position_limit: u64,
-    domains: &mut std::collections::BTreeMap<DomainKey, DomainKind>,
-) -> Result<(), PackageRefinementRefusal> {
-    let model_input = input.input();
-    let fsl_semantics::model::operation::OperationLookup::Declared {
-        declaring,
-        operation,
-    } = model_input.operations.resolve(
-        model_input.types,
-        identity.declaring.clone(),
-        &identity.name,
-    )
-    else {
-        return Err(PackageRefinementRefusal::Unsupported(
-            "simulation operation signature",
-        ));
-    };
-    let mut types = vec![ValueType::Reference(declaring)];
-    if let Some(result) = operation.result() {
-        types.push(result.clone());
-    }
-    types.extend(
-        operation
-            .parameters()
-            .iter()
-            .map(|(_, value_type)| value_type.clone()),
-    );
-    types.extend(open_parameter_types.iter().cloned());
-    let roots = types
-        .iter()
-        .enumerate()
-        .map(|(position, value_type)| {
-            let position = u32::try_from(position).map_err(|_| {
-                PackageRefinementRefusal::Unsupported("simulation operation type position")
-            })?;
-            Ok((identity.anchor.clone(), vec![position], value_type))
-        })
-        .collect::<Result<Vec<_>, PackageRefinementRefusal>>()?;
-    let extent =
-        fsl_semantics::family::classify_extent_at(&roots, model_input.types, position_limit)
-            .map_err(|_| {
-                PackageRefinementRefusal::Unsupported("simulation operation type extent")
-            })?;
-    if let ClaimExtent::Unbounded(unbounded) = extent {
-        domains.extend(unbounded.iter().map(|(key, kind)| (key.clone(), kind)));
-    }
-    Ok(())
-}
-
-#[implements("FR-940-AC-54")]
-fn simulation_extents(
-    package: &BarePackage<'_>,
-    input: &PackageModelInput<'_>,
-    concrete_model: &str,
-    objects: &[Object<'_>],
-    operations: &[crate::contract_check::ContractOperationIdentity],
-    open_parameter_types: &[Vec<ValueType>],
-    position_limit: u64,
-) -> Result<Vec<ClaimExtent>, PackageRefinementRefusal> {
-    let model = input.refinement_model();
-    let concrete_types: BTreeSet<_> = model
-        .object_type_identities_for_package(concrete_model)
-        .ok_or(PackageRefinementRefusal::Unsupported(
-            "simulation concrete model object types",
-        ))?
-        .into_iter()
-        .collect();
-    let mut shared = std::collections::BTreeMap::new();
-    for object in objects {
-        let concrete = model.type_identity(&object.concrete_type).ok_or(
-            PackageRefinementRefusal::Unsupported("simulation concrete object identity"),
-        )?;
-        add_covering_population(model, concrete, &mut shared)?;
-        for field in &object.fields {
-            add_projection_populations(&field.expression.projection, model, &mut shared)?;
-        }
-    }
-    for clause in input.state_clauses() {
-        if clause.invariant && concrete_types.contains(&clause.context) {
-            add_clause_populations(package, clause, model, &mut shared)?;
-        }
-    }
-    let mut extents = Vec::with_capacity(operations.len().saturating_add(1));
-    extents.push(ClaimExtent::from_domains(shared.clone()));
-    for (row, identity) in operations.iter().enumerate() {
-        let mut domains = shared.clone();
-        add_covering_population(model, identity.declaring.clone(), &mut domains)?;
-        for clause in input.state_clauses() {
-            if clause.operation.as_ref()
-                == Some(&(identity.declaring.clone(), identity.name.clone()))
-            {
-                add_clause_populations(package, clause, model, &mut domains)?;
-            }
-        }
-        operation_type_domains(
-            input,
-            identity,
-            open_parameter_types.get(row).map_or(&[], Vec::as_slice),
-            position_limit,
-            &mut domains,
-        )?;
-        extents.push(ClaimExtent::from_domains(domains));
-    }
-    Ok(extents)
 }
 
 fn local(key: &RefinementKey) -> Result<&CheckedNodeId, PackageRefinementRefusal> {
@@ -460,28 +242,11 @@ fn object_key(
     package: &BarePackage<'_>,
     node: &CheckedNodeId,
 ) -> Result<DeclarationKey, PackageRefinementRefusal> {
-    let row = package
-        .identities()
-        .and_then(|identities| {
-            identities
-                .declaration_rows()
-                .find(|row| row.structural_node == *node)
-        })
+    package
+        .object_declaration_key(node)
         .ok_or(PackageRefinementRefusal::Unsupported(
             "selected object identity",
-        ))?;
-    if !matches!(
-        &row.exact_identity,
-        filament_contract_model::SelectedExactIdentity::Object(_)
-    ) {
-        return Err(PackageRefinementRefusal::Unsupported(
-            "selected object identity",
-        ));
-    }
-    Ok(DeclarationKey {
-        package: row.selected_document.to_string(),
-        node: row.original_identity.to_string(),
-    })
+        ))
 }
 
 fn operation<'a>(
@@ -491,96 +256,21 @@ fn operation<'a>(
 ) -> Result<&'a fsl_semantics::model::domain_package::OperationMemberRecord, PackageRefinementRefusal>
 {
     let unsupported = || PackageRefinementRefusal::Unsupported("selected operation declaration");
-    let CheckedTerm::OperationAnchorBody(body) =
-        package.package().term(node).ok_or_else(unsupported)?
-    else {
-        return Err(unsupported());
-    };
-    let CheckedTerm::Binding { value: context, .. } = &body.members[0] else {
-        return Err(unsupported());
-    };
-    let CheckedTerm::Reference { target: context } = context.as_ref() else {
-        return Err(unsupported());
-    };
+    let (context, name) = package.operation_anchor(node).ok_or_else(unsupported)?;
     let owner = object_key(package, context)?;
-    let CheckedTerm::Binding { value, .. } = &body.members[1] else {
-        return Err(unsupported());
-    };
-    let value = match value.as_ref() {
-        CheckedTerm::Reference { target } => {
-            package.package().term(target).ok_or_else(unsupported)?
-        }
-        value => value,
-    };
-    let Some(literal) = value.literal_read() else {
-        return Err(unsupported());
-    };
-    let filament_contract_model::CheckedLiteralValue::Text(name) = literal.value else {
-        return Err(unsupported());
-    };
     input
         .refinement_model()
-        .operation_declaration(&owner, name)
+        .operation_declaration(&owner, &name)
         .ok_or_else(unsupported)
 }
 
-#[implements("FR-940-AC-54")]
-fn operation_name(
-    package: &BarePackage<'_>,
-    node: &CheckedNodeId,
-) -> Result<String, PackageRefinementRefusal> {
-    let unsupported = || PackageRefinementRefusal::Unsupported("selected operation declaration");
-    let CheckedTerm::OperationAnchorBody(body) =
-        package.package().term(node).ok_or_else(unsupported)?
-    else {
-        return Err(unsupported());
-    };
-    let CheckedTerm::Binding { value, .. } = &body.members[1] else {
-        return Err(unsupported());
-    };
-    let value = match value.as_ref() {
-        CheckedTerm::Reference { target } => {
-            package.package().term(target).ok_or_else(unsupported)?
-        }
-        value => value,
-    };
-    let Some(literal) = value.literal_read() else {
-        return Err(unsupported());
-    };
-    let filament_contract_model::CheckedLiteralValue::Text(name) = literal.value else {
-        return Err(unsupported());
-    };
-    Ok(name.to_string())
-}
-
-#[implements("FR-940-AC-54")]
-fn lift_open_parameter_type(
-    lifting: &std::collections::BTreeMap<filament_exact::EffectiveId, filament_exact::EffectiveId>,
-    value_type: &ValueType,
-) -> Result<ValueType, PackageRefinementRefusal> {
-    match value_type {
-        ValueType::Reference(object) => Ok(ValueType::Reference(
-            lifting.get(object).unwrap_or(object).clone(),
-        )),
-        ValueType::Option(payload) => Ok(ValueType::option(lift_open_parameter_type(
-            lifting, payload,
-        )?)),
-        ValueType::Collection(collection) => {
-            Ok(ValueType::collection(filament_exact::CollectionType::new(
-                collection.kind(),
-                lift_open_parameter_type(lifting, collection.element())?,
-                collection.bound(),
-            )))
-        }
-        ValueType::Map(map) => {
-            let key = lift_open_parameter_type(lifting, map.key())?;
-            let values = lift_open_parameter_type(lifting, map.values())?;
-            let lifted = filament_exact::MapType::new(key, values, map.bound())
-                .map_err(|_| PackageRefinementRefusal::Unsupported("open argument map key"))?;
-            Ok(ValueType::Map(std::sync::Arc::new(lifted)))
-        }
-        other => Ok(other.clone()),
-    }
+/// Whether a step row may leave an abstract argument open.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OpenArgumentRows {
+    /// An open argument is an unsupported form.
+    Refuse,
+    /// An open argument reads as an unmapped argument.
+    Admit,
 }
 
 impl<'a> PackageRefinement<'a> {
@@ -593,28 +283,7 @@ impl<'a> PackageRefinement<'a> {
         view: RefinementView<'a>,
         package: &BarePackage<'_>,
         input: &'a PackageModelInput<'_>,
-    ) -> Result<Self, PackageRefinementRefusal> {
-        Self::read_inner(view, package, input, None)
-    }
-
-    /// Read original mapping rows and classify every FR-146 generated
-    /// operation-contract occurrence under the caller's type-walk limit.
-    #[implements("FR-940-AC-54")]
-    pub fn read_with_position_limit(
-        view: RefinementView<'a>,
-        package: &BarePackage<'_>,
-        input: &'a PackageModelInput<'_>,
-        position_limit: u64,
-    ) -> Result<Self, PackageRefinementRefusal> {
-        Self::read_inner(view, package, input, Some(position_limit))
-    }
-
-    #[implements("FR-940-AC-54")]
-    fn read_inner(
-        view: RefinementView<'a>,
-        package: &BarePackage<'_>,
-        input: &'a PackageModelInput<'_>,
-        position_limit: Option<u64>,
+        open_arguments: OpenArgumentRows,
     ) -> Result<Self, PackageRefinementRefusal> {
         let unsupported = |fact| PackageRefinementRefusal::Unsupported(fact);
         let region = view
@@ -695,49 +364,15 @@ impl<'a> PackageRefinement<'a> {
             });
         }
         let mut steps = Vec::new();
-        let mut operation_identities = Vec::new();
-        let mut open_parameter_types = Vec::new();
-        let model = input.refinement_model();
-        let lifting = if position_limit.is_some() {
-            objects
-                .iter()
-                .map(|object| {
-                    let abstract_type = model
-                        .type_identity(&object.abstract_type)
-                        .ok_or_else(|| unsupported("abstract object type identity"))?;
-                    let concrete_type = model
-                        .type_identity(&object.concrete_type)
-                        .ok_or_else(|| unsupported("concrete object type identity"))?;
-                    Ok((abstract_type, concrete_type))
-                })
-                .collect::<Result<std::collections::BTreeMap<_, _>, PackageRefinementRefusal>>()?
-        } else {
-            std::collections::BTreeMap::new()
-        };
         for (ordinal, row) in view.steps().iter().enumerate() {
             let source_node = row
                 .source_node
                 .as_ref()
                 .ok_or_else(|| unsupported("protocol step"))?;
             let concrete = operation(package, input, source_node)?;
-            if position_limit.is_some() {
-                let name = operation_name(package, source_node)?;
-                let declaring = model
-                    .type_identity(&concrete.owner)
-                    .ok_or_else(|| unsupported("concrete operation identity"))?;
-                let anchor = package
-                    .node_key(source_node)
-                    .ok_or_else(|| unsupported("concrete operation anchor"))?;
-                operation_identities.push(crate::contract_check::ContractOperationIdentity {
-                    declaring,
-                    name,
-                    anchor,
-                });
-            }
             let step_region = view
                 .step_region(ordinal)
                 .ok_or_else(|| unsupported("authored step source"))?;
-            let mut row_open_parameter_types = Vec::new();
             let target = match &row.target {
                 RefinementStepTarget::Operation {
                     operation: target,
@@ -750,42 +385,11 @@ impl<'a> PackageRefinement<'a> {
                     if arguments.len() != abstract_operation.parameters.len() {
                         return Err(unsupported("step argument arity"));
                     }
-                    let abstract_parameter_types = if position_limit.is_some()
-                        && arguments.iter().any(|argument| {
-                            matches!(
-                                argument,
-                                filament_contract_model::RefinementStepArgument::Open(_)
-                            )
-                        }) {
-                        let abstract_name = operation_name(package, local(target)?)?;
-                        let abstract_owner = model
-                            .type_identity(&abstract_operation.owner)
-                            .ok_or_else(|| unsupported("abstract operation owner identity"))?;
-                        let model_input = input.input();
-                        let fsl_semantics::model::operation::OperationLookup::Declared {
-                            operation,
-                            ..
-                        } = model_input.operations.resolve(
-                            model_input.types,
-                            abstract_owner,
-                            &abstract_name,
-                        )
-                        else {
-                            return Err(unsupported("abstract operation signature"));
-                        };
-                        operation
-                            .parameters()
-                            .iter()
-                            .map(|(_, parameter_type)| parameter_type.clone())
-                            .collect()
-                    } else {
-                        Vec::new()
-                    };
                     let arguments = arguments
                         .iter()
                         .zip(&abstract_operation.parameters)
                         .enumerate()
-                        .map(|(index, (argument, _))| match argument {
+                        .map(|(_, (argument, _))| match argument {
                             filament_contract_model::RefinementStepArgument::Term(term) => {
                                 Ok(Some(Expression {
                                     world,
@@ -798,11 +402,8 @@ impl<'a> PackageRefinement<'a> {
                                 }))
                             }
                             filament_contract_model::RefinementStepArgument::Open(_)
-                                if let Some(parameter_type) =
-                                    abstract_parameter_types.get(index) =>
+                                if open_arguments == OpenArgumentRows::Admit =>
                             {
-                                row_open_parameter_types
-                                    .push(lift_open_parameter_type(&lifting, parameter_type)?);
                                 Ok(None)
                             }
                             filament_contract_model::RefinementStepArgument::Open(_) => {
@@ -836,9 +437,6 @@ impl<'a> PackageRefinement<'a> {
                 class: StepClass::Operation(concrete.key.clone()),
                 target,
             });
-            if position_limit.is_some() {
-                open_parameter_types.push(row_open_parameter_types);
-            }
         }
         let (concrete_model, abstract_model) = populations
             .first()
@@ -865,20 +463,6 @@ impl<'a> PackageRefinement<'a> {
             .find(|node| node.node_id == *view.node())
             .map(|node| node.occurrences.as_slice())
             .ok_or_else(|| unsupported("refinement occurrences"))?;
-        let simulation_extents = position_limit
-            .map(|position_limit| {
-                simulation_extents(
-                    package,
-                    input,
-                    &concrete_model,
-                    &objects,
-                    &operation_identities,
-                    &open_parameter_types,
-                    position_limit,
-                )
-            })
-            .transpose()?
-            .unwrap_or_default();
         Ok(Self {
             name: view.name(),
             concrete_model,
@@ -886,9 +470,7 @@ impl<'a> PackageRefinement<'a> {
             populations,
             objects,
             steps,
-            operation_identities,
             occurrences,
-            simulation_extents,
         })
     }
 }

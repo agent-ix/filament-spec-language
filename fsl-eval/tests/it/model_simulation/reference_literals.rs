@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-1000 hyper-evaluator coverage for subject-bound reference literals.
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::Meter;
 use fsl_eval::hyper::{HyperLetters, ParameterBinding};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::CheckedHyperLetters;
 use fsl_eval::temporal::AtomReading;
-use filament_checked::model::temporal::FormulaNodeId;
 use fsl_semantics::check::{check_hyper_clauses, CheckedHyper, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, package_input};
@@ -94,7 +94,7 @@ fn a_fixed_reference_literal_is_constant_in_hyper_evaluation() {
         &evaluator_clause,
         vec![&system_a, &system_b],
     )
-        .expect("fixed references are admitted in hyper atoms");
+    .expect("fixed references are admitted in hyper atoms");
     let initial_a = system_a.initial();
     let initial_b = system_b.initial();
     assert_eq!(super::int_field(initial_a[0].state(), "a", "value"), "4");
@@ -134,12 +134,9 @@ fn a_created_reference_literal_uses_its_indexed_hyper_component() {
         let evaluator_clause = clause.evaluator_view();
         let start = world.start("reference-literal-created", &[Obj("a", 0, 0, None)]);
         let system = system(&world, vec![start], &["a", "b"], UNLIMITED);
-        let letters = CheckedHyperLetters::new(
-            &world.package,
-            &evaluator_clause,
-            vec![&system, &system],
-        )
-            .expect("a created reference with an index is admitted");
+        let letters =
+            CheckedHyperLetters::new(&world.package, &evaluator_clause, vec![&system, &system])
+                .expect("a created reference with an index is admitted");
         let initial = system.initial();
         let spawned = system
             .successors(&initial[0])

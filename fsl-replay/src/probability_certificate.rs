@@ -716,11 +716,11 @@ pub enum ExactProbabilityGraphError {
     InvalidDigitalKey,
     /// The model has no single initial state; this slice checks exactly one.
     UnsupportedInitial,
-    /// [`claim_binding`] over a subject with an empty `initial` list: the
+    /// `claim_binding` over a subject with an empty `initial` list: the
     /// instancing outcome, not an unsupported binding (FR-201 "Instancing
     /// outcomes").
     NoInitialState,
-    /// [`claim_binding`] over a subject with an initial state and no admitted
+    /// `claim_binding` over a subject with an initial state and no admitted
     /// instance: the instancing outcome, not an unsupported binding.
     NoInstance,
     /// Records of the subject type one key as two object types:

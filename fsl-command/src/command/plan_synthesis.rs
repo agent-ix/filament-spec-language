@@ -517,6 +517,7 @@ fn with_deadline<T>(cancel: &Cancel, remaining: Option<Duration>, work: impl FnO
 }
 
 /// The reported plan as the outcome document writes it.
+#[implements("FR-1012-AC-2")]
 fn render(
     package: &CheckedPackage,
     system: &ModelSystem<'_>,
@@ -588,6 +589,7 @@ fn method_failure(reason: &str) -> RunCause {
 
 /// A state as a `filament.state.snapshot/v1` object world, its values in
 /// FSpec FR-181's typed form.
+#[implements("FR-1012-AC-2")]
 fn state_document(
     system: &ModelSystem<'_>,
     scope: &fsl_semantics::check::Scope,
@@ -596,7 +598,7 @@ fn state_document(
     let mut populations = Vec::new();
     for (population, objects) in &state.state().populations {
         let mut listed = Vec::new();
-        for (key, object) in objects {
+        for (key, object) in objects.iter() {
             let mut fields = Map::new();
             for field in system.fields_of(&object.type_identity)? {
                 if let Some(value) = object.fields.get(&field.key) {
@@ -612,7 +614,7 @@ fn state_document(
                 }
             }
             listed.push(json!({
-                "key": key,
+                "key": key.as_ref(),
                 "type": declaration_identity_text(&object.type_identity)?,
                 "fields": fields,
             }));

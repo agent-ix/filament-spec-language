@@ -1393,7 +1393,7 @@ fn check_argv_refuses_each_malformed_grammar() {
     let cases: [(&[&str], &str); 11] = [
         (
             &["check", "--markdown", "spec.md"],
-            "check expects [--markdown] [--extensions <file>] [--format json] a source, or <authority> <name> <source> (--markdown requires the labels)",
+            "check expects [--markdown] [--extensions <file>] [--format json] a source, or --fences --root <path> --module-root <path> --alias <name> <artifact>...",
         ),
         (
             &["check", "--bogus", "spec.md"],
@@ -1429,11 +1429,11 @@ fn check_argv_refuses_each_malformed_grammar() {
         ),
         (
             &["check"],
-            "check expects [--markdown] [--extensions <file>] [--format json] a source, or <authority> <name> <source> (--markdown requires the labels)",
+            "check expects [--markdown] [--extensions <file>] [--format json] a source, or --fences --root <path> --module-root <path> --alias <name> <artifact>...",
         ),
         (
             &["check", "agent-ix", "doc"],
-            "check expects [--markdown] [--extensions <file>] [--format json] a source, or <authority> <name> <source> (--markdown requires the labels)",
+            "check expects [--markdown] [--extensions <file>] [--format json] a source, or --fences --root <path> --module-root <path> --alias <name> <artifact>...",
         ),
     ];
     for (arguments, message) in cases {

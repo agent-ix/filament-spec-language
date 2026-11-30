@@ -730,7 +730,7 @@ pub(super) fn write_claim_bodies(
         let scheduler = match &reads.scheduler {
             Some(SchedulerRead::Workload(workload)) => {
                 let workload_id =
-                    emitted(&workload).ok_or_else(|| EmitRefusal::UnresolvedClaimWorkload {
+                    emitted(workload).ok_or_else(|| EmitRefusal::UnresolvedClaimWorkload {
                         claim: claim.name.clone(),
                         workload: match &claim.scheduler {
                             ProbScheduler::Workload(name) => name.clone(),

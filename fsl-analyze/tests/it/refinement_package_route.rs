@@ -113,7 +113,7 @@ fn over_package<T>(
         .filter(|node| node.semantic_form.as_ref() == "refinement")
         .find_map(|node| {
             let view = AnalysisView::refinement(&bare, &node.node_id).ok()?;
-            PackageRefinement::read(view, &bare, &input)
+            PackageRefinement::read(view, &bare, &input, fsl_replay::OpenArgumentRows::Refuse)
                 .ok()
                 .filter(|read| read.name() == name)
         })

@@ -798,8 +798,8 @@ fn operation_of(node: &FormulaNode) -> Option<(&'static str, Option<IntervalKey>
     Some(match node {
         FormulaNode::Constant(true) => ("filament.op.temporal.true", None),
         FormulaNode::Constant(false) => ("filament.op.temporal.false", None),
-        FormulaNode::Holds { .. } => ("filament.op.temporal.holds", None),
-        FormulaNode::Aggregate { .. } => ("filament.op.temporal.aggregate", None),
+        FormulaNode::Holds => ("filament.op.temporal.holds", None),
+        FormulaNode::Aggregate => ("filament.op.temporal.aggregate", None),
         FormulaNode::Not(_) => ("filament.op.temporal.not", None),
         FormulaNode::And(..) => ("filament.op.temporal.and", None),
         FormulaNode::Or(..) => ("filament.op.temporal.or", None),
@@ -938,8 +938,8 @@ pub fn native_atom_operands(view: &TemporalSubjectView<'_>) -> Vec<Option<Checke
 mod tests {
     use super::{finite_window_profile, operation_of};
     use filament_checked::model::temporal::{FormulaNode, TemporalProfile};
-    use fsl_semantics::check::FormulaNode as SourceFormulaNode;
     use fsl_foundation::source::Span;
+    use fsl_semantics::check::FormulaNode as SourceFormulaNode;
 
     /// FR-516 "Window aggregate atoms": the package cross-check reads no
     /// aggregate node, so `same_formula` never takes it for a `holds` atom.

@@ -210,68 +210,17 @@ type Target = ContractSubject;
 /// "Forms").
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContractClaim {
-    claim: OccurrenceKey,
-    form: ContractForm,
-    target: Target,
+    /// The generated claim occurrence.
+    pub claim: OccurrenceKey,
+    /// The claim's form.
+    pub form: ContractForm,
+    /// The subject the form selects.
+    pub target: Target,
     /// Whether the item's operation has an implementation binding.
-    bound: bool,
+    pub bound: bool,
 }
 
 impl ContractClaim {
-    /// Build an admitted package simulation claim from its generated owner
-    /// occurrence. Ordinal zero owns the initial rule; later ordinals name
-    /// step rows in declaration order.
-    #[implements("FR-940-AC-54")]
-    pub fn package_simulation(claim: OccurrenceKey) -> Result<Self, ContractSelection> {
-        if fsl_package::occurrence_role(claim.origin().role().as_str())
-            != Some(CheckedOccurrenceRole::Generated)
-        {
-            return Err(ContractSelection::NoForm);
-        }
-        let ordinal =
-            usize::try_from(claim.origin().ordinal()).map_err(|_| ContractSelection::NoForm)?;
-        let row = ordinal.checked_sub(1);
-        Ok(Self {
-            claim,
-            form: ContractForm::Simulation,
-            target: Target::Simulation { row },
-            bound: false,
-        })
-    }
-
-    /// The declaration-owned operation-contract selection for a refinement
-    /// that cannot produce simulation proof obligations.
-    #[implements("FR-940-AC-55")]
-    pub fn not_step_simulable(claim: OccurrenceKey) -> Self {
-        Self {
-            claim,
-            form: ContractForm::Simulation,
-            target: Target::NotStepSimulable,
-            bound: false,
-        }
-    }
-
-    /// The generated operation-contract claim of a relation whose admitted
-    /// package bindings cover every execution and referenced model element.
-    #[implements("FR-940-AC-53")]
-    pub fn package_step_relation(
-        claim: OccurrenceKey,
-        bound: bool,
-    ) -> Result<Self, ContractSelection> {
-        if fsl_package::occurrence_role(claim.origin().role().as_str())
-            != Some(CheckedOccurrenceRole::Claim)
-            || !bound
-        {
-            return Err(ContractSelection::NoForm);
-        }
-        Ok(Self {
-            claim,
-            form: ContractForm::StepRelation,
-            target: Target::StepRelation,
-            bound,
-        })
-    }
-
     /// The claim's `{node, occurrence}`, the locus of every `where`.
     pub fn claim(&self) -> &OccurrenceKey {
         &self.claim
@@ -843,11 +792,16 @@ struct Evaluated {
 /// A claim's target over a concrete model system and, for a simulation
 /// item, the refinement's abstract system.
 pub struct ContractTarget<'s, 'a> {
-    claim: ContractClaim,
-    package: Option<&'s CheckedPackage>,
-    simulation: Option<&'s dyn ContractSimulationInput>,
-    concrete: &'s ModelSystem<'a>,
-    abstract_system: Option<&'s ModelSystem<'a>>,
+    /// The claim the target settles.
+    pub claim: ContractClaim,
+    /// The source package, for a source-route item.
+    pub package: Option<&'s CheckedPackage>,
+    /// The route-owned simulation input, for a simulation item.
+    pub simulation: Option<&'s dyn ContractSimulationInput>,
+    /// The concrete model system.
+    pub concrete: &'s ModelSystem<'a>,
+    /// The abstract model system of a simulation item.
+    pub abstract_system: Option<&'s ModelSystem<'a>>,
 }
 
 /// A clause outcome as a goal reading: `Ok(Some(cause))` undefined,
@@ -899,36 +853,6 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
             claim,
             package: Some(package),
             simulation: None,
-            concrete,
-            abstract_system,
-        }))
-    }
-
-    /// Build the target of an executable refinement simulation from its
-    /// route-owned typed input.
-    #[implements("FR-940-AC-54")]
-    pub fn new_simulation(
-        claim: ContractClaim,
-        simulation: &'s dyn ContractSimulationInput,
-        concrete: &'s ModelSystem<'a>,
-        abstract_system: Option<&'s ModelSystem<'a>>,
-    ) -> Result<Result<Self, ContractCheckUnsupported>, InternalFault> {
-        if let Some(reason) = claim.refusal() {
-            return Ok(Err(reason));
-        }
-        if !matches!(&claim.target, Target::Simulation { .. }) {
-            return Err(fault("simulation-input-names-simulation-claim"));
-        }
-        if !simulation.proof_eligible() {
-            return Ok(Err(ContractCheckUnsupported::NoContractLevelReading));
-        }
-        if abstract_system.is_none() {
-            return Err(fault("a-simulation-item-has-its-abstract-system"));
-        }
-        Ok(Ok(Self {
-            claim,
-            package: None,
-            simulation: Some(simulation),
             concrete,
             abstract_system,
         }))

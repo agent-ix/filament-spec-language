@@ -102,6 +102,44 @@ fn field_values(
     }
 }
 
+/// Every valuation of the declared fields of `objects`, in `(object, field)`
+/// order. With `skip_clocks`, clock fields are left out: a timed export keeps
+/// them as the clocks of its target.
+pub(crate) fn data_states(
+    graph: &CheckedGraph,
+    objects: &[ReferenceObject],
+    skip_clocks: bool,
+) -> Result<Vec<ReferenceFiniteState>, ReferenceRefusal> {
+    let mut domains = Vec::new();
+    for object in objects {
+        for package in graph
+            .selected_model_views()
+            .values()
+            .map(|view| view.domain_package())
+            .chain(graph.source_packages())
+        {
+            for record in &package.records {
+                let DomainPackageRecord::FieldMember(field) = record else {
+                    continue;
+                };
+                if last_segment(&field.owner.node) != object.type_name
+                    || (skip_clocks && field.value_type == ValueTypeRef::Clock)
+                {
+                    continue;
+                }
+                domains.push((
+                    object.id.clone(),
+                    last_segment(&field.key.node).to_owned(),
+                    field_values(package, &field.value_type)?,
+                ));
+            }
+        }
+    }
+    domains.sort_by(|left, right| (&left.0, &left.1).cmp(&(&right.0, &right.1)));
+    domains.dedup_by(|left, right| (&left.0, &left.1) == (&right.0, &right.1));
+    ReferenceFiniteState::enumerate(domains)
+}
+
 impl ReferenceModel {
     /// Reads the field domains of `objects` from the graph's packages,
     /// enumerates every valuation, and derives each listed operation's edges
@@ -113,32 +151,7 @@ impl ReferenceModel {
         initial: &[ReferenceFiniteState],
     ) -> Result<Self, ReferenceRefusal> {
         crate::validate_tiny_fragment(graph)?;
-        let mut domains = Vec::new();
-        for object in objects {
-            for package in graph
-                .selected_model_views()
-                .values()
-                .map(|view| view.domain_package())
-                .chain(graph.source_packages())
-            {
-                for record in &package.records {
-                    let DomainPackageRecord::FieldMember(field) = record else {
-                        continue;
-                    };
-                    if last_segment(&field.owner.node) != object.type_name {
-                        continue;
-                    }
-                    domains.push((
-                        object.id.clone(),
-                        last_segment(&field.key.node).to_owned(),
-                        field_values(package, &field.value_type)?,
-                    ));
-                }
-            }
-        }
-        domains.sort_by(|left, right| (&left.0, &left.1).cmp(&(&right.0, &right.1)));
-        domains.dedup_by(|left, right| (&left.0, &left.1) == (&right.0, &right.1));
-        let states = ReferenceFiniteState::enumerate(domains)?;
+        let states = data_states(graph, objects, false)?;
         if states.len() > MAX_RELATION_STATES {
             return Err(refuse(
                 "pairwise transition relation over more than 4096 valuations",
