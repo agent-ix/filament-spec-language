@@ -549,12 +549,18 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
         source_item["counterexample"]["evidence"]["type"],
         "path-set"
     );
-    assert!(
-        source_item["counterexample"]["evidence"]["paths"]
-            .as_array()
-            .is_some_and(|paths| !paths.is_empty()),
-        "{source_item}"
-    );
+    let paths = source_item["counterexample"]["evidence"]["paths"]
+        .as_array()
+        .expect("a path set");
+    assert!(!paths.is_empty(), "{source_item}");
+    let steps: Vec<&serde_json::Value> = paths
+        .iter()
+        .flat_map(|path| path.as_array().expect("a path of steps"))
+        .collect();
+    assert!(!steps.is_empty(), "{source_item}");
+    for step in steps {
+        crate::analyze_cli_support::decoded_state(&step["post_state"]);
+    }
     assert_eq!(source_item["replay"]["reproduced"], true, "{source_item}");
     assert!(
         source_item

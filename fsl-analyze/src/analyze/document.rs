@@ -5574,37 +5574,6 @@ const fn has_activation_scope(kind: Capability) -> bool {
     )
 }
 
-/// FR-621: beside each state key of a counterexample, the state it names,
-/// whose values are FSpec FR-181's typed canonical forms. A state key is the
-/// unpadded base64url spelling of the state's canonical bytes, so the state
-/// is read back from the key and nothing is recomputed.
-#[ix_trace_rs::string_edge]
-fn spell_states(value: &mut Value) {
-    use base64::Engine;
-    match value {
-        Value::Object(members) => {
-            let state = members
-                .get("key")
-                .and_then(Value::as_str)
-                .and_then(|key| {
-                    base64::engine::general_purpose::URL_SAFE_NO_PAD
-                        .decode(key)
-                        .ok()
-                })
-                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-                .filter(|state| state["type"] == "simulation-state");
-            if let Some(state) = state {
-                members.insert("state".to_owned(), state);
-            }
-            for member in members.values_mut() {
-                spell_states(member);
-            }
-        }
-        Value::Array(entries) => entries.iter_mut().for_each(spell_states),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
-    }
-}
-
 /// FSpec FR-322, FR-412, FSL FR-621: write every node id of `item` in the
 /// document-held form of the package graph the item is analyzed over,
 /// through [`held_identity::hold`]. An item over a dependency of the request
@@ -5948,12 +5917,7 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
         }
     }
     let mut spelled = None;
-    if let Some(mut counterexample) = counterexample {
-        // FSpec FR-393: a step of graph evidence names its state by `key`
-        // alone, in a closed object.
-        if counterexample["type"] != "graph-evidence" {
-            spell_states(&mut counterexample);
-        }
+    if let Some(counterexample) = counterexample {
         spelled = Some(counterexample.clone());
         if let Some(target) = target {
             item.insert(

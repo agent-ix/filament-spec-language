@@ -49,6 +49,8 @@ tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c86
 filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "e51ed2227a039b1889dddfac1fee19cbd623c791" }
 
 [dev-dependencies]
+# FSpec State keys of a counterexample are decoded to read the state.
+base64 = "0.22"
 filament-observation = { workspace = true }
 # QSL-3570's S4 regression reads the feature-gated operand rewrite counter.
 fsl-package = { path = "../fsl-package", features = ["test-support"] }
