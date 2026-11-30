@@ -23,6 +23,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-125
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/NFR-139
+    type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-621
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-361
@@ -69,12 +71,21 @@ pub struct ModelCheckRequest<'a> {
     pub max_depth: Option<usize>,           // the search horizon k
     pub max_live_instances: Option<u64>,    // FR-209: method bound
     pub workers: usize,                     // FR-101 "Workers": setting `model_check.workers`, default 1
+    pub fingerprint: Option<FingerprintOptions>, // None is exact state-key identity
+    pub spill_memory_ceiling_bytes: Option<u64>,   // None keeps frontier and seen set in memory
     pub max_store_buffer: Option<u64>,      // FR-225: method bound
     pub max_messages: Option<u64>,          // FR-225: method bound
     pub limits: ModelCheckLimits,
     pub smt_encoding: SmtEncodingLimits,    // FR-315: the SMT encoding limits, `smt_encoding.*`
     pub smt_run: SmtRunLimits,              // FR-315: the SMT solver run limits, `smt.*`
 }
+
+pub struct FingerprintOptions {
+    pub bits: FingerprintBits,
+    pub seed: FingerprintSeed,
+}
+pub enum FingerprintBits { Bits64, Bits128 }
+pub struct FingerprintSeed([u8; 32]); // request form: 64 lowercase hexadecimal digits
 
 pub enum CheckSubject<'a> {
     Model(ModelSubject<'a>),                // FR-125
@@ -123,6 +134,38 @@ The behaviour below is stated for a model subject. The subject's
 FR-120 evaluation meter budget and `ExpansionLimits` travel in the
 `ModelSubject` (FR-125).
 
+`fingerprint` is absent for exact state-key identity and is present for opt-in
+inexact exploration. The reader refuses any width other than 64 or 128 before
+constructing the subject or exploring a state. The caller supplies a 32-byte
+seed sampled uniformly and encoded as 64 lowercase
+hexadecimal digits. For each full canonical state-key byte string `k`, the
+engine computes HMAC-SHA-256 keyed by that seed and uses the first `b` output
+bits, where `b` is the selected width. Equal requests and seeds therefore
+select the same fingerprints and exploration order.
+
+Let `fingerprint_key_inputs` count every fingerprint-key input occurrence in
+the run: initial state keys and successor candidates, including repeated
+occurrences. This count `N` conservatively bounds the number `q` of distinct adaptive queries
+(`q <= N`), because candidates discovered later can depend on earlier
+fingerprints. For a uniformly sampled seed, the collision probability is
+bounded by `min(1, N(N - 1) / 2^(b + 1) + Adv^prf_HMAC-SHA-256(q,t))`, where
+the first term is the birthday bound for a uniform random function and
+`Adv^prf_HMAC-SHA-256(q,t)` is the distinguishing advantage for at most `q`
+adaptive queries and the run's work bound `t`. The bound is over seed
+selection, not a claim that an arbitrary fixed seed has a random outcome.
+Counting every occurrence keeps the reported `N` sound without requiring the
+inexact store to distinguish exact keys after a collision. This is a
+collision-risk bound, not a proof certificate.
+
+`spill_memory_ceiling_bytes` is absent for the in-memory strategy and, when
+present, is a positive caller-selected ceiling for the resident frontier and
+seen-set stores, including their indexes and buffers. The engine spills those
+stores as needed; it preserves FR-101's canonical breadth-first discovery and
+budget order when reading them back. The ceiling does not change the model,
+item, limits, successors or answer. Its `0` value is refused before
+exploration. FR-139 permits only the run-scoped scratch writes and cleanup
+specified there.
+
 `ModelCheckRefusal` holds FR-106's `AdmissionFailure` from building the
 subject's `ModelSystem`, FR-101's `NotSimulated::RequiresBound`, or
 `CaptureRead { clause, capture }` (FR-337 "Capture observation"), the
@@ -130,6 +173,21 @@ clause's checked `holds` condition reading a capture that is not keyable,
 whose unbounded values admit no finite product key. A condition that reads
 only keyable captures is decided, each obligation evaluated and keyed with
 its capture vector (FR-338 "Capture vectors and bound instances").
+
+`ModelCheckRefusal` also has `SpillStorage { store, operation, category,
+segment }` when spill storage
+creation, reading, writing, integrity checking or cleanup fails. `store` is
+`frontier` or `seen-set`; `operation` is `create`, `read`, `write`, `verify` or
+`remove`; `category` is `permission-denied`, `no-space`, `invalid-data` or
+`other`; `segment` is the run-local segment ordinal when one exists. The
+refusal contains no path or platform-specific error text. It returns before
+any terminal record or certificate is produced. It is not a model verdict.
+A positive ceiling reached when exploration cannot continue within it even
+after spilling returns `Stopped { cause: ResourceExhausted, limit:
+Some(ReachedLimit { limit: SpillMemoryBytes, value: ceiling_bytes }) }`;
+FR-127 settles it `incomplete` with setting
+`model_check.spill_memory_ceiling_bytes`. A zero or malformed ceiling is
+refused before exploration.
 
 ## Outputs
 
@@ -151,7 +209,8 @@ its capture vector (FR-338 "Capture vectors and bound instances").
   budget or cancellation stopped the run before it completed its method
   (both settle V-7, `incomplete`, FR-127). `ReachedLimit{limit: ModelCheckLimit, value: u64}` names the limit
   and its configured value. `ModelCheckLimit` is `MaxStates`, `MaxTransitions` or
-  `MaxAutomatonStates` (members of `ModelCheckLimits`), or
+  `MaxAutomatonStates` (members of `ModelCheckLimits`), `SpillMemoryBytes` for
+  `spill_memory_ceiling_bytes`, or
   `EvaluationMeter { counter }` or `MaxCandidates` (the subject's FR-120
   meter budget and `ExpansionLimits`). `counter` is the
   `filament.value.accounting/v1` counter whose next charge the evaluation
@@ -160,14 +219,38 @@ its capture vector (FR-338 "Capture vectors and bound instances").
   counter ran out. Each limit has exactly one FR-255 setting that raises it,
   which FR-127 writes in the record: `model_check.max_states`,
   `model_check.max_transitions` and `model_check.max_automaton_states` for
-  the three `ModelCheckLimits` members, `accounting.<counter>` for
+  the three `ModelCheckLimits` members, `model_check.spill_memory_ceiling_bytes`
+  for `SpillMemoryBytes`, `accounting.<counter>` for
   `EvaluationMeter { counter }` (FR-255 Behavior 9), and
   `expansion.max_candidates` for `MaxCandidates`. No limit is named by a
   setting `meter`, a bare counter name or a bare `max_candidates`.
   Cancellation has `limit: None`.
+- `FingerprintComplete { fingerprint_bits, fingerprint_seed,
+  fingerprint_key_inputs }`: the inexact search completed without finding a
+  candidate violation. It carries the selected width, exact 32-byte seed and
+  the count of all canonical-key input occurrences, including repeats. It
+  carries no proof basis or certificate and is never `Holds`. The collision
+  risk bound is calculated from these fields under the HMAC-SHA-256 PRF model
+  specified above. Its terminal-record mapping is owned by the applicable
+  FR-127/FR-169 temporal or state-graph route and the FR-968 operation-contract
+  invariant route after FSpec FR-331/FR-363 adopts the cause.
 
 Each variant carries the run's statistics: product states, product edges,
 automaton states and the depth reached.
+
+In fingerprint mode, a reproduced counterexample is returned as the ordinary
+`Violated(TemporalCounterexample)` and follows FR-128's exact replay path. A
+completed run with no candidate violation is an inexact completion carrying
+the fingerprint width, seed and `fingerprint_key_inputs`; it has no proof certificate and cannot be
+represented as `Holds`. Its settlement mapping and wire cause are intentionally
+not specified here: FSpec's closed FR-331/FR-363 vocabulary must first acquire
+the matching inexact settlement, after which FR-127 can map it. Until then,
+this completion has no terminal-record encoding.
+
+For spilled runs, a counterexample, certificate, statistics and settlement are
+byte-equal to an in-memory run with the same request, except that the optional
+fingerprint mode's inexact completion carries its seed and candidate count.
+Spilling never changes canonical order, state identity or result bytes.
 
 ## Behavior
 
@@ -620,6 +703,9 @@ outcomes, which precede every product, are the item's.
 
 - The outcome and the counterexample SHALL be functions of the subject, the
   item and the limits.
+- A fingerprint run SHALL additionally be a function of its width and seed;
+  a spilled run SHALL be a function of its memory ceiling only for whether it
+  spills, not for its discovery order or result.
 
 ## Acceptance Criteria
 
@@ -657,6 +743,9 @@ outcomes, which precede every product, are the item's.
 | FR-126-AC-30 | A TP-4 binding that ends on `max_candidates` does not end the item. Given to the engine as AC-29's test `TransitionSystem`, except that the expansion of `(1,1)` ends with FR-120's `max_candidates` stop (`ExpansionLimit::MaxCandidates`) in place of `ContractUndetermined`, `always eventually holds(mod_defined(c.versionNumber))` with no fairness constraint and no `max_depth` over the universe list `[a, b]` returns `Violated` bound to `b` with the prefix `(0,1) -upd(b)-> (0,2)` and `kind: UndefinedEvaluation{where: position 1, cause: division-by-zero}`: binding `a` expands `(0,1)` to `(1,1)` and `(0,2)`, the expansion of `(1,1)` stops, and `a` has no finding; binding `b` meets the same stop, but `(0,2)`, where `b` is undefined, was discovered by the expansion of `(0,1)` and every state shallower than depth 1 was expanded. The universe list `[b, a]` returns the same violation and does not decide `a`. | Test (TC-1085) |
 | FR-126-AC-31 | A cancellation overrides an earlier binding's outcome. Over AC-27's subject, `always eventually holds(mod_defined(c.versionNumber))` with no fairness constraint and `max_depth` 1 over `[a, b]`, with the run cancelled when binding `b` is first read, returns `Stopped{cause: Cancelled, limit: None}`, not binding `a`'s `BoundReached{depth: 1}`. | Test (TC-1085) |
 | FR-126-AC-32 | During explicit-state exploration, an expanded state's live payload is released after its successors are recorded, while the retained graph keeps the canonical identity and first-parent information needed to reconstruct states for counterexample and certificate production without expanding a state a second time. | Test |
+| FR-126-AC-33 | Across EN-1 state-key searches routed through FR-126, absence of `fingerprint` selects exact state-key identity; `fingerprint` with `bits` 64 or 128 and a 64-digit lowercase hexadecimal seed selects that width and seed; another width, a malformed seed, or `spill_memory_ceiling_bytes` 0 refuses before any state is constructed. The same request and seed produce the same candidate order and counterexample; a returned counterexample is the ordinary concrete trace and FR-128 replays it before FR-127 settles an ordinary refutation. This covers temporal clauses (including deadlock, state-graph, hyperproperty and refinement items), protocol subjects, and operation-contract invariant items routed to EN-1 for a model subject. It excludes witness-only sampling (FR-166) and operation-contract items decided by the contract checker. A run completing without a candidate violation has no certificate and no `Holds` outcome; its internal completion reports width, seed and `fingerprint_key_inputs` `N`, with collision bound `min(1, N(N - 1) / 2^(b + 1) + Adv^prf_HMAC-SHA-256(q,t))`, where `q <= N` is the number of distinct adaptive key queries and `t` is the run's work bound. Its settlement uses the inexact value/cause FSpec FR-331 and FR-363 define, not a proof basis. | Test (TC-3244) |
+| FR-126-AC-34 | Over the `Counter` subject and a `DeadlockFreedom` item with a finite, fully explored graph, the exact in-memory run and the exact run with a `spill_memory_ceiling_bytes` that forces both the frontier and seen set to spill return equal discovery order, statistics, outcome and certificate bytes; the same parity holds in fingerprint mode for an equal seed and width. A run without the ceiling creates no spill files. | Test (TC-3245) |
+| FR-126-AC-35 | A valid positive `spill_memory_ceiling_bytes` reached when spilling cannot continue returns `Stopped{ResourceExhausted, {SpillMemoryBytes, ceiling_bytes}}`, which FR-127 settles `incomplete` with `limit_reached{limit: spill_memory_bytes, setting: model_check.spill_memory_ceiling_bytes, value: ceiling_bytes}`. A zero or malformed ceiling is refused before exploration. Injected create, read, write, verify and remove failures return `ModelCheckRefusal::SpillStorage` with the affected store, operation, stable category and segment when available; no such refusal returns a model verdict or certificate. | Test (TC-3245) |
 
 ## Dependencies
 
