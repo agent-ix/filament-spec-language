@@ -65,6 +65,17 @@ fn a_partial_mean_time_lower_has_an_infinite_upper_without_a_counterpart() {
     let doc = document(request);
     assert_eq!(doc["kind"], "lower");
     assert_eq!(doc["objective"]["optimization"], "minimum");
+    let value = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(&record)).unwrap();
+    crate::provider_schema_support::assert_valid(
+        &crate::provider_schema_support::provider_definition("ProofBasis"),
+        &value["basis"],
+        "partial MeanTime value bounds",
+    );
+    crate::provider_schema_support::assert_valid(
+        &crate::provider_schema_support::provider_definition("ProbabilityCertificate"),
+        &doc,
+        "partial MeanTime lower document",
+    );
     for states in [1, 100] {
         let mut request = request.clone();
         request["limits"]["states"] = json!(states);
@@ -137,6 +148,14 @@ fn the_cap_two_mean_time_lower_replays_and_passes_a_fresh_checker() {
             "the oracle retains its checked bound clock object"
         );
         assert!(decoded[2].is_null() && decoded[3].is_null());
+        assert_eq!(
+            decoded[4][1][4][0][0][2], decoded[1],
+            "the clock receiver is the actual bound object"
+        );
+        assert_eq!(
+            decoded[4][1][2][1], doc["objective"]["timed"]["unit"],
+            "the key and objective retain the same actual unit"
+        );
         assert_eq!(row["value"], json!({"numerator":value, "denominator":"1"}));
         let ranking = doc["ranking"]
             .as_array()
@@ -159,6 +178,11 @@ fn the_cap_two_mean_time_lower_replays_and_passes_a_fresh_checker() {
         "finite lower accepted with {states} rows: {output}"
     );
     assert_eq!(output["value"], json!({"numerator":"5", "denominator":"1"}));
+    crate::provider_schema_support::assert_valid(
+        &crate::provider_schema_support::provider_definition("ProbabilityCertificate"),
+        &doc,
+        "finite maximum-side MeanTime lower document",
+    );
     let missing_ranking = mutate(&request, |doc| {
         doc.as_object_mut().unwrap().remove("ranking");
     });

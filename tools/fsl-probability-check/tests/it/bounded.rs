@@ -441,6 +441,14 @@ fn requests_for(
         };
         assert_eq!(replayed.mass(), token.mass());
         if counterexample && matches!(claim.form, fsl_semantics::check::ProbForm::MeanTime { .. }) {
+            crate::provider_schema_support::assert_valid(
+                &crate::provider_schema_support::provider_definition("ProbabilisticCounterexample"),
+                record
+                    .wire
+                    .as_ref()
+                    .expect("the native clock refutation retains its wire witness"),
+                "finite MeanTime native witness",
+            );
             for cause in [
                 filament_exact::CancelCause::Requested,
                 filament_exact::CancelCause::Deadline,
