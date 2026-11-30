@@ -12,8 +12,9 @@ type FixedState = BuildHasherDefault<DefaultHasher>;
 /// An index bucketed by a deterministic hash, with node-owned keys providing
 /// full equality checks. The index never stores canonical key bytes.
 pub struct SeenIndex {
-    buckets: HashMap<u64, usize, FixedState>,
-    collisions: Option<HashMap<u64, Vec<usize>, FixedState>>,
+    first: Option<(u64, usize)>,
+    buckets: Option<Box<HashMap<u64, usize, FixedState>>>,
+    collisions: Option<Box<HashMap<u64, Vec<usize>, FixedState>>>,
     #[cfg(feature = "test-support")]
     probe: Option<SeenSetProbe>,
 }
@@ -21,7 +22,8 @@ pub struct SeenIndex {
 impl Default for SeenIndex {
     fn default() -> Self {
         Self {
-            buckets: HashMap::with_hasher(FixedState::default()),
+            first: None,
+            buckets: None,
             collisions: None,
             #[cfg(feature = "test-support")]
             probe: CURRENT_PROBE.with(std::cell::Cell::get),
@@ -39,9 +41,20 @@ impl SeenIndex {
         mut matches: impl FnMut(usize, &K) -> bool,
     ) -> Option<usize> {
         let hash = self.hash(key);
-        let first = *self.buckets.get(&hash)?;
-        if matches(first, key) {
-            return Some(first);
+        if let Some((first_hash, first)) = self.first {
+            if first_hash == hash && matches(first, key) {
+                return Some(first);
+            }
+        }
+        if let Some(first) = self
+            .buckets
+            .as_ref()
+            .and_then(|buckets| buckets.get(&hash))
+            .copied()
+        {
+            if matches(first, key) {
+                return Some(first);
+            }
         }
         self.collisions
             .as_ref()?
@@ -56,14 +69,25 @@ impl SeenIndex {
     #[implements("FR-101-AC-20")]
     pub fn insert<K: Hash + ?Sized>(&mut self, key: &K, index: usize) {
         let hash = self.hash(key);
-        if self.buckets.contains_key(&hash) {
-            self.collisions
-                .get_or_insert_with(|| HashMap::with_hasher(FixedState::default()))
-                .entry(hash)
-                .or_default()
-                .push(index);
+        if let Some((first_hash, _)) = self.first {
+            if first_hash == hash
+                || self
+                    .buckets
+                    .as_ref()
+                    .is_some_and(|buckets| buckets.contains_key(&hash))
+            {
+                self.collisions
+                    .get_or_insert_with(|| Box::new(HashMap::with_hasher(FixedState::default())))
+                    .entry(hash)
+                    .or_default()
+                    .push(index);
+            } else {
+                self.buckets
+                    .get_or_insert_with(|| Box::new(HashMap::with_hasher(FixedState::default())))
+                    .insert(hash, index);
+            }
         } else {
-            self.buckets.insert(hash, index);
+            self.first = Some((hash, index));
         }
     }
 

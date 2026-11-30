@@ -548,11 +548,11 @@ fn symmetry_reduction_quotients_state_graph_and_marks_the_proof_reduced() {
     assert_eq!(reduced.graph.stats.nodes, 18);
     assert_eq!(plain.graph.stats.nodes, 27);
     assert_eq!(reduced.graph.stats.edges, 54);
-    assert!(reduced
-        .graph
-        .edges
-        .iter()
-        .any(|edge| edge.permutation != fsl_eval::simulation::Permutation::identity()));
+    assert!(reduced.graph.edges.iter().any(|edge| {
+        edge.permutation.as_ref().is_some_and(|permutation| {
+            permutation != &fsl_eval::simulation::Permutation::identity()
+        })
+    }));
     let StateGraphOutcome::HoldsReduced {
         reductions,
         witnesses: Some(paths),
@@ -846,7 +846,11 @@ fn edge_names(run: &StateGraphRun, node: NodeIndex) -> Vec<String> {
         .outgoing(node)
         .map(|edge: &GraphEdge| {
             operation(&ModelStep {
-                transition: edge.transition.clone(),
+                transition: run
+                    .graph
+                    .transition(edge)
+                    .expect("retained edge has an interned transition")
+                    .clone(),
                 post_state: run.graph.nodes[edge.target.index()].key.clone(),
                 delay: None,
             })

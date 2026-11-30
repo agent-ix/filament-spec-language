@@ -1456,12 +1456,15 @@ fn model_check_graph_json<'a>(view: &'a ModelCheckStateGraphView<'_>) -> ModelCh
         edges: view
             .transitions
             .iter()
-            .map(|edge| ModelCheckEdgeJson {
-                source: edge.source.index(),
-                target: edge.target.index(),
-                operation: edge.transition.operation(),
-                receiver: edge.transition.receiver(),
-                arguments: edge.transition.arguments(),
+            .map(|edge| {
+                let transition = &view.transition_identities[edge.transition];
+                ModelCheckEdgeJson {
+                    source: edge.source.index(),
+                    target: edge.target.index(),
+                    operation: transition.operation(),
+                    receiver: transition.receiver(),
+                    arguments: transition.arguments(),
+                }
             })
             .collect(),
         end,
@@ -1690,12 +1693,13 @@ fn model_check_graph_dot(writer: &mut Writer<'_>, view: &ModelCheckStateGraphVie
         })?;
     }
     for edge in &view.transitions {
+        let transition = &view.transition_identities[edge.transition];
         writer.unit(|| {
             format!(
                 "  n{} -> n{} [label=\"{}\"];\n",
                 edge.source.index(),
                 edge.target.index(),
-                dot_escape(&format!("{:?}", edge.transition))
+                dot_escape(&format!("{:?}", transition))
             )
         })?;
     }
@@ -2507,6 +2511,7 @@ mod tests {
         let view: V<'_> = View::ModelCheckStateGraph(ModelCheckStateGraphView {
             states: nodes.iter().collect(),
             transitions: Vec::new(),
+            transition_identities: &[],
             open: &open,
             end: &end,
             partial: true,

@@ -9,10 +9,11 @@
 //!    exploration. A walk only finds a witness sooner; it settles nothing.
 //! 2. **Phase 1** ([`explore`], FR-167): one canonical breadth-first
 //!    exploration of the subject's `ModelSystem`, with no property
-//!    automaton, retains every edge, labels every node with each predicate
-//!    of each item instance and marks every node it did not fully expand
-//!    open, with the reason. The deadlock-freedom item is decided on the
-//!    same exploration.
+//!    automaton, retains every edge when an item needs graph analysis. A
+//!    deadlock-only run retains the discovery-tree transitions as parent
+//!    links and counts, but does not store adjacency edges. The exploration
+//!    labels each node with each predicate and marks every node it did not
+//!    fully expand open, with the reason.
 //! 3. **Decision** ([`decide`], FR-168): one linear pass over the explored
 //!    graph per item instance, returning evidence only where open nodes
 //!    cannot change it.
@@ -37,7 +38,6 @@ use fsl_eval::simulation::model::{
     check_model_bounds, ModelSystem, NoClaimInstances, PredicateReading,
 };
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, Permutation, StateKey, SymmetryGroup};
-use fsl_foundation::selection::DefinitionRef;
 use fsl_replay::ReplayRefusal;
 use fsl_replay::{
     settle_state_graph, AppliedReduction, GraphReplayResult, GraphUndefined, IncompleteCause,
@@ -56,6 +56,7 @@ use super::check::{fault, BOUND_POSITIONS};
 use super::ModelCheckRefusal;
 use crate::analyze::EngineBounds;
 use fsl_foundation::budget::Budget;
+use fsl_foundation::selection::DefinitionRef;
 
 /// One state-graph item of a request: a checked claim. Its instances are
 /// derived from the subject's universes (FR-125 Instancing): one per key of
@@ -158,12 +159,25 @@ pub struct GraphEdge {
     /// The source node.
     pub source: NodeIndex,
     /// The FR-120 transition identity.
-    pub transition: ModelTransition,
+    pub transition: usize,
     /// The post-state's node.
     pub target: NodeIndex,
     /// The permutation that maps the concrete successor to its canonical
     /// target; the identity when symmetry is not selected.
-    pub permutation: Permutation,
+    pub permutation: Option<Permutation>,
+}
+
+/// How the breadth-first tree reached one node. Deadlock-only runs retain the
+/// transition on the tree link and omit non-tree adjacency edges.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum ParentLink {
+    /// The path can read its transition from the retained graph edge.
+    Edge(usize),
+    /// A path-only run keeps just the canonical discovery-tree step.
+    Path {
+        source: NodeIndex,
+        transition: usize,
+    },
 }
 
 /// The counts of one exploration.
@@ -186,9 +200,12 @@ pub struct GraphStats {
 pub struct ExploredStateGraph {
     /// The nodes, in FR-101 canonical discovery order.
     pub nodes: Vec<GraphNode>,
-    /// The retained edges, each node's in canonical order: transition
-    /// identity bytes, then post-state key bytes.
+    /// The retained edges, each node's in canonical order. Empty for a
+    /// deadlock-only path run, whose transition count remains in `stats`.
     pub edges: Vec<GraphEdge>,
+    /// Distinct transition identities referenced by retained edges or
+    /// path-only parent links.
+    transitions: Vec<ModelTransition>,
     /// The nodes the run did not fully expand, with the reason.
     pub open: BTreeMap<NodeIndex, OpenCause>,
     /// How the run ended.
@@ -198,7 +215,7 @@ pub struct ExploredStateGraph {
     /// Each node's outgoing edges, by index into `edges`, in canonical order.
     outgoing: Vec<Vec<usize>>,
     /// The edge that first reached each node: its breadth-first tree.
-    parent: Vec<Option<usize>>,
+    parent: Vec<Option<ParentLink>>,
     /// Each node's initial-state index; for a node that is no initial state,
     /// its tree root's.
     root: Vec<usize>,
@@ -211,6 +228,32 @@ pub struct ExploredStateGraph {
 }
 
 impl ExploredStateGraph {
+    /// The interned transition identity of a retained edge.
+    ///
+    /// Returns `None` when `edge` has an invalid transition index.
+    pub fn transition(&self, edge: &GraphEdge) -> Option<&ModelTransition> {
+        self.transitions.get(edge.transition)
+    }
+
+    /// The number of distinct transition identities held by retained edges
+    /// or path-only parent links.
+    pub fn transition_count(&self) -> usize {
+        self.transitions.len()
+    }
+
+    /// Distinct transition identities referenced by retained edges or parent
+    /// links.
+    pub fn transitions(&self) -> &[ModelTransition] {
+        &self.transitions
+    }
+
+    /// The target permutation, or identity when symmetry is trivial.
+    pub fn permutation(&self, edge: &GraphEdge) -> Permutation {
+        edge.permutation
+            .clone()
+            .unwrap_or_else(Permutation::identity)
+    }
+
     /// The retained edges out of `node`, in canonical order.
     pub fn outgoing(&self, node: NodeIndex) -> impl Iterator<Item = &GraphEdge> {
         self.outgoing

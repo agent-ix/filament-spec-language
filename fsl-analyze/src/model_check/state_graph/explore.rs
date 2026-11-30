@@ -5,7 +5,8 @@
 //! Initial states are taken in ascending state-key order, equal keys
 //! coalescing into one node, and successors in transition-identity bytes,
 //! then post-state key bytes, order (FR-101). A node is labelled when it is
-//! taken from the frontier, then expanded. Every edge is retained. A node is
+//! taken from the frontier, then expanded. Edges are retained only when an
+//! item needs graph analysis. A node is
 //! open when the run did not learn all of its outgoing edges:
 //!
 //! - `MaxDepth`: it is at the horizon and has a successor, which the run does
@@ -40,8 +41,8 @@ use fsl_eval::simulation::model::{
     guard_stop, GuardSite, GuardStop, ModelSimState, ModelSystem, TerminalClass, UndefinedContract,
 };
 use fsl_eval::simulation::{
-    ConstraintValue, ExpansionStop, InitialStateRefusal, SeenIndex, SubjectSystem, SymmetryGroup,
-    TransitionSystem,
+    ConstraintValue, ExpansionStop, InitialStateRefusal, SeenIndex, StateKey, SubjectSystem,
+    SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
 use fsl_replay::{
@@ -54,10 +55,10 @@ use fsl_replay::{
 use super::super::ample::Por;
 use super::{
     cancelled, expansion_stop, stopped, Budgets, ExploredStateGraph, GraphEdge, GraphNode,
-    GraphStats, Halt, InstanceView, NodeIndex, PredicateLabel,
+    GraphStats, Halt, InstanceView, NodeIndex, ParentLink, PredicateLabel,
 };
 use crate::model_check::check::{fault, widen, EN1_STATE_OVERHEAD_BYTES};
-use crate::model_check::initial::{admit_initial_with_indices, Refused};
+use crate::model_check::initial::{admit_initial, Refused};
 use crate::model_check::ModelCheckRefusal;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
@@ -72,8 +73,8 @@ enum Keying {
 
 /// The admitted roots and the declaration-order mapping both phases use.
 pub(super) struct Initial {
-    nodes: Vec<(Vec<u8>, usize, ModelSimState)>,
-    source_to_first: Vec<usize>,
+    nodes: Vec<(StateKey, usize, ModelSimState)>,
+    keys: Vec<StateKey>,
     pub(super) starts: Vec<ModelSimState>,
 }
 
@@ -88,8 +89,9 @@ impl Initial {
         retain_starts: bool,
         budgets: Budgets,
     ) -> Result<Result<Self, Halt>, ModelCheckRefusal> {
+        let mut keys = Vec::new();
         let mut starts = Vec::new();
-        let admitted = admit_initial_with_indices(
+        let nodes = admit_initial(
             system.initial_for_check_with_symmetry(max_states, symmetry),
             max_states,
             |_, start| {
@@ -104,16 +106,20 @@ impl Initial {
                         .map_err(Keying::Stop)?
                         .0
                 };
-                let (key, _) = system
-                    .state_key(&state, fsl_foundation::IdentityLimits::default())
+                let key = system
+                    .canonical_state_key(&state)
                     .map_err(|refused| Keying::Refused(refused.into()))?;
-                Ok((key, state))
+                keys.push(key.clone());
+                Ok((key.as_bytes().to_vec(), state))
             },
         );
-        match admitted {
-            Ok((nodes, source_to_first)) => Ok(Ok(Self {
-                nodes,
-                source_to_first,
+        match nodes {
+            Ok(nodes) => Ok(Ok(Self {
+                nodes: nodes
+                    .into_iter()
+                    .map(|(key, index, state)| (StateKey::from_canonical_bytes(key), index, state))
+                    .collect(),
+                keys,
                 starts,
             })),
             Err(Refused::OverBudget) => {
@@ -142,6 +148,7 @@ pub(super) fn empty(end: RunEnd) -> ExploredStateGraph {
     ExploredStateGraph {
         nodes: Vec::new(),
         edges: Vec::new(),
+        transitions: Vec::new(),
         open: BTreeMap::new(),
         end,
         stats: GraphStats::default(),
@@ -191,6 +198,14 @@ struct Walk {
     /// Payloads exist only until their node is expanded. The graph keeps
     /// canonical keys and parent edges for later counterexample replay.
     states: Vec<Option<ModelSimState>>,
+    /// Path-only deadlock checks keep one count per source instead of an edge
+    /// adjacency list.
+    path_only: bool,
+    /// Every admitted transition, including those omitted from a path-only
+    /// graph.
+    transitions: usize,
+    /// Transition identities shared by retained edges and parent links.
+    transition_ids: BTreeMap<Vec<u8>, Vec<usize>>,
     queue: VecDeque<usize>,
     deadlock: Option<DeadlockEvent>,
     horizon_cut: bool,
@@ -265,7 +280,7 @@ impl Walk {
         state: ModelSimState,
         key: fsl_eval::simulation::StateKey,
         depth: usize,
-        parent: Option<usize>,
+        parent: Option<ParentLink>,
         root: usize,
     ) -> usize {
         let node = self.graph.nodes.len();
@@ -289,6 +304,9 @@ impl Exploration<'_, '_, '_> {
         let mut walk = Walk {
             graph: empty(RunEnd::Completed),
             states: Vec::new(),
+            path_only: self.deadlock_freedom && self.views.iter().all(Vec::is_empty),
+            transitions: 0,
+            transition_ids: BTreeMap::new(),
             queue: VecDeque::new(),
             deadlock: None,
             horizon_cut: false,
@@ -297,29 +315,21 @@ impl Exploration<'_, '_, '_> {
         };
         let Initial {
             nodes,
-            source_to_first,
+            keys,
             starts: _,
         } = initial;
         let mut known = SeenIndex::default();
-        let mut first_to_node = vec![None; source_to_first.len()];
         for (key, index, state) in nodes {
-            let node = walk.insert(
-                state,
-                fsl_eval::simulation::StateKey::from_canonical_bytes(key),
-                0,
-                None,
-                index,
-            );
-            known.insert(walk.graph.nodes[node].key.as_bytes(), node);
-            first_to_node[index] = Some(node);
+            let node = walk.insert(state, key.clone(), 0, None, index);
+            known.insert(key.as_bytes(), node);
         }
-        let of_initial = source_to_first
+        let of_initial = keys
             .iter()
-            .map(|first| {
-                first_to_node
-                    .get(*first)
-                    .copied()
-                    .flatten()
+            .map(|key| {
+                known
+                    .find(key.as_bytes(), |index, bytes| {
+                        walk.graph.nodes[index].key.as_bytes() == bytes
+                    })
                     .map(NodeIndex)
                     .ok_or_else(|| fault("every-initial-state-has-a-node"))
             })
@@ -341,6 +351,7 @@ impl Exploration<'_, '_, '_> {
     /// Label and expand node `at`.
     #[implements(
         "FR-101-AC-1",
+        "FR-126-AC-32",
         "FR-167-AC-7",
         "FR-168-AC-11",
         "FR-168-AC-12",
@@ -488,9 +499,7 @@ impl Exploration<'_, '_, '_> {
                     Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
                 }
             };
-            let (key, _) = self
-                .system
-                .state_key(&state, fsl_foundation::IdentityLimits::default())?;
+            let key = self.system.canonical_state_key(&state)?;
             successors.push((order, key, transition, state, permutation));
         }
         successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
@@ -507,8 +516,8 @@ impl Exploration<'_, '_, '_> {
                     .find(|(_, _, candidate, _, _)| candidate == transition)
                     .is_some_and(|(_, key, _, _, _)| {
                         known
-                            .find(key, |index, key| {
-                                walk.graph.nodes[index].key.as_bytes() == key.as_slice()
+                            .find(key.as_bytes(), |index, bytes| {
+                                walk.graph.nodes[index].key.as_bytes() == bytes
                             })
                             .is_none()
                     })
@@ -527,23 +536,32 @@ impl Exploration<'_, '_, '_> {
             walk.reduced = true;
             walk.partial_order_reduced = true;
         }
-        for (_, key, transition, state, permutation) in successors {
+        for (order, key, transition, state, permutation) in successors {
             if selected
                 .as_ref()
                 .is_some_and(|chosen| !chosen.contains(&transition))
             {
                 continue;
             }
-            if walk.graph.edges.len() >= self.limits.limits.max_transitions {
+            if walk.transitions >= self.limits.limits.max_transitions {
                 return Ok(Err(stopped(
                     ModelCheckLimit::MaxTransitions,
                     widen(self.limits.limits.max_transitions),
                 )));
             }
-            let edge = walk.graph.edges.len();
-            let target = match known.find(&key, |index, key| {
-                walk.graph.nodes[index].key.as_bytes() == key.as_slice()
-            }) {
+            let edge = walk.transitions;
+            let existing_target = known.find(key.as_bytes(), |index, bytes| {
+                walk.graph.nodes[index].key.as_bytes() == bytes
+            });
+            // Path-only deadlock runs need a transition only for a state's
+            // first-discovery parent link. Do not retain distinct identities
+            // for back, self, or other non-tree edges.
+            let transition_id = if !walk.path_only || existing_target.is_none() {
+                Some(intern_transition(&mut *walk, &transition, &order))
+            } else {
+                None
+            };
+            let target = match existing_target {
                 Some(node) => node,
                 None => {
                     if walk.graph.nodes.len() >= self.limits.limits.max_states {
@@ -552,40 +570,49 @@ impl Exploration<'_, '_, '_> {
                             widen(self.limits.limits.max_states),
                         )));
                     }
-                    if let Some(halt) = self.retain_successor(key.len()) {
+                    if let Some(halt) = self.retain_successor(key.as_bytes().len()) {
                         return Ok(Err(halt));
                     }
+                    let parent = if walk.path_only {
+                        ParentLink::Path {
+                            source: NodeIndex(at),
+                            transition: transition_id.expect("new path node has a transition"),
+                        }
+                    } else {
+                        ParentLink::Edge(edge)
+                    };
                     let node = walk.insert(
                         state,
-                        fsl_eval::simulation::StateKey::from_canonical_bytes(key),
+                        key.clone(),
                         depth.saturating_add(1),
-                        Some(edge),
+                        Some(parent),
                         root,
                     );
-                    known.insert(walk.graph.nodes[node].key.as_bytes(), node);
+                    known.insert(key.as_bytes(), node);
                     node
                 }
             };
-            walk.graph.edges.push(GraphEdge {
-                source: NodeIndex(at),
-                transition,
-                target: NodeIndex(target),
-                permutation,
-            });
-            walk.graph.outgoing[at].push(edge);
+            walk.transitions += 1;
+            if !walk.path_only {
+                walk.graph.edges.push(GraphEdge {
+                    source: NodeIndex(at),
+                    transition: transition_id.expect("retained edge has a transition"),
+                    target: NodeIndex(target),
+                    permutation: (!self.symmetry.is_trivial()).then_some(permutation),
+                });
+                walk.graph.outgoing[at].push(edge);
+            }
         }
         Ok(Ok(()))
     }
 
     /// Charge a successor the expansion returned to the run's
     /// `analysis.retained_bytes` allowance before the graph stores it (FR-255
-    /// "Retained bytes"): the fixed entry overhead and its key, as the node
-    /// and the index each hold it.
+    /// "Retained bytes"): the fixed entry overhead and its key. The node and
+    /// index share the key's immutable byte allocation.
     #[implements("FR-255-AC-44")]
     fn retain_successor(&self, key_len: usize) -> Option<Halt> {
-        let bytes = widen(key_len)
-            .saturating_mul(2)
-            .saturating_add(EN1_STATE_OVERHEAD_BYTES);
+        let bytes = retained_successor_bytes(key_len);
         match self.retained.charge(Setting::AnalysisRetainedBytes, bytes) {
             Ok(()) => None,
             Err(BudgetStop::Limit(limit)) => Some(stopped(
@@ -614,7 +641,7 @@ impl Exploration<'_, '_, '_> {
             #[cfg(feature = "test-support")]
             generated_model_initial_states: self.system.generated_initial_count(),
             nodes: widen(walk.graph.nodes.len()),
-            edges: widen(walk.graph.edges.len()),
+            edges: widen(walk.transitions),
             depth: walk
                 .graph
                 .nodes
@@ -716,6 +743,29 @@ impl Exploration<'_, '_, '_> {
     }
 }
 
+fn intern_transition(walk: &mut Walk, transition: &ModelTransition, key: &[u8]) -> usize {
+    if let Some(candidates) = walk.transition_ids.get(key) {
+        if let Some(id) = candidates
+            .iter()
+            .copied()
+            .find(|id| walk.graph.transitions[*id] == *transition)
+        {
+            return id;
+        }
+    }
+    let id = walk.graph.transitions.len();
+    walk.graph.transitions.push(transition.clone());
+    walk.transition_ids
+        .entry(key.to_vec())
+        .or_default()
+        .push(id);
+    id
+}
+
+fn retained_successor_bytes(key_len: usize) -> u64 {
+    widen(key_len).saturating_add(EN1_STATE_OVERHEAD_BYTES)
+}
+
 /// The deadlock-freedom item's event at node `at`, if `at` decides it: an
 /// undefined contract conjunction, then a refused one, then the node's
 /// FR-124 class when it is terminal (ADR-018 DL-7, UE-6, V-6).
@@ -770,19 +820,41 @@ fn deadlock_certificate(
 
 impl ExploredStateGraph {
     /// The canonical breadth-first path's steps to `node`.
+    #[implements(
+        "FR-167-AC-3",
+        "FR-168-AC-1",
+        "FR-168-AC-2",
+        "FR-168-AC-5",
+        "FR-168-AC-11",
+        "FR-168-AC-12",
+        "FR-168-AC-13"
+    )]
     pub(super) fn path_to(&self, node: NodeIndex) -> Vec<ModelStep> {
         let mut steps = Vec::new();
         let mut cursor = node.0;
-        while let Some(edge) = self.parent.get(cursor).copied().flatten() {
-            let Some(edge) = self.edges.get(edge) else {
-                break;
+        while let Some(parent) = self.parent.get(cursor).and_then(Option::as_ref) {
+            let (source, transition) = match parent {
+                ParentLink::Edge(edge) => {
+                    let Some(edge) = self.edges.get(*edge) else {
+                        break;
+                    };
+                    (
+                        edge.source,
+                        self.transition(edge)
+                            .expect("retained edge has an interned transition")
+                            .clone(),
+                    )
+                }
+                ParentLink::Path { source, transition } => {
+                    (*source, self.transitions[*transition].clone())
+                }
             };
             steps.push(ModelStep {
-                transition: edge.transition.clone(),
+                transition,
                 post_state: self.nodes[cursor].key.clone(),
                 delay: None,
             });
-            cursor = edge.source.0;
+            cursor = source.0;
         }
         steps.reverse();
         steps
@@ -802,5 +874,23 @@ impl ExploredStateGraph {
     /// The initial-state index of `node`'s breadth-first tree root.
     pub(super) fn root_of(&self, node: NodeIndex) -> usize {
         self.root.get(node.0).copied().unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ix_trace_rs::trace;
+
+    use super::retained_successor_bytes;
+    use crate::model_check::check::EN1_STATE_OVERHEAD_BYTES;
+
+    #[test]
+    #[trace("FR-255-AC-44")]
+    fn retained_successor_charge_counts_shared_key_bytes_once() {
+        let key_len = 1024;
+        assert_eq!(
+            retained_successor_bytes(key_len),
+            EN1_STATE_OVERHEAD_BYTES + key_len as u64
+        );
     }
 }
