@@ -24,9 +24,10 @@ use filament_semantic_value::unit::{NominalUnitForm, NominalUnitNode};
 use fsl_foundation::Code;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::wire_id::WireGraph;
-use fsl_semantics::check::{CheckedGraph, CheckedTypeNode, CompositeForm};
+use fsl_semantics::check::{CheckedTypeNode, CompositeForm};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::value::nominal_payload::NominalPayload;
+use fsl_semantics::CheckedGraph;
 
 use crate::bounds::ReplayLimits;
 use crate::compile::{recompile_unit_with_temporal_selections, CompileUnit, CompiledPackage};

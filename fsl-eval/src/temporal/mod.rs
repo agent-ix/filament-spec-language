@@ -119,8 +119,8 @@ pub use window::{
     WindowTrace, DEFAULT_MAX_WINDOW_VALUES, MAX_WINDOW_VALUES_SETTING,
 };
 
+use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_exact::Meter;
-use fsl_semantics::check::CheckedTemporalClause;
 
 /// Evaluate `clause` on `trace` under the clause's profile (FR-327 for a
 /// closed trace, FR-328 for a prefix, FR-329 for a lasso).
@@ -226,7 +226,7 @@ pub fn evaluate_open_prefix<L: TemporalLetters>(
     engine::run(
         engine::Subject {
             fairness: &[],
-            profile: fsl_semantics::check::TemporalProfile::InfiniteTrace,
+            profile: filament_checked::model::temporal::TemporalProfile::InfiniteTrace,
             ..engine::Subject::of_clause(clause)
         },
         TemporalTrace::Finite { len },

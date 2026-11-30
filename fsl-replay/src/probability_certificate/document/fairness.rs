@@ -224,7 +224,10 @@ pub(super) fn admit(claim: &CheckedProbabilisticClaim) -> Result<(), Probability
         .ok_or(ProbabilityDocumentError::Unsupported)?;
     if claim.fairness.is_empty()
         || !matches!(claim.scheduler, ProbScheduler::Every)
-        || !fsl_eval::automaton::QualifiedBoundedMonitor::supports(formula.formula(), profile)
+        || !fsl_eval::automaton::QualifiedBoundedMonitor::supports(
+            &formula.formula().evaluator_view(),
+            fsl_semantics::evaluator::temporal_profile(profile),
+        )
         || !matches!(
             formula
                 .formula()

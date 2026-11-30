@@ -9,9 +9,10 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::{Identifier, NodeKey};
 use filament_semantic_value::catalog::InternalFault;
 
-use crate::check::{CheckedGraph, SourceOwner};
+use crate::check::SourceOwner;
 use crate::model::clock_reference::identity::DeclarationScope;
 use crate::model::clock_reference::identity::PlaceTemplate;
+use crate::CheckedGraph;
 
 /// One actual named member's original declaration, before URI normalization.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]

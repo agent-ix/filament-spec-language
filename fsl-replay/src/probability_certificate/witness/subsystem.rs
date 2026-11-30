@@ -142,7 +142,11 @@ pub(super) fn replay(
         return Err(ProbabilityWitnessError::Refused);
     }
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
-    let claims = system.input().probabilistic.claims();
+    let claims = system
+        .input()
+        .source_probabilistic
+        .ok_or(ProbabilityWitnessError::Refused)?
+        .claims();
     let member = |error| match error {
         ProbabilityDocumentError::MalformedMember(member)
         | ProbabilityDocumentError::MissingMember(member) => {

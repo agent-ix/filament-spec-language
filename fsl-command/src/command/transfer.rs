@@ -19,13 +19,13 @@ use fsl_replay::planner::{
 use fsl_replay::spine::CheckedUnit;
 use fsl_replay::{CallerLimits, Certification, CertificationPolicy, ItemLabel};
 use fsl_semantics::check::{
-    AbstractSide, CheckedGraph, CheckedRefinement, StepClass, StepTarget, TemporalClauseNode,
-    TemporalProfile,
+    AbstractSide, CheckedRefinement, StepClass, StepTarget, TemporalClauseNode, TemporalProfile,
 };
 use fsl_semantics::model::intake::PackageInput;
 use fsl_semantics::model::observation::{
     document_reference, AdmissionFailure, DocumentProvision, DocumentRef,
 };
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
@@ -804,7 +804,7 @@ fn selection_wire(selection: &DocumentSelection) -> Value {
 }
 
 fn require_selected_model(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     model: &str,
     side: &str,
 ) -> Result<()> {

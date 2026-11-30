@@ -19,7 +19,7 @@ use fsl_eval::simulation::model::{
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedTemporalClause, FormulaNodeId, PackageDeclarations};
+use fsl_semantics::check::{CheckedTemporalClause, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
 use fsl_semantics::model::observation::{
@@ -584,13 +584,16 @@ pub(crate) struct Letters {
 impl ModelLetters for Letters {
     crate::letters::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::letters::Reads {
+    fn reads(
+        &self,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
+    ) -> crate::letters::Reads {
         crate::letters::unread()
     }
 
     fn atom(
         &self,
-        _atom: FormulaNodeId,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
         _meter: &mut Meter,

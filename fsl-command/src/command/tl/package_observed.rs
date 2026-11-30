@@ -153,20 +153,20 @@ pub(super) fn observe(
     };
     let model = PackageModelInput::of(bare, run.packages, run.model_limits)
         .map_err(|refusal| not_read(&refusal))?;
-    let clause = model
-        .temporal_run_clause(
+    let (source_clause, _evaluator_clause) = model
+        .temporal_run_clause_with_source(
             claim,
             filament_semantic_value::checking::CheckingLimits::default().nodes(),
         )
         .map_err(|refusal| clause_not_read(&refusal))?;
     let selection = clause_selection(lowering, initial)?;
     match cross {
-        CrossEvaluate::Trace { .. } => trace(bare, &model, (&clause, key), run, selection),
+        CrossEvaluate::Trace { .. } => trace(bare, &model, (&source_clause, key), run, selection),
         CrossEvaluate::Initial { .. } => {
             let initial = initial.ok_or_else(|| {
                 RunCause::TlFault("an initial request reads its snapshot".to_owned())
             })?;
-            behaviours(&model, (&clause, key), run, initial, selection)
+            behaviours(&model, (&source_clause, key), run, initial, selection)
         }
     }
 }

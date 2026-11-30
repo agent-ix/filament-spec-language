@@ -21,7 +21,7 @@ use fsl_eval::value::{
     ValuePathSubject,
 };
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckCause, CheckedGraph, PackageDeclarations, SemanticCheckRefusal};
+use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::normalize::{normalize_with_meter, EffectiveView, NormalizeOutcome};
@@ -32,6 +32,7 @@ use fsl_semantics::model::observation::{
 };
 use fsl_semantics::model::refusal::{MemberPath, MemberRoot};
 use fsl_semantics::model::type_invariant::ClauseRole;
+use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value};
 
 use crate::tc235_business_meaning_runtime::{lifecycle_document_ref, lifecycle_identity};

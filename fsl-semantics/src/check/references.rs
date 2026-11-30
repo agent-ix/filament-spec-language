@@ -8,7 +8,7 @@
 //! its extent domains, and, for a frame, precondition or postcondition, the
 //! operation it is about. This module holds those references in the checked
 //! form `check` has at keying time (effective identities and population
-//! domains); [`CheckedGraph::item_elements`](super::CheckedGraph::item_elements)
+//! domains); [`FslCheckedGraph::item_elements`](super::FslCheckedGraph::item_elements)
 //! resolves them to declaration keys.
 
 use filament_checked::node::NodeKind;

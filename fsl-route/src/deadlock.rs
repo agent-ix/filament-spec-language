@@ -44,10 +44,10 @@ use filament_exact::{Origin, Role};
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::{
-    CheckedGraph, CheckedProtocol, CheckedRefinement, CheckedTerminalMember, TerminalDeclaration,
-    TerminalKeys,
+    CheckedProtocol, CheckedRefinement, CheckedTerminalMember, TerminalDeclaration, TerminalKeys,
 };
 use fsl_semantics::model::observation::DocumentRef;
+use fsl_semantics::CheckedGraph;
 
 use crate::reductions::{ObligationReductions, Reductions};
 

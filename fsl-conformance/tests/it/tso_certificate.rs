@@ -71,7 +71,7 @@ struct ZeroReward;
 impl RewardEvaluator for ZeroReward {
     fn evaluate(
         &self,
-        _graph: &fsl_semantics::check::CheckedGraph,
+        _graph: &fsl_semantics::CheckedGraph,
         _reward: &Reward,
         _arguments: Vec<Value>,
         _meter: &mut Meter,

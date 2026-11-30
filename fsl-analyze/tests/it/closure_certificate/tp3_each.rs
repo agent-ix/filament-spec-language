@@ -31,14 +31,14 @@ type Reading = fn(i64) -> Option<bool>;
 /// Letters whose atom `i` (the clause's atom order) reads `reads[i]`, and
 /// whose `when` condition, if any, reads `guard`.
 struct ValueLetters {
-    atoms: Vec<fsl_semantics::check::FormulaNodeId>,
+    atoms: Vec<filament_checked::model::temporal::FormulaNodeId>,
     reads: Vec<Reading>,
     guard: Option<Reading>,
 }
 
 impl ValueLetters {
     fn of(clause: &CheckedTemporalClause, reads: Vec<Reading>, guard: Option<Reading>) -> Self {
-        let automaton = translate(clause, 64).expect("the clause translates");
+        let automaton = translate(&clause.evaluator_view(), 64).expect("the clause translates");
         assert_eq!(automaton.atoms().len(), reads.len(), "one reading per atom");
         Self {
             atoms: automaton.atoms().to_vec(),
@@ -59,13 +59,16 @@ fn reading(read: Option<bool>) -> AtomReading {
 }
 
 impl ModelLetters for ValueLetters {
-    fn reads(&self, _atom: fsl_semantics::check::FormulaNodeId) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 
     fn atom(
         &self,
-        atom: fsl_semantics::check::FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
         _meter: &mut filament_exact::Meter,
@@ -163,8 +166,11 @@ fn walked_before_violation(
     guard: Option<Reading>,
 ) -> ClosureCertificate {
     let keys = claim.monitor_keys(object);
-    let mut monitor = Monitor::bad_prefix(translate(&claim.clause, 64).expect("translates"), 64)
-        .expect("a safety automaton");
+    let mut monitor = Monitor::bad_prefix(
+        translate(&claim.clause.evaluator_view(), 64).expect("translates"),
+        64,
+    )
+    .expect("a safety automaton");
     let when = monitor.automaton().when();
     let mut state = monitor.initial().expect("initial state");
     let mut states = Vec::new();

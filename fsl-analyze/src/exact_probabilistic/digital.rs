@@ -18,6 +18,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
+use filament_checked::model::probabilistic::DelayDistribution;
+use filament_checked::model::task::Workload;
 use filament_exact::{
     Cancel, Identifier, Integer, ObjectReference, Quantity, Rational, Value, ValueType,
 };
@@ -37,8 +39,7 @@ use fsl_replay::{
 };
 use fsl_semantics::check::{
     BinaryTemporal, BoundedMeasure, CheckedInterval, CheckedPredicate, CheckedProbabilisticClaim,
-    ClockOp, ConvexPart, DelayDistribution, Event, FormulaNode, ProbForm, ProbScheduler,
-    UnaryTemporal, Workload,
+    ClockOp, ConvexPart, Event, FormulaNode, ProbForm, ProbScheduler, UnaryTemporal,
 };
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
@@ -807,7 +808,7 @@ fn admit(
             let operation = delay.operation();
             return Err(ProductRefusal::DelayDistribution {
                 operation: system
-                    .operation_text(operation.declaring(), operation.name())
+                    .operation_text(operation.declaring().clone(), operation.name())
                     .unwrap_or_else(|| operation.name())
                     .to_owned(),
             });
@@ -3798,11 +3799,11 @@ impl<'c> Builder<'_, '_, 'c> {
 
     fn weight_of(&self, workload: &Workload, operation: &str) -> Step<Rational> {
         workload
-            .weights()
+            .operations()
             .iter()
             .find(|(weighted, _)| {
                 self.system
-                    .operation_text(weighted.declaring(), weighted.name())
+                    .operation_text(weighted.declaring().clone(), weighted.name())
                     == Some(operation)
             })
             .map(|(_, weight)| weight.clone())
@@ -3818,7 +3819,9 @@ impl<'c> Builder<'_, '_, 'c> {
             .iter()
             .find(|delay| {
                 let named = delay.operation();
-                self.system.operation_text(named.declaring(), named.name()) == Some(operation)
+                self.system
+                    .operation_text(named.declaring().clone(), named.name())
+                    == Some(operation)
             })
             .and_then(|delay| match delay.distribution() {
                 DelayDistribution::Discrete(values) => Some(values.clone()),

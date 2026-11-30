@@ -24,11 +24,10 @@ use filament_semantic_value::location::{
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics::check::{
-    AssemblyCause, AssemblyError, CheckCause, CheckedGraph, SemanticCheckRefusal,
-};
+use fsl_semantics::check::{AssemblyCause, AssemblyError, CheckCause, SemanticCheckRefusal};
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::model::clause_observation::Observation;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use crate::model_operations::{

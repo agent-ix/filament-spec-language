@@ -12,10 +12,11 @@ use filament_semantic_value::location::ExpressionOwner as Origin;
 use fsl_forms::build_unit;
 use fsl_foundation::{SourceIdentity, Span};
 use fsl_semantics::check::{
-    ApplicationTerm, AssemblyCause, BodyTerm, CheckCause, CheckedGraph, PackageDeclarations,
+    ApplicationTerm, AssemblyCause, BodyTerm, CheckCause, PackageDeclarations,
     SemanticCheckRefusal, SemanticNode,
 };
 use fsl_semantics::model::intake::SelectedModels;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use crate::model_operations::{admit_and_assemble_with_body, tc465_document};

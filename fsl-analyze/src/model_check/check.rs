@@ -84,6 +84,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::sync::Mutex;
 
+use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_exact::{Cancel, Incomplete, Meter};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
@@ -349,7 +350,7 @@ enum Item<'a> {
         letters: &'a dyn ModelLetters,
         fairness: Vec<FairnessConstraint>,
         /// Authored targets over protocol identities.
-        protocol_fairness: Vec<fsl_semantics::check::CheckedProtocolFairness>,
+        protocol_fairness: Vec<filament_checked::model::protocol::CheckedProtocolFairness>,
         /// The `holds` atom each letter atom reads: atom `i` is `atoms[i]`.
         atoms: Vec<FormulaNodeId>,
         /// The atom true where a guarded `on each` clause's `when`
@@ -414,7 +415,7 @@ impl Item<'_> {
     }
 
     /// The item's authored protocol-node targets.
-    fn protocol_fairness(&self) -> &[fsl_semantics::check::CheckedProtocolFairness] {
+    fn protocol_fairness(&self) -> &[filament_checked::model::protocol::CheckedProtocolFairness] {
         match self {
             Self::Clause {
                 protocol_fairness, ..
@@ -2423,9 +2424,10 @@ fn prepare(
             return Err(ModelCheckRefusal::FormNotDecided { form });
         }
     };
+    let evaluator_clause = clause.evaluator_view();
     let automaton = match counting {
-        Counting::Every => translate(clause, max_automaton_states),
-        Counting::ByKind => translate_counted(clause, max_automaton_states),
+        Counting::Every => translate(&evaluator_clause, max_automaton_states),
+        Counting::ByKind => translate_counted(&evaluator_clause, max_automaton_states),
     }
     .map_err(ModelCheckRefusal::Translation)?;
     if automaton.kind() == AutomatonKind::Liveness {
@@ -2446,27 +2448,28 @@ fn prepare(
     // before the run settles `Holds` (`zero_progress`), so its certificate is
     // one the checker accepts only when that search finds none.
     let monitored = form == Some(PropertyForm::Safety)
-        && invariant_atom(clause).is_none()
-        && is_safety_translated(clause);
+        && invariant_atom(&evaluator_clause).is_none()
+        && is_safety_translated(&evaluator_clause);
     let certified = (!guarded
         && form == Some(PropertyForm::ReachableInvariant)
         && clause.profile() == TemporalProfile::InfiniteTrace)
-        || (closure_shape(clause).is_some() && (!each || counting == Counting::Every))
+        || (closure_shape(&evaluator_clause).is_some() && (!each || counting == Counting::Every))
         || monitored;
     let last_read = match clause.activation() {
         Activation::Origin if bounded => clause.horizon(),
-        Activation::Origin => closure_shape(clause).map(|(_, upper, _)| upper),
+        Activation::Origin => closure_shape(&evaluator_clause).map(|(_, upper, _)| upper),
         Activation::Each { .. } => None,
     };
     let prepared = Item::Clause {
         bindings: Vec::new(),
         letters,
         fairness: clause.fairness().to_vec(),
-        protocol_fairness: clause
-            .protocol_fairness()
-            .map(|(fairness, _)| fairness.clone())
+        protocol_fairness: evaluator_clause.protocol_fairness().to_vec(),
+        atoms: automaton
+            .atoms()
+            .iter()
+            .map(|atom| FormulaNodeId::from_arena_index(atom.index()))
             .collect(),
-        atoms: automaton.atoms().to_vec(),
         when: automaton.when(),
         captured: clause.capture_site(),
         live: automaton.live(),
@@ -4111,7 +4114,7 @@ where
             let mut meter = Meter::new(self.meter);
             let reading = letters
                 .atom(
-                    *formula_atom,
+                    EvaluatorFormulaNodeId::from_arena_index(formula_atom.index()),
                     binding,
                     &self.system.atom_state(
                         node.state

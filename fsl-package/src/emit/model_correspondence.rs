@@ -10,8 +10,8 @@ use filament_contract_model::{
 use filament_exact::{EffectiveId, PathSegment};
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_semantics::check::wire_id::StructuralIds;
-use fsl_semantics::check::CheckedGraph;
 use fsl_semantics::model::view_declarations::DeclarationRef;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 use quire_canonical::{Encode, Sink, Writer};
 

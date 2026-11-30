@@ -774,8 +774,14 @@ pub(super) fn refute(request: &Refutation<'_, '_, '_>) -> Option<EngineReport> {
             Ok(bytes) => bytes,
             Err(error) => return Some(document_failure(error, request.subject)),
         };
+    let Some(source_probabilistic) = request.system.input().source_probabilistic else {
+        return Some(document_failure(
+            ProbabilityDocumentError::IdentityMismatch,
+            request.subject,
+        ));
+    };
     let checked = request.checker.reproduce_timed_chain_refutation(
-        request.system.input().probabilistic.claims(),
+        source_probabilistic.claims(),
         request.identity,
         &bytes,
         request.document_limits,

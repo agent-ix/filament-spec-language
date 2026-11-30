@@ -98,6 +98,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
+use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, Meter, ScalarLimits};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity};
@@ -136,7 +137,9 @@ use fsl_replay::{
     ReachedLimit, ReductionCause, RunStats, Step, StepSite, TemporalCounterexample, UndecidedCause,
     UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_semantics::check::{CaptureSite, CheckedTemporalClause, FormulaNodeId};
+use fsl_semantics::check::{
+    CaptureSite, CheckedTemporalClause, FormulaNodeId as SourceFormulaNodeId,
+};
 use ix_trace_rs::implements;
 use quire_canonical as canonical_api;
 use quire_canonical::{Encode, Sink, Writer};
@@ -210,9 +213,10 @@ pub(super) fn check(
             cancel,
             simulation.emit,
         ),
-        (None, Some(admitted)) => {
-            ClauseIdentity::of_admitted(&fsl_package::BarePackage::new(admitted), clause)
-        }
+        (None, Some(admitted)) => ClauseIdentity::of_admitted(
+            &fsl_package::BarePackage::new(admitted),
+            &clause.evaluator_view(),
+        ),
         (None, None) => return Err(fault("liveness-reads-a-package")),
     };
     let root_cancelled = match identity {
@@ -373,11 +377,10 @@ where
         Err(ClauseRootRefusal::Cancelled(cause)) => Some(cause),
         Err(refusal) => return Err(ModelCheckRefusal::Item(ItemRefusal::ClauseRoot(refusal))),
     };
-    let protocol_fairness: Vec<_> = clause
-        .protocol_fairness()
-        .map(|(fairness, _)| fairness.clone())
-        .collect();
-    let full_fairness = system.fairness_set_with_targets(clause.fairness(), &protocol_fairness)?;
+    let evaluator_clause = clause.evaluator_view();
+    let protocol_fairness = evaluator_clause.protocol_fairness();
+    let full_fairness =
+        system.fairness_set_with_targets(evaluator_clause.fairness(), protocol_fairness)?;
     let fairness: Vec<_> = if options.ignore_memory_constraints {
         full_fairness
             .iter()
@@ -750,9 +753,14 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         if !run.request.partial_order {
             return retained(run, product, &binding.group, None, limits);
         }
+        let source_atoms: Vec<_> = product
+            .atoms
+            .iter()
+            .map(|atom| SourceFormulaNodeId::from_arena_index(atom.index()))
+            .collect();
         let atoms = Atoms {
             letters: run.letters,
-            nodes: &product.atoms,
+            nodes: &source_atoms,
             guarded: product.automaton.borrow().when().is_some()
                 || product.captured != CaptureSite::Never,
         };
@@ -1459,7 +1467,7 @@ struct LassoSystem<'r, S: LiveSubject> {
     system: &'r S,
     letters: &'r dyn ModelLetters,
     binding: &'r ModelInstance,
-    atoms: Vec<FormulaNodeId>,
+    atoms: Vec<EvaluatorFormulaNodeId>,
     automaton: RefCell<PropertyAutomaton>,
     start: StateId,
     readings: RefCell<BTreeMap<(StateKey, bool), Reading>>,
@@ -1793,7 +1801,9 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                 AtomReading::False => {}
                 AtomReading::Undefined(cause) => {
                     reading = Some(Reading::Undefined {
-                        locus: UndefinedLocus::Atom(*atom),
+                        locus: UndefinedLocus::Atom(SourceFormulaNodeId::from_arena_index(
+                            atom.index(),
+                        )),
                         cause,
                     });
                     break;
@@ -2938,7 +2948,8 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         binding: &'r Binding,
         totals: &mut Totals,
     ) -> Result<Result<Explored<'r, S>, ModelCheckOutcome<Tr<S>>>, ModelCheckRefusal> {
-        let mut automaton = translate(self.clause, self.request.limits.max_automaton_states)
+        let evaluator_clause = self.clause.evaluator_view();
+        let mut automaton = translate(&evaluator_clause, self.request.limits.max_automaton_states)
             .map_err(LivenessRefusal::from)?;
         if automaton.kind() != AutomatonKind::Liveness {
             return Err(fault(
