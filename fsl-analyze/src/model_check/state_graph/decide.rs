@@ -222,7 +222,11 @@ impl<'g> Reader<'g> {
     fn step(&self, edge: usize) -> ModelStep {
         let edge = &self.graph.edges[edge];
         ModelStep {
-            transition: self.graph.transition(edge).clone(),
+            transition: self
+                .graph
+                .transition(edge)
+                .expect("retained edge has an interned transition")
+                .clone(),
             post_state: self.graph.nodes[edge.target.0].key.clone(),
             delay: None,
         }

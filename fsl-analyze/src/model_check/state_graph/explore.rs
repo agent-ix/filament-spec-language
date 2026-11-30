@@ -202,7 +202,7 @@ struct Walk {
     /// graph.
     transitions: usize,
     /// Transition identities shared by retained edges and parent links.
-    transition_ids: Vec<usize>,
+    transition_ids: BTreeMap<Vec<u8>, Vec<usize>>,
     queue: VecDeque<usize>,
     deadlock: Option<DeadlockEvent>,
     horizon_cut: bool,
@@ -303,7 +303,7 @@ impl Exploration<'_, '_, '_> {
             states: Vec::new(),
             path_only: self.deadlock_freedom && self.views.iter().all(Vec::is_empty),
             transitions: 0,
-            transition_ids: Vec::new(),
+            transition_ids: BTreeMap::new(),
             queue: VecDeque::new(),
             deadlock: None,
             horizon_cut: false,
@@ -526,7 +526,7 @@ impl Exploration<'_, '_, '_> {
             walk.reduced = true;
             walk.partial_order_reduced = true;
         }
-        for (_, key, transition, state, permutation) in successors {
+        for (order, key, transition, state, permutation) in successors {
             if selected
                 .as_ref()
                 .is_some_and(|chosen| !chosen.contains(&transition))
@@ -540,20 +540,17 @@ impl Exploration<'_, '_, '_> {
                 )));
             }
             let edge = walk.transitions;
-            let transition_id = match walk
-                .transition_ids
-                .binary_search_by(|id| walk.graph.transitions[*id].cmp(&transition))
-            {
-                Ok(index) => walk.transition_ids[index],
-                Err(index) => {
-                    let id = walk.graph.transitions.len();
-                    walk.graph.transitions.push(transition.clone());
-                    walk.transition_ids.insert(index, id);
-                    id
-                }
+            let existing_target = known.get(&key).copied();
+            // Path-only deadlock runs need a transition only for a state's
+            // first-discovery parent link. Do not retain distinct identities
+            // for back, self, or other non-tree edges.
+            let transition_id = if !walk.path_only || existing_target.is_none() {
+                Some(intern_transition(&mut *walk, &transition, &order))
+            } else {
+                None
             };
-            let target = match known.get(&key) {
-                Some(node) => *node,
+            let target = match existing_target {
+                Some(node) => node,
                 None => {
                     if walk.graph.nodes.len() >= self.limits.limits.max_states {
                         return Ok(Err(stopped(
@@ -567,7 +564,7 @@ impl Exploration<'_, '_, '_> {
                     let parent = if walk.path_only {
                         ParentLink::Path {
                             source: NodeIndex(at),
-                            transition: transition_id,
+                            transition: transition_id.expect("new path node has a transition"),
                         }
                     } else {
                         ParentLink::Edge(edge)
@@ -587,7 +584,7 @@ impl Exploration<'_, '_, '_> {
             if !walk.path_only {
                 walk.graph.edges.push(GraphEdge {
                     source: NodeIndex(at),
-                    transition: transition_id,
+                    transition: transition_id.expect("retained edge has a transition"),
                     target: NodeIndex(target),
                     permutation: (!self.symmetry.is_trivial()).then_some(permutation),
                 });
@@ -734,6 +731,25 @@ impl Exploration<'_, '_, '_> {
     }
 }
 
+fn intern_transition(walk: &mut Walk, transition: &ModelTransition, key: &[u8]) -> usize {
+    if let Some(candidates) = walk.transition_ids.get(key) {
+        if let Some(id) = candidates
+            .iter()
+            .copied()
+            .find(|id| walk.graph.transitions[*id] == *transition)
+        {
+            return id;
+        }
+    }
+    let id = walk.graph.transitions.len();
+    walk.graph.transitions.push(transition.clone());
+    walk.transition_ids
+        .entry(key.to_vec())
+        .or_default()
+        .push(id);
+    id
+}
+
 fn retained_successor_bytes(key_len: usize) -> u64 {
     widen(key_len).saturating_add(EN1_STATE_OVERHEAD_BYTES)
 }
@@ -810,7 +826,12 @@ impl ExploredStateGraph {
                     let Some(edge) = self.edges.get(*edge) else {
                         break;
                     };
-                    (edge.source, self.transition(edge).clone())
+                    (
+                        edge.source,
+                        self.transition(edge)
+                            .expect("retained edge has an interned transition")
+                            .clone(),
+                    )
                 }
                 ParentLink::Path { source, transition } => {
                     (*source, self.transitions[*transition].clone())

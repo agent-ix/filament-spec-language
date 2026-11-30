@@ -577,7 +577,7 @@ where
         outgoing: Vec::new(),
         initial: Vec::new(),
     };
-    let mut transition_order = Vec::<usize>::new();
+    let mut transition_ids = BTreeMap::<Vec<u8>, Vec<usize>>::new();
     let mut initial = Vec::new();
     for state in system.initial_iter() {
         let state = state.map_err(|error| RetainError::Initial(error.into()))?;
@@ -766,13 +766,8 @@ where
                 queue.push_back(id);
                 id
             };
-            let transition_id = intern_transition(
-                &mut graph,
-                &mut transition_order,
-                &transition,
-                &order,
-                identity,
-            )?;
+            let transition_id =
+                intern_transition(&mut graph, &mut transition_ids, &transition, &order)?;
             graph.outgoing[source.0].push(graph.edges.len());
             graph.edges.push(RetainedEdge {
                 source,
@@ -790,39 +785,25 @@ where
 
 fn intern_transition<S, T, F, R>(
     graph: &mut RetainedGraph<S, T, F, R>,
-    order: &mut Vec<usize>,
+    ids: &mut BTreeMap<Vec<u8>, Vec<usize>>,
     transition: &T,
     key: &[u8],
-    identity: IdentityLimits,
 ) -> Result<usize, quire_canonical::Error>
 where
     T: Clone + Eq + Encode,
 {
-    let mut low = 0;
-    let mut high = order.len();
-    while low < high {
-        let middle = low + (high - low) / 2;
-        let existing = encode(&graph.transitions[order[middle]], identity)?;
-        if existing.as_slice() < key {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-    let mut at = low;
-    while let Some(id) = order.get(at).copied() {
-        let existing = encode(&graph.transitions[id], identity)?;
-        if existing.as_slice() != key {
-            break;
-        }
-        if graph.transitions[id] == *transition {
+    if let Some(candidates) = ids.get(key) {
+        if let Some(id) = candidates
+            .iter()
+            .copied()
+            .find(|id| graph.transitions[*id] == *transition)
+        {
             return Ok(id);
         }
-        at += 1;
     }
     let id = graph.transitions.len();
     graph.transitions.push(transition.clone());
-    order.insert(at, id);
+    ids.entry(key.to_vec()).or_default().push(id);
     Ok(id)
 }
 

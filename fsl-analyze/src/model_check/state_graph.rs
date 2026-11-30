@@ -203,7 +203,8 @@ pub struct ExploredStateGraph {
     /// The retained edges, each node's in canonical order. Empty for a
     /// deadlock-only path run, whose transition count remains in `stats`.
     pub edges: Vec<GraphEdge>,
-    /// Distinct transition identities referenced by retained edges.
+    /// Distinct transition identities referenced by retained edges or
+    /// path-only parent links.
     transitions: Vec<ModelTransition>,
     /// The nodes the run did not fully expand, with the reason.
     pub open: BTreeMap<NodeIndex, OpenCause>,
@@ -228,16 +229,20 @@ pub struct ExploredStateGraph {
 
 impl ExploredStateGraph {
     /// The interned transition identity of a retained edge.
-    pub fn transition(&self, edge: &GraphEdge) -> &ModelTransition {
-        &self.transitions[edge.transition]
+    ///
+    /// Returns `None` when `edge` has an invalid transition index.
+    pub fn transition(&self, edge: &GraphEdge) -> Option<&ModelTransition> {
+        self.transitions.get(edge.transition)
     }
 
-    /// The number of distinct transition identities held by retained edges.
+    /// The number of distinct transition identities held by retained edges
+    /// or path-only parent links.
     pub fn transition_count(&self) -> usize {
         self.transitions.len()
     }
 
-    /// Distinct transition identities referenced by retained edges or parent links.
+    /// Distinct transition identities referenced by retained edges or parent
+    /// links.
     pub fn transitions(&self) -> &[ModelTransition] {
         &self.transitions
     }

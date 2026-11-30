@@ -153,12 +153,10 @@ pub(crate) fn live_components(
         }
         charge(cancel)?;
         walk.open(root.index());
-        let mut frames: Vec<(usize, usize)> = vec![(root.index(), 0)];
-        while let Some(&(vertex, position)) = frames.last() {
-            if let Some(edge) = graph.edges_from(Vertex::new(vertex)).nth(position) {
-                if let Some(frame) = frames.last_mut() {
-                    frame.1 = position.saturating_add(1);
-                }
+        let mut frames = vec![(root.index(), graph.edges_from(Vertex::new(root.index())))];
+        while let Some((vertex, edges)) = frames.last_mut() {
+            let vertex = *vertex;
+            if let Some(edge) = edges.next() {
                 if !within.contains(&edge.target) || !is_live(&edge, removed) {
                     continue;
                 }
@@ -168,12 +166,12 @@ pub(crate) fn live_components(
                 } else {
                     charge(cancel)?;
                     walk.open(target);
-                    frames.push((target, 0));
+                    frames.push((target, graph.edges_from(Vertex::new(target))));
                 }
             } else {
                 frames.pop();
-                if let Some(&(parent, _)) = frames.last() {
-                    walk.finish_child(parent, vertex);
+                if let Some((parent, _)) = frames.last() {
+                    walk.finish_child(*parent, vertex);
                 }
                 if let Some(members) = walk.pop_component(vertex) {
                     found.push(members);
