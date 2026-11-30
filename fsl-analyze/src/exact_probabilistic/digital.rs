@@ -834,22 +834,10 @@ pub(super) fn certificate_scale(
 ) -> Result<u64, ProductRefusal> {
     let form = Form::of(claim)?;
     let (base, subdivisions) = scale_of(system, timed, &form, region)?;
-    // A plain deadline form states the plain LCD (FR-920 "Keys"); the grid the
-    // walk of the other forms refines is the producer's own representative.
-    if plain_form(&form) {
+    // A plain deadline form and a window form state the plain LCD (FR-920
+    // "Keys"); the grid a window walk refines is the producer's own (`build`).
+    if plain_form(&form) || matches!(form, Form::Window { .. }) {
         return Ok(base);
-    }
-    // A window form states the plain LCD times the model clocks plus two, the
-    // statement the checker compares; its keys state the plain LCD, and the
-    // producer's own walk refines its grid further (`build`).
-    if matches!(form, Form::Window { .. }) {
-        let clocks = u64::try_from(timed.places().len())
-            .ok()
-            .and_then(|clocks| clocks.checked_add(2))
-            .ok_or_else(|| fault("window-scale-fits-u64"))?;
-        return base
-            .checked_mul(clocks)
-            .ok_or_else(|| fault("window-scale-fits-u64"));
     }
     base.checked_mul(subdivisions)
         .ok_or_else(|| fault("region-scale-fits-u64"))

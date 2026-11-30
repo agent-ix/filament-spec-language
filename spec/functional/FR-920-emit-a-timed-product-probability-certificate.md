@@ -110,7 +110,11 @@ would have refused the certificate before reading a value.
   `fraction` of the key: model clocks and obligations alike. Its
   `deadline` member is `null`: the obligations hold every clock the claim
   adds. Two keys whose residuals differ in any byte are different
-  states.
+  states. Its `objective.timed.scale` and the `scale` of every key's model
+  member SHALL be FR-204's plain least common denominator of the model's and
+  the claim's constants, with no further subdivision. Any finer grid on which
+  a side walks time between regions is that side's own: the document does not
+  state it, and the checker chooses its own from its own limits.
 - A bounded-window document SHALL hold a row for every tail-entry state of
   FR-196 "Idle tail of a timed window monitor": the region key with `tail`
   `"idle-entry"` and every other member, the unfolded residual included,

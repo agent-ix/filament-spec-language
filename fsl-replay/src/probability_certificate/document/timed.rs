@@ -158,7 +158,7 @@ pub(super) fn check(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     let grid = grid_scale(&timed, claim, route, objective.scale)?;
-    let Some((bound, watch)) = bounded_event(claim, grid, window_subdivisions(&timed)) else {
+    let Some((bound, watch)) = bounded_event(claim, grid, window_subdivisions()) else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
     // FR-920: a window monitor's document states `bounded-window` on the
@@ -2051,13 +2051,39 @@ fn deadline_event(
     Some((bound.clone(), formula.condition(operand.index())?))
 }
 
-/// The region subdivisions of a bounded formula on the region route: one
-/// per model clock, one for the claim, and one more (FR-922 interim walk).
-fn window_subdivisions(timed: &TimedSystem<'_, '_>) -> u64 {
-    u64::try_from(timed.places().len())
-        .ok()
-        .and_then(|clocks| clocks.checked_add(2))
-        .unwrap_or(u64::MAX)
+/// The live clocks, model and obligation clocks together, that the checker's
+/// window walk represents: its own capacity, the default
+/// `exact_prob.max_clocks` the producer admits a window state under (FR-922).
+/// A state above it is refused, never walked inexactly.
+const WINDOW_CLOCKS: u64 = crate::DEFAULT_EXACT_PROB_MAX_CLOCKS;
+
+/// The ticks per plain-LCD unit of the checker's own window walk (FR-922
+/// interim walk, FR-920: the grid is not stated in the document). The walk
+/// lowers every live fraction to its rank before each delay, so with `k`
+/// distinct classes, zero included, a single tick moves a clock off an
+/// integer without carrying another onto one only while `k` is below the
+/// ticks a unit; the walk refuses any undecided state with as many classes
+/// as the ticks a unit less one, and `WINDOW_CLOCKS` live clocks have at
+/// most `WINDOW_CLOCKS` classes.
+const fn window_subdivisions() -> u64 {
+    WINDOW_CLOCKS + 2
+}
+
+/// Whether `claim` is a bounded-window formula other than a plain deadline,
+/// which FR-196's window monitor reads (FR-204 "Form shapes").
+fn window_claim(claim: &CheckedProbabilisticClaim) -> bool {
+    elapsed::query(claim).is_none()
+        && !plain_deadline_form(claim)
+        && matches!(
+            &claim.form,
+            fsl_semantics::check::ProbForm::Probability {
+                event: fsl_semantics::check::Event::Formula {
+                    timed_horizon: Some(_),
+                    ..
+                },
+                ..
+            }
+        )
 }
 
 /// The checker's own reading of a checked formula node as a window formula
@@ -4077,11 +4103,15 @@ fn region_scale_parts(
             ..
         }
     ) || elapsed::query(claim).is_some();
-    let subdivisions = u64::try_from(timed.places().len())
+    let subdivisions = if window_claim(claim) {
+        Some(window_subdivisions())
+    } else {
+        u64::try_from(timed.places().len())
         .ok()
-        .and_then(|clocks| clocks.checked_add(if deadline { 1 } else { 0 }))
-        .and_then(|clocks| clocks.checked_add(1))
-        .ok_or(ProbabilityDocumentError::Unsupported)?;
+            .and_then(|clocks| clocks.checked_add(if deadline { 1 } else { 0 }))
+            .and_then(|clocks| clocks.checked_add(1))
+    }
+    .ok_or(ProbabilityDocumentError::Unsupported)?;
     let base = full_scale
         .checked_div(subdivisions)
         .filter(|base| *base > 0)
@@ -6593,15 +6623,23 @@ fn plain_deadline_form(claim: &CheckedProbabilisticClaim) -> bool {
 }
 
 /// The integer grid the checker walks: the document's `scale` refined by the
-/// checker's own region subdivisions for a plain deadline form on the region
-/// route (FR-920), the document's scale otherwise.
+/// checker's own region subdivisions for a plain deadline form or a window
+/// form on the region route (FR-920), the document's scale otherwise.
 fn grid_scale(
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
     route: TimedProbabilityRoute,
     document_scale: u64,
 ) -> Result<u64, ProbabilityDocumentError> {
-    if route != TimedProbabilityRoute::Region || !plain_deadline_form(claim) {
+    if route != TimedProbabilityRoute::Region {
+        return Ok(document_scale);
+    }
+    if window_claim(claim) {
+        return document_scale
+            .checked_mul(window_subdivisions())
+            .ok_or(ProbabilityDocumentError::Unsupported);
+    }
+    if !plain_deadline_form(claim) {
         return Ok(document_scale);
     }
     let subdivisions = u64::try_from(timed.places().len())
@@ -6672,9 +6710,12 @@ fn certificate_scale(
         .to_u64()
         .filter(|scale| *scale > 0)
         .ok_or(ProbabilityDocumentError::Unsupported)?;
-    // FR-920: a deadline form on the region route states the plain LCD scale;
-    // the checker refines it itself (`grid_scale`).
-    let subdivisions = if route == TimedProbabilityRoute::Region && !plain_deadline_form(claim) {
+    // FR-920: a deadline form and a window form on the region route state the
+    // plain LCD scale; the checker refines it itself (`grid_scale`).
+    let subdivisions = if route == TimedProbabilityRoute::Region
+        && !plain_deadline_form(claim)
+        && !window_claim(claim)
+    {
         let has_deadline = elapsed::query(claim).is_some()
             || matches!(
                 &claim.form,
@@ -6755,7 +6796,7 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
     let grid = grid_scale(&timed, claim, route, scale).map_err(from_document)?;
     let timed_watch = deadline_event(claim)
         .map(|(bound, predicate)| (bound, Watch::Deadline(predicate)))
-        .or_else(|| bounded_event(claim, grid, window_subdivisions(&timed)));
+        .or_else(|| bounded_event(claim, grid, window_subdivisions()));
     let Some((bound, watch)) = timed_watch else {
         return Err(unsupported());
     };
@@ -7299,10 +7340,11 @@ pub(in crate::probability_certificate) fn is_timed_witness_claim(
                 TimedProbabilityRoute::Digital
             };
             certificate_scale(system, &timed, claim, route)
+                .and_then(|scale| grid_scale(&timed, claim, route, scale))
                 .ok()
-                .is_some_and(|scale| {
+                .is_some_and(|grid| {
                     deadline_event(claim).is_some()
-                        || bounded_event(claim, scale, window_subdivisions(&timed)).is_some()
+                        || bounded_event(claim, grid, window_subdivisions()).is_some()
                 })
         })
 }
