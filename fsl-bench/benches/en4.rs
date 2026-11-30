@@ -18,9 +18,12 @@ fn sample(c: &mut Criterion) {
     group.measurement_time(Duration::from_secs(10));
     for epsilon in EPSILONS {
         let world = mc::service(epsilon, &fsl_cst::ParserContext::new()).expect("the model builds");
+        // The worker count does not change the fixed Okamoto sample count.
+        let samples = mc::run_sample(&world, 1)
+            .expect("the claim completes")
+            .samples;
+        group.throughput(Throughput::Elements(samples));
         for &(worker_label, workers) in &WORKER_COUNTS {
-            let work = mc::run_sample(&world, workers).expect("the claim completes");
-            group.throughput(Throughput::Elements(work.samples));
             group.bench_with_input(
                 BenchmarkId::new(epsilon.to_string(), worker_label),
                 &workers,
