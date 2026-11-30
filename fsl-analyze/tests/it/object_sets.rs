@@ -1370,9 +1370,10 @@ fn liveness_names_a_missing_universe_before_a_conflict() {
     check_route(Route::LivenessOrder, &[CONFLICT_NO_UNIVERSE]);
 }
 
-/// FR-621-AC-24: a refuted state-graph item names its instance at top level,
-/// the same binding its record holds, and a proved item names none.
-#[trace("TC-3219", "FR-621-AC-24")]
+/// A refuted state-graph item names its instance at top level, the same
+/// binding its record holds, and a proved item names none. FR-621-AC-24's
+/// disagreeing-replay case is not run here.
+#[trace("TC-3219")]
 #[test]
 fn a_state_graph_item_names_its_instance_beside_the_record() {
     let case = &INSTANCES[0];

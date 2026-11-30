@@ -5949,7 +5949,11 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
     }
     let mut spelled = None;
     if let Some(mut counterexample) = counterexample {
-        spell_states(&mut counterexample);
+        // FSpec FR-393: a step of graph evidence names its state by `key`
+        // alone, in a closed object.
+        if counterexample["type"] != "graph-evidence" {
+            spell_states(&mut counterexample);
+        }
         spelled = Some(counterexample.clone());
         if let Some(target) = target {
             item.insert(
