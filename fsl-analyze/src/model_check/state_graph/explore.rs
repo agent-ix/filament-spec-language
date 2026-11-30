@@ -298,13 +298,7 @@ impl Exploration<'_, '_, '_> {
         } = initial;
         let mut known = BTreeMap::<StateKey, usize>::new();
         for (key, index, state) in nodes {
-            let node = walk.insert(
-                state,
-                key.clone(),
-                0,
-                None,
-                index,
-            );
+            let node = walk.insert(state, key.clone(), 0, None, index);
             known.insert(key, node);
         }
         let of_initial = keys
@@ -536,7 +530,7 @@ impl Exploration<'_, '_, '_> {
                     }
                     let node = walk.insert(
                         state,
-                        fsl_eval::simulation::StateKey::from_canonical_bytes(key.clone()),
+                        key.clone(),
                         depth.saturating_add(1),
                         Some(edge),
                         root,
