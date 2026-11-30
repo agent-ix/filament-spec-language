@@ -78,7 +78,7 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
         assert_eq!(
             subject
                 .replay_on_each_witness(
-                    world.package.graph().probabilistic_model().claims(),
+                    claims,
                     item,
                     witness,
                     fsl_replay::ProbabilityDocumentLimits::for_exact(
@@ -95,7 +95,7 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
         assert_eq!(
             subject
                 .replay_on_each_witness_with_work_scope(
-                    world.package.graph().probabilistic_model().claims(),
+                    claims,
                     item,
                     witness,
                     fsl_replay::ProbabilityDocumentLimits::for_exact(
@@ -187,7 +187,7 @@ fn an_exact_eventuality_refutation_replays_through_the_subject_on_both_routes() 
         .limits;
     world.on_both_routes(|route, subject, claims| {
         assert!(
-            claims.iter().any(|claim| claim.name() == "TooLikely"),
+            claims.iter().any(|claim| claim.name == "TooLikely"),
             "{route}: the package route reads an exact eventuality claim"
         );
         let Ok(ProbabilityWitnessReplay::Reproduced(token)) =
