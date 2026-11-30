@@ -107,8 +107,10 @@ would have refused the certificate before reading a value.
   `["window",residual]`. Each obligation's `[kind,o,integer,fraction]` reads
   `integer` and `fraction` as a region clock entry does, and the obligation
   clocks are among "the state's nonzero fractional parts" that order every
-  `fraction` of the key: model clocks, the deadline clock and obligations
-  alike. Two keys whose residuals differ in any byte are different states.
+  `fraction` of the key: model clocks and obligations alike. Its
+  `deadline` member is `null`: the obligations hold every clock the claim
+  adds. Two keys whose residuals differ in any byte are different
+  states.
 - A bounded-window document SHALL hold a row for every tail-entry state of
   FR-196 "Idle tail of a timed window monitor": the region key with `tail`
   `"idle-entry"` and every other member, the unfolded residual included,

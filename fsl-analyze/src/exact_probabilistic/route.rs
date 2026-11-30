@@ -273,45 +273,31 @@ fn event_shape(formula: &CheckedTemporalFormula) -> Option<(ClaimForm, bool)> {
     }
 }
 
-/// Whether the formula, no single event, is a bounded-window formula rooted
-/// at an interval operator: its root is a timed `eventually`, `always`,
-/// `until` or `release` with an upper end, and every node is a constant, a
-/// `holds`, a Boolean connective or such an operator (FR-204 "Form shapes":
-/// an interval operator nested under another, read by FR-196's window
-/// monitor). A Boolean combination of windows at the root is no such form.
+/// Whether the root is a timed `eventually` or `always` whose operand is a
+/// timed `eventually` or `always`, nested to any depth over one `holds` atom
+/// (FR-922: a nested timed window, read by FR-196's window monitor), such as
+/// `always[0, 0] eventually[2, 2] P` or `always[0, 4] always[2, 2] P`.
 #[implements("FR-921-AC-5", "FR-204-AC-21")]
 fn nested_window(formula: &CheckedTemporalFormula) -> bool {
     let formula = formula.formula();
     let nodes = formula.nodes();
-    let bounded = |interval: &Option<CheckedInterval>| {
-        matches!(interval, Some(CheckedInterval::Timed(interval)) if interval.upper().is_some())
-    };
-    let operator = |node: &FormulaNode| match node {
-        FormulaNode::Unary {
+    let timed = |index: usize| match nodes.get(index) {
+        Some(FormulaNode::Unary {
             operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
-            interval,
-            ..
-        }
-        | FormulaNode::Binary {
-            operator: BinaryTemporal::Until | BinaryTemporal::Release,
-            interval,
-            ..
-        } => bounded(interval),
-        _ => false,
+            interval: Some(CheckedInterval::Timed(interval)),
+            operand,
+        }) if interval.upper().is_some() => Some(operand.index()),
+        _ => None,
     };
-    nodes.get(formula.root().index()).is_some_and(operator)
-        && nodes.iter().all(|node| {
-            operator(node)
-                || matches!(
-                    node,
-                    FormulaNode::Constant(_)
-                        | FormulaNode::Holds { .. }
-                        | FormulaNode::Not(_)
-                        | FormulaNode::And(..)
-                        | FormulaNode::Or(..)
-                        | FormulaNode::Implies(..)
-                )
-        })
+    let Some(mut at) = timed(formula.root().index()) else {
+        return false;
+    };
+    let mut depth = 1_usize;
+    while let Some(operand) = timed(at) {
+        at = operand;
+        depth += 1;
+    }
+    depth >= 2 && matches!(nodes.get(at), Some(FormulaNode::Holds { .. }))
 }
 
 /// A formula that is no single event: a step-bounded one reads only the

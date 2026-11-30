@@ -180,6 +180,12 @@ pub(crate) fn timed_certificate_scale(
     digital::certificate_scale(system, timed, claim, region)
 }
 
+/// Whether the claim is read by FR-196's window monitor, so that its timed
+/// document states the `bounded-window` form (FR-920).
+pub(crate) fn timed_window_form(claim: &CheckedProbabilisticClaim) -> bool {
+    digital::window_form(claim)
+}
+
 use filament_exact::{CancelCause, Rational, Value};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::automaton::AutomatonError;

@@ -997,7 +997,11 @@ fn run_timed(
                     route,
                     unit: timed.source().unit_node.clone(),
                     scale: certificate_scale,
-                    form: TimedProbabilityForm::Deadline,
+                    form: if crate::exact_probabilistic::timed_window_form(claim) {
+                        TimedProbabilityForm::BoundedWindow
+                    } else {
+                        TimedProbabilityForm::Deadline
+                    },
                     chain: None,
                 }),
                 values: certificate.values.clone(),
