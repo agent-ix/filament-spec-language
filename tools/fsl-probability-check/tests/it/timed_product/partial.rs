@@ -634,8 +634,11 @@ fn a_strict_clock_target_cannot_use_the_closed_digital_lower_route() {
         panic!("the strict dense target has an explicit bounded verdict: {settlement:?}");
     };
     assert!(
-        !matches!(record.value(), fsl_replay::TerminalValue::Proved { .. }),
-        "rounding a strict dense clock must not certify the false 2 ms minimum: {record:?}"
+        matches!(
+            record.value(),
+            fsl_replay::TerminalValue::Incomplete(_) | fsl_replay::TerminalValue::Unsupported(_)
+        ),
+        "the strict dense target retains its actual route refusal or budget: {record:?}"
     );
 }
 
