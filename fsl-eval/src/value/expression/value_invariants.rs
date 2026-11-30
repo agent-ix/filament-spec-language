@@ -9,12 +9,12 @@
 //! caller gives it. A result is the FR-107 [`Evaluation`] of the invariant.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::type_invariant::{CheckedTypeInvariant, TypeSlot};
 use filament_eval::FamilyOutcome;
 use filament_exact::{FieldValue, Incomplete, Meter, ObjectReference, Outcome, Presence, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedTypeInvariant, TypeSlot};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
     AdmittedObservations, Observation, SelfKind, ValueInvariantObservations,
@@ -452,7 +452,7 @@ fn evaluate_values(
     meter: &mut Meter,
 ) -> Result<ValueInvariantEvaluation, CallFailure> {
     let graph = package.graph();
-    let invariants = graph.type_invariants();
+    let invariants = graph.evaluator_type_invariants();
     let mut tasks: Vec<(&CheckedTypeInvariant, Pending<'_>)> = Vec::new();
     for value in values {
         for invariant in invariants
@@ -488,11 +488,7 @@ fn evaluate_values(
             meter,
             graph.evaluator_dispatch_tables(),
         )
-        .run(
-            invariant.body().evaluator_node(),
-            invariant.slots(),
-            vec![task.value],
-        )
+        .run(invariant.body(), invariant.slots(), vec![task.value])
         .map_err(CallFailure::Fault)?;
         match &evaluation.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(holds))) => {

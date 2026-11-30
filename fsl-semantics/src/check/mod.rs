@@ -1126,6 +1126,9 @@ pub struct FslCheckedGraph {
     /// FR-366: every checked type-level invariant, in declaration order of
     /// the selected models and their clauses.
     type_invariants: std::sync::Arc<Vec<CheckedTypeInvariant>>,
+    /// FR-400: source-free type-invariant values consumed by evaluators.
+    evaluator_type_invariants:
+        std::sync::Arc<Vec<filament_checked::model::type_invariant::CheckedTypeInvariant>>,
     /// FR-124: the intended terminal states of each selected model, by
     /// alias.
     terminals: std::sync::Arc<Vec<CheckedTerminal>>,
@@ -1351,6 +1354,7 @@ impl DebugWith for FslCheckedGraph {
             state_clauses,
             operation_clauses,
             type_invariants,
+            evaluator_type_invariants,
             terminals,
             timed_models,
             source_clock_members,
@@ -1492,6 +1496,7 @@ impl DebugWith for FslCheckedGraph {
             .field("state_clauses", &Seq(state_clauses, table))
             .field("operation_clauses", &Seq(operation_clauses, table))
             .field("type_invariants", &With(type_invariants, table))
+            .field("evaluator_type_invariants", &evaluator_type_invariants)
             .field("terminals", &terminals)
             .field("timed_models", &Seq(timed_models, table))
             .field("source_parameter_nodes", &source_parameter_nodes.len())
@@ -4307,6 +4312,10 @@ impl PackageDeclarations {
                 }
             }
         }
+        let evaluator_type_invariants = type_invariants
+            .iter()
+            .map(CheckedTypeInvariant::evaluator_view)
+            .collect();
         // FR-124: each `terminal` declaration, a `when` predicate checked as a
         // Boolean invariant (FR-104). A model with no declaration is checked
         // to `TerminalDeclaration::None`.
@@ -8889,6 +8898,7 @@ impl PackageDeclarations {
             state_clauses: std::sync::Arc::new(state_clauses),
             operation_clauses: std::sync::Arc::new(operation_clauses),
             type_invariants: std::sync::Arc::new(type_invariants),
+            evaluator_type_invariants: std::sync::Arc::new(evaluator_type_invariants),
             terminals: std::sync::Arc::new(terminals),
             timed_models: std::sync::Arc::new(timed_models),
             source_clock_members,
@@ -10578,6 +10588,13 @@ impl FslCheckedGraph {
     /// FR-366: every checked type-level invariant.
     pub fn type_invariants(&self) -> &[CheckedTypeInvariant] {
         &self.type_invariants
+    }
+
+    /// The source-free type-invariant values consumed by evaluator paths.
+    pub fn evaluator_type_invariants(
+        &self,
+    ) -> &[filament_checked::model::type_invariant::CheckedTypeInvariant] {
+        &self.evaluator_type_invariants
     }
 
     /// FR-124: the intended terminal states of each selected model, by alias
