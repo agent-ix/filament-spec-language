@@ -176,6 +176,18 @@ accounting, locations and identities. The document's aggregate and exit code
 SHALL include the affected item's disposition. A node absent from an
 available canonical graph remains an internal invariant failure.
 
+When a source package's complete canonical node graph has been written but
+its temporal binding rows lack a selected clock configuration, the emitter
+MAY retain that graph for result identity conversion. It SHALL retain the
+original full node order, after all rekeying, and identify the unavailable
+declaration with its original typed refusal. An item whose ids depend on
+that declaration SHALL receive that refusal; an independent item's ids
+SHALL use their original full graph indices. This retained graph authorizes
+only identity conversion: it SHALL NOT stand in for admitted package bytes
+or an `AnalysisView`, and SHALL NOT supply an engine's missing facts. A
+refusal before the complete graph is available, including its byte limit,
+leaves the graph unavailable.
+
 The same rules apply to a run call's requirement items and each planner
 step. Structural requirement selections need no graph conversion;
 document-held selections SHALL use the graph of the exact package that
