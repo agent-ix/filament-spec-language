@@ -45,6 +45,7 @@ pub(super) enum Profile {
 /// `Unsupported` outside every reward profile; the exhausted ceiling; the
 /// key owner's, accounting or expansion refusal; an undefined or refused
 /// predicate; or the cancellation cause.
+#[implements("FR-201-AC-45")]
 pub fn admit_expected_reward_subject(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -64,6 +65,7 @@ pub fn admit_expected_reward_subject(
 ///
 /// # Errors
 /// As [`admit_expected_reward_subject`].
+#[implements("FR-201-AC-45")]
 pub fn admit_expected_reward_subject_with_identity(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -218,6 +220,7 @@ impl Subject<'_, '_> {
     }
 
     /// The cyclic-MDP reading, over every scheduler.
+    #[implements("FSpec-FR-412-AC-5")]
     fn mdp(
         &self,
         scope: &mut Scope<'_>,
@@ -358,6 +361,7 @@ pub(super) struct RewardSubject {
 /// # Errors
 /// As [`admit_expected_reward_subject`].
 #[allow(clippy::too_many_arguments)]
+#[implements("FSpec-FR-412-AC-5")]
 pub(super) fn reward_subject(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,

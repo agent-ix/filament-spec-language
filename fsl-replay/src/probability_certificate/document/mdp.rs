@@ -222,7 +222,7 @@ pub(super) struct ValueBoundControl<'a, 'control> {
 /// maximal fair end component. A fair maximum takes FR-201's cyclic maximum
 /// conditions unchanged (FR-1041 "Check"), where a state of `U` may reach the
 /// target, so it has no such set.
-#[implements("FR-1041-AC-3")]
+#[implements("FR-1041-AC-3", "FSpec-FR-412-AC-5")]
 fn fair_minimum_zero_states(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -387,6 +387,7 @@ pub(super) fn member_shapes(
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+#[implements("FSpec-FR-412-AC-5")]
 fn reward_subject(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -458,6 +459,7 @@ fn reward_subject(
 }
 
 #[allow(clippy::type_complexity)]
+#[implements("FSpec-FR-412-AC-5")]
 fn subject(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -1147,6 +1149,7 @@ pub(super) fn check_with_value_bound_control<'a, 'control>(
 
 #[implements("FR-1042-AC-19")]
 #[implements("FR-201-AC-3")]
+#[implements("FSpec-FR-412-AC-5", "FR-201-AC-67")]
 fn check_with_context(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -1482,6 +1485,7 @@ fn check_with_context(
 
 /// The offered `ranking` covers exactly the named states of a partial lower,
 /// or the whole graph otherwise. Boundary ranks are zero internally.
+#[implements("FSpec-FR-412-AC-5")]
 fn offered_ranks(
     graph: &CheckerGraph,
     ranking: Vec<(ProbabilityProductKey, u64)>,
@@ -1629,6 +1633,7 @@ fn progresses(
 /// selected action at each existential state, or the first failing rule and
 /// state in key order.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+#[implements("FSpec-FR-412-AC-5")]
 fn bound_failure(
     system: &ModelSystem<'_>,
     graph: &CheckerGraph,

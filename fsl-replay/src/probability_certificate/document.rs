@@ -1674,6 +1674,7 @@ type SubjectGraph = (
 /// explored part of a partial product, those states and their successors,
 /// which only a base `partial` admits.
 #[implements("FR-203-AC-30", "FR-201-AC-66", "FR-201-AC-68")]
+#[implements("FR-1042-AC-11", "FSpec-FR-412-AC-5")]
 #[allow(clippy::too_many_arguments)]
 fn subject_graph_with_identity(
     system: &ModelSystem<'_>,
@@ -2239,6 +2240,7 @@ impl Offer<'_> {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-1042-AC-11", "FSpec-FR-412-AC-5")]
 #[implements(
     "FR-203-AC-30",
     "FR-1042-AC-19",

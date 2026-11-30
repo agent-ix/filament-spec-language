@@ -26,7 +26,7 @@ use super::proof_document::{key, proof_base, rational, subject, targets, Cx};
 /// The first `cyclic_dtmc` flag a partial product's `lower` document tries:
 /// the cyclic chain for an `eventually`, the acyclic profile for an expected
 /// reward. A cyclic reward may retry the cyclic chain profile.
-#[implements("FR-1042-AC-25")]
+#[implements("FR-1042-AC-11", "FR-1042-AC-25")]
 pub(super) fn chain_of(claim: &CheckedProbabilisticClaim) -> Option<bool> {
     match claim.form {
         ProbForm::Reach {
@@ -45,7 +45,7 @@ pub(super) fn chain_of(claim: &CheckedProbabilisticClaim) -> Option<bool> {
 /// ceiling where the explored part cannot show the document (more named
 /// states than `max_states`, a form with no partial base, or a named state
 /// the part does not reach); and as the explored part's graph build.
-#[implements("FR-1042-AC-25", "FR-1042-AC-26", "FR-203-AC-29")]
+#[implements("FR-1042-AC-11", "FR-1042-AC-25", "FR-1042-AC-26", "FR-203-AC-29")]
 pub fn partial_lower_proof_document(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,

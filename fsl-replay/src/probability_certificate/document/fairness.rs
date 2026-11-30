@@ -512,6 +512,7 @@ struct FairObligation {
 /// Independently expand a fair eventuality's concrete model graph and return
 /// every non-target state in a maximal fair end component.
 #[allow(clippy::too_many_arguments)]
+#[implements("FSpec-FR-412-AC-5")]
 pub(super) fn non_target_fair_end_component_states(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -557,7 +558,7 @@ pub(super) fn non_target_fair_end_component_states(
 /// checker graph. When `exclude_targets` is true, accepting reachability
 /// states are omitted from the recurrent set.
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-1041-AC-6")]
+#[implements("FR-1041-AC-6", "FSpec-FR-412-AC-5")]
 pub(super) fn fair_end_component_keys(
     system: &ModelSystem<'_>,
     graph: &CheckerGraph,

@@ -132,6 +132,7 @@ pub(super) fn construct(
 /// # Errors
 /// The subject's admission refusal, a named key outside the rebuilt graph,
 /// or a missing progress witness required by the ordinary MDP profile.
+#[implements("FSpec-FR-411-AC-8", "FSpec-FR-412-AC-5")]
 pub(super) fn partial_lower(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -212,6 +213,7 @@ struct Found {
     models: BTreeMap<Vec<u8>, ModelSimState>,
 }
 
+#[implements("FSpec-FR-412-AC-5")]
 fn subject(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -347,6 +349,7 @@ fn subject(
 
 /// The offered rows, in range and ascending. A partial lower completes every
 /// unnamed successor with zero; other documents name the whole stopped graph.
+#[implements("FSpec-FR-412-AC-5")]
 fn rows(
     graph: &Graph,
     certificate: &ExactProbabilityCertificate,
