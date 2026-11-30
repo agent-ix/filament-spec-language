@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-010-AC-8: stable native codes round-trip and match their documentation.
 
-use fsl_foundation::diagnostic::{catalog_category, Code};
 use filament_semantic_value::catalog::Category;
+use fsl_foundation::diagnostic::{catalog_category, Code};
 use std::collections::BTreeSet;
 
 const DOCUMENTATION: &str = include_str!("../../docs/native-error-codes.md");

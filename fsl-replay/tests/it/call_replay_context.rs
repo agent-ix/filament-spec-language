@@ -498,9 +498,7 @@ fn a_pairing_key_from_a_dropped_context_is_refused_by_a_later_run() {
 #[test]
 fn content_edits_keep_package_identity_but_receive_distinct_run_tokens() {
     let source = unit("");
-    let edited = unit(
-        "function s using v(x: Int[0, 9]): Integer pure { x + 2 }\n",
-    );
+    let edited = unit("function s using v(x: Int[0, 9]): Integer pure { x + 2 }\n");
     let first = run_q(&source);
     let second = run_q(&edited);
 
@@ -540,7 +538,10 @@ fn content_edits_keep_package_identity_but_receive_distinct_run_tokens() {
             assign(second_parameter, 9),
         )
         .expect("the edited run builds its own request");
-    assert_ne!(first_request.package.bytes(), second_request.package.bytes());
+    assert_ne!(
+        first_request.package.bytes(),
+        second_request.package.bytes()
+    );
     assert_eq!(first_request.package_id().unwrap(), first.package_id());
     assert_eq!(second_request.package_id().unwrap(), second.package_id());
     assert_eq!(first_request.byte_provision[0].2, source.as_bytes());
@@ -664,7 +665,13 @@ fn an_index_that_is_no_members_is_not_a_call_item() {
     for index in [r_index, RequestIndex::new(99)] {
         let refusal = result
             .context()
-            .request(result.context().run_token(), index, &[], &plugin(), Vec::new())
+            .request(
+                result.context().run_token(),
+                index,
+                &[],
+                &plugin(),
+                Vec::new(),
+            )
             .err()
             .expect("not a call item");
         assert_eq!(
@@ -756,7 +763,13 @@ fn not_a_call_item_comes_before_duplicate_bound_key() {
     let refusal = |index| {
         first
             .context()
-            .request(first.context().run_token(), index, &twice, &plugin(), Vec::new())
+            .request(
+                first.context().run_token(),
+                index,
+                &twice,
+                &plugin(),
+                Vec::new(),
+            )
             .err()
             .expect("refuses")
     };
@@ -767,7 +780,13 @@ fn not_a_call_item_comes_before_duplicate_bound_key() {
     assert!(matches!(
         first
             .context()
-            .request(first.context().run_token(), q_index, &twice, &plugin(), Vec::new())
+            .request(
+                first.context().run_token(),
+                q_index,
+                &twice,
+                &plugin(),
+                Vec::new()
+            )
             .err(),
         Some(PluginReplayRefusal::DuplicateBoundKey { .. })
     ));
