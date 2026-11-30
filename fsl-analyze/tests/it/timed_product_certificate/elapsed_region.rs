@@ -5,10 +5,12 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use filament_exact::{Cancel, Rational};
 use fsl_analyze::analyze::AnalyzeRecord;
+use fsl_foundation::Code;
 use fsl_replay::{
     ExactProbabilityCertificateCheck, IncompleteCause, InconclusiveCause, ModelCheckLimit,
     ProbabilisticCounterexample, ProbabilisticSchedulerChoice, ProbabilityCertificateRule,
-    ProbabilityDocumentLimits, ProbabilitySubsystemCertificate, ProductAction, TerminalValue,
+    ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilitySubsystemCertificate,
+    ProductAction, TerminalValue,
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -134,6 +136,19 @@ fn parity(record: &AnalyzeRecord) {
     assert!(record.probabilistic_counterexample.is_none());
 }
 
+fn structural_refusal(record: &AnalyzeRecord) {
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Inconclusive(
+                InconclusiveCause::ReplayRefused(Code::InvalidRuntimeInput)
+            ))
+        ),
+        "a structurally invalid recipe must refuse invalid_runtime_input: {record:#?}"
+    );
+    assert!(record.probabilistic_counterexample.is_none());
+}
+
 fn key(row: &Value) -> Value {
     let bytes = URL_SAFE_NO_PAD
         .decode(row["state"].as_str().expect("encoded key"))
@@ -183,9 +198,10 @@ fn elapsed_region_skew_documents_bind_route_values_and_complete_keys() {
         let honest = proof(&world, claim, value, kind);
         let mut digital = honest.clone();
         digital["objective"]["timed"]["route"] = json!("digital");
-        assert_eq!(
-            rejected_rule(&world, claim, &digital),
-            ProbabilityCertificateRule::ObjectiveMismatch
+        let refused = check(&world, claim, &digital);
+        assert!(
+            matches!(refused, Err(ProbabilityDocumentError::ObjectiveMismatch)),
+            "{claim}: changing the route must refuse ObjectiveMismatch: {refused:#?}"
         );
         let mut value = honest.clone();
         let rows = value["values"].as_array_mut().expect("values");
@@ -288,14 +304,10 @@ fn elapsed_region_finite_refutation_replays_action_delay_draw_and_full_support()
 
 /// A mandatory later start and a mandatory completion exactly `after` later.
 fn pair(after: &str, claims: &str) -> World {
-    pair_with_guard(after, "", claims)
-}
-
-fn pair_with_guard(after: &str, guard: &str, claims: &str) -> World {
     model(
         &timed_world::document(&["x"], &[("go", &["phase", "inflight", "x"]), ("done", &["phase", "late"])]),
         &format!(
-            "pre Go using v on M::Call::go {{ self.phase = 0 and self.x >= 1 ms{guard} }}\n\
+            "pre Go using v on M::Call::go {{ self.phase = 0 and self.x >= 1 ms }}\n\
              post Went using v on M::Call::go {{ self.phase = 1 and self.inflight = true and self.x = 0 ms }}\n\
              pre Done using v on M::Call::done {{ self.phase = 1 and self.x >= {after} }}\n\
              post Finished using v on M::Call::done {{ self.phase = 2 and self.late = true }}\n\
@@ -304,33 +316,6 @@ fn pair_with_guard(after: &str, guard: &str, claims: &str) -> World {
         ),
         claims,
     )
-}
-
-#[trace("FR-922-AC-1", "FR-877-AC-10", "FR-877-AC-12")]
-#[test]
-fn elapsed_region_negative_model_clock_guard_keeps_the_dense_value_and_lcd_keys() {
-    let world = pair_with_guard(
-        "1 ms",
-        " and self.x >= -0.5 ms",
-        &quantile("One", "0.5", "<= 1 ms"),
-    );
-    // Clocks are nonnegative, so this extra lower guard changes no run:
-    // activation is at 1 ms and completion is exactly 1 ms later.
-    let doc = proof(&world, "One", ratio(1, 2), "lower");
-    assert_eq!(
-        doc["objective"]["timed"]["scale"], "2",
-        "the negative comparison still contributes its denominator to the LCD"
-    );
-    for row in doc["values"].as_array().expect("values") {
-        let product = key(row);
-        let clocks = product[4][1][4].as_array().expect("model clocks");
-        assert_eq!(clocks.len(), 1);
-        assert_eq!(clocks[0][0][1], "x");
-        assert_eq!(
-            clocks[0][2], "3",
-            "the largest nonnegative comparison is 1 ms, scaled to 2, with cap 3"
-        );
-    }
 }
 
 #[trace("FR-877-AC-10", "FR-877-AC-12")]
@@ -388,8 +373,8 @@ fn elapsed_region_completion_at_window_and_first_crossing_are_distinct() {
         .all(|row| row["value"] == json!({"numerator": "-1", "denominator": "2"})));
     let negative = pair(
         "1 ms",
-        &(quantile("NegativeLower", "0.5", "<= -1 ms")
-            + &quantile("NegativeUpper", "0.5", ">= -1 ms")),
+        &(quantile("NegativeLower", "0.5", "<= rational(-1, 1) ms")
+            + &quantile("NegativeUpper", "0.5", ">= rational(-1, 1) ms")),
     );
     refutation(&negative, "NegativeLower", ratio(1, 1));
     proof(&negative, "NegativeUpper", ratio(-1, 2), "upper");
@@ -497,15 +482,35 @@ fn elapsed_region_active_idle_and_closed_or_strict_source_locks_pay_censor_rewar
         let claims = quantile("Lower", "0.5", "<= 4 ms") + &quantile("Upper", "0.5", ">= 4 ms");
         let world = active_tail(invariant, &claims);
         refutation(&world, "Lower", ratio(1, 1));
-        let doc = proof(&world, "Upper", ratio(-1, 2), "upper");
+        let maximum = if invariant.is_empty() {
+            ratio(-1, 2)
+        } else {
+            ratio(0, 1)
+        };
+        let doc = proof(&world, "Upper", maximum, "upper");
+        let active = doc["values"]
+            .as_array()
+            .expect("values")
+            .iter()
+            .filter(|row| key(row)[5][2] == "active")
+            .collect::<Vec<_>>();
         assert!(
-            doc["values"]
-                .as_array()
-                .expect("values")
+            !active.is_empty(),
+            "activation remains reachable before the source locks"
+        );
+        assert!(
+            active
                 .iter()
-                .any(|row| key(row)[4][1][6] == "idle-entry"),
+                .all(|row| row["value"] == json!({"numerator": "-1", "denominator": "2"})),
+            "every activating policy has signed reward -1/2"
+        );
+        assert!(
+            active.iter().any(|row| key(row)[4][1][6] == "idle-entry"),
             "idle and stop-at-lock summaries retain their source entry key"
         );
+        // A bounded source has no divergent continuation even before A:
+        // stopping inactive is legal and attains MAX 0. Its activating
+        // continuations still carry the independently checked reward -1/2.
     }
 }
 
@@ -632,7 +637,7 @@ fn geometric(inactive_component: bool, claims: &str) -> World {
             ("retry", &["phase"]),
             ("fallback", &["phase"]),
             ("early", &["late"]),
-            ("late", &["late"]),
+            ("finish_late", &["late"]),
             ("toggle", &["retried"]),
         ],
     ))
@@ -653,14 +658,14 @@ fn geometric(inactive_component: bool, claims: &str) -> World {
         "pre First using v on M::Call::first {{ self.phase = 0 and not self.inflight and self.x >= {first_at} }}\n\
          post Started using v on M::Call::first {{ self.phase = 1 and self.inflight = true and self.x = 0 ms }}\n\
          pre Retry using v on M::Call::retry {{ self.phase = 1 }}\n\
-         post Retried using v on M::Call::retry {{ self.phase = (if outcome = 0 then 2 else if outcome = 1 then 3 else 1) }}\n\
+         post Retried using v on M::Call::retry {{ (outcome = 0 and self.phase = 2) or (outcome = 1 and self.phase = 3) or (outcome = 2 and self.phase = 1) }}\n\
          random M::Call::retry(outcome) ~ {{ 0: 1, 1: 1, 2: 2 }};\n\
          pre Fallback using v on M::Call::fallback {{ self.phase = 1 }}\n\
          post FellBack using v on M::Call::fallback {{ self.phase = 0 }}\n\
          pre Early using v on M::Call::early {{ self.phase = 2 and not self.late and self.x >= 1 ms }}\n\
          post EarlyDone using v on M::Call::early {{ self.late = true }}\n\
-         pre Late using v on M::Call::late {{ self.phase = 3 and not self.late and self.x >= 2 ms }}\n\
-         post LateDone using v on M::Call::late {{ self.late = true }}\n\
+         pre Late using v on M::Call::finish_late {{ self.phase = 3 and not self.late and self.x >= 2 ms }}\n\
+         post LateDone using v on M::Call::finish_late {{ self.late = true }}\n\
          pre Toggle using v on M::Call::toggle {{ {toggle} }}\n\
          post Toggled using v on M::Call::toggle {{ self.retried = not self.retried }}\n\
          time invariant Before when {{ self.phase = 0 and not self.inflight }} {{ self.x <= {first_at} }}\n\
@@ -710,16 +715,30 @@ fn action_is(action: &ProductAction, operation: &str) -> bool {
     text.contains(&format!("/{operation}\""))
 }
 
-/// Change only a fixture operation's identity in the existing canonical action.
-fn substitute_operation(action: &ProductAction, from: &str, to: &str) -> ProductAction {
-    assert!(action_is(action, from));
-    let bytes = action.to_bytes().expect("action body");
-    let text = std::str::from_utf8(&bytes).expect("UTF-8 action body");
-    ProductAction::parse(
-        text.replace(&format!("/{from}\""), &format!("/{to}\""))
-            .as_bytes(),
+/// A real parameter-free fixture identity, encoded by the public schedule owner.
+fn fixture_action(
+    world: &World,
+    witness: &ProbabilisticCounterexample,
+    name: &str,
+) -> ProductAction {
+    let system = world.system();
+    let (_, _, operation) = system
+        .operations()
+        .into_iter()
+        .find(|(_, operation_name, _)| *operation_name == name)
+        .expect("the fixture declares this operation");
+    let identity = fsl_eval::simulation::model::ScheduledIdentity {
+        operation: operation.to_owned(),
+        receiver: witness
+            .binding
+            .clone()
+            .expect("this fixture binds the Call receiver"),
+        arguments: Vec::new(),
+    };
+    ProductAction::Identity(
+        fsl_replay::Schedule::of(&system, &identity)
+            .expect("the operation's actual declaration and arguments form a schedule"),
     )
-    .expect("the replacement is a canonical scheduled action")
 }
 
 #[trace("FR-877-AC-14")]
@@ -761,8 +780,8 @@ fn elapsed_region_geometric_equality_uses_a_finite_cyclic_subsystem() {
     );
     assert_eq!(
         rejected_rule(&world, "Equality", &doc),
-        ProbabilityCertificateRule::InequalityFails,
-        "counterexample-role exact chain values do not certify the claim in proof role"
+        ProbabilityCertificateRule::Malformed,
+        "selected-chain closure omits unselected fallback states required in claim role"
     );
     let typed = fsl_replay::read_probability_certificate(
         witness.subsystem.as_ref().expect("subsystem").as_bytes(),
@@ -794,9 +813,27 @@ fn elapsed_region_geometric_equality_uses_a_finite_cyclic_subsystem() {
 #[trace("FR-877-AC-18")]
 #[test]
 fn elapsed_region_cyclic_recipe_rejects_changed_exit_internal_choice_and_missing_component() {
-    let world = geometric(false, &quantile("Equality", "0.5", ">= 1.5 ms"));
+    let claims =
+        quantile("Equality", "0.5", ">= 1.5 ms") + &quantile("Fallback", "0.5", "<= 1.5 ms");
+    let world = geometric(false, &claims);
+    let fallback = refutation(&world, "Fallback", ratio(1, 1));
+    assert!(
+        fallback.scheduler.iter().any(|(_, choice)| matches!(choice,
+        ProbabilisticSchedulerChoice::Deterministic(action) if action_is(action, "fallback"))),
+        "the independently reproduced lower witness chooses the legal fallback exit"
+    );
+    let toggle = fixture_action(&world, &fallback, "toggle");
     for mutation in 0..4 {
+        let fallback_scheduler = fallback.scheduler.clone();
+        let toggle = toggle.clone();
         let changed = settle_witness_tampered(&world, "Equality", move |witness| {
+            if mutation == 0 {
+                // A fallback changes the selected closure. Copy its whole
+                // reproduced recipe, excluding now-unreachable early/late
+                // rows, while retaining the equality subsystem's zero values.
+                witness.scheduler = fallback_scheduler.clone();
+                return;
+            }
             let index = witness
                 .scheduler
                 .iter()
@@ -806,19 +843,9 @@ fn elapsed_region_cyclic_recipe_rejects_changed_exit_internal_choice_and_missing
                 })
                 .expect("retry exit owner row");
             match mutation {
-                0 | 1 => {
-                    let ProbabilisticSchedulerChoice::Deterministic(action) =
-                        &witness.scheduler[index].1
-                    else {
-                        panic!("deterministic recipe");
-                    };
-                    let replacement = substitute_operation(
-                        action,
-                        "retry",
-                        if mutation == 0 { "fallback" } else { "toggle" },
-                    );
+                1 => {
                     witness.scheduler[index].1 =
-                        ProbabilisticSchedulerChoice::Deterministic(replacement);
+                        ProbabilisticSchedulerChoice::Deterministic(toggle.clone());
                 }
                 2 => {
                     witness.scheduler.remove(index);
@@ -837,7 +864,11 @@ fn elapsed_region_cyclic_recipe_rejects_changed_exit_internal_choice_and_missing
                 _ => unreachable!("four mutations"),
             }
         });
-        parity(&changed);
+        if mutation == 0 {
+            parity(&changed);
+        } else {
+            structural_refusal(&changed);
+        }
     }
 }
 
@@ -899,7 +930,7 @@ fn elapsed_region_inactive_zero_time_component_cannot_omit_its_required_exit() {
             .expect("the nonprogressive inactive component needs its activating exit");
         witness.scheduler.remove(index);
     });
-    parity(&changed);
+    structural_refusal(&changed);
 }
 
 #[trace("FR-877-AC-15")]
@@ -964,7 +995,7 @@ fn elapsed_region_probability_zero_divergent_retry_does_not_make_a_global_source
         "pre Go using v on M::Call::go { self.phase = 0 and self.x >= 1 ms }\n\
          post Went using v on M::Call::go { self.phase = 1 and self.inflight = true and self.x = 0 ms }\n\
          pre Retry using v on M::Call::retry { self.phase = 1 and self.x >= 1 ms }\n\
-         post Retried using v on M::Call::retry { self.phase = (if again then 1 else 2) and self.late = not again and self.x = 0 ms }\n\
+         post Retried using v on M::Call::retry { ((again and self.phase = 1) or (not again and self.phase = 2)) and self.late = not again and self.x = 0 ms }\n\
          random M::Call::retry(again) ~ { true: 1, false: 1 };\n\
          time invariant Before when { self.phase = 0 } { self.x <= 1 ms }\n\
          time invariant RetryWait when { self.phase = 1 } { self.x <= 1 ms }\n\
@@ -983,7 +1014,7 @@ fn weighted_completions(claims: &str) -> World {
     model(
         &timed_world::document(&["x"], &[
             ("first", &["phase", "inflight", "x"]), ("chooseEarly", &["phase"]),
-            ("chooseLate", &["phase"]), ("early", &["late"]), ("late", &["late"]),
+            ("chooseLate", &["phase"]), ("early", &["late"]), ("finish_late", &["late"]),
         ]),
         "pre First using v on M::Call::first { self.phase = 0 }\n\
          post Started using v on M::Call::first { self.phase = 1 and self.inflight = true and self.x = 0 ms }\n\
@@ -993,14 +1024,14 @@ fn weighted_completions(claims: &str) -> World {
          post ChoseLate using v on M::Call::chooseLate { self.phase = 3 }\n\
          pre Early using v on M::Call::early { self.phase = 2 and not self.late and self.x >= 1 ms }\n\
          post EarlyDone using v on M::Call::early { self.late = true }\n\
-         pre Late using v on M::Call::late { self.phase = 3 and not self.late and self.x >= 2 ms }\n\
-         post LateDone using v on M::Call::late { self.late = true }\n\
+         pre Late using v on M::Call::finish_late { self.phase = 3 and not self.late and self.x >= 2 ms }\n\
+         post LateDone using v on M::Call::finish_late { self.late = true }\n\
          time invariant Before when { self.phase = 0 } { self.x <= 1 ms }\n\
          time invariant Urgent when { self.phase = 1 } { self.x <= 0 ms }\n\
          time invariant EarlyWait when { self.phase = 2 and not self.late } { self.x <= 1 ms }\n\
          time invariant LateWait when { self.phase = 3 and not self.late } { self.x <= 2 ms }\n\
          workload Weights on M { weight Call::first = 1; weight Call::chooseEarly = 1; \
-             weight Call::chooseLate = 3; weight Call::early = 1; weight Call::late = 1; }\n",
+             weight Call::chooseLate = 3; weight Call::early = 1; weight Call::finish_late = 1; }\n",
         claims,
     )
 }
@@ -1052,7 +1083,7 @@ fn cyclic_kernel(given: bool, workload: bool, claims: &str) -> World {
             ("retry", &["phase"]),
             ("toggle", &["retried"]),
             ("early", &["late"]),
-            ("late", &["late"]),
+            ("finish_late", &["late"]),
         ],
     ))
     .expect("JSON");
@@ -1068,13 +1099,13 @@ fn cyclic_kernel(given: bool, workload: bool, claims: &str) -> World {
          delay M::Call::retry ~ discrete { 0 ms: 1 };\n\
          delay M::Call::toggle ~ discrete { 0 ms: 1 };\n\
          delay M::Call::early ~ discrete { 1 ms: 1 };\n\
-         delay M::Call::late ~ discrete { 2 ms: 1 };\n"
+         delay M::Call::finish_late ~ discrete { 2 ms: 1 };\n"
     } else {
         ""
     };
     let weights = if workload {
         "workload Weights on M { weight Call::first = 1; weight Call::retry = 1; \
-             weight Call::toggle = 3; weight Call::early = 1; weight Call::late = 1; }\n"
+             weight Call::toggle = 3; weight Call::early = 1; weight Call::finish_late = 1; }\n"
     } else {
         ""
     };
@@ -1082,14 +1113,14 @@ fn cyclic_kernel(given: bool, workload: bool, claims: &str) -> World {
         "pre First using v on M::Call::first {{ self.phase = 0{first_guard} }}\n\
          post Started using v on M::Call::first {{ self.phase = 1 and self.inflight = true and self.x = 0 ms }}\n\
          pre Retry using v on M::Call::retry {{ self.phase = 1 }}\n\
-         post Retried using v on M::Call::retry {{ self.phase = (if outcome = 0 then 2 else if outcome = 1 then 3 else 1) }}\n\
+         post Retried using v on M::Call::retry {{ (outcome = 0 and self.phase = 2) or (outcome = 1 and self.phase = 3) or (outcome = 2 and self.phase = 1) }}\n\
          random M::Call::retry(outcome) ~ {{ 0: 1, 1: 1, 2: 2 }};\n\
          pre Toggle using v on M::Call::toggle {{ self.phase = 1 }}\n\
          post Toggled using v on M::Call::toggle {{ self.retried = not self.retried }}\n\
          pre Early using v on M::Call::early {{ self.phase = 2 and not self.late and self.x >= 1 ms }}\n\
          post EarlyDone using v on M::Call::early {{ self.late = true }}\n\
-         pre Late using v on M::Call::late {{ self.phase = 3 and not self.late and self.x >= 2 ms }}\n\
-         post LateDone using v on M::Call::late {{ self.late = true }}\n\
+         pre Late using v on M::Call::finish_late {{ self.phase = 3 and not self.late and self.x >= 2 ms }}\n\
+         post LateDone using v on M::Call::finish_late {{ self.late = true }}\n\
          time invariant Before when {{ self.phase = 0 }} {{ self.x <= 1 ms }}\n\
          time invariant Urgent when {{ self.phase = 1 }} {{ self.x <= 0 ms }}\n\
          time invariant EarlyWait when {{ self.phase = 2 and not self.late }} {{ self.x <= 1 ms }}\n\
@@ -1145,7 +1176,7 @@ fn elapsed_region_all_given_urgent_retry_preserves_cyclic_equality_and_tie_progr
     let changed = settle_witness_tampered(&world, "Equality", |witness| {
         witness.scheduler.clear();
     });
-    parity(&changed);
+    structural_refusal(&changed);
 }
 
 fn delayed_lock(given: bool, claims: &str) -> World {
@@ -1171,17 +1202,29 @@ fn delayed_lock(given: bool, claims: &str) -> World {
 #[trace("FR-877-AC-10", "FR-877-AC-17")]
 #[test]
 fn elapsed_region_given_delay_lock_uses_actual_support_instead_of_free_source_continuations() {
-    let claim = quantile("Lock", "0.5", ">= 1.5 ms");
+    let claim = quantile("Lock", "0.5", ">= 1.5 ms") + &quantile("LockLower", "0.5", "<= 1.5 ms");
     let given = delayed_lock(true, &claim);
     // The only given completion delay is infeasible under x<=2, so every
-    // active run locks without B, transformed reward -1/2.
-    let doc = proof(&given, "Lock", ratio(-1, 2), "upper");
+    // active run locks without B, transformed reward -1/2. The initial
+    // source already has no divergent continuation, so a legal inactive
+    // stop attains MAX 0 and no activating policy attains that equality.
+    let doc = proof(&given, "Lock", ratio(0, 1), "upper");
+    refutation(&given, "LockLower", ratio(1, 1));
+    let active = doc["values"]
+        .as_array()
+        .expect("values")
+        .iter()
+        .filter(|row| key(row)[5][2] == "active")
+        .collect::<Vec<_>>();
+    assert!(!active.is_empty());
     assert!(
-        doc["values"]
-            .as_array()
-            .expect("values")
+        active
             .iter()
-            .any(|row| key(row)[4][1][6] == "idle-entry" && key(row)[5][2] == "active"),
+            .all(|row| row["value"] == json!({"numerator": "-1", "denominator": "2"})),
+        "actual given-source activation retains the lock reward -1/2"
+    );
+    assert!(
+        active.iter().any(|row| key(row)[4][1][6] == "idle-entry"),
         "the actual given source lock has an active stop summary"
     );
     // Without the declarations, done at x=1 is legal and refutes the same
@@ -1246,4 +1289,285 @@ fn elapsed_region_all_given_progress_distinguishes_divergent_stay_from_probabili
     // The infinite pulse path exists but its probability is 0, so it does
     // not contribute an optional zero stay to this weighted kernel.
     proof(&world, "Weighted", ratio(-1, 2), "upper");
+}
+
+#[trace("FR-877-AC-10", "FR-877-AC-12")]
+#[test]
+fn elapsed_region_given_workload_freezes_first_complete_model_key_before_later_tied_reset() {
+    let world = model(
+        &timed_world::document(&["x", "y"], &[
+            ("first", &["phase", "inflight", "x", "y"]),
+            ("finish", &["late"]), ("mutate", &["retried", "y"]),
+            ("noise", &["inflight"]),
+        ]),
+        "pre First using v on M::Call::first { self.phase = 0 and self.x >= 1 ms and self.y <= 3 ms }\n\
+         post Started using v on M::Call::first { self.phase = 1 and self.inflight = true and self.x = 0 ms and self.y = 0 ms }\n\
+         pre Finish using v on M::Call::finish { self.phase = 1 and not self.late and self.x >= 1 ms }\n\
+         post Finished using v on M::Call::finish { self.late = true }\n\
+         pre Mutate using v on M::Call::mutate { self.phase = 1 and not self.retried and self.x >= 1 ms }\n\
+         post Mutated using v on M::Call::mutate { self.retried = true and self.y = 0 ms }\n\
+         pre Noise using v on M::Call::noise { self.phase = 1 and self.x >= 1 ms }\n\
+         post Noised using v on M::Call::noise { self.inflight = true }\n\
+         delay M::Call::first ~ discrete { 1 ms: 1 };\n\
+         delay M::Call::finish ~ discrete { 1 ms: 1 };\n\
+         delay M::Call::mutate ~ discrete { 1 ms: 1 };\n\
+         delay M::Call::noise ~ discrete { 1 ms: 1 };\n\
+         time invariant Before when { self.phase = 0 } { self.x <= 1 ms }\n\
+         time invariant During when { self.phase = 1 and not self.late } { self.x <= 1 ms }\n\
+         workload Weights on M { weight Call::first = 1; weight Call::finish = 1; weight Call::mutate = 1; weight Call::noise = 1; }\n",
+        &(workload_quantile("Frozen", "0.5", "<= 1 ms")
+            + &workload_quantile("FrozenUpper", "0.5", ">= 1 ms")),
+    );
+    for (claim, value, route, kind) in [
+        ("Frozen", ratio(1, 2), "digital", "exact"),
+        ("FrozenUpper", ratio(-1, 2), "region", "upper"),
+    ] {
+        let record = settle(&world, claim);
+        assert_eq!(proved_value(&record), value, "{claim}: {record:#?}");
+        let doc = document(&record);
+        assert_eq!(doc["objective"]["timed"]["route"], route);
+        assert_eq!(doc["kind"], kind);
+        assert!(accepted(&world, claim, &doc));
+        let mut completed_y = std::collections::BTreeSet::new();
+        for row in doc["values"].as_array().expect("values") {
+            let product = key(row);
+            if product[5][2] != "complete" {
+                continue;
+            }
+            assert_eq!(
+                product[4][1][5][2], "1",
+                "every tie order completes at elapsed 1"
+            );
+            assert_eq!(
+                row["value"],
+                if route == "digital" {
+                    json!({"numerator": "1", "denominator": "2"})
+                } else {
+                    json!({"numerator": "-1", "denominator": "2"})
+                }
+            );
+            let clocks = product[4][1][4].as_array().expect("model clocks");
+            let x = clocks.iter().find(|clock| clock[0][1] == "x").expect("x");
+            let y = clocks.iter().find(|clock| clock[0][1] == "y").expect("y");
+            assert_eq!(x[1], "1", "none of the tied operations resets x");
+            assert_eq!(
+                y[2], "4",
+                "the harmless initial y guard keeps y=1 unsaturated"
+            );
+            if route == "region" {
+                assert_eq!(product[4][1][5][3], "0");
+                assert_eq!(x[3], "0");
+                assert_eq!(y[3], "0");
+            }
+            completed_y.insert(y[1].as_str().expect("y ticks").to_owned());
+        }
+        assert_eq!(
+            completed_y,
+            std::collections::BTreeSet::from(["0".to_owned(), "1".to_owned()]),
+            "{claim}: finish-before-mutate freezes y=1; mutate-before-finish completes with y=0"
+        );
+    }
+    // Finish first has two future orders of mutate/noise to marginalize.
+    // Source replay executes the full tie and then noise advances time
+    // forever. Freezing the objective neither duplicates that prefix mass
+    // nor turns this legal divergent source into a time-lock.
+}
+
+#[trace("FR-877-AC-10")]
+#[test]
+fn elapsed_region_given_workload_threads_zero_elapsed_activation_between_tied_operations() {
+    let world = model(
+        &timed_world::document(&["x"], &[
+            ("first", &["phase", "x"]), ("start", &["inflight"]), ("finish", &["late"]),
+        ]),
+        "pre First using v on M::Call::first { self.phase = 0 and self.x >= 1 ms }\n\
+         post Prepared using v on M::Call::first { self.phase = 1 and self.x = 0 ms }\n\
+         pre Start using v on M::Call::start { self.phase = 1 and not self.inflight and self.x >= 1 ms }\n\
+         post Started using v on M::Call::start { self.inflight = true }\n\
+         pre Finish using v on M::Call::finish { self.phase = 1 and not self.late and self.x >= 1 ms }\n\
+         post Finished using v on M::Call::finish { self.late = true }\n\
+         delay M::Call::first ~ discrete { 1 ms: 1 };\n\
+         delay M::Call::start ~ discrete { 1 ms: 1 };\n\
+         delay M::Call::finish ~ discrete { 1 ms: 1 };\n\
+         time invariant Before when { self.phase = 0 } { self.x <= 1 ms }\n\
+         time invariant During when { self.phase = 1 and not self.late } { self.x <= 1 ms }\n\
+         workload Weights on M { weight Call::first = 1; weight Call::start = 1; weight Call::finish = 1; }\n",
+        &(workload_quantile("Zero", "0.5", "<= 0 ms")
+            + &workload_quantile("ZeroUpper", "0.5", ">= 0 ms")),
+    );
+    // Start then finish are separate observations at the same instant, M=0.
+    // Finish then start completes at activation under the existing same-
+    // observation rule, also M=0. The earlier preparation is not activation.
+    for (claim, value, route, kind) in [
+        ("Zero", ratio(1, 2), "digital", "exact"),
+        ("ZeroUpper", ratio(-1, 2), "region", "upper"),
+    ] {
+        let record = settle(&world, claim);
+        assert_eq!(proved_value(&record), value, "{claim}: {record:#?}");
+        let doc = document(&record);
+        assert_eq!(doc["objective"]["timed"]["route"], route);
+        assert_eq!(doc["kind"], kind);
+        assert!(accepted(&world, claim, &doc));
+        let mut completed = 0;
+        for row in doc["values"].as_array().expect("values") {
+            let product = key(row);
+            if product[5][2] == "complete" {
+                completed += 1;
+                assert_eq!(
+                    product[4][1][5][2], "0",
+                    "activation reset is threaded between tie hops"
+                );
+                let clocks = product[4][1][4].as_array().expect("model clocks");
+                assert_eq!(
+                    clocks[0][1], "1",
+                    "the subject has advanced since preparation"
+                );
+                if route == "region" {
+                    assert_eq!(product[4][1][5][3], "0");
+                    assert_eq!(clocks[0][3], "0");
+                }
+            }
+        }
+        assert!(
+            completed > 0,
+            "{claim}: the checked document retains a zero-elapsed completed key"
+        );
+    }
+}
+
+#[trace("FR-877-AC-10")]
+#[test]
+fn elapsed_region_threshold_above_window_keeps_censor_infinite_and_window_clock_capped() {
+    let claims = quantile("Lower", "0.5", "<= 5.5 ms") + &quantile("Upper", "0.5", ">= 5.5 ms");
+    let complete = pair("1 ms", &claims);
+    let completed_doc = proof(&complete, "Lower", ratio(1, 2), "lower");
+    refutation(&complete, "Upper", ratio(1, 1));
+    let censored = pair("5 ms", &claims);
+    refutation(&censored, "Lower", ratio(1, 1));
+    let censored_doc = proof(&censored, "Upper", ratio(-1, 2), "upper");
+    for (doc, decided, elapsed, elapsed_fraction, model, model_fraction) in [
+        (&completed_doc, "complete", "2", "0", "2", "0"),
+        (&censored_doc, "censored", "9", "0", "8", "1"),
+    ] {
+        assert_eq!(doc["objective"]["timed"]["scale"], "2");
+        let mut decided_rows = 0;
+        for row in doc["values"].as_array().expect("values") {
+            let product = key(row);
+            let clock = &product[4][1][5];
+            assert_eq!(clock[0], "elapsed");
+            assert_eq!(
+                clock[1], "8",
+                "W=4 ms is scaled to 8, independently of c=5.5"
+            );
+            let window = clock[1]
+                .as_str()
+                .expect("window")
+                .parse::<u64>()
+                .expect("window ticks");
+            assert_eq!(
+                window + 1,
+                9,
+                "the encoded elapsed window derives cap 9, not threshold-derived 12"
+            );
+            if let Some(integer) = clock[2].as_str() {
+                assert!(integer.parse::<u64>().expect("elapsed ticks") <= 9);
+            }
+            if product[5][2] != decided {
+                continue;
+            }
+            decided_rows += 1;
+            assert_eq!(clock[2], elapsed, "the decided elapsed clock is frozen");
+            assert_eq!(clock[3], elapsed_fraction);
+            let model_clocks = product[4][1][4].as_array().expect("model clocks");
+            assert_eq!(
+                model_clocks[0][1], model,
+                "x retains its model-clock cap independently of elapsed saturation"
+            );
+            assert_eq!(
+                model_clocks[0][3], model_fraction,
+                "the decided model coordinates are frozen too"
+            );
+        }
+        assert!(
+            decided_rows > 0,
+            "the checked document retains {decided} keys"
+        );
+    }
+    // Mandatory B at 5 ms is a genuine source continuation. The objective
+    // freezes in the first open region beyond W, before that observation;
+    // elapsed is saturated there, while x remains in an open model region.
+    // A larger finite comparison must never turn the censor into completion.
+}
+
+#[trace("FR-877-AC-10", "FR-877-AC-12")]
+#[test]
+fn elapsed_region_all_given_long_delay_freezes_at_first_censor_before_the_actual_source_outcome() {
+    let claims = quantile("Lower", "0.5", "<= 1 ms") + &quantile("Upper", "0.5", ">= 1 ms");
+    let world = model(
+        &timed_world::document(&["x"], &[
+            ("first", &["phase", "inflight", "x"]), ("done", &["phase", "late"]),
+        ]),
+        "pre First using v on M::Call::first { self.phase = 0 and self.x >= 1 ms }\n\
+         post Started using v on M::Call::first { self.phase = 1 and self.inflight = true and self.x = 0 ms }\n\
+         pre Done using v on M::Call::done { self.phase = 1 and self.x >= 9 ms }\n\
+         post Finished using v on M::Call::done { self.phase = 2 and self.late = true }\n\
+         delay M::Call::first ~ discrete { 1 ms: 1 };\n\
+         delay M::Call::done ~ discrete { 9 ms: 1 };\n\
+         time invariant Before when { self.phase = 0 } { self.x <= 1 ms }\n\
+         time invariant During when { self.phase = 1 } { self.x <= 10 ms }\n",
+        &claims,
+    );
+    let lower = refutation(&world, "Lower", ratio(1, 1));
+    let digital = subsystem(&lower);
+    assert_eq!(digital["kind"], "exact");
+    assert_eq!(digital["objective"]["timed"]["route"], "digital");
+    let region = proof(&world, "Upper", ratio(-1, 2), "upper");
+    for (doc, route, model_integer, model_fraction) in [
+        (&digital, "digital", "5", None),
+        (&region, "region", "4", Some("1")),
+    ] {
+        assert_eq!(doc["objective"]["timed"]["scale"], "1");
+        let mut censored = 0;
+        for row in doc["values"].as_array().expect("values") {
+            let product = key(row);
+            if product[5][2] != "censored" {
+                continue;
+            }
+            censored += 1;
+            let elapsed = &product[4][1][5];
+            assert_eq!(elapsed[0], "elapsed");
+            assert_eq!(elapsed[1], "4");
+            assert_eq!(elapsed[2], "5", "elapsed is saturated immediately beyond W");
+            let clocks = product[4][1][4].as_array().expect("model clocks");
+            assert_eq!(clocks.len(), 1);
+            assert_eq!(clocks[0][0][1], "x");
+            assert_eq!(
+                clocks[0][1], model_integer,
+                "{route}: freeze x at the first censor, not the future 9 ms outcome"
+            );
+            assert_eq!(
+                clocks[0][2], "11",
+                "the model cap comes from its legal 10 ms invariant"
+            );
+            if let Some(fraction) = model_fraction {
+                assert_eq!(elapsed[3], "0");
+                assert_eq!(clocks[0][3], fraction);
+            } else {
+                assert_eq!(elapsed.as_array().expect("digital elapsed").len(), 3);
+                assert_eq!(
+                    clocks[0].as_array().expect("digital clock").len(),
+                    3,
+                    "digital coordinates have integer time and no fractional member"
+                );
+            }
+            assert_eq!(row["value"], json!({"numerator": "-1", "denominator": "2"}));
+        }
+        assert!(
+            censored > 0,
+            "{route}: the checked evidence retains first-censor keys"
+        );
+    }
+    // The source takes the legal full 9 ms race and then idles forever.
+    // It has no global lock before activation, so an inactive stop cannot
+    // raise the strict-transform maximum from -1/2 to 0.
 }

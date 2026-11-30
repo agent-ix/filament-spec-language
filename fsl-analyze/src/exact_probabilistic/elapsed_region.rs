@@ -39,6 +39,7 @@ pub(super) struct SourceGraph {
 /// Producer-private continuation metadata for an elapsed product.
 pub(crate) struct Analysis {
     source: Rc<SourceGraph>,
+    region: bool,
 }
 
 /// Build the symbolic elapsed product and its complete source continuation.
@@ -48,8 +49,9 @@ pub(crate) fn build<'s, 'a>(
     claim: &CheckedProbabilisticClaim,
     limits: &ExactProbLimits,
     cancel: &'s Cancel,
+    region: bool,
 ) -> Result<(ProbBuild, Option<Analysis>), ProductRefusal> {
-    configured(system, timed, claim, limits, cancel, Some(true))?.run_symbolic()
+    configured(system, timed, claim, limits, cancel, Some(region))?.run_symbolic()
 }
 
 fn project(key: &ProbKey) -> Result<SourceKey, ProductRefusal> {
@@ -280,16 +282,25 @@ impl SourceGraph {
     fn build(builder: &Builder<'_, '_, '_>) -> super::Step<Self> {
         let timed = TimedSystem::new(builder.system, &builder.claim.subject.alias)
             .map_err(|_| Halt::from(fault("elapsed-source-timed-system")))?;
+        // Continuation is genuinely dense even for a digitally admitted
+        // objective. Its private progress clock needs the joint rank cells,
+        // not the objective's integer representative lattice.
+        let (base_scale, subdivisions) =
+            super::scale_of(builder.system, &timed, &builder.form, true)?;
+        let scale = base_scale
+            .checked_mul(subdivisions)
+            .ok_or_else(|| fault("elapsed-source-scale-fits"))?;
+        let caps = super::caps_of(&timed, &scale)?;
         let mut source = Builder {
             claim: builder.claim,
             system: builder.system,
             timed,
             workload: builder.workload,
             form: Form::Labels(Vec::new()),
-            scale: builder.scale,
-            base_scale: builder.base_scale,
-            subdivisions: builder.subdivisions,
-            caps: builder.caps.clone(),
+            scale,
+            base_scale,
+            subdivisions,
+            caps,
             bindings: vec![(None, None)],
             plain_tail: false,
             maximise: false,
@@ -312,6 +323,9 @@ impl SourceGraph {
             lattice_elapsed: builder.lattice_elapsed,
             source_mode: true,
             source_graph: None,
+            working_bytes: builder.working_bytes.clone(),
+            max_working_bytes: builder.max_working_bytes,
+            largest_key_bytes: 0,
         };
         source.explore()?;
         let keys = source
@@ -473,6 +487,7 @@ impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
             Err(Halt::Refusal(refusal)) => return Err(refusal),
             Err(Halt::Undefined(path)) => return Ok((ProbBuild::Undefined(*path), None)),
         };
+        let region = self.subdivisions > 1;
         let mut product = self.finish(initial)?;
         for (index, key) in product.states.iter().enumerate() {
             if is_entry(key)
@@ -487,7 +502,7 @@ impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
             }
         }
         product.decided.sort_by_key(|(state, _)| state.index());
-        Ok((ProbBuild::Built(product), Some(Analysis { source })))
+        Ok((ProbBuild::Built(product), Some(Analysis { source, region })))
     }
 
     pub(super) fn source_tick(&mut self, at: usize, state: &DState) -> super::Step<Vec<Planned>> {

@@ -33,12 +33,17 @@ fn refute_symbolic(
     region: bool,
     scale: u64,
 ) -> EngineReport {
-    match solution.finite_paths(
-        request.product,
-        request.limits,
-        request.cancel,
-        request.work,
-    ) {
+    let finite = if crate::exact_probabilistic::every_delay_given(request.system, request.claim) {
+        Ok(None)
+    } else {
+        solution.finite_paths(
+            request.product,
+            request.limits,
+            request.cancel,
+            request.work,
+        )
+    };
+    match finite {
         Ok(Some(produced)) => {
             return replay_timed_paths(
                 request.system,
@@ -98,6 +103,11 @@ fn refute_symbolic(
         Ok(timed) => timed,
         Err(error) => return EngineReport::Refused(subject_refusal(&error)),
     };
+    if timed.carries_clocks() {
+        // The checked quotient has a fixed live clock set and constant
+        // resets; it does not establish clock-collection carry dynamics.
+        return not_yet();
+    }
     let document = ProbabilityCertificateDocument {
         cyclic_dtmc: false,
         identity: identity.clone(),
@@ -200,7 +210,6 @@ fn refute_symbolic(
 
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
 #[implements("FR-877-AC-6", "FR-940-AC-39")]
-#[implements("FSpec-FR-421-AC-8")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -266,6 +275,9 @@ pub(super) fn run(
         Ok(timed) => timed,
         Err(error) => return EngineReport::Refused(subject_refusal(&error)),
     };
+    if timed.carries_clocks() {
+        return not_yet();
+    }
     let route = timed_route(&system, &timed, claim, &limits, cancel);
     match route {
         Some(crate::exact_probabilistic::TimedRoute::Stopped(ProductStop::Limit {
@@ -313,7 +325,7 @@ pub(super) fn run(
         claim,
         limits,
     };
-    let (built, monitor, region_analysis) = if region_route && exact_kernel {
+    let (built, monitor, region_analysis) = if exact_kernel {
         let build_timed =
             match fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject.alias) {
                 Ok(timed) => timed,
@@ -325,6 +337,7 @@ pub(super) fn run(
             claim,
             &limits,
             cancel,
+            region_route,
         ) {
             Ok((built, analysis)) => (built, None, analysis),
             Err(refusal) => return build_refusal(refusal, subject),

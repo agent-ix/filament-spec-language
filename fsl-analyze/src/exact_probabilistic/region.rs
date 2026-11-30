@@ -109,8 +109,8 @@ impl Region {
     pub(super) fn successor(&self) -> Self {
         let mut next = self.clone();
         if !self.zero.is_empty() {
-            // Every clock at an integer first enters the open interval above
-            // it, including the interval immediately below its cap.
+            // A clock leaving its last compared integer saturates. Other
+            // zero clocks enter the first open fraction class together.
             let mut lowest = BTreeSet::new();
             for clock in &self.zero {
                 if self.integer[*clock] + 1 >= self.caps[*clock] {

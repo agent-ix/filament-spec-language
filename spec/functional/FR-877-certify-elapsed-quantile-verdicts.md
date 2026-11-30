@@ -91,7 +91,7 @@ every scheduler delivers within 2 ms with probability at least `9/10`:
   measure that starts at position 0 on every run, or with every delay given
   (ADR-038).
 - For a strictly later activation, EN-5 and the checker SHALL each build the
-  symbolic region product described by [ADR-038 argument L](../decisions/ADR-038-one-timed-run-layer-and-route-admission.md#later-activation-elapsed-quantiles-draft)
+  symbolic region product described by [ADR-038 argument L](../decisions/ADR-038-one-timed-run-layer-and-route-admission.md#later-activation-elapsed-quantiles)
   and its cyclic extension before issuing numeric region evidence. Each side
   SHALL establish the finite region-faithful kernels, unit-rate clock/reset
   premises, observations, and progress facts independently. A cycle SHALL

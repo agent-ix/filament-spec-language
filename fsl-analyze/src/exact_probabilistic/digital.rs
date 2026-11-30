@@ -15,6 +15,7 @@
 //! when given and free delays race together, the scheduler chooses the free
 //! delays after the given draws (FR-204).
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
@@ -112,14 +113,21 @@ fn configured<'s, 'a, 'c>(
     // which is the caller's stop); a build with no such reading takes the
     // strict reading and runs no search.
     let region = decided.unwrap_or_else(|| region_route(&timed, claim));
-    let symbolic_elapsed = region && symbolic_elapsed_claim(system, claim);
+    let symbolic_elapsed = symbolic_elapsed_claim(system, claim);
+    if symbolic_elapsed && timed.carries_clocks() {
+        return Err(ProductRefusal::TimedFormShape {
+            span: claim.span,
+            claim: claim.occurrence().cloned(),
+            member: claim.timed_form_member_path(),
+        });
+    }
     let lattice_elapsed = symbolic_elapsed && super::route::every_delay_given(system, claim);
     let (base_scale, subdivisions) = scale_of(system, &timed, &form, region)?;
     let scale = base_scale
         .checked_mul(subdivisions)
         .ok_or_else(|| fault("region-scale-fits-u64"))?;
     let caps = caps_of(&timed, &scale)?;
-    if region {
+    if region || symbolic_elapsed {
         region_preflight(limits, &timed, &form, base_scale, subdivisions, &caps)?;
     }
     let bindings = match &claim.over {
@@ -184,6 +192,9 @@ fn configured<'s, 'a, 'c>(
         lattice_elapsed,
         source_mode: false,
         source_graph: None,
+        working_bytes: Rc::new(Cell::new(0)),
+        max_working_bytes: limits.document.storage_bytes,
+        largest_key_bytes: 0,
     };
     Ok(builder)
 }
@@ -1069,19 +1080,29 @@ pub(crate) fn symbolic_elapsed_claim(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
 ) -> bool {
+    free_elapsed_claim(system, claim)
+        || (matches!(
+            claim.form,
+            ProbForm::Quantile {
+                measure: BoundedMeasure::Elapsed { .. },
+                ..
+            }
+        ) && super::route::every_delay_given(system, claim))
+}
+
+fn free_elapsed_claim(system: &ModelSystem<'_>, claim: &CheckedProbabilisticClaim) -> bool {
     matches!(
         claim.form,
         ProbForm::Quantile {
             measure: BoundedMeasure::Elapsed { .. },
             ..
         }
-    ) && (super::route::every_delay_given(system, claim)
-        || system
-            .input()
-            .probabilistic
-            .delays()
-            .iter()
-            .all(|delay| delay.operation().model() != claim.subject.alias.as_str()))
+    ) && system
+        .input()
+        .probabilistic
+        .delays()
+        .iter()
+        .all(|delay| delay.operation().model() != claim.subject.alias.as_str())
 }
 
 /// Whether the form is a plain deadline monitor: one `eventually`, `until` or
@@ -1104,11 +1125,6 @@ fn units(value: &Rational, scale: u64) -> Option<u64> {
 fn caps_of(timed: &TimedSystem<'_, '_>, scale: &u64) -> Result<Vec<u64>, ProductRefusal> {
     let mut largest = vec![0_u64; timed.model().clocks().len()];
     for constraint in model_constraints(timed) {
-        // Clocks are nonnegative. A negative comparison has constant truth
-        // throughout their domain and introduces no region boundary.
-        if constraint.bound() < &zero() {
-            continue;
-        }
         let constant = units(constraint.bound(), *scale).ok_or_else(|| fault("constant-scales"))?;
         let entry = largest
             .get_mut(constraint.clock().index())
@@ -1454,6 +1470,9 @@ struct Builder<'r, 'a, 'c> {
     lattice_elapsed: bool,
     source_mode: bool,
     source_graph: Option<Rc<elapsed_region::SourceGraph>>,
+    working_bytes: Rc<Cell<u64>>,
+    max_working_bytes: u64,
+    largest_key_bytes: u64,
 }
 
 fn timed_refusal(stop: TimedStop) -> Halt {
@@ -1499,6 +1518,29 @@ impl<'c> Builder<'_, '_, 'c> {
             limit,
             value: u64::try_from(value).unwrap_or(u64::MAX),
         }))
+    }
+
+    fn check_working_bytes(&self, extra: u64) -> Step<()> {
+        if self.symbolic_elapsed
+            && self
+                .working_bytes
+                .get()
+                .checked_add(extra)
+                .is_none_or(|bytes| bytes > self.max_working_bytes)
+        {
+            return Err(ProductRefusal::Stopped(ProductStop::Limit {
+                limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+                value: self.max_working_bytes,
+            })
+            .into());
+        }
+        Ok(())
+    }
+
+    fn edge_working_bytes(&self) -> u64 {
+        u64::try_from(std::mem::size_of::<ProbEdge>() + std::mem::size_of::<Planned>())
+            .unwrap_or(u64::MAX)
+            .saturating_add(self.largest_key_bytes.saturating_mul(2))
     }
 
     // -- digital arithmetic ------------------------------------------------
@@ -1662,6 +1704,14 @@ impl<'c> Builder<'_, '_, 'c> {
                     {
                         continue;
                     }
+                    if self.symbolic_elapsed && !step.carries().is_empty() {
+                        return Err(ProductRefusal::TimedFormShape {
+                            span: self.claim.span,
+                            claim: self.claim.occurrence().cloned(),
+                            member: self.claim.timed_form_member_path(),
+                        }
+                        .into());
+                    }
                     let reset = step.reset(&valuation);
                     let after = self.local(post)?;
                     if !after.invariants.iter().all(|bound| bound.holds(&reset)) {
@@ -1736,6 +1786,22 @@ impl<'c> Builder<'_, '_, 'c> {
         monitor: Option<MonitorState>,
         pending: Option<Pending>,
     ) -> Step<ProbKey> {
+        if symbolic_elapsed_claim(self.system, self.claim)
+            && (self.timed.live_clocks(&state.model)
+                != u64::try_from(self.caps.len()).unwrap_or(u64::MAX)
+                || self
+                    .timed
+                    .places()
+                    .iter()
+                    .any(|place| !self.timed.live(place, &state.model)))
+        {
+            return Err(ProductRefusal::TimedFormShape {
+                span: self.claim.span,
+                claim: self.claim.occurrence().cloned(),
+                member: self.claim.timed_form_member_path(),
+            }
+            .into());
+        }
         let certificate_state = self.certificate_key(state, binding, monitor, pending.as_ref())?;
         // A window fraction keeps its exact sums in the product key, read as
         // its terminal value `t/T` (FR-920).
@@ -1928,7 +1994,7 @@ impl<'c> Builder<'_, '_, 'c> {
         if self.subdivisions != 1 && !self.lattice_elapsed && !state.tied.is_empty() {
             return Err(fault("a-region-key-has-no-tie-decision-state").into());
         }
-        let key = if self.subdivisions == 1 && !self.lattice_elapsed {
+        let key = if self.subdivisions == 1 {
             digital_probability_product_key(DigitalProductKeyInput {
                 binding,
                 discrete,
@@ -2479,12 +2545,31 @@ impl<'c> Builder<'_, '_, 'c> {
                 self.max_states,
             ));
         }
+        if self.symbolic_elapsed {
+            let bytes = u64::try_from(key.model.len())
+                .unwrap_or(u64::MAX)
+                .saturating_add(key.certificate_state.as_ref().map_or(0, |key| {
+                    u64::try_from(key.as_bytes().len()).unwrap_or(u64::MAX)
+                }));
+            self.largest_key_bytes = self.largest_key_bytes.max(bytes);
+            // Canonical keys occur in the node, index and pending frontier.
+            let reserved = bytes
+                .saturating_mul(3)
+                .saturating_add(u64::try_from(std::mem::size_of::<Node>()).unwrap_or(u64::MAX));
+            self.check_working_bytes(reserved)?;
+            self.working_bytes
+                .set(self.working_bytes.get().saturating_add(reserved));
+        }
         self.pending_keys.insert(key.clone());
         Ok(())
     }
 
     fn admit_edge(&self, pending: usize) -> Step<()> {
         self.poll()?;
+        self.check_working_bytes(
+            self.edge_working_bytes()
+                .saturating_mul(u64::try_from(pending).unwrap_or(u64::MAX).saturating_add(1)),
+        )?;
         if self.edges.len().saturating_add(pending) >= self.max_transitions {
             return Err(Self::stopped(
                 ModelCheckLimit::ExactProbMaxTransitions,
@@ -2594,6 +2679,8 @@ impl<'c> Builder<'_, '_, 'c> {
             let mut taken = taken.clone();
             let mut source = self.nodes[at].key.monitor;
             let mut letters = Vec::with_capacity(taken.chain.len());
+            let elapsed_measure = matches!(self.form, Form::Elapsed { .. });
+            let mut elapsed_clock = taken.chain.first().and_then(|hop| hop.reached.deadline);
             for hop_index in 0..taken.chain.len() {
                 let truths = match self.truths(&taken.chain[hop_index].reached.model, binding)? {
                     Ok(truths) => truths,
@@ -2618,10 +2705,18 @@ impl<'c> Builder<'_, '_, 'c> {
                     }
                 };
                 let mut state = taken.chain[hop_index].reached.clone();
+                if elapsed_measure {
+                    state.deadline = elapsed_clock;
+                }
                 source = self.control_after(source, &mut state, std::slice::from_ref(&truths))?;
+                elapsed_clock = state.deadline;
                 taken.chain[hop_index].target = Some(self.key_of(&state, binding, source, None)?);
                 taken.chain[hop_index].reached = state;
                 letters.push(truths);
+                if elapsed_measure && source.is_some_and(MonitorState::is_decided) {
+                    taken.chain.truncate(hop_index + 1);
+                    break;
+                }
             }
             reached = taken
                 .chain
@@ -2726,6 +2821,12 @@ impl<'c> Builder<'_, '_, 'c> {
                     ModelCheckLimit::ExactProbMaxTransitions,
                     self.max_transitions,
                 ));
+            }
+            if self.symbolic_elapsed {
+                let reserved = self.edge_working_bytes();
+                self.check_working_bytes(reserved)?;
+                self.working_bytes
+                    .set(self.working_bytes.get().saturating_add(reserved));
             }
             let zero_delay = edge.zero_delay;
             let step = edge.target.trace_step.clone().or(edge.step);
@@ -2990,6 +3091,20 @@ impl<'c> Builder<'_, '_, 'c> {
                         corner: None,
                         tail: Tail::Running,
                         elapsed_ticks: self.subdivisions,
+                        planned,
+                        omit_unchanged: false,
+                    })?);
+                }
+            } else if self.subdivisions == 1 {
+                if let Some(delayed) = self.unit_delay(local, state)? {
+                    planned.push(self.delay_move(DelayMove {
+                        at,
+                        state,
+                        choice: ProductAction::UnitDelay,
+                        delayed,
+                        corner: None,
+                        tail: Tail::Running,
+                        elapsed_ticks: 1,
                         planned,
                         omit_unchanged: false,
                     })?);
@@ -4023,7 +4138,7 @@ impl<'c> Builder<'_, '_, 'c> {
         local: &Rc<Local>,
         workload: &Workload,
     ) -> Step<Vec<Planned>> {
-        if self.symbolic_elapsed && !self.lattice_elapsed {
+        if free_elapsed_claim(self.system, self.claim) {
             return self.free_moves(at, state, local, workload);
         }
         let trajectory = self.trajectory(state)?;

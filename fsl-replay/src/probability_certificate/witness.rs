@@ -515,6 +515,13 @@ fn replay_probabilistic_witness_impl(
         return Err(ProbabilityWitnessError::Refused);
     }
     if witness.subsystem.is_some() {
+        if super::document::is_elapsed_quantile_claim(claim)
+            && super::document::is_timed_witness_claim(system, claim)
+        {
+            return super::document::replay_elapsed_subsystem(
+                system, claim, witness, limits, cancel, work,
+            );
+        }
         // A time-window measure's subsystem is its timed-product document.
         if super::document::is_window_claim(claim)
             && super::document::is_timed_witness_claim(system, claim)

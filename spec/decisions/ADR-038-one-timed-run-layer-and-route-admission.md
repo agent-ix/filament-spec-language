@@ -228,11 +228,11 @@ the same on every choice. A count of positions in a time window does not. The
 argument says nothing about which constraints are enabled at instants inside a
 delay, so it covers no claim with a fairness set.
 
-### Later-activation elapsed quantiles (draft)
+### Later-activation elapsed quantiles
 
-**L: finite symbolic quotient, both extrema.** This is a proposed bounded
-implementation contract for [FR-877](../functional/FR-877-certify-elapsed-quantile-verdicts.md),
-pending independent argument review. It does not authorize a new route row.
+**L: finite symbolic quotient, both extrema.** This bounded argument for
+[FR-877](../functional/FR-877-certify-elapsed-quantile-verdicts.md) establishes
+the acyclic case; LC below extends it to the supported cyclic kernels.
 It covers strictly later activation on a finite acyclic discrete-state
 subject: all delays free, scheduler `every`, no fairness, a fixed clock
 universe, all live clocks of rate 1, constant rational resets and
@@ -241,8 +241,10 @@ the finite random outcome distributions depend on discrete state and the
 chosen transition, not clock magnitudes. Each side checks these premises
 itself. A cycle, a changing clock universe, clock-dependent probability or
 predicate, a workload, or a given/mixed delay race is outside this argument.
-Existing admitted routes are unaffected; other cases retain typed
-`Incomplete`. This slice covers the later-position hand vector below.
+This slice covers the later-position hand vector below. LC removes its
+acyclic, free-delay and every-scheduler restrictions using the existing
+workload and given-race kernels; unestablished source premises retain typed
+`Incomplete`.
 This is a first proof/implementation step only. It does not discharge the
 whole elapsed-quantile route obligation or [FR-877](../functional/FR-877-certify-elapsed-quantile-verdicts.md)
 AC-1–6. In particular cyclic `Retx`'s required verdicts are unchanged, and
@@ -442,7 +444,7 @@ The existing rational-delay oracle remains test-only and supplies falsifying
 interior schedules, not evidence of completeness. Producer/checker agreement
 is checked against those written hand values, not used as their oracle.
 
-### Cyclic elapsed quantiles (draft extension)
+### Cyclic elapsed quantiles
 
 **LC: scope and finite graphs.** This extension removes the acyclic premise
 of L; a cycle is not a refusal condition. It uses L's exact joint regions,

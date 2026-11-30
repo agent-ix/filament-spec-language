@@ -445,7 +445,7 @@ pub(crate) fn solve(
                 .iter()
                 .all(|state| !activated(product, *state))
         {
-            let can_stay = if let Some(analysis) = analysis {
+            let can_stay = if let Some(analysis) = analysis.filter(|analysis| analysis.region) {
                 let keys = nodes[number]
                     .members
                     .iter()

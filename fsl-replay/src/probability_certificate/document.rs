@@ -58,7 +58,8 @@ pub use timed::digital_key_clocks;
 #[cfg(feature = "test-support")]
 pub use timed::timed_certificate_route;
 pub(super) use timed::{
-    is_timed_witness_claim, is_window_claim, replay_timed_witness, replay_window_subsystem,
+    is_elapsed_quantile_claim, is_timed_witness_claim, is_window_claim, replay_elapsed_subsystem,
+    replay_timed_witness, replay_window_subsystem,
 };
 mod unit;
 mod value_bounds;
@@ -70,6 +71,15 @@ pub use value_bounds::{
     ValueBoundsProbabilityProofDocument,
 };
 mod writer;
+
+/// Write exact signed values for an elapsed quotient recipe in counterexample role.
+pub fn write_elapsed_quantile_subsystem(
+    document: &ProbabilityCertificateDocument,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    writer::write_elapsed_quantile_subsystem(document, limits, cancel)
+}
 pub(crate) use key::is_model_state_key;
 pub(super) use key::{
     activated_product_key, formula_product_key_with_budget, model_product_key,
@@ -1392,8 +1402,24 @@ fn read_document_profile(
         return Err(ProbabilityDocumentError::Noncanonical);
     }
     // FR-877: an elapsed-quantile `>=` claim is certified by an `upper` document.
+    if wire.kind == "upper"
+        && wire
+            .objective
+            .timed
+            .as_ref()
+            .is_some_and(|timed| timed.form == "elapsed-quantile")
+        && !matches!(
+            wire.objective.optimization.as_str(),
+            "maximum" | "workload-maximum"
+        )
+    {
+        return Err(ProbabilityDocumentError::OptimizationMismatch);
+    }
     let upper_kind = wire.kind == "upper"
-        && wire.objective.optimization == "maximum"
+        && matches!(
+            wire.objective.optimization.as_str(),
+            "maximum" | "workload-maximum"
+        )
         && wire
             .objective
             .timed

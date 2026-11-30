@@ -7,6 +7,12 @@
 use super::*;
 use ix_trace_rs::implements;
 
+mod elapsed_region;
+
+pub(super) use elapsed_region::eligible as symbolic_eligible;
+
+pub(super) use elapsed_region::replay_subsystem;
+
 /// The checked claim's elapsed-quantile query.
 pub(super) struct Query<'a> {
     pub(super) q: Rational,
@@ -72,6 +78,21 @@ pub(super) fn check(
     let Some(query) = query(claim) else {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     };
+    if symbolic_eligible(system, timed, claim) {
+        if document.cyclic_dtmc
+            || document.event.is_some()
+            || !document.failures.is_empty()
+            || document.reward.is_some()
+        {
+            return Err(ProbabilityDocumentError::ObjectiveMismatch);
+        }
+        return elapsed_region::check(
+            system, timed, claim, bytes, document, scale, route, limits, cancel, meter, storage,
+        );
+    }
+    if route == TimedProbabilityRoute::Region {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
     // FR-877: `<= c` normally uses the digital minimum and `>= c` the strict
     // region maximum. A value-free conditional document may use region
     // enumeration for `<= c` when digital route admission is unavailable.
@@ -444,9 +465,7 @@ pub(super) fn replay(
         _ => unsupported(),
     };
     let at_least = matches!(query.bound, Bound::AtLeast(_));
-    if !matches!(claim.scheduler, fsl_semantics::check::ProbScheduler::Every)
-        || !claim.fairness.is_empty()
-    {
+    if !claim.fairness.is_empty() {
         return Err(unsupported());
     }
     let timed = TimedSystem::new(system, &claim.subject.alias).map_err(|_| unsupported())?;
@@ -458,6 +477,15 @@ pub(super) fn replay(
         cancel,
     )
     .map_err(from_document)?;
+    if symbolic_eligible(system, &timed, claim) {
+        return elapsed_region::replay_paths(system, &timed, claim, witness, limits, cancel, work);
+    }
+    if !matches!(claim.scheduler, fsl_semantics::check::ProbScheduler::Every) {
+        return Err(unsupported());
+    }
+    if route == TimedProbabilityRoute::Region {
+        return Err(unsupported());
+    }
     if (route == TimedProbabilityRoute::Region) != at_least {
         return Err(unsupported());
     }

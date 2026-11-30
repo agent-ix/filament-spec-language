@@ -47,6 +47,13 @@ pub(super) fn certificate_route(
         delays: delays_of(system, claim)?,
         fairness: !claim.fairness.is_empty(),
         form,
+        elapsed_quantile: matches!(
+            claim.form,
+            ProbForm::Quantile {
+                measure: BoundedMeasure::Elapsed { .. },
+                ..
+            }
+        ),
         read_from: position_of(system, timed, claim, cancel)?,
         takes_event_maximum,
         workload_mean_time: workload_mean_time(claim),
@@ -60,11 +67,15 @@ pub(super) fn certificate_route(
     })? {
         RouteChoice::Digital => Ok(TimedProbabilityRoute::Digital),
         RouteChoice::Region => Ok(TimedProbabilityRoute::Region),
+        RouteChoice::NotBuilt(_) if super::elapsed::symbolic_eligible(system, timed, claim) => {
+            Ok(TimedProbabilityRoute::Region)
+        }
         RouteChoice::NotBuilt(_) => Err(ProbabilityDocumentError::ObjectiveMismatch),
     }
 }
 
-fn delays_of(
+/// Classify this subject's actual declared delay families independently.
+pub(super) fn delays_of(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
 ) -> Result<DelayClass, ProbabilityDocumentError> {

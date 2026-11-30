@@ -132,6 +132,13 @@ fn conditions(
         takes_event_maximum,
         workload_mean_time: workload_mean_time(claim),
         workload: matches!(claim.scheduler, ProbScheduler::Workload(_)),
+        elapsed_quantile: matches!(
+            claim.form,
+            ProbForm::Quantile {
+                measure: BoundedMeasure::Elapsed { .. },
+                ..
+            }
+        ),
     })
 }
 

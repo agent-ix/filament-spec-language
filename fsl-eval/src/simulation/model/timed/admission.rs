@@ -115,6 +115,9 @@ pub struct RouteConditions {
     /// Whether the claim runs under a workload scheduler. Each side reads it
     /// from the claim's own scheduler.
     pub workload: bool,
+    /// This elapsed form is a quantile, rather than a probability event
+    /// comparison. The exact elapsed quotient's capability is claim-specific.
+    pub elapsed_quantile: bool,
 }
 
 /// What a row admits for a `free` subject.
@@ -326,6 +329,7 @@ fn closed_admission(conditions: RouteConditions) -> Admission {
         takes_event_maximum,
         workload_mean_time,
         workload: _,
+        elapsed_quantile: _,
     } = conditions;
     if delays == DelayClass::Mixed && !workload_mean_time {
         return Admission::Region(RegionCause::MixedDelays);
@@ -392,20 +396,24 @@ pub const fn region_built(cause: RegionCause, conditions: RouteConditions) -> bo
         RegionCause::Strict => true,
         RegionCause::TimeLock => {
             (matches!(conditions.form, ClaimForm::DeadlineEvent) && !conditions.workload)
-                || (matches!(
-                    conditions.form,
-                    ClaimForm::ElapsedAtMost | ClaimForm::OtherElapsed
-                ) && matches!(conditions.delays, DelayClass::Free)
+                || (conditions.elapsed_quantile
+                    && matches!(
+                        conditions.form,
+                        ClaimForm::ElapsedAtMost | ClaimForm::OtherElapsed
+                    )
+                    && matches!(conditions.delays, DelayClass::Free)
                     && !conditions.fairness)
         }
         RegionCause::SingleWindow => {
             matches!(conditions.delays, DelayClass::Free) && !conditions.workload
         }
         RegionCause::LaterPosition | RegionCause::OtherElapsed => {
-            matches!(
-                conditions.form,
-                ClaimForm::ElapsedAtMost | ClaimForm::OtherElapsed
-            ) && matches!(conditions.delays, DelayClass::Free)
+            conditions.elapsed_quantile
+                && matches!(
+                    conditions.form,
+                    ClaimForm::ElapsedAtMost | ClaimForm::OtherElapsed
+                )
+                && matches!(conditions.delays, DelayClass::Free)
                 && !conditions.fairness
         }
         RegionCause::MixedDelays
@@ -489,6 +497,7 @@ mod tests {
             takes_event_maximum: false,
             workload_mean_time: false,
             workload: false,
+            elapsed_quantile: false,
         }
     }
 
@@ -823,7 +832,7 @@ mod tests {
     /// no workload. Free elapsed quantiles additionally build later positions
     /// and source locks. Other later forms and unsupported delay policies
     /// retain their named capability boundary.
-    #[trace("FSpec-FR-421-AC-8", "FR-921-AC-5", "FR-877-AC-8", "FR-877-AC-10")]
+    #[trace("FR-921-AC-5")]
     #[test]
     fn a_time_lock_and_a_free_single_window_are_built_and_the_rest_are_named() {
         let never = || -> Result<bool, ()> { panic!("no time-lock fact is read") };
@@ -849,9 +858,25 @@ mod tests {
             en5_route(later, never),
             Ok(RouteChoice::NotBuilt(RegionCause::LaterPosition))
         );
-        let elapsed = closed(DelayClass::Free, F::ElapsedAtMost, Later);
+        let elapsed = RouteConditions {
+            elapsed_quantile: true,
+            ..closed(DelayClass::Free, F::ElapsedAtMost, Later)
+        };
         assert_eq!(en5_route(elapsed, never), Ok(RouteChoice::Region));
-        let elapsed_origin = closed(DelayClass::Free, F::ElapsedAtMost, Origin);
+        assert_eq!(
+            en5_route(
+                RouteConditions {
+                    elapsed_quantile: false,
+                    ..elapsed
+                },
+                never
+            ),
+            Ok(RouteChoice::NotBuilt(RegionCause::LaterPosition))
+        );
+        let elapsed_origin = RouteConditions {
+            elapsed_quantile: true,
+            ..closed(DelayClass::Free, F::ElapsedAtMost, Origin)
+        };
         assert_eq!(
             en5_route(elapsed_origin, || Ok::<_, ()>(true)),
             Ok(RouteChoice::Region)
