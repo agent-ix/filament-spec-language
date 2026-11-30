@@ -394,3 +394,31 @@ fn an_invariant_keeps_the_independent_time_lock_admission_search() {
         "the existing independent admission search still consumes its state budget: {record:?}"
     );
 }
+
+#[trace("FR-1042-AC-11", "FR-921-AC-5")]
+#[test]
+fn an_urgency_keeps_the_time_lock_route_ineligible_for_the_finite_lower() {
+    let source = no_operation_source()
+        .replace(
+            "time M dense unit ms;",
+            "time M dense unit ms;\nurgent Eager when { not self.delivered };\n",
+        )
+        .replace("<= 3 ms", ">= 1 ms");
+    let (requests, settlement) = requests_with_mode(
+        &source,
+        &snapshot(),
+        ExactProbLimits::default(),
+        &no_operation_domain(),
+        false,
+    );
+    assert!(
+        requests.is_empty(),
+        "urgency is not an empty declaration set"
+    );
+    if let fsl_analyze::analyze::Settlement::Terminal(record) = settlement {
+        assert!(
+            !matches!(record.value(), fsl_replay::TerminalValue::Proved { .. }),
+            "the independently found time lock retains its route refusal: {record:?}"
+        );
+    }
+}
