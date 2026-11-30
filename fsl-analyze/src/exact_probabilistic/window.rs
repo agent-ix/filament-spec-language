@@ -20,7 +20,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_exact::{Integer, Rational};
 use fsl_replay::ClockPlace;
+use num_bigint::BigInt;
+use num_integer::Integer as _;
 use serde_json::{json, Value};
 
 use super::region::Region;
@@ -1199,6 +1202,325 @@ pub(super) fn tail_value(
         }
         layer += 1;
         seeds = next_seeds;
+    }
+}
+
+// --- One concrete run (a witness path's delays) ---------------------------
+
+/// The monitor along one concrete run: every pending obligation tagged with
+/// its exact clock value in scaled units. The producer's witness realiser
+/// threads it through a path so that a region delay edge gets an exact delay
+/// putting the model clocks and the obligation clocks together in the edge's
+/// target key (FR-922: the obligation clocks are clocks of the region).
+#[derive(Clone, Debug)]
+pub(crate) struct ConcreteRun {
+    formula: Formula,
+    residual: Residual<Rational>,
+}
+
+fn whole(value: u64) -> Rational {
+    Rational::from_integer(Integer::from_big(BigInt::from(value)))
+}
+
+fn floor(value: &Rational) -> BigInt {
+    value
+        .numerator()
+        .as_big()
+        .div_floor(value.denominator().as_big())
+}
+
+/// The places of exact `values` under `caps`, all in scaled units: a value
+/// above `cap - 1` is saturated; the others sit at an integer or in an open
+/// class, the rank of their fraction among the distinct nonzero fractions of
+/// the unsaturated values.
+fn exact_places(values: &[Rational], caps: &[u64]) -> Option<Vec<ClockPlace>> {
+    let mut fractions: Vec<Rational> = Vec::new();
+    let mut parts: Vec<Option<(u64, Rational)>> = Vec::with_capacity(values.len());
+    for (value, cap) in values.iter().zip(caps) {
+        if *value > whole(cap.checked_sub(1)?) {
+            parts.push(None);
+            continue;
+        }
+        let integer = floor(value);
+        let fraction = value.sub(&Rational::from_integer(Integer::from_big(integer.clone())));
+        let integer = u64::try_from(integer).ok()?;
+        if fraction != whole(0) && !fractions.contains(&fraction) {
+            fractions.push(fraction.clone());
+        }
+        parts.push(Some((integer, fraction)));
+    }
+    fractions.sort_by(|left, right| left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal));
+    parts
+        .into_iter()
+        .map(|part| match part {
+            None => Some(ClockPlace::Saturated),
+            Some((integer, fraction)) if fraction == whole(0) => Some(ClockPlace::Integer(integer)),
+            Some((integer, fraction)) => {
+                let class = fractions.iter().position(|known| *known == fraction)? + 1;
+                Some(ClockPlace::Open {
+                    integer,
+                    class: u32::try_from(class).ok()?,
+                })
+            }
+        })
+        .collect()
+}
+
+/// An obligation clock's place from its region place; saturated is past the
+/// upper end.
+fn obligation_place(place: ClockPlace, cap: u64) -> Place {
+    match place {
+        ClockPlace::Integer(integer) => Place { integer, class: 0 },
+        ClockPlace::Open { integer, class } => Place { integer, class },
+        ClockPlace::Saturated => Place {
+            integer: cap,
+            class: 0,
+        },
+    }
+}
+
+fn retag<T, U>(residual: Residual<T>, change: &mut dyn FnMut(&Obligation<T>) -> U) -> Residual<U> {
+    match residual {
+        Residual::Accept => Residual::Accept,
+        Residual::Reject => Residual::Reject,
+        Residual::Pending(obligation) => {
+            let tag = change(&obligation);
+            Residual::Pending(Obligation {
+                kind: obligation.kind,
+                occurrence: obligation.occurrence,
+                place: obligation.place,
+                tag,
+            })
+        }
+        Residual::And(operands) => Residual::And(
+            operands
+                .into_iter()
+                .map(|operand| retag(operand, change))
+                .collect(),
+        ),
+        Residual::Or(operands) => Residual::Or(
+            operands
+                .into_iter()
+                .map(|operand| retag(operand, change))
+                .collect(),
+        ),
+    }
+}
+
+impl ConcreteRun {
+    /// The run at the initial key: every obligation of `member` started at
+    /// position 0, so every obligation clock is 0.
+    pub(super) fn start(formula: Formula, member: &Value, model_classes: &[u32]) -> Option<Self> {
+        let residual = read_key(&formula, member, model_classes).ok()?;
+        let residual = retag(residual, &mut |_| whole(0));
+        Some(Self { formula, residual })
+    }
+
+    fn cap_of<T>(&self, obligation: &Obligation<T>) -> Option<u64> {
+        Some(self.formula.operator(obligation.occurrence)?.window.cap())
+    }
+
+    /// The model places and the residual after a delay `delay` with no
+    /// position: every obligation clock moved by `delay` and placed together
+    /// with the model clocks at `model` (after the delay), expired past its
+    /// window, in normal form.
+    fn delayed(
+        &self,
+        model: &[Rational],
+        caps: &[u64],
+        delay: &Rational,
+    ) -> Option<(Vec<ClockPlace>, Residual<Rational>)> {
+        let mut found = Vec::new();
+        self.residual.obligations(&mut found);
+        let mut values = model.to_vec();
+        let mut all_caps = caps.to_vec();
+        for obligation in &found {
+            values.push(obligation.tag.add(delay));
+            all_caps.push(self.cap_of(obligation)?);
+        }
+        let joint = exact_places(&values, &all_caps)?;
+        let mut model_places = joint[..model.len()].to_vec();
+        let mut placed = BTreeMap::new();
+        for ((obligation, place), cap) in found
+            .iter()
+            .zip(&joint[model.len()..])
+            .zip(&all_caps[model.len()..])
+        {
+            placed.insert(
+                encode_bytes(&Residual::Pending(Obligation {
+                    kind: obligation.kind,
+                    occurrence: obligation.occurrence,
+                    place: obligation.place,
+                    tag: (),
+                })),
+                obligation_place(*place, *cap),
+            );
+        }
+        let moved = retag(self.residual.clone(), &mut |obligation| {
+            obligation.tag.add(delay)
+        });
+        let mut missing = false;
+        let residual = advance(
+            &self.formula,
+            &mut model_places,
+            moved,
+            &mut |obligation| match placed.get(&encode_bytes(&Residual::Pending(Obligation {
+                kind: obligation.kind,
+                occurrence: obligation.occurrence,
+                place: obligation.place,
+                tag: (),
+            }))) {
+                Some(place) => *place,
+                None => {
+                    missing = true;
+                    obligation.place
+                }
+            },
+        );
+        (!missing).then_some((model_places, residual))
+    }
+
+    /// A delay `d > 0` after which the model clocks `model + d` (under
+    /// `caps`) and the obligation clocks together are in the target key
+    /// `target_model` and `target`: the first, in time order, of the
+    /// midpoints between the delays that bring some model or obligation clock
+    /// to an integer and those delays themselves, then one unit past the last.
+    pub(crate) fn delay_into(
+        &self,
+        model: &[Rational],
+        caps: &[u64],
+        target_model: &[ClockPlace],
+        target: &Value,
+    ) -> Option<Rational> {
+        let mut found = Vec::new();
+        self.residual.obligations(&mut found);
+        let mut clocks: Vec<(Rational, u64)> = model.iter().cloned().zip(caps.iter().copied()).collect();
+        for obligation in &found {
+            clocks.push((obligation.tag.clone(), self.cap_of(obligation)?));
+        }
+        let mut breaks: Vec<Rational> = Vec::new();
+        for (value, cap) in &clocks {
+            let top = cap.checked_sub(1)?;
+            let mut integer = u64::try_from(floor(value) + 1).ok()?;
+            while integer <= top {
+                let delay = whole(integer).sub(value);
+                if !breaks.contains(&delay) {
+                    breaks.push(delay);
+                }
+                integer += 1;
+            }
+        }
+        breaks.sort_by(|left, right| left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal));
+        let two = whole(2);
+        let mut candidates: Vec<Rational> = Vec::new();
+        let mut before = whole(0);
+        for point in &breaks {
+            candidates.push(before.add(point).div(&two)?);
+            candidates.push(point.clone());
+            before = point.clone();
+        }
+        candidates.push(before.add(&whole(1)));
+        let wanted = jcs(target);
+        candidates.into_iter().find(|delay| {
+            let moved: Vec<Rational> = model.iter().map(|value| value.add(delay)).collect();
+            self.delayed(&moved, caps, delay)
+                .is_some_and(|(places, residual)| places == target_model && encode_bytes(&residual) == wanted)
+        })
+    }
+
+    /// Thread the run through a step of `elapsed` that reached the key
+    /// `post_model`, `post` with the model clocks at `model`: every
+    /// obligation the key holds is one that was pending, moved by `elapsed`,
+    /// or one a position of the step started (clock 0). `None` when the key
+    /// names no such assignment, or when two assignments with different
+    /// clock values fit it: the run then has no one exact continuation.
+    pub(crate) fn after_step(
+        &mut self,
+        elapsed: &Rational,
+        model: &[Rational],
+        caps: &[u64],
+        post_model: &[ClockPlace],
+        post: &Value,
+    ) -> Option<()> {
+        let classes: Vec<u32> = post_model
+            .iter()
+            .map(|place| match place {
+                ClockPlace::Open { class, .. } => *class,
+                ClockPlace::Integer(_) | ClockPlace::Saturated => 0,
+            })
+            .collect();
+        let reached = read_key(&self.formula, post, &classes).ok()?;
+        let mut held = Vec::new();
+        self.residual.obligations(&mut held);
+        let mut wanted = Vec::new();
+        reached.obligations(&mut wanted);
+        // Each obligation of the key: the clock values it can take.
+        let mut options: Vec<Vec<Rational>> = Vec::with_capacity(wanted.len());
+        let mut wanted_caps = Vec::with_capacity(wanted.len());
+        for obligation in &wanted {
+            let cap = self.cap_of(obligation)?;
+            let mut values = vec![whole(0)];
+            for earlier in &held {
+                if earlier.kind == obligation.kind && earlier.occurrence == obligation.occurrence {
+                    let value = earlier.tag.add(elapsed);
+                    if !values.contains(&value) {
+                        values.push(value);
+                    }
+                }
+            }
+            values.retain(|value| {
+                let integer = floor(value);
+                u64::try_from(integer).ok() == Some(obligation.place.integer)
+                    && (obligation.place.class == 0) == (value.sub(&whole(obligation.place.integer)) == whole(0))
+            });
+            options.push(values);
+            wanted_caps.push(cap);
+        }
+        let mut expected = post_model.to_vec();
+        expected.extend(wanted.iter().map(|obligation| {
+            if obligation.place.class == 0 {
+                ClockPlace::Integer(obligation.place.integer)
+            } else {
+                ClockPlace::Open {
+                    integer: obligation.place.integer,
+                    class: obligation.place.class,
+                }
+            }
+        }));
+        let mut all_caps = caps.to_vec();
+        all_caps.extend(&wanted_caps);
+        let mut fits: Option<Vec<Rational>> = None;
+        let mut choice = vec![0_usize; options.len()];
+        if options.iter().any(Vec::is_empty) {
+            return None;
+        }
+        loop {
+            let mut values = model.to_vec();
+            values.extend(choice.iter().zip(&options).map(|(at, values)| values[*at].clone()));
+            if exact_places(&values, &all_caps).is_some_and(|places| places == expected) {
+                let assigned = values[model.len()..].to_vec();
+                match &fits {
+                    Some(earlier) if *earlier != assigned => return None,
+                    _ => fits = Some(assigned),
+                }
+            }
+            // The next assignment, odometer order.
+            let mut digit = 0;
+            loop {
+                if digit == choice.len() {
+                    let assigned = fits?;
+                    let mut next = assigned.into_iter();
+                    self.residual = retag(reached, &mut |_| next.next().unwrap_or_else(|| whole(0)));
+                    return Some(());
+                }
+                choice[digit] += 1;
+                if choice[digit] < options[digit].len() {
+                    break;
+                }
+                choice[digit] = 0;
+                digit += 1;
+            }
+        }
     }
 }
 

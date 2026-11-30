@@ -187,6 +187,21 @@ pub(crate) fn timed_window_form(claim: &CheckedProbabilisticClaim) -> bool {
     digital::window_form(claim)
 }
 
+pub(crate) use window::ConcreteRun as WindowRun;
+
+/// The window monitor's run at the initial key `member` of a window-form
+/// claim (its model clocks of fraction classes `model_classes`); `None` for
+/// any other claim or a member out of normal form.
+pub(crate) fn window_run(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+    member: &serde_json::Value,
+    model_classes: &[u32],
+) -> Option<WindowRun> {
+    WindowRun::start(digital::window_formula(system, timed, claim)?, member, model_classes)
+}
+
 use filament_exact::{CancelCause, Rational, Value};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::automaton::AutomatonError;

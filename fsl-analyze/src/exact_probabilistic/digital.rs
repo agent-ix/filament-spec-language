@@ -843,6 +843,22 @@ pub(super) fn certificate_scale(
         .ok_or_else(|| fault("region-scale-fits-u64"))
 }
 
+/// The window monitor's formula of a window-form claim, its interval ends in
+/// units of the plain LCD scale its keys state (FR-920 "Keys"); `None` for any
+/// other claim.
+pub(super) fn window_formula(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+) -> Option<window::Formula> {
+    let form = Form::of(claim).ok()?;
+    let Form::Window { shape, .. } = &form else {
+        return None;
+    };
+    let (base, _) = scale_of(system, timed, &form, true).ok()?;
+    Some(window::Formula::of(&shape.source(base)?))
+}
+
 /// Whether the claim is a window form, read by FR-196's window monitor.
 pub(super) fn window_form(claim: &CheckedProbabilisticClaim) -> bool {
     matches!(Form::of(claim), Ok(Form::Window { .. }))

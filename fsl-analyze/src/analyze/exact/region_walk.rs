@@ -130,16 +130,39 @@ pub(super) fn region_key_places(
 
 /// The concrete valuation threaded through a region path (D-001): the model
 /// clocks and the never-reset deadline clock, recomputed from the delays the
-/// path states, never read from a key.
+/// path states, never read from a key. A window form's walk also threads its
+/// monitor's obligation clocks (`window`), which are clocks of the region.
 pub(super) struct Walk {
     pub(super) clocks: ClockValuation,
     z: Rational,
+    window: Option<crate::exact_probabilistic::WindowRun>,
 }
 
-/// The walk at the subject's one initial state.
+/// The `["window",residual]` member of a key's monitor, if it has one.
+fn window_member(key: &fsl_replay::ProbabilityProductKey) -> Option<JsonValue> {
+    let root: JsonValue = serde_json::from_slice(key.as_bytes()).ok()?;
+    let monitor = root.get(5)?;
+    (monitor.get(0).and_then(JsonValue::as_str) == Some("window"))
+        .then(|| monitor.get(1).cloned())
+        .flatten()
+}
+
+fn classes(places: &[ClockPlace]) -> Vec<u32> {
+    places
+        .iter()
+        .map(|place| match place {
+            ClockPlace::Open { class, .. } => *class,
+            ClockPlace::Integer(_) | ClockPlace::Saturated => 0,
+        })
+        .collect()
+}
+
+/// The walk at the subject's one initial state, whose product key is
+/// `initial_key`.
 pub(super) fn initial_walk(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
+    initial_key: &fsl_replay::ProbabilityProductKey,
 ) -> Option<Walk> {
     let timed = TimedSystem::new(system, &claim.subject.alias).ok()?;
     let mut initial = timed.initial().into_iter();
@@ -147,9 +170,23 @@ pub(super) fn initial_walk(
     if initial.next().is_some() {
         return None;
     }
+    let window = match window_member(initial_key) {
+        Some(member) => {
+            let places = region_key_places(system, claim, initial_key)?;
+            Some(crate::exact_probabilistic::window_run(
+                system,
+                &timed,
+                claim,
+                &member,
+                &classes(&places.places),
+            )?)
+        }
+        None => None,
+    };
     Some(Walk {
         clocks: first.clocks().clone(),
         z: whole(0),
+        window,
     })
 }
 
@@ -180,17 +217,53 @@ impl Walk {
                 // are in the model's base unit.
                 let scale = whole(target.scale);
                 let ticks: Vec<Rational> = values.iter().map(|value| value.mul(&scale)).collect();
-                realise_delay(&ticks, &target.caps, &target.places)?.div(&scale)
+                match &self.window {
+                    Some(run) => run
+                        .delay_into(&ticks, &target.caps, &target.places, &window_member(post)?)?
+                        .div(&scale),
+                    None => realise_delay(&ticks, &target.caps, &target.places)?.div(&scale),
+                }
             }
             _ => Some(stated.clone()),
         }
     }
 
-    /// The walk after a step of `elapsed`: the valuation the timed step
-    /// produced, or the delayed one for a step that takes no model step.
-    pub(super) fn advance(&mut self, elapsed: &Rational, stepped: Option<ClockValuation>) {
+    /// The walk after a step of `elapsed` that reached `post`: the valuation
+    /// the timed step produced, or the delayed one for a step that takes no
+    /// model step, and a window monitor's obligation clocks as `post` holds
+    /// them. `None` when the window run has no one exact continuation to
+    /// `post`.
+    pub(super) fn advance(
+        &mut self,
+        system: &ModelSystem<'_>,
+        claim: &CheckedProbabilisticClaim,
+        elapsed: &Rational,
+        stepped: Option<ClockValuation>,
+        post: &fsl_replay::ProbabilityProductKey,
+    ) -> Option<()> {
         self.z = self.z.add(elapsed);
         self.clocks = stepped.unwrap_or_else(|| self.clocks.delayed(elapsed));
+        let Some(run) = self.window.as_mut() else {
+            return Some(());
+        };
+        let target = region_key_places(system, claim, post)?;
+        let scale = whole(target.scale);
+        let ticks: Vec<Rational> = self
+            .clocks
+            .values()
+            .iter()
+            .map(|value| value.mul(&scale))
+            .collect();
+        if target.places.len() != ticks.len() {
+            return None;
+        }
+        run.after_step(
+            &elapsed.mul(&scale),
+            &ticks,
+            &target.caps,
+            &target.places,
+            &window_member(post)?,
+        )
     }
 }
 
