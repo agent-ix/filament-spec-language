@@ -12,7 +12,8 @@ type FixedState = BuildHasherDefault<DefaultHasher>;
 /// An index bucketed by a deterministic hash, with node-owned keys providing
 /// full equality checks. The index never stores canonical key bytes.
 pub struct SeenIndex {
-    buckets: HashMap<u64, Vec<usize>, FixedState>,
+    buckets: HashMap<u64, usize, FixedState>,
+    collisions: Option<HashMap<u64, Vec<usize>, FixedState>>,
     #[cfg(feature = "test-support")]
     probe: Option<SeenSetProbe>,
 }
@@ -21,6 +22,7 @@ impl Default for SeenIndex {
     fn default() -> Self {
         Self {
             buckets: HashMap::with_hasher(FixedState::default()),
+            collisions: None,
             #[cfg(feature = "test-support")]
             probe: CURRENT_PROBE.with(std::cell::Cell::get),
         }
@@ -37,7 +39,12 @@ impl SeenIndex {
         mut matches: impl FnMut(usize, &K) -> bool,
     ) -> Option<usize> {
         let hash = self.hash(key);
-        self.buckets
+        let first = *self.buckets.get(&hash)?;
+        if matches(first, key) {
+            return Some(first);
+        }
+        self.collisions
+            .as_ref()?
             .get(&hash)?
             .iter()
             .copied()
@@ -49,7 +56,15 @@ impl SeenIndex {
     #[implements("FR-101-AC-20")]
     pub fn insert<K: Hash + ?Sized>(&mut self, key: &K, index: usize) {
         let hash = self.hash(key);
-        self.buckets.entry(hash).or_default().push(index);
+        if self.buckets.contains_key(&hash) {
+            self.collisions
+                .get_or_insert_with(|| HashMap::with_hasher(FixedState::default()))
+                .entry(hash)
+                .or_default()
+                .push(index);
+        } else {
+            self.buckets.insert(hash, index);
+        }
     }
 
     fn hash<K: Hash + ?Sized>(&self, key: &K) -> u64 {
