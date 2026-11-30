@@ -251,12 +251,10 @@ pub fn ring_state_graph(
 /// # Errors
 ///
 /// [`AxisError`] when the run does not complete the graph.
-#[implements("NFR-141-AC-10")]
 pub fn run_state_graph(world: &World, symmetric: bool) -> Result<Work, AxisError> {
     run_state_graph_subject(world, symmetric, world.subject())
 }
 
-#[implements("NFR-141-AC-10")]
 fn run_state_graph_subject(
     world: &World,
     symmetric: bool,
@@ -830,7 +828,6 @@ pub fn run_sample(world: &World) -> Result<Work, AxisError> {
 /// Run an existing model-check/key axis once with the shared engine probe.
 /// Timing measurements use the ordinary observer-free entry points.
 #[cfg(feature = "engine-probe")]
-#[implements("NFR-141-AC-10")]
 pub fn run_identity_probe(
     axis: &str,
     objects: usize,
@@ -906,7 +903,7 @@ mod tests {
 
     #[cfg(feature = "engine-probe")]
     #[test]
-    #[trace("NFR-141-AC-10")]
+    #[trace("FR-101-AC-2")]
     fn identity_probe_observes_the_actual_explorers_and_warm_key_reuse() {
         let parser = ParserContext::new();
         for axis in ["state_graph", "state_graph_symmetric", "liveness"] {
@@ -937,6 +934,19 @@ mod tests {
             counts.raw_state_encodes, 1,
             "two public reads share one raw write"
         );
+        let world = keys(1, 1, &parser).expect("key fixture builds");
+        let system = ModelSystem::new(world.simulation()).expect("model admits");
+        let state = system.initial().remove(0);
+        let identity = fsl_foundation::IdentityLimits::default();
+        let expected = quire_canonical::to_vec(
+            &system.key(&state),
+            quire_canonical::Limits::new(identity.input_bytes),
+        )
+        .expect("reference identity encodes");
+        let first = system.state_key(&state, identity).expect("cold identity");
+        let second = system.state_key(&state, identity).expect("warm identity");
+        assert_eq!(first.0, expected, "cold identity preserves canonical bytes");
+        assert_eq!(second, first, "warm identity preserves bytes and state key");
     }
 
     #[test]
