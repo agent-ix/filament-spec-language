@@ -1304,6 +1304,9 @@ fn enumerate_region_mean_time(
     expand: Option<&BTreeSet<ProbabilityProductKey>>,
     absorb_targets: bool,
 ) -> Result<MeanTimeGraph, ProbabilityDocumentError> {
+    // The existing complete non-clock checker needs no observation-edge
+    // representation; keep its graph and storage accounting unchanged.
+    let track_goals = expand.is_some() || !absorb_targets;
     let limits = if expand.is_some() {
         ProbabilityDocumentLimits {
             states: usize::MAX,
@@ -1385,7 +1388,9 @@ fn enumerate_region_mean_time(
             .cloned()
             .ok_or(ProbabilityDocumentError::Malformed)?;
         if expand.is_some_and(|named| !named.contains(&key)) {
-            insert_mean_goal_hits(&mut goal_hits, key.clone(), Vec::new(), limits, storage)?;
+            if track_goals {
+                insert_mean_goal_hits(&mut goal_hits, key.clone(), Vec::new(), limits, storage)?;
+            }
             insert_checker_state(
                 key.clone(),
                 CheckerState {
@@ -1400,7 +1405,9 @@ fn enumerate_region_mean_time(
             continue;
         }
         if current.target && absorb_targets {
-            insert_mean_goal_hits(&mut goal_hits, key.clone(), Vec::new(), limits, storage)?;
+            if track_goals {
+                insert_mean_goal_hits(&mut goal_hits, key.clone(), Vec::new(), limits, storage)?;
+            }
             costs.insert(key.clone(), Vec::new());
             insert_checker_state(
                 key,
@@ -1459,12 +1466,14 @@ fn enumerate_region_mean_time(
                 probability: one(),
             }]);
             choice_costs.push(vec![delay_cost]);
-            reserve_storage(
-                storage,
-                std::mem::size_of::<Vec<bool>>() + std::mem::size_of::<bool>(),
-                limits,
-            )?;
-            choice_goals.push(vec![false]);
+            if track_goals {
+                reserve_storage(
+                    storage,
+                    std::mem::size_of::<Vec<bool>>() + std::mem::size_of::<bool>(),
+                    limits,
+                )?;
+                choice_goals.push(vec![false]);
+            }
             edges = edges.saturating_add(1);
             charge_work(meter, cancel, 1)?;
         }
@@ -1500,12 +1509,14 @@ fn enumerate_region_mean_time(
             }]);
             aliases.push(vec![crate::ProductAction::IdleObserve]);
             choice_costs.push(vec![zero()]);
-            reserve_storage(
-                storage,
-                std::mem::size_of::<Vec<bool>>() + std::mem::size_of::<bool>(),
-                limits,
-            )?;
-            choice_goals.push(vec![goal]);
+            if track_goals {
+                reserve_storage(
+                    storage,
+                    std::mem::size_of::<Vec<bool>>() + std::mem::size_of::<bool>(),
+                    limits,
+                )?;
+                choice_goals.push(vec![goal]);
+            }
             edges = edges.saturating_add(1);
             charge_work(meter, cancel, 1)?;
         }
@@ -1525,7 +1536,9 @@ fn enumerate_region_mean_time(
             let schedule = crate::Schedule::of(system, &action.identity)
                 .map_err(|_| ProbabilityDocumentError::Unsupported)?;
             let mut choice: Vec<ProbabilityEdge> = Vec::new();
-            reserve_storage(storage, std::mem::size_of::<Vec<bool>>(), limits)?;
+            if track_goals {
+                reserve_storage(storage, std::mem::size_of::<Vec<bool>>(), limits)?;
+            }
             let mut goals = Vec::new();
             let mut enabled = true;
             for draw in action.draws {
@@ -1583,15 +1596,15 @@ fn enumerate_region_mean_time(
                     limits,
                     storage,
                 )?;
-                if let Some(index) = choice
-                    .iter()
-                    .zip(&goals)
-                    .position(|(edge, hit)| edge.target == target_key && *hit == goal)
-                {
+                if let Some(index) = choice.iter().enumerate().position(|(index, edge)| {
+                    edge.target == target_key && (!track_goals || goals.get(index) == Some(&goal))
+                }) {
                     choice[index].probability = choice[index].probability.add(&draw.probability);
                 } else {
-                    reserve_storage(storage, std::mem::size_of::<bool>(), limits)?;
-                    goals.push(goal);
+                    if track_goals {
+                        reserve_storage(storage, std::mem::size_of::<bool>(), limits)?;
+                        goals.push(goal);
+                    }
                     choice.push(ProbabilityEdge {
                         target: target_key,
                         probability: draw.probability.clone(),
@@ -1603,7 +1616,9 @@ fn enumerate_region_mean_time(
             if enabled && !choice.is_empty() {
                 aliases.push(vec![crate::ProductAction::Identity(schedule)]);
                 choice_costs.push(vec![zero(); choice.len()]);
-                choice_goals.push(goals);
+                if track_goals {
+                    choice_goals.push(goals);
+                }
                 choices.push(choice);
             }
         }
@@ -1655,7 +1670,9 @@ fn enumerate_region_mean_time(
             }
         }
         scheduler_actions.insert(key.clone(), aliases);
-        insert_mean_goal_hits(&mut goal_hits, key.clone(), choice_goals, limits, storage)?;
+        if track_goals {
+            insert_mean_goal_hits(&mut goal_hits, key.clone(), choice_goals, limits, storage)?;
+        }
         costs.insert(key, choice_costs);
     }
     Ok(MeanTimeGraph {
