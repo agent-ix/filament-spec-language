@@ -2938,6 +2938,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 
     /// Evaluate a checked loop-proof expression without coercing a scalar
     /// variant to a Boolean verdict.
+    #[deny(clippy::wildcard_enum_match_arm)]
+    #[implements("FR-063-AC-7")]
     fn evaluate_loop_value(
         &self,
         body: &fsl_semantics::check::CheckedBody,
@@ -2967,6 +2969,10 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => {
                 Err(ProtocolLoopProofFailure::EvaluationRefused)
             }
+            // FR-063: a seam over `FamilyOutcome`; the probe arm is only in
+            // the builds of the crates above this one.
+            #[cfg(seam_probe_eval_downstream)]
+            FamilyOutcome::__SeamProbe => unreachable!("never constructed outside the probe build"),
         };
         Ok(result)
     }
@@ -3353,6 +3359,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 }
 
 /// Preserve value and typed non-value outcomes for both expression routes.
+#[deny(clippy::wildcard_enum_match_arm)]
+#[implements("FR-063-AC-7")]
 fn value_outcome(outcome: filament_eval::FamilyOutcome<Value>) -> Result<Value, ClauseOutcome> {
     match outcome {
         filament_eval::FamilyOutcome::Evaluated(outcome) => match outcome {
@@ -3369,6 +3377,11 @@ fn value_outcome(outcome: filament_eval::FamilyOutcome<Value>) -> Result<Value, 
                 ClauseOutcome::FamilyUndefined(cause.undefined_record().reason)
             }
         }),
+        // FR-063: a seam over `FamilyOutcome`, as above.
+        #[cfg(seam_probe_eval_downstream)]
+        filament_eval::FamilyOutcome::__SeamProbe => {
+            unreachable!("never constructed outside the probe build")
+        }
     }
 }
 

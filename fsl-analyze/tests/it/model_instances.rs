@@ -2495,6 +2495,12 @@ fn analyze_over_pets(name: &str, body: &str, item: Json) -> crate::analyze_cli_s
     ))
 }
 
+/// `reference` with `identity` as its written identity.
+pub(crate) fn with_identity(mut reference: Json, identity: &str) -> Json {
+    reference["identity"] = json!(identity);
+    reference
+}
+
 /// FR-125 "Instancing"'s written binding of the key `l`: `Thing`'s universe,
 /// the admitted type `Lamp` and the key.
 pub(crate) fn the_admitted_lamp() -> Json {
@@ -2611,7 +2617,8 @@ fn a_refuted_over_binding_names_the_admitted_member_type() {
     assert_eq!(label(&run.item(0)), "refuted", "{}", run.document());
     assert_eq!(
         run.item(0)["counterexample"]["over_binding"],
-        the_admitted_lamp(),
+        // FSpec FR-181: the UTF-8 byte of the key `l`.
+        with_identity(the_admitted_lamp(), "6c"),
         "{}",
         run.document()
     );

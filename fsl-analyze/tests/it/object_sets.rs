@@ -475,8 +475,9 @@ impl Route {
 /// The key the reported binding names, in whichever form the route writes it.
 fn binding(item: &Json) -> Option<String> {
     let cx = &item["counterexample"];
-    // Graph evidence spells the identity as hex (FSpec FR-181).
+    // Graph evidence and `over_binding` spell the identity as hex (FSpec FR-181).
     let typed = [
+        &cx["over_binding"]["identity"],
         &item["record"]["instance"]["key"]["identity"],
         &item["instance"]["key"]["identity"],
         &cx["instance"]["key"]["identity"],
@@ -491,7 +492,6 @@ fn binding(item: &Json) -> Option<String> {
         return String::from_utf8(bytes).ok();
     }
     [
-        &cx["over_binding"]["identity"],
         &cx["instance"][0]["key"]["value"],
         &cx["instance"]["identity"],
     ]

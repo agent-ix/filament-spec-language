@@ -246,6 +246,10 @@ type Job = (Arc<Vec<usize>>, Arc<AtomicUsize>);
 /// payload of the panic that expansion raised.
 type Outcome<T, S> = Result<Expanded<T, S>, Box<dyn Any + Send>>;
 
+/// A search's reached states and the greatest number of workers one chunk
+/// used.
+type Searched<S, T, R> = Result<(Vec<Node<S, T, R>>, usize), ReachRefusal>;
+
 /// The breadth-first search behind [`ProtocolSystem::reachable`] over any
 /// state and transition type: `initial` gives the initial states with their
 /// keys and `expand` a state's successors in admission order. Returns the
@@ -262,7 +266,7 @@ fn search_with_reconstruction<S, T, F, C, R>(
     capture: C,
     worker_limit: NonZeroUsize,
     max_states: usize,
-) -> Result<(Vec<Node<S, T, R>>, usize), ReachRefusal>
+) -> Searched<S, T, R>
 where
     S: Sync + Send,
     T: Clone + Send + Sync,

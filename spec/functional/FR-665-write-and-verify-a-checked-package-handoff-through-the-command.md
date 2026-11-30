@@ -41,8 +41,10 @@ corpus (FR-518). A user of the driver reaches it through two commands:
   using the evidence the files beside it supply, and checks the admitted
   package against `selection.json` with `Selection::check` (FR-517). The
   driver's `inspect` verb calls it for `inspect --handoff <directory>`
-  (FSpec FR-301), which settles one input form of `inspect` and leaves its
-  other views to their own requirements.
+  (FSpec FR-301). That is the command's one form of `inspect`: it serves
+  none of the typed views
+  ([FR-297](FR-297-inspect-packages-outcomes-and-traces-as-typed-views.md),
+  "No CLI form for the views").
 
 The driver calls the command owner directly and never the FSL root package
 (FR-287). The writer, `Selection` and the `emit_checked_v2` entry the

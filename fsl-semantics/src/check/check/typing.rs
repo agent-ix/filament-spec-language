@@ -2689,6 +2689,10 @@ impl<'a> Typer<'a> {
                     | ExprNode::Indexed { .. }
                     | ExprNode::StepLabel { .. }
                     | ExprNode::Stutter => false,
+                    // Not a seam: `infer_form`'s dispatch below holds
+                    // the one the probe reports.
+                    #[cfg(seam_probe)]
+                    ExprNode::__SeamProbe => false,
                 };
                 let operand_hint = match &target {
                     ValueType::Decimal(_) if decimal_literal => Some(Cow::Owned(target.clone())),

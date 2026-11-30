@@ -803,8 +803,23 @@ pub fn evaluate_activation_guard(
     bound: filament_exact::ObjectReference,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
+    evaluate_activation_guard_with_reference_bindings(package, guard, current, bound, None, meter)
+}
+
+/// [`evaluate_activation_guard`] with the model subject's FR-1000 literal
+/// decisions. Temporal guards share the clause's admitted reference bindings
+/// with its formula atoms and capture initializers.
+#[implements("FR-1000-AC-5")]
+pub(crate) fn evaluate_activation_guard_with_reference_bindings(
+    package: &CheckedPackage,
+    guard: &(impl fsl_semantics::check::StatePredicate + ?Sized),
+    current: &ObjectEnvironment,
+    bound: filament_exact::ObjectReference,
+    reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
+    meter: &mut Meter,
+) -> Result<Evaluation, InternalFault> {
     let reads = std::collections::BTreeMap::new();
-    Machine::with_pre(
+    let machine = Machine::with_pre(
         package.graph().scope(),
         package.graph(),
         current,
@@ -812,8 +827,12 @@ pub fn evaluate_activation_guard(
         Some(&reads),
         meter,
         package.graph().dispatch_tables(),
-    )
-    .run(
+    );
+    let machine = match reference_bindings {
+        Some(bindings) => machine.with_reference_bindings(bindings),
+        None => machine,
+    };
+    machine.run(
         guard
             .body()
             .ok_or_else(|| InternalFault::new("FR-940", "source-guard-has-checked-body"))?,
@@ -980,6 +999,22 @@ pub fn evaluate_capture(
     absent: Option<(Vec<usize>, String)>,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
+    evaluate_capture_with_reference_bindings(
+        package, capture, current, bindings, absent, None, meter,
+    )
+}
+
+/// [`evaluate_capture`] with the model subject's FR-1000 literal decisions.
+#[implements("FR-1000-AC-5")]
+pub(crate) fn evaluate_capture_with_reference_bindings(
+    package: &CheckedPackage,
+    capture: &(impl fsl_semantics::check::StatePredicate + ?Sized),
+    current: &ObjectEnvironment,
+    bindings: Vec<Value>,
+    absent: Option<(Vec<usize>, String)>,
+    reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
+    meter: &mut Meter,
+) -> Result<Evaluation, InternalFault> {
     let reads = std::collections::BTreeMap::new();
     let machine = Machine::with_pre(
         package.graph().scope(),
@@ -990,6 +1025,10 @@ pub fn evaluate_capture(
         meter,
         package.graph().dispatch_tables(),
     );
+    let machine = match reference_bindings {
+        Some(bindings) => machine.with_reference_bindings(bindings),
+        None => machine,
+    };
     let machine = match absent {
         Some((slots, binding)) => machine.with_absent_parameters(slots, binding),
         None => machine,
@@ -1015,8 +1054,24 @@ pub fn evaluate_activation_guard_at_absent_key(
     binding: String,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
+    evaluate_activation_guard_at_absent_key_with_reference_bindings(
+        package, guard, current, key, binding, None, meter,
+    )
+}
+
+/// [`evaluate_activation_guard_at_absent_key`] with the model subject's
+/// FR-1000 literal decisions.
+pub(crate) fn evaluate_activation_guard_at_absent_key_with_reference_bindings(
+    package: &CheckedPackage,
+    guard: &(impl fsl_semantics::check::StatePredicate + ?Sized),
+    current: &ObjectEnvironment,
+    key: filament_exact::ObjectReference,
+    binding: String,
+    reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
+    meter: &mut Meter,
+) -> Result<Evaluation, InternalFault> {
     let reads = std::collections::BTreeMap::new();
-    Machine::with_pre(
+    let machine = Machine::with_pre(
         package.graph().scope(),
         package.graph(),
         current,
@@ -1024,9 +1079,12 @@ pub fn evaluate_activation_guard_at_absent_key(
         Some(&reads),
         meter,
         package.graph().dispatch_tables(),
-    )
-    .with_absent_parameters(vec![0, 1], binding)
-    .run(
+    );
+    let machine = match reference_bindings {
+        Some(bindings) => machine.with_reference_bindings(bindings),
+        None => machine,
+    };
+    machine.with_absent_parameters(vec![0, 1], binding).run(
         guard
             .body()
             .ok_or_else(|| InternalFault::new("FR-940", "source-guard-has-checked-body"))?,
@@ -1530,6 +1588,36 @@ fn evaluate_declaration(
         frame_depth,
         peak_live_occurrences,
     })
+}
+
+/// The `{node, occurrence}` the evaluator's `location` stands for: the one
+/// `expression` occurrence of an operation node the package locates there. A
+/// `value` node (a literal, or a parameter, which the package also records at
+/// the body's root) is a leaf, and no evaluation is undefined at a leaf, so
+/// leaves are not candidates. `None` when no candidate or more than one
+/// remains, so a locus is never a guess (FSpec FR-484: the innermost
+/// undefined subexpression).
+pub fn expression_locus(
+    package: &fsl_package::CheckedPackage,
+    location: &filament_semantic_value::location::ExpressionLocation,
+) -> Option<fsl_foundation::source::provenance::OccurrenceKey> {
+    let graph = package.graph();
+    let expression = filament_exact::Role::new("expression");
+    let mut found = graph
+        .occurrences()
+        .filter(|(node, origin, at)| {
+            *at == location
+                && *origin.role() == expression
+                && graph
+                    .semantic_graph()
+                    .node(node.clone())
+                    .is_some_and(|n| n.node_tag() != fsl_semantics::check::NodeTag::Value)
+        })
+        .map(|(node, origin, _)| {
+            fsl_foundation::source::provenance::OccurrenceKey::new(node.clone(), origin)
+        });
+    let only = found.next()?;
+    found.next().is_none().then_some(only)
 }
 
 /// `call` and `evaluate` over a
