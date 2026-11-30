@@ -6082,7 +6082,6 @@ fn span_region(span: fsl_foundation::Span) -> (u64, u64) {
     (span.start as u64, span.end as u64)
 }
 
-/// `value` as a reduced `numerator/denominator` quantity spelling.
 fn claim_binding(name: &str, value: CheckedTerm) -> CheckedTerm {
     CheckedTerm::Binding {
         name: name.into(),
