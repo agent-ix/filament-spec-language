@@ -1686,7 +1686,7 @@ fn elapsed_measure_reads_the_sampled_timestamp_difference() {
     let workload = world
         .package
         .graph()
-        .probabilistic_model()
+        .evaluator_probabilistic_model()
         .workload(workload_name)
         .expect("the workload checks");
     let cancel = Cancel::new();
@@ -1800,7 +1800,7 @@ fn timed_event_sampling_is_reproducible_and_replays_exact_grid_delays() {
     let workload = quantized_world
         .package
         .graph()
-        .probabilistic_model()
+        .evaluator_probabilistic_model()
         .workload(workload_name)
         .expect("the workload checks");
     let cancel = Cancel::new();
@@ -2206,7 +2206,7 @@ fn an_elapsed_witness_replays_over_the_window_that_starts_at_a() {
     let workload = world
         .package
         .graph()
-        .probabilistic_model()
+        .evaluator_probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
     let cancel = Cancel::new();
@@ -4423,7 +4423,7 @@ fn first_race(
     let workload = world
         .package
         .graph()
-        .probabilistic_model()
+        .evaluator_probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
     let at = fsl_eval::simulation::ChoicePoint {
@@ -4624,7 +4624,7 @@ fn a_witness_over_two_point_laws_replays() {
     let workload = world
         .package
         .graph()
-        .probabilistic_model()
+        .evaluator_probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
     let cancel = Cancel::new();
@@ -4699,7 +4699,12 @@ fn replay_recorded(
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let model = world.package.graph().probabilistic_model();
     let claim = model.claim(claim).expect("the claim checks");
-    let workload = model.workload("Even").expect("the workload checks");
+    let workload = world
+        .package
+        .graph()
+        .evaluator_probabilistic_model()
+        .workload("Even")
+        .expect("the workload checks");
     let cancel = Cancel::new();
     let mut reader = witness_reader(&system, &world.package, claim, &sampler(), &cancel)
         .expect("the timed claim is readable");
@@ -5121,7 +5126,7 @@ fn tie_run(
     let workload = world
         .package
         .graph()
-        .probabilistic_model()
+        .evaluator_probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
     let initial = timed.initial().remove(0);
@@ -5153,7 +5158,7 @@ fn tie_replay(
     let workload = world
         .package
         .graph()
-        .probabilistic_model()
+        .evaluator_probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
     let initial = timed.initial().remove(0);
@@ -5319,7 +5324,7 @@ fn a_discrete_racer_at_q_zero_keeps_its_choice_index() {
     let workload = world
         .package
         .graph()
-        .probabilistic_model()
+        .evaluator_probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
     let initial = timed.initial().remove(0);

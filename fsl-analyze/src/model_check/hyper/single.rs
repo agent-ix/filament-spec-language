@@ -272,6 +272,7 @@ struct Run<'r, 'a> {
 }
 
 impl<'a> Run<'_, 'a> {
+    #[implements("FR-181-AC-1")]
     fn decide(
         &self,
         bindings: &[Vec<ParameterBinding>],
@@ -341,8 +342,11 @@ impl<'a> Run<'_, 'a> {
                     .enumerate()
                     .map(|(index, member)| {
                         let state = product.state_at(ProductStateId(index))?;
-                        let key = fsl_replay::product_state_key(&product.product.key(&state))
-                            .map_err(|_| fault("HP-5-certificate-key"))?;
+                        let key = fsl_replay::ProductStateKey(
+                            fsl_eval::simulation::StateKey::from_canonical_bytes(
+                                member.key.clone(),
+                            ),
+                        );
                         Ok((key, state.property, member.findings.clone()))
                     })
                     .collect::<Result<Vec<_>, ModelCheckRefusal>>()?;
@@ -547,6 +551,7 @@ impl<'a> Run<'_, 'a> {
     /// Whether `candidate` is a witness for `initial` (FR-181 Phase 0): its
     /// loop is fair under the clause's fairness set and the evaluator reads
     /// the body true on it. `Err` is a stop of the evaluation.
+    #[implements("FR-181-AC-15")]
     fn witness(
         &self,
         instance: &[ParameterBinding],
@@ -573,8 +578,8 @@ impl<'a> Run<'_, 'a> {
             }
             let mut here: Vec<ModelTransition> = expansion
                 .successors
-                .into_iter()
-                .map(|(transition, _)| transition)
+                .iter()
+                .map(|(transition, _)| transition.clone())
                 .collect();
             here.sort();
             here.dedup();
