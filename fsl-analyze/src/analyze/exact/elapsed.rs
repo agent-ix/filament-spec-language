@@ -50,6 +50,7 @@ fn objective(
 
 #[implements("FR-877-AC-9", "FR-877-AC-13", "FR-877-AC-14", "FR-877-AC-18")]
 #[implements("FR-877-AC-19")]
+#[implements("FR-877-AC-10", "FR-202-AC-4")]
 fn refute_symbolic(
     request: Refutation<'_>,
     solution: &crate::exact_probabilistic::elapsed_region::Solution,

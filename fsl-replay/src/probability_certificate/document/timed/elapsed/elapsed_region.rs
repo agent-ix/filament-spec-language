@@ -2475,6 +2475,7 @@ impl Context<'_, '_, '_> {
 }
 
 /// Bind finite evidence to its offered deterministic full-product policy.
+#[implements("FR-877-AC-9", "FR-202-AC-2", "FR-202-AC-10", "FR-202-AC-15")]
 fn finite_scheduler<'a>(
     ctx: &mut Context<'_, '_, '_>,
     graph: &Network,
@@ -2545,6 +2546,7 @@ fn finite_scheduler<'a>(
     "FR-877-AC-9",
     "FR-877-AC-13"
 )]
+#[implements("FR-202-AC-2", "FR-202-AC-10", "FR-202-AC-15")]
 pub(super) fn replay_paths(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,

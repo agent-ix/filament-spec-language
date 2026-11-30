@@ -27,7 +27,7 @@ pub(crate) struct Solution {
 
 impl Solution {
     /// All leaves of an acyclic selected strategy, including nonviolating draws.
-    #[implements("FR-877-AC-9")]
+    #[implements("FR-877-AC-9", "FR-877-AC-10")]
     pub(crate) fn finite_paths(
         &self,
         product: &ProbProduct,
@@ -256,6 +256,7 @@ struct PathStorage {
 }
 
 impl PathStorage {
+    #[implements("FR-877-AC-10")]
     fn reserve(&mut self, bytes: usize) -> Result<(), ProductRefusal> {
         let next = u64::try_from(bytes)
             .ok()
@@ -270,11 +271,13 @@ impl PathStorage {
         Ok(())
     }
 
+    #[implements("FR-877-AC-10")]
     fn items<T>(&mut self, count: usize) -> Result<(), ProductRefusal> {
         self.reserve(count.saturating_mul(std::mem::size_of::<T>()))
     }
 }
 
+#[implements("FR-877-AC-10")]
 fn allocation_refusal() -> ProductRefusal {
     ProductRefusal::Expansion(fsl_eval::simulation::ExpansionStop {
         cause: filament_semantic_value::catalog::CatalogCode::new(
@@ -285,10 +288,12 @@ fn allocation_refusal() -> ProductRefusal {
     })
 }
 
+#[implements("FR-877-AC-10")]
 fn rational_bound_bytes(bits: u64) -> usize {
     usize::try_from(bits.div_ceil(64).saturating_mul(16)).unwrap_or(usize::MAX)
 }
 
+#[implements("FR-877-AC-10")]
 fn action_storage(action: &ProductAction) -> Option<usize> {
     let identity = match action {
         ProductAction::Identity(identity) | ProductAction::WorkloadResolve { identity, .. } => {
@@ -302,6 +307,7 @@ fn action_storage(action: &ProductAction) -> Option<usize> {
     Some(identity_storage(identity))
 }
 
+#[implements("FR-877-AC-10")]
 fn identity_storage(identity: &fsl_eval::simulation::model::ScheduledIdentity) -> usize {
     // Universe node payloads are Arc-backed; cloning adds the Box slot only.
     // Effective declaration chains, object text and argument values are owned.
@@ -324,6 +330,7 @@ fn identity_storage(identity: &fsl_eval::simulation::model::ScheduledIdentity) -
     bytes
 }
 
+#[implements("FR-877-AC-10")]
 fn step_storage(
     action: &ProductAction,
     draw: Option<&[Value]>,
@@ -367,6 +374,7 @@ impl Budget<'_> {
             .map_err(|error| ProductRefusal::PredicateRefused(ClauseOutcome::Incomplete(error)))
     }
 
+    #[implements("FR-877-AC-10")]
     fn copy(&mut self, bytes: usize) -> Result<(), ProductRefusal> {
         self.step()?;
         self.meter
