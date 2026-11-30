@@ -160,10 +160,7 @@ mod tests {
                 .map_err(|error| error.to_string())?;
         let counterexample = match record {
             TemporalRecord::Violated { counterexample, .. }
-            | TemporalRecord::Undefined {
-                counterexample: Some(counterexample),
-                ..
-            } => counterexample,
+            | TemporalRecord::Undefined { counterexample, .. } => counterexample,
             other => panic!("expected a carried counterexample: {other:?}"),
         };
         validate_counterexample(&counterexample, position, reason)

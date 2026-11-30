@@ -995,12 +995,15 @@ fn path_of(
 /// ranks, or mode `vacuous` with empty top-level `values`.
 struct Document<'a> {
     identity: &'a ObligationIdentity,
-    parts: Option<(
-        &'a [ExactProbabilityValue],
-        &'a [ExactProbabilityValue],
-        &'a [(Key, u64)],
-    )>,
+    parts: Option<RatioParts<'a>>,
 }
+
+/// The `ratio` mode's numerator values, denominator values and shared ranks.
+type RatioParts<'a> = (
+    &'a [ExactProbabilityValue],
+    &'a [ExactProbabilityValue],
+    &'a [(Key, u64)],
+);
 
 impl Document<'_> {
     fn head<S: Sink + ?Sized>(

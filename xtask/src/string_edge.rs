@@ -37,6 +37,7 @@ pub(crate) fn crate_roots() -> Vec<PathBuf> {
         "fsl-command/src",
         "tools/fsl-probability-check/src",
         "tools/fsl-hybrid-test-provider/src",
+        "tools/qsl3300-drop-profile/src",
         "fsl-source/src",
         "fsl-forms/src",
         "fsl-semantics/src",

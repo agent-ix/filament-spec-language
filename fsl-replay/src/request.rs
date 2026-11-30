@@ -1867,6 +1867,13 @@ mod tests {
     fn model_graph_source() -> ReplaySource {
         ReplaySource::ModelGraph(Box::new(crate::GraphEvidenceEnvelope::new(
             ObligationIdentity::new(crate::fixture_node(2), None, 0),
+            fsl_route::deadlock::ItemObligation {
+                subject: crate::SubjectIdentity::default(),
+                kind: fsl_route::deadlock::ObligationKind::StateGraphAuthored(
+                    crate::target::test_key(),
+                ),
+                reductions: Default::default(),
+            },
             crate::target::test_key(),
             filament_exact::NodeKey::new(
                 "fixture",

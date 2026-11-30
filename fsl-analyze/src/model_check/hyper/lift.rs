@@ -193,12 +193,7 @@ impl Run<'_, '_> {
         root: ProductStateId,
         edges: &[&RetainedEdge<HyperTransition>],
     ) -> Result<Lifted, ModelCheckRefusal> {
-        let stored = |id: ProductStateId| {
-            run.graph
-                .state(id)
-                .map(|state| &state.state)
-                .ok_or_else(|| fault("a-path-runs-through-retained-states"))
-        };
+        let stored = |id: ProductStateId| run.state_at(id);
         let reorder = |state: &HyperState, positions: &[usize]| {
             HyperState::new(
                 through(&state.components, positions),
@@ -228,7 +223,7 @@ impl Run<'_, '_> {
                 })
                 .collect::<Result<_, _>>()?;
             stored_keys = key_part(&edge.permutation).compose(&stored_keys);
-            let concrete = self.renamed(reorder(target, &positions), &stored_keys.inverse())?;
+            let concrete = self.renamed(reorder(&target, &positions), &stored_keys.inverse())?;
             steps.push((step, self.state_keys(&concrete)?));
             states.push(concrete);
         }

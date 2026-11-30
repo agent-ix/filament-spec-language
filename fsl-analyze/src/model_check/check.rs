@@ -444,7 +444,9 @@ impl Item<'_> {
 /// of each instance after reading this position. An instance whose atom is
 /// undefined there keeps the state it read the position from.
 struct Node<State, Transition> {
-    state: State,
+    /// Present while the node is waiting for expansion; expanded nodes are
+    /// reconstructed from their first-parent path when a witness needs them.
+    state: Option<State>,
     key: fsl_eval::simulation::StateKey,
     state_key: StateKey,
     depth: usize,
@@ -2018,6 +2020,7 @@ trait Chooser<State, Transition> {
 
 type IndexedExpansion<Transition, State> = (
     usize,
+    State,
     Result<(Expansion<Transition, State, ModelFinding>, Cut), ExpansionStop>,
 );
 
@@ -2651,7 +2654,16 @@ where
         let chooser = self.chooser;
         let states: Vec<_> = positions
             .iter()
-            .map(|&position| (position, self.nodes[position].state.clone()))
+            .map(|&position| {
+                (
+                    position,
+                    self.nodes[position]
+                        .state
+                        .as_ref()
+                        .expect("queued nodes retain their state until expansion")
+                        .clone(),
+                )
+            })
             .collect();
         let outcomes = match chooser {
             Some(chooser) => chooser
@@ -2674,11 +2686,74 @@ where
             .map(|((position, state), result)| {
                 #[cfg(test)]
                 let result = super::scripted::apply(system.atom_state(&state).as_ref(), result);
-                #[cfg(not(test))]
-                drop(state);
-                (position, result)
+                (position, state, result)
             })
             .collect()
+    }
+
+    /// Recover an expanded product node's model payload from its canonical
+    /// first-parent path. The cached copy is used only while the node is on
+    /// the BFS frontier.
+    #[implements("FR-126-AC-27")]
+    fn state_at(&self, index: usize) -> Step<S::State> {
+        let Some(node) = self.nodes.get(index) else {
+            return Err(fault("a-parent-path-names-a-node").into());
+        };
+        if let Some(state) = &node.state {
+            return Ok(state.clone());
+        }
+
+        let mut path = Vec::new();
+        let mut root = index;
+        while let Some((parent, transition)) = &self.nodes[root].parent {
+            path.push((root, transition.clone()));
+            root = *parent;
+        }
+        let initial = self
+            .system
+            .initial_for_check_with_symmetry(self.limits.limits.max_states, &self.group)
+            .nth(self.nodes[root].initial_index)
+            .ok_or_else(|| fault("a-root-index-names-an-initial-state"))?
+            .map_err(|error| -> Halt {
+                match error {
+                    InitialStateRefusal::OverBudget(limit) => {
+                        Self::stopped(ModelCheckLimit::MaxStates, widen(limit)).into()
+                    }
+                    InitialStateRefusal::Construction(refusal) => {
+                        ModelCheckRefusal::Protocol(refusal).into()
+                    }
+                    InitialStateRefusal::Encoding(refusal) => {
+                        ModelCheckRefusal::Encoding(refusal).into()
+                    }
+                    InitialStateRefusal::Expansion(stop) => self.expansion_stop(stop),
+                }
+            })?;
+        let mut state = self.canonical(initial)?.0;
+        for (child, transition) in path.into_iter().rev() {
+            let Some(transition) = transition else {
+                state = state.clone();
+                continue;
+            };
+            let expansion = self
+                .system
+                .successors_bounded(&state)
+                .map_err(|stop| self.expansion_stop(stop))?
+                .0;
+            let target = &self.nodes[child];
+            let mut replayed = None;
+            for (candidate, successor) in expansion.successors {
+                if candidate != transition {
+                    continue;
+                }
+                let (canonical, _) = self.canonical(successor)?;
+                if self.system.state_key(&canonical)?.1 == target.state_key {
+                    replayed = Some(canonical);
+                    break;
+                }
+            }
+            state = replayed.ok_or_else(|| fault("a-parent-transition-replays-to-its-key"))?;
+        }
+        Ok(state)
     }
 
     fn record_weak_access_classification(&mut self, findings: &[ModelFinding]) -> Step<()> {
@@ -3089,7 +3164,7 @@ where
                 break;
             }
             let node = Node {
-                state,
+                state: Some(state),
                 key: fsl_eval::simulation::StateKey::from_canonical_bytes(key.clone()),
                 state_key,
                 depth: 0,
@@ -3115,12 +3190,13 @@ where
             for expected in batch_positions {
                 #[cfg(test)]
                 cancel_at_test_merge(self.cancel, merged_states);
-                let (at, expanded) = expanded_batch
+                let (at, state, expanded) = expanded_batch
                     .next()
                     .unwrap_or_else(|| panic!("every queued expansion has a result"));
                 if at != expected || self.queue.pop_front() != Some(at) {
                     return Err(fault("worker-results-preserve-breadth-first-order").into());
                 }
+                self.nodes[at].state = None;
                 #[cfg(test)]
                 {
                     WORKER_TEST_MERGE.with(|merge| merge.set(Some(merged_states)));
@@ -3135,7 +3211,7 @@ where
                         return Err(Finish::Violated(violation).into());
                     }
                 }
-                if let Some(violation) = self.system.loop_proof_violation(&self.nodes[at].state) {
+                if let Some(violation) = self.system.loop_proof_violation(&state) {
                     let target = match self.item {
                         Item::LoopInvariant { repeat } => {
                             (repeat, fsl_replay::LoopProofObligation::Invariant)
@@ -3251,13 +3327,13 @@ where
                 }
                 steps.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
                 if terminal && self.stutters() {
-                    let (key, state_key) = self.system.state_key(&self.nodes[at].state)?;
+                    let (key, state_key) = self.system.state_key(&state)?;
                     steps.push((
                         Vec::new(),
                         key,
                         state_key,
                         None,
-                        self.nodes[at].state.clone(),
+                        state.clone(),
                         Permutation::identity(),
                     ));
                 }
@@ -3269,7 +3345,7 @@ where
                     let unexplored = match steps.pop() {
                         Some((_, key, state_key, None, state, permutation)) => {
                             let node = Node {
-                                state,
+                                state: Some(state),
                                 key: fsl_eval::simulation::StateKey::from_canonical_bytes(
                                     key.clone(),
                                 ),
@@ -3297,7 +3373,7 @@ where
                     self.horizon_cut |= unexplored;
                     continue;
                 }
-                let mut reads = self.ample(at, &before, &mut steps)?.into_iter();
+                let mut reads = self.ample(at, &state, &before, &mut steps)?.into_iter();
                 for (_, key, state_key, transition, state, permutation) in steps {
                     if self.edges >= self.limits.limits.max_transitions {
                         return Err(Self::stopped(
@@ -3311,7 +3387,7 @@ where
                         self.stutter_edges += 1;
                     }
                     let node = Node {
-                        state,
+                        state: Some(state),
                         key: fsl_eval::simulation::StateKey::from_canonical_bytes(key.clone()),
                         state_key,
                         depth: depth.saturating_add(1),
@@ -3343,6 +3419,7 @@ where
     fn ample(
         &mut self,
         at: usize,
+        state: &S::State,
         before: &[StateId],
         steps: &mut Vec<Successor<S>>,
     ) -> Step<Vec<Option<Reading>>> {
@@ -3365,7 +3442,7 @@ where
         let mut readings: Vec<Reading> = Vec::with_capacity(steps.len());
         for (_, key, state_key, transition, state, permutation) in steps.iter() {
             let node = Node {
-                state: state.clone(),
+                state: Some(state.clone()),
                 key: fsl_eval::simulation::StateKey::from_canonical_bytes(key.clone()),
                 state_key: state_key.clone(),
                 depth: depth.saturating_add(1),
@@ -3395,9 +3472,7 @@ where
                 .any(|(step, fresh)| step.3.as_ref() == Some(transition) && !fresh)
         };
         let chosen = chooser
-            .choose(&self.nodes[at].state, &enabled, &|transition| {
-                !reaches_known(transition)
-            })
+            .choose(state, &enabled, &|transition| !reaches_known(transition))
             .map_err(|stop| self.expansion_stop(stop))?;
         let kept: Vec<bool> = steps
             .iter()
@@ -3524,18 +3599,14 @@ where
             let mut vertex_of = BTreeMap::new();
             for node in &touched {
                 self.poll()?;
-                let state = &self
-                    .nodes
-                    .get(*node)
-                    .ok_or_else(|| fault("an-edge-names-a-node"))?
-                    .state;
+                let state = self.state_at(*node)?;
                 let reexpanded;
                 let enabled: Vec<&S::TransitionId> = match self.enabled.get(node) {
                     Some(enabled) => enabled.iter().collect(),
                     None => {
                         reexpanded = self
                             .system
-                            .successors_bounded(state)
+                            .successors_bounded(&state)
                             .map_err(|stop| self.expansion_stop(stop))?
                             .0;
                         reexpanded
@@ -3638,8 +3709,8 @@ where
                 .ok()
                 .and_then(|number| transitions.get(number))
                 .ok_or_else(|| fault("an-edge-names-a-transition"))?;
-            let node = &self.nodes[node_of(edge.target)?];
-            lift.edge(transition, &node.state, &Permutation::identity())
+            let target_state = self.state_at(node_of(edge.target)?)?;
+            lift.edge(transition, &target_state, &Permutation::identity())
                 .map_err(|stop| self.lift_stop(stop))?;
         }
         if lift.loop_key().map_err(|stop| self.lift_stop(stop))? != entry_key {
@@ -3735,7 +3806,12 @@ where
                 let reducer = self
                     .reducer
                     .ok_or_else(|| fault("a-constrained-run-has-a-reducer"))?;
-                match reducer.constraint_value(&node.state, name) {
+                match reducer.constraint_value(
+                    node.state
+                        .as_ref()
+                        .expect("new nodes retain their state while read"),
+                    name,
+                ) {
                     Ok(ConstraintValue::Holds) => {}
                     Ok(ConstraintValue::Boundary) => {
                         node.boundary = true;
@@ -3934,7 +4010,15 @@ where
             self.poll()?;
             let mut meter = Meter::new(self.meter);
             let reading = letters
-                .activation(binding, &self.system.atom_state(&node.state), &mut meter)
+                .activation(
+                    binding,
+                    &self.system.atom_state(
+                        node.state
+                            .as_ref()
+                            .expect("new nodes retain their state while read"),
+                    ),
+                    &mut meter,
+                )
                 .map_err(|stop| match atom_refusal(stop) {
                     Ok(refusal) => Halt::Refusal(refusal),
                     Err(incomplete) => Self::stopped(
@@ -3970,7 +4054,15 @@ where
             self.poll()?;
             let mut meter = Meter::new(self.meter);
             let reading = letters
-                .captures(binding, &self.system.atom_state(&node.state), &mut meter)
+                .captures(
+                    binding,
+                    &self.system.atom_state(
+                        node.state
+                            .as_ref()
+                            .expect("new nodes retain their state while read"),
+                    ),
+                    &mut meter,
+                )
                 .map_err(|stop| match atom_refusal(stop) {
                     Ok(refusal) => Halt::Refusal(refusal),
                     Err(incomplete) => Self::stopped(
@@ -3999,7 +4091,11 @@ where
                 .atom(
                     *formula_atom,
                     binding,
-                    &self.system.atom_state(&node.state),
+                    &self.system.atom_state(
+                        node.state
+                            .as_ref()
+                            .expect("new nodes retain their state while read"),
+                    ),
                     &mut meter,
                 )
                 .map_err(|stop| match atom_refusal(stop) {
@@ -4167,7 +4263,12 @@ where
         let reducer = self
             .reducer
             .ok_or_else(|| fault("an-invariant-run-reads-a-model-state"))?;
-        let bad = match reducer.constraint_value(&node.state, name) {
+        let bad = match reducer.constraint_value(
+            node.state
+                .as_ref()
+                .expect("new nodes retain their state while read"),
+            name,
+        ) {
             Ok(ConstraintValue::Holds) => None,
             Ok(ConstraintValue::Boundary) => Some((CounterexampleKind::Formula, 0)),
             Ok(ConstraintValue::Undefined { cause, .. }) => {
@@ -4205,7 +4306,7 @@ where
     ) -> Step<StateId> {
         let class = match self
             .system
-            .terminal_class(&self.nodes[at].state, expansion, cut)
+            .terminal_class(&self.state_at(at)?, expansion, cut)
         {
             Ok(class) => class,
             Err(stop) => return Err(self.expansion_stop(stop)),
@@ -4293,7 +4394,7 @@ where
             self.system,
             None,
             &self.group,
-            &self.nodes[*root].state,
+            &self.state_at(*root)?,
             self.limits
                 .limits
                 .max_transitions
@@ -4305,8 +4406,12 @@ where
             let Some((_, Some(transition))) = node.parent.as_ref() else {
                 continue;
             };
-            lift.edge(transition, &node.state, &Permutation::identity())
-                .map_err(|stop| self.lift_stop(stop))?;
+            lift.edge(
+                transition,
+                &self.state_at(*index)?,
+                &Permutation::identity(),
+            )
+            .map_err(|stop| self.lift_stop(stop))?;
         }
         Ok((initial_state, lift))
     }
@@ -4335,7 +4440,7 @@ where
         let blocked = if matches!(kind, CounterexampleKind::Deadlock) {
             let steps: Vec<&S::TransitionId> = prefix.iter().map(|step| &step.transition).collect();
             self.system
-                .blocked(&self.nodes[at].state, &steps)
+                .blocked(&self.state_at(at)?, &steps)
                 .map_err(|stop| self.expansion_stop(stop))?
         } else {
             Vec::new()
@@ -4392,7 +4497,19 @@ impl Run<'_, ModelSystem<'_>> {
         path: &[usize],
         kind: &mut CounterexampleKind,
     ) -> Step<(usize, Vec<ModelStep>)> {
-        let first = &self.nodes[*path.first().ok_or_else(|| fault("a-path-has-a-root"))?];
+        let root = *path.first().ok_or_else(|| fault("a-path-has-a-root"))?;
+        let root_state = self.state_at(root)?;
+        let mut replayed_edges = Vec::new();
+        for index in path.iter().skip(1) {
+            let node = &self.nodes[*index];
+            if let Some((_, Some(transition))) = &node.parent {
+                replayed_edges.push((
+                    transition.clone(),
+                    self.state_at(*index)?,
+                    node.permutation.clone(),
+                ));
+            }
+        }
         let budget = self
             .limits
             .limits
@@ -4403,15 +4520,11 @@ impl Run<'_, ModelSystem<'_>> {
                 self.system,
                 Some(self.system),
                 &self.group,
-                &first.state,
+                &root_state,
                 budget,
             )?;
-            for index in path.iter().skip(1) {
-                let node = &self.nodes[*index];
-                // The terminal stutter edge is no model step.
-                if let Some((_, Some(transition))) = &node.parent {
-                    lift.edge(transition, &node.state, &node.permutation)?;
-                }
+            for (transition, target, permutation) in &replayed_edges {
+                lift.edge(transition, target, permutation)?;
             }
             lift.site(kind)?;
             Ok((initial, lift.into_steps()))

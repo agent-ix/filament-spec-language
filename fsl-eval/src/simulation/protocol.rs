@@ -695,6 +695,18 @@ pub struct ProtocolState<M: MemoryModel> {
     initial_findings: Vec<ModelFinding>,
 }
 
+/// Compact reconstruction data for a retained protocol state. The model
+/// payload is represented by its canonical key; protocol control metadata is
+/// copied so restoration never expands the state graph.
+#[derive(Clone, Debug)]
+pub struct ProtocolStateReconstruction<C> {
+    model_key: Vec<u8>,
+    instances: BTreeMap<u64, Instance>,
+    memory: C,
+    over: Value,
+    initial_findings: Vec<ModelFinding>,
+}
+
 impl<M: MemoryModel> Clone for ProtocolState<M> {
     fn clone(&self) -> Self {
         Self {
@@ -1512,6 +1524,47 @@ pub const fn live_instance_bound(requested: Option<u64>) -> u64 {
 }
 
 impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
+    /// Capture the compact data needed to restore a protocol state without
+    /// evaluating its successors again.
+    #[implements("FR-126-AC-32")]
+    pub fn reconstruction(
+        &self,
+        state: &ProtocolState<M>,
+    ) -> Result<ProtocolStateReconstruction<M::Component>, quire_canonical::Error> {
+        Ok(ProtocolStateReconstruction {
+            model_key: quire_canonical::to_vec(
+                &self.model.key(&state.model),
+                quire_canonical::Limits::new(fsl_foundation::IdentityLimits::default().input_bytes),
+            )?,
+            instances: state.instances.clone(),
+            memory: state.memory.clone(),
+            over: state.over.clone(),
+            initial_findings: state.initial_findings.clone(),
+        })
+    }
+
+    /// Restore a protocol state from metadata captured at its admission.
+    #[implements("FR-126-AC-32")]
+    pub fn restore_reconstruction(
+        &self,
+        reconstruction: &ProtocolStateReconstruction<M::Component>,
+    ) -> Result<ProtocolState<M>, String> {
+        let model = self
+            .model
+            .restore_state_key_for_reconstruction(
+                &reconstruction.model_key,
+                fsl_foundation::IdentityLimits::default(),
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(ProtocolState {
+            model,
+            instances: reconstruction.instances.clone(),
+            memory: reconstruction.memory.clone(),
+            over: reconstruction.over.clone(),
+            initial_findings: reconstruction.initial_findings.clone(),
+        })
+    }
+
     #[cfg(feature = "test-support")]
     /// The number of protocol initial states constructed so far, counted as
     /// each one is built from a model initial state.
@@ -2885,6 +2938,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 
     /// Evaluate a checked loop-proof expression without coercing a scalar
     /// variant to a Boolean verdict.
+    #[deny(clippy::wildcard_enum_match_arm)]
+    #[implements("FR-063-AC-7")]
     fn evaluate_loop_value(
         &self,
         body: &fsl_semantics::check::CheckedBody,
@@ -2914,6 +2969,10 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => {
                 Err(ProtocolLoopProofFailure::EvaluationRefused)
             }
+            // FR-063: a seam over `FamilyOutcome`; the probe arm is only in
+            // the builds of the crates above this one.
+            #[cfg(seam_probe_eval_downstream)]
+            FamilyOutcome::__SeamProbe => unreachable!("never constructed outside the probe build"),
         };
         Ok(result)
     }
@@ -3300,6 +3359,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 }
 
 /// Preserve value and typed non-value outcomes for both expression routes.
+#[deny(clippy::wildcard_enum_match_arm)]
+#[implements("FR-063-AC-7")]
 fn value_outcome(outcome: filament_eval::FamilyOutcome<Value>) -> Result<Value, ClauseOutcome> {
     match outcome {
         filament_eval::FamilyOutcome::Evaluated(outcome) => match outcome {
@@ -3316,6 +3377,11 @@ fn value_outcome(outcome: filament_eval::FamilyOutcome<Value>) -> Result<Value, 
                 ClauseOutcome::FamilyUndefined(cause.undefined_record().reason)
             }
         }),
+        // FR-063: a seam over `FamilyOutcome`, as above.
+        #[cfg(seam_probe_eval_downstream)]
+        filament_eval::FamilyOutcome::__SeamProbe => {
+            unreachable!("never constructed outside the probe build")
+        }
     }
 }
 

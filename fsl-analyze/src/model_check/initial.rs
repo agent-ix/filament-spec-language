@@ -12,7 +12,7 @@ thread_local! {
 }
 
 /// How many initial states this thread has handed to the keying step of
-/// [`admit_initial`] so far: the count FR-126-AC-26's tests read.
+/// `admit_initial` so far: the count FR-126-AC-26's tests read.
 #[cfg(feature = "test-support")]
 pub fn keyed_initial_states() -> u64 {
     KEYED.with(std::cell::Cell::get)

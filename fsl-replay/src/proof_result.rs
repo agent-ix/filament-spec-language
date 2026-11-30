@@ -1037,7 +1037,7 @@ pub enum InconclusiveCause {
     /// `replay.input_bytes` bound: the refusal's code
     /// (`stage_limit_exceeded`), its cause (`input-bytes-exceeded`) and the
     /// setting that raises the bound (`replay.input_bytes`), as
-    /// [`Self::LimitReached`] names its limit (FR-940-AC-22).
+    /// `LimitReached` names its limit (FR-940-AC-22).
     ReplayRefusedAtBound {
         /// The refusal's catalog code.
         code: Code,

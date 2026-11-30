@@ -54,7 +54,6 @@ use ix_trace_rs::implements;
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
 
 use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::model_check::settle::ResultLabel;
@@ -1071,25 +1070,34 @@ enum ItemCauseMember {
 }
 
 /// The `{type: "instance", parameter, key}` binding that names the claim
-/// instance a state-graph item rests on (FR-621-AC-24, FR-628-AC-4). The one
-/// writer of that wire shape.
+/// instance a state-graph item rests on (FR-621-AC-24, FR-628-AC-4), and
+/// that each FSpec FR-393 evidence arm carries. The one writer of that wire
+/// shape: `key` is the bound object's reference in typed canonical form, and
+/// both members are null for a clause with no object parameter.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct StateGraphInstance {
     #[serde(rename = "type")]
     kind: &'static str,
-    parameter: String,
-    key: String,
+    parameter: Option<String>,
+    key: Option<serde_json::Value>,
 }
 
 impl StateGraphInstance {
-    /// The binding of the claim parameter `parameter` to the universe key `key`.
-    #[must_use]
-    pub fn new(parameter: impl Into<String>, key: impl Into<String>) -> Self {
-        Self {
+    /// The binding of the claim parameter `parameter` to the object `over`.
+    ///
+    /// # Errors
+    ///
+    /// [`CounterexampleWireError`] for a reference with no spelling.
+    #[implements("FR-628-AC-4")]
+    pub fn new(
+        parameter: Option<&str>,
+        over: Option<&filament_exact::ObjectReference>,
+    ) -> Result<Self, CounterexampleWireError> {
+        Ok(Self {
             kind: "instance",
-            parameter: parameter.into(),
-            key: key.into(),
-        }
+            parameter: parameter.map(str::to_owned),
+            key: over.map(counterexample::typed_reference).transpose()?,
+        })
     }
 }
 
@@ -3148,18 +3156,7 @@ pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, Outcom
             source,
         })?;
 
-    static SCHEMA: OnceLock<Result<jsonschema::JSONSchema, String>> = OnceLock::new();
-    let schema = SCHEMA.get_or_init(|| {
-        let schema: serde_json::Value =
-            serde_json::from_str(OUTCOME_SCHEMA_1).map_err(|error| error.to_string())?;
-        jsonschema::JSONSchema::options()
-            .with_draft(jsonschema::Draft::Draft202012)
-            .compile(&schema)
-            .map_err(|error| error.to_string())
-    });
-    let schema = schema
-        .as_ref()
-        .map_err(|error| OutcomeReadError::SchemaDefinition(error.clone()))?;
+    let schema = outcome_schema().map_err(OutcomeReadError::SchemaDefinition)?;
     if let Err(errors) = schema.validate(&wire) {
         let error = errors
             .into_iter()
@@ -3175,6 +3172,17 @@ pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, Outcom
         path: error.path().to_string(),
         source: error.into_inner(),
     })
+}
+
+/// The published outcome schema, compiled for one read: the reader keeps no
+/// process-wide cache (FR-284-AC-4).
+fn outcome_schema() -> Result<jsonschema::JSONSchema, String> {
+    let schema: serde_json::Value =
+        serde_json::from_str(OUTCOME_SCHEMA_1).map_err(|error| error.to_string())?;
+    jsonschema::JSONSchema::options()
+        .with_draft(jsonschema::Draft::Draft202012)
+        .compile(&schema)
+        .map_err(|error| error.to_string())
 }
 
 /// The settled requirement items of an `execute` call (FR-963): one FR-621
@@ -5245,7 +5253,17 @@ mod tests {
             0,
             TerminalValue::Inconclusive(InconclusiveCause::BoundReached { depth: 1 }),
         )
-        .with_state_graph_instance(Some(StateGraphInstance::new("c", "a")));
+        .with_state_graph_instance(Some(
+            StateGraphInstance::new(
+                Some("c"),
+                Some(&filament_exact::ObjectReference::new(
+                    crate::fixture_universe(1),
+                    crate::fixture_effective(2),
+                    filament_exact::ObjectId::new("a").expect("a key"),
+                )),
+            )
+            .expect("the reference spells"),
+        ));
 
         assert_eq!(
             serde_json::to_value(item).expect("serializes"),
@@ -5253,7 +5271,15 @@ mod tests {
                 "request_index": 0,
                 "result": "inconclusive",
                 "cause": {"kind": "bound-reached", "depth": 1},
-                "instance": {"type": "instance", "parameter": "c", "key": "a"},
+                "instance": {"type": "instance", "parameter": "c", "key": {
+                    "type": "reference",
+                    "universe": {"package": "fixture", "path": ["1"], "ordinal": 0},
+                    "object_type": {
+                        "owner_effective_type": null,
+                        "original": {"package": "fixture", "node": "node2"}
+                    },
+                    "identity": "61"
+                }},
                 "category": "inconclusive",
             })
         );

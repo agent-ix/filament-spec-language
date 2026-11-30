@@ -303,11 +303,12 @@ pub fn en5_admission(conditions: RouteConditions) -> Admission {
             Admission::Region(RegionCause::Strict)
         }
         Admission::DigitalIfNoTimeLock => open,
-        // QSL-3324: the grid walk reads a nested window's monitor at every
-        // tick inside a delay, which FR-196 makes no predicate position, so
-        // a strict nested window keeps its closed outcome (no verdict) until
-        // the window monitor is built.
-        Admission::Region(_) if conditions.form == ClaimForm::NestedWindow => open,
+        // The nested producer handles the admitted punctual nested fragment
+        // on the same region successor route. Other unsupported shapes are
+        // refused by the product form parser.
+        Admission::Region(_) if conditions.form == ClaimForm::NestedWindow => {
+            Admission::Region(RegionCause::Strict)
+        }
         Admission::Region(cause) if walks(cause) => Admission::Region(RegionCause::Strict),
         Admission::Region(_) => open,
     }
@@ -598,7 +599,7 @@ mod tests {
     /// a time-lock, another formula, another elapsed measure). Every other
     /// second cause (mixed delays, fairness, an unweighted fraction, a delay
     /// weight, a later position) takes its own outcome.
-    #[trace("FSpec-FR-421-AC-10", "FSpec-FR-421-AC-13")]
+    #[trace("FSpec-FR-421-AC-10", "FSpec-FR-421-AC-13", "FR-921-AC-5")]
     #[test]
     fn strictness_is_read_after_every_other_cause() {
         let strict = |conditions: RouteConditions| RouteConditions {
@@ -647,12 +648,12 @@ mod tests {
                 Region(RegionCause::Strict)
             );
         }
-        // QSL-3324: a nested window is no grid-walk form; strict, it keeps the
-        // closed outcome under either delay class.
+        // A strict nested window enters the product's region route under
+        // either delay class; the product parser narrows admitted shapes.
         for delays in [DelayClass::Given, DelayClass::Free] {
             assert_eq!(
                 en5_admission(strict(closed(delays, F::NestedWindow, Origin))),
-                Region(RegionCause::OtherFormula)
+                Region(RegionCause::Strict)
             );
         }
         assert_eq!(

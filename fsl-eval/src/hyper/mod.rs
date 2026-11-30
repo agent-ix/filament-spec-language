@@ -51,8 +51,8 @@ pub use finite::{
 };
 pub use joint::cartesian;
 pub use product::{
-    BodySense, ComponentStep, Halt, HyperFinding, HyperInputs, HyperKey, HyperProduct, HyperState,
-    HyperTransition, Property,
+    BodySense, ComponentStep, Halt, HyperFinding, HyperInputs, HyperKey, HyperProduct,
+    HyperReconstruction, HyperState, HyperTransition, Property,
 };
 pub use projected::{ProjectedInputs, ProjectedProduct};
 pub use seam::{

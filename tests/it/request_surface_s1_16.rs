@@ -3435,12 +3435,12 @@ fn package_clause_selection_outcomes(
                     .is_some()
             {
                 let temporal = &actual.1["disposition"]["temporal"];
-                if temporal["kind"] == "violated" {
-                    assert_eq!(temporal["counterexample"]["trace"], "model", "{}", actual.1);
-                } else {
-                    assert_eq!(temporal["kind"], "undefined", "{}", actual.1);
-                    assert!(temporal.get("counterexample").is_none());
-                }
+                assert!(
+                    temporal["kind"] == "violated" || temporal["kind"] == "undefined",
+                    "{}",
+                    actual.1
+                );
+                assert_eq!(temporal["counterexample"]["trace"], "model", "{}", actual.1);
                 let mut malformed = actual.1.clone();
                 malformed["disposition"]["temporal"]["counterexample"] = Value::Null;
                 assert!(fsl_replay::spine::read_native_run_result(

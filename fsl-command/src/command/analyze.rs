@@ -1670,6 +1670,7 @@ struct RunMembers {
 /// Read `request`'s [`RunMembers`] through `intake`, refusing a malformed
 /// or unprovisioned document, trace or recording and an incomplete
 /// universe as FR-620 states.
+#[implements("FR-1050-AC-9")]
 fn read_run_members(
     request: &wire::AnalyzeRequest,
     intake: &mut super::Intake<'_>,
@@ -1680,6 +1681,11 @@ fn read_run_members(
     caller.apply_to_analyze(&mut limits);
     refuse_engine_conflict(request.items.as_deref(), &limits)?;
     let subject = read_subject(request.subject.clone(), &documents)?;
+    if let Some(protocol) = &subject.protocol {
+        protocol
+            .validate_quire_assignments()
+            .map_err(|reason| invalid("subject.protocol.roles", reason))?;
+    }
     Ok(RunMembers {
         documents,
         subject,
