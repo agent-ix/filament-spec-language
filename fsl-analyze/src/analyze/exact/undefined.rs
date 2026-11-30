@@ -12,6 +12,7 @@ use ix_trace_rs::implements;
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-203-AC-33")]
+#[implements("FR-1042-AC-11")]
 pub(super) fn run(
     simulation: ModelSimulationRequest<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
@@ -80,9 +81,17 @@ pub(super) fn run(
     );
     match replay {
         Ok(ProbabilityWitnessReplay::Reproduced(token)) => {
-            let Some(bound) = fsl_replay::shared_wire::ProbabilisticBound::of_claim(&claim.form)
-            else {
-                return not_yet();
+            let bound = match &claim.form {
+                ProbForm::MeanTime { bound, .. } => {
+                    fsl_replay::shared_wire::ProbabilisticBound::expected_elapsed(bound)
+                }
+                form => {
+                    let Some(bound) = fsl_replay::shared_wire::ProbabilisticBound::of_claim(form)
+                    else {
+                        return not_yet();
+                    };
+                    bound
+                }
             };
             let scope = package.graph().scope();
             let Some(occurrence) = claim.occurrence() else {

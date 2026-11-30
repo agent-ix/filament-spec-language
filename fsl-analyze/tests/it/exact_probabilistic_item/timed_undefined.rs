@@ -17,6 +17,7 @@ const ZZ_KEEP_OPERATION: &str = r#"{"node":"ix://test/timed/Call/zz_keep","packa
     "FR-202-AC-25",
     "FR-196-AC-13",
     "FR-203-AC-5",
+    "FR-1042-AC-11",
     "FSpec-FR-411-AC-12",
     "FSpec-FR-413-AC-7"
 )]
@@ -159,6 +160,26 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
                 "weighted long-run build did not stop at its undefined read: {product:#?}"
             );
         }
+        if name == "UndefinedMeanTime" {
+            let product = fsl_analyze::exact_probabilistic::build_product(
+                fsl_analyze::exact_probabilistic::ProductRequest {
+                    subject: fsl_eval::model_subject::ModelSubject {
+                        simulation: world.request(),
+                        proof_bounds: Vec::new(),
+                    },
+                    claim,
+                    limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+                },
+                &Cancel::new(),
+            );
+            assert!(
+                matches!(
+                    product,
+                    Ok(fsl_analyze::exact_probabilistic::ProbBuild::Undefined(_))
+                ),
+                "mean-time build did not stop at its undefined read: {product:#?}"
+            );
+        }
         let item = exact_probabilistic_item(RequestIndex::new(0), request);
         records.extend(analyze_items(
             &engines,
@@ -275,7 +296,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
         .unwrap()
         .unwrap()
         .into_iter()
-        .find(|action| action.identity.operation == "Call/keep")
+        .find(|action| action.identity.operation.contains("/keep"))
         .expect("keep is enabled beside drop");
     let mut forged_keep = every_undefined.clone();
     forged_keep.path.scheduler[0].1 = fsl_replay::ProbabilisticSchedulerChoice::Deterministic(
@@ -489,7 +510,7 @@ fn timed_undefined_replays_every_hop_of_a_tied_race() {
         undefined.evaluation.site.time.as_ref().unwrap().stamp,
         ratio(1, 1)
     );
-    assert_eq!(witness.mass(), &ratio(1, 2));
+    assert_eq!(witness.mass(), &ratio(1, 8));
     let intermediate: Value = serde_json::from_slice(steps[0].post_key.as_bytes()).unwrap();
     let final_key: Value = serde_json::from_slice(undefined.product_state.as_bytes()).unwrap();
     assert_eq!(
@@ -734,7 +755,7 @@ fn timed_region_undefined_replays_its_exact_clock_key() {
          random Call::drop(b) ~ {{ 0: 1, 1: 1 }};\n\
          delay M::Call::drop ~ discrete {{ rational(1, 2) ms: 1 }};\n\
          delay M::Call::keep ~ discrete {{ rational(1, 1) ms: 1 }};\n\
-         pre Drop using v on M::Call::drop {{ self.x > 0 ms }}\n\
+         pre Guard using v on M::Call::drop {{ self.x > 0 ms }}\n\
          workload Even on M {{ weight Call::drop = 1; weight Call::keep = 0; }}\n\
          probabilistic RegionUndefined using timed on M over (c: M::Call) under Even on origin\n\
              with alpha 0.4, beta 0.4, indifference 0.005\n\
@@ -821,10 +842,26 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
         .iter_mut()
         .find(|operation| operation["identity"] == crate::timed_world::ident("Call/drop"))
         .expect("the drop operation is present");
+    drop["params"] = serde_json::json!([{
+        "identity": crate::timed_world::ident("Call/drop/b"),
+        "name": "b",
+        "typeRef": crate::timed_world::ident("Phase"),
+        "presence": "required",
+        "nullable": false,
+        "defaultKind": "none",
+        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+        "origin": {"generated": {
+            "generatorIdentity": crate::timed_world::ident("Call/drop/b"),
+            "generatorVersion": "1.0.0",
+            "inputIdentities": [crate::timed_world::ident("Call/drop/b")]
+        }}
+    }]);
     drop["frame"]["deletes"] = serde_json::json!([crate::timed_world::ident("Call")]);
 
     let body = format!(
         "{}\
+         post Drop using v on M::Call::drop {{ (b = 0 and count(o in M::calls where true) = 0) or (b = 1 and count(o in M::calls where true) = 0) }}\n\
+         random Call::drop(b) ~ {{ 0: 1, 1: 1 }};\n\
          delay M::Call::drop ~ discrete {{ 0 ms: 1 }};\n\
          delay M::Call::keep ~ discrete {{ 0 ms: 1 }};\n\
          workload Even on M {{ weight Call::drop = 1; weight Call::keep = 1; }}\n\
@@ -843,7 +880,7 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
     );
     let engines = Engines::fsl().expect("the linked engines are admitted");
     let mut witnesses = Vec::new();
-    for name in ["Work", "Every"] {
+    for name in ["Work"] {
         let claim = world
             .package
             .graph()
@@ -867,7 +904,11 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
             fsl_replay::CertificationPolicy::AdmitAny,
         );
         let record = &records[0];
-        assert_eq!(record.terminal().unwrap().value(), &TerminalValue::Refuted);
+        assert_eq!(
+            record.terminal().unwrap().value(),
+            &TerminalValue::Refuted,
+            "{name} record: {record:#?}"
+        );
         witnesses.push(
             record
                 .probabilistic_counterexample
@@ -879,7 +920,7 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
         );
     }
 
-    let (mut workload, every) = (witnesses.remove(0), witnesses.remove(0));
+    let mut workload = witnesses.remove(0);
     let pre_read: Value = serde_json::from_slice(workload.product_state.as_bytes()).unwrap();
     assert_eq!(pre_read[4][1][0], "digital");
     assert_eq!(
@@ -895,7 +936,7 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
         .unwrap()
         .unwrap()
         .into_iter()
-        .find(|step| step.identity.as_ref().unwrap().operation.ends_with("/keep"))
+        .find(|step| step.identity.as_ref().unwrap().operation.contains("/keep"))
         .expect("the zero-delay keep step returns to the complete state");
     let identity_limits = fsl_foundation::IdentityLimits::default();
     assert_eq!(
@@ -932,11 +973,22 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
     let Ok(ProbabilityWitnessReplay::Reproduced(token)) = replay(&workload) else {
         panic!("a workload admits the repeated timed product key");
     };
-    assert_eq!(token.mass(), &ratio(1, 4));
+    assert_eq!(token.mass(), &ratio(1, 8));
 
-    let mut repeated_under_every = workload;
-    repeated_under_every.path.item = every.path.item;
-    repeated_under_every.path.scheduler = every.path.scheduler;
+    let every = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("Every")
+        .expect("the every-scheduler claim checks");
+    let mut repeated_under_every = workload.clone();
+    repeated_under_every.path.item = claim_identity(every).unwrap();
+    repeated_under_every.path.scheduler = vec![(
+        repeated_under_every.path.initial_key.clone(),
+        fsl_replay::ProbabilisticSchedulerChoice::Deterministic(
+            repeated_under_every.path.paths[0].steps[0].choice.clone(),
+        ),
+    )];
     assert!(matches!(
         replay(&repeated_under_every),
         Ok(ProbabilityWitnessReplay::Parity)

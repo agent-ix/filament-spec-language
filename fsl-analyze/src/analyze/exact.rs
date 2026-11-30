@@ -1533,6 +1533,7 @@ fn same_mean_time_choice(
 #[implements("FR-204-AC-2")]
 #[implements("FR-204-AC-24", "FR-204-AC-25")]
 #[implements("FR-940-AC-39")]
+#[implements("FR-1042-AC-11")]
 fn run_timed_mean(
     request: ProductRequest<'_>,
     cancel: &Cancel,
