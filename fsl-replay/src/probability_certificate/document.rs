@@ -1716,7 +1716,7 @@ fn subject_graph_with_identity(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    if expand.is_some() && (allow_fair || !partial::admits(claim, cyclic_dtmc)) {
+    if expand.is_some() && (allow_fair || !partial::admits(claim)) {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     if allow_fair {
@@ -2396,7 +2396,7 @@ fn check_document_bytes(
     let explored = bound_side == Some(SubsystemBoundKind::Lower)
         && offer.role == CertificateRole::Claim
         && fairness_records.is_empty()
-        && partial::admits(claim, document.cyclic_dtmc);
+        && partial::admits(claim);
     let subject = if explored {
         let bound = u64::try_from(limits.states).unwrap_or(u64::MAX);
         partial::explored_subject(

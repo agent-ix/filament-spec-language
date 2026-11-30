@@ -196,6 +196,7 @@ struct Context<'a, 'control> {
     cancel: &'a Cancel,
     fair_mdp: bool,
     bound_side: Option<SubsystemBoundKind>,
+    expanded: Option<BTreeSet<ProbabilityProductKey>>,
     meter: filament_exact::Meter,
     storage: u64,
     reward: bool,
@@ -243,6 +244,7 @@ fn fair_minimum_zero_states(
         cx.identity,
         &mut cx.meter,
         &mut cx.storage,
+        cx.expanded.as_ref(),
     )
     .map(Some)
 }
@@ -311,6 +313,7 @@ impl<'a, 'control> Context<'a, 'control> {
             cancel,
             fair_mdp: false,
             bound_side: None,
+            expanded: None,
             meter: limits.accounting_meter_in_scope(cancel, work),
             storage: 0,
             reward: false,
@@ -394,6 +397,7 @@ fn reward_subject(
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
     control: &super::super::reward::RewardControl<'_>,
+    expand: Option<&BTreeSet<ProbabilityProductKey>>,
 ) -> Result<
     (
         CheckerGraph,
@@ -440,7 +444,7 @@ fn reward_subject(
         cancel,
         identity,
         super::super::reward::RewardProfile::CyclicMdp,
-        None,
+        expand,
         meter,
         storage,
         control,
@@ -488,6 +492,7 @@ fn subject(
                 &mut cx.meter,
                 &mut cx.storage,
                 control,
+                cx.expanded.as_ref(),
             )
         } else {
             reward_subject(
@@ -500,6 +505,7 @@ fn subject(
                 &mut cx.meter,
                 &mut cx.storage,
                 &super::super::reward::RewardControl::new(cx.cancel),
+                cx.expanded.as_ref(),
             )
         };
         return found
@@ -580,7 +586,7 @@ fn subject(
     let binding = claim_binding(system, claim)?;
     let reference = binding.as_ref().map(|bound| &bound.reference);
     cx.tick(CyclicMdpProbabilityPhase::OriginalAdmission)?;
-    let original = super::super::cyclic::enumerate_graph(
+    let original = super::super::cyclic::enumerate_graph_expanding(
         system,
         None::<&fsl_semantics::check::CheckedPredicate>,
         reference,
@@ -591,7 +597,9 @@ fn subject(
         &mut cx.meter,
         &mut cx.storage,
         false,
-        false,
+        cx.expanded.is_some(),
+        None,
+        cx.expanded.as_ref(),
     )?;
     for state in original.states.values() {
         for choice in &state.choices {
@@ -616,7 +624,7 @@ fn subject(
     }
     drop(original);
     cx.tick(CyclicMdpProbabilityPhase::StoppedGraph)?;
-    let graph = super::super::cyclic::enumerate_graph_capturing(
+    let graph = super::super::cyclic::enumerate_graph_expanding(
         system,
         Some(predicate),
         reference,
@@ -629,6 +637,7 @@ fn subject(
         true,
         true,
         capture,
+        cx.expanded.as_ref(),
     )?;
     Ok((
         graph,
@@ -1194,6 +1203,22 @@ fn check_with_context(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     cx.reward = document.reward.is_some();
+    if offer.side == Some(SubsystemBoundKind::Lower) && offer.role == CertificateRole::Claim {
+        if document.values.len() > cx.limits.states {
+            return Err(ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::States,
+                bound: u64::try_from(cx.limits.states).unwrap_or(u64::MAX),
+                actual: u64::try_from(document.values.len()).unwrap_or(u64::MAX),
+            });
+        }
+        let mut expanded = BTreeSet::new();
+        for row in &document.values {
+            cx.tick(CyclicMdpProbabilityPhase::Rows)?;
+            cx.reserve(std::mem::size_of::<ProbabilityProductKey>() + row.state.as_bytes().len())?;
+            expanded.insert(row.state.clone());
+        }
+        cx.expanded = Some(expanded);
+    }
     if cx.reward
         != matches!(
             bind_claim(claims, item, cx.cancel)?.form,
@@ -1238,17 +1263,17 @@ fn check_with_context(
         if relation.misplaced(&bound) {
             return Ok(misplaced_kind());
         }
-        let allow_partial_reward_lower = cx.reward && side == SubsystemBoundKind::Lower;
+        let allow_partial_lower = side == SubsystemBoundKind::Lower;
         let mut values = match rows(
             &graph,
             &ExactProbabilityCertificate {
                 values: document.values,
             },
             &mut cx,
-            allow_partial_reward_lower,
+            allow_partial_lower,
         )? {
             CertificateValues::Complete(values) => values,
-            CertificateValues::Partial { values, .. } if allow_partial_reward_lower => values,
+            CertificateValues::Partial { values, .. } if allow_partial_lower => values,
             CertificateValues::Partial { .. } => {
                 return Err(ProbabilityDocumentError::MalformedMember("values"));
             }
@@ -1256,7 +1281,7 @@ fn check_with_context(
                 return Ok(ExactProbabilityCertificateCheck::Rejected(rejection));
             }
         };
-        if cx.reward && side == SubsystemBoundKind::Lower {
+        if side == SubsystemBoundKind::Lower {
             for key in graph.states.keys() {
                 values.entry(key.clone()).or_insert_with(|| rational(0));
             }
@@ -1455,8 +1480,8 @@ fn check_with_context(
     Ok(result)
 }
 
-/// The offered `ranking` as a map over exactly the graph's states; `None`
-/// when a row names another state or a state has no row.
+/// The offered `ranking` covers exactly the named states of a partial lower,
+/// or the whole graph otherwise. Boundary ranks are zero internally.
 fn offered_ranks(
     graph: &CheckerGraph,
     ranking: Vec<(ProbabilityProductKey, u64)>,
@@ -1466,12 +1491,27 @@ fn offered_ranks(
     for (key, rank) in ranking {
         cx.tick(CyclicMdpProbabilityPhase::Rows)?;
         cx.reserve(std::mem::size_of::<(ProbabilityProductKey, u64)>() + key.as_bytes().len())?;
-        if !graph.states.contains_key(&key) {
+        if !graph.states.contains_key(&key)
+            || cx
+                .expanded
+                .as_ref()
+                .is_some_and(|named| !named.contains(&key))
+        {
             return Ok(None);
         }
         ranks.insert(key, rank);
     }
-    Ok((ranks.len() == graph.states.len()).then_some(ranks))
+    let required = cx
+        .expanded
+        .as_ref()
+        .map_or(graph.states.len(), BTreeSet::len);
+    if ranks.len() != required {
+        return Ok(None);
+    }
+    for key in graph.states.keys() {
+        ranks.entry(key.clone()).or_insert(0);
+    }
+    Ok(Some(ranks))
 }
 
 /// The canonical schedule of each enabled action at the undecided `key`, in
@@ -1626,6 +1666,13 @@ fn bound_failure(
     let mut selected = Vec::new();
     for (key, state) in &graph.states {
         cx.tick(CyclicMdpProbabilityPhase::ActionSums)?;
+        if cx
+            .expanded
+            .as_ref()
+            .is_some_and(|named| !named.contains(key))
+        {
+            continue;
+        }
         let value = values.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
         if let Some(target) = state.terminal {
             let terminal_value = if cx.reward {

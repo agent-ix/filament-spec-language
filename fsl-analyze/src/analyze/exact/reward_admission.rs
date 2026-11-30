@@ -102,7 +102,7 @@ pub fn admit_expected_reward_subject_with_identity(
     let predicate_failed = matches!(&second, ProbabilityDocumentError::UndefinedPredicate(_))
         || matches!(&second, ProbabilityDocumentError::Build(issue)
             if matches!(issue.as_ref(), ExactProbBuildIssue::Predicate(_)));
-    match subject.mdp(&mut scope) {
+    match subject.mdp(&mut scope, None) {
         // An inapplicable MDP profile must not erase a predicate failure the
         // stopped traversal already observed.
         Err(ProbabilityDocumentError::Unsupported) if predicate_failed => Err(second),
@@ -218,7 +218,11 @@ impl Subject<'_, '_> {
     }
 
     /// The cyclic-MDP reading, over every scheduler.
-    fn mdp(&self, scope: &mut Scope<'_>) -> Result<RewardSubject, ProbabilityDocumentError> {
+    fn mdp(
+        &self,
+        scope: &mut Scope<'_>,
+        expand: Option<&BTreeSet<Vec<u8>>>,
+    ) -> Result<RewardSubject, ProbabilityDocumentError> {
         let claim = self.claim;
         if !matches!(claim.scheduler, ProbScheduler::Every)
             || !claim.fairness.is_empty()
@@ -229,7 +233,7 @@ impl Subject<'_, '_> {
         }
         let binding = super::claim_subject::claim_binding(self.system, claim)?;
         let reference = binding.as_ref().map(|bound| &bound.reference);
-        self.enumerate(Profile::CyclicMdp, reference, None, scope, None)
+        self.enumerate(Profile::CyclicMdp, reference, None, scope, expand)
     }
 
     fn enumerate(
@@ -378,7 +382,7 @@ pub(super) fn reward_subject(
         cancel,
     };
     match (profile, expand) {
-        (Profile::CyclicMdp, _) => subject.mdp(scope),
+        (Profile::CyclicMdp, _) => subject.mdp(scope, expand),
         (_, None) => subject.markov(profile, scope),
         (_, Some(_)) => {
             if !claim.fairness.is_empty() || !untimed(system, claim) || !infinite_trace(claim) {

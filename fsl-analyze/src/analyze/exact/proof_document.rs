@@ -650,7 +650,10 @@ pub(super) fn subject(
     if !claim.fairness.is_empty() || !untimed(system, claim) {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    if expand.is_some() && super::partial_document::chain_of(claim) != Some(chain) {
+    if expand.is_some()
+        && !matches!(claim.form, ProbForm::ExpectedReward { .. })
+        && super::partial_document::chain_of(claim) != Some(chain)
+    {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let binding = super::claim_subject::claim_binding(system, claim)?;

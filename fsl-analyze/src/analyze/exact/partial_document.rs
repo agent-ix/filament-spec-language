@@ -17,15 +17,15 @@ use fsl_replay::{
     ProbabilityCertificateDocument, ProbabilityDocumentError, ProbabilityDocumentLimit,
     ProbabilityDocumentLimits, ProbabilityProofDocument, ProofProfile,
 };
-use fsl_semantics::check::{CheckedProbabilisticClaim, ProbForm, ReachTarget};
+use fsl_semantics::check::{CheckedProbabilisticClaim, ProbForm, ProbScheduler, ReachTarget};
 use ix_trace_rs::implements;
 
 use super::model_graph::{poll, Graph};
 use super::proof_document::{key, proof_base, rational, subject, targets, Cx};
 
-/// The `cyclic_dtmc` flag of the base a partial product's `lower` document
-/// takes for `claim`: the cyclic chain for an `eventually`, the acyclic
-/// profile for an expected reward. No other form has one.
+/// The first `cyclic_dtmc` flag a partial product's `lower` document tries:
+/// the cyclic chain for an `eventually`, the acyclic profile for an expected
+/// reward. A cyclic reward may retry the cyclic chain profile.
 #[implements("FR-1042-AC-25")]
 pub(super) fn chain_of(claim: &CheckedProbabilisticClaim) -> Option<bool> {
     match claim.form {
@@ -82,12 +82,23 @@ pub fn partial_lower_proof_document(
         }
         Err(error) => return Err(error),
     };
-    let Some(chain) = chain_of(claim) else {
-        return Err(exhausted);
-    };
     if certificate.values.len() > limits.states {
         return Err(exhausted);
     }
+    if matches!(claim.scheduler, ProbScheduler::Every)
+        && matches!(
+            claim.form,
+            ProbForm::Reach {
+                target: ReachTarget::Eventually(_),
+                ..
+            } | ProbForm::ExpectedReward { .. }
+        )
+    {
+        return super::proof_mdp::partial_lower(system, claim, item, certificate, &mut cx);
+    }
+    let Some(mut chain) = chain_of(claim) else {
+        return Err(exhausted);
+    };
     let mut named = BTreeSet::new();
     for row in &certificate.values {
         poll(cancel)?;
@@ -99,7 +110,15 @@ pub fn partial_lower_proof_document(
         )?;
         named.insert(row.state.as_bytes().to_vec());
     }
-    let part = match subject(system, claim, &mut cx, chain, Some(&named)) {
+    let first = subject(system, claim, &mut cx, chain, Some(&named));
+    let part = match first {
+        Err(
+            ProbabilityDocumentError::Unsupported
+            | ProbabilityDocumentError::Graph(ExactProbabilityGraphError::Cycle),
+        ) if matches!(claim.form, ProbForm::ExpectedReward { .. }) => {
+            chain = true;
+            subject(system, claim, &mut cx, chain, Some(&named))?
+        }
         Err(
             ProbabilityDocumentError::Unsupported
             | ProbabilityDocumentError::Graph(ExactProbabilityGraphError::Cycle),
@@ -112,7 +131,11 @@ pub fn partial_lower_proof_document(
     {
         return Err(exhausted);
     }
-    let ranks = if chain {
+    let ranks = if matches!(claim.form, ProbForm::ExpectedReward { .. }) {
+        // A lower reward needs no properness witness: a non-reaching run has
+        // infinite reward, and omitted successors contribute zero.
+        BTreeMap::new()
+    } else if chain {
         named_progress(&part.graph, &certificate.values, &mut cx)?
     } else {
         let heights = part

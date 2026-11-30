@@ -521,6 +521,7 @@ pub(super) fn non_target_fair_end_component_states(
     identity_limits: fsl_foundation::IdentityLimits,
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
+    expand: Option<&std::collections::BTreeSet<ProbabilityProductKey>>,
 ) -> Result<std::collections::BTreeSet<ProbabilityProductKey>, ProbabilityDocumentError> {
     let ProbForm::Reach {
         target: ReachTarget::Eventually(predicate),
@@ -545,6 +546,7 @@ pub(super) fn non_target_fair_end_component_states(
         identity_limits,
         meter,
         storage,
+        expand,
     )?
     .into_iter()
     .flatten()
@@ -569,6 +571,7 @@ pub(super) fn fair_end_component_keys(
     identity_limits: fsl_foundation::IdentityLimits,
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
+    expand: Option<&std::collections::BTreeSet<ProbabilityProductKey>>,
 ) -> Result<Vec<Vec<ProbabilityProductKey>>, ProbabilityDocumentError> {
     use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
     use fsl_eval::simulation::model::{ModelKeyExpansionError, ScheduledIdentity};
@@ -576,7 +579,7 @@ pub(super) fn fair_end_component_keys(
 
     let captured = super::cyclic::CapturedStates::default();
     let expanded =
-        super::cyclic::enumerate_graph_capturing::<fsl_semantics::check::CheckedPredicate>(
+        super::cyclic::enumerate_graph_expanding::<fsl_semantics::check::CheckedPredicate>(
             system,
             target,
             reference,
@@ -589,6 +592,7 @@ pub(super) fn fair_end_component_keys(
             exclude_targets,
             true,
             Some(&captured),
+            expand,
         )?;
     if expanded.states.keys().ne(graph.states.keys()) {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
@@ -606,11 +610,6 @@ pub(super) fn fair_end_component_keys(
         .map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?;
     for key in &keys {
         poll(cancel)?;
-        let state = captured
-            .borrow()
-            .get(key)
-            .cloned()
-            .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
         let checker_state = graph
             .states
             .get(key)
@@ -635,6 +634,11 @@ pub(super) fn fair_end_component_keys(
             });
             continue;
         }
+        let state = captured
+            .borrow()
+            .get(key)
+            .cloned()
+            .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
         let mut admission =
             ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
         let actions =
