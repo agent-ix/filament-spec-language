@@ -2132,7 +2132,7 @@ pub(super) fn check(
     if &document.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+    if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
     let claim = bind_claim(claims, item, cancel)?;

@@ -1,6 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source-free evaluator projections shared with downstream evaluator crates.
 
+/// Project a checked FSL temporal profile to the provider's evaluator enum.
+pub fn temporal_profile(
+    profile: crate::check::TemporalProfile,
+) -> filament_checked::model::temporal::TemporalProfile {
+    match profile {
+        crate::check::TemporalProfile::EventPositionFalseExtension => {
+            filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+        }
+        crate::check::TemporalProfile::FixedSampleFalseExtension => {
+            filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
+        }
+        crate::check::TemporalProfile::TimestampedEventFiniteWindow => {
+            filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
+        }
+        crate::check::TemporalProfile::InfiniteTrace => {
+            filament_checked::model::temporal::TemporalProfile::InfiniteTrace
+        }
+        crate::check::TemporalProfile::Timed => {
+            filament_checked::model::temporal::TemporalProfile::Timed
+        }
+    }
+}
+
 /// Project an authored channel delivery premise into its source-free
 /// evaluator value.
 pub fn channel_delivery(
@@ -358,11 +381,7 @@ pub fn probabilistic_model(
             )
         })
         .collect();
-    let claims = checked
-        .claims()
-        .iter()
-        .map(|claim| project_probabilistic_claim(claim))
-        .collect();
+    let claims = checked.claims().iter().map(probabilistic_claim).collect();
 
     construct::checked_probabilistic_model(
         random_parameters,
@@ -374,7 +393,8 @@ pub fn probabilistic_model(
     )
 }
 
-fn project_probabilistic_claim(
+/// Project one probabilistic claim to its source-free evaluator value.
+pub fn probabilistic_claim(
     claim: &crate::check::CheckedProbabilisticClaim,
 ) -> filament_checked::model::probabilistic::CheckedProbabilisticClaim {
     use filament_checked::construct;

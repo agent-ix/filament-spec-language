@@ -21,6 +21,23 @@ use serde_json::{json, Value};
 use fsl_package::ObligationIdentity;
 use ix_trace_rs::implements;
 
+/// Whether the source claim slice names exactly the evaluator claims admitted
+/// by `system`, compared through the field-for-field projection used at
+/// checker assembly.
+pub(crate) fn claims_match_evaluator(
+    system: &ModelSystem<'_>,
+    claims: &[CheckedProbabilisticClaim],
+) -> bool {
+    let evaluator_claims = system.input().probabilistic.claims();
+    evaluator_claims.len() == claims.len()
+        && evaluator_claims
+            .iter()
+            .zip(claims)
+            .all(|(evaluator, source)| {
+                *evaluator == fsl_semantics::evaluator::probabilistic_claim(source)
+            })
+}
+
 mod bounded;
 mod key_admission;
 pub use key_admission::ProbabilityKeyAdmission;
@@ -1313,7 +1330,7 @@ pub(crate) fn check_claim_exact_reachability(
     max_edges: usize,
     cancel: &Cancel,
 ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
-    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+    if !claims_match_evaluator(system, claims) {
         return Err(ExactProbabilityGraphError::ClaimNotBound);
     }
     let claim = bind_claim(claims, item, cancel)?;
