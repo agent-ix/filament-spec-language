@@ -94,7 +94,7 @@ pub fn claim_binding(
 pub(super) fn claim_workload<'a>(
     system: &ModelSystem<'a>,
     claim: &CheckedProbabilisticClaim,
-) -> Result<Option<&'a fsl_semantics::check::Workload>, ExactProbabilityGraphError> {
+) -> Result<Option<&'a filament_checked::model::task::Workload>, ExactProbabilityGraphError> {
     match &claim.scheduler {
         fsl_semantics::check::ProbScheduler::Every => Ok(None),
         fsl_semantics::check::ProbScheduler::Workload(name) => system

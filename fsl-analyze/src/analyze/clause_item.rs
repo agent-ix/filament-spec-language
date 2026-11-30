@@ -832,7 +832,7 @@ impl<'a> PackageClauseSubject<'a> {
             .map_err(ClauseItemRefusal::from)?;
         let identity = fsl_replay::ClauseIdentity::of_admitted(package.package(), &clause)
             .map_err(|_| ClauseItemRefusal::UnknownClause)?;
-        named(&clause)?;
+        named(clause.name())?;
         Ok(Self {
             input,
             clause,
@@ -1042,7 +1042,7 @@ impl<'a> PackageClauseSubject<'a> {
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let fault =
             |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
-        let name = named(&self.clause).map_err(|_| fault("clause-name"))?;
+        let name = named(self.clause.name()).map_err(|_| fault("clause-name"))?;
         let package = read_package(self.package_bytes, &self.limits)?;
         let (wire, envelope) = request_and_envelope(
             WireParts {
@@ -1438,7 +1438,7 @@ impl<'a> PackageProtocolWork<'a> {
             |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
         let shape = match self.clause.as_ref() {
             Some(clause) => {
-                let name = named(clause).map_err(|_| fault("clause-name"))?;
+                let name = named(clause.name()).map_err(|_| fault("clause-name"))?;
                 ReplayShape {
                     target: RequestTargetWire::state_clause(name.clone()),
                     members: ReplayTargetMembers::state_clause(name),
@@ -1488,10 +1488,8 @@ impl<'a> PackageProtocolWork<'a> {
 }
 
 /// The `state_clause` target of a checked temporal clause: its name.
-fn named(
-    clause: &filament_checked::model::temporal::CheckedTemporalClause,
-) -> Result<QualifiedName, ClauseItemRefusal> {
-    let segment = Identifier::new(clause.name()).map_err(|_| ClauseItemRefusal::UnnamedClause)?;
+fn named(name: &str) -> Result<QualifiedName, ClauseItemRefusal> {
+    let segment = Identifier::new(name).map_err(|_| ClauseItemRefusal::UnnamedClause)?;
     QualifiedName::new(vec![segment]).map_err(|_| ClauseItemRefusal::UnnamedClause)
 }
 
