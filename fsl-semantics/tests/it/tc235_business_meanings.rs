@@ -175,7 +175,7 @@ fn tc213_retained_map(
         admitted_keys
     );
     for entry in view.declarations() {
-        assert!(admitted_keys.contains(&entry.original()));
+        assert!(admitted_keys.contains(entry.original()));
         for fact in &entry.derivation() {
             for key in fact.inputs.iter() {
                 assert!(

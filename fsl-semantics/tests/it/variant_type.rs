@@ -1019,7 +1019,7 @@ fn entry_of(
     let mut found = view
         .declarations()
         .iter()
-        .filter(|entry| &*entry.original() == original);
+        .filter(|entry| entry.original() == original);
     let entry = found
         .next()
         .unwrap_or_else(|| panic!("no effective declaration for {original:?}"));

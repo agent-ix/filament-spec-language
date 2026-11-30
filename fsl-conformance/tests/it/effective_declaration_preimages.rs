@@ -9,7 +9,7 @@ use fsl_semantics::model::domain_package::{
     ObjectTypeRecord, ValueTypeRef,
 };
 use fsl_semantics::model::key::{EffectiveDeclarationPreimage, Fact, RULE_QUALIFY};
-use fsl_semantics::model::normalize::{normalize, EffectiveView, NormalizeOutcome};
+use fsl_semantics::model::normalize::{normalize, EffectiveView, NormalizeOutcome, ViewEntry};
 use fsl_semantics::model::refusal::ModelRefusalCause;
 use ix_trace_rs::trace;
 
@@ -77,12 +77,11 @@ fn complete(package: &DomainPackage) -> EffectiveView {
 }
 
 fn declaration<'a>(
-    view: &'a EffectiveView,
+    entries: &'a [ViewEntry],
     original: &str,
     owner: Option<&EffectiveId>,
 ) -> &'a EffectiveDeclarationPreimage {
-    &view
-        .declarations()
+    &entries
         .iter()
         .find(|entry| {
             entry.preimage.original.node == original
@@ -96,10 +95,11 @@ fn declaration<'a>(
 #[test]
 fn effective_declaration_identity_is_structural_and_derivation_refusals_are_typed() {
     let view = complete(&diamond_fixture());
-    let a = declaration(&view, "ix://test/orders/A", None);
-    let b = declaration(&view, "ix://test/orders/B", None);
-    let c = declaration(&view, "ix://test/orders/C", None);
-    let d = declaration(&view, "ix://test/orders/D", None);
+    let entries = view.declarations().to_vec();
+    let a = declaration(&entries, "ix://test/orders/A", None);
+    let b = declaration(&entries, "ix://test/orders/B", None);
+    let c = declaration(&entries, "ix://test/orders/C", None);
+    let d = declaration(&entries, "ix://test/orders/D", None);
     let type_entries = [
         (a, "ix://test/orders/A"),
         (b, "ix://test/orders/B"),
@@ -125,7 +125,7 @@ fn effective_declaration_identity_is_structural_and_derivation_refusals_are_type
     ]
     .map(|(owner, owner_key)| {
         (
-            declaration(&view, "ix://test/orders/A/x", Some(&owner.identity())),
+            declaration(&entries, "ix://test/orders/A/x", Some(&owner.identity())),
             owner,
             owner_key,
         )
@@ -144,7 +144,7 @@ fn effective_declaration_identity_is_structural_and_derivation_refusals_are_type
             Ok(())
         );
     }
-    let d_x = declaration(&view, "ix://test/orders/A/x", Some(&d.identity()));
+    let d_x = declaration(&entries, "ix://test/orders/A/x", Some(&d.identity()));
 
     let mut unsorted = d_x.clone();
     unsorted.derivation.swap(0, 1);
