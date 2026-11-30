@@ -575,6 +575,8 @@ impl Costs<'_, '_> {
         let cancel = self.cancel;
         let row = std::mem::size_of::<Vec<Rational>>() as u64;
         if let Some(workload) = self.workload {
+            let workload = super::claim_subject::evaluator_workload(self.system, workload)
+                .ok_or(ProbabilityDocumentError::Unsupported)?;
             let steps = {
                 let mut admission = ProbabilityKeyAdmission::new(
                     scope.meter,

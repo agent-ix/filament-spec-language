@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use filament_checked::model::hyper::CheckedHyperClause;
 use filament_exact::Cancel;
 use fsl_eval::hyper::CheckedStepMatch;
 use fsl_eval::model_subject::ModelSubject;
@@ -13,7 +14,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_foundation::RequestIndex;
 use fsl_route::Mode;
-use fsl_semantics::check::{Capability, CheckedHyperClause, DeclarationFamily};
+use fsl_semantics::check::{Capability, DeclarationFamily};
 use ix_trace_rs::implements;
 
 use super::items::{admission, model_refusal, BROKEN};
@@ -25,7 +26,9 @@ use crate::model_check::{check_hyper, manifest, HyperCheckRequest};
 pub(super) struct PackageHyperSubject<'a> {
     input: ModelCheckInput<'a>,
     package: &'a fsl_package::BarePackage<'a>,
-    clause: CheckedHyperClause,
+    source_clause: fsl_semantics::check::CheckedHyperClause,
+    evaluator_clause: CheckedHyperClause,
+    source: fsl_semantics::source::HyperClauseMetadata,
     binding: SubjectBinding<'a>,
     limits: AnalyzeLimits,
     form: TemporalItem,
@@ -34,14 +37,18 @@ pub(super) struct PackageHyperSubject<'a> {
 impl<'a> PackageHyperSubject<'a> {
     pub(super) fn new(
         input: &'a PackageModelInput<'a>,
+        source_clause: fsl_semantics::check::CheckedHyperClause,
         clause: CheckedHyperClause,
+        source: fsl_semantics::source::HyperClauseMetadata,
         binding: SubjectBinding<'a>,
         limits: AnalyzeLimits,
     ) -> Self {
         Self {
             input: input.input(),
             package: input.package(),
-            clause,
+            source_clause,
+            evaluator_clause: clause,
+            source,
             binding,
             limits,
             form: TemporalItem::default(),
@@ -56,11 +63,11 @@ impl<'a> PackageHyperSubject<'a> {
     /// Each subject alias of the clause with the identity of the model it
     /// selects.
     pub(super) fn subject_models(&self) -> Option<&BTreeMap<String, Arc<str>>> {
-        self.clause.package_subject_models()
+        self.source.subject_models()
     }
 
     pub(super) fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
-        let key = self.clause.assembled_occurrence().cloned();
+        let key = self.source.occurrence().cloned();
         let item = AnalyzeItem::new(
             index,
             Capability::TemporalSatisfaction,
@@ -94,7 +101,7 @@ impl<'a> PackageHyperSubject<'a> {
             emit: limits.emit,
         };
         let subjects: Vec<_> = self
-            .clause
+            .source_clause
             .aliases()
             .iter()
             .map(|_| ModelSubject {
@@ -102,7 +109,7 @@ impl<'a> PackageHyperSubject<'a> {
                 proof_bounds: form.proof_bounds.clone(),
             })
             .collect();
-        let Some(occurrence) = self.clause.assembled_occurrence() else {
+        let Some(occurrence) = self.source.occurrence() else {
             return EngineReport::Refused(Refusal::Failed(BROKEN));
         };
         let certificate = match fsl_replay::PackageHyperClosureRequest::new(
@@ -118,36 +125,43 @@ impl<'a> PackageHyperSubject<'a> {
             }
             Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
         };
-        let clause = certificate.clause();
-        let mut owned = Vec::with_capacity(clause.aliases().len());
-        for alias in clause.aliases() {
-            match ModelSystem::for_hyper_alias(simulation.clone(), clause, alias.as_str()) {
+        let source_clause = certificate.clause();
+        let evaluator_clause = self.evaluator_clause.clone();
+        let mut owned = Vec::with_capacity(evaluator_clause.identity().aliases().len());
+        for alias in evaluator_clause.identity().aliases() {
+            match ModelSystem::for_hyper_alias(
+                simulation.clone(),
+                &evaluator_clause,
+                alias.as_str(),
+            ) {
                 Ok(system) => owned.push(system),
                 Err(failure) => return EngineReport::Refused(admission(&failure)),
             }
         }
         let slot_of = |name: &str| {
-            clause
+            evaluator_clause
+                .identity()
                 .aliases()
                 .iter()
                 .position(|alias| alias.as_str() == name)
         };
-        let systems: Vec<_> = match clause
+        let systems: Vec<_> = match evaluator_clause
             .quantifiers()
             .iter()
-            .map(|quantifier| slot_of(quantifier.alias.as_str()).and_then(|slot| owned.get(slot)))
+            .map(|quantifier| slot_of(quantifier.model_alias()).and_then(|slot| owned.get(slot)))
             .collect::<Option<Vec<_>>>()
         {
             Some(systems) => systems,
             None => return EngineReport::Refused(Refusal::Failed(BROKEN)),
         };
         if matches!(
-            clause.form(),
-            Some(fsl_semantics::check::HyperForm::SingleExistential)
+            evaluator_clause.form(),
+            Some(filament_checked::model::hyper::HyperForm::SingleExistential)
         ) {
             return self.single_existential(
                 &certificate,
-                clause,
+                source_clause,
+                &evaluator_clause,
                 simulation,
                 &systems,
                 form,
@@ -155,17 +169,19 @@ impl<'a> PackageHyperSubject<'a> {
                 cancel,
             );
         }
-        let letters =
-            match CheckedHyperLetters::for_evaluator(self.input.evaluator, clause, systems.clone())
-            {
-                Ok(letters) => letters,
-                Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
-            };
-        let matcher = CheckedStepMatch::for_evaluator(self.input.evaluator, clause);
+        let letters = match CheckedHyperLetters::for_evaluator(
+            self.input.evaluator,
+            &evaluator_clause,
+            systems.clone(),
+        ) {
+            Ok(letters) => letters,
+            Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+        };
+        let matcher = CheckedStepMatch::for_evaluator(self.input.evaluator, &evaluator_clause);
         let retained = limits.engines.item_budget(limits.accounting, cancel);
         let outcome = match check_hyper(
             HyperCheckRequest {
-                clause,
+                clause: source_clause,
                 subjects: subjects
                     .iter()
                     .map(|subject| ModelSubject {
@@ -202,7 +218,7 @@ impl<'a> PackageHyperSubject<'a> {
                     )
                 };
                 let instance = super::hyper_route::counterexample_instance(
-                    clause,
+                    source_clause,
                     &owned,
                     &slot_of,
                     &payload.instance,
@@ -210,7 +226,8 @@ impl<'a> PackageHyperSubject<'a> {
                 .ok_or_else(|| fault("counterexample-instance"))?;
                 fsl_replay::replay_hyper_trace_tuple(
                     &fsl_replay::HyperReplay {
-                        clause,
+                        clause: source_clause,
+                        evaluator_clause: evaluator_clause.clone(),
                         systems: systems.clone(),
                         instance: &instance,
                         letters: &letters,
@@ -236,7 +253,8 @@ impl<'a> PackageHyperSubject<'a> {
     fn single_existential(
         &self,
         certificate: &fsl_replay::PackageHyperClosureRequest<'_>,
-        clause: &CheckedHyperClause,
+        source_clause: &fsl_semantics::check::CheckedHyperClause,
+        evaluator_clause: &CheckedHyperClause,
         simulation: ModelSimulationRequest<'_>,
         systems: &[&ModelSystem<'_>],
         form: &TemporalItem,
@@ -245,7 +263,7 @@ impl<'a> PackageHyperSubject<'a> {
     ) -> EngineReport {
         use fsl_replay::{StateGraphMethod, StateGraphPropertyForm, TerminalValue};
 
-        if !clause.parameters().is_empty() {
+        if !source_clause.parameters().is_empty() {
             return EngineReport::Refused(Refusal::Unsupported(super::items::NOT_YET));
         }
         let [system] = systems else {
@@ -259,14 +277,17 @@ impl<'a> PackageHyperSubject<'a> {
             simulation: simulation.clone(),
             proof_bounds: form.proof_bounds.clone(),
         };
-        let letters =
-            match CheckedHyperLetters::for_evaluator(self.input.evaluator, clause, vec![*system]) {
-                Ok(letters) => letters,
-                Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
-            };
+        let letters = match CheckedHyperLetters::for_evaluator(
+            self.input.evaluator,
+            evaluator_clause,
+            vec![*system],
+        ) {
+            Ok(letters) => letters,
+            Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+        };
         let run = match crate::model_check::check_single_existential(
             crate::model_check::SingleExistentialRequest {
-                clause,
+                clause: source_clause,
                 subject,
                 letters: &letters,
                 limits: budgets,
@@ -304,7 +325,10 @@ impl<'a> PackageHyperSubject<'a> {
                 Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
             };
             let wire = if let Some(evidence) = settled.evidence.as_ref() {
-                let reference = match (clause.parameter_object_type(0), evidence.over().first()) {
+                let reference = match (
+                    source_clause.parameter_object_type(0),
+                    evidence.over().first(),
+                ) {
                     (Some(declared), Some(instance)) => {
                         match system.written_reference(declared.clone(), instance) {
                             Ok(reference) => Some(reference),
@@ -317,13 +341,13 @@ impl<'a> PackageHyperSubject<'a> {
                 match fsl_replay::graph_evidence_wire(
                     evidence,
                     StateGraphPropertyForm::Possible,
-                    clause
+                    source_clause
                         .parameters()
                         .first()
                         .map(|parameter| parameter.name.as_str()),
                     reference.as_ref(),
                     &[],
-                    clause.assembled_occurrence(),
+                    source_clause.assembled_occurrence(),
                 ) {
                     Ok(wire) => Some(wire),
                     Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),

@@ -342,6 +342,8 @@ fn moves(
     workload: &Workload,
     cancel: &Cancel,
 ) -> Result<Vec<WeightedStep>, ProbabilityDocumentError> {
+    let workload = super::claim_subject::evaluator_workload(system, workload)
+        .ok_or(ProbabilityDocumentError::Unsupported)?;
     let stepped = system.weighted_steps_with_cancel(state, workload, cancel);
     poll(cancel)?;
     let steps = stepped

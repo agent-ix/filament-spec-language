@@ -995,6 +995,36 @@ impl<'p> PackageModelInput<'p> {
         .map_err(PendingClauseForm::Build)
     }
 
+    /// Rebuild a package hyper clause as a paired provider evaluator value
+    /// and FSL-owned source metadata record.
+    pub fn hyper_clause_with_source(
+        &self,
+        claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        position_limit: u64,
+    ) -> Result<
+        (
+            fsl_semantics::check::CheckedHyperClause,
+            filament_checked::model::hyper::CheckedHyperClause,
+            fsl_semantics::source::HyperClauseMetadata,
+        ),
+        PendingClauseForm,
+    > {
+        let mut form = self
+            .package
+            .hyper_clause_form(claim)
+            .map_err(PendingClauseForm::Read)?;
+        form.bind_populations(&self.model);
+        let clause = fsl_semantics::check::CheckedHyperClause::of_package_form(
+            form,
+            self.world.types(),
+            position_limit,
+        )
+        .map_err(PendingClauseForm::Build)?;
+        let source = fsl_semantics::source::hyper_clause_metadata(&clause, claim.node());
+        let evaluator_clause = clause.evaluator_view();
+        Ok((clause, evaluator_clause, source))
+    }
+
     /// FR-940 "Package form of a state-graph claim": the state-graph claim
     /// declared at the `claim` occurrence `claim`, read from the package's
     /// nodes ([`BarePackage::state_graph_claim_form`]) and rebuilt as S3

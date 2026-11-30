@@ -57,6 +57,7 @@ pub(super) fn hyper_item<'a>(
             Mode::Bounded,
             manifest::BACKEND_ID,
             move |cancel: &Cancel| {
+                let evaluator_clause = clause.evaluator_view();
                 let simulation = ModelSimulationRequest {
                     input: input.clone(),
                     packages: binding.packages,
@@ -96,11 +97,15 @@ pub(super) fn hyper_item<'a>(
                         None => return EngineReport::Refused(Refusal::Failed(BROKEN)),
                     }
                 }
-                let letters = match CheckedHyperLetters::new(package, clause, systems.clone()) {
+                let letters = match CheckedHyperLetters::for_evaluator(
+                    input.evaluator,
+                    &evaluator_clause,
+                    systems.clone(),
+                ) {
                     Ok(letters) => letters,
                     Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
                 };
-                let matcher = CheckedStepMatch::new(package, clause);
+                let matcher = CheckedStepMatch::for_evaluator(input.evaluator, &evaluator_clause);
                 // An HP-5 clause is decided by its own engine: lasso-and-product
                 // closure, or closed finite executions under the event-position
                 // profile (FR-173).
@@ -193,6 +198,7 @@ pub(super) fn hyper_item<'a>(
                         replay_hyper_trace_tuple(
                             &HyperReplay {
                                 clause,
+                                evaluator_clause: evaluator_clause.clone(),
                                 systems: systems.clone(),
                                 instance: &instance,
                                 letters: &letters,

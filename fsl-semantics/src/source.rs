@@ -14,6 +14,54 @@ pub use crate::check::{
     TimedPropertyForm,
 };
 
+/// Source-owned metadata paired with a provider hyper-clause projection.
+#[derive(Clone, Debug)]
+pub struct HyperClauseMetadata {
+    occurrence: Option<fsl_foundation::source::provenance::OccurrenceKey>,
+    subject_models: Option<std::collections::BTreeMap<String, std::sync::Arc<str>>>,
+    requirements: Result<
+        crate::family::requirements::Requirements,
+        filament_semantic_value::catalog::InternalFault,
+    >,
+}
+
+impl HyperClauseMetadata {
+    /// The checked claim occurrence, when the clause has been assembled.
+    pub fn occurrence(&self) -> Option<&fsl_foundation::source::provenance::OccurrenceKey> {
+        self.occurrence.as_ref()
+    }
+
+    /// Authenticated model identities for package-form subject aliases.
+    pub fn subject_models(
+        &self,
+    ) -> Option<&std::collections::BTreeMap<String, std::sync::Arc<str>>> {
+        self.subject_models.as_ref()
+    }
+
+    /// The routed claim requirements derived from the source-owned clause.
+    pub fn requirements(
+        &self,
+    ) -> &Result<
+        crate::family::requirements::Requirements,
+        filament_semantic_value::catalog::InternalFault,
+    > {
+        &self.requirements
+    }
+}
+
+/// Retain source-owned identity, subject mapping and requirements beside the
+/// span-free evaluator hyper-clause.
+pub fn hyper_clause_metadata(
+    clause: &crate::check::CheckedHyperClause,
+    node: &filament_exact::NodeKey,
+) -> HyperClauseMetadata {
+    HyperClauseMetadata {
+        occurrence: clause.assembled_occurrence().cloned(),
+        subject_models: clause.package_subject_models().cloned(),
+        requirements: clause.claim().requirements(node.clone(), &[], &[], &[]),
+    }
+}
+
 /// Resolve a source-owned relation record by its admitted claim occurrence.
 pub fn step_relation<'a>(
     graph: &'a crate::check::FslCheckedGraph,
