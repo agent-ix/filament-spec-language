@@ -46,21 +46,26 @@ pub fn assignment(
     if range < 3 {
         return Err(AxisError("assignment range must be at least 3".to_owned()));
     }
-    let post = match shape {
-        Assignment::Swap => "self.a = pre(self.b) and self.b = pre(self.a)",
-        Assignment::Step => "self.a = pre(self.a) + 1",
-    };
-    let post = if enumerated {
-        format!("({post}) = true")
-    } else {
-        post.to_owned()
+    let posts: &[(&str, &str)] = match shape {
+        Assignment::Swap => &[("A", "self.a = pre(self.b)"), ("B", "self.b = pre(self.a)")],
+        Assignment::Step => &[("A", "self.a = pre(self.a) + 1")],
     };
     let name = shape.name();
-    let mut body = format!("post A using v on M::Cell::{name} {{ {post} }}\n");
+    let mut body = String::new();
     if matches!(shape, Assignment::Step) {
         body.push_str(&format!(
             "pre Range using v on M::Cell::{name} {{ self.a <= {} }}\n",
             range - 1
+        ));
+    }
+    for &(clause, post) in posts {
+        let post = if enumerated {
+            format!("({post}) = true")
+        } else {
+            post.to_owned()
+        };
+        body.push_str(&format!(
+            "post {clause} using v on M::Cell::{name} {{ {post} }}\n"
         ));
     }
     Ok(World::build_with_context(
