@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_checked::key::DeclarationKey;
 use filament_exact::Integer;
 use fsl_eval::model_subject::ModelSubject;
-use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
 use ix_trace_rs::implements;
 
@@ -63,41 +62,45 @@ impl SubjectIdentity {
     /// The identity of `subject`.
     #[implements("FR-336-AC-6")]
     pub fn of(subject: &ModelSubject<'_>) -> Self {
-        Self::of_parts(&subject.simulation, &subject.proof_bounds)
-    }
-
-    /// Whether `simulation` replays this subject: the same initial states,
-    /// universes and domain packages. Proof bounds are no replay input.
-    pub(crate) fn is_replayed_by(&self, simulation: &ModelSimulationRequest<'_>) -> bool {
-        let replayed = Self::of_parts(simulation, &[]);
-        self.initial == replayed.initial
-            && self.universes == replayed.universes
-            && self.packages == replayed.packages
-    }
-
-    fn of_parts(simulation: &ModelSimulationRequest<'_>, proof_bounds: &[ProofBound]) -> Self {
         let mut universes: BTreeMap<DeclarationKey, Vec<String>> = BTreeMap::new();
-        for universe in &simulation.universes {
+        for universe in &subject.simulation.universes {
             universes
                 .entry(universe.population.clone())
                 .or_default()
                 .extend(universe.keys.iter().cloned());
         }
         Self {
-            initial: simulation
+            initial: subject
+                .simulation
                 .initial
                 .iter()
                 .map(|document| (document.authority.clone(), document.identity.clone()))
                 .collect(),
             universes,
-            packages: simulation
+            packages: subject
+                .simulation
                 .input
                 .model_selections
                 .iter()
                 .map(|selection| selection.identity.clone())
                 .collect(),
-            proof_bounds: proof_bounds.iter().map(bound_key).collect(),
+            proof_bounds: subject.proof_bounds.iter().map(bound_key).collect(),
         }
+    }
+
+    /// The initial states' authority and identity labels.
+    pub(crate) fn initial_labels(&self) -> &BTreeSet<InitialState> {
+        &self.initial
+    }
+
+    /// Every population's universe, in listed key order.
+    pub(crate) fn universes(&self) -> &BTreeMap<DeclarationKey, Vec<String>> {
+        &self.universes
+    }
+
+    /// The identities of the selected domain packages.
+    pub(crate) fn packages(&self) -> &BTreeSet<String> {
+        &self.packages
     }
 
     /// The keys of `population`'s universe, in their listed order; `None`
