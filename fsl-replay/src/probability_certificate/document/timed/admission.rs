@@ -10,14 +10,14 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use filament_checked::model::probabilistic::DelayDistribution;
 use fsl_eval::simulation::model::{
     en5_route, workload_mean_time, ClaimForm, DelayClass, PredicateReading, ReadFrom, RouteChoice,
     RouteConditions,
 };
 use fsl_semantics::check::{
     BinaryTemporal, BoundedMeasure, CheckedInterval, CheckedTemporalFormula, ClaimActivation,
-    DelayDistribution, Event, FormulaNode, FractionMeasure, ProbForm, ReachTarget, UnaryTemporal,
-    Weighting,
+    Event, FormulaNode, FractionMeasure, ProbForm, ReachTarget, UnaryTemporal, Weighting,
 };
 
 use super::region::CheckerRegion;
@@ -42,6 +42,13 @@ pub(super) fn certificate_route(
     cancel: &Cancel,
 ) -> Result<TimedProbabilityRoute, ProbabilityDocumentError> {
     let (form, takes_event_maximum) = claimed_form(claim);
+    let evaluator_claim = system
+        .input()
+        .probabilistic
+        .claims()
+        .iter()
+        .find(|candidate| candidate.name() == claim.name)
+        .ok_or(ProbabilityDocumentError::Unsupported)?;
     let conditions = RouteConditions {
         closed: !super::region_route(timed, claim),
         delays: delays_of(system, claim)?,
@@ -49,7 +56,7 @@ pub(super) fn certificate_route(
         form,
         read_from: position_of(system, timed, claim, cancel)?,
         takes_event_maximum,
-        workload_mean_time: workload_mean_time(claim),
+        workload_mean_time: workload_mean_time(evaluator_claim),
         workload: matches!(
             claim.scheduler,
             fsl_semantics::check::ProbScheduler::Workload(_)
