@@ -2524,7 +2524,7 @@ fn bounded_raw_model_key_refuses_large_initial_and_post_state_growth() {
             .iter()
             .flat_map(|action| &action.draws)
             .flat_map(|draw| &draw.successors)
-            .any(|(_, post)| post.state().populations[&counters()].contains_key(&large)),
+            .any(|(_, post)| post.state().populations[&counters()].contains_key(large.as_str())),
         "ordinary semantic expansion must reach a genuinely larger post state"
     );
     let limit = small.storage * 2;

@@ -8,7 +8,6 @@
 //! choice is an odometer, so a candidate is built and dropped one at a time
 //! and a product too large to hold is never materialized.
 
-
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
