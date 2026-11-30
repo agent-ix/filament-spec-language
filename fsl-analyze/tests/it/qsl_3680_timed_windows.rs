@@ -50,6 +50,54 @@ fn on_each_window_world_for(claim: &str) -> timed_world::World {
     )
 }
 
+fn on_each_multi_instance_world() -> timed_world::World {
+    let body = format!(
+        "{}\n{}",
+        timed_world::DENSE,
+        "pre Send using v on M::Call::send { self.phase = 0 }\n\
+         post Sent using v on M::Call::send { self.phase = 1 }\n\
+         delay M::Call::send ~ discrete { 2 ms: 1 };\n\
+         pre Reply using v on M::Call::reply { self.phase = 1 }\n\
+         post Replied using v on M::Call::reply { self.phase = 2 }\n\
+         delay M::Call::reply ~ discrete { 10 ms: 1 };\n\
+         reward cost on M::Call::send = 1;\n\
+         reward cost on M::Call::reply = 3;\n\
+         workload Even on M { weight Call::send = 1; weight Call::reply = 1; }\n\
+         probabilistic Probe using ev on M under Even on each (c: M::Call) when (c.phase = 1)\n\
+             with alpha 0.4, beta 0.4, indifference 0.05 { mean of (fraction holds(c.late = true) over [0, 5 ms] weighted by cost) <= 0.9 }"
+    );
+    let document =
+        timed_world::scoped_document(&["x"], &[("send", &["phase"]), ("reply", &["phase"])]);
+    let mut world = timed_world::world_over(
+        &document,
+        "profile ev = \"filament.temporal.timed/v1\";\n",
+        &body,
+        &["c", "d"],
+    );
+    let snapshot = world
+        .snapshots
+        .values_mut()
+        .next()
+        .expect("initial snapshot");
+    let mut value: Json = serde_json::from_slice(snapshot).expect("snapshot JSON");
+    let objects = value["populations"][0]["objects"]
+        .as_array_mut()
+        .expect("population objects");
+    let c = objects
+        .iter_mut()
+        .find(|object| object["key"] == "c")
+        .unwrap();
+    c["fields"]["late"] = serde_json::json!({"boolean": false});
+    let d = objects
+        .iter_mut()
+        .find(|object| object["key"] == "d")
+        .unwrap();
+    d["fields"]["phase"] = serde_json::json!({"integer": "1"});
+    d["fields"]["late"] = serde_json::json!({"boolean": true});
+    *snapshot = value.to_string().into_bytes();
+    world
+}
+
 fn on_each_fork_window_world() -> timed_world::World {
     timed_world_with(
         &[("activate", &["phase"]), ("skip", &["phase"]), ("reply", &["phase"])],
@@ -285,5 +333,53 @@ fn exact_on_each_windows_reset_and_condition_on_activation() {
         exact_settled(&on_each_fork_window_world(), "Fork"),
         proved(ratio(1, 1)),
         "the non-activating half is excluded from the conditional value"
+    );
+}
+
+#[trace("TC-709", "FR-204-AC-39")]
+#[test]
+fn exact_on_each_window_keeps_distinct_multi_instance_activation_values() {
+    let record = settle(&on_each_multi_instance_world());
+    let terminal = record
+        .terminal()
+        .unwrap_or_else(|| panic!("expected terminal analysis: {record:#?}"));
+    let outcome = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(terminal))
+        .expect("the outcome serializes");
+    assert_eq!(outcome["result"], "refuted", "{record:#?}");
+    let document = record
+        .probabilistic_counterexample
+        .as_ref()
+        .and_then(|witness| witness.evidence().subsystem.as_ref())
+        .expect("the refutation carries the full exact certificate");
+    let document = document.as_bytes();
+    let envelope: Json = serde_json::from_slice(document).expect("certificate JSON");
+    let roots = envelope["roots"].as_array().expect("instance roots");
+    assert_eq!(roots.len(), 2, "{envelope:#}");
+    let mut values = Vec::new();
+    let mut value_positions = Vec::new();
+    let mut instances = Vec::new();
+    for root in roots {
+        instances.push(root["instance"].clone());
+        let activations = root["activations"].as_array().expect("activation roots");
+        assert_eq!(activations.len(), 1, "{root:#}");
+        let activated_at_initial = activations[0]["key"] == root["initial"];
+        let row = &root["reset"]["value"];
+        let numerator = Integer::from(row["numerator"].as_str().unwrap().parse::<i64>().unwrap());
+        let denominator =
+            Integer::from(row["denominator"].as_str().unwrap().parse::<i64>().unwrap());
+        let value = Rational::new(numerator, denominator).expect("nonzero denominator");
+        values.push(value.clone());
+        value_positions.push((value, activated_at_initial));
+    }
+    instances.sort_by_key(|instance| instance.to_string());
+    instances.dedup();
+    assert_eq!(instances.len(), 2, "{envelope:#}");
+    values.sort();
+    assert_eq!(values, vec![ratio(0, 1), ratio(1, 1)], "{envelope:#}");
+    value_positions.sort_by(|left, right| left.0.cmp(&right.0));
+    assert_eq!(
+        value_positions,
+        vec![(ratio(0, 1), false), (ratio(1, 1), true)],
+        "one instance activates after the initial position and the other at it: {envelope:#}"
     );
 }
