@@ -104,7 +104,8 @@ fn read_contracts(
     before: Option<u64>,
 ) -> ClosedRead {
     let clause = inputs.clause;
-    let Some(depth) = horizon(clause.body()) else {
+    let evaluator_clause = clause.evaluator_view();
+    let Some(depth) = horizon(evaluator_clause.formula()) else {
         return ClosedRead::Stopped(closed_fault("a-body-has-a-horizon"));
     };
     let limit = before.map_or(depth, |before| before.min(depth));

@@ -18,6 +18,7 @@ use crate::liveness_support::{
     applies, assert_weakly_fair, counter, fixture, fixture_in_mode, instance, is_three, is_zero,
     lasso_of, violated, Fixture,
 };
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, CancelCause, Meter};
 use fsl_analyze::model_check::{Product, ProductTransition, PropertyComponent};
 use fsl_eval::simulation::{ExpansionStop, TransitionSystem};
@@ -30,7 +31,6 @@ use fsl_replay::{
     Lasso, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ReachedLimit,
     TemporalCertificateCheck, UndefinedLocus,
 };
-use fsl_semantics::check::FormulaNodeId;
 use fsl_semantics::model::observation::AnchorKind;
 use ix_trace_rs::trace;
 
@@ -651,8 +651,9 @@ fn evaluated(
         }
     }
     let mut letters = Positions { values, atom };
+    let evaluator_clause = fixture.clauses[0].evaluator_view();
     evaluate(
-        &fixture.clauses[0],
+        &evaluator_clause,
         trace,
         &mut letters,
         &mut Meter::new(UNLIMITED),

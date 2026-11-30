@@ -10,11 +10,12 @@ use filament_exact::{Integer, Rational, ValueType};
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    AggregateTerm, BodyTerm, CheckCause, CheckedGraph, CheckedNode, CheckingLimitKind, ClockOp,
+    AggregateTerm, BodyTerm, CheckCause, CheckedNode, CheckingLimitKind, ClockOp,
     MeasureObligation, SemanticCheckRefusal, StatePredicate, TemporalCause, TimeSourceKind,
     TimedModel,
 };
 use fsl_semantics::model::intake::meaning;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 

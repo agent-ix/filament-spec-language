@@ -20,10 +20,10 @@
 //!
 //! Reference-bearing certificates supply the original package-bound codec.
 
+use filament_checked::model::task::ClockOp;
 use filament_exact::Integer;
 use fsl_eval::simulation::model::{PlaceConstraint, TimedSystem};
 use fsl_eval::simulation::StateKey;
-use fsl_semantics::check::ClockOp;
 use serde_json::{json, Map, Value};
 
 use super::{CertEdge, CertNode, DivergenceWitness, DivergentTarget, ZoneCertificate};

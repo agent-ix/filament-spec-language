@@ -14,8 +14,10 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::temporal::{
+    BinaryTemporal, CheckedFormula, FormulaNode, UnaryTemporal,
+};
 use filament_exact::{Integer, Rational};
-use fsl_semantics::check::{BinaryTemporal, CheckedFormula, FormulaNode, UnaryTemporal};
 
 use super::tick_monitor::TickBound;
 

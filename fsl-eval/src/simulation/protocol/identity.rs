@@ -10,7 +10,7 @@
 use filament_exact::ObjectReference;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::protocol::AccessOrdering;
-use fsl_semantics::check::ProtocolNodeId;
+use fsl_semantics::source::ProtocolNodeId;
 use quire_canonical::{Encode, Error, Sink, Writer};
 
 use super::memory::{MemoryChoice, MemoryStepId};
@@ -2137,7 +2137,7 @@ pub struct BlockedThread {
 #[cfg(test)]
 mod occurrence_identity_tests {
     use super::{BusinessEffectOccurrence, MessageOccurrence, ThreadPath};
-    use fsl_semantics::check::ProtocolNodeId;
+    use fsl_semantics::source::ProtocolNodeId;
 
     #[test]
     fn distinct_static_nodes_keep_distinct_occurrences() {

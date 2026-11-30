@@ -23,7 +23,7 @@ use fsl_eval::simulation::model::{
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedTemporalClause, FormulaNodeId, PackageDeclarations};
+use fsl_semantics::check::{CheckedTemporalClause, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
@@ -320,14 +320,15 @@ pub(crate) type Read<'w> = Box<dyn Fn(&ModelSimState, &str) -> bool + 'w>;
 /// Letters over a world: atom `i` of the clause (in clause-node order) is
 /// read by `reads[i]` from the state and the bound object's key.
 pub(crate) struct Atoms<'w> {
-    pub(crate) atoms: Vec<FormulaNodeId>,
+    pub(crate) atoms: Vec<filament_checked::model::temporal::FormulaNodeId>,
     pub(crate) reads: Vec<Read<'w>>,
 }
 
 impl<'w> Atoms<'w> {
     /// Letters for `world`'s first clause: instances are the universe's.
     pub(crate) fn new(world: &World, reads: Vec<Read<'w>>) -> Self {
-        let automaton = translate(&world.clauses[0], 1 << 20).expect("the clause translates");
+        let automaton =
+            translate(&world.clauses[0].evaluator_view(), 1 << 20).expect("the clause translates");
         assert_eq!(automaton.atoms().len(), reads.len(), "one read per atom");
         Self {
             atoms: automaton.atoms().to_vec(),
@@ -339,13 +340,16 @@ impl<'w> Atoms<'w> {
 impl ModelLetters for Atoms<'_> {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 
     fn atom(
         &self,
-        atom: FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
         _meter: &mut Meter,

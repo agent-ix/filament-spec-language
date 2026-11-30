@@ -14,7 +14,7 @@ pub(super) struct CheckedHost<'a, 'p, 's> {
 
 impl SlotHost for CheckedHost<'_, '_, '_> {
     fn types(&self) -> &filament_semantic_value::declaration::TypeEnvironment {
-        self.package.graph().scope().types()
+        self.package.graph().evaluator_scope().types()
     }
 
     fn clock_declarations(

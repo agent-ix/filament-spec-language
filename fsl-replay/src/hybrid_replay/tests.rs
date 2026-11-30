@@ -8,9 +8,8 @@ use filament_exact::Rational;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::SourceIdentity;
-use fsl_semantics::check::{
-    CheckedGraph, CheckedHybridClaim, HybridTerm, ModeIndex, PackageDeclarations,
-};
+use fsl_semantics::check::{CheckedHybridClaim, HybridTerm, ModeIndex, PackageDeclarations};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use super::expand::Expander;

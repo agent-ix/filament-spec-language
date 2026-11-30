@@ -4,9 +4,10 @@
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::{diagnostic::Code, SourceIdentity};
-use fsl_semantics::check::{CheckedGraph, PackageDeclarations};
+use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, package_input};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 const FIRST_RULE: &str = r#"language "ix:native" edition "1-draft";

@@ -2,7 +2,7 @@
 //! ADR-011 §7.3 M-5 (FR-068): the layer-3 checking half of what was
 //! `value::expression`. This module owns name resolution, typing, static
 //! definedness and termination checking, and the checked-output types
-//! ([`CheckedGraph`], [`CheckedExpression`], `CheckedFunction`) whose
+//! ([`FslCheckedGraph`], [`CheckedExpression`], `CheckedFunction`) whose
 //! constructors are private here (ADR-011 §4's private-constructor/
 //! public-accessor mechanism). The evaluation half -- `evaluate.rs`,
 //! `CheckedPackage::call`, `CheckedPackage::evaluate` and the
@@ -12,12 +12,12 @@
 //! through the accessor methods below, never through a private field: the
 //! two modules no longer share private state (US-009).
 //!
-//! # `CheckedGraph` (S3) versus `CheckedPackage` (S4) (ADR-013 T-1, FR-087,
+//! # `FslCheckedGraph` (S3) versus `CheckedPackage` (S4) (ADR-013 T-1, FR-087,
 //! S-3a)
 //!
-//! This module's own checked-output type is [`CheckedGraph`]: the S3
+//! This module's own checked-output type is [`FslCheckedGraph`]: the S3
 //! checker's stage output, produced by [`PackageDeclarations::check`].
-//! `CheckedPackage` (the S4 in-process link step's output, `CheckedGraph`
+//! `CheckedPackage` (the S4 in-process link step's output, `FslCheckedGraph`
 //! plus the checked dependency closure) is a *different*, canonical type,
 //! defined in the layer-4 crate `fsl-package`, not here -- `check` defines
 //! no `CheckedPackage` type, method or field, and this crate cannot import
@@ -25,7 +25,7 @@
 //! `CheckedPackage::call`/`CheckedPackage::evaluate` references in this
 //! module's own doc comments name the layer-5 `CheckedPackageEvaluation`
 //! methods on `fsl_package::CheckedPackage`, which reach this module's state
-//! only through its `CheckedGraph`-typed field and its `graph()` accessor.
+//! only through its FSL graph-typed field and its `graph()` accessor.
 //!
 //! # The interim `model` -> `check` edge is closed (ADR-011 §7.3 M-2)
 //!
@@ -173,7 +173,7 @@ mod reward_validation;
 pub mod test_support {
     use filament_exact::{Integer, Meter, Value};
 
-    use super::{CheckedGraph, Reward, RewardEvaluationFailure, RewardEvaluator};
+    use super::{FslCheckedGraph, Reward, RewardEvaluationFailure, RewardEvaluator};
 
     /// Explicit test fixture for checker tests that assert no reward value.
     pub struct ZeroRewardEvaluator;
@@ -181,7 +181,7 @@ pub mod test_support {
     impl RewardEvaluator for ZeroRewardEvaluator {
         fn evaluate(
             &self,
-            _graph: &CheckedGraph,
+            _graph: &FslCheckedGraph,
             _reward: &Reward,
             _arguments: Vec<Value>,
             _meter: &mut Meter,
@@ -781,6 +781,68 @@ fn function_state<'a>(
     }
 }
 
+#[implements("FR-400-AC-2")]
+fn evaluator_functions(
+    functions: &CheckedFunctions,
+) -> filament_checked::model::function::CheckedFunctions {
+    use filament_checked::construct;
+
+    let functions = functions
+        .signatures
+        .as_slice()
+        .iter()
+        .zip(&functions.bodies)
+        .map(|(signature, function)| {
+            let importable = signature
+                .parameters
+                .iter()
+                .map(|(_, parameter)| parameter)
+                .chain([&signature.result])
+                .all(family::is_package_independent);
+            construct::checked_function(
+                function.identity.clone(),
+                signature.name.clone(),
+                signature.parameters.clone(),
+                signature.result.clone(),
+                function.body.evaluator_view().clone(),
+                function.slots,
+                construct::formed_units(function.formed_units.as_slice().to_vec()),
+                signature.callable_by_name,
+                importable,
+            )
+        })
+        .collect();
+    construct::checked_functions(functions)
+}
+
+#[implements("FR-400-AC-2")]
+fn evaluator_dispatch_tables(
+    tables: &[DispatchTable],
+) -> Vec<filament_checked::model::dispatch::DispatchTable> {
+    use filament_checked::construct;
+
+    tables
+        .iter()
+        .map(|table| {
+            let entries = table
+                .entries()
+                .iter()
+                .map(|(receiver, candidate)| {
+                    (
+                        receiver.clone(),
+                        construct::dispatch_candidate(
+                            candidate.body,
+                            candidate.precondition,
+                            candidate.precondition_clauses.clone(),
+                        ),
+                    )
+                })
+                .collect();
+            construct::dispatch_table(entries, table.candidate_count())
+        })
+        .collect()
+}
+
 /// The kind of one resolved declaration reference retained by S3.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum CheckedDependencyKind {
@@ -843,8 +905,8 @@ pub(crate) struct PendingDependencyReference {
     pub(crate) target: PendingDependencyTarget,
 }
 
-/// A [`CheckedGraph`]'s occurrences by location, each location's in
-/// [`CheckedGraph::occurrences`] order.
+/// A [`FslCheckedGraph`]'s occurrences by location, each location's in
+/// [`FslCheckedGraph::occurrences`] order.
 type OccurrencesByLocation =
     HashMap<Location, Vec<(filament_exact::NodeKey, filament_exact::Origin)>>;
 
@@ -865,23 +927,18 @@ fn occurrences_by_location(occurrences: &family::OccurrenceMap<Location>) -> Occ
 /// conversion function (R-10).
 ///
 /// TC-244 row 1 (FR-087-AC-2): an unchecked `ParsedSource` never becomes a
-/// `CheckedGraph` by any path other than [`PackageDeclarations::check`] --
+/// `FslCheckedGraph` by any path other than [`PackageDeclarations::check`] --
 /// in particular, not by naming this struct's private fields directly from
 /// outside `check`:
 /// ```compile_fail,E0451
-/// use fsl_semantics::check::CheckedGraph;
-/// let forged = CheckedGraph {
-///     scope: todo!(),
-///     functions: Vec::new(),
-///     dispatch_tables: Vec::new(),
-///     occurrences: todo!(),
-/// };
+/// use fsl_semantics::CheckedGraph;
+/// let forged = CheckedGraph { graph_identity: todo!() };
 /// ```
-/// Its pair must compile, so a rename or a move of `CheckedGraph` breaks
+/// Its pair must compile, so a rename or a move of the FSL graph breaks
 /// the build rather than making the block above fail for another reason
 /// (stable rustdoc does not check the error code):
 /// ```no_run
-/// use fsl_semantics::check::CheckedGraph;
+/// use fsl_semantics::CheckedGraph;
 /// fn holds(graph: CheckedGraph) -> CheckedGraph {
 ///     graph
 /// }
@@ -889,7 +946,7 @@ fn occurrences_by_location(occurrences: &family::OccurrenceMap<Location>) -> Occ
 ///
 /// filament:canonical
 #[derive(Clone)]
-pub struct CheckedGraph {
+pub struct FslCheckedGraph {
     /// Process-local identity shared with standalone expressions checked
     /// against this graph. It is never serialized or used as package identity.
     graph_identity: CheckedGraphIdentity,
@@ -904,11 +961,14 @@ pub struct CheckedGraph {
     /// structural node id the graph's nodes carry.
     package_name: String,
     scope: Scope,
+    evaluator_scope: filament_checked::model::scope::CheckedScopeView,
     /// Every compound unit retained from this check stage for later checked
     /// subexpression evaluation and standalone clause checking.
     evaluation_units: FormedUnits,
     functions: std::sync::Arc<CheckedFunctions>,
+    evaluator_functions: filament_checked::model::function::CheckedFunctions,
     dispatch_tables: Vec<DispatchTable>,
+    evaluator_dispatch_tables: Vec<filament_checked::model::dispatch::DispatchTable>,
     /// FR-062-AC-2/FR-065-AC-3: the occurrence-keyed source map (identity,
     /// role, ordinal) -> source [`Location`], for every function
     /// declaration and function-application occurrence this package
@@ -1059,6 +1119,9 @@ pub struct CheckedGraph {
     /// FR-366: every checked type-level invariant, in declaration order of
     /// the selected models and their clauses.
     type_invariants: std::sync::Arc<Vec<CheckedTypeInvariant>>,
+    /// FR-400: source-free type-invariant values consumed by evaluators.
+    evaluator_type_invariants:
+        std::sync::Arc<Vec<filament_checked::model::type_invariant::CheckedTypeInvariant>>,
     /// FR-124: the intended terminal states of each selected model, by
     /// alias.
     terminals: std::sync::Arc<Vec<CheckedTerminal>>,
@@ -1119,7 +1182,7 @@ pub struct CheckedGraph {
     /// path so independent protocols can still be emitted.
     unit_refusals: Vec<SemanticCheckRefusal>,
     /// The source region of the first of `unit_refusals`, once a caller has
-    /// resolved it ([`CheckedGraph::with_unit_refusals`]).
+    /// resolved it ([`FslCheckedGraph::with_unit_refusals`]).
     unit_refusal_region: Option<SourceRegion>,
     /// Checked protocol classes retained for importing refinements (FR-147).
     protocol_classes: BTreeMap<String, refinement::ImportedProtocolClasses>,
@@ -1155,8 +1218,14 @@ pub struct CheckedGraph {
     hybrid_claim_sites: Vec<ClauseSite>,
     /// FR-185: every checked random parameter, reward and workload.
     probabilistic: std::sync::Arc<CheckedProbabilisticModel>,
+    /// FR-400: source-free probabilistic evaluator records. Source records
+    /// above remain on the graph for claim regions and reward locations.
+    evaluator_probabilistic: filament_checked::model::probabilistic::CheckedProbabilisticModel,
     /// FSL FR-246: every checked task set and the claims over them.
     task_sets: CheckedTaskSets,
+    /// FR-400: the source-free task records consumed by the evaluator. The
+    /// source checker records above remain for source locations and rulings.
+    evaluator_task_sets: filament_checked::model::task::CheckedTaskSets,
     /// FR-115: every operation a state clause or attempt names, with its
     /// frame node, one per (declaring type, operation name).
     operation_frames: Vec<CheckedOperationFrame>,
@@ -1223,9 +1292,9 @@ impl CheckedGraphIdentity {
 /// the package is written once however many collections hold it, and the
 /// output is linear in the package. The fields are destructured by name, so a
 /// field added to the struct without a line here does not compile.
-impl DebugWith for CheckedGraph {
+impl DebugWith for FslCheckedGraph {
     fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
-        let CheckedGraph {
+        let FslCheckedGraph {
             graph_identity: _,
             source,
             sources,
@@ -1233,9 +1302,12 @@ impl DebugWith for CheckedGraph {
             function_sources,
             package_name,
             scope,
+            evaluator_scope,
             evaluation_units,
             functions,
+            evaluator_functions,
             dispatch_tables,
+            evaluator_dispatch_tables,
             occurrences,
             occurrences_by_location: _,
             parameter_spans,
@@ -1275,6 +1347,7 @@ impl DebugWith for CheckedGraph {
             state_clauses,
             operation_clauses,
             type_invariants,
+            evaluator_type_invariants,
             terminals,
             timed_models,
             source_clock_members,
@@ -1311,7 +1384,9 @@ impl DebugWith for CheckedGraph {
             hybrid_claims,
             hybrid_claim_sites,
             probabilistic,
+            evaluator_probabilistic: _,
             task_sets,
+            evaluator_task_sets,
             operation_frames,
             model_objects,
             model_owners,
@@ -1332,9 +1407,12 @@ impl DebugWith for CheckedGraph {
             .field("function_sources", &function_sources)
             .field("package_name", &package_name)
             .field("scope", &With(scope, table))
+            .field("evaluator_scope", &evaluator_scope)
             .field("evaluation_units", &evaluation_units)
             .field("functions", &With(functions, table))
+            .field("evaluator_functions", &evaluator_functions)
             .field("dispatch_tables", &dispatch_tables)
+            .field("evaluator_dispatch_tables", &evaluator_dispatch_tables)
             .field("occurrences", &With(occurrences, table))
             .field(
                 "parameter_spans",
@@ -1411,6 +1489,7 @@ impl DebugWith for CheckedGraph {
             .field("state_clauses", &Seq(state_clauses, table))
             .field("operation_clauses", &Seq(operation_clauses, table))
             .field("type_invariants", &With(type_invariants, table))
+            .field("evaluator_type_invariants", &evaluator_type_invariants)
             .field("terminals", &terminals)
             .field("timed_models", &Seq(timed_models, table))
             .field("source_parameter_nodes", &source_parameter_nodes.len())
@@ -1461,7 +1540,12 @@ impl DebugWith for CheckedGraph {
             .field("hybrid_claims", &hybrid_claims)
             .field("hybrid_claim_sites", &hybrid_claim_sites)
             .field("probabilistic", &probabilistic)
+            .field(
+                "evaluator_probabilistic",
+                &"<source-free evaluator projection>",
+            )
             .field("task_sets", &With(task_sets, table))
+            .field("evaluator_task_sets", &evaluator_task_sets)
             .field("operation_frames", &Seq(operation_frames, table))
             .field("model_objects", &model_objects)
             .field("model_owners", &model_owners)
@@ -1484,7 +1568,7 @@ impl DebugWith for CheckedGraph {
     }
 }
 
-impl fmt::Debug for CheckedGraph {
+impl fmt::Debug for FslCheckedGraph {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         scoped(f, self)
     }
@@ -1752,7 +1836,7 @@ impl CheckedExpression {
     ///
     /// Package names and source references alone do not identify a checked
     /// graph instance: the same unit can be checked in distinct contexts.
-    pub fn is_from_graph(&self, graph: &CheckedGraph) -> bool {
+    pub fn is_from_graph(&self, graph: &FslCheckedGraph) -> bool {
         self.graph_identity.matches(&graph.graph_identity)
     }
 
@@ -1788,6 +1872,16 @@ impl CheckedExpression {
     /// The checked expression's whole node arena.
     pub fn body(&self) -> &CheckedBody {
         &self.root
+    }
+
+    /// Source-free expression projection used by evaluator consumers.
+    #[implements("FR-400-AC-2")]
+    pub fn evaluator_view(&self) -> filament_checked::model::expression::CheckedExpression {
+        filament_checked::construct::checked_expression(
+            self.parameters.clone(),
+            self.root.evaluator_view().clone(),
+            self.slots,
+        )
     }
 
     /// The evaluation slot count evaluation allocates.
@@ -2353,7 +2447,7 @@ impl PackageDeclarations {
         mode: CheckMode,
         limits: CheckingLimits,
         reward_evaluator: &dyn RewardEvaluator,
-    ) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+    ) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
         self.check_with_cancel(mode, limits, reward_evaluator, &Cancel::new())
     }
 
@@ -2366,7 +2460,7 @@ impl PackageDeclarations {
         mode: CheckMode,
         limits: CheckingLimits,
         reward_evaluator: &dyn RewardEvaluator,
-    ) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+    ) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
         self.check_with_protocol_results_and_cancel(mode, limits, reward_evaluator, &Cancel::new())
     }
 
@@ -2383,7 +2477,7 @@ impl PackageDeclarations {
         limits: CheckingLimits,
         reward_evaluator: &dyn RewardEvaluator,
         cancel: &Cancel,
-    ) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+    ) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
         let mut protocol_refusals = Vec::new();
         let outcome = self.check_retaining_protocols(
             mode,
@@ -2426,7 +2520,7 @@ impl PackageDeclarations {
         limits: CheckingLimits,
         reward_evaluator: &dyn RewardEvaluator,
         cancel: &Cancel,
-    ) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+    ) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
         self.check_retaining_protocols(
             mode,
             limits,
@@ -2448,7 +2542,7 @@ impl PackageDeclarations {
         limits: CheckingLimits,
         reward_evaluator: &dyn RewardEvaluator,
         cancel: &Cancel,
-    ) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+    ) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
         self.check_retaining_protocols(
             mode,
             limits,
@@ -2482,7 +2576,7 @@ impl PackageDeclarations {
         independent_protocols: bool,
         continue_state_clause_refusals: bool,
         protocol_check_refusals: &mut Vec<ProtocolCheckRefusal>,
-    ) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+    ) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
         for plan in &self.verification_plans {
             if let Some(cause) = verification_plan_refusal(&self, plan) {
                 return Err(vec![SemanticCheckRefusal {
@@ -3481,7 +3575,7 @@ impl PackageDeclarations {
             .filter_map(|clause| {
                 Some((
                     clause.form.name.name.clone(),
-                    CheckedGraph::subject_alias_of(&clause.form.over.value_type.head)?,
+                    FslCheckedGraph::subject_alias_of(&clause.form.over.value_type.head)?,
                 ))
             })
             .collect();
@@ -4217,6 +4311,10 @@ impl PackageDeclarations {
                 }
             }
         }
+        let evaluator_type_invariants = type_invariants
+            .iter()
+            .map(CheckedTypeInvariant::evaluator_view)
+            .collect();
         // FR-124: each `terminal` declaration, a `when` predicate checked as a
         // Boolean invariant (FR-104). A model with no declaration is checked
         // to `TerminalDeclaration::None`.
@@ -8456,6 +8554,7 @@ impl PackageDeclarations {
                 })
                 .collect(),
         );
+        let evaluator_functions = evaluator_functions(&functions);
         let mut unwritten = Vec::new();
         if !self.emit_unwritten_refinements {
             unwritten.extend(self.refinements.iter().filter_map(|declaration| {
@@ -8745,7 +8844,11 @@ impl PackageDeclarations {
             .flat_map(AdmittedModel::source_clock_members)
             .map(|(key, members)| (key.clone(), members.clone()))
             .collect();
-        let mut graph = CheckedGraph {
+        let evaluator_scope = scope.evaluator_view();
+        let evaluator_dispatch_tables = evaluator_dispatch_tables(&dispatch_tables);
+        let evaluator_task_sets = crate::evaluator::task_sets(&checked_task_sets);
+        let evaluator_probabilistic = crate::evaluator::probabilistic_model(&probabilistic_model);
+        let mut graph = FslCheckedGraph {
             graph_identity: CheckedGraphIdentity::fresh(),
             source,
             sources: self.sources,
@@ -8753,9 +8856,12 @@ impl PackageDeclarations {
             function_sources: self.function_sources,
             package_name,
             scope,
+            evaluator_scope,
             evaluation_units,
             functions: std::sync::Arc::new(functions),
+            evaluator_functions,
             dispatch_tables,
+            evaluator_dispatch_tables,
             occurrences,
             occurrences_by_location: OccurrencesByLocation::default(),
             parameter_spans,
@@ -8799,6 +8905,7 @@ impl PackageDeclarations {
             state_clauses: std::sync::Arc::new(state_clauses),
             operation_clauses: std::sync::Arc::new(operation_clauses),
             type_invariants: std::sync::Arc::new(type_invariants),
+            evaluator_type_invariants: std::sync::Arc::new(evaluator_type_invariants),
             terminals: std::sync::Arc::new(terminals),
             timed_models: std::sync::Arc::new(timed_models),
             source_clock_members,
@@ -8865,7 +8972,9 @@ impl PackageDeclarations {
             hybrid_claims: checked_hybrid_claim_list,
             hybrid_claim_sites,
             probabilistic: std::sync::Arc::new(probabilistic_model),
+            evaluator_probabilistic,
             task_sets: checked_task_sets,
+            evaluator_task_sets,
             operation_frames,
             model_objects,
             model_owners,
@@ -8960,7 +9069,7 @@ impl PackageDeclarations {
     }
 }
 
-impl CheckedGraph {
+impl FslCheckedGraph {
     /// Derive each `guarantee` declaration's facts against the relation the
     /// graph holds.
     fn derive_guarantees(&mut self) -> Result<(), Vec<(usize, guarantee::GuaranteeRefusal)>> {
@@ -9044,7 +9153,7 @@ impl CheckedGraph {
 /// identity and the abstraction node is keyed from the assembled graph.
 #[implements("FR-306-AC-6")]
 fn finish_step_relations(
-    graph: &mut CheckedGraph,
+    graph: &mut FslCheckedGraph,
     checked: Vec<hyper_clause::CheckedModelRelation>,
     lowered: Vec<lowering::LoweredStepRelation>,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
@@ -9280,7 +9389,7 @@ fn model_object_tables(models: &[AdmittedModel]) -> (ModelTypeTable, TypeIdentit
 
 /// FR-115, FR-121: the same tables over every operation owner (an object
 /// type, a process or a state machine): the tables
-/// [`CheckedGraph::resolve_operation`] and [`CheckedGraph::operation_frame`]
+/// [`FslCheckedGraph::resolve_operation`] and [`FslCheckedGraph::operation_frame`]
 /// read. The artifact id is derived once here, so a selection resolves by
 /// map lookup.
 fn model_owner_tables(models: &[AdmittedModel]) -> (ModelTypeTable, TypeIdentities) {
@@ -9735,7 +9844,7 @@ enum ClauseExpressionTarget<'a> {
     Conversion(&'a ValueType),
 }
 
-impl CheckedGraph {
+impl FslCheckedGraph {
     /// Every checked predicate call, operation-contract reference and
     /// temporal-obligation reference, in source order. Each row retains its
     /// referring declaration, authored name, exact syntax site and resolved
@@ -10186,7 +10295,7 @@ impl CheckedGraph {
 
     /// ADR-013 O-04: `node`'s `DeclarationKey`, read only from the model
     /// correspondence this package's own checking recorded (FR-088-AC-2).
-    /// Node-id-keyed, never name-keyed (R-06/FR-088-AC-5): `CheckedGraph`
+    /// Node-id-keyed, never name-keyed (R-06/FR-088-AC-5): `FslCheckedGraph`
     /// exposes no accessor that takes a name and returns a node id or
     /// declaration.
     pub fn resolve_declaration(
@@ -10461,10 +10570,23 @@ impl CheckedGraph {
         &self.probabilistic
     }
 
+    /// The source-free probabilistic model projections consumed by evaluator
+    /// paths.
+    pub fn evaluator_probabilistic_model(
+        &self,
+    ) -> &filament_checked::model::probabilistic::CheckedProbabilisticModel {
+        &self.evaluator_probabilistic
+    }
+
     /// FSL FR-246: the package's checked task sets and the schedulability
     /// and response claims over them.
     pub fn task_sets(&self) -> &CheckedTaskSets {
         &self.task_sets
+    }
+
+    /// The source-free task-set projections consumed by evaluator paths.
+    pub fn evaluator_task_sets(&self) -> &filament_checked::model::task::CheckedTaskSets {
+        &self.evaluator_task_sets
     }
 
     /// FR-103/FR-702: each checked model operation contract, in its source
@@ -10476,6 +10598,13 @@ impl CheckedGraph {
     /// FR-366: every checked type-level invariant.
     pub fn type_invariants(&self) -> &[CheckedTypeInvariant] {
         &self.type_invariants
+    }
+
+    /// The source-free type-invariant values consumed by evaluator paths.
+    pub fn evaluator_type_invariants(
+        &self,
+    ) -> &[filament_checked::model::type_invariant::CheckedTypeInvariant] {
+        &self.evaluator_type_invariants
     }
 
     /// FR-124: the intended terminal states of each selected model, by alias
@@ -10901,7 +11030,7 @@ impl CheckedGraph {
     /// Only [`Self::resolve_operation`] builds a selection; a formatted name
     /// does not select:
     /// ```compile_fail,E0308
-    /// # fn select(graph: &fsl_semantics::check::CheckedGraph) {
+    /// # fn select(graph: &fsl_semantics::CheckedGraph) {
     /// graph.operation_frame(&format!("Config::ConfigVersion::attemptUpdate"));
     /// # }
     /// ```
@@ -11077,6 +11206,18 @@ impl CheckedGraph {
         &self.requirements
     }
 
+    /// The source-free function collection consumed by evaluator code.
+    #[must_use]
+    pub fn evaluator_functions(&self) -> &filament_checked::model::function::CheckedFunctions {
+        &self.evaluator_functions
+    }
+
+    /// The source-free dispatch tables read by evaluator code.
+    #[must_use]
+    pub fn evaluator_dispatch_tables(&self) -> &[filament_checked::model::dispatch::DispatchTable] {
+        &self.evaluator_dispatch_tables
+    }
+
     /// One admitted function's own name, checked body and evaluation slot
     /// count, by its index in the package -- the index a checked
     /// `NodeKind::Call` or dispatch candidate names. The accessor
@@ -11162,6 +11303,12 @@ impl CheckedGraph {
     /// to the evaluator.
     pub fn scope(&self) -> &Scope {
         &self.scope
+    }
+
+    /// The bounded, source-free scope projection consumed by evaluators.
+    #[must_use]
+    pub fn evaluator_scope(&self) -> &filament_checked::model::scope::CheckedScopeView {
+        &self.evaluator_scope
     }
 
     /// The checked dispatch tables `scope`'s dispatch operations index into

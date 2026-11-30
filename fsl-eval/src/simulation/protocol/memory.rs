@@ -5,9 +5,9 @@
 
 use std::borrow::Cow;
 
+use filament_checked::model::protocol::AccessClass;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::protocol::AccessOrdering;
-use fsl_semantics::check::AccessClass;
 use ix_trace_rs::implements;
 use quire_canonical::{Encode, Error, Limits, Sink, Writer};
 

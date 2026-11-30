@@ -84,7 +84,7 @@ pub use equivalence::{
 };
 
 use super::navigation::{EndDeclaration, RelationshipDeclaration, Relationships};
-use super::CheckedGraph;
+use super::FslCheckedGraph;
 use crate::model::domain_package::{
     unaliased, AliasTypeRecord, DomainPackage, DomainPackageRecord, FieldMemberRecord,
     MapTypeRecord, Multiplicity, NativeValueType, OperationMemberRecord, OptionTypeRecord,
@@ -1005,7 +1005,7 @@ struct Unit {
     /// `check::temporal_clause` checker to resolve at S3.
     temporal_clauses: Vec<super::temporal_clause::TemporalDeclaration>,
     /// Each `abstraction` declaration (FR-304), in source order, for
-    /// `CheckedGraph::abstraction` to check at S3.
+    /// `FslCheckedGraph::abstraction` to check at S3.
     abstractions: Vec<fsl_forms::AbstractionDeclarationForm>,
     /// Each `guarantee` declaration (FSpec FR-490), in source order.
     guarantees: Vec<fsl_forms::GuaranteeDeclarationForm>,
@@ -1403,13 +1403,13 @@ pub(crate) fn variant_type_declarations(
         .map_err(VariantTypeFault::Handle)?;
         let mut cases = Vec::with_capacity(variant_type.members.len());
         for entry in view.declarations().iter().filter(|entry| {
-            entry.visible && entry.preimage.owner_effective_type == Some(identity.clone())
+            entry.visible() && entry.owner_effective_type() == Some(identity.clone())
         }) {
-            match by_key.get(&entry.preimage.original).copied() {
+            match by_key.get(entry.original()).copied() {
                 Some(DomainPackageRecord::Variant(case)) => {
-                    cases.push((entry.effective_id.clone(), case.case.clone()))
+                    cases.push((entry.effective_id(), case.case.clone()))
                 }
-                Some(_) | None => return Err(broken(&entry.preimage.original.node)),
+                Some(_) | None => return Err(broken(&entry.original().node)),
             }
         }
         if cases.len() != variant_type.members.len() {
@@ -2121,9 +2121,9 @@ fn model_object_types(
             .declarations()
             .iter()
             .filter(|entry| {
-                entry.visible && entry.preimage.owner_effective_type == Some(effective_type.clone())
+                entry.visible() && entry.owner_effective_type() == Some(effective_type.clone())
             })
-            .filter_map(|entry| match records.get(&entry.preimage.original) {
+            .filter_map(|entry| match records.get(entry.original()) {
                 Some(DomainPackageRecord::FieldMember(field)) => Some(field),
                 Some(_) | None => None,
             })
@@ -2499,9 +2499,9 @@ fn record_renames(
             .declarations()
             .iter()
             .filter(|entry| {
-                entry.visible && entry.preimage.owner_effective_type == Some(effective_type.clone())
+                entry.visible() && entry.owner_effective_type() == Some(effective_type.clone())
             })
-            .filter_map(|entry| match records.get(&entry.preimage.original) {
+            .filter_map(|entry| match records.get(entry.original()) {
                 Some(DomainPackageRecord::FieldMember(field)) => Some(field),
                 Some(_) | None => None,
             })
@@ -4326,7 +4326,7 @@ pub struct AdmittedImport {
     /// The library's import view, read from its emitted v2 bytes.
     pub view: ImportView,
     /// The library's checked graph.
-    pub graph: Arc<CheckedGraph>,
+    pub graph: Arc<FslCheckedGraph>,
 }
 
 fsl_foundation::debug_with_struct!(AdmittedImport, "AdmittedImport" { identity: plain, view: with, graph: with });

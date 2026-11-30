@@ -18,16 +18,16 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::temporal::{
+    Activation, CaptureSite, CheckedFormula, CheckedTemporalClause, FormulaNode, FormulaNodeId,
+    TemporalProfile,
+};
 use filament_exact::{ComparisonOperator, Integer, Rational, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_package::checked_views::{FormulaNodeUse, FormulaOperation, OperatorDirection};
 use fsl_package::{
     CheckedBindingNameKind, CheckedIntervalEnd, CheckedLiteralValue, CheckedOperationInterval,
     CheckedOperationRational, CheckedTerm,
-};
-use fsl_semantics::check::{
-    Activation, CaptureSite, CheckedFormula, CheckedTemporalClause, FormulaNode, FormulaNodeId,
-    TemporalProfile,
 };
 
 use super::evidence::ClauseWork;
@@ -77,7 +77,8 @@ impl ClauseFacts {
             clock: clause.clock().into(),
             captures: clause
                 .captures()
-                .map(|(name, declared)| (name.into(), declared.clone()))
+                .iter()
+                .map(|(name, declared)| (name.as_str().into(), declared.clone()))
                 .collect(),
             formula: ClauseFormula::of_checked(clause.formula()),
         }

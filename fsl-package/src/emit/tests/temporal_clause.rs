@@ -238,7 +238,7 @@ pub(super) fn fixture_clock(
     }
 }
 
-pub(super) fn check_graph(unit: &str) -> fsl_semantics::check::CheckedGraph {
+pub(super) fn check_graph(unit: &str) -> fsl_semantics::CheckedGraph {
     let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
     assemble_with_models(unit.as_bytes(), &packages)
         .expect("the unit assembles")
@@ -253,7 +253,7 @@ pub(super) fn check_graph(unit: &str) -> fsl_semantics::check::CheckedGraph {
 fn check_graph_with_s3_input_limit(
     unit: &str,
     input_bytes: u64,
-) -> Result<fsl_semantics::check::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
     assemble_with_models(unit.as_bytes(), &packages)
         .expect("the unit assembles")
@@ -828,7 +828,7 @@ fn malformed_temporal_clock_values_refuse_emission_at_the_field() {
     use crate::emit::{EmitRefusal, TemporalClockSelection};
     use filament_contract_model::{ClockConfiguration as C, ClockExactNumber as N};
 
-    fn selection(graph: &fsl_semantics::check::CheckedGraph, clock: C) -> TemporalClockSelection {
+    fn selection(graph: &fsl_semantics::CheckedGraph, clock: C) -> TemporalClockSelection {
         let temporal = &graph.temporal_clauses()[0];
         TemporalClockSelection::new(graph.source().clone(), temporal.clause().span(), clock)
     }
@@ -1612,7 +1612,7 @@ fn a_foreign_clause_root_is_unresolved_at_its_triple() {
 fn record_of(
     unit: &str,
 ) -> (
-    fsl_semantics::check::CheckedGraph,
+    fsl_semantics::CheckedGraph,
     filament_semantic_value::bound::DomainKey,
     fsl_semantics::family::Requirements,
 ) {

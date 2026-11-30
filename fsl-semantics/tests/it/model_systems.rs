@@ -475,8 +475,8 @@ fn systems_members_have_effective_owner_entries() {
             .declarations()
             .iter()
             .filter(|entry| {
-                entry.preimage.owner_effective_type == Some(owner.clone())
-                    && entry.preimage.original == DeclarationKey::fixture(member)
+                entry.owner_effective_type() == Some(owner.clone())
+                    && *entry.original() == DeclarationKey::fixture(member)
             })
             .collect();
         assert_eq!(
@@ -484,7 +484,7 @@ fn systems_members_have_effective_owner_entries() {
             1,
             "{member} must have one effective entry at its owner"
         );
-        let facts = &entries[0].preimage.derivation;
+        let facts = &entries[0].derivation();
         assert_eq!(
             facts.len(),
             qualify_facts,
@@ -585,14 +585,13 @@ fn systems_members_inherit_with_ordered_duplicate_end_facts() {
             .declarations()
             .iter()
             .find(|entry| {
-                entry.preimage.owner_effective_type == Some(owner.clone())
-                    && entry.preimage.original == DeclarationKey::fixture(member)
+                entry.owner_effective_type() == Some(owner.clone())
+                    && *entry.original() == DeclarationKey::fixture(member)
             })
             .unwrap_or_else(|| panic!("{member} is inherited by model.SysSub"));
         assert_eq!(
             entry
-                .preimage
-                .derivation
+                .derivation()
                 .iter()
                 .map(|fact| fact.rule.identity)
                 .collect::<Vec<_>>(),
@@ -601,8 +600,7 @@ fn systems_members_inherit_with_ordered_duplicate_end_facts() {
         );
         assert_eq!(
             entry
-                .preimage
-                .derivation
+                .derivation()
                 .iter()
                 .map(|fact| fact.inputs.clone())
                 .collect::<Vec<_>>(),
