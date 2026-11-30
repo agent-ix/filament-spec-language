@@ -361,6 +361,11 @@ pub enum ModelBasedTestCause {
         /// Setting that raises the reached limit.
         setting: String,
     },
+    /// Initial closure needed for a canonical counterexample ordinal exceeded its bound.
+    InitialStateLimit {
+        /// Configured `explore.states`.
+        value: u64,
+    },
     /// The step setting, below the requested trace length, cut a temporal
     /// clause's trace, and no counterexample stands.
     TraceStepLimit {
@@ -606,6 +611,8 @@ pub struct ModelBasedTestRefusal {
     pub code: &'static str,
     /// Catalog cause under `code`.
     pub cause: &'static str,
+    /// Original unbounded roots, when admission requires finite universes.
+    pub details: Option<crate::simulation::RequiresBound>,
 }
 
 const INVALID_RUNTIME_INPUT: &str = "invalid_runtime_input";
@@ -615,6 +622,7 @@ fn refuse(member: &'static str, cause: &'static str) -> ModelBasedTestRefusal {
         member,
         code: INVALID_RUNTIME_INPUT,
         cause,
+        details: None,
     }
 }
 
@@ -624,6 +632,7 @@ fn refuse_binding(member: &'static str) -> ModelBasedTestRefusal {
         member,
         code: "invalid_model_binding",
         cause: "malformed-declaration",
+        details: None,
     }
 }
 
@@ -633,11 +642,24 @@ fn refuse_fault() -> ModelBasedTestRefusal {
         member: "clause",
         code: "runtime_invariant",
         cause: "runtime-invariant",
+        details: None,
     }
 }
 
+#[implements("FR-752-AC-12")]
 fn refusal_of(error: ModelBasedTestError) -> ModelBasedTestRefusal {
     match error {
+        ModelBasedTestError::NotSimulated(crate::simulation::NotSimulated::RequiresBound(
+            bounds,
+        ))
+        | ModelBasedTestError::Sample(ModelSampleError::NotSimulated(
+            crate::simulation::NotSimulated::RequiresBound(bounds),
+        )) => ModelBasedTestRefusal {
+            member: "subject",
+            code: "requires_bound",
+            cause: "requires-bound",
+            details: Some(bounds),
+        },
         ModelBasedTestError::InvalidClause { .. } => refuse("clause", "unknown-member"),
         ModelBasedTestError::InvalidLimit { member } => refuse(member, "invalid-value"),
         ModelBasedTestError::MissingValueBits => refuse("max_value_bits", "missing-member"),
@@ -655,7 +677,12 @@ pub type ModelBasedTestRecord = ModelBasedTestResult;
 pub const MAX_CASES_COUNT: u64 = (1 << 53) - 1;
 
 /// FR-752's single public model-based test entry.
-#[implements("FSpec-FR-190-AC-9", "FSpec-FR-190-AC-29", "FSpec-FR-190-AC-37")]
+#[implements(
+    "FSpec-FR-190-AC-9",
+    "FSpec-FR-190-AC-29",
+    "FSpec-FR-190-AC-37",
+    "FR-752-AC-12"
+)]
 pub fn run_model_based_test(
     package: &fsl_package::CheckedPackage,
     request: &ModelBasedTestRequest<'_>,
@@ -682,6 +709,7 @@ pub fn run_model_based_test(
     Ok(record)
 }
 
+#[implements("FR-752-AC-12")]
 fn run_selected_clause(
     package: &fsl_package::CheckedPackage,
     request: &ModelBasedTestRequest<'_>,
@@ -786,7 +814,21 @@ fn run_selected_clause(
         meter: request.accounting,
         emit: request.emit,
     };
-    let system = ModelSystem::new(simulation).map_err(subject_refusal)?;
+    let system = if subject.initial.is_empty() {
+        ModelSystem::new_for_initial_domain(simulation)
+    } else {
+        ModelSystem::new(simulation)
+    }
+    .map_err(subject_refusal)?;
+    let _initial_bits = if subject.initial.is_empty() {
+        Some(install_value_bits(&system, request.max_value_bits, &[], true).map_err(refusal_of)?)
+    } else {
+        None
+    };
+    if subject.initial.is_empty() {
+        super::check_model_bounds(&system, request.position_limit)
+            .map_err(|error| refusal_of(ModelBasedTestError::NotSimulated(error)))?;
+    }
     if cancel.cause().is_some() {
         return Err(cancelled());
     }
@@ -891,6 +933,7 @@ fn cancelled() -> ModelBasedTestRefusal {
         member: "cancel",
         code: "cancelled",
         cause: "cancelled",
+        details: None,
     }
 }
 
@@ -902,6 +945,7 @@ fn subject_refusal(failure: AdmissionFailure) -> ModelBasedTestRefusal {
                 member: "subject",
                 code: record.catalog.code(),
                 cause: record.catalog.cause(),
+                details: None,
             }
         }
         AdmissionFailure::Fault(_) => refuse_fault(),
@@ -919,6 +963,9 @@ impl ModelBasedTestResult {
 /// A model-based run could not complete.
 #[derive(Debug, thiserror::Error)]
 pub enum ModelBasedTestError {
+    /// Admission of the complete initial domain stopped.
+    #[error(transparent)]
+    InitialStates(#[from] crate::simulation::InitialStateRefusal),
     /// Trace generation or replay failed.
     #[error(transparent)]
     Sample(#[from] ModelSampleError),
@@ -1579,6 +1626,35 @@ fn limit_record(
         ExpansionLimit::EvaluationMeter(kind) => ModelOperationCoverageLimit::Accounting(kind),
         ExpansionLimit::MaxCandidates => ModelOperationCoverageLimit::Candidates,
     };
+    let cause = ModelBasedTestCause::LimitReached {
+        limit: reached,
+        value: limit,
+        setting: match reached {
+            ExpansionLimit::EvaluationMeter(kind) => format!("accounting.{}", kind.as_str()),
+            ExpansionLimit::MaxCandidates => Setting::ExpansionMaxCandidates.name().to_owned(),
+        },
+    };
+    let record = caseless_record(
+        limits,
+        clause,
+        sampler,
+        seed,
+        max_cases,
+        max_trace_length,
+        max_value_bits,
+        ModelBasedTestEvidence::Incomplete,
+        cause,
+    );
+    undetermined_coverage(record, model, coverage_limit, limit)
+}
+
+#[implements("FR-752-AC-13", "FR-752-AC-22")]
+fn undetermined_coverage(
+    mut record: ModelBasedTestResult,
+    model: Option<&ModelSystem<'_>>,
+    coverage_limit: ModelOperationCoverageLimit,
+    limit: u64,
+) -> ModelBasedTestResult {
     let operations = model.map(|system| {
         system
             .operations()
@@ -1611,28 +1687,9 @@ fn limit_record(
             )])
         },
     });
-    let cause = ModelBasedTestCause::LimitReached {
-        limit: reached,
-        value: limit,
-        setting: match reached {
-            ExpansionLimit::EvaluationMeter(kind) => format!("accounting.{}", kind.as_str()),
-            ExpansionLimit::MaxCandidates => Setting::ExpansionMaxCandidates.name().to_owned(),
-        },
-    };
-    let mut record = caseless_record(
-        limits,
-        clause,
-        sampler,
-        seed,
-        max_cases,
-        max_trace_length,
-        max_value_bits,
-        ModelBasedTestEvidence::Incomplete,
-        cause,
-    );
     record.state_model = model.is_some();
     record.provenance.size_bounded = model
-        .map(|system| model_size_bounded_roots(system, max_value_bits))
+        .map(|system| model_size_bounded_roots(system, record.max_value_bits))
         .unwrap_or_default();
     record.operations = operations;
     record.coverage = coverage;
@@ -2567,6 +2624,7 @@ fn run_model_based_contract_clause(
     "FR-752-AC-19",
     "FR-752-AC-20"
 )]
+#[implements("FR-752-AC-22")]
 fn run_model_based_with_oracle<F>(
     system: &ModelSystem<'_>,
     clause: &str,
@@ -2587,70 +2645,195 @@ fn run_model_based_with_oracle<F>(
 where
     F: FnMut(&ModelTrace, bool) -> Result<CaseResult, ModelBasedTestError>,
 {
-    if let Err(stop) = prepare_text_roots(
-        system.rooted_domains().into_iter().map(|(_, _, ty)| ty),
-        &mut Meter::new(system.meter_limits()),
-    ) {
-        return Ok(limit_record(
-            Some(system),
-            ModelBasedRunLimits::for_run(system, position_limit, reachability_limits),
-            clause.to_owned(),
-            sampler,
-            seed,
-            max_cases,
-            max_trace_length,
-            max_value_bits,
-            ExpansionLimit::EvaluationMeter(stop.limit_kind),
-            stop.limit,
-        ));
-    }
-    let mut generated_cases = Vec::new();
-    let mut partitions = partition_cases.as_ref().map_or_else(
-        || system.boundary_partitions(),
-        |cases| cases.iter().map(|case| case.partition.clone()).collect(),
-    );
-    let mut provenance = Vec::new();
-    let mut counts = ModelBasedTestCounts::default();
-    let mut checks = ModelBasedTestChecks::default();
-    let mut discarded_by = discard_counts();
-    let mut counterexample = None;
-    let mut counterexample_disposition: Option<CaseFailure> = None;
-    let mut trace_evidence = None;
-    let mut cut_by_steps = None;
+    let outcome = (|| {
+        if let Err(stop) = prepare_text_roots(
+            system.rooted_domains().into_iter().map(|(_, _, ty)| ty),
+            &mut Meter::new(system.meter_limits()),
+        ) {
+            return Ok(limit_record(
+                Some(system),
+                ModelBasedRunLimits::for_run(system, position_limit, reachability_limits),
+                clause.to_owned(),
+                sampler,
+                seed,
+                max_cases,
+                max_trace_length,
+                max_value_bits,
+                ExpansionLimit::EvaluationMeter(stop.limit_kind),
+                stop.limit,
+            ));
+        }
+        let mut generated_cases = Vec::new();
+        let mut partitions = partition_cases.as_ref().map_or_else(
+            || system.boundary_partitions(),
+            |cases| cases.iter().map(|case| case.partition.clone()).collect(),
+        );
+        let mut provenance = Vec::new();
+        let mut counts = ModelBasedTestCounts::default();
+        let mut checks = ModelBasedTestChecks::default();
+        let mut discarded_by = discard_counts();
+        let mut counterexample = None;
+        let mut counterexample_disposition: Option<CaseFailure> = None;
+        let mut trace_evidence = None;
+        let mut cut_by_steps = None;
 
-    let mut case_index = 0_u64;
-    for mut partition_case in partition_cases.unwrap_or_default() {
-        if partition_case.trace.is_none() && partition_case.discard.is_none() {
-            record_partition(&mut partitions, partition_case.partition);
-            continue;
-        }
-        if case_index >= max_cases {
-            partition_case.partition.status = Some(ModelPartitionStatus::Uncovered {
-                reason: ModelPartitionUncoveredReason::NotGenerated,
-                bounds: Vec::new(),
+        let mut case_index = 0_u64;
+        for mut partition_case in partition_cases.unwrap_or_default() {
+            if partition_case.trace.is_none() && partition_case.discard.is_none() {
+                record_partition(&mut partitions, partition_case.partition);
+                continue;
+            }
+            if case_index >= max_cases {
+                partition_case.partition.status = Some(ModelPartitionStatus::Uncovered {
+                    reason: ModelPartitionUncoveredReason::NotGenerated,
+                    bounds: Vec::new(),
+                });
+                record_partition(&mut partitions, partition_case.partition);
+                continue;
+            }
+            let current_case = case_index;
+            case_index = case_index.saturating_add(1);
+            counts.generated = counts.generated.saturating_add(1);
+            provenance.push(ModelBasedCaseProvenance {
+                sample: None,
+                assignment: None,
+                max_value_bits,
             });
-            record_partition(&mut partitions, partition_case.partition);
-            continue;
+            if let Some(reason) = partition_case.discard {
+                if reason == ModelBasedTestDiscardReason::DomainRefusal {
+                    partition_case.partition.status = Some(ModelPartitionStatus::Refused {
+                        first_case: current_case,
+                    });
+                }
+                record_discard(&mut counts, &mut discarded_by, reason, current_case);
+                record_partition(&mut partitions, partition_case.partition);
+                continue;
+            }
+            if let Some(trace) = partition_case.trace {
+                add_trace_checks(
+                    system,
+                    clause,
+                    &trace,
+                    omitted_clause.as_ref(),
+                    &mut checks,
+                    stops,
+                )?;
+                // A partition trace belongs to a contract clause, whose checks
+                // each read one step, so it is never read as truncated.
+                let result = oracle(&trace, false)?;
+                if matches!(result, CaseResult::Pass | CaseResult::Fail(_)) {
+                    cover_trace_partitions(
+                        system,
+                        &trace,
+                        &mut partitions,
+                        current_case,
+                        omitted_clause.as_ref(),
+                    )?;
+                }
+                partition_case.partition.status = match result {
+                    CaseResult::Pass | CaseResult::Fail(_) => Some(ModelPartitionStatus::Covered {
+                        first_case: current_case,
+                    }),
+                    CaseResult::Discard(ModelBasedTestDiscardReason::PreconditionFalse) => {
+                        Some(ModelPartitionStatus::Uncovered {
+                            reason: ModelPartitionUncoveredReason::PreconditionFalse,
+                            bounds: Vec::new(),
+                        })
+                    }
+                    CaseResult::Discard(ModelBasedTestDiscardReason::NoCheckPoint) => {
+                        Some(ModelPartitionStatus::Uncovered {
+                            reason: ModelPartitionUncoveredReason::NotGenerated,
+                            bounds: Vec::new(),
+                        })
+                    }
+                    CaseResult::Discard(_) => partition_case.partition.status.clone(),
+                };
+                match result {
+                    CaseResult::Pass => {
+                        generated_cases.push(case_for(&trace, current_case));
+                        counts.passing = counts.passing.saturating_add(1);
+                    }
+                    CaseResult::Discard(reason) => {
+                        record_discard(&mut counts, &mut discarded_by, reason, current_case);
+                    }
+                    CaseResult::Fail(disposition) => {
+                        generated_cases.push(case_for(&trace, current_case));
+                        counts.failing = counts.failing.saturating_add(1);
+                        let mut error = None;
+                        let minimized = shrink_model_trace_with_omitted_clause(
+                            system,
+                            &trace,
+                            omitted_clause.clone(),
+                            |candidate| match oracle(candidate, false) {
+                                Ok(CaseResult::Fail(candidate_disposition)) => {
+                                    candidate_disposition == disposition
+                                }
+                                Ok(CaseResult::Pass | CaseResult::Discard(_)) => false,
+                                Err(run_error) => {
+                                    error = Some(run_error);
+                                    false
+                                }
+                            },
+                        )?;
+                        if let Some(run_error) = error {
+                            return Err(run_error);
+                        }
+                        oracle(&minimized, false)?;
+                        trace_evidence = detail.take();
+                        counterexample_disposition = Some(disposition);
+                        counterexample = Some(ModelBasedCounterexample::Trace(Box::new(minimized)));
+                    }
+                }
+                record_partition(&mut partitions, partition_case.partition);
+            } else {
+                record_partition(&mut partitions, partition_case.partition);
+            }
         }
-        let current_case = case_index;
-        case_index = case_index.saturating_add(1);
-        counts.generated = counts.generated.saturating_add(1);
-        provenance.push(ModelBasedCaseProvenance {
-            sample: None,
-            assignment: None,
-            max_value_bits,
-        });
-        if let Some(reason) = partition_case.discard {
-            if reason == ModelBasedTestDiscardReason::DomainRefusal {
-                partition_case.partition.status = Some(ModelPartitionStatus::Refused {
-                    first_case: current_case,
+
+        let first_sampled_case = case_index;
+        while case_index < max_cases && counterexample.is_none() {
+            let current_case = case_index;
+            case_index = case_index.saturating_add(1);
+            counts.generated = counts.generated.saturating_add(1);
+            let mut trace = sample_model_with_omitted_clause(
+                system,
+                position_limit,
+                sampler,
+                seed,
+                current_case,
+                max_trace_length,
+                omitted_clause.clone(),
+            )?;
+            trace.initial_context.max_states = Some(reachability_limits.max_states);
+            if let Some(sample) = &trace.trace.provenance {
+                provenance.push(ModelBasedCaseProvenance {
+                    sample: Some(sample.clone()),
+                    assignment: None,
+                    max_value_bits,
                 });
             }
-            record_discard(&mut counts, &mut discarded_by, reason, current_case);
-            record_partition(&mut partitions, partition_case.partition);
-            continue;
-        }
-        if let Some(trace) = partition_case.trace {
+            for partition in &trace.boundary_partitions {
+                if !partitions.iter().any(|existing: &ModelBoundaryPartition| {
+                    existing.node == partition.node
+                        && existing.path == partition.path
+                        && existing.kind == partition.kind
+                        && existing.value == partition.value
+                        && existing.text_value == partition.text_value
+                }) {
+                    partitions.push(partition.clone());
+                }
+            }
+            let truncated = sampled_truncation(
+                system,
+                &trace,
+                omitted_clause.as_ref(),
+                max_trace_length,
+                step_cut.is_some(),
+                stops,
+            )?;
+            if truncated && trace.trace.steps.len() >= max_trace_length {
+                cut_by_steps = step_cut;
+            }
             add_trace_checks(
                 system,
                 clause,
@@ -2659,10 +2842,8 @@ where
                 &mut checks,
                 stops,
             )?;
-            // A partition trace belongs to a contract clause, whose checks
-            // each read one step, so it is never read as truncated.
-            let result = oracle(&trace, false)?;
-            if matches!(result, CaseResult::Pass | CaseResult::Fail(_)) {
+            let outcome = oracle(&trace, truncated)?;
+            if matches!(outcome, CaseResult::Pass | CaseResult::Fail(_)) {
                 cover_trace_partitions(
                     system,
                     &trace,
@@ -2671,31 +2852,16 @@ where
                     omitted_clause.as_ref(),
                 )?;
             }
-            partition_case.partition.status = match result {
-                CaseResult::Pass | CaseResult::Fail(_) => Some(ModelPartitionStatus::Covered {
-                    first_case: current_case,
-                }),
-                CaseResult::Discard(ModelBasedTestDiscardReason::PreconditionFalse) => {
-                    Some(ModelPartitionStatus::Uncovered {
-                        reason: ModelPartitionUncoveredReason::PreconditionFalse,
-                        bounds: Vec::new(),
-                    })
-                }
-                CaseResult::Discard(ModelBasedTestDiscardReason::NoCheckPoint) => {
-                    Some(ModelPartitionStatus::Uncovered {
-                        reason: ModelPartitionUncoveredReason::NotGenerated,
-                        bounds: Vec::new(),
-                    })
-                }
-                CaseResult::Discard(_) => partition_case.partition.status.clone(),
-            };
-            match result {
+            match outcome {
                 CaseResult::Pass => {
                     generated_cases.push(case_for(&trace, current_case));
                     counts.passing = counts.passing.saturating_add(1);
                 }
                 CaseResult::Discard(reason) => {
-                    record_discard(&mut counts, &mut discarded_by, reason, current_case);
+                    counts.discarded = counts.discarded.saturating_add(1);
+                    let entry = discarded_by.entry(reason).or_default();
+                    entry.count = entry.count.saturating_add(1);
+                    entry.first_case.get_or_insert(current_case);
                 }
                 CaseResult::Fail(disposition) => {
                     generated_cases.push(case_for(&trace, current_case));
@@ -2705,7 +2871,10 @@ where
                         system,
                         &trace,
                         omitted_clause.clone(),
-                        |candidate| match oracle(candidate, false) {
+                        |candidate| match oracle(
+                            candidate,
+                            truncated || stopped_short(candidate, max_trace_length),
+                        ) {
                             Ok(CaseResult::Fail(candidate_disposition)) => {
                                 candidate_disposition == disposition
                             }
@@ -2719,216 +2888,133 @@ where
                     if let Some(run_error) = error {
                         return Err(run_error);
                     }
-                    oracle(&minimized, false)?;
+                    oracle(
+                        &minimized,
+                        truncated || stopped_short(&minimized, max_trace_length),
+                    )?;
                     trace_evidence = detail.take();
                     counterexample_disposition = Some(disposition);
                     counterexample = Some(ModelBasedCounterexample::Trace(Box::new(minimized)));
+                    break;
                 }
             }
-            record_partition(&mut partitions, partition_case.partition);
+        }
+
+        let declared: Vec<ModelOperation> = system
+            .operations()
+            .into_iter()
+            .map(|(_, name, identity)| ModelOperation {
+                identity: identity.to_owned(),
+                name: name.to_owned(),
+            })
+            .collect();
+        let (reachability, coverage_stop) =
+            operation_reachability(system, max_trace_length, reachability_limits)?;
+        // A retained counterexample stands on its own replay; without one, a run
+        // that reached a bound has not tested the clause.
+        if counterexample.is_none() {
+            if let Some(stop) = stops.reached.get().or(coverage_stop) {
+                return Err(ModelBasedTestError::Expansion(stop));
+            }
+        }
+        let operation_coverage =
+            model_operation_coverage(&declared, &generated_cases, &reachability)
+                .ok_or(ModelBasedTestError::Coverage)?;
+        let (evidence, cause) = if counterexample.is_some() {
+            (ModelBasedTestEvidence::Refuted, None)
+        } else if let Some(value) = cut_by_steps {
+            (
+                ModelBasedTestEvidence::Incomplete,
+                Some(ModelBasedTestCause::TraceStepLimit { value }),
+            )
+        } else if counts.passing == 0 {
+            (
+                ModelBasedTestEvidence::Inconclusive,
+                Some(ModelBasedTestCause::NoEvaluatedCase),
+            )
         } else {
-            record_partition(&mut partitions, partition_case.partition);
-        }
-    }
-
-    let first_sampled_case = case_index;
-    while case_index < max_cases && counterexample.is_none() {
-        let current_case = case_index;
-        case_index = case_index.saturating_add(1);
-        counts.generated = counts.generated.saturating_add(1);
-        let trace = sample_model_with_omitted_clause(
+            (ModelBasedTestEvidence::Tested, None)
+        };
+        // Read before the search for `first`, which expands states again and
+        // may meet states the run never did.
+        let value_bound_cuts = system.value_bound_cuts();
+        let first_cut = first_value_bound_cut(
             system,
-            position_limit,
-            sampler,
-            seed,
-            current_case,
             max_trace_length,
-            omitted_clause.clone(),
+            reachability_limits,
+            Some(&SampledCases {
+                max_states: reachability_limits.max_states,
+                sampler,
+                seed,
+                cases: first_sampled_case..counts.generated,
+                position_limit,
+                omitted_clause: omitted_clause.as_ref(),
+            }),
         )?;
-        if let Some(sample) = &trace.trace.provenance {
-            provenance.push(ModelBasedCaseProvenance {
-                sample: Some(sample.clone()),
-                assignment: None,
-                max_value_bits,
-            });
-        }
-        for partition in &trace.boundary_partitions {
-            if !partitions.iter().any(|existing: &ModelBoundaryPartition| {
-                existing.node == partition.node
-                    && existing.path == partition.path
-                    && existing.kind == partition.kind
-                    && existing.value == partition.value
-                    && existing.text_value == partition.text_value
-            }) {
-                partitions.push(partition.clone());
-            }
-        }
-        let truncated = sampled_truncation(
-            system,
-            &trace,
-            omitted_clause.as_ref(),
-            max_trace_length,
-            step_cut.is_some(),
-            stops,
-        )?;
-        if truncated && trace.trace.steps.len() >= max_trace_length {
-            cut_by_steps = step_cut;
-        }
-        add_trace_checks(
-            system,
-            clause,
-            &trace,
-            omitted_clause.as_ref(),
-            &mut checks,
-            stops,
-        )?;
-        let outcome = oracle(&trace, truncated)?;
-        if matches!(outcome, CaseResult::Pass | CaseResult::Fail(_)) {
-            cover_trace_partitions(
-                system,
-                &trace,
-                &mut partitions,
-                current_case,
-                omitted_clause.as_ref(),
-            )?;
-        }
-        match outcome {
-            CaseResult::Pass => {
-                generated_cases.push(case_for(&trace, current_case));
-                counts.passing = counts.passing.saturating_add(1);
-            }
-            CaseResult::Discard(reason) => {
-                counts.discarded = counts.discarded.saturating_add(1);
-                let entry = discarded_by.entry(reason).or_default();
-                entry.count = entry.count.saturating_add(1);
-                entry.first_case.get_or_insert(current_case);
-            }
-            CaseResult::Fail(disposition) => {
-                generated_cases.push(case_for(&trace, current_case));
-                counts.failing = counts.failing.saturating_add(1);
-                let mut error = None;
-                let minimized = shrink_model_trace_with_omitted_clause(
-                    system,
-                    &trace,
-                    omitted_clause.clone(),
-                    |candidate| match oracle(
-                        candidate,
-                        truncated || stopped_short(candidate, max_trace_length),
-                    ) {
-                        Ok(CaseResult::Fail(candidate_disposition)) => {
-                            candidate_disposition == disposition
-                        }
-                        Ok(CaseResult::Pass | CaseResult::Discard(_)) => false,
-                        Err(run_error) => {
-                            error = Some(run_error);
-                            false
-                        }
-                    },
-                )?;
-                if let Some(run_error) = error {
-                    return Err(run_error);
-                }
-                oracle(
-                    &minimized,
-                    truncated || stopped_short(&minimized, max_trace_length),
-                )?;
-                trace_evidence = detail.take();
-                counterexample_disposition = Some(disposition);
-                counterexample = Some(ModelBasedCounterexample::Trace(Box::new(minimized)));
-                break;
-            }
-        }
-    }
 
-    let declared: Vec<ModelOperation> = system
-        .operations()
-        .into_iter()
-        .map(|(_, name, identity)| ModelOperation {
-            identity: identity.to_owned(),
-            name: name.to_owned(),
-        })
-        .collect();
-    let (reachability, coverage_stop) =
-        operation_reachability(system, max_trace_length, reachability_limits)?;
-    // A retained counterexample stands on its own replay; without one, a run
-    // that reached a bound has not tested the clause.
-    if counterexample.is_none() {
-        if let Some(stop) = stops.reached.get().or(coverage_stop) {
-            return Err(ModelBasedTestError::Expansion(stop));
-        }
-    }
-    let operation_coverage = model_operation_coverage(&declared, &generated_cases, &reachability)
-        .ok_or(ModelBasedTestError::Coverage)?;
-    let (evidence, cause) = if counterexample.is_some() {
-        (ModelBasedTestEvidence::Refuted, None)
-    } else if let Some(value) = cut_by_steps {
-        (
-            ModelBasedTestEvidence::Incomplete,
-            Some(ModelBasedTestCause::TraceStepLimit { value }),
-        )
-    } else if counts.passing == 0 {
-        (
-            ModelBasedTestEvidence::Inconclusive,
-            Some(ModelBasedTestCause::NoEvaluatedCase),
-        )
-    } else {
-        (ModelBasedTestEvidence::Tested, None)
-    };
-    // Read before the search for `first`, which expands states again and
-    // may meet states the run never did.
-    let value_bound_cuts = system.value_bound_cuts();
-    let first_cut = first_value_bound_cut(
-        system,
-        max_trace_length,
-        reachability_limits,
-        Some(&SampledCases {
-            sampler,
+        Ok(ModelBasedTestResult {
+            state_model: true,
+            assignment: None,
+            clause_node: None,
+            retained: counterexample_disposition.map(CaseFailure::retained),
+            trace_evidence,
+            undefined: None,
+            limits: ModelBasedRunLimits::for_run(system, position_limit, reachability_limits),
+            clause: clause.to_owned(),
+            profile: sampler.clone(),
             seed,
-            cases: first_sampled_case..counts.generated,
-            position_limit,
-            omitted_clause: omitted_clause.as_ref(),
-        }),
-    )?;
-
-    Ok(ModelBasedTestResult {
-        state_model: true,
-        assignment: None,
-        clause_node: None,
-        retained: counterexample_disposition.map(CaseFailure::retained),
-        trace_evidence,
-        undefined: None,
-        limits: ModelBasedRunLimits::for_run(system, position_limit, reachability_limits),
-        clause: clause.to_owned(),
-        profile: sampler.clone(),
-        seed,
-        max_cases,
-        max_trace_length,
-        max_value_bits,
-        counts,
-        discarded_by,
-        checks,
-        partition_coverage: partition_coverage(&partitions),
-        partitions,
-        provenance: ModelBasedProvenance {
+            max_cases,
+            max_trace_length,
             max_value_bits,
-            size_bounded: model_size_bounded_roots(system, max_value_bits),
-            value_bound_cuts: ModelBasedValueBoundCuts {
-                count: u64::try_from(value_bound_cuts.len()).unwrap_or(u64::MAX),
-                first: first_cut,
-                entries: value_bound_cuts,
+            counts,
+            discarded_by,
+            checks,
+            partition_coverage: partition_coverage(&partitions),
+            partitions,
+            provenance: ModelBasedProvenance {
+                max_value_bits,
+                size_bounded: model_size_bounded_roots(system, max_value_bits),
+                value_bound_cuts: ModelBasedValueBoundCuts {
+                    count: u64::try_from(value_bound_cuts.len()).unwrap_or(u64::MAX),
+                    first: first_cut,
+                    entries: value_bound_cuts,
+                },
+                cases: provenance,
             },
-            cases: provenance,
-        },
-        operations: Some(operation_coverage.operations.clone()),
-        coverage: Some(ModelBasedCoverage {
-            status: operation_coverage.status,
-            uncovered: operation_coverage.uncovered,
-        }),
-        evidence,
-        result: evidence,
-        cause,
-        counterexample,
-    })
+            operations: Some(operation_coverage.operations.clone()),
+            coverage: Some(ModelBasedCoverage {
+                status: operation_coverage.status,
+                uncovered: operation_coverage.uncovered,
+            }),
+            evidence,
+            result: evidence,
+            cause,
+            counterexample,
+        })
+    })();
+    match outcome {
+        Err(ModelBasedTestError::InitialStates(
+            crate::simulation::InitialStateRefusal::OverBudget(value),
+        )) => Ok(undetermined_coverage(
+            caseless_record(
+                ModelBasedRunLimits::for_run(system, position_limit, reachability_limits),
+                clause.to_owned(),
+                sampler,
+                seed,
+                max_cases,
+                max_trace_length,
+                max_value_bits,
+                ModelBasedTestEvidence::Incomplete,
+                ModelBasedTestCause::InitialStateLimit {
+                    value: u64::try_from(value).unwrap_or(u64::MAX),
+                },
+            ),
+            Some(system),
+            ModelOperationCoverageLimit::States,
+            u64::try_from(value).unwrap_or(u64::MAX),
+        )),
+        other => other,
+    }
 }
 
 fn cover_value_partitions(
@@ -2979,6 +3065,7 @@ fn record_partition(
     }
 }
 
+#[implements("FR-752-AC-22")]
 fn cover_trace_partitions(
     system: &ModelSystem<'_>,
     trace: &ModelTrace,
@@ -3041,6 +3128,7 @@ fn cover_trace_partitions(
         &trace.trace.steps,
         trace.trace.provenance.as_ref(),
         omitted,
+        &trace.initial_context,
     )?
     else {
         return Err(ModelBasedTestError::Shrink(
@@ -3058,6 +3146,7 @@ fn cover_trace_partitions(
     Ok(())
 }
 
+#[implements("FR-752-AC-22")]
 fn add_trace_checks(
     system: &ModelSystem<'_>,
     clause: &str,
@@ -3093,6 +3182,7 @@ fn add_trace_checks(
         &trace.trace.steps,
         trace.trace.provenance.as_ref(),
         Some(identity),
+        &trace.initial_context,
     )?
     else {
         return Err(ModelBasedTestError::Shrink(
@@ -3140,6 +3230,7 @@ fn add_trace_checks(
 }
 
 #[implements("FR-752-AC-20", "FSpec-FR-485-AC-4")]
+#[implements("FR-752-AC-22")]
 fn contract_result(
     system: &ModelSystem<'_>,
     clause: &ContractClause,
@@ -3155,6 +3246,7 @@ fn contract_result(
         &trace.trace.steps,
         trace.trace.provenance.as_ref(),
         Some(identity),
+        &trace.initial_context,
     )?
     else {
         return Err(ModelBasedTestError::Shrink(
@@ -3448,10 +3540,27 @@ fn attempted_precondition_satisfied(
     Ok(None)
 }
 
+#[implements("FR-752-AC-22")]
 fn has_false_invariant(
     system: &ModelSystem<'_>,
     state: &super::ModelSimState,
 ) -> Result<bool, ModelBasedTestError> {
+    if system.initial_domain {
+        let mut failed = false;
+        for (_, reading) in system
+            .invariant_values(state, None)
+            .map_err(ModelBasedTestError::Expansion)?
+        {
+            match reading {
+                super::contracts::Verdict::False => failed = true,
+                super::contracts::Verdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => {
+                    return Err(ModelBasedTestError::Exhausted(Box::new(incomplete)))
+                }
+                _ => {}
+            }
+        }
+        return Ok(failed);
+    }
     let findings = system
         .invariant_findings_at(state)
         .map_err(ModelBasedTestError::Expansion)?;
@@ -3495,6 +3604,7 @@ struct PartitionRunCase {
 }
 
 struct PartitionPath {
+    initial_context: super::TraceInitial,
     state: ModelSimState,
     initial: crate::simulation::StateKey,
     steps: Vec<Step<filament_semantic_value::model_transition::ModelTransition>>,
@@ -3614,7 +3724,7 @@ fn contract_partition_cases(
                     )
                 };
                 let result = if clause.kind == ContractClauseKind::Precondition {
-                    first_partition_attempt(system, identity, &partition, attempt, stops)?
+                    first_partition_attempt(system, identity, &partition, limits, attempt, stops)?
                 } else {
                     shortest_partition_path(
                         system,
@@ -3837,21 +3947,33 @@ enum PathSearch {
     Undetermined(ModelStoppedBy),
 }
 
+#[implements("FR-752-AC-22")]
 fn first_partition_attempt(
     system: &ModelSystem<'_>,
     clause: &NodeKey,
     partition: &ModelBoundaryPartition,
+    limits: Limits,
     attempt: impl Fn(
         &ModelSimState,
     ) -> Option<filament_semantic_value::model_transition::ModelTransition>,
     stops: &RunStops,
 ) -> Result<PathSearch, ModelBasedTestError> {
-    for initial in ordered_initial_states(system)? {
+    let initial = match ordered_initial_states(system, limits.max_states) {
+        Ok(initial) => initial,
+        Err(error) => {
+            return initial_limit(&error)
+                .map(PathSearch::Undetermined)
+                .map(Ok)
+                .unwrap_or(Err(error))
+        }
+    };
+    for initial in initial {
         if let Some(attempted) = attempt(&initial.state) {
             return build_partition_trace(
                 system,
                 clause,
                 PartitionPath {
+                    initial_context: directed_initial(&initial.state, limits.max_states),
                     initial: initial.key,
                     steps: Vec::new(),
                     findings: Vec::new(),
@@ -3877,6 +3999,7 @@ type PartitionAttempt<'a> =
     clippy::too_many_arguments,
     reason = "these are the search inputs and the run stops"
 )]
+#[implements("FR-752-AC-22")]
 fn shortest_partition_path(
     system: &ModelSystem<'_>,
     clause: &NodeKey,
@@ -3888,12 +4011,21 @@ fn shortest_partition_path(
     stops: &RunStops,
 ) -> Result<PathSearch, ModelBasedTestError> {
     let view = super::ModelRunView::new(system, Some(clause.clone()));
-    let initial = ordered_initial_states(system)?;
+    let initial = match ordered_initial_states(system, limits.max_states) {
+        Ok(initial) => initial,
+        Err(error) => {
+            return initial_limit(&error)
+                .map(PathSearch::Undetermined)
+                .map(Ok)
+                .unwrap_or(Err(error))
+        }
+    };
     let mut queue = VecDeque::new();
     let mut visited = HashSet::new();
     for item in initial {
         if visited.insert(item.key.clone()) {
             queue.push_back(PartitionPath {
+                initial_context: directed_initial(&item.state, limits.max_states),
                 state: item.state,
                 initial: item.key,
                 steps: Vec::new(),
@@ -3902,9 +4034,13 @@ fn shortest_partition_path(
             });
         }
     }
-    let first_initial = queue
-        .front()
-        .map(|path| (path.state.clone(), path.initial.clone()));
+    let first_initial = queue.front().map(|path| {
+        (
+            path.state.clone(),
+            path.initial.clone(),
+            path.initial_context.clone(),
+        )
+    });
     let mut first_attempt = None;
     let mut transitions = 0_usize;
     let mut bounded = false;
@@ -3982,6 +4118,7 @@ fn shortest_partition_path(
                         system,
                         clause,
                         PartitionPath {
+                            initial_context: current.initial_context.clone(),
                             initial: current.initial,
                             steps,
                             findings: current.findings,
@@ -4000,6 +4137,7 @@ fn shortest_partition_path(
                         current.initial.clone(),
                         current.steps.clone(),
                         current.findings.clone(),
+                        current.initial_context.clone(),
                         attempted,
                     ));
                 }
@@ -4036,6 +4174,7 @@ fn shortest_partition_path(
                     key: successor.key.clone(),
                 });
                 queue.push_back(PartitionPath {
+                    initial_context: current.initial_context.clone(),
                     state: successor.state.clone(),
                     initial: current.initial.clone(),
                     steps,
@@ -4045,11 +4184,12 @@ fn shortest_partition_path(
             }
         }
     }
-    if let Some((state, initial, steps, findings, attempted)) = first_attempt {
+    if let Some((state, initial, steps, findings, initial_context, attempted)) = first_attempt {
         return build_partition_trace(
             system,
             clause,
             PartitionPath {
+                initial_context,
                 initial,
                 depth: steps.len(),
                 steps,
@@ -4062,12 +4202,13 @@ fn shortest_partition_path(
         )
         .map(PathSearch::Attempted);
     }
-    if let (Some(attempt), Some((state, initial))) = (attempt, first_initial) {
+    if let (Some(attempt), Some((state, initial, initial_context))) = (attempt, first_initial) {
         if let Some(attempted) = attempt(&state) {
             return build_partition_trace(
                 system,
                 clause,
                 PartitionPath {
+                    initial_context,
                     initial,
                     steps: Vec::new(),
                     findings: Vec::new(),
@@ -4088,13 +4229,49 @@ fn shortest_partition_path(
     Ok(PathSearch::Unreachable { bounds })
 }
 
+#[implements("FR-752-AC-22")]
+fn directed_initial(state: &ModelSimState, max_states: usize) -> super::TraceInitial {
+    super::TraceInitial {
+        root: Some(std::sync::Arc::new(state.clone())),
+        draw: None,
+        max_states: Some(max_states),
+    }
+}
+
+#[implements("FR-752-AC-22")]
 fn ordered_initial_states(
     system: &ModelSystem<'_>,
+    max_states: usize,
 ) -> Result<Vec<crate::simulation::order::InitialState<ModelSimState>>, ModelBasedTestError> {
-    crate::simulation::order::sorted_initial(system, super::identity_limits())
+    let states = system
+        .generated_initial_for_check(max_states, None)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| match error {
+            crate::simulation::InitialStateRefusal::Encoding(error) => {
+                ModelBasedTestError::Key(error)
+            }
+            crate::simulation::InitialStateRefusal::Expansion(error) => {
+                ModelBasedTestError::Expansion(error)
+            }
+            other => ModelBasedTestError::InitialStates(other),
+        })?;
+    crate::simulation::order::sort_initial(system, super::identity_limits(), states)
         .map_err(ModelBasedTestError::Key)
 }
 
+#[implements("FR-752-AC-22")]
+fn initial_limit(error: &ModelBasedTestError) -> Option<ModelStoppedBy> {
+    match error {
+        ModelBasedTestError::InitialStates(crate::simulation::InitialStateRefusal::OverBudget(
+            n,
+        )) => Some(
+            ModelOperationCoverageLimit::States.stopped_by(u128::try_from(*n).unwrap_or(u128::MAX)),
+        ),
+        _ => None,
+    }
+}
+
+#[implements("FR-752-AC-22")]
 fn build_partition_trace(
     system: &ModelSystem<'_>,
     clause: &NodeKey,
@@ -4104,6 +4281,7 @@ fn build_partition_trace(
     stops: &RunStops,
 ) -> Result<ModelTrace, ModelBasedTestError> {
     let PartitionPath {
+        initial_context,
         initial,
         steps,
         mut findings,
@@ -4150,9 +4328,15 @@ fn build_partition_trace(
         findings,
         provenance: None,
     };
-    let effects = super::effects_of_with_omitted_clause(system, &trace, Some(clause))
-        .map_err(ModelBasedTestError::Sample)?;
+    let effects = super::effects_of_with_omitted_clause(
+        system,
+        &trace,
+        Some(clause),
+        initial_context.root.as_deref(),
+    )
+    .map_err(ModelBasedTestError::Sample)?;
     Ok(ModelTrace {
+        initial_context,
         trace,
         effects,
         attempted,
@@ -4350,6 +4534,7 @@ fn partition_native_value(
     Some(Value::Integer(partition.value.clone()))
 }
 
+#[implements("FR-752-AC-22")]
 fn invariant_result(
     system: &ModelSystem<'_>,
     trace: &ModelTrace,
@@ -4363,6 +4548,7 @@ fn invariant_result(
         &trace.trace.steps,
         trace.trace.provenance.as_ref(),
         None,
+        &trace.initial_context,
     )?
     else {
         return Err(ModelBasedTestError::Shrink(
@@ -4372,32 +4558,49 @@ fn invariant_result(
     let mut failed = false;
     let mut over = None;
     for state in &states {
-        let findings = system
-            .invariant_finding_alone(state, clause)
-            .map_err(ModelBasedTestError::Expansion)?;
-        for finding in findings {
-            match finding {
-                ModelFinding::InvariantViolated {
-                    clause: found,
-                    self_object,
-                    ..
-                } if found == clause => {
+        let values = if system.initial_domain {
+            system
+                .invariant_values(state, Some(clause))
+                .map_err(ModelBasedTestError::Expansion)?
+        } else {
+            system
+                .invariant_finding_alone(state, clause)
+                .map_err(ModelBasedTestError::Expansion)?
+                .into_iter()
+                .filter_map(|finding| match finding {
+                    ModelFinding::InvariantViolated {
+                        clause: found,
+                        self_object,
+                        ..
+                    } if found == clause => Some((self_object, super::contracts::Verdict::False)),
+                    ModelFinding::InvariantUndetermined {
+                        clause: found,
+                        self_object,
+                        evaluation,
+                        ..
+                    } if found == clause => Some((
+                        self_object,
+                        super::contracts::Verdict::Undecided(evaluation),
+                    )),
+                    _ => None,
+                })
+                .collect()
+        };
+        for (reference, reading) in values {
+            match reading {
+                super::contracts::Verdict::True => {}
+                super::contracts::Verdict::False => {
                     failed = true;
-                    over.get_or_insert(self_object);
+                    over.get_or_insert(reference);
                 }
-                ModelFinding::InvariantUndetermined {
-                    clause: found,
-                    evaluation: ClauseOutcome::Incomplete(incomplete),
-                    ..
-                } if found == clause => {
-                    return Err(ModelBasedTestError::Exhausted(Box::new(incomplete)));
+                super::contracts::Verdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => {
+                    return Err(ModelBasedTestError::Exhausted(Box::new(incomplete)))
                 }
-                ModelFinding::InvariantUndetermined { clause: found, .. } if found == clause => {
+                super::contracts::Verdict::Undecided(_) => {
                     return Err(ModelBasedTestError::InvariantUndetermined {
                         clause: clause.to_owned(),
-                    });
+                    })
                 }
-                _ => {}
             }
         }
     }
@@ -4418,11 +4621,20 @@ fn invariant_result(
 
 /// The index of `trace`'s initial state in the subject's ordered initial
 /// states (FSpec FR-364 `initial_state`).
+#[implements("FR-752-AC-22")]
 fn initial_state_index(
     system: &ModelSystem<'_>,
     trace: &ModelTrace,
 ) -> Result<usize, ModelBasedTestError> {
-    ordered_initial_states(system)?
+    let initial = if system.initial_domain {
+        ordered_initial_states(
+            system,
+            trace.initial_context.max_states.unwrap_or(usize::MAX),
+        )?
+    } else {
+        crate::simulation::order::sorted_initial(system, super::identity_limits())?
+    };
+    initial
         .iter()
         .position(|initial| initial.key == trace.trace.initial)
         .ok_or(ModelBasedTestError::Coverage)
@@ -4432,6 +4644,7 @@ fn initial_state_index(
 /// for a `truncated` trace, as a prefix of an unknown continuation, which
 /// fails only when every continuation violates the clause.
 #[implements("FR-752-AC-18", "FR-752-AC-19")]
+#[implements("FR-752-AC-22")]
 fn temporal_result(
     system: &ModelSystem<'_>,
     node: &TemporalClauseNode,
@@ -4446,6 +4659,7 @@ fn temporal_result(
         &trace.trace.steps,
         trace.trace.provenance.as_ref(),
         None,
+        &trace.initial_context,
     )?
     else {
         return Err(ModelBasedTestError::Shrink(
@@ -4477,7 +4691,7 @@ fn temporal_result(
         && !truncated
         && match states.last() {
             Some(last) => matches!(
-                crate::simulation::order::expand(system, last, super::identity_limits())?,
+                crate::simulation::order::expand(&super::ModelRunView::new(system, None), last, super::identity_limits())?,
                 Expanded::Successors { ref successors, .. } if successors.is_empty()
             ),
             None => false,
@@ -4830,6 +5044,7 @@ fn stopped_short(trace: &ModelTrace, max_trace_length: usize) -> bool {
 /// state is noted in `stops`. The sampler records only a stop's catalog
 /// code, so the trace's final state is expanded again to read the limit.
 #[implements("FR-752-AC-13", "FR-752-AC-18", "FR-752-AC-19")]
+#[implements("FR-752-AC-22")]
 fn sampled_truncation(
     system: &ModelSystem<'_>,
     trace: &ModelTrace,
@@ -4848,11 +5063,17 @@ fn sampled_truncation(
     if !stopped && !cut {
         return Ok(false);
     }
-    let view = super::ModelRunView::new(system, omitted_clause.cloned());
-    let Some(mut state) = ordered_initial_states(system)?
-        .into_iter()
-        .find(|initial| initial.key == trace.trace.initial)
-        .map(|initial| initial.state)
+    let view = super::trace_view(
+        system,
+        &trace.trace,
+        &trace.initial_context,
+        omitted_clause.cloned(),
+    )?;
+    let Some(mut state) =
+        crate::simulation::order::sorted_initial(&view, super::identity_limits())?
+            .into_iter()
+            .find(|initial| initial.key == trace.trace.initial)
+            .map(|initial| initial.state)
     else {
         return Err(ModelBasedTestError::Coverage);
     };
@@ -4888,12 +5109,14 @@ type OperationReachability = (
     Option<ExpansionStop>,
 );
 
+#[implements("FR-752-AC-22")]
 fn operation_reachability(
     system: &ModelSystem<'_>,
     max_depth: usize,
     limits: Limits,
 ) -> Result<OperationReachability, ModelBasedTestError> {
     struct Pending {
+        initial_context: super::TraceInitial,
         state: super::ModelSimState,
         initial: crate::simulation::StateKey,
         initial_state: usize,
@@ -4901,12 +5124,37 @@ fn operation_reachability(
     }
 
     let operations = system.operations();
+    if operations.is_empty() {
+        return Ok((Vec::new(), None));
+    }
+    let initial = match ordered_initial_states(system, limits.max_states) {
+        Ok(initial) => initial,
+        Err(error) => {
+            let Some(stopped_by) = initial_limit(&error) else {
+                return Err(error);
+            };
+            return Ok((
+                operations
+                    .into_iter()
+                    .map(|(_, _, identity)| {
+                        (
+                            identity.to_owned(),
+                            ModelOperationCoverageReason::Undetermined {
+                                stopped_by: stopped_by.clone(),
+                            },
+                        )
+                    })
+                    .collect(),
+                None,
+            ));
+        }
+    };
     let mut enabled = BTreeMap::<String, ModelEnabledAt>::new();
     let mut visited = HashMap::<Vec<u8>, usize>::new();
     let mut queue = VecDeque::new();
     let mut stopped = None;
     let mut candidate_stop = None;
-    for (initial_state, initial) in ordered_initial_states(system)?.into_iter().enumerate() {
+    for (initial_state, initial) in initial.into_iter().enumerate() {
         let (key, _) = system.state_key(
             &initial.state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
@@ -4923,6 +5171,7 @@ fn operation_reachability(
         }
         visited.insert(key, 0);
         queue.push_back(Pending {
+            initial_context: directed_initial(&initial.state, limits.max_states),
             state: initial.state,
             initial: initial.key,
             initial_state,
@@ -4937,7 +5186,7 @@ fn operation_reachability(
             break;
         }
         let successors = match crate::simulation::order::expand(
-            system,
+            &super::ModelRunView::new(system, None),
             &current.state,
             super::identity_limits(),
         )? {
@@ -4970,7 +5219,12 @@ fn operation_reachability(
             };
             previous = Some(successor.transition.clone());
             if !enabled.contains_key(successor.transition.operation()) {
-                let prefix = replayed_invocation_prefix(system, &current.initial, &current.steps)?;
+                let prefix = replayed_invocation_prefix(
+                    system,
+                    &current.initial,
+                    &current.steps,
+                    &current.initial_context,
+                )?;
                 enabled.insert(
                     successor.transition.operation().to_owned(),
                     ModelEnabledAt {
@@ -5006,6 +5260,7 @@ fn operation_reachability(
                 key: successor.key,
             });
             queue.push_back(Pending {
+                initial_context: current.initial_context.clone(),
                 state: successor.state,
                 initial: current.initial.clone(),
                 initial_state: current.initial_state,
@@ -5056,6 +5311,7 @@ fn operation_reachability(
 /// an application, with that application's transition identity. When the
 /// exploration limits stop that search before a cut the run's sampled traces
 /// met, `first` is the shortest prefix of those traces to a cut.
+#[implements("FR-752-AC-22")]
 fn first_value_bound_cut(
     system: &ModelSystem<'_>,
     max_depth: usize,
@@ -5066,6 +5322,7 @@ fn first_value_bound_cut(
         return Ok(None);
     }
     struct Pending {
+        initial_context: super::TraceInitial,
         state: super::ModelSimState,
         initial: crate::simulation::StateKey,
         initial_state: usize,
@@ -5074,7 +5331,17 @@ fn first_value_bound_cut(
     system.forget_applications();
     let mut visited = HashSet::<Vec<u8>>::new();
     let mut queue = VecDeque::new();
-    for (initial_state, initial) in ordered_initial_states(system)?.into_iter().enumerate() {
+    let initial = match ordered_initial_states(system, limits.max_states) {
+        Ok(initial) => initial,
+        Err(error) if initial_limit(&error).is_some() => {
+            return match sampled {
+                Some(sampled) => first_sampled_cut(system, max_depth, sampled),
+                None => Ok(None),
+            }
+        }
+        Err(error) => return Err(error),
+    };
+    for (initial_state, initial) in initial.into_iter().enumerate() {
         let (key, _) = system.state_key(
             &initial.state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
@@ -5083,6 +5350,7 @@ fn first_value_bound_cut(
             continue;
         }
         queue.push_back(Pending {
+            initial_context: directed_initial(&initial.state, limits.max_states),
             state: initial.state,
             initial: initial.key,
             initial_state,
@@ -5093,12 +5361,20 @@ fn first_value_bound_cut(
     let mut found = None;
     'search: while let Some(current) = queue.pop_front() {
         system.capture_cut_transitions(true);
-        let expanded =
-            crate::simulation::order::expand(system, &current.state, super::identity_limits());
+        let expanded = crate::simulation::order::expand(
+            &super::ModelRunView::new(system, None),
+            &current.state,
+            super::identity_limits(),
+        );
         let cut = system.capture_cut_transitions(false);
         let expanded = expanded?;
         if let Some(transition) = cut.into_iter().next() {
-            let prefix = replayed_invocation_prefix(system, &current.initial, &current.steps)?;
+            let prefix = replayed_invocation_prefix(
+                system,
+                &current.initial,
+                &current.steps,
+                &current.initial_context,
+            )?;
             let transition = String::from_utf8(system.transition_key(&transition)?)
                 .map_err(|_| ModelBasedTestError::Coverage)?;
             found = Some(ModelBasedFirstValueBoundCut {
@@ -5142,6 +5418,7 @@ fn first_value_bound_cut(
                 key: successor.key,
             });
             queue.push_back(Pending {
+                initial_context: current.initial_context.clone(),
                 state: successor.state,
                 initial: current.initial.clone(),
                 initial_state: current.initial_state,
@@ -5159,6 +5436,7 @@ fn first_value_bound_cut(
 
 /// The seeded cases a run sampled, which sample the same traces again.
 struct SampledCases<'a> {
+    max_states: usize,
     sampler: &'a DefinitionRef,
     seed: u64,
     cases: std::ops::Range<u64>,
@@ -5168,6 +5446,7 @@ struct SampledCases<'a> {
 
 /// The shortest prefix of a sampled trace to a state whose expansion cuts an
 /// application, the earliest case among equals.
+#[implements("FR-752-AC-22")]
 fn first_sampled_cut(
     system: &ModelSystem<'_>,
     max_depth: usize,
@@ -5175,7 +5454,7 @@ fn first_sampled_cut(
 ) -> Result<Option<ModelBasedFirstValueBoundCut>, ModelBasedTestError> {
     let mut found: Option<ModelBasedFirstValueBoundCut> = None;
     for case in sampled.cases.clone() {
-        let trace = sample_model_with_omitted_clause(
+        let mut trace = sample_model_with_omitted_clause(
             system,
             sampled.position_limit,
             sampled.sampler,
@@ -5184,12 +5463,14 @@ fn first_sampled_cut(
             max_depth,
             sampled.omitted_clause.cloned(),
         )?;
+        trace.initial_context.max_states = Some(sampled.max_states);
         let Some((_, states)) = super::rebuild_model_trace(
             system,
             &trace.trace.initial,
             &trace.trace.steps,
             trace.trace.provenance.as_ref(),
             sampled.omitted_clause,
+            &trace.initial_context,
         )?
         else {
             continue;
@@ -5227,12 +5508,14 @@ fn first_sampled_cut(
     Ok(found)
 }
 
+#[implements("FR-752-AC-22")]
 fn replayed_invocation_prefix(
     system: &ModelSystem<'_>,
     initial: &crate::simulation::StateKey,
     steps: &[Step<ModelTransition>],
+    context: &super::TraceInitial,
 ) -> Result<Vec<String>, ModelBasedTestError> {
-    super::rebuild_model_trace(system, initial, steps, None, None)?
+    super::rebuild_model_trace(system, initial, steps, None, None, context)?
         .ok_or(ModelBasedTestError::Coverage)?;
     steps
         .iter()
