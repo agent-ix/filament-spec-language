@@ -2146,6 +2146,56 @@ fn a_partial_shifted_proof_writes_a_schema_valid_basis() {
     );
 }
 
+/// The partial cyclic reward clause of AC-11 writes a finite lower and
+/// infinite upper in the published provider definitions, without a counterpart.
+#[trace("TC-3151", "FR-1042-AC-11")]
+#[test]
+fn a_partial_cyclic_reward_proof_writes_a_schema_valid_basis() {
+    const SOURCE: &str = include_str!(
+        "../../../tools/fsl-probability-check/tests/fixtures/partial-cyclic-reward.native"
+    );
+    let ws = Workspace::new("partial-cyclic-reward-basis");
+    let request = request_over(
+        &ws,
+        SOURCE,
+        include_bytes!(
+            "../../../tools/fsl-probability-check/tests/fixtures/reward.semantic-ir.json"
+        ),
+        &[LINK_START.to_vec()],
+        json!({"items": [{"claim": "Likely", "probabilistic": {
+            "evidence": "exact", "limits": {"max_states": 1}}}]}),
+    );
+    let run = analyze(&request);
+    let document = run.document();
+    assert_eq!(
+        run.exit, 0,
+        "the partial reward request is admitted: {document}"
+    );
+    let item = &document["items"][0];
+    assert_eq!(label(item), "proved", "{item}");
+    assert_eq!(item["certificate"]["kind"], "lower", "{item}");
+    assert_eq!(item["certificate"]["accepted"], true, "{item}");
+    assert!(item.get("counterpart").is_none(), "{item}");
+    let mut basis = item["record"]["basis"]
+        .as_object()
+        .expect("a basis")
+        .clone();
+    assert_eq!(basis["exploration"], "partial", "{item}");
+    assert_eq!(basis["lower"], json!({"numerator":"2", "denominator":"1"}));
+    assert_eq!(basis["upper"], "infinity", "{item}");
+    basis.remove("entries");
+    assert_valid(
+        &provider_definition("ProofBasis"),
+        &Value::Object(basis),
+        "the partial reward basis",
+    );
+    assert_valid(
+        &provider_definition("ProbabilityCertificate"),
+        &item["certificate"]["document"],
+        "the partial cyclic reward document",
+    );
+}
+
 /// FR-322, FR-331: a real `refuted` item's claim locus is a schema-valid
 /// `Locus` whose node id holds index segments, never a nested node id.
 #[trace("TC-3154", "FR-621-AC-16")]
