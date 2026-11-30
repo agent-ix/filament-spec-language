@@ -249,7 +249,7 @@ fn a_clock_reading_claim_is_written_as_one_clock_predicate_per_predicate() {
 
 /// FSpec TC-353 PF-30: the written order of parts and of constraints, and
 /// `1000 ms` for `1 s`, are no part of a `clock_predicate`'s identity; the
-/// comparison is.
+/// comparison and bound are.
 #[trace("TC-709", "FR-254-AC-14", "FSpec-TC-353")]
 #[test]
 fn a_clock_predicate_id_reads_neither_source_order_nor_unit_spelling() {
@@ -270,6 +270,10 @@ fn a_clock_predicate_id_reads_neither_source_order_nor_unit_spelling() {
     assert_ne!(
         written,
         ids("c.phase = 1 and c.x > 1 s or c.x >= 2 ms and c.x <= 3 ms or c.x = 5 ms")
+    );
+    assert_ne!(
+        written,
+        ids("c.phase = 1 and c.x >= 1 s or c.x >= 2 ms and c.x <= 4 ms or c.x = 5 ms")
     );
 }
 
@@ -379,7 +383,7 @@ fn an_over_claim_reading_a_clock_other_than_its_own_is_refused() {
         // A population binder, beside and without a read of `c`.
         ("exists(d in M::calls: d.x >= 2 ms)", "d.x"),
         ("c.phase = 0 and forall(d in M::calls: d.x >= 2 ms)", "d.x"),
-        ("c.x >= 1 ms and exists(d in M::calls: d.x >= 2 ms)", "c.x"),
+        ("c.x >= 1 ms and exists(d in M::calls: d.x >= 2 ms)", "d.x"),
         // A reference.
         ("c.other.x >= 2 ms", "c.other.x"),
         // A collection.
