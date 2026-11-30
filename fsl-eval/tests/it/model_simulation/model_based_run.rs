@@ -3381,23 +3381,7 @@ fn no_initial_subject_requires_a_population_bound_before_generation() {
 #[trace("FR-752-AC-22", "FR-126-AC-26")]
 #[test]
 fn no_initial_operation_coverage_admits_roots_before_materialization() {
-    let mut document: Json = serde_json::from_slice(&counters_document(
-        vec![operation("inc", &[], None, frame(&["value"], false, false))],
-        false,
-    ))
-    .unwrap();
-    let types = document["types"].as_array_mut().unwrap();
-    *types
-        .iter_mut()
-        .find(|ty| ty["identity"] == ident("Level"))
-        .unwrap() = bound_type("Level", 1);
-    types
-        .iter_mut()
-        .find(|ty| ty["identity"] == ident("Counter"))
-        .unwrap()["fields"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|field| field["name"] == "value");
+    let document = no_initial_two_cell_document();
     let world = build_world_document(serde_json::to_vec(&document).unwrap(),
         "pre Disabled using v on M::Counter::inc { self.value < 0 }\ninvariant Safe using v on M::Counter at current { self.value >= 0 }",
         false, false).unwrap();
@@ -3566,7 +3550,43 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
     let required = system.invariant_findings_at(&roots[0]).unwrap_err();
     assert_eq!(required.cause.code(), "invalid_runtime_input");
     assert_eq!(required.cause.cause(), "missing-required-artifact");
+}
 
+fn no_initial_two_cell_document() -> Json {
+    let mut document: Json = serde_json::from_slice(&counters_document(
+        vec![operation("inc", &[], None, frame(&["value"], false, false))],
+        false,
+    ))
+    .unwrap();
+    let types = document["types"].as_array_mut().unwrap();
+    *types
+        .iter_mut()
+        .find(|ty| ty["identity"] == ident("Level"))
+        .unwrap() = bound_type("Level", 1);
+    types
+        .iter_mut()
+        .find(|ty| ty["identity"] == ident("Counter"))
+        .unwrap()["fields"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|field| field["name"] == "value");
+    document
+}
+
+#[trace("FR-752-AC-22")]
+#[test]
+fn no_initial_native_invariant_guard_runs_after_the_refusal_prefix() {
+    let document = no_initial_two_cell_document();
+    let failing = build_world_document(serde_json::to_vec(&document).unwrap(),
+        "pre Disabled using v on M::Counter::inc { self.value < 0 }\ninvariant Holding using v on M::Counter at current { self.value >= 0 }\ninvariant Unsafe using v on M::Counter at current { self.value < 0 }", false, false).unwrap();
+    let system = ModelSystem::new_for_initial_domain(request(
+        &failing,
+        Vec::new(),
+        universe(&["c1", "c2"]),
+        UNLIMITED,
+        1_000_000,
+    ))
+    .unwrap();
     let disabled = failing
         .package
         .graph()
@@ -3632,7 +3652,12 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
             > 0,
         "valid traces must exercise the invariant guard after refusal partitions: {discarded:#?}"
     );
+}
 
+#[trace("FR-752-AC-22")]
+#[test]
+fn no_initial_native_invariant_undefined_retains_its_undetermined_outcome() {
+    let document = no_initial_two_cell_document();
     let uncertain = build_world_document_checked(serde_json::to_vec(&document).unwrap(),
         &format!("{QUOTIENT}\npre Disabled using v on M::Counter::inc {{ self.value < 0 }}\ninvariant Uncertain using v on M::Counter at current {{ quotient(0) > 0 }}"),
         "profile d = \"filament.value.integer-division.truncating/v1\";\n", false, false, CheckMode::Kernel).unwrap();
