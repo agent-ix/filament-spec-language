@@ -132,11 +132,14 @@ edges, automaton states and stored zone bytes.
   changes, remain admitted for sound bounded search. A concrete miss is a
   candidate until FR-237 replays it and FSpec FR-364 accepts its required
   time-divergent continuation. Queue overflow alone SHALL never refute.
-- If a task search reaches an effective resource limit before a complete
-  proof or replayed refutation, EN-6 SHALL return `Stopped` with FSpec FR-331
-  `task_search` evidence. The FSpec FR-331 reader owns evidence validation;
-  this requirement does not define a frontier record or allow bounded
-  evidence to settle `Holds`.
+- If bounded concrete task exploration reaches an effective resource limit
+  before a complete proof or replayed refutation, EN-6 SHALL return `Stopped`
+  with FSpec FR-331 `task_search` evidence. The FSpec FR-331 reader owns
+  evidence validation; this requirement does not define a frontier record or
+  allow bounded evidence to settle `Holds`. Exhaustion of the exact proof
+  pass or certificate checker's `max_check_work` instead returns FSpec
+  FR-418's typed `incomplete` / `limit-reached` naming the effective bound
+  and `zone_check.max_check_work`, never `Holds`.
 
 ### Abstraction
 
@@ -186,7 +189,12 @@ edges, automaton states and stored zone bytes.
   values, otherwise the FR-255 defaults of those settings, and SHALL never
   take the value or the default of a `model_check.*` setting. A timed item's
   own `temporal.limits.max_states` and `max_transitions` bound its symbolic
-  states and symbolic edges; its `max_check_work` is the work bound. A bound
+  states and symbolic edges; its `max_check_work` is the work bound. The
+  task-product proof pass and independent checker share the published
+  `zone_check.max_check_work` default of 100000 work units; an explicit
+  positive admitted bound is used as supplied, including a bound above the
+  default (FSpec FR-461). This bound is independent of concrete task-product
+  expansion and `plan_search.max_check_work`. A bound
   stated both by an item member and by the caller's `zone_check.*` setting is
   refused as FR-255 states. On an item that reads no timed model these
   members bound its own engine and state no `zone_check.*` setting.
@@ -284,7 +292,7 @@ edges, automaton states and stored zone bytes.
 | FR-239-AC-4 | `Settles` over `Rpc` with `max_symbolic_states` 2 returns `Stopped(LimitReached, MaxSymbolicStates)` naming the value 2; with a cancelled `Cancel` handle, `Stopped(Cancelled, …)`; a subject with an unbounded population root refuses `RequiresBound` with no state explored. Two runs of each request give equal outcomes and byte-equal certificates and counterexamples. | Test (TC-694) |
 | FR-239-AC-5 | Over a `Ticker` model (`time dense`; object `t` with `n: Int[0, 2]` and clock `x`; operation `step` with precondition `self.n < 2`, guard `x >= 1`, reset `x` and postcondition `self.n = pre(self.n) + 1`; time invariant `when self.n < 2 { x <= 1 }`; initial `n = 0`) and `always holds(mod_defined(t.n))`, with the function `mod_defined using v(n: Int[0, 3]): Boolean pure { 6 mod (2 - n) >= 0 }` whose body is checked under `Kernel` (FR-495-AC-3; S3 refuses a possibly-zero `mod` written in a declared clause, FR-337-AC-7), under `model-time`, the state with `n = 2` is quiescent and diverges by its idle tail, and the search returns `Violated` with the timed prefix `step` after delay 1, `step` after delay 1, and `kind: UndefinedEvaluation{where, cause: division-by-zero}`, `where` naming position 2, time stamp 2, the state with `n = 2`, `x = 0` and the locus of the atom `mod_defined(t.n)`. With the unconditional invariant `x <= 1`, the `n = 2` state is a local time-lock: the search returns `Undecided(NoAdmittedBehaviour)` for the claim, since no behaviour diverges, and the time-lock-freedom item is refuted. | Test (TC-710) |
 | FR-239-AC-6 | EN-6 passes an exact fixed-work task product to the FSpec FR-418 reader and returns `Holds` only on its accepted complete certificate. For a product outside that exact gate, a limit stop returns `Stopped` with the FSpec FR-331 task-search record; FR-235 settles it incomplete. A candidate miss without the FSpec FR-364 checked continuation does not settle `Violated`. | Test (TC-704) |
-| FR-239-AC-7 | A timed item with no stated limit and no caller setting runs EN-6 with `max_symbolic_states` 1048576, `max_symbolic_transitions` 16777216, `max_automaton_states` 1048576 and `max_zone_bytes` 1073741824, and with `max_check_work` 100000000 for a task product; changing a `model_check.*` setting changes none of them. | Test |
+| FR-239-AC-7 | A timed item with no stated limit and no caller setting runs EN-6 with `max_symbolic_states` 1048576, `max_symbolic_transitions` 16777216, `max_automaton_states` 1048576 and `max_zone_bytes` 1073741824, and with `max_check_work` 100000 for a task product; changing a `model_check.*` setting changes none of them. | Test |
 | FR-239-AC-8 | Over a task set of one task with period 2, worst-case execution time 1 and deadline 2, the task-product symbolic pass with `max_symbolic_states` 1 stops with `LimitReached{limit: max_symbolic_states, value: 1, setting: zone_check.max_symbolic_states}` having stored at most one symbolic state. | Test |
 | FR-239-AC-9 | An `analyze` request over a timed item accepts `--limit zone_check.max_symbolic_states=2` and `--limit zone_check.max_check_work=2`, and each bounds that item; either setting given twice is refused before any item runs. | Test |
 | FR-239-AC-10 | On the closed timed subject with one `Call` initially at `phase = 0`, operations `block` (`phase = 0` to `phase = 2`) and `go` (`phase = 0` to `phase = 1`), clock `x`, and invariant `Locked when phase = 2 { x <= 0 ms }`, the claim `always holds(c.phase = 1)` with `options.method` absent routes to EN-6 and returns `refuted` at `trace_position: 0`. Its finite bad-prefix counterexample has empty `prefix` and `loop`, and its replay is reproduced; it carries no terminal-stutter marker. | Test |
