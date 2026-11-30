@@ -13,6 +13,7 @@ type Distribution = Vec<(usize, Rational)>;
 type Identity = fsl_eval::simulation::model::ScheduledIdentity;
 
 #[implements("FR-877-AC-5", "FR-877-AC-8", "FR-877-AC-16")]
+#[implements("FR-877-AC-19", "FR-920-AC-4")]
 fn objective(
     claim: &CheckedProbabilisticClaim,
     maximum: bool,
@@ -2011,6 +2012,7 @@ fn build<'a, 'm, 's>(
     "FR-877-AC-18"
 )]
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-877-AC-19")]
 pub(super) fn check(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -2201,6 +2203,7 @@ pub(super) fn check(
 }
 
 #[implements("FR-877-AC-14", "FR-877-AC-18")]
+#[implements("FR-877-AC-19")]
 pub(in super::super) fn replay_subsystem(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
