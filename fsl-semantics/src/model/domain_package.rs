@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::model::normalize::ModelRefusal;
 use crate::model::origin::JsonValue;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{Presence, RationalDomain, TextType, ValueType};
 use filament_semantic_value::location::OperationClauseKind;
 use fsl_forms::Expression;
@@ -1058,16 +1059,6 @@ impl DomainPackageRecord {
             Self::Population(record) => &record.key,
         }
     }
-}
-
-/// A domain package selection: the identity a source `model` names (FR-321).
-/// The selection is the identity alone.
-///
-/// filament:canonical
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DomainPackageRef {
-    /// The domain package's own identity (e.g. `test/orders`).
-    pub identity: String,
 }
 
 /// A domain package: a [`DomainPackageRef`] and its ordered records.

@@ -104,6 +104,7 @@ mod reductions;
 
 use std::cell::{Cell, Ref};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::num::NonZeroUsize;
 use std::rc::Rc;
 
 use filament_checked::key::DeclarationKey;
@@ -138,10 +139,10 @@ use fsl_eval::temporal::{
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_replay::{
-    AppliedReduction, BoundCovers, HyperCounterexample, HyperCounterexampleKind, HyperLocus,
-    HyperOutcome, HyperReductionCause, HyperStep, HyperTrace, HyperUndefined, IncompleteCause,
-    ModelCheckLimit, ModelCheckLimits, ModelStep, ReachedLimit, ReductionCause, RunStats,
-    UndecidedCause,
+    AppliedReduction, BoundCovers, Combined, HyperCounterexample, HyperCounterexampleKind,
+    HyperLocus, HyperOutcome, HyperReductionCause, HyperStep, HyperTrace, HyperUndefined,
+    IncompleteCause, InstanceFold, InstanceVerdict, ModelCheckLimit, ModelCheckLimits, ModelStep,
+    ReachedLimit, ReductionCause, RunStats, Step, UndecidedCause,
 };
 use fsl_semantics::check::{CheckedHyperClause, CopyGroup, FormulaNodeId, HyperForm};
 use ix_trace_rs::implements;
@@ -168,7 +169,7 @@ mod single;
 pub use alias::{alias_provisions, alias_system};
 #[cfg(feature = "test-support")]
 pub use closed_read::{read_closed_undefined, ClosedRead};
-pub(crate) use instance_tuples::{claim_instance_tuples, ParameterRequest};
+pub(crate) use instance_tuples::{claim_instance_tuples, parameter_instances, ParameterRequest};
 
 pub use single::{check_single_existential, SingleExistentialRequest, SingleExistentialRun};
 
@@ -842,16 +843,53 @@ enum Found {
 /// built, and the outcome it ends with when it does not hold.
 type InstanceRun<'r, 'a> = (Option<Explored<'r, 'a>>, Option<HyperOutcome>);
 
-/// Whether `outcome` of one instance ends the search over the later ones: a
-/// refutation stands and a cancellation ends the run (FR-177 "Instances").
-fn ends_search(outcome: &HyperOutcome) -> bool {
-    matches!(
-        outcome,
-        HyperOutcome::Violated { .. }
-            | HyperOutcome::Stopped {
-                cause: IncompleteCause::Cancelled { .. },
-                ..
+/// The FR-621 reading of what one instance, or one tuple of it, ended with:
+/// a refutation stands, a cancellation ends the run, and every other outcome
+/// short of holding leaves later instances to be decided (FR-177
+/// "Instances"). `None` is an instance that held.
+fn instance_verdict(outcome: Option<HyperOutcome>) -> InstanceVerdict<Option<HyperOutcome>> {
+    match &outcome {
+        None => InstanceVerdict::Proved(outcome),
+        Some(HyperOutcome::Violated { .. }) => InstanceVerdict::Refuted(outcome),
+        Some(HyperOutcome::Stopped {
+            cause: IncompleteCause::Cancelled { .. },
+            ..
+        }) => InstanceVerdict::RunStop {
+            outcome,
+            cancel: true,
+        },
+        Some(_) => InstanceVerdict::NotProved(outcome),
+    }
+}
+
+/// An [`InstanceFold`] over `instances`, which a decided clause has at least
+/// one of.
+fn instance_fold(
+    instances: &[Vec<ParameterBinding>],
+) -> Result<InstanceFold<Option<HyperOutcome>>, ModelCheckRefusal> {
+    NonZeroUsize::new(instances.len())
+        .map(InstanceFold::new)
+        .ok_or_else(|| fault("a-decided-clause-has-an-instance"))
+}
+
+/// The item's outcome over its instances, or `None` when every instance held.
+/// A refutation keeps its own counts; an earlier outcome is restated with
+/// everything the run explored.
+fn combined(
+    fold: InstanceFold<Option<HyperOutcome>>,
+    totals: &Totals,
+) -> Result<Option<HyperOutcome>, ModelCheckRefusal> {
+    Ok(
+        match fold
+            .finish()
+            .map_err(|_| fault("every-instance-was-decided"))?
+        {
+            Combined::Refuted { outcome, .. } => outcome,
+            Combined::Stopped { outcome, .. } | Combined::NotProved { outcome, .. } => {
+                outcome.map(|outcome| restated(outcome, totals))
             }
+            Combined::Proved { .. } => None,
+        },
     )
 }
 
@@ -1152,19 +1190,16 @@ impl<'a> Run<'_, 'a> {
         holds: impl FnOnce(&[Explored<'x, 'a>], &Totals) -> Result<HyperOutcome, ModelCheckRefusal>,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         let mut explored = Vec::with_capacity(instances.len());
-        let mut first_open = None;
+        let mut fold = instance_fold(instances)?;
         for instance in instances {
             let (run, outcome) = decide(instance, &mut totals)?;
             explored.extend(run);
-            if let Some(outcome) = outcome {
-                if ends_search(&outcome) {
-                    return Ok(outcome);
-                }
-                first_open.get_or_insert(outcome);
+            if fold.push(instance_verdict(outcome)) == Step::Stop {
+                break;
             }
         }
-        match first_open {
-            Some(outcome) => Ok(restated(outcome, &totals)),
+        match combined(fold, &totals)? {
+            Some(outcome) => Ok(outcome),
             None => holds(&explored, &totals),
         }
     }

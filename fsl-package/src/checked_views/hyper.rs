@@ -28,6 +28,7 @@ use crate::{BareClauseRefusal, BarePackage};
 
 type Nodes<'p> = BTreeMap<&'p CheckedNodeId, &'p CheckedSemanticNodeV2>;
 
+#[implements("FR-173-AC-2", "FR-940-AC-17")]
 fn package_body_is_safety(
     nodes: &[super::subject::FormulaNodeUse<'_>],
     claim: &OccurrenceKey,
@@ -42,12 +43,13 @@ fn package_body_is_safety(
         );
         let (admitted, polarities): (bool, &[bool]) =
             match node.kind().ok_or_else(|| malformed(claim))? {
+                // A leaf lists no formula operand: a `holds` node's operand
+                // is its state atom, and an aggregate's is its argument.
                 FormulaOperation::True
                 | FormulaOperation::False
                 | FormulaOperation::Holds
-                | FormulaOperation::Aggregate
-                | FormulaOperation::And
-                | FormulaOperation::Or => (true, &[here, here]),
+                | FormulaOperation::Aggregate => (true, &[]),
+                FormulaOperation::And | FormulaOperation::Or => (true, &[here, here]),
                 FormulaOperation::Not => (true, &[!here]),
                 FormulaOperation::Implies => (true, &[!here, here]),
                 FormulaOperation::Always => (!here || closed, &[here]),
@@ -186,7 +188,7 @@ impl BarePackage<'_> {
     /// The HP-4 ordering reason available from the package's checked
     /// quantifier sequence. Other forms remain the responsibility of the
     /// source classifier or the package form reader.
-    #[implements("FR-173-AC-5")]
+    #[implements("FR-173-AC-5", "FR-940-AC-17")]
     pub fn hyper_clause_hp4_reason(
         &self,
         claim: &OccurrenceKey,
@@ -233,7 +235,11 @@ impl BarePackage<'_> {
             .ok_or_else(|| malformed(claim))?;
         let formula = super::subject::formula_graph_of(package, formula_root)
             .map_err(|_| malformed(claim))?;
-        let safety = package_body_is_safety(&formula, claim)?;
+        // FR-173: a body under the event-position profile meets every rule
+        // that requires the safety fragment.
+        let safety = self.hyper_clause_profile(claim)?
+            == TemporalProfile::EventPositionFalseExtension
+            || package_body_is_safety(&formula, claim)?;
         Ok(HyperForm::classify_package_facts(&quantifiers, aligned, safety).unsupported_reason())
     }
 

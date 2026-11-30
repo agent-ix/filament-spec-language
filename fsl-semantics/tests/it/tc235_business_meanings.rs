@@ -2,6 +2,7 @@
 //! TC-235 business-meaning vectors at the real FSL intake/normalization boundary.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_semantic_value::checking::CheckMode;
 use fsl_forms::build_unit;
 use fsl_foundation::diagnostic::Code;
@@ -10,9 +11,7 @@ use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::{
     ModelNormalizationLimits, NormalizationChargePoint, NormalizationMeter,
 };
-use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, ProcessStepKind,
-};
+use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, ProcessStepKind};
 use fsl_semantics::model::intake::{
     admit, admit_unit, meaning, package_input, read_domain_package, read_records,
 };

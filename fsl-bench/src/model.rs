@@ -34,14 +34,13 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{CardinalityBound, CollectionKind, CollectionType, Meter, ValueType};
 use fsl_foundation::IntakeLimits;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::conformance::{resolve_redefinition_target, RedefinitionTargetOutcome};
 use fsl_semantics::model::dispatch::GeneralizationClosure;
-use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, OperationEffect,
-};
+use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, OperationEffect};
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::intake::{
     admit, meaning, read_domain_package, read_records, PackageDocument,

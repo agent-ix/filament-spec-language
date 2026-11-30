@@ -77,6 +77,7 @@ use ix_trace_rs::implements;
 #[cfg(test)]
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::num::NonZeroUsize;
 #[cfg(test)]
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 #[cfg(test)]
@@ -117,12 +118,12 @@ use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_package::TemporalClockSelection;
 use fsl_replay::{
-    AppliedReduction, ClauseRootRefusal, ClosureCertificate, CounterexampleKind, IncompleteCause,
-    Instance, InstanceBound, ItemRefusal, Lasso, MemoryBound, MemoryBoundMember, MemoryCause,
-    ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelStep,
-    ProductStateRef, ProofCertificate, Proviso, Race, ReachedLimit, ReductionCause, RunStats,
-    SymmetryRefusal, TemporalCounterexample, Translation, UndecidedCause, UndefinedEvaluation,
-    UndefinedLocus, UndefinedSite,
+    AppliedReduction, ClauseRootRefusal, ClosureCertificate, Combined, CounterexampleKind,
+    IncompleteCause, Instance, InstanceBound, InstanceFold, InstanceVerdict, ItemRefusal, Lasso,
+    MemoryBound, MemoryBoundMember, MemoryCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
+    ModelCheckOutcome, ModelStep, ProductStateRef, ProofCertificate, Proviso, Race, ReachedLimit,
+    ReductionCause, RunStats, Step as FoldStep, SymmetryRefusal, TemporalCounterexample,
+    Translation, UndecidedCause, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use fsl_semantics::check::{Activation, CaptureSite, FormulaNodeId, TemporalProfile};
 use fsl_semantics::family::ClassifyFailure;
@@ -689,9 +690,9 @@ pub(crate) fn check_model_with_stutter_closure(
 /// to keep, the limits left, and lists the instances it ran over), until none
 /// of them is refuted. The re-searches are charged to the same budget as the
 /// first search, and their work is counted in the outcome's stats. A
-/// re-search that ends undecided (a limit, a horizon, a memory bound) settles
-/// the item with that typed outcome: the later instance is never reported as
-/// the first refuted one.
+/// re-search that ends undecided (a limit, a horizon, a memory bound) keeps
+/// the later refutation already found, and a cancelled one stops the item
+/// ([`combine_with_earlier`]).
 #[implements("FR-161-AC-5")]
 fn first_refuted_instance(
     mut limits: ModelCheckLimits,
@@ -747,37 +748,58 @@ fn first_refuted_instance(
         let Some(earlier) = kept else {
             return Ok(outcome);
         };
-        let work = outcome.stats();
-        return Ok(match outcome {
-            // The instances before the kept one were searched to the end and
-            // none is refuted: the kept refutation is the first.
-            ModelCheckOutcome::Holds { .. } | ModelCheckOutcome::HoldsReduced { .. } => {
-                restat(earlier, |stats| sum(stats, work))
-            }
-            // A refutation of an earlier instance replaces the kept one.
-            ModelCheckOutcome::Violated { .. } => {
-                let kept_work = earlier.stats();
-                restat(outcome, |stats| sum(stats, kept_work))
-            }
-            // Only a cancellation overrides a refutation the run found
-            // (FR-126 "Bindings and ranking", ADR-023 HV-8): an earlier
-            // instance that ends undecided, at a bound or on a limit does
-            // not discard it.
-            ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::Cancelled { .. },
-                ..
-            } => {
-                let kept_work = earlier.stats();
-                restat(outcome, |stats| sum(stats, kept_work))
-            }
-            ModelCheckOutcome::Reduction { .. }
-            | ModelCheckOutcome::Memory { .. }
-            | ModelCheckOutcome::RecoveryView { .. }
-            | ModelCheckOutcome::RefutedIgnoringConstraints { .. }
-            | ModelCheckOutcome::BoundReached { .. }
-            | ModelCheckOutcome::Undecided { .. }
-            | ModelCheckOutcome::Stopped { .. } => restat(earlier, |stats| sum(stats, work)),
-        });
+        return combine_with_earlier(outcome, earlier);
+    }
+}
+
+/// FR-621 over a refutation `kept` and the search of the instances before
+/// its own, `earlier`, combined by the shared [`InstanceFold`] in canonical
+/// order: an earlier refutation replaces the kept one, a cancellation
+/// overrides it, and an earlier instance that ends undecided does not
+/// discard it. The outcome counts the work of both searches.
+#[implements("FR-161-AC-5", "FR-126-AC-27", "FR-126-AC-28", "FR-125-AC-16")]
+fn combine_with_earlier(
+    earlier: ModelCheckOutcome,
+    kept: ModelCheckOutcome,
+) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+    let (earlier_work, kept_work) = (earlier.stats(), kept.stats());
+    let verdict = match earlier {
+        ModelCheckOutcome::Violated { .. } => InstanceVerdict::Refuted(earlier),
+        ModelCheckOutcome::Holds { .. } | ModelCheckOutcome::HoldsReduced { .. } => {
+            InstanceVerdict::Proved(earlier)
+        }
+        ModelCheckOutcome::Stopped {
+            cause: IncompleteCause::Cancelled { .. },
+            ..
+        } => InstanceVerdict::RunStop {
+            outcome: earlier,
+            cancel: true,
+        },
+        // A limit here is not a run stop: the later refutation is already
+        // found.
+        ModelCheckOutcome::Reduction { .. }
+        | ModelCheckOutcome::Memory { .. }
+        | ModelCheckOutcome::RecoveryView { .. }
+        | ModelCheckOutcome::RefutedIgnoringConstraints { .. }
+        | ModelCheckOutcome::BoundReached { .. }
+        | ModelCheckOutcome::Undecided { .. }
+        | ModelCheckOutcome::Stopped { .. } => InstanceVerdict::NotProved(earlier),
+    };
+    let both = NonZeroUsize::MIN.saturating_add(1);
+    let mut fold = InstanceFold::new(both);
+    if fold.push(verdict) == FoldStep::Next {
+        fold.push(InstanceVerdict::Refuted(kept));
+    }
+    match fold.finish() {
+        Ok(Combined::Refuted { index: 0, outcome } | Combined::Stopped { outcome, .. }) => {
+            Ok(restat(outcome, |stats| sum(stats, kept_work)))
+        }
+        Ok(Combined::Refuted { outcome, .. }) => {
+            Ok(restat(outcome, |stats| sum(stats, earlier_work)))
+        }
+        Ok(Combined::NotProved { .. } | Combined::Proved { .. }) | Err(_) => {
+            Err(fault("a-kept-refutation-settles-the-item"))
+        }
     }
 }
 
@@ -4551,6 +4573,50 @@ mod worker_determinism_tests {
     use fsl_replay::{ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome};
     use fsl_route::reductions::Reductions;
     use ix_trace_rs::trace;
+
+    /// FR-126-AC-27: a search of the earlier instances that stops on a limit
+    /// keeps the later refutation; a cancelled one does not.
+    #[trace("FR-126-AC-27", "FR-125-AC-16")]
+    #[test]
+    fn only_a_cancellation_of_the_earlier_search_discards_a_kept_refutation() {
+        let stats = |product_states| fsl_replay::RunStats {
+            product_states,
+            ..Default::default()
+        };
+        let kept = || ModelCheckOutcome::BoundReached {
+            depth: 7,
+            stats: stats(1),
+        };
+        let stopped = |cause| ModelCheckOutcome::Stopped {
+            cause,
+            limit: None,
+            stats: stats(2),
+        };
+        let limited = combine_with_earlier(stopped(IncompleteCause::ResourceExhausted), kept())
+            .expect("combined");
+        let ModelCheckOutcome::BoundReached {
+            depth: 7,
+            stats: total,
+        } = limited
+        else {
+            panic!("the kept outcome, got {limited:?}");
+        };
+        assert_eq!(total.product_states, 3);
+        let cause = IncompleteCause::Cancelled {
+            source: filament_exact::CancelCause::Requested,
+        };
+        let cancelled = combine_with_earlier(stopped(cause.clone()), kept()).expect("combined");
+        let ModelCheckOutcome::Stopped {
+            cause: found,
+            stats: total,
+            ..
+        } = cancelled
+        else {
+            panic!("the cancellation, got {cancelled:?}");
+        };
+        assert_eq!(found, cause);
+        assert_eq!(total.product_states, 3);
+    }
 
     const MAKE: &str = "pre CanMake using v on M::Counter::make { self.value = 1 }\n\
                         post Make using v on M::Counter::make { self.value = 2 }\n";

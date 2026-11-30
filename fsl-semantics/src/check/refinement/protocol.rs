@@ -36,9 +36,9 @@ use crate::check::protocol_obligation::CheckedActivation;
 use crate::check::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use crate::check::state_clause::ClauseDeclarations;
 use crate::family::CheckContext;
-use crate::model::domain_package::DomainPackageRef;
 use crate::model::operation::OperationDeclaration;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };

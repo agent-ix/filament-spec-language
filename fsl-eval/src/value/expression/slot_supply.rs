@@ -4,6 +4,7 @@
 
 use super::*;
 use filament_exact::NodeKey;
+use ix_trace_rs::implements;
 
 /// The checked package and the slot selected through its view.
 pub(super) struct CheckedHost<'a, 'p, 's> {
@@ -46,7 +47,10 @@ impl SlotHost for CheckedHost<'_, '_, '_> {
         self.package.graph().protocol_population_types(node)
     }
 
-    fn holds_model(&self, model: &fsl_semantics::model::domain_package::DomainPackageRef) -> bool {
+    fn holds_model(
+        &self,
+        model: &filament_checked::model::domain_package::DomainPackageRef,
+    ) -> bool {
         self.package.graph().model_selections().contains(model)
     }
 
@@ -86,7 +90,10 @@ pub(super) trait SlotHost {
         &filament_checked::key::DeclarationKey,
         &[filament_exact::EffectiveId],
     )>;
-    fn holds_model(&self, model: &fsl_semantics::model::domain_package::DomainPackageRef) -> bool;
+    fn holds_model(
+        &self,
+        model: &filament_checked::model::domain_package::DomainPackageRef,
+    ) -> bool;
     fn observation_is_for_view(
         &self,
         observation: &fsl_package::AdmittedProtocolObservation<'_>,
@@ -105,13 +112,14 @@ pub(super) struct AdmittedSupply {
 /// FR-390 supply admission, in the order it states: duplicates, unknown and
 /// missing binders, then each value's membership and reference provenance.
 /// It charges nothing.
+#[implements("FR-390-AC-23")]
 pub(super) fn admit_slot_supply(
     host: &dyn SlotHost,
     sources: &[SourceView<'_>],
     frame_len: usize,
     supply: &ProtocolSupply<'_>,
 ) -> Result<AdmittedSupply, CallFailure> {
-    admit_slot_supply_with(host, sources, frame_len, supply, |path, binder| {
+    admit_slot_supply_with(host, sources, frame_len, supply, true, |path, binder| {
         Err(CallFailure::Admission(Box::new(
             CallAdmissionFailure::Refused(filament_eval::CallAdmissionRecord {
                 record: occurrence_record("invalid_runtime_input", "missing-member", path.to_vec()),
@@ -130,14 +138,16 @@ pub(super) fn admit_generated_slot_supply(
     frame_len: usize,
     supply: &ProtocolSupply<'_>,
 ) -> Result<AdmittedSupply, CallFailure> {
-    admit_slot_supply_with(host, sources, frame_len, supply, |_, _| Ok(()))
+    admit_slot_supply_with(host, sources, frame_len, supply, false, |_, _| Ok(()))
 }
 
+#[implements("FR-230-AC-45", "FR-390-AC-23")]
 fn admit_slot_supply_with(
     host: &dyn SlotHost,
     sources: &[SourceView<'_>],
     frame_len: usize,
     supply: &ProtocolSupply<'_>,
+    reject_clock_references: bool,
     missing_origin: impl Fn(
         &[filament_semantic_value::admission::PathStep],
         &NodeKey,
@@ -249,6 +259,31 @@ fn admit_slot_supply_with(
                         },
                         CallAdmissionLocus::Binder(key),
                     ));
+                }
+                if reject_clock_references {
+                    if let Some(
+                        filament_semantic_value::admission::ObservationAdmission::Admitted(
+                            observation,
+                        ),
+                    ) = supply.observation
+                    {
+                        if protocol_slot::contains_foreign_clock_reference(
+                            value,
+                            observation.environment(),
+                        ) {
+                            return Err(protocol_slot::resolve::refused(
+                                "invalid_runtime_input",
+                                "invalid-value",
+                                CallAdmissionLocus::Binder(key.clone()),
+                            ));
+                        }
+                    }
+                    if protocol_slot::contains_clock_reference(value) {
+                        return Err(super::unsupported_construct_failure(
+                            "clock_reference_input",
+                            CallAdmissionLocus::Binder(key.clone()),
+                        ));
+                    }
                 }
                 let occurrences = protocol_slot::reference_occurrences(value, host.types())
                     .map_err(|()| {

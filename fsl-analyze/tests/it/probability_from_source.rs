@@ -2935,3 +2935,62 @@ fn a_statistical_test_binding_names_the_admitted_member_type() {
         assert_admitted_msg_reference(&test["binding"]);
     }
 }
+
+/// FR-875-AC-3: with several initial states the counterexample names the
+/// first failing instance in key order, whichever initial state it fails
+/// from. From the first, `m` is delivered and never activates and `n` is not
+/// delivered; from the second the two are swapped. An undelivered message is
+/// delivered with probability `391/400`, below the bound `99/100`, so both
+/// fail and the first in key order is `m`.
+#[trace("TC-2487", "FR-875-AC-3")]
+#[test]
+fn on_each_names_the_first_failing_key_over_several_initial_states() {
+    let mut model = prob_world::link("");
+    model.body.push_str(&format!(
+        "\n{}\n{}",
+        on_each("rational(99, 100)"),
+        EVENTUALLY
+    ));
+    let open = json!({"delivered": {"boolean": false}, "attempts": {"integer": "0"}});
+    let done = json!({"delivered": {"boolean": true}, "attempts": {"integer": "1"}});
+    let world = World::symmetric_with_initials(
+        &model,
+        &["m", "n"],
+        &[
+            json!({"objects": {"m": done, "n": open}}),
+            json!({"objects": {"m": open, "n": done}}),
+        ],
+    );
+    let subject = world.subject();
+    let system = ModelSystem::new(subject.simulation).expect("the checked Link model admits");
+    let claim = world.claim("E");
+    let item = claim_identity(claim).expect("the on-each identity is canonical");
+    let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
+        &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+        system.meter_limits(),
+    );
+    let outcome = fsl_analyze::analyze::on_each_outcome(
+        &system,
+        claim,
+        &item,
+        limits,
+        fsl_analyze::exact_probabilistic::ExactProbLimits::default().max_witness_paths,
+        &Cancel::new(),
+        &filament_exact::WorkScope::new(limits.accounting),
+    )
+    .expect("the checked on-each claim settles");
+    let fsl_analyze::analyze::OnEach::Fails { evidence } = outcome else {
+        panic!("both messages fail from one initial state");
+    };
+    // `m` is the hand-derived first key; it is not read from the system's
+    // own instance listing.
+    assert_eq!(
+        evidence
+            .instance
+            .as_ref()
+            .expect("an on-each counterexample names an instance")
+            .object()
+            .as_str(),
+        "m"
+    );
+}

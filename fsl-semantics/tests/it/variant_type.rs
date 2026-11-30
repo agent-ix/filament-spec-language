@@ -12,6 +12,7 @@
 //! `MemberPath`; the reader names it in each refusal's detail until then.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::EffectiveId;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
@@ -20,7 +21,7 @@ use fsl_semantics::check::AssemblyCause;
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
 use fsl_semantics::model::admitted::{AdmittedPackage, DeclarationKind};
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, EnumRecord, ValueTypeRef, VariantRecord,
+    DomainPackage, DomainPackageRecord, EnumRecord, ValueTypeRef, VariantRecord,
 };
 use fsl_semantics::model::intake::{admit, meaning, package_input, read_domain_package};
 use fsl_semantics::model::key::{EffectiveDeclarationPreimage, RULE_QUALIFY};

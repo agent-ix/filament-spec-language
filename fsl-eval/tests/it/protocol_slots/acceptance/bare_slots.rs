@@ -1842,7 +1842,7 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
         }
     }
     // (d) A model the package does not select.
-    let unselected = fsl_semantics::model::domain_package::DomainPackageRef {
+    let unselected = filament_checked::model::domain_package::DomainPackageRef {
         identity: "other/model".to_owned(),
     };
     let on_source = source_view.admit_protocol_observation(

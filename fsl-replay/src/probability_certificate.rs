@@ -691,6 +691,16 @@ pub enum ExactProbabilityGraphError {
     InvalidDigitalKey,
     /// The model has no single initial state; this slice checks exactly one.
     UnsupportedInitial,
+    /// [`claim_binding`] over a subject with an empty `initial` list: the
+    /// instancing outcome, not an unsupported binding (FR-201 "Instancing
+    /// outcomes").
+    NoInitialState,
+    /// [`claim_binding`] over a subject with an initial state and no admitted
+    /// instance: the instancing outcome, not an unsupported binding.
+    NoInstance,
+    /// Records of the subject type one key as two object types:
+    /// `invalid_runtime_input/conflicting-identity`, a refusal.
+    ConflictingIdentity,
     /// The subject's `over` universe is unbounded: the claim requires a bound.
     RequiresBound,
     /// Classifying the subject's extent reached its node-count stage limit.
@@ -1337,6 +1347,10 @@ pub(crate) fn check_claim_exact_reachability(
         return Err(ExactProbabilityGraphError::ClaimNotBound);
     }
     let claim = bind_claim(claims, item, cancel)?;
+    // The instancing outcomes come before the claim form is admitted.
+    if let Some(outcome) = instancing_outcome(system, claim)? {
+        return Ok(outcome);
+    }
     let ProbForm::Reach {
         bound,
         target: ReachTarget::Eventually(predicate),
@@ -1425,13 +1439,16 @@ pub struct ClaimBinding {
 ///
 /// # Errors
 ///
+/// [`ExactProbabilityGraphError::NoInitialState`] or
+/// [`ExactProbabilityGraphError::NoInstance`] for the instancing outcomes;
 /// [`ExactProbabilityGraphError::UnsupportedBinding`] when the parameter is
-/// not an object reference or has no instance or several (this slice checks
-/// one); [`ExactProbabilityGraphError::RequiresBound`] and
+/// not an object reference or has several instances (this slice checks one);
+/// [`ExactProbabilityGraphError::ConflictingIdentity`],
+/// [`ExactProbabilityGraphError::RequiresBound`] and
 /// [`ExactProbabilityGraphError::ExtentLimit`] when the universe is unbounded or
 /// its classification reached its limit; [`ExactProbabilityGraphError::ExpansionRefused`]
 /// when the subject cannot otherwise enumerate or reference them.
-#[implements("FR-125-AC-9")]
+#[implements("FR-125-AC-9", "FR-203-AC-35")]
 pub fn claim_binding(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -1448,9 +1465,11 @@ pub fn claim_binding(
             fsl_eval::simulation::model::NoClaimInstances::NotSimulated(error) => {
                 instance_graph_error(error)
             }
-            fsl_eval::simulation::model::NoClaimInstances::NoInitialState
-            | fsl_eval::simulation::model::NoClaimInstances::NoInstance => {
-                ExactProbabilityGraphError::UnsupportedBinding
+            fsl_eval::simulation::model::NoClaimInstances::NoInitialState => {
+                ExactProbabilityGraphError::NoInitialState
+            }
+            fsl_eval::simulation::model::NoClaimInstances::NoInstance => {
+                ExactProbabilityGraphError::NoInstance
             }
         })?;
     let [instance] = instances.as_slice() else {
@@ -1476,6 +1495,9 @@ pub(crate) fn instance_graph_error(
         fsl_eval::simulation::NotSimulated::Extent(
             fsl_semantics::family::ClassifyFailure::Limit(_),
         ) => ExactProbabilityGraphError::ExtentLimit,
+        fsl_eval::simulation::NotSimulated::ConflictingIdentity(_) => {
+            ExactProbabilityGraphError::ConflictingIdentity
+        }
         _ => ExactProbabilityGraphError::ExpansionRefused,
     }
 }
@@ -1492,7 +1514,7 @@ pub(crate) fn instance_graph_error(
 /// [`ExactProbabilityGraphError::ExtentLimit`] or
 /// [`ExactProbabilityGraphError::ExpansionRefused`] when a claim's object
 /// type has no listable instance set.
-#[implements("FR-201-AC-85")]
+#[implements("FR-201-AC-85", "FR-201-AC-86", "FR-203-AC-35")]
 pub(crate) fn instancing_outcome(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -1505,6 +1527,15 @@ pub(crate) fn instancing_outcome(
     let mut no_initial = false;
     let mut no_instance = false;
     let mut typed = false;
+    // A required bound of any of the claim's types precedes every other
+    // outcome of any of them.
+    for value_type in claim.over.iter().map(|over| &over.value_type).chain(each) {
+        if let filament_exact::ValueType::Reference(object) = value_type {
+            system
+                .check_parameter_bound(object)
+                .map_err(instance_graph_error)?;
+        }
+    }
     for value_type in claim.over.iter().map(|over| &over.value_type).chain(each) {
         typed = true;
         match system.claim_instances(value_type) {
@@ -2383,7 +2414,7 @@ fn choice_values(
     let best = match objective {
         ProbabilityObjective::Minimum => each.iter().min(),
         ProbabilityObjective::Maximum => each.iter().max(),
-        ProbabilityObjective::Workload if each.len() == 1 => each.iter().next(),
+        ProbabilityObjective::Workload if each.len() == 1 => each.first(),
         ProbabilityObjective::Workload => {
             return Err(ExactProbabilityGraphError::UnsupportedClaimForm);
         }

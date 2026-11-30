@@ -1068,7 +1068,7 @@ mod selected_exact_identity_tests {
         }
         records.extend(fields);
         let mut package = DomainPackage::new(
-            crate::model::domain_package::DomainPackageRef {
+            filament_checked::model::domain_package::DomainPackageRef {
                 identity: "acme/orders".into(),
             },
             records,
@@ -1109,7 +1109,7 @@ mod selected_exact_identity_tests {
         let unit = key("ix://acme/orders/unit/second");
         let object = key("ix://acme/orders/Order");
         let mut package = DomainPackage::new(
-            crate::model::domain_package::DomainPackageRef {
+            filament_checked::model::domain_package::DomainPackageRef {
                 identity: "acme/orders".into(),
             },
             vec![
@@ -1262,7 +1262,7 @@ mod selected_exact_identity_tests {
     fn intake_mints_a_tuple_row_from_the_selected_model_record() {
         let tuple = key("ix://acme/orders/Pair");
         let package = DomainPackage::new(
-            crate::model::domain_package::DomainPackageRef {
+            filament_checked::model::domain_package::DomainPackageRef {
                 identity: "acme/orders".into(),
             },
             vec![
