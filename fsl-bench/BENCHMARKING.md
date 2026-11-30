@@ -224,6 +224,12 @@ and under `make bench-probe` (`fsl-bench-probe mc <axis> <sizes>`).
 | `mc/liveness` (`liveness`) | `ring_liveness(n, k)`: `always eventually holds(c.v = 0)` under `fair weak each step`, over the product with the property automaton | seconds per call; states and edges per second |
 | `mc/frame_candidates` (`frame_candidates`) | `wide(m, r)`: one object, one contract-free operation writing `m` fields of `Int[0, r]`, `(r+1)^m` candidates per expansion | seconds per call; edges per second |
 | `mc/observation` (`observation`) | `observation(R)`: a two-state model beside `R` unrelated object types and populations in the same domain package | seconds per call |
+
+The `mc/observation` Criterion case constructs one `ModelSystem` and its
+initial state before timing, then warms the system's first observation so the
+population catalog is admitted once. Each timed call observes that state on
+the same system. This isolates repeated observation work from model-system
+construction while keeping state completeness and extents in each observation.
 | `reach/workers` (`reach_1`, `reach_2`, `reach_4`, `reach_all`) | `protocol(b)`: `b` parallel attempts of one operation, reached under `Sc` with 1, 2, 4 and all available workers | seconds per call; states and edges per second |
 | `key/encode` (`encode`) | `keys(n, f)`: a state of `n` objects of `f` integer fields | seconds per call; key bytes |
 | `en4/sample` (`sample`) | `service(eps)`: the `Service` model, `P95` by Okamoto, indifference `eps` in ten-thousandths; 400, 120 and 48 draw about 10^3, 10^4 and 10^5 samples | seconds per call; samples per second |

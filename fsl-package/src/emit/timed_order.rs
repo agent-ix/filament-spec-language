@@ -26,6 +26,7 @@ use filament_contract_model::{
     LiteralKind, TimedModelForm,
 };
 use filament_exact::{Integer, Rational};
+use ix_trace_rs::implements;
 
 /// The deepest term a structural key follows: a key of a term nested
 /// deeper is refused rather than walked without bound.
@@ -266,6 +267,7 @@ impl<'g> Graph<'g> {
     /// node (its form, then its body), a literal by its kind and value, an
     /// aggregate by its members in order. No digest, region or literal
     /// type is read.
+    #[implements("FSpec-FR-322-AC-260", "FSpec-FR-322-AC-265")]
     fn term(
         &self,
         term: &CheckedTerm,
@@ -330,6 +332,7 @@ impl<'g> Graph<'g> {
             | CheckedTerm::ImplementationGuarantee { .. }
             | CheckedTerm::ComponentComposition { .. }
             | CheckedTerm::ExtensionForm { .. }
+            | CheckedTerm::ModelCorrespondence { .. }
             | CheckedTerm::NominalBody(_) => return Err(OrderFault::Malformed),
         }
         Ok(())
