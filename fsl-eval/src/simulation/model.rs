@@ -712,6 +712,7 @@ impl PartialEq for ModelTrace {
 }
 impl Eq for ModelTrace {}
 
+#[implements("FR-752-AC-22")]
 fn trace_view<'s, 'a>(
     system: &'s ModelSystem<'a>,
     trace: &Trace<ModelTransition, ModelFinding>,
@@ -4168,6 +4169,7 @@ pub fn sample_model(
 }
 
 #[implements("FR-752-AC-12")]
+#[implements("FR-752-AC-22")]
 pub(super) fn sample_model_with_omitted_clause(
     system: &ModelSystem<'_>,
     position_limit: u64,
@@ -4272,6 +4274,7 @@ pub(super) fn sample_model_with_omitted_clause(
 ///
 /// [`ModelShrinkError::NotCounterexample`] when the supplied trace does not
 /// satisfy `fails`; replay and model-bound failures retain their typed cause.
+#[implements("FR-752-AC-22")]
 pub fn shrink_model_trace(
     system: &ModelSystem<'_>,
     trace: &ModelTrace,
@@ -4280,6 +4283,7 @@ pub fn shrink_model_trace(
     shrink_model_trace_with_omitted_clause(system, trace, None, fails)
 }
 
+#[implements("FR-752-AC-22")]
 pub(super) fn shrink_model_trace_with_omitted_clause(
     system: &ModelSystem<'_>,
     trace: &ModelTrace,
@@ -4412,6 +4416,7 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
 /// Rebuild a candidate from enabled transitions, recomputing canonical keys,
 /// findings, effects and its terminal reason. An unavailable transition makes
 /// the candidate invalid rather than an error in the shrink run.
+#[implements("FR-752-AC-22")]
 fn rebuild_model_trace(
     system: &ModelSystem<'_>,
     initial_key: &crate::simulation::StateKey,

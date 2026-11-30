@@ -369,6 +369,7 @@ fn undefined_cause_record(
 
 /// The FR-331 cause of a record, `None` for a cause FR-190 states as a
 /// diagnostic instead.
+#[implements("FR-752-AC-22")]
 fn cause_record(
     cause: &fsl_eval::simulation::model::ModelBasedTestCause,
 ) -> Option<wire::model_based_test_result::Cause> {

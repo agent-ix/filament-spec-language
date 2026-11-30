@@ -2564,6 +2564,7 @@ fn run_model_based_contract_clause(
     "FR-752-AC-19",
     "FR-752-AC-20"
 )]
+#[implements("FR-752-AC-22")]
 fn run_model_based_with_oracle<F>(
     system: &ModelSystem<'_>,
     clause: &str,
@@ -2999,6 +3000,7 @@ fn record_partition(
     }
 }
 
+#[implements("FR-752-AC-22")]
 fn cover_trace_partitions(
     system: &ModelSystem<'_>,
     trace: &ModelTrace,
@@ -3079,6 +3081,7 @@ fn cover_trace_partitions(
     Ok(())
 }
 
+#[implements("FR-752-AC-22")]
 fn add_trace_checks(
     system: &ModelSystem<'_>,
     clause: &str,
@@ -3162,6 +3165,7 @@ fn add_trace_checks(
 }
 
 #[implements("FR-752-AC-20", "FSpec-FR-485-AC-4")]
+#[implements("FR-752-AC-22")]
 fn contract_result(
     system: &ModelSystem<'_>,
     clause: &ContractClause,
@@ -3861,6 +3865,7 @@ enum PathSearch {
     Undetermined(ModelStoppedBy),
 }
 
+#[implements("FR-752-AC-22")]
 fn first_partition_attempt(
     system: &ModelSystem<'_>,
     clause: &NodeKey,
@@ -3912,6 +3917,7 @@ type PartitionAttempt<'a> =
     clippy::too_many_arguments,
     reason = "these are the search inputs and the run stops"
 )]
+#[implements("FR-752-AC-22")]
 fn shortest_partition_path(
     system: &ModelSystem<'_>,
     clause: &NodeKey,
@@ -4141,6 +4147,7 @@ fn shortest_partition_path(
     Ok(PathSearch::Unreachable { bounds })
 }
 
+#[implements("FR-752-AC-22")]
 fn directed_initial(state: &ModelSimState, max_states: usize) -> super::TraceInitial {
     super::TraceInitial {
         root: Some(std::sync::Arc::new(state.clone())),
@@ -4149,6 +4156,7 @@ fn directed_initial(state: &ModelSimState, max_states: usize) -> super::TraceIni
     }
 }
 
+#[implements("FR-752-AC-22")]
 fn ordered_initial_states(
     system: &ModelSystem<'_>,
     max_states: usize,
@@ -4169,6 +4177,7 @@ fn ordered_initial_states(
         .map_err(ModelBasedTestError::Key)
 }
 
+#[implements("FR-752-AC-22")]
 fn initial_limit(error: &ModelBasedTestError) -> Option<ModelStoppedBy> {
     match error {
         ModelBasedTestError::InitialStates(crate::simulation::InitialStateRefusal::OverBudget(
@@ -4180,6 +4189,7 @@ fn initial_limit(error: &ModelBasedTestError) -> Option<ModelStoppedBy> {
     }
 }
 
+#[implements("FR-752-AC-22")]
 fn build_partition_trace(
     system: &ModelSystem<'_>,
     clause: &NodeKey,
@@ -4442,6 +4452,7 @@ fn partition_native_value(
     Some(Value::Integer(partition.value.clone()))
 }
 
+#[implements("FR-752-AC-22")]
 fn invariant_result(
     system: &ModelSystem<'_>,
     trace: &ModelTrace,
@@ -4511,6 +4522,7 @@ fn invariant_result(
 
 /// The index of `trace`'s initial state in the subject's ordered initial
 /// states (FSpec FR-364 `initial_state`).
+#[implements("FR-752-AC-22")]
 fn initial_state_index(
     system: &ModelSystem<'_>,
     trace: &ModelTrace,
@@ -4533,6 +4545,7 @@ fn initial_state_index(
 /// for a `truncated` trace, as a prefix of an unknown continuation, which
 /// fails only when every continuation violates the clause.
 #[implements("FR-752-AC-18", "FR-752-AC-19")]
+#[implements("FR-752-AC-22")]
 fn temporal_result(
     system: &ModelSystem<'_>,
     node: &TemporalClauseNode,
@@ -4926,6 +4939,7 @@ fn stopped_short(trace: &ModelTrace, max_trace_length: usize) -> bool {
 /// state is noted in `stops`. The sampler records only a stop's catalog
 /// code, so the trace's final state is expanded again to read the limit.
 #[implements("FR-752-AC-13", "FR-752-AC-18", "FR-752-AC-19")]
+#[implements("FR-752-AC-22")]
 fn sampled_truncation(
     system: &ModelSystem<'_>,
     trace: &ModelTrace,
@@ -4990,6 +5004,7 @@ type OperationReachability = (
     Option<ExpansionStop>,
 );
 
+#[implements("FR-752-AC-22")]
 fn operation_reachability(
     system: &ModelSystem<'_>,
     max_depth: usize,
@@ -5191,6 +5206,7 @@ fn operation_reachability(
 /// an application, with that application's transition identity. When the
 /// exploration limits stop that search before a cut the run's sampled traces
 /// met, `first` is the shortest prefix of those traces to a cut.
+#[implements("FR-752-AC-22")]
 fn first_value_bound_cut(
     system: &ModelSystem<'_>,
     max_depth: usize,
@@ -5322,6 +5338,7 @@ struct SampledCases<'a> {
 
 /// The shortest prefix of a sampled trace to a state whose expansion cuts an
 /// application, the earliest case among equals.
+#[implements("FR-752-AC-22")]
 fn first_sampled_cut(
     system: &ModelSystem<'_>,
     max_depth: usize,
@@ -5383,6 +5400,7 @@ fn first_sampled_cut(
     Ok(found)
 }
 
+#[implements("FR-752-AC-22")]
 fn replayed_invocation_prefix(
     system: &ModelSystem<'_>,
     initial: &crate::simulation::StateKey,
