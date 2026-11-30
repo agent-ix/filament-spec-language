@@ -17,7 +17,6 @@
 //! `refuted` records of FR-181-AC-1 to AC-6) are not built, so no test below
 //! claims them. Remaining work: QSL-964.
 
-use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, CancelCause, Meter, Undefined};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -37,6 +36,7 @@ use fsl_replay::{
     ReachedLimit, ResultLabel, RunEnd, SettlementBasis, StateGraphMethod, TerminalValue,
     WitnessSource,
 };
+use filament_checked::model::temporal::FormulaNodeId;
 use fsl_semantics::check::HyperForm;
 use ix_trace_rs::trace;
 use std::cell::RefCell;
