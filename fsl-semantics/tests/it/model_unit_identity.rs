@@ -62,16 +62,16 @@ fn key(view: &EffectiveView, name: &str) -> DeclarationKey {
         .clone()
 }
 
-fn entry<'a>(view: &'a EffectiveView, owner: &str, original: &str) -> &'a ViewEntry {
+fn entry(view: &EffectiveView, owner: &str, original: &str) -> ViewEntry {
     let owner = &view.type_identities()[&key(view, owner)];
     let original = key(view, original);
     view.declarations()
         .iter()
         .find(|entry| {
-            entry.preimage.owner_effective_type.as_ref() == Some(owner)
-                && entry.preimage.original == original
+            entry.owner_effective_type().as_ref() == Some(owner) && *entry.original() == original
         })
         .expect("the owner/original correspondence exists")
+        .to_entry()
 }
 
 #[test]
@@ -82,7 +82,7 @@ fn inherited_source_member_keeps_original_and_changes_effective_owner() {
     let child = entry(&view, "Child", "Base/field");
     assert_eq!(base.preimage.original, child.preimage.original);
     assert_ne!(base.effective_id, child.effective_id);
-    for member in [base, child] {
+    for member in [&base, &child] {
         assert_eq!(
             member.effective_id,
             effective_id_of(
@@ -110,14 +110,10 @@ fn inherited_source_member_keeps_original_and_changes_effective_owner() {
         node: format!("ix://example/identity/{name}"),
     });
     assert_eq!(originals, expected.iter().collect());
-    let referenced: BTreeSet<_> = view
-        .declarations()
-        .iter()
-        .map(|e| &e.preimage.original)
-        .collect();
+    let referenced: BTreeSet<_> = view.declarations().iter().map(|e| e.original()).collect();
     assert_eq!(referenced, originals);
     for entry in view.declarations() {
-        for fact in &entry.preimage.derivation {
+        for fact in &entry.derivation() {
             assert!(fact.inputs.iter().all(|input| originals.contains(input)));
         }
     }
@@ -259,7 +255,7 @@ fn source_diamond_retains_two_direct_facts_and_both_expanded_paths() {
     assert_eq!(
         view.declarations()
             .iter()
-            .filter(|e| e.effective_id == join.effective_id)
+            .filter(|e| e.effective_id() == join.effective_id)
             .count(),
         1
     );

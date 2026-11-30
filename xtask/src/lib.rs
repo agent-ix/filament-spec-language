@@ -31,6 +31,7 @@ pub mod qualification;
 pub use qualification::backend_agreement;
 pub mod qualify;
 pub mod refinement;
+pub mod release;
 pub mod route_lint;
 pub mod seam_probe;
 pub mod string_edge;

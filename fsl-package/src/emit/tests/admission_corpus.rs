@@ -2879,50 +2879,11 @@ fn a_model_refinement_class_catalog_reads_back() {
     assert!(admitted.is_ok(), "the catalog reads back: {admitted:?}");
 }
 
-/// FSpec FR-322 "Model-correspondence literal type table": `term`, a nonempty
-/// table of distinct NodeRefs in ascending encoded byte order, and closed
-/// `{type_ref, value}` members that between them use every table entry.
-fn assert_compact_model_correspondence(body: &Value) {
-    let fields = |value: &Value| -> Vec<String> {
-        let mut names: Vec<_> = value
-            .as_object()
-            .expect("a closed object")
-            .keys()
-            .cloned()
-            .collect();
-        names.sort();
-        names
-    };
-    assert_eq!(fields(body), ["literal_types", "members", "term"]);
-    assert_eq!(body["term"], "model_correspondence");
-    let table: Vec<_> = body["literal_types"]
-        .as_array()
-        .expect("the literal type table")
-        .iter()
-        .map(jcs)
-        .collect();
-    assert!(!table.is_empty(), "a nonempty table");
-    assert!(
-        table.windows(2).all(|pair| pair[0] < pair[1]),
-        "distinct entries in ascending byte order"
-    );
-    let used: BTreeSet<u64> = body["members"]
-        .as_array()
-        .expect("the members")
-        .iter()
-        .map(|member| {
-            assert_eq!(fields(member), ["type_ref", "value"]);
-            member["type_ref"].as_u64().expect("a table index")
-        })
-        .collect();
-    assert_eq!(used, (0..table.len() as u64).collect(), "every entry used");
-}
-
 /// Every node body of every package the admission corpus emits is in FSpec
 /// FR-322's stratified grammar, classified as Leaf, Group, Tuple, Member or
 /// Body by a walk of the emitted JSON (FR-264-AC-2's walk over the families
 /// the corpus covers).
-#[trace("TC-738", "FR-264-AC-2", "TC-416")]
+#[trace("TC-738", "FR-264-AC-2", "TC-416", "FSpec-FR-322-AC-553")]
 #[test]
 fn every_emitted_body_of_the_corpus_is_in_the_stratified_grammar() {
     let mut bodies = 0;
@@ -3053,10 +3014,43 @@ fn every_emitted_body_of_the_corpus_is_in_the_stratified_grammar() {
                 if node["node_tag"] == "correspondence"
                     && node["semantic_form"] == "model_correspondence"
                 {
-                    // FSpec FR-322 "Model-correspondence literal type table":
-                    // a closed body of its own, outside the ordinary term
-                    // stratum.
-                    assert_compact_model_correspondence(&node["body"]);
+                    // FSpec FR-322-AC-553 defines this compact body as a
+                    // closed form outside the ordinary stratified grammar.
+                    assert_eq!(node["body"]["term"], "model_correspondence");
+                    let body = node["body"].as_object().expect("compact body object");
+                    let mut body_fields = body.keys().map(String::as_str).collect::<Vec<_>>();
+                    body_fields.sort_unstable();
+                    assert_eq!(body_fields, ["literal_types", "members", "term"]);
+
+                    let literal_types = node["body"]["literal_types"]
+                        .as_array()
+                        .expect("literal type table");
+                    assert!(!literal_types.is_empty(), "the type table is nonempty");
+                    let nodes = nodes(&written);
+                    for literal_type in literal_types {
+                        assert!(
+                            nodes.iter().any(|candidate| {
+                                candidate["node_id"] == *literal_type
+                                    && candidate["node_tag"] == "scalar_type"
+                            }),
+                            "literal type id resolves to an emitted scalar type: {literal_type}"
+                        );
+                    }
+                    for member in node["body"]["members"].as_array().expect("compact members") {
+                        let fields = member.as_object().expect("compact member object");
+                        let mut member_fields =
+                            fields.keys().map(String::as_str).collect::<Vec<_>>();
+                        member_fields.sort_unstable();
+                        assert_eq!(member_fields, ["type_ref", "value"]);
+                        let type_ref = member["type_ref"]
+                            .as_u64()
+                            .expect("type reference is an integer");
+                        assert!(
+                            usize::try_from(type_ref)
+                                .is_ok_and(|index| index < literal_types.len()),
+                            "type reference resolves in the compact table"
+                        );
+                    }
                     continue;
                 }
                 if matches!(

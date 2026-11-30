@@ -1224,13 +1224,12 @@ impl AdmittedModel {
             supertypes: view
                 .declarations()
                 .iter()
-                .filter(|entry| entry.preimage.owner_effective_type.is_none())
+                .filter(|entry| entry.is_type())
                 .map(|entry| {
                     (
-                        entry.preimage.original.clone(),
+                        entry.original().clone(),
                         entry
-                            .preimage
-                            .derivation
+                            .derivation()
                             .iter()
                             .filter(|fact| fact.rule == crate::model::key::RULE_INHERIT)
                             .filter_map(|fact| fact.inputs.iter().last().cloned())
