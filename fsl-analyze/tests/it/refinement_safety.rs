@@ -85,13 +85,16 @@ fn operations(counterexample: &TemporalCounterexample) -> Vec<String> {
 #[trace("TC-547", "FR-142-AC-1", "FR-101-AC-20")]
 #[test]
 fn the_compare_and_set_counter_holds_under_constant_hash() {
-    let SafetyOutcome::Holds { stats, .. } = with_seen_set_probe(
+    let baseline = run(&World::new(&cas_refines_counter()));
+    let colliding = with_seen_set_probe(
         SeenSetProbe {
             hash: Some(|_| 0),
             ..SeenSetProbe::default()
         },
         || run(&World::new(&cas_refines_counter())),
-    ) else {
+    );
+    assert_eq!(colliding, baseline);
+    let SafetyOutcome::Holds { stats, .. } = colliding else {
         panic!("the refinement holds");
     };
     assert_eq!(stats.product_states, 28);

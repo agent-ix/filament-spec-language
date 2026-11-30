@@ -2340,9 +2340,11 @@ fn one_state() -> ModelCheckLimits {
 fn check_model_keeps_distinct_product_keys_under_constant_hash() {
     let world = two_state_world();
     let both = || universes(&[("P1", &["l", "s"])]);
+    let baseline = world.run("Thing", both(), true).expect("baseline checked");
     let before = fsl_analyze::model_check::keyed_initial_states();
     let held = with_constant_seen_hash(|| world.run("Thing", both(), true))
         .expect("checked under forced hash collisions");
+    assert_eq!(held, baseline);
     assert!(matches!(held, ModelCheckOutcome::Holds { .. }), "{held:?}");
     assert_eq!(fsl_analyze::model_check::keyed_initial_states() - before, 2);
     let before = fsl_analyze::model_check::keyed_initial_states();
@@ -2392,14 +2394,16 @@ fn check_model_keeps_distinct_product_keys_under_constant_hash() {
 #[test]
 fn state_graph_keeps_distinct_initial_keys_under_constant_hash() {
     let world = two_state_world();
-    let run = with_constant_seen_hash(|| {
+    let explore = || {
         world.reach_run(
             "Thing",
             universes(&[("P1", &["l", "s"])]),
             ModelCheckLimits::default(),
         )
-    })
-    .expect("two distinct initial keys fit");
+    };
+    let baseline = explore().expect("baseline has two distinct initial keys");
+    let run = with_constant_seen_hash(explore).expect("two distinct keys fit under collisions");
+    assert_eq!(run, baseline);
     assert_eq!(run.graph.initial().len(), 2);
 }
 

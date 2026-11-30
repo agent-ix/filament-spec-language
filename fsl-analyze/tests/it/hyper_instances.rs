@@ -216,27 +216,26 @@ fn the_single_existential_instances_are_the_admitted_keys_under_constant_hash() 
         let both = || universes(&[("pets", &["l", "m"])]);
         let system = ModelSystem::new(held.subject(&package, both()).simulation).expect("admitted");
         let letters = CheckedHyperLetters::new(&package, clause, vec![&system]).expect("letters");
+        let request = || SingleExistentialRequest {
+            clause,
+            subject: held.subject(&package, both()),
+            letters: &letters,
+            limits: ModelCheckLimits::default(),
+            max_depth: None,
+            seed: None,
+            meter: UNLIMITED,
+        };
+        let baseline = check_single_existential(request(), &Cancel::new())
+            .expect("the baseline run is not refused");
         let run = with_seen_set_probe(
             SeenSetProbe {
                 hash: Some(|_| 0),
                 ..SeenSetProbe::default()
             },
-            || {
-                check_single_existential(
-                    SingleExistentialRequest {
-                        clause,
-                        subject: held.subject(&package, both()),
-                        letters: &letters,
-                        limits: ModelCheckLimits::default(),
-                        max_depth: None,
-                        seed: None,
-                        meter: UNLIMITED,
-                    },
-                    &Cancel::new(),
-                )
-            },
+            || check_single_existential(request(), &Cancel::new()),
         )
         .expect("the run is not refused under forced collisions");
+        assert_eq!(run, baseline);
         let [decided] = run.instances.as_slice() else {
             panic!("one instance: {:?}", run.instances.len());
         };

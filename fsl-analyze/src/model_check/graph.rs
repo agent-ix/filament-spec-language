@@ -870,32 +870,35 @@ mod worker_capacity_tests {
     #[trace("TC-1417", "FR-101-AC-20")]
     #[test]
     fn retained_graph_keeps_distinct_keys_under_constant_hash() {
+        let explore = || {
+            retain_reduced_with_key(
+                &Branching,
+                &SymmetryGroup::default(),
+                None,
+                RetainConfig {
+                    limits: Limits::default(),
+                    identity: IdentityLimits::default(),
+                    max_depth: None,
+                },
+                1,
+                RetainHooks::<Branching, _, _, _, _>::new(
+                    |_: &Branching, _: &[u8], _: usize| {},
+                    || false,
+                    |state: &u8| encode(state, IdentityLimits::default()),
+                    |_: &u8, _: usize| Ok(()),
+                ),
+            )
+        };
+        let baseline = explore().expect("the baseline graph is encodable");
         let exploration = with_seen_set_probe(
             SeenSetProbe {
                 hash: Some(|_| 0),
                 ..SeenSetProbe::default()
             },
-            || {
-                retain_reduced_with_key(
-                    &Branching,
-                    &SymmetryGroup::default(),
-                    None,
-                    RetainConfig {
-                        limits: Limits::default(),
-                        identity: IdentityLimits::default(),
-                        max_depth: None,
-                    },
-                    1,
-                    RetainHooks::<Branching, _, _, _, _>::new(
-                        |_: &Branching, _: &[u8], _: usize| {},
-                        || false,
-                        |state: &u8| encode(state, IdentityLimits::default()),
-                        |_: &u8, _: usize| Ok(()),
-                    ),
-                )
-            },
+            explore,
         )
-        .expect("the branching graph is encodable");
+        .expect("the branching graph is encodable under forced collisions");
+        assert_eq!(exploration, baseline);
         assert_eq!(exploration.graph.states().len(), 3);
         assert_eq!(exploration.graph.edges().len(), 2);
     }

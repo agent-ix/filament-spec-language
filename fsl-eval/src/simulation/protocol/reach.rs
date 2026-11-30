@@ -478,7 +478,14 @@ mod tests {
     #[trace("TC-1417", "FR-101-AC-20")]
     #[test]
     fn protocol_reach_keeps_distinct_states_under_constant_hash() {
-        let (nodes, _) = with_seen_set_probe(
+        let baseline = search(
+            initial(),
+            |state: &u64| successors(*state),
+            workers(4),
+            STATES as usize,
+        )
+        .expect("the baseline reaches every protocol state");
+        let colliding = with_seen_set_probe(
             SeenSetProbe {
                 hash: Some(|_| 0),
                 ..SeenSetProbe::default()
@@ -493,7 +500,23 @@ mod tests {
             },
         )
         .expect("all protocol states fit under the collision probe");
-        assert_eq!(nodes.len(), STATES as usize);
+        let signature = |nodes: &[Node<u64, u64>]| {
+            nodes
+                .iter()
+                .map(|node| {
+                    (
+                        node.state,
+                        node.reconstruction,
+                        node.key.clone(),
+                        node.steps.clone(),
+                        node.parent,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(signature(&colliding.0), signature(&baseline.0));
+        assert_eq!(colliding.1, baseline.1);
+        assert_eq!(colliding.0.len(), STATES as usize);
     }
 
     /// `state`'s successors in admission order, each transition named by
