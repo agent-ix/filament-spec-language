@@ -146,11 +146,14 @@ pub(super) fn check(
             route,
             scale,
             None,
+            None,
             limits,
             cancel,
             &mut meter,
             &mut storage,
-        )?;
+        )?
+        // Only a witness induces no chain.
+        .ok_or(ProbabilityDocumentError::Malformed)?;
         if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut checked {
             accepted.document = Some(bytes.into());
         }
@@ -2435,7 +2438,7 @@ enum Watch<'a> {
     /// An unbounded `until`, read at every position and never closed.
     Until(&'a fsl_semantics::check::CheckedPredicate),
     /// A time-window measure (FR-204 "Time-window measures"), read only on
-    /// the digital route under a workload.
+    /// the digital route.
     Window(&'a window::WindowWatch<'a>),
 }
 
@@ -2966,11 +2969,12 @@ fn enumerate_digital_deadline(
                 )?;
                 continue;
             }
-            let (value, _) = window::locked_value(keyed)?;
+            // The value may be undefined (a window of total weight 0 at its
+            // end), which refuses the item only if this state is locked.
             window
                 .open
                 .borrow_mut()
-                .insert(key.clone(), window::Payoff::Value(value));
+                .insert(key.clone(), window::open_payoff(keyed));
         }
         if matches!(
             current.phase,
@@ -3054,7 +3058,7 @@ fn enumerate_digital_deadline(
             | Phase::Window(_) => {}
         }
         if !current.tied.is_empty() {
-            let (choices, admitted_edges) = digital_tie_choices(
+            let (picks, admitted_edges) = digital_tie_choices(
                 system,
                 timed,
                 claim,
@@ -3072,8 +3076,16 @@ fn enumerate_digital_deadline(
                 &mut pending,
             )?;
             edges = edges.saturating_add(admitted_edges);
-            if choices.is_empty() {
+            if picks.is_empty() {
                 return Err(ProbabilityDocumentError::Malformed);
+            }
+            let (identities, choices): (Vec<_>, Vec<_>) = picks.into_iter().unzip();
+            if matches!(watch, Watch::Window(_)) {
+                let actions = identities
+                    .iter()
+                    .map(|identity| identity_action(system, identity).map(|action| vec![action]))
+                    .collect::<Result<Vec<_>, _>>()?;
+                scheduler_actions.insert(key.clone(), actions);
             }
             insert_checker_state(
                 key,
@@ -3247,6 +3259,8 @@ fn enumerate_digital_deadline(
             .filter(|draws| draws.as_ref().is_some_and(|draws| !draws.is_empty()))
             .count();
         let mut race = None;
+        // The identity that names the race's one choice: its first racer.
+        let mut first_racer = None;
         let mut given_choices = Vec::with_capacity(actions.len());
         if racing > 1 {
             let racers: Vec<_> = actions
@@ -3277,6 +3291,7 @@ fn enumerate_digital_deadline(
                 &mut pending,
             )?;
             edges = edges.saturating_add(admitted_edges);
+            first_racer = racers.first().map(|(identity, _)| identity.clone());
             race = Some(choice);
             given_choices.extend(
                 given_draws
@@ -3316,14 +3331,17 @@ fn enumerate_digital_deadline(
             .filter(|choice| {
                 choice
                     .as_ref()
-                    .is_some_and(|rows| rows.iter().any(|edges| !edges.is_empty()))
+                    .is_some_and(|rows| rows.iter().any(|(_, edges)| !edges.is_empty()))
             })
             .count()
             + usize::from(race.as_ref().is_some_and(|choice| !choice.is_empty()));
         let has_free_action = enabled
             .iter()
             .any(|action| discrete_delay(system, &action.identity.operation).is_none());
-        if given_actions == 0 && !has_free_action && !can_delay {
+        // A time-locked window state is valued below, from its own clock and
+        // monitor.
+        let window_state = matches!(current.phase, Phase::Window(_));
+        if given_actions == 0 && !has_free_action && !can_delay && !window_state {
             if current.phase == Phase::Active {
                 // A time-lock under a running measure has no specified reward.
                 return Err(ProbabilityDocumentError::Unsupported);
@@ -3341,11 +3359,16 @@ fn enumerate_digital_deadline(
             continue;
         }
         let mut choices = Vec::new();
-        if let Some(choice) = race.filter(|choice| !choice.is_empty()) {
+        // The action a witness names each of `choices` by.
+        let mut named = Vec::new();
+        if let (Some(identity), Some(choice)) =
+            (first_racer, race.filter(|choice| !choice.is_empty()))
+        {
+            named.push(Named::Fire(identity));
             choices.push(choice);
         }
         if given_actions == 0 {
-            for (_, choice) in digital_time_choices(
+            for (time, choice) in digital_time_choices(
                 system,
                 timed,
                 watch,
@@ -3362,6 +3385,7 @@ fn enumerate_digital_deadline(
                 &mut pending,
             )? {
                 edges = edges.saturating_add(1);
+                named.push(Named::Time(time));
                 choices.push(choice);
             }
         }
@@ -3371,8 +3395,9 @@ fn enumerate_digital_deadline(
         for (action, given_choice) in actions.into_iter().zip(given_choices) {
             charge_work(meter, cancel, 1)?;
             if let Some(rows) = given_choice {
-                for row in rows {
+                for (identity, row) in rows {
                     if !row.is_empty() {
+                        named.push(Named::Fire(identity));
                         choices.push(row);
                     }
                 }
@@ -3406,16 +3431,30 @@ fn enumerate_digital_deadline(
                 let clocks = quantized_clocks(timed_post, &caps, key_scale)?;
                 let post =
                     TimedState::new(timed_post.discrete().clone(), ClockValuation::new(clocks));
-                let (phase, elapsed) = watch.observe(
-                    system,
-                    binding,
-                    post.discrete(),
-                    current.phase.clone(),
-                    current.elapsed,
-                    deadline,
-                    true,
-                    cancel,
-                )?;
+                // A window measure weighs the step by its own reward.
+                let (phase, elapsed) = if window_state {
+                    watch.fire(
+                        system,
+                        binding,
+                        post.discrete(),
+                        current.phase.clone(),
+                        current.elapsed,
+                        deadline,
+                        &draw.rewards,
+                        cancel,
+                    )?
+                } else {
+                    watch.observe(
+                        system,
+                        binding,
+                        post.discrete(),
+                        current.phase.clone(),
+                        current.elapsed,
+                        deadline,
+                        true,
+                        cancel,
+                    )?
+                };
                 let reached_state = RegionState {
                     timed: post,
                     elapsed,
@@ -3452,6 +3491,7 @@ fn enumerate_digital_deadline(
                 charge_work(meter, cancel, 1)?;
             }
             if enabled && !choice.is_empty() {
+                named.push(Named::Fire(action.identity.clone()));
                 choices.push(choice);
             }
         }
@@ -3465,12 +3505,23 @@ fn enumerate_digital_deadline(
         if choices.is_empty() && current.phase == Phase::Active {
             return Err(ProbabilityDocumentError::Unsupported);
         }
+        let mut terminal = choices.is_empty().then(|| locked_terminal(&current.phase));
+        if let (true, Phase::Window(keyed)) = (choices.is_empty(), &current.phase) {
+            // A time-lock: no step and no delay, as under a workload.
+            let (value, accepting) = window::locked_value(keyed)?;
+            terminals.insert(key.clone(), (value, accepting));
+            terminal = Some(accepting);
+        }
+        if window_state && !choices.is_empty() {
+            let actions = named
+                .into_iter()
+                .map(|named| named.action(system).map(|action| vec![action]))
+                .collect::<Result<Vec<_>, _>>()?;
+            scheduler_actions.insert(key.clone(), actions);
+        }
         insert_checker_state(
             key,
-            CheckerState {
-                terminal: choices.is_empty().then(|| locked_terminal(&current.phase)),
-                choices,
-            },
+            CheckerState { terminal, choices },
             &mut states,
             storage,
             limits,
@@ -4923,7 +4974,7 @@ fn digital_discrete_delay_choice(
     storage: &mut u64,
     reached: &mut BTreeMap<ProbabilityProductKey, RegionState>,
     pending: &mut VecDeque<ProbabilityProductKey>,
-) -> Result<(Vec<Vec<ProbabilityEdge>>, u64), ProbabilityDocumentError> {
+) -> Result<(NamedChoices, u64), ProbabilityDocumentError> {
     if outcomes.is_empty() {
         return Ok((Vec::new(), 0));
     }
@@ -4993,7 +5044,43 @@ fn digital_discrete_delay_choice(
             }
         }
     }
-    Ok((choices.into_iter().map(|(_, edges)| edges).collect(), edges))
+    Ok((choices, edges))
+}
+
+/// Choices that each fire one identity first, with that identity.
+type NamedChoices = Vec<(
+    fsl_eval::simulation::model::ScheduledIdentity,
+    Vec<ProbabilityEdge>,
+)>;
+
+/// What a witness names a choice of the digital every-scheduler graph by.
+enum Named {
+    /// The identity the choice fires first.
+    Fire(fsl_eval::simulation::model::ScheduledIdentity),
+    /// A time-passing action.
+    Time(crate::ProductAction),
+}
+
+impl Named {
+    fn action(
+        self,
+        system: &ModelSystem<'_>,
+    ) -> Result<crate::ProductAction, ProbabilityDocumentError> {
+        match self {
+            Self::Fire(identity) => identity_action(system, &identity),
+            Self::Time(action) => Ok(action),
+        }
+    }
+}
+
+/// The `identity` action of a choice that fires `identity` first.
+fn identity_action(
+    system: &ModelSystem<'_>,
+    identity: &fsl_eval::simulation::model::ScheduledIdentity,
+) -> Result<crate::ProductAction, ProbabilityDocumentError> {
+    crate::Schedule::of(system, identity)
+        .map(crate::ProductAction::Identity)
+        .map_err(|_| ProbabilityDocumentError::Unsupported)
 }
 
 /// A given identity racing at a state, with its conditioned draws: each
@@ -5164,7 +5251,7 @@ fn digital_tie_choices(
     storage: &mut u64,
     reached: &mut BTreeMap<ProbabilityProductKey, RegionState>,
     pending: &mut VecDeque<ProbabilityProductKey>,
-) -> Result<(Vec<Vec<ProbabilityEdge>>, u64), ProbabilityDocumentError> {
+) -> Result<(NamedChoices, u64), ProbabilityDocumentError> {
     let enabled_at = |state: &RegionState| -> Result<Vec<_>, ProbabilityDocumentError> {
         Ok(
             digital_enabled_actions(system, timed, &state.timed, claim, cancel)?
@@ -5226,7 +5313,7 @@ fn digital_tie_choices(
             edges = edges.saturating_add(1);
         }
         if !choice.is_empty() {
-            choices.push(choice);
+            choices.push((identity.clone(), choice));
         }
     }
     Ok((choices, edges))

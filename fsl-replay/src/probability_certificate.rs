@@ -1934,13 +1934,6 @@ fn component_exit_value(
 /// whose positive edges all stay in its component is no exit and is dropped;
 /// a component without an exit, and a non-terminal state without a choice,
 /// stays outside `F`.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "its caller, the every-scheduler window check, is not built yet"
-    )
-)]
 fn stops_for_every_scheduler(
     graph: &CheckerGraph,
     components: &[Vec<ProbabilityProductKey>],
@@ -2229,6 +2222,12 @@ enum TerminalOrder {
     /// with positive probability under every choice (an absorbing chain), so
     /// Bellman equality at every state pins the values on a cyclic graph too.
     Absorbing,
+    /// FR-921 item 5, over the choices a scheduler has: every end component
+    /// is valued at its best exit and every scheduler must then reach a
+    /// terminal state ([`stops_for_every_scheduler`]). Each value that is not
+    /// a terminal's stands in `ValueRelation` to the recomputed one (FSpec
+    /// FR-412's `exact`, `lower` and `upper` kinds).
+    Stopping(ValueRelation),
 }
 
 /// Check the values of an expected terminal reward on an acyclic
@@ -2261,13 +2260,49 @@ fn check_exact_terminal_rewards(
             return Ok(ExactProbabilityCertificateCheck::Rejected(rejection));
         }
     };
-    if order == TerminalOrder::Topological {
-        topological_order(graph, cancel)?;
+    let mut components = Vec::new();
+    let relation = match order {
+        TerminalOrder::Topological => {
+            topological_order(graph, cancel)?;
+            ValueRelation::Exact
+        }
+        TerminalOrder::Absorbing => ValueRelation::Exact,
+        TerminalOrder::Stopping(relation) => {
+            components = nonprogressive_end_components(graph, cancel, None)?;
+            if stops_for_every_scheduler(graph, &components, cancel)?.is_some() {
+                return Err(ExactProbabilityGraphError::UnsupportedClaimForm);
+            }
+            relation
+        }
+    };
+    let mut collapsed = BTreeSet::new();
+    for members in &components {
+        let actual = match component_exit_value(graph, members, &values, objective, cancel)? {
+            Ok(actual) => actual,
+            Err(key) => {
+                return Ok(rejected(ProbabilityCertificateRule::InequalityFails, key));
+            }
+        };
+        for key in members {
+            if !values
+                .get(key)
+                .is_some_and(|certified| relation.holds(certified, &actual))
+            {
+                return Ok(rejected(
+                    ProbabilityCertificateRule::InequalityFails,
+                    key.clone(),
+                ));
+            }
+            collapsed.insert(key);
+        }
     }
     let zero = rational(0);
     let one = rational(1);
     for (key, state) in &graph.states {
         poll_cancel(cancel)?;
+        if collapsed.contains(key) {
+            continue;
+        }
         let actual = if state.terminal.is_some() {
             rewards.get(key).cloned().unwrap_or_else(|| zero.clone())
         } else {
@@ -2281,8 +2316,14 @@ fn check_exact_terminal_rewards(
             best
         };
         let certified = values.get(key);
+        // A terminal keeps its reward under every relation.
+        let relation = if state.terminal.is_some() {
+            ValueRelation::Exact
+        } else {
+            relation
+        };
         let sound = match reading {
-            RewardValues::Exact => certified == Some(&actual),
+            RewardValues::Exact => certified.is_some_and(|value| relation.holds(value, &actual)),
             RewardValues::StrictUpper => certified.is_some_and(|value| *value >= actual),
         };
         if !sound {
@@ -2320,7 +2361,7 @@ fn check_exact_terminal_rewards(
             },
         ))
     };
-    if meets_bound {
+    if meets_bound || !relation.tests_threshold() {
         return accepted(initial);
     }
     let at_threshold = matches!(bound, Bound::AtLeast(t) | Bound::AtMost(t) if t == initial);
