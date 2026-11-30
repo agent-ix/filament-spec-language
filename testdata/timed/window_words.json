@@ -191,7 +191,7 @@
       "optimization": "minimum",
       "limit": 100000,
       "expect": {"value": 0, "layer": 0, "stop": "a"},
-      "derivation": "Retx's x is reset at the delivery at 1 (cap 3: constants 1 and 2). Delays alone take the eventually obligation started at 0 (elapsed 1) past 2 with no stutter, so the reject residual is in L_0 (FR-196-AC-19)."
+      "derivation": "Retx's x is reset at the delivery at 1 (cap 3: constants 1 and 2). Delays alone take the eventually obligation started at 0 (elapsed 1) past 2 with no stutter, so the reject residual is in L_0 (FR-196-AC-19). No count is stated: item 6's count of this search is not derived by hand (AC-19 takes its N from an instrumented run)."
     },
     {
       "name": "FR-196-AC-19 maximum",
@@ -203,7 +203,7 @@
       "optimization": "maximum",
       "limit": 100000,
       "expect": {"value": 1, "layer": 5, "stop": "a"},
-      "derivation": "The obligations need positions at 2 (from 0) and 3 (from the delivery at 1); every stutter at t <= 4 starts one needing a position at t + 2. Stutters at 2, 3, 4, 5 and 6 meet all, and no set of fewer does: a stutter at 2 needs one at 4, which needs one at 6, and one at 3 needs one at 5. So accept is first reached with 5 stutters (FR-196-AC-19)."
+      "derivation": "The obligations need positions at 2 (from 0) and 3 (from the delivery at 1); every stutter at t <= 4 starts one needing a position at t + 2. Stutters at 2, 3, 4, 5 and 6 meet all, and no set of fewer does: a stutter at 2 needs one at 4, which needs one at 6, and one at 3 needs one at 5. So accept is first reached with 5 stutters (FR-196-AC-19). No count is stated: item 6's count of this search is not derived by hand (AC-19 takes its N from an instrumented run)."
     },
     {
       "name": "in F, the target in L_1",

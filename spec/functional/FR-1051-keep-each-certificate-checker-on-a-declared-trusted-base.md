@@ -573,10 +573,11 @@ the removal of P-2's timed items, of P-6's and P-12's post-spec growth
 the timed-product checker reads nested windows with its own FR-196 window
 monitor (QSL-3324); the
 locked-run mapping of B-10 is on main (QSL-3494, FSL PR #4079); the simulation checker's `dyn` refinement request fields are already
-removed (QSL-3551 for the source route, QSL-3625 for the package route). The corpus holds six seeds; seeds QSL-3324 and QSL-3445 commit after
-the producer fixes they need (the window monitor and QSL-3445), or land as expected-fail
-with the ticket named, and QSL-3468 has no seed unless one is added (the
-reason is recorded in QSL-3550).
+removed (QSL-3551 for the source route, QSL-3625 for the package route). The corpus holds six seeds. Seed QSL-3324 is
+committed with the window monitor it needs; seed QSL-3445 commits after the
+producer fix it needs, or lands as expected-fail with the ticket named, and
+QSL-3468 has no seed unless one is added (the reason is recorded in
+QSL-3550).
 
 ## Dependencies
 

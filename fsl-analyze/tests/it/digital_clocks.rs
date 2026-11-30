@@ -1960,6 +1960,47 @@ fn a_bounded_nested_punctual_claim_settles_an_exact_verdict() {
     );
 }
 
+/// FR-498-AC-8: the minimum of `always[0 ms, 4 ms] eventually[2 ms, 2 ms]
+/// holds(c.late)` over `Retx` is 0, so `>= 0.9` is false. A certificate whose
+/// rows are the checker's own except the initial key, stating `9/10` (the
+/// minimum when the state is read at every instant), is rejected
+/// `InequalityFails` at the initial key.
+#[trace("TC-1288", "FR-498-AC-8")]
+#[test]
+fn the_every_instant_minimum_of_nine_tenths_is_rejected_at_the_initial_key() {
+    let claim = "probabilistic Nested using ev on M over (c: M::Call) under every scheduler \
+                 on origin { probability >= 0.9 \
+                 [ always[0 ms, 4 ms] eventually[2 ms, 2 ms] holds(c.late) ] }\n";
+    let world = retx(GUARD, true, "", claim);
+    let forged = std::cell::RefCell::new(Vec::new());
+    let tamper = |certificate: &mut fsl_replay::ExactProbabilityCertificate| {
+        for entry in &mut certificate.values {
+            if timed_world::is_window_origin(entry.state.as_bytes()) {
+                assert_eq!(entry.value, ratio(0, 1), "the true minimum is 0");
+                entry.value = ratio(9, 10);
+                forged.borrow_mut().push(entry.state.clone());
+            }
+        }
+    };
+    let record = settle_trio(&world, "Nested", Some(&tamper));
+    let forged = forged.borrow();
+    let [initial] = forged.as_slice() else {
+        panic!("one initial row: {forged:?}");
+    };
+    let terminal = record.terminal().expect("the claim settles");
+    let fsl_replay::TerminalValue::Inconclusive(
+        fsl_replay::InconclusiveCause::CertificateRejected { rule, at },
+    ) = terminal.value()
+    else {
+        panic!("the certificate is rejected: {:?}", terminal.value());
+    };
+    assert_eq!(*rule, fsl_replay::CertificateRule::InequalityFails);
+    assert_eq!(
+        *at,
+        fsl_replay::CertificateLocus::ProbabilityProductState(initial.clone())
+    );
+}
+
 /// `Trio` of FR-204's worked example over the timed fixture's `Call`: its
 /// `phase` 0 is `Idle` and 1 `Done`, and the flags `a`, `b` and `c` are the
 /// fixture's `inflight`, `late` and `retried`. `A`, `B` and `C` are each
@@ -2888,7 +2929,8 @@ fn a_window_monitor_counts_its_obligation_clocks() {
 #[test]
 fn a_window_product_keys_the_residual_and_enters_its_tail_in_one_move() {
     let formula = "always[0 ms, 4 ms] eventually[2 ms, 2 ms] holds(c.late)";
-    let claims = every_window("Low", ">= 0.99", formula) + &every_window("High", "<= 0.99", formula);
+    let claims =
+        every_window("Low", ">= 0.99", formula) + &every_window("High", "<= 0.99", formula);
     let world = retx(GUARD, true, "", &claims);
     let residual = r#"["window",["and",["always","0","1","0"],["eventually","1","0","0"],["eventually","1","1","0"]]]"#;
     for claim in ["Low", "High"] {
