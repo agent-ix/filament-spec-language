@@ -852,7 +852,7 @@ fn classify_with(
             name: &attempt.operation,
             receiver: attempt.receiver.clone(),
         };
-        let transitions = match mode {
+        let transitions: Vec<(ModelTransition, Option<ModelSimState>)> = match mode {
             ClassificationMode::Potential => model
                 .attempt_identities(initial, &operation)
                 .map_err(classification_stop)?

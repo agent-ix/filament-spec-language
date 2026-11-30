@@ -73,8 +73,8 @@ use fsl_foundation::{BackendId, ReductionKind};
 #[cfg(test)]
 use fsl_foundation::{Code, EmptyBackendIdentity};
 use fsl_semantics::check::Capability;
-use ix_trace_rs::implements;
 pub use fsl_semantics::check::{NegotiationCause, NegotiationOutcome};
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// Whether a backend advertises a capability kind over a bounded domain
