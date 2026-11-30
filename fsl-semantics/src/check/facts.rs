@@ -466,10 +466,10 @@ fn decimal_sum_prefixes(
     result: &DecimalType,
     size: &Interval,
 ) -> Option<Interval> {
-    let maximum = match &size.upper {
-        End::Finite(maximum) => maximum,
+    match &size.upper {
+        End::Finite(_) => {}
         End::PositiveInfinity | End::NegativeInfinity => return None,
-    };
+    }
     let minimum = match &size.lower {
         End::Finite(minimum) => minimum,
         End::PositiveInfinity | End::NegativeInfinity => return None,
@@ -491,7 +491,8 @@ fn decimal_sum_prefixes(
                     .map_or_else(|| lifted.clone(), |current| current.min(lifted.clone())),
             );
             coefficient_upper = Some(
-                coefficient_upper.map_or_else(|| lifted.clone(), |current| current.max(lifted)),
+                coefficient_upper
+                    .map_or_else(|| lifted.clone(), |current| current.max(lifted.clone())),
             );
         }
     }
