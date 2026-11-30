@@ -377,9 +377,9 @@ fn rmw_unit(body: &str) -> String {
     let run = format!(
         "parallel Both {{ branch t sequence T {{ {body} }} \
          branch s sequence S {{ {} {} {} }} }} join all [t, s];",
-        store("Sx", "X"),
-        store("Sy", "Y"),
-        store("Sz", "Z"),
+        store("BackingSx", "X"),
+        store("BackingSy", "Y"),
+        store("BackingSz", "Z"),
     );
     contracts() + rules + &protocol("SB", &run) + NO_BOTH_ZERO
 }
@@ -646,7 +646,9 @@ fn a_no_write_rmw_load_can_change_a_local_field_without_writing_shared_memory() 
 #[trace("FR-226-AC-4", "FR-220-AC-11", "FSpec-FR-439-AC-12")]
 #[test]
 fn load_buffering_does_not_promote_disabled_writer_backing_to_sharing() {
-    use fsl_eval::simulation::protocol::Ra as RaMemory;
+    use fsl_eval::simulation::model::Cell;
+    use fsl_eval::simulation::protocol::{Ra as RaMemory, StepKind};
+    use fsl_eval::simulation::TransitionSystem;
 
     let run = format!(
         "parallel Both {{ branch t sequence T {{ {} {} }} \
@@ -665,13 +667,24 @@ fn load_buffering_does_not_promote_disabled_writer_backing_to_sharing() {
     let system = case
         .system(&selected, RaMemory::default())
         .expect("potential backing builds");
-    let backing = system.weak_accesses();
+    let initial = system.try_initial().expect("initial states").remove(0);
+    let forked = system
+        .successors(&initial)
+        .expect("fork expansion")
+        .successors
+        .into_iter()
+        .find_map(|(step, next)| (step.kind() == StepKind::Fork).then_some(next))
+        .expect("the outer fork");
     for key in ["x", "y"] {
-        assert!(
-            backing
-                .shared()
-                .iter()
-                .any(|location| { backing.cell(location).is_some_and(|cell| cell.key == key) }),
+        let cell = Cell {
+            population: crate::litmus::key("cells"),
+            key: key.to_owned(),
+            field: crate::litmus::key("Cell/v"),
+            name: "v".to_owned(),
+        };
+        assert_eq!(
+            forked.memory().values(&cell).len(),
+            1,
             "{key} has reserved potential backing"
         );
     }

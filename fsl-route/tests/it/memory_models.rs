@@ -200,7 +200,7 @@ fn a_provider_with_dynamics_keeps_its_memory_models() {
     assert_eq!(descriptor.memory_models(), &BTreeSet::from([Sc, Tso]));
 }
 
-/// `memory_models` is judged after every other member: a manifest with a
+/// `memory_models` follows `evidence_kinds`: a manifest with a
 /// defective evidence kind and a defective `memory_models` refuses the
 /// evidence kind.
 #[trace("TC-671", "FR-075-AC-24")]
