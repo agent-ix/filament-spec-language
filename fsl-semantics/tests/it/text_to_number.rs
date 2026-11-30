@@ -218,7 +218,7 @@ fn text_and_string_conversions_build_their_typed_operations() {
 /// families.
 #[trace("FR-046-AC-5")]
 #[test]
-fn carried_rational_and_variable_scale_decimal_sums_check() {
+fn carried_sum_rational_and_variable_scale_decimal_checks() {
     let graph = check(&format!(
         "{UNITS}\
          function rational using v(xs: Sequence<Quantity<ms, Rational[-1, 1; 3, 3]>>[1, 1]): Quantity<ms, Rational[-1, 1; 3, 3]> pure {{ sum<Quantity<ms, Rational[-1, 1; 3, 3]>>(q in xs: q) }}\n\
@@ -240,7 +240,7 @@ fn carried_rational_and_variable_scale_decimal_sums_check() {
 
 #[trace("FR-046-AC-5")]
 #[test]
-fn carried_sums_refuse_prefixes_outside_their_authored_carriers() {
+fn carried_sum_prefixes_outside_their_authored_carriers_refuse() {
     let refusals = check(&format!(
         "{UNITS}\
          function rational using v(xs: Sequence<Quantity<ms, Rational[1, 1; 3, 3]>>[2, 2]): Quantity<ms, Rational[1, 1; 3, 3]> pure {{ sum<Quantity<ms, Rational[1, 1; 3, 3]>>(q in xs: q) }}\n\
