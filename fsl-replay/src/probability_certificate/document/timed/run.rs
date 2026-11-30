@@ -372,6 +372,16 @@ fn operations(
     let positive = step.elapsed > zero();
     let instant = step.elapsed.is_zero();
     let silent = step.action.is_none() && step.transition.is_none() && step.draw.is_none();
+    if matches!(step.choice, ProductAction::Identity(_)) {
+        eprintln!(
+            "timed identity shape: action={:?}, transition={:?}, draw={:?}, elapsed={}, tail={:?}",
+            step.action,
+            step.transition,
+            step.draw,
+            step.elapsed,
+            post.tail()
+        );
+    }
     if step.action.is_some() != step.transition.is_some()
         || (step.action.is_none() && step.draw.is_some())
     {
