@@ -213,6 +213,31 @@ fn text_and_string_conversions_build_their_typed_operations() {
     }
 }
 
+/// FR-046-AC-5: a carried Rational denominator above two and a variable-scale
+/// carried Decimal sum pass through the same prefix proofs as their scalar
+/// families.
+#[trace("FR-046-AC-5")]
+#[test]
+fn carried_rational_and_variable_scale_decimal_sums_check() {
+    let graph = check(&format!(
+        "{UNITS}\
+         function rational using v(xs: Sequence<Quantity<ms, Rational[-1, 1; 3, 3]>>[1, 1]): Quantity<ms, Rational[-1, 1; 3, 3]> pure {{ sum<Quantity<ms, Rational[-1, 1; 3, 3]>>(q in xs: q) }}\n\
+         function decimal using v(xs: Sequence<Quantity<ms, Decimal[-2, 2; 1, 3; exact]>>[1, 1]): Quantity<ms, Decimal[-2, 2; 1, 3; exact]> pure {{ sum<Quantity<ms, Decimal[-2, 2; 1, 3; exact]>>(q in xs: q) }}\n"
+    ))
+    .unwrap_or_else(|refusals| panic!("carried sums check: {refusals:?}"));
+    let sums: Vec<_> = applications(&graph)
+        .into_iter()
+        .filter(|application| {
+            application.operation.identity() == "filament.op.collection.sum.carried_quantity"
+        })
+        .collect();
+    assert_eq!(
+        sums.len(),
+        2,
+        "both sums lower through the carried operation"
+    );
+}
+
 #[trace("TC-1196", "FR-093-AC-35")]
 #[test]
 fn exact_decimal_conversion_retains_text_law_and_exact_mode() {

@@ -466,14 +466,25 @@ fn decimal_sum_prefixes(
     result: &DecimalType,
     size: &Interval,
 ) -> Option<Interval> {
-    match &size.upper {
-        End::Finite(_) => {}
+    let maximum = match &size.upper {
+        End::Finite(maximum) => maximum,
         End::PositiveInfinity | End::NegativeInfinity => return None,
-    }
+    };
     let minimum = match &size.lower {
         End::Finite(minimum) => minimum,
         End::PositiveInfinity | End::NegativeInfinity => return None,
     };
+    if maximum <= &Integer::one() && same_decimal_type(summand, result) {
+        let zero = filament_exact::Decimal::new(Integer::zero(), result.min_scale());
+        let empty_prefix_is_admitted = minimum > &Integer::zero() || result.contains(&zero);
+        if maximum.is_zero() {
+            return empty_prefix_is_admitted.then(|| Interval::point(&Integer::zero()));
+        }
+        return empty_prefix_is_admitted.then(|| Interval {
+            lower: End::Finite(summand.lower().clone()),
+            upper: End::Finite(summand.upper().clone()),
+        });
+    }
     let scale = summand.max_scale().max(result.min_scale());
     if scale > result.max_scale() {
         return None;
@@ -527,6 +538,14 @@ fn decimal_sum_prefixes(
     let zero_value = filament_exact::Decimal::new(Integer::zero(), scale);
     let empty_prefix_is_admitted = minimum > &Integer::zero() || result.contains(&zero_value);
     (empty_prefix_is_admitted && required.within(&target_coefficients)).then_some(possible)
+}
+
+fn same_decimal_type(left: &DecimalType, right: &DecimalType) -> bool {
+    left.lower() == right.lower()
+        && left.upper() == right.upper()
+        && left.min_scale() == right.min_scale()
+        && left.max_scale() == right.max_scale()
+        && left.rounding() == right.rounding()
 }
 
 fn cardinality(collection: &CollectionType) -> Interval {
