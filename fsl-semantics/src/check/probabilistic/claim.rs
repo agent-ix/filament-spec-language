@@ -2961,7 +2961,7 @@ impl Pass<'_, '_> {
             },
         };
         let body = input
-            .typer(nodes, cx)
+            .typer(nodes, cx, input.seen_by(claim.index))
             .infer(&expression.expression, hint.as_ref(), &location)
             // A `rational(n, d)` has no type to take where the measure is
             // not a fraction: that is a threshold of the wrong type.
