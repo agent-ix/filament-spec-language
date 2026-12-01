@@ -550,3 +550,83 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
         );
     }
 }
+
+/// Package activation captures retain the source route's reads, observations,
+/// failures and semantic charges, including compacted trigger/capture slots.
+#[trace("FR-337-AC-11", "FR-337-AC-12", "FR-337-AC-14", "FR-940-AC-6")]
+#[test]
+fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
+    use fsl_eval::simulation::model::PackageModelInput;
+    use fsl_semantics::model::accounting::ModelNormalizationLimits;
+
+    for (activation, captures, formula, undefined) in [
+        ("on origin", "capture n: Int[0, 3] = c.value; ", "always holds(true)", false),
+        ("on each (q: M::Counter) when (true)", "capture n: Int[0, 3] = q.value; ", "always holds(true)", false),
+        ("on each (q: M::Counter) when (true)", "capture first: M::Counter = q; capture second: M::Counter = first; capture n: Int[0, 3] = second.value; ", "always holds(true)", false),
+        ("on each (q: M::Counter) when (true)", "capture z: Boolean = (q(2 - c.value) = 0); ", "always holds(true)", true),
+        ("on each (q: M::Counter) when (false)", "capture z: Boolean = (q(2 - c.value) = 0); ", "always holds(true)", false),
+        ("on origin", "capture n: Integer = c.value; ", "always holds(c.value >= n)", false),
+    ] {
+        let world = world(INFINITE, activation, &format!("{captures}{formula}"));
+        let handoff = world.handoff();
+        let bare = handoff.bare();
+        let source = world.subject(&["c"], UNLIMITED);
+        let input = PackageModelInput::of(&bare, source.simulation.packages,
+            ModelNormalizationLimits::default()).expect("the package model input");
+        let mut bytes = source.clone();
+        bytes.simulation.input = input.input();
+        assert!(bytes.simulation.source_package().is_none());
+        let source_system = ModelSystem::new(source.simulation.clone()).expect("source system");
+        let bytes_system = ModelSystem::new(bytes.simulation.clone()).expect("package system");
+        let node = &world.package.graph().temporal_clauses()[0];
+        let key = node.identity();
+        let claim = OccurrenceKey::new(key.clone(), node.claim().clone());
+        let (clause, _) = input.temporal_clause_with_source(&claim,
+            filament_semantic_value::checking::CheckingLimits::default().nodes())
+            .expect("package model-check clause with captures");
+        let source_letters = source_system.clause_letters(node).expect("source letters");
+        let bytes_letters = bytes_system.package_clause_letters(&clause, &key)
+            .expect("package letters");
+        assert_eq!(bytes_letters.captured_read(), source_letters.captured_read());
+        let expected_reads = source_letters.activation_reads().expect("source reads");
+        assert!(!expected_reads.is_empty(), "initializer reads Counter::value");
+        assert_eq!(bytes_letters.activation_reads().expect("package reads"), expected_reads,
+            "{activation} {captures}");
+        let instance = ModelInstance { population: world.domain.key(world.domain.population),
+            key: "c".to_owned() };
+        for limits in [UNLIMITED, filament_exact::ScalarLimits { work_units: 0, ..UNLIMITED }] {
+            let mut source_meter = Meter::new(limits);
+            let mut bytes_meter = Meter::new(limits);
+            let source_read = source_letters.captures(&instance, &source_system.initial_states()[0],
+                &mut source_meter);
+            let bytes_read = bytes_letters.captures(&instance, &bytes_system.initial_states()[0],
+                &mut bytes_meter);
+            assert_eq!(format!("{bytes_read:?}"), format!("{source_read:?}"));
+            assert_eq!(bytes_meter.admitted_charges(), source_meter.admitted_charges());
+            assert_eq!(filament_exact::LimitKind::ALL.map(|kind| bytes_meter.consumed(kind)),
+                filament_exact::LimitKind::ALL.map(|kind| source_meter.consumed(kind)));
+        }
+        for reduced in [false, true] {
+            let run = |subject, clause, letters| check_model(ModelCheckRequest {
+                workers: 1, temporal_clock_selections: &[], subject,
+                item: ModelCheckItem::Clause { clause, letters }, max_depth: None,
+                limits: ModelCheckLimits::default(), smt_encoding: Default::default(),
+                smt_run: Default::default(), reductions: fsl_route::reductions::Reductions {
+                    partial_order: reduced, ..Default::default() },
+            }, &Cancel::new());
+            let expected = run(source.clone(), node.clause(), &source_letters);
+            let actual = run(bytes.clone(), &clause, &bytes_letters);
+            assert_eq!(format!("{actual:?}"), format!("{expected:?}"),
+                "{activation} {captures} reduced={reduced}");
+            if formula.contains("n)") {
+                assert!(matches!(actual, Err(ModelCheckRefusal::CaptureRead { .. })));
+            } else if undefined {
+                assert!(matches!(actual, Ok(ModelCheckOutcome::Violated { ref counterexample, .. })
+                    if matches!(counterexample.kind, CounterexampleKind::UndefinedEvaluation(_))));
+            } else {
+                assert!(matches!(actual, Ok(ModelCheckOutcome::Holds { .. } |
+                    ModelCheckOutcome::HoldsReduced { .. })));
+            }
+        }
+    }
+}
