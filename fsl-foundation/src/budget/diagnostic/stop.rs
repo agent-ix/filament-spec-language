@@ -6,6 +6,7 @@ use crate::diagnostic::RefusalRecord;
 use filament_exact::Undefined;
 use filament_semantic_value::admission::AdmissionRecord;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault, UndefinedRecord};
+use ix_trace_rs::implements;
 
 /// Why a required producer context could not be supplied.
 ///
@@ -28,6 +29,7 @@ pub enum DiagnosticContextUnavailable {
 /// conversion must retain the evaluation point separately when one is known.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[must_use = "retain the native stop with the incomplete diagnostic stream"]
+#[implements("FR-226-AC-13")]
 pub enum DiagnosticStop {
     /// The original allowance denial or cancellation, including its owner data.
     Budget(BudgetStop),
@@ -52,6 +54,7 @@ pub enum DiagnosticStop {
 }
 
 impl From<BudgetStop> for DiagnosticStop {
+    #[implements("FR-226-AC-13")]
     fn from(stop: BudgetStop) -> Self {
         Self::Budget(stop)
     }
