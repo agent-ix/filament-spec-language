@@ -2889,7 +2889,11 @@ mod tests {
                         package: type_key.package.clone(),
                         node: other_population.clone(),
                     },
-                    keys: vec!["a".to_owned(), object_key.to_owned(), "created".to_owned()],
+                    // This runtime's second population is empty. Its genuine
+                    // alternate snapshot below still supplies the adverse
+                    // population binding, without adding irrelevant creation
+                    // combinations to the finite transition universe.
+                    keys: Vec::new(),
                 },
             ]
         };
