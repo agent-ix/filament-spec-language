@@ -120,6 +120,17 @@ at every state alone does not establish this progress. A closed zero-time
 graph that the source has not classified as locked SHALL NOT be assigned a
 lock value by the numerical optimizer.
 
+For the General envelope, actual-observation recurrence and authored fairness
+SHALL be established on the accepting covered component. The gain-optimal
+transported core may omit observations or fairness visits, but every recurrent
+core class retains positive elapsed and the common component gain. A positive
+full-component cover SHALL produce finite controllers satisfying observation,
+fairness and elapsed progress and converging to that gain. Each controller's
+positive elapsed rate is established before its geometric error budget is
+chosen. A component with no observation-preserving recurrent cover offers only
+its original exits; a virtual wait loop alone supplies no stay value. This is
+the component/core distinction of FSpec FR-725-AC-22.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -133,7 +144,7 @@ lock value by the numerical optimizer.
 | FR-924-AC-7 | On the checked R/B/D/R expansion, q=(0,-2*tau/3,-tau/3) gives drift at least tau/3 on every internal edge, with elapsed charged only to R/B. An added zero-duration subdivision self-edge or pending loop fails this construction rather than falsely passing progress. | Test |
 | FR-924-AC-8 | Terminal idle observations are not counted as positive-time operation stages; lock payoffs remain 0. Adding a schedulable zero-time operation prevents the R premise and cannot be hidden as a delay subdivision. | Test |
 | FR-924-AC-9 | FR-199-AC-9's zero-self choices are not selected as sharp elapsed policies, and FR-199-AC-10's zero MEC is routed through its stochastic exit without a stay value. The corresponding closed zero graph retains no-progress nonadmission until independently classified by the source. | Test |
-| FR-924-AC-10 | A General recurrent candidate requires positive elapsed and infinitely recurring actual-operation/qualified-idle observations, in addition to the authored weak/strong fairness obligations. Its transported optimal core may be unfair; an independently established positive full-component cover yields fair finite epsilon controllers approaching its gain, each with a positive elapsed rate established before choosing geometric perturbations. Infinite accounting waits, redraws or zero-only policies cannot stand in for source observations or physical locks. The fair density-zero excursion of FR-204-AC-51 retains envelope1. | Test |
+| FR-924-AC-10 | A General accepting component has a positive elapsed, actual-operation/qualified-idle observation and authored-fairness cover. Its transported positive-elapsed optimal core may omit observations or fairness; independently derived finite covered controllers approach the common gain, each with a positive elapsed rate established before choosing geometric perturbations. The Timer-return cycles with true N and false1 retain upper envelope1 as N grows; the one-way quiescent clock-P source with no return retains lower=upper0. A wait-only component without a recurrent observation cover offers its original exits and no stay value. Infinite accounting waits, redraws or zero-only policies cannot stand in for source observations or physical locks. The fair density-zero excursion of FR-204-AC-51 retains envelope1. | Test |
 
 ## Dependencies
 
