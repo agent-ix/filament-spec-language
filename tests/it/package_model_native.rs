@@ -632,7 +632,14 @@ fn source_model_undefined_carries_its_counterexample() {
         assert_eq!(kind["where"]["state_key"]["key"], key(position));
         assert!(kind["where"]["locus"]["formula_node"].is_u64(), "{kind}");
         assert_eq!(kind["cause"], document["disposition"]["outcome"]["reason"]);
-        assert_eq!(package_result(&fixture), document);
+        let package_document = package_result(&fixture);
+        let mut source_semantics = document.clone();
+        assert!(source_semantics.get("claim").is_some());
+        assert!(source_semantics.get("package_id").is_some());
+        let source_fields = source_semantics.as_object_mut().expect("source result");
+        source_fields.remove("claim");
+        source_fields.remove("package_id");
+        assert_eq!(package_document, source_semantics);
 
         for missing in [None, Some(Value::Null)] {
             assert_member_refused(&document, "/disposition/temporal/counterexample", missing);
