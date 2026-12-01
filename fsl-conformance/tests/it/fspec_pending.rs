@@ -31,26 +31,12 @@ pub(crate) const ALLOWED_TICKETS: &[&str] = &[
 
 /// The checked-in registry.
 pub(crate) const PENDING: &[Pending] = &[
-    // G2
-    Pending {
-        runner: "state-core",
-        case: "typing/nested-shadowing",
-        ticket: "QSL-3028",
-        pin: r#"expected Refused("ill_typed"), actual Refused("ambiguous_declaration")"#,
-    },
     // G4
     Pending {
         runner: "state-core",
         case: "typing/unproved-overflow",
         ticket: "QSL-3030",
         pin: r#"expected Refused("undefined_expression"), actual Completed(true)"#,
-    },
-    // G5
-    Pending {
-        runner: "state-core",
-        case: "typing/ambiguous-literals",
-        ticket: "QSL-3031",
-        pin: r#"expected Refused("ill_typed"), actual Completed(true)"#,
     },
     // G9
     Pending {
