@@ -103,7 +103,7 @@ impl StepsWatch<'_> {
         }
     }
 
-    #[implements("FR-204-AC-41", "FR-204-AC-42", "FR-875-AC-11")]
+    #[implements("FR-204-AC-52", "FR-204-AC-53", "FR-875-AC-11")]
     fn outcome_key(&self, key: &Keyed) -> Option<bool> {
         let monitor = key.monitor.as_ref()?.as_array()?;
         if monitor.first()?.as_str()? != "measure" {
@@ -621,7 +621,7 @@ fn digital_state_key(
     Ok(Some(key))
 }
 
-#[implements("FR-204-AC-41", "FR-204-AC-42", "FR-875-AC-11")]
+#[implements("FR-204-AC-52", "FR-204-AC-53", "FR-875-AC-11")]
 fn timed_steps_key(
     subject: &RunSubject<'_, '_, '_>,
     reached: &Reached,

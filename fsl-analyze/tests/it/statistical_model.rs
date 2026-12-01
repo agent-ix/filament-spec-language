@@ -5848,7 +5848,7 @@ mod time_window_exact {
         )
     }
 
-    /// FR-204-AC-43: over AC-27's `Send` with free delays under `Even`, the
+    /// FR-204-AC-54: over AC-27's `Send` with free delays under `Even`, the
     /// workload names the identity and the scheduler the delay of `send`
     /// (within or past the window), so the value is the minimum for `>=` and
     /// the maximum for `<=`. Hand values: with `send` within 5 ms the window
@@ -5856,7 +5856,7 @@ mod time_window_exact {
     /// past 5 ms the window holds phase 0 only (`send` costs 1), `t = 0`,
     /// `T = 1`: 0. Within 12 ms `reply` completes in time (2 steps, payoff 1)
     /// or is censored (payoff 0).
-    #[trace("TC-709", "FR-204-AC-43")]
+    #[trace("TC-709", "FR-204-AC-54")]
     #[test]
     fn exact_free_delay_window_rows_settle_under_a_workload() {
         let rows = [
@@ -5900,7 +5900,7 @@ mod time_window_exact {
             pending,
             "region route under every scheduler"
         );
-        // Free delays under a workload are decided (FR-204-AC-43): the
+        // Free delays under a workload are decided (FR-204-AC-54): the
         // scheduler delays `send` within the window, so the fraction is 3/4,
         // above 0.25.
         assert_eq!(

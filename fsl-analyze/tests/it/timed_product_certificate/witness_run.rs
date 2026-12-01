@@ -694,7 +694,7 @@ fn a_claim_clock_wrong_on_its_own_is_refused() {
     );
 }
 
-#[trace("FR-204-AC-41", "FR-875-AC-11")]
+#[trace("FR-204-AC-52", "FR-875-AC-11")]
 #[test]
 fn timed_steps_accept_zero_and_boundary_counts_across_same_time_ties() {
     let world = steps_tied();
@@ -780,7 +780,7 @@ fn timed_steps_accept_zero_and_boundary_counts_across_same_time_ties() {
     );
 }
 
-#[trace("FR-204-AC-42", "FR-875-AC-11")]
+#[trace("FR-204-AC-53", "FR-875-AC-11")]
 #[test]
 fn timed_steps_replay_rejects_a_tied_path_whose_concrete_count_is_shorter() {
     let world = steps_tied();
@@ -838,7 +838,7 @@ fn timed_steps_replay_rejects_a_tied_path_whose_concrete_count_is_shorter() {
     assert!(record.probabilistic_counterexample.is_none(), "{record:#?}");
 }
 
-#[trace("FR-204-AC-41", "FR-875-AC-11")]
+#[trace("FR-204-AC-52", "FR-875-AC-11")]
 #[test]
 fn timed_steps_replay_starts_when_a_per_instance_guard_becomes_true() {
     let world = steps_late_activation();
@@ -859,7 +859,7 @@ fn timed_steps_replay_starts_when_a_per_instance_guard_becomes_true() {
 /// are the two counted steps, so the event `steps <= 2` has probability 1 and
 /// the claim `probability <= 0.5` of it is refuted; were `arm` counted the
 /// event would have probability 0 and the claim would not be refuted.
-#[trace("FR-204-AC-41", "FR-875-AC-11")]
+#[trace("FR-204-AC-52", "FR-875-AC-11")]
 #[test]
 fn timed_steps_do_not_count_the_steps_before_a_per_instance_activation() {
     let (counterexample, probability) =
@@ -906,7 +906,7 @@ fn clocked_random_replay_rejects_a_draw_from_another_transition() {
 /// Paths, that is refutations, are). It settles as the typed not-yet stop, not
 /// as a failed run. Hand value: `arm` is uncounted, so `send` and `reply`
 /// make 2 steps with probability 1 and `probability >= 0.5 [steps <= 2]` holds.
-#[trace("FR-204-AC-41", "FR-875-AC-11")]
+#[trace("FR-204-AC-57", "FR-875-AC-11")]
 #[test]
 fn timed_steps_on_each_holding_claim_stops_as_not_yet() {
     let record = settle(&steps_late_activation(), "LateActivationHolds");

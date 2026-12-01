@@ -137,7 +137,7 @@ fn lattice_undefined(
 /// route uses this only after its activation-prefix graph has identified a
 /// first activating timed state; the ordinary origin route always calls
 /// [`build`] and retains the source's complete initial set.
-#[implements("FR-204-AC-46")]
+#[implements("FR-204-AC-57")]
 pub(super) fn build_with_starts<'s, 'a>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
@@ -211,7 +211,7 @@ fn configured<'s, 'a, 'c>(
     "FR-877-AC-15",
     "FR-877-AC-16",
     "FR-877-AC-17",
-    "FR-204-AC-46"
+    "FR-204-AC-57"
 )]
 fn configured_with_starts<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
@@ -793,7 +793,7 @@ impl WindowForm<'_> {
 
 /// The time-window measure `claim` states, `None` for any other claim.
 #[implements("FR-875-AC-11")]
-#[implements("FR-204-AC-44", "FR-204-AC-45")]
+#[implements("FR-204-AC-55", "FR-204-AC-56")]
 fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c>> {
     use fsl_semantics::check::{ClaimActivation, Weighting};
     let timed_profile =
@@ -2530,7 +2530,7 @@ impl<'c> Builder<'_, '_, 'c> {
         }
     }
 
-    #[implements("FR-204-AC-46")]
+    #[implements("FR-204-AC-57")]
     fn run_activation_frontier(mut self) -> Result<ProbBuild, ProductRefusal> {
         let initial = match self.explore() {
             Ok(initial) => initial,
@@ -3032,7 +3032,7 @@ impl<'c> Builder<'_, '_, 'c> {
     #[implements("FR-196-AC-6", "FR-196-AC-10")]
     #[implements("FR-201-AC-81")]
     #[implements("FR-877-AC-9", "FR-877-AC-10")]
-    #[implements("FR-204-AC-44", "FR-204-AC-45")]
+    #[implements("FR-204-AC-55", "FR-204-AC-56")]
     fn key_of(
         &self,
         state: &DState,
@@ -3751,7 +3751,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// then the steps whose post-states read `letters`, each weighed by its
     /// own reward in `weights`, then entry into the idle tail where `reached`
     /// enters it (FR-920's monitor rules). A pure delay reads no position.
-    #[implements("FR-204-AC-27", "FR-204-AC-39", "FR-204-AC-46", "FR-875-AC-11")]
+    #[implements("FR-204-AC-27", "FR-204-AC-39", "FR-204-AC-57", "FR-875-AC-11")]
     fn window_after(
         &self,
         source: &DState,
@@ -4143,7 +4143,7 @@ impl<'c> Builder<'_, '_, 'c> {
         reason = "each caller states its own delay, letters and edge scope"
     )]
     #[implements("FR-1042-AC-11", "FR-201-AC-81")]
-    #[implements("FR-204-AC-46")]
+    #[implements("FR-204-AC-57")]
     fn arrive(
         &mut self,
         at: usize,
@@ -5952,7 +5952,7 @@ impl<'c> Builder<'_, '_, 'c> {
         // a finite delay the scheduler picks (past the window if it likes), so
         // the run never idles forever with it enabled. Entering the idle tail
         // there would leave the position's own weight unread and misread the
-        // window as total weight 0 (QSL-3683 F2, FR-204-AC-43).
+        // window as total weight 0 (QSL-3683 F2, FR-204-AC-54).
         if matches!(self.form, Form::Window(_)) && !enabled.is_empty() {
             planned.retain(|edge| {
                 !matches!(
@@ -6572,7 +6572,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// `t/T` (kept in its key) and `Reject` when the time-lock makes it 0. A
     /// zero-weight window has no value: the build stops with its undefined path
     /// [`ProductRefusal::ZeroWeightWindow`] (FSpec FR-407-AC-28, FR-411).
-    #[implements("FR-204-AC-27", "FR-204-AC-39", "FR-204-AC-46", "FSpec-FR-407-AC-27")]
+    #[implements("FR-204-AC-27", "FR-204-AC-39", "FR-204-AC-57", "FSpec-FR-407-AC-27")]
     fn finish_window(
         self,
         initial: Vec<(u32, Option<ModelInstance>, ProbStateId)>,

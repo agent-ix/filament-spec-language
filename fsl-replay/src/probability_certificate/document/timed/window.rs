@@ -843,7 +843,7 @@ impl Keyed {
 /// Whether the window has activated at this product key. The denominator of
 /// a conditional quantile pays 1 from this point onward, including while the
 /// measure is still open.
-#[implements("FR-204-AC-45")]
+#[implements("FR-204-AC-56")]
 pub(super) fn activated(keyed: &Keyed) -> bool {
     !keyed.pending
         && !matches!(
@@ -1014,7 +1014,7 @@ pub(super) fn absorbing(
 /// position-count rank; their canonical rank is zero, while the time clock
 /// and window monitor remain part of each full product key.
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-204-AC-45")]
+#[implements("FR-204-AC-56")]
 pub(super) fn check_measure_values(
     source: &CheckerGraph,
     activated: &BTreeSet<ProbabilityProductKey>,
@@ -1138,7 +1138,7 @@ fn graph_failure(
 /// The checker's own graph of a time-window measure under its admitted scheduler,
 /// after the lock pre-pass, with each terminal's payoff.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-#[implements("FR-204-AC-41", "FR-204-AC-46", "FR-875-AC-11")]
+#[implements("FR-204-AC-52", "FR-204-AC-57", "FR-875-AC-11")]
 pub(super) fn rebuild(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -1234,7 +1234,7 @@ pub(super) fn rebuild(
     Ok((graph, terminals, activated))
 }
 
-#[implements("FR-204-AC-41", "FR-204-AC-46", "FR-875-AC-11")]
+#[implements("FR-204-AC-52", "FR-204-AC-57", "FR-875-AC-11")]
 pub(super) fn activation_key(
     key: &ProbabilityProductKey,
     activation: &filament_exact::ObjectReference,
@@ -1263,7 +1263,7 @@ pub(super) fn activation_key(
 /// in the simulation-state key. Flatten that wrapper, then elide the producer's
 /// zero remaining-horizon rank (`["measure", "0", phase]`), since elapsed
 /// time rather than positions decides the horizon.
-#[implements("FR-204-AC-45")]
+#[implements("FR-204-AC-56")]
 pub(super) fn checker_measure_key(
     key: &ProbabilityProductKey,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
@@ -1461,7 +1461,7 @@ pub(super) fn check_with(
 
 /// Check an inner timed-window certificate from an independently rebuilt
 /// activation root and the `on each` instance reference.
-#[implements("FR-204-AC-46")]
+#[implements("FR-204-AC-57")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check_with_starts(
     system: &ModelSystem<'_>,
@@ -1488,7 +1488,7 @@ pub(super) fn check_with_starts(
 
 /// Check the timed-window document and return the independently rebuilt
 /// product's initial key for an activation-envelope identity check.
-#[implements("FR-204-AC-46")]
+#[implements("FR-204-AC-57")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check_with_starts_and_initial(
     system: &ModelSystem<'_>,
@@ -1513,7 +1513,7 @@ pub(super) fn check_with_starts_and_initial(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-204-AC-46")]
+#[implements("FR-204-AC-57")]
 fn check_with_options(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -2672,10 +2672,10 @@ mod tests {
         }
     }
 
-    /// TC-709, FR-196-AC-16, FR-204-AC-46: the checker reconstructs one
+    /// TC-709, FR-204-AC-57: the checker reconstructs one
     /// shared waiting choice, rejects the improper wait in the ranking, and
     /// independently verifies both post-value extrema.
-    #[trace("FR-196-AC-16", "FR-204-AC-46")]
+    #[trace("FR-204-AC-57")]
     #[test]
     fn reset_checker_verifies_shared_choice_extrema_and_proper_ranks() {
         let key = |byte: u8| ProbabilityProductKey::from_canonical_bytes(vec![byte]);

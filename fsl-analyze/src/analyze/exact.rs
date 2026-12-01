@@ -998,7 +998,7 @@ fn run_timed(
         }
     );
     // QSL-3683 F2: a workload over free delays only is decided (the scheduler
-    // picks the delay, FR-204-AC-43); mixed given and free delays stay pending.
+    // picks the delay, FR-204-AC-54); mixed given and free delays stay pending.
     let free_under_workload = matches!(claim.scheduler, ProbScheduler::Workload(_))
         && !crate::exact_probabilistic::every_delay_given(&system, claim)
         && !crate::exact_probabilistic::every_delay_free(&system, claim);
@@ -1450,7 +1450,7 @@ fn run_timed(
 /// activation root of an `on each` instance. The caller supplies the already
 /// admitted model, the root's timed state, and its instance binding; this
 /// helper does not re-admit the source or choose activation mass.
-#[implements("FR-204-AC-46")]
+#[implements("FR-204-AC-57")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn on_each_window_document(
     system: &ModelSystem<'_>,
@@ -5349,7 +5349,7 @@ fn replay_fair_refutation(
     "FR-203-AC-21",
     "FR-203-AC-22",
     "FR-203-AC-32",
-    "FR-204-AC-45"
+    "FR-204-AC-56"
 )]
 fn replay_produced_witness(
     system: &ModelSystem<'_>,
@@ -5730,7 +5730,7 @@ fn replay_produced_witness(
 
 /// Compare a concrete model successor with the model projection in its timed
 /// digital certificate key, or with the stored model key for an untimed state.
-#[implements("FR-204-AC-45")]
+#[implements("FR-204-AC-56")]
 fn replay_model_state_matches(key: &crate::exact_probabilistic::ProbKey, actual: &[u8]) -> bool {
     let Some(certificate_state) = &key.certificate_state else {
         return key.model == actual;

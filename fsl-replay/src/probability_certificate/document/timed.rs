@@ -403,7 +403,7 @@ pub(super) fn check(
 }
 
 /// Check one inner FR-921 timed-window certificate from an activation root.
-#[implements("FR-204-AC-46")]
+#[implements("FR-204-AC-57")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check_window_from_activation(
     system: &ModelSystem<'_>,
@@ -484,7 +484,7 @@ pub(super) fn window_digital_scale(
 /// conditional pair; this checker supplies its timed graph and verifies each
 /// terminal payoff against that graph before evaluating the ratio.
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-204-AC-45", "FR-1043-AC-1", "FR-921-AC-9")]
+#[implements("FR-204-AC-56", "FR-1043-AC-1", "FR-921-AC-9")]
 pub(super) fn check_measure(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -3387,7 +3387,7 @@ impl Watch<'_> {
     /// `previous` being the phase before the move and `elapsed` the clock
     /// after it. A decided event stays decided.
     #[allow(clippy::too_many_arguments)]
-    #[implements("FR-204-AC-21", "FR-204-AC-39", "FR-204-AC-46")]
+    #[implements("FR-204-AC-21", "FR-204-AC-39", "FR-204-AC-57")]
     #[implements("FR-204-AC-21")]
     #[implements("FR-877-AC-12", "FR-877-AC-17")]
     fn observe(
@@ -3743,7 +3743,7 @@ struct RegionState {
 )]
 #[implements("FR-204-AC-21")]
 #[implements("FR-921-AC-16", "FR-924-AC-5")]
-#[implements("FR-204-AC-31", "FR-204-AC-46")]
+#[implements("FR-204-AC-31", "FR-204-AC-57")]
 fn enumerate_digital_deadline(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -4437,7 +4437,7 @@ fn enumerate_digital_deadline(
 /// The returned graph remains cyclic where activation may never occur; its
 /// exact reachability rows therefore retain the nonactivation probability.
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-204-AC-46")]
+#[implements("FR-204-AC-57")]
 pub(super) fn activation_prefix(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -4489,7 +4489,7 @@ pub(super) fn activation_prefix(
 /// been checked independently; all pre-activation choices remain in this
 /// single checker graph.
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-196-AC-16", "FR-204-AC-46")]
+#[implements("FR-196-AC-16", "FR-204-AC-57")]
 pub(super) fn check_window_reset(
     mut graph: CheckerGraph,
     activation_values: &BTreeMap<ProbabilityProductKey, Rational>,
@@ -7666,7 +7666,7 @@ fn digital_workload_choices(
             pending,
             // A window measure under a workload: an enabled free identity fires at
             // a finite delay the scheduler picks, so the run never idles forever
-            // with it enabled (QSL-3683 F2, FR-204-AC-43; the producer drops the
+            // with it enabled (QSL-3683 F2, FR-204-AC-54; the producer drops the
             // same move).
             free_now.is_empty() || !matches!(run.watch, Watch::Window(_)),
         )?;
