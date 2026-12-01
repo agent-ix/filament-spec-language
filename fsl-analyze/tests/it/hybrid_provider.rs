@@ -4,6 +4,8 @@
 //! `unsupported`, `HybridProviderAbsent`, and one routed to a backend no
 //! engine serves `unsupported`, `tool-unavailable`.
 
+mod false_claim;
+
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};

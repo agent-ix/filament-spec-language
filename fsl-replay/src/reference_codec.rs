@@ -19,7 +19,9 @@ use serde_json::{Map, Value};
 use std::cell::RefCell;
 mod json;
 mod output;
-pub use output::{with_model_output_context, ReferenceOutput, ReferenceOutputError, ReferenceOutputKind};
+pub use output::{
+    with_model_output_context, ReferenceOutput, ReferenceOutputError, ReferenceOutputKind,
+};
 mod values;
 
 #[cfg(test)]
@@ -2793,7 +2795,10 @@ mod tests {
                     }
                 }
             }
-            if let Some(operations) = declaration["operations"].as_array_mut() {
+            if let Some(operations) = declaration
+                .get_mut("operations")
+                .and_then(Value::as_array_mut)
+            {
                 for operation in operations {
                     operation["frame"]["creates"] = json!([format!(
                         "ix://{}/ConfigVersion",

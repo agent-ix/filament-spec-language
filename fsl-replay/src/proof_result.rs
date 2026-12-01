@@ -1856,6 +1856,8 @@ pub struct TerminalRecord {
     /// What the SMT backend reported of its independent cross-check: a run
     /// on a `proved` record alone, or the warning that none ran (FR-290).
     cross_check: Option<CrossCheckRun>,
+    /// Non-semantic warnings retained from the model-check settlement.
+    warnings: Vec<RecordedWarning>,
     replay: Option<ReplayResult>,
     protocol_analysis_key: Option<crate::protocol_analysis::ProtocolAnalysisKey>,
     protocol_analysis_root: Option<crate::RuntimeValuePath>,
@@ -2043,6 +2045,7 @@ impl TerminalRecord {
             backend_basis: None,
             disposed: false,
             cross_check: None,
+            warnings: Vec::new(),
         })
     }
 
@@ -2412,6 +2415,7 @@ impl TerminalRecord {
             backend_basis: None,
             disposed: true,
             cross_check: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -2464,6 +2468,7 @@ impl TerminalRecord {
             backend_basis: None,
             disposed: true,
             cross_check: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -2497,6 +2502,7 @@ impl TerminalRecord {
             backend_basis: None,
             disposed: true,
             cross_check: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -2544,6 +2550,7 @@ impl TerminalRecord {
             backend_basis: None,
             disposed: true,
             cross_check: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -2725,6 +2732,7 @@ impl TerminalRecord {
             backend_basis: None,
             disposed: false,
             cross_check: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -2758,6 +2766,7 @@ impl TerminalRecord {
             backend_basis: None,
             disposed: false,
             cross_check: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -2789,6 +2798,7 @@ impl TerminalRecord {
             backend_basis: None,
             disposed: true,
             cross_check: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -2833,6 +2843,7 @@ impl TerminalRecord {
             backend_basis: None,
             disposed,
             cross_check: None,
+            warnings: Vec::new(),
             exact_certificate: None,
             exact_certificate_document: None,
             exact_counterpart_document: None,
@@ -2871,6 +2882,7 @@ impl TerminalRecord {
             backend_basis: None,
             disposed: false,
             cross_check: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -2909,6 +2921,22 @@ impl TerminalRecord {
     /// The FR-331 result value this record carries.
     pub fn value(&self) -> &TerminalValue {
         &self.value
+    }
+
+    /// The non-semantic FR-331 warnings, including an absent cross-check.
+    #[implements("FR-226-AC-6")]
+    pub fn warnings(&self) -> impl Iterator<Item = RecordedWarning> + '_ {
+        self.warnings
+            .iter()
+            .cloned()
+            .chain(self.cross_check_warning())
+    }
+
+    /// Retain the warnings established by the model-check settlement.
+    #[implements("FR-226-AC-6")]
+    pub(crate) fn with_warnings(mut self, warnings: Vec<RecordedWarning>) -> Self {
+        self.warnings = warnings;
+        self
     }
 
     /// The producing backend evidence, when this record came from a public
@@ -3068,31 +3096,39 @@ pub struct BackendProviderSource {
 /// The reader's own measurement of `source`'s encoded size (FR-069-AC-4):
 /// the provider and record backend identities' byte lengths, a fixed
 /// per-item allowance for the index and terminal value, and the retained
-/// replay, cross-check and nested cause bytes. No caller-declared number can
+/// replay, cross-check, warning and nested cause bytes. No caller-declared number can
 /// understate an oversized item list past the bound (B3).
-#[implements("FR-069-AC-4")]
-fn measured_encoded_bytes(source: &BackendProviderSource) -> usize {
-    source.backend_identity.len()
-        + source
-            .items
-            .iter()
-            .map(|record| {
-                std::mem::size_of::<RequestIndex>()
-                    + std::mem::size_of::<TerminalValue>()
-                    + record.value().measured_bytes()
-                    + record.backend().map_or(0, |backend| backend.as_str().len())
-                    + record.cross_check_bytes()
-                    + record
-                        .replay_result()
-                        .map_or(0, crate::result::measured_encoded_bytes)
+#[implements("FR-069-AC-4", "FR-226-AC-6")]
+fn measured_encoded_bytes(source: &BackendProviderSource) -> u128 {
+    source.items.iter().fold(
+        u128::try_from(source.backend_identity.len()).unwrap_or(u128::MAX),
+        |bytes, record| {
+            let retained = [
+                std::mem::size_of::<RequestIndex>(),
+                std::mem::size_of::<TerminalValue>(),
+                record.value().measured_bytes(),
+                record.backend().map_or(0, |backend| backend.as_str().len()),
+                record.cross_check_bytes(),
+                record
+                    .replay_result()
+                    .map_or(0, crate::result::measured_encoded_bytes),
+            ]
+            .into_iter()
+            .fold(bytes, |bytes, part| {
+                bytes.saturating_add(u128::try_from(part).unwrap_or(u128::MAX))
+            });
+            record.warnings.iter().fold(retained, |bytes, warning| {
+                bytes.saturating_add(warning.measured_bytes())
             })
-            .sum::<usize>()
+        },
+    )
 }
 
 /// FR-069's reader: read every item of `source` into its
 /// [`ProofResultEnvelope`], refusing before any `results`/`dispositions`/
 /// `counterexamples`/`accounting` member is read if the encoded size is over
 /// the configured reader bound (FR-069-AC-4).
+#[implements("FR-069-AC-4", "FR-226-AC-6")]
 #[ix_trace_rs::string_edge]
 pub fn read_backend_provider_envelope(
     source: &BackendProviderSource,
@@ -3100,7 +3136,14 @@ pub fn read_backend_provider_envelope(
 ) -> Result<Vec<ProofResultEnvelope>, ProofResultRefusal> {
     // The bound check happens strictly first: nothing below this point
     // touches `source.items` until it has passed.
-    BoundExceeded::check(measured_encoded_bytes(source), limits)?;
+    let actual = measured_encoded_bytes(source);
+    if actual > u128::from(limits.input_bytes) {
+        return Err(BoundExceeded {
+            bound: limits.input_bytes,
+            actual,
+        }
+        .into());
+    }
 
     let backend = BackendId::new(source.backend_identity.clone());
     for record in &source.items {
@@ -4247,7 +4290,11 @@ mod tests {
                 crate::spine::default_accounting(0),
             ),
         ));
-        let mut cases: Vec<(&str, usize, usize)> = Vec::new();
+        let mut cases: Vec<(&str, u128, u128)> = Vec::new();
+        fn replay_size(replay: &ReplayResult) -> u128 {
+            u128::try_from(crate::result::measured_encoded_bytes(replay))
+                .expect("a retained usize byte count fits u128")
+        }
         let mut check = |name, before: &BackendProviderSource, after: &BackendProviderSource| {
             cases.push((
                 name,
@@ -4383,8 +4430,8 @@ mod tests {
         };
         cases.push((
             "input resolved regions Vec",
-            crate::result::measured_encoded_bytes(&input(Vec::new())),
-            crate::result::measured_encoded_bytes(&input(vec![region])),
+            replay_size(&input(Vec::new())),
+            replay_size(&input(vec![region])),
         ));
 
         let disagreeing = |cause: &str, is_witness: bool| {
@@ -4429,8 +4476,8 @@ mod tests {
         ] {
             cases.push((
                 name,
-                crate::result::measured_encoded_bytes(&disagreeing("x", is_witness)),
-                crate::result::measured_encoded_bytes(&disagreeing("xx", is_witness)),
+                replay_size(&disagreeing("x", is_witness)),
+                replay_size(&disagreeing("xx", is_witness)),
             ));
         }
 
@@ -4466,11 +4513,7 @@ mod tests {
                     )
                 }
             };
-            cases.push((
-                name,
-                crate::result::measured_encoded_bytes(&replay("9")),
-                crate::result::measured_encoded_bytes(&replay("99")),
-            ));
+            cases.push((name, replay_size(&replay("9")), replay_size(&replay("99"))));
         }
 
         for (name, before, after) in cases {

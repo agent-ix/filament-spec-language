@@ -2953,6 +2953,7 @@ pub(crate) struct NamedPopulation {
 
 impl NamedScope {
     /// The scope over `models`, with `scope`'s enums for the ambiguity rule.
+    #[implements("FR-480-AC-21")]
     pub(crate) fn of(
         models: &[super::lowering::AdmittedModel],
         scope: &Scope,
@@ -2969,6 +2970,11 @@ impl NamedScope {
             };
             // A source model's populations are visible in its own unit only.
             if !model.visible_in(unit) {
+                continue;
+            }
+            // A model on another package than the unit's own binding of the
+            // alias is not the unit's (FR-480-AC-21).
+            if unit.is_some() && !scope.model_spellings().reads(unit, model) {
                 continue;
             }
             aliases.push(alias.to_owned());
@@ -3008,6 +3014,15 @@ impl NamedScope {
     pub(crate) fn of_alias(mut self, alias: &str) -> Self {
         self.populations
             .retain(|population| alias_of(&population.name) == Some(alias));
+        self
+    }
+
+    /// This scope narrowed to the populations of the package `package`, for
+    /// a caller that names no unit and knows the package of its model
+    /// (FR-480-AC-22).
+    pub(crate) fn of_package(mut self, package: &str) -> Self {
+        self.populations
+            .retain(|population| population.key.package == package);
         self
     }
 

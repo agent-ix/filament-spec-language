@@ -192,6 +192,7 @@ entry defines no result type of its own.
 | formula operations, intervals, operand edges and `holds` atoms | `formula_graph()` | the checked formula, cross-checked to the view |
 | instance-bound atoms | the checked predicate view's `binders()` (FR-515) | the same view |
 | profile, and the evaluator profile it names | the lock's `profile_selections` row of the clause's `temporal_profile` law | the same row, and the source clause's profile |
+| bounded probability-event formula, atom predicates, owning occurrence/binder and step horizon (FR-940 "Bounded probability-event package form") | the typed `probabilistic_claims` form's formula reference; the admitted temporal formula nodes, their intervals/operand edges and `holds` expression nodes; the `claim_names` occurrence and declaration region, admitted `over` parameter, and the lock's temporal `profile_selections` | the checked probabilistic claim's formula arena, predicate map, occurrence, binder, horizon and selected profile |
 | clock configuration and clock name | the `temporal_bindings` row keyed `{ declaration, role, ordinal }` | the same row, and the source clause's clock name |
 | activation map | `activation_relation(package)` (FR-449 rows) | the same |
 | package identity of a progress binding and of a result identity | the package's `name()` | the source identity labels |
@@ -424,6 +425,19 @@ or inconsistent rows retain their typed refusal and expose no partial
 successful projection; neither a coarser declaration locus nor candidate
 matching supplies missing facts. An operation that specifically needs the
 unavailable bounded cursor reconstruction uses the QSL-3930 boundary above.
+
+Decision recording and decisive-witness traversal SHALL agree on the actual
+projected control position independently of admitted source-row availability
+(FR-265-AC-3). A reader's runtime control position is not a source location,
+occurrence, region or native AST index and SHALL NOT populate those fields.
+An `if` or authored connective without its own source row still records the
+decision its derivation needs. A `let`, `not` or path-ending node that needs
+no recorded decision SHALL NOT require a source location merely to take its
+existing derivation step. Runtime control positions follow the actual
+projected child structure under the original caller allowance, without
+entering callee bodies or inventing decisions. Existing captured callee-body
+locations and the absence of source facts on atomic or rowless nodes remain
+unchanged.
 
 The consuming-use report attribution introduced here serves the named-atom and
 decision-support paths of FR-283 and the supported timestamped/supplied-sample
@@ -1394,6 +1408,7 @@ outcome map. Each carries a "Consumer entry" section that points here.
 | FR-531-AC-68 | For a fresh checked owner with multiple consuming roots and nested/shared formula and expression edges, the measured complete producer work and storage allowances each succeed exactly and one unit short returns the typed first unpaid producer locus, configured bound, attempted count and corresponding emit.use_location setting, with no emission. Roots that fit separately still deny when their combined spend exceeds the one operation allowance; explicit zero and original pre/during-operation cancellation are preserved. Native ID/text copies and path scratch/delta storage are admitted before allocation. Source cursor allocation failure and checked-size overflow retain distinct resource causes. Emission output bytes and later I2 limits remain independent. Public limits/configuration and the compatibility constructor expose the same finite published defaults; changing only one setting changes only its own allowance. | Test, Inspection |
 | FR-531-AC-69 | Exact root/visit attribution consumes the already admitted typed rows under the original native ledger and one borrowed root range serves multiple visits. Repeating a missing-row query remains fully accounted and a one-short allowance returns the original native denial before further inspection. The unavailable bounded cursor reconstruction returns typed setup-accounting-unavailable with QSL-3930 before provider entry; repeated failures perform no hidden provider work and cannot reuse uncertain spend. Unrelated supported rows and the source-graph callback keep their ordinary results. | Test, Inspection |
 | FR-531-AC-70 | A supported public sampled-package call made through the legacy no-native-ledger entry and through the explicit original-ledger companion retains the same completed result, support labels and selected Formula regions. The legacy call does not mutate an unrelated caller ledger or invent an allowance. The companion charges the supplied cumulative owner; an exhausted supplied owner retains its original typed stop and never falls back to legacy evaluation. | Test (TC-1331) |
+| FR-531-AC-71 | The checked-source and rooted package routes for TC-840's conditional/let/authored-connective quantifier-through-branches corpus retain the same truth, decisive quantifier or comparison, index, binding and source span. A projected rowless `if` records and retrieves its actual runtime decision, and decision-free derivation steps do not fault merely because their node has no source row. Rowless controls retain `None` for admitted source location, occurrence and region; their runtime control position is not serialized as a source or native AST coordinate. Callee-body and atomic-location controls retain their existing source facts or absence. The same original caller ledger pays any runtime-position traversal/storage, with its typed first-unpaid denial and no replacement allowance. | Test (TC-840), Inspection |
 
 ## Dependencies
 

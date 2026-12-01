@@ -4746,10 +4746,37 @@ fn unit_graph_rows_retain_the_names_the_standard_states() {
         .map(|_| ())
         .expect_err("the row's unit graph refuses");
         let first = refusal.errors.first().expect("an assembly refusal");
-        let AssemblyCause::UnitGraphTopology { retained, .. } = &first.cause else {
-            panic!("{id}: a unit-graph refusal, not {:?}", first.cause);
-        };
-        assert_eq!(retained, &expected, "{id}");
+        if matches!(id, "U11g2" | "U11g4") {
+            let (dimension_name, unit_name) = match id {
+                "U11g2" => ("L", "m3"),
+                "U11g4" => ("L", "m4"),
+                _ => unreachable!(),
+            };
+            assert!(
+                matches!(
+                    &first.cause,
+                    AssemblyCause::UnanchoredBaseDimension { dimension, unit }
+                        if dimension == dimension_name && unit == unit_name
+                ),
+                "{id}: expected the specified base-dimension refusal, found {:?}",
+                first.cause
+            );
+            assert_eq!(
+                first.cause.catalog_code().to_string(),
+                "missing_declaration/missing-name",
+                "{id}"
+            );
+            assert_eq!(
+                &source[first.span.start..first.span.end],
+                dimension_name,
+                "{id}"
+            );
+        } else {
+            let AssemblyCause::UnitGraphTopology { retained, .. } = &first.cause else {
+                panic!("{id}: a unit-graph refusal, not {:?}", first.cause);
+            };
+            assert_eq!(retained, &expected, "{id}");
+        }
     }
 }
 
@@ -4870,12 +4897,6 @@ enum Status {
     Deviation {
         evidence: &'static [Evidence],
         ticket: &'static str,
-    },
-    /// The row runs, here or in the named tests, except for `remainder`.
-    Partial {
-        evidence: &'static [Evidence],
-        remainder: &'static str,
-        owner: &'static str,
     },
     /// No test runs the row.
     NotRun {
@@ -5543,18 +5564,6 @@ fn every_published_vector_has_an_explicit_source_qualification_status() {
                 failures.extend(missing_evidence(&identity, evidence));
                 deviations.push(format!("{identity} deviation [{ticket}]"));
                 complete += 1;
-            }
-            Some(Status::Partial {
-                evidence,
-                remainder,
-                owner,
-            }) => {
-                assert!(
-                    runs_here || !evidence.is_empty(),
-                    "{identity}: nothing runs this partial row"
-                );
-                failures.extend(missing_evidence(&identity, evidence));
-                short.push(format!("{identity} partial [{owner}]: {remainder}"));
             }
             Some(Status::NotRun { reason, owner }) => {
                 assert!(!runs_here, "{identity}: a row not run has an adapter");

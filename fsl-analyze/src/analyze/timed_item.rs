@@ -31,8 +31,8 @@ use ix_trace_rs::implements;
 use super::clause_item::{clause_name, replay_over, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT};
 use super::derived_item::{derived_target, NoLetters, DEADLOCK_TRANSCRIPT};
 use super::items::{
-    admission, joined_replay, settle_zone_item_with_claim, TimedItem, BROKEN, CLAUSE_FAMILY, INVALID_VALUE,
-    NOT_YET,
+    admission, joined_replay, settle_zone_item_with_claim, TimedItem, BROKEN, CLAUSE_FAMILY,
+    INVALID_VALUE, NOT_YET,
 };
 use super::{
     AnalyzeItem, AnalyzeLimits, EngineBounds, EngineReport, Refusal, SourceProvision,

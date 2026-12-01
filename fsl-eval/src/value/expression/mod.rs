@@ -74,8 +74,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 pub(crate) use clause_set::evaluate_with_meter_factory as evaluate_clause_set;
+mod consequent;
 pub use clause_set::{ClauseSetEntry, ClauseSetEvaluation, ClauseSetOutcome};
 pub use closure::{PackageClosure, PackageTask};
+pub use consequent::{
+    ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentObservation,
+    ConsequentObservationLimits, ConsequentObservationRefusal, ConsequentState, ObservedConsequent,
+};
 pub use evaluate::{convert_text_value, refusal_record};
 pub use family::{InvalidQualifiedName, QualifiedName};
 pub use protocol_slot::{
@@ -841,7 +846,7 @@ pub fn evaluate_activation_guard(
 #[implements("FR-1000-AC-5")]
 pub(crate) fn evaluate_activation_guard_with_reference_bindings(
     package: &CheckedPackage,
-    guard: &(impl fsl_semantics::check::StatePredicate + ?Sized),
+    guard: &(impl fsl_semantics::source::StatePredicate + ?Sized),
     current: &ObjectEnvironment,
     bound: filament_exact::ObjectReference,
     reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
@@ -1281,7 +1286,7 @@ pub fn evaluate_capture(
 #[implements("FR-1000-AC-5")]
 pub(crate) fn evaluate_capture_with_reference_bindings(
     package: &CheckedPackage,
-    capture: &(impl fsl_semantics::check::StatePredicate + ?Sized),
+    capture: &(impl fsl_semantics::source::StatePredicate + ?Sized),
     current: &ObjectEnvironment,
     bindings: Vec<Value>,
     absent: Option<(Vec<usize>, String)>,
@@ -1337,7 +1342,7 @@ pub fn evaluate_activation_guard_at_absent_key(
 /// FR-1000 literal decisions.
 pub(crate) fn evaluate_activation_guard_at_absent_key_with_reference_bindings(
     package: &CheckedPackage,
-    guard: &(impl fsl_semantics::check::StatePredicate + ?Sized),
+    guard: &(impl fsl_semantics::source::StatePredicate + ?Sized),
     current: &ObjectEnvironment,
     key: filament_exact::ObjectReference,
     binding: String,
@@ -1889,7 +1894,7 @@ pub fn expression_locus(
                 && graph
                     .semantic_graph()
                     .node(node.clone())
-                    .is_some_and(|n| n.node_tag() != fsl_semantics::check::NodeTag::Value)
+                    .is_some_and(|n| n.node_tag() != fsl_semantics::source::NodeTag::Value)
         })
         .map(|(node, origin, _)| {
             filament_semantic_value::provenance::OccurrenceKey::new(node.clone(), origin)
@@ -2327,11 +2332,37 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
     /// FR-265: the result carries, beside the evaluation, what the
     /// evaluation recorded on the claim's own level: each decision and each
     /// quantifier stop report ([`ClauseEvaluation`]).
+    #[implements("FR-107-AC-23")]
     fn evaluate_clause(
         &self,
         clause: &QualifiedName,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
         meter: &mut Meter,
+    ) -> Result<ClauseEvaluation, CallFailure> {
+        self.evaluate_clause_with_observation(clause, observations, meter, None)
+    }
+
+    /// Evaluate once with explicit additional native consequent observation.
+    /// Observation denial never changes semantic evaluation or its meter.
+    #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
+    fn evaluate_clause_observed(
+        &self,
+        clause: &QualifiedName,
+        observations: &fsl_semantics::model::observation::AdmittedObservations,
+        meter: &mut Meter,
+        limits: ConsequentObservationLimits,
+    ) -> Result<ClauseEvaluation, CallFailure> {
+        self.evaluate_clause_with_observation(clause, observations, meter, Some(limits))
+    }
+
+    /// Shared implementation of the ordinary and observed clause entries.
+    #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
+    fn evaluate_clause_with_observation(
+        &self,
+        clause: &QualifiedName,
+        observations: &fsl_semantics::model::observation::AdmittedObservations,
+        meter: &mut Meter,
+        limits: Option<ConsequentObservationLimits>,
     ) -> Result<ClauseEvaluation, CallFailure>;
 
     /// FR-107 "Clause sets": evaluate `clauses`, the state clauses of one
@@ -3837,13 +3868,16 @@ impl CheckedPackageEvaluation for CheckedPackage {
         .map_err(CallFailure::Fault)
     }
 
-    fn evaluate_clause(
+    #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
+    fn evaluate_clause_with_observation(
         &self,
         clause: &QualifiedName,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
         meter: &mut Meter,
+        limits: Option<ConsequentObservationLimits>,
     ) -> Result<ClauseEvaluation, CallFailure> {
-        let setup = ClauseSetup::of(self, clause, observations)?;
+        let mut setup = ClauseSetup::of(self, clause, observations)?;
+        setup.trail.consequents = limits.map(ConsequentObservation::new);
         let identity = setup.declaration.identity();
         // FR-380-AC-7: an observation listing more objects of a bounded
         // population the clause ranges over than its maximum refuses before

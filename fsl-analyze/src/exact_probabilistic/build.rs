@@ -241,7 +241,7 @@ fn build_configured(
     let limits = limits_all.model;
     let probabilistic = subject.simulation.input.probabilistic;
     let system = admit_in_scope(subject.simulation, work, cancel)?;
-    match TimedSystem::new(&system, &claim.subject.alias) {
+    match TimedSystem::for_subject(&system, &claim.subject) {
         Ok(timed) => {
             if key_policy.is_some() {
                 return Err(

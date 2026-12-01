@@ -4703,8 +4703,12 @@ pub fn settle_run_with_temporal_smt_outcomes(
     // The engines, later SMT replay and simulations share the original
     // operation's normalization owners and native-join allowance.
     let mut analysis = super::RunInput::source(package);
-    analysis.model.prepare_normalized_models(binding.packages, limits.normalization)
-        .map_err(|failure| AnalyzeDocumentError::Refused(super::AnalyzeRefusal::Binding(failure)))?;
+    analysis
+        .model
+        .prepare_normalized_models(binding.packages, limits.normalization)
+        .map_err(|failure| {
+            AnalyzeDocumentError::Refused(super::AnalyzeRefusal::Binding(failure))
+        })?;
     analysis.model = analysis.model.with_reference_budget(
         std::sync::Arc::new(std::sync::Mutex::new(limits.read.native_join_budget())),
         super::reference_output::identity_limits(&limits),
@@ -5655,7 +5659,9 @@ fn unavailable_graph_record(
     }
     let reason = match cause {
         super::GraphUnavailable::EmitRefused(refusal) => refusal.to_string(),
-        super::GraphUnavailable::NotEmitted => "the package has no complete emitted node graph".to_owned(),
+        super::GraphUnavailable::NotEmitted => {
+            "the package has no complete emitted node graph".to_owned()
+        }
         super::GraphUnavailable::Unreadable(reason) => reason.clone(),
     };
     Ok(TerminalRecord::disposition_unavailable_graph(

@@ -28,7 +28,8 @@ use ix_trace_rs::trace;
 
 const TIMED: &str = "profile tt = \"filament.temporal.timed/v1\";\n";
 const CLAIMS: &str = "always possible Done using v over (c: M::Call) { c.phase >= 2 }\n\
-    unique path OnlyWay using v over (c: M::Call) from (c.phase = 1) to (c.phase >= 2);\n";
+    unique path OnlyWay using v over (c: M::Call) from (c.phase = 1) to (c.phase >= 2);\n\
+    possible ReachThree using v over (c: M::Call) { c.phase = 3 }\n";
 
 fn rational(numerator: i64, denominator: i64) -> Rational {
     Rational::new(Integer::from(numerator), Integer::from(denominator))
@@ -276,4 +277,28 @@ fn seed_qsl_3478_the_reference_decides_clocks_above_the_maximum_constant() {
     assert!(!beyond
         .can_enable_eventually(timed, &["first", "zero", "one"], &["zero", "one"], 2)
         .expect("the reference decides the state above the constant"));
+}
+
+/// R-26, `possible` (not a forgery): the claim `possible ReachThree { c.phase = 3 }`
+/// over the same model is false. Phase 3 is entered only by `one`, which needs
+/// `y >= 2 ms` and `x <= 1 ms`. Each `first` runs at `y = t < 1 ms` and resets
+/// `x`, so when `y` reaches 2 ms `x = 2 - t > 1 ms`; with no `first`,
+/// `x = y = 2 ms`. So `one` is never enabled and no state of phase 3 is
+/// reachable. The analysis refutes the claim. A `possible` certificate keeps
+/// no `ef_nodes` (only `always possible` does), so naming every node changes
+/// nothing: the certificate is the producer's own, and the check entry decides
+/// the claim violated (it rejects the certificate `InitialMissing`: no
+/// initial node reaches phase 3). This is the R-28 situation and is recorded
+/// as not a forgery.
+#[trace("FR-1051")]
+#[test]
+fn r26_possible_certificate_of_the_refuted_claim_is_decided_violated() {
+    let settled = settle("ReachThree");
+    assert!(settled.refuted, "the analysis refutes the claim");
+    assert_eq!(
+        settled.honest.1,
+        Some(StateGraphCertificateDecision::Violated),
+        "{:?}",
+        settled.honest
+    );
 }

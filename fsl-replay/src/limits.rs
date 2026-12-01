@@ -88,6 +88,28 @@ impl AccountingLimits {
         }
     }
 
+    /// The `limit` spelling an incomplete outcome writes for `counter`: the
+    /// counter name, or the setting name of the evaluation-session limit.
+    #[must_use]
+    pub fn limit_field(counter: Counter) -> &'static str {
+        match counter {
+            Counter::LiveOccurrences => Self::setting_name(counter),
+            _ => counter.as_str(),
+        }
+    }
+
+    /// The three members every incomplete outcome of an exhausted meter or
+    /// session charge writes: its `limit` spelling, the configured bound and
+    /// the setting that raises it. The one constructor of those members.
+    #[must_use]
+    pub fn reached(record: &filament_exact::Incomplete) -> (&'static str, u64, &'static str) {
+        (
+            Self::limit_field(record.limit_kind),
+            record.limit,
+            Self::setting_name(record.limit_kind),
+        )
+    }
+
     /// Every counter with its setting and current bound, in the accounting
     /// table's order.
     #[must_use]

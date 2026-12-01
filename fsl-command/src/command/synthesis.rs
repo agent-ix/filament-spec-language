@@ -1006,7 +1006,7 @@ struct SourceEvaluator<'a> {
 impl SourceEvaluator<'_> {
     fn evaluate(
         &mut self,
-        body: &fsl_semantics::check::CheckedBody,
+        body: &fsl_semantics::CheckedBody,
         candidate: &Integer,
     ) -> Result<filament_exact::Value, Halt> {
         completed(

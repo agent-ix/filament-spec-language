@@ -330,7 +330,7 @@ pub struct AnalyzeInput {
     /// The run's deadline in milliseconds.
     pub deadline_ms: Option<u64>,
     /// Which proofs settle `proved` (FR-1052).
-    pub certification: CertificationPolicy,
+    pub certification_override: Option<CertificationPolicy>,
     /// The optional request-supplied integer-division law.
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
 }
@@ -387,7 +387,7 @@ struct PackageSelection {
     memory: Vec<fsl_eval::simulation::protocol::MemorySelection>,
     items: Option<Vec<ItemSelection>>,
     deadline_ms: Option<u64>,
-    certification: CertificationPolicy,
+    certification_override: Option<CertificationPolicy>,
 }
 
 /// FR-531 "Denial is its own typed refusal": a denied identity join names the
@@ -464,7 +464,7 @@ fn run_package(
         memory,
         items,
         deadline_ms,
-        certification,
+        certification_override,
     } = selection;
     let AdmittedHandoff {
         package: admitted,
@@ -523,7 +523,10 @@ fn run_package(
         engines: &engines,
         limits,
         budget,
-        certification,
+        certification: certification_from_profile_selections(
+            certification_override,
+            &admitted.lock().profile_selections,
+        ),
     };
     let mut settled = with_deadline(cancel, deadline_ms, || {
         settle_package_run(run, negotiate, cancel).map_err(Box::new)
@@ -953,7 +956,7 @@ fn read<'d>(
         cause => cause,
     })?;
     validate_items(request.items.as_deref())?;
-    let certification = read_certification(request.require_certified.take())?;
+    let certification = read_certification_override(request.require_certified.take())?;
     if let Some(package) = &request.package {
         let (admitted, mut intake) =
             admit_package(directory, dependent_bytes, &request, package, caller)?;
@@ -965,7 +968,7 @@ fn read<'d>(
             memory,
             items: request.items,
             deadline_ms: request.deadline_ms,
-            certification,
+            certification_override: certification,
         })));
     }
     let integer_division = request_integer_division(request.integer_division.take())?;
@@ -1017,7 +1020,7 @@ fn read<'d>(
             items: request.items,
             limits,
             deadline_ms: request.deadline_ms,
-            certification,
+            certification_override: certification,
             integer_division,
         }),
         intake,
@@ -1027,13 +1030,115 @@ fn read<'d>(
 /// FR-620 "Reading": `require_certified` selects the certification policy.
 #[implements("FR-1052-AC-7")]
 pub(super) fn read_certification(member: Option<serde_json::Value>) -> Result<CertificationPolicy> {
+    Ok(read_certification_override(member)?.unwrap_or(CertificationPolicy::AdmitAny))
+}
+
+/// FR-1052: retain whether the request explicitly selected a certification
+/// policy so an assurance profile can supply the absent-member default.
+pub(super) fn read_certification_override(
+    member: Option<serde_json::Value>,
+) -> Result<Option<CertificationPolicy>> {
     match member {
-        None | Some(serde_json::Value::Bool(false)) => Ok(CertificationPolicy::AdmitAny),
-        Some(serde_json::Value::Bool(true)) => Ok(CertificationPolicy::RequireCertified),
+        None => Ok(None),
+        Some(serde_json::Value::Bool(false)) => Ok(Some(CertificationPolicy::AdmitAny)),
+        Some(serde_json::Value::Bool(true)) => Ok(Some(CertificationPolicy::RequireCertified)),
         Some(_) => Err(invalid(
             "require_certified",
             "require_certified must be a boolean",
         )),
+    }
+}
+
+/// The explicit request policy wins; otherwise the checked assurance role
+/// chooses the default.
+#[implements("FR-1052-AC-17")]
+pub(super) fn certification_from_profile_selections(
+    requested: Option<CertificationPolicy>,
+    selections: &[filament_contract_model::CheckedSelection],
+) -> CertificationPolicy {
+    certification_for_profile(
+        requested,
+        selections.iter().any(|selection| {
+            selection.role == filament_contract_model::CheckedSelectionRole::AssuranceProfile
+                && selection.definition.authority.as_ref() == "agent-ix"
+                && selection.definition.identity.as_ref()
+                    == fsl_semantics::check::AssuranceProfile::Certified.identity()
+        }),
+    )
+}
+
+/// Apply the request override or derive its default from the checked source.
+pub(super) fn certification_for_profile(
+    requested: Option<CertificationPolicy>,
+    profile_selected: bool,
+) -> CertificationPolicy {
+    requested.unwrap_or(if profile_selected {
+        CertificationPolicy::RequireCertified
+    } else {
+        CertificationPolicy::AdmitAny
+    })
+}
+
+#[cfg(test)]
+mod assurance_profile_policy_tests {
+    use super::{certification_for_profile, certification_from_profile_selections};
+    use filament_contract_model::{CheckedArtifactRef, CheckedSelection, CheckedSelectionRole};
+    use fsl_replay::CertificationPolicy;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("TC-3240", "FR-1052-AC-17")]
+    fn profile_default_respects_explicit_overrides_and_exact_lock_identity() {
+        let selected = CheckedSelection {
+            role: CheckedSelectionRole::AssuranceProfile,
+            definition: CheckedArtifactRef {
+                authority: "agent-ix".into(),
+                identity: "filament.assurance.certified/v1".into(),
+            },
+        };
+        let other_authority = CheckedSelection {
+            definition: CheckedArtifactRef {
+                authority: "other".into(),
+                identity: "filament.assurance.certified/v1".into(),
+            },
+            ..selected.clone()
+        };
+        let other_identity = CheckedSelection {
+            definition: CheckedArtifactRef {
+                authority: "agent-ix".into(),
+                identity: "filament.assurance.other/v1".into(),
+            },
+            ..selected.clone()
+        };
+
+        assert_eq!(
+            certification_from_profile_selections(None, std::slice::from_ref(&selected)),
+            CertificationPolicy::RequireCertified
+        );
+        assert_eq!(
+            certification_from_profile_selections(
+                Some(CertificationPolicy::AdmitAny),
+                std::slice::from_ref(&selected)
+            ),
+            CertificationPolicy::AdmitAny
+        );
+        assert_eq!(
+            certification_from_profile_selections(
+                Some(CertificationPolicy::RequireCertified),
+                std::slice::from_ref(&selected)
+            ),
+            CertificationPolicy::RequireCertified
+        );
+        for non_profile in [&other_authority, &other_identity] {
+            assert_eq!(
+                certification_from_profile_selections(None, std::slice::from_ref(non_profile)),
+                CertificationPolicy::AdmitAny
+            );
+        }
+        assert_eq!(
+            certification_for_profile(None, false),
+            CertificationPolicy::AdmitAny
+        );
     }
 }
 
@@ -1200,7 +1305,7 @@ fn run_input(
         items,
         limits,
         deadline_ms,
-        certification,
+        certification_override,
         integer_division,
     } = input;
     let routed = RoutedItems {
@@ -1210,7 +1315,7 @@ fn run_input(
         items,
         limits,
         deadline_ms,
-        certification,
+        certification: certification_override,
     };
     let sources = std::slice::from_ref(&source);
     check_sources(
@@ -1264,7 +1369,7 @@ pub(super) struct RoutedItems {
     /// The run's deadline in milliseconds.
     pub deadline_ms: Option<u64>,
     /// Which proofs settle `proved` (FR-1052).
-    pub certification: CertificationPolicy,
+    pub certification: Option<CertificationPolicy>,
 }
 
 /// The FR-620 settlement of `routed` over the compiled `package`: each item
@@ -1343,7 +1448,10 @@ pub(super) fn settle_items<'u>(
         items: resolved,
         engines: settle.engines,
         limits: routed.limits,
-        certification: routed.certification,
+        certification: certification_for_profile(
+            routed.certification,
+            package.graph().assurance_profile_selected(),
+        ),
     };
     let mut settled = with_deadline(settle.cancel, routed.deadline_ms, || {
         settle_run(run, settle.negotiate, settle.cancel)
@@ -1692,6 +1800,7 @@ struct RunMembers {
 /// or unprovisioned document, trace or recording and an incomplete
 /// universe as FR-620 states.
 #[implements("FR-1050-AC-9")]
+#[implements("FSpec-FR-520-AC-11")]
 fn read_run_members(
     request: &wire::AnalyzeRequest,
     intake: &mut super::Intake<'_>,
@@ -1700,6 +1809,9 @@ fn read_run_members(
     let documents = read_documents(intake, &request.documents, request.items.as_deref())?;
     let mut limits = analyze_limits(&request.limits, request.deadline_ms);
     caller.apply_to_analyze(&mut limits);
+    limits.diagnostics = request
+        .diagnostics
+        .map(|diagnostics| diagnostics.load_buffering);
     refuse_engine_conflict(request.items.as_deref(), &limits)?;
     let subject = read_subject(request.subject.clone(), &documents)?;
     if let Some(protocol) = &subject.protocol {
@@ -2078,4 +2190,106 @@ pub(super) fn read_subject(
         }
         None => default_subject,
     })
+}
+
+#[cfg(test)]
+mod diagnostic_grant_intake_tests {
+    use super::*;
+    use fsl_foundation::budget::DiagnosticGrant;
+    use ix_trace_rs::trace;
+    use serde_json::{json, Value};
+
+    fn grant(cap: u64) -> Value {
+        let count = cap.to_string();
+        json!({
+            "retained_bytes": count,
+            "scalar_limits": {
+                "integer_bits": count, "decimal_digits": count, "scale_expansion": count,
+                "text_input_bytes": count, "text_scalars": count, "normalized_scalars": count,
+                "unit_edges": count, "value_occurrences": count, "work_units": count,
+                "result_units": count
+            },
+            "expansion_limits": {"max_candidates": count}
+        })
+    }
+
+    fn document(package: bool, grant: Value) -> Value {
+        let mut request = json!({"items": [], "diagnostics": {"load_buffering": grant}});
+        if package {
+            request["package"] = json!({"directory": "not-provisioned-handoff"});
+        } else {
+            request["program"] = json!({"source": {
+                "file": "not-provisioned.native", "authority": "test",
+                "identity": "diagnostic-intake", "document": "Diagnostics", "formal_revision": 1
+            }});
+        }
+        json!({"format": "native-analyze/1", "request": request})
+    }
+
+    #[trace("FR-226-AC-13", "FSpec-FR-520-AC-11")]
+    #[test]
+    fn source_and_package_request_readers_retain_explicit_exact_diagnostic_caps() {
+        for package in [false, true] {
+            for cap in [0, u64::MAX] {
+                let original = grant(cap);
+                let encoded = serde_json::to_vec(&document(package, original.clone())).unwrap();
+                let read: wire::AnalyzeRequest = super::super::request(&encoded).unwrap();
+                let grant: DiagnosticGrant = read.diagnostics.unwrap().load_buffering;
+                assert_eq!(serde_json::to_value(grant).unwrap(), original);
+                assert_eq!(grant.scalar_limits.work_units, cap);
+                assert_eq!(grant.retained_bytes, cap);
+                assert_eq!(grant.max_candidates, cap);
+                assert_eq!(read.package.is_some(), package);
+                assert_eq!(read.program.is_some(), !package);
+                let mut intake = intake_with_bytes(
+                    Path::new("/not-provisioned-diagnostic-intake"),
+                    FileCounts {
+                        programs: usize::from(!package),
+                        models: 0,
+                        observations: 0,
+                        extensions: 0,
+                    },
+                    RunLimits::default().dependent_bytes,
+                )
+                .unwrap();
+                let members =
+                    read_run_members(&read, &mut intake, &CommandLimits::analyze()).unwrap();
+                assert_eq!(members.limits.diagnostics, Some(grant));
+            }
+        }
+    }
+
+    #[trace("FR-226-AC-13", "FSpec-FR-520-AC-11")]
+    #[test]
+    fn malformed_diagnostic_caps_refuse_before_source_or_package_intake() {
+        for package in [false, true] {
+            for (pointer, bad, member) in [
+                ("/scalar_limits/work_units", json!(0), "work_units"),
+                ("/retained_bytes", json!(null), "retained_bytes"),
+                (
+                    "/expansion_limits/max_candidates",
+                    json!("18446744073709551616"),
+                    "max_candidates",
+                ),
+            ] {
+                let mut value = grant(1);
+                *value.pointer_mut(pointer).unwrap() = bad;
+                let bytes = serde_json::to_vec(&document(package, value)).unwrap();
+                let Err(cause) = read(
+                    Path::new("/not-provisioned-diagnostic-intake"),
+                    &bytes,
+                    RunLimits::default(),
+                    &CommandLimits::analyze(),
+                ) else {
+                    panic!("a malformed diagnostic cap cannot reach acquisition");
+                };
+                assert_eq!(cause.code(), fsl_foundation::Code::InvalidRequest);
+                let detail = format!("{cause:?}");
+                assert!(
+                    detail.contains("diagnostics") && detail.contains(member),
+                    "{detail}"
+                );
+            }
+        }
+    }
 }

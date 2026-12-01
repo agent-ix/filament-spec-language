@@ -567,15 +567,35 @@ fn a_time_lock_admits_digital_clocks_for_the_maximum_only() {
     assert_region(&world, "Least");
 }
 
+/// A free-delay subject read from a later position takes the region process
+/// for an elapsed quantile (FR-877-AC-7, ADR-038 argument L), and the claim is
+/// decided there. On `Skew` the measure is `2 - t` after `lost` and `1 + t`
+/// after kept, so `Pr(M <= 1 ms)` has minimum 0 (any `t` in (0, 1)); `quantile
+/// 0.4 <= 1 ms` needs that probability at least 0.4 on every scheduler, so it
+/// is refuted with the region process's counterexample. The result exposes no
+/// shifted minimum, so FR-877-AC-8 stays traced on `row_3445_elapsed_quantile_routes`.
 #[trace("TC-2490", "FR-921-AC-5")]
-#[trace("FSpec-FR-331-AC-74")]
 #[test]
-fn a_free_subject_read_from_a_later_position_needs_regions() {
+fn a_free_subject_read_from_a_later_position_is_decided_on_regions() {
     let world = models::skew(&every(
         "Later",
         "quantile 0.4 of (elapsed from holds(c.inflight) until holds(c.late) within 4 ms) <= 1 ms",
     ));
-    assert_region_not_built(&world, "Later", RegionCause::LaterPosition);
+    let record = settle(&world, "Later");
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Refuted)
+        ),
+        "Later: {record:#?}"
+    );
+    assert_eq!(record.region_cause, None, "Later");
+    assert!(record.probabilistic_counterexample.is_some(), "Later");
+    let found = checker(&world, "Later");
+    assert!(
+        matches!(found, Ok(TimedProbabilityRoute::Region)),
+        "Later: {found:?}"
+    );
 }
 
 #[trace("TC-2490", "FR-921-AC-5")]
@@ -588,12 +608,57 @@ fn a_nested_window_over_free_delays_needs_regions() {
          (holds(c.inflight and not c.late) and eventually[0 ms, 1 ms] holds(c.late)) ]",
     ));
     assert_region_not_built(&world, "Nested", RegionCause::OtherFormula);
-    // The dual punctual shape the product parser accepts reads the same row.
+    // A nested window proper is read by FR-196's window monitor over the
+    // region process, on both sides. By hand: `late` is set by `left` at 2 ms
+    // (lost) or by `right` at `t + 2` in [2, 3] ms (kept), each a position
+    // whose same-instant successors keep `late`, so `always[0, 0] late` holds
+    // there and the value is 1 on every behaviour.
     let dual = models::skew(&every(
         "Dual",
         "probability >= 0.4 [ eventually[0 ms, 4 ms] always[0 ms, 0 ms] holds(c.late) ]",
     ));
-    assert_region_not_built(&dual, "Dual", RegionCause::OtherFormula);
+    assert_region(&dual, "Dual");
+    let record = settle(&dual, "Dual");
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Proved {
+                basis: fsl_replay::ProofBasis::ExactValue { value, .. },
+                ..
+            }) if value.value() == &filament_exact::Rational::from_integer(1_i64.into())
+        ),
+        "Dual: {record:#?}"
+    );
+}
+
+/// A Boolean combination of windows is read by the same window monitor as a
+/// nested window, over the region process on both sides (QSL-3693). A window
+/// whose operand is itself a combination holding a window is no combination
+/// of windows: the table reads it as another formula, which is not built.
+///
+/// Remaining work: QSL-3857. A window over a combination
+/// (`eventually[0,4](P and eventually[0,1] Q)`) and `not` or `implies` over
+/// windows are still refused as `OtherFormula`.
+#[trace("TC-2490", "FR-921-AC-5")]
+#[trace("FR-204-AC-21")]
+#[test]
+fn a_combination_of_windows_needs_regions_and_a_nested_combination_is_refused() {
+    let world = models::skew(&every(
+        "Both",
+        "probability >= 0.4 [ eventually[0 ms, 4 ms] holds(c.late) and eventually[1 ms, 4 ms] holds(c.late) ]",
+    ));
+    assert_region(&world, "Both");
+    let either = models::skew(&every(
+        "Either",
+        "probability >= 0.4 [ eventually[0 ms, 4 ms] holds(c.late) or holds(c.inflight) ]",
+    ));
+    assert_region(&either, "Either");
+    let nested = models::skew(&every(
+        "Refused",
+        "probability >= 0.4 [ eventually[0 ms, 4 ms] holds(c.late) and \
+         eventually[0 ms, 4 ms] (holds(c.inflight) and eventually[0 ms, 1 ms] holds(c.late)) ]",
+    ));
+    assert_region_not_built(&nested, "Refused", RegionCause::OtherFormula);
 }
 
 #[trace("TC-2490", "FR-921-AC-5")]

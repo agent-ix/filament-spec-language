@@ -76,8 +76,11 @@ fn simulation_package_preserves_whole_source_result_and_exit() {
             assert_eq!(item["coverage"]["states"], "4", "{item}");
             assert_eq!(item["coverage"]["transitions"], "3", "{item}");
             assert_eq!(item["traces"].as_array().map(Vec::len), Some(1), "{item}");
-            assert!(item["traces"][0]["steps"][0]["transition"]["receiver"]["object_type"]["path"]
-                .is_array(), "{item}");
+            assert!(
+                item["traces"][0]["steps"][0]["transition"]["receiver"]["object_type"]["path"]
+                    .is_array(),
+                "{item}"
+            );
         }
         assert!(item.get("record").is_none(), "{item}");
         let input = fsl_command::command::prepare_analyze(

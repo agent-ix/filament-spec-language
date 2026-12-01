@@ -936,9 +936,9 @@ fn timed_claim(body: &str) -> String {
 fn timed_intervals_check_to_exact_rational_seconds_by_profile() {
     let interval = |text: &str| -> HybridInterval {
         let claim = claim_of(&timed_claim(text));
-        match claim.formula {
+        match &claim.formula {
             HybridFormula::Eventually(Some(interval), _)
-            | HybridFormula::Always(Some(interval), _) => interval,
+            | HybridFormula::Always(Some(interval), _) => interval.clone(),
             other => panic!("an interval: {other:?}"),
         }
     };
@@ -1131,4 +1131,54 @@ fn each_hybrid_claim_has_a_hybrid_dynamics_requirement_record() {
 
     // A hybrid declaration alone is no claim, so it has no record.
     assert!(records(&use_case()).is_empty());
+}
+
+/// Run `body` on a 512 KiB stack and require that it finishes.
+fn on_small_stack(body: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(body)
+        .expect("the thread starts")
+        .join()
+        .expect("the work does not overflow the stack");
+}
+
+#[trace("TC-902", "FR-356-AC-8")]
+#[test]
+fn a_deep_hybrid_term_drops_on_a_small_stack() {
+    on_small_stack(|| {
+        let mut term = HybridTerm::Boolean(true);
+        for depth in 0..100_000_usize {
+            term = match depth % 3 {
+                0 => HybridTerm::Not(Box::new(term)),
+                1 => HybridTerm::Logic(
+                    crate::check::LogicOp::And,
+                    Box::new(term),
+                    Box::new(HybridTerm::Boolean(false)),
+                ),
+                _ => HybridTerm::Call(CheckedFunctionRef::new(0), vec![term]),
+            };
+        }
+        drop(term);
+    });
+}
+
+#[trace("TC-902", "FR-356-AC-8")]
+#[test]
+fn a_deep_hybrid_formula_drops_on_a_small_stack() {
+    on_small_stack(|| {
+        let mut formula = HybridFormula::Holds(HybridTerm::Boolean(true));
+        for depth in 0..100_000_usize {
+            formula = match depth % 3 {
+                0 => HybridFormula::Not(Box::new(formula)),
+                1 => HybridFormula::Always(None, Box::new(formula)),
+                _ => HybridFormula::Until(
+                    None,
+                    Box::new(formula),
+                    Box::new(HybridFormula::Holds(HybridTerm::Boolean(false))),
+                ),
+            };
+        }
+        drop(formula);
+    });
 }

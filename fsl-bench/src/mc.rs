@@ -298,6 +298,7 @@ fn run_state_graph_subject(
             deadlock_freedom: false,
             max_depth: None,
             limits,
+            workers: 1,
             seed: None,
             retained: None,
         },
@@ -1052,11 +1053,11 @@ mod tests {
     }
 
     #[test]
-    #[trace("NFR-141-AC-10")]
+    #[trace("FR-126-AC-2")]
     fn safety_smallest_size_holds_over_the_ring_product() {
         let parser = ParserContext::new();
         let world = ring_safety(2, 2, &parser).expect("the ring builds");
-        assert_eq!(run_safety(&world, false).expect("runs"), (work(4, 8), 18));
+        assert_eq!(run_safety(&world, false).expect("runs"), (work(4, 8), 8));
         assert_eq!(run_safety(&world, true).expect("runs"), (work(4, 8), 0));
     }
 

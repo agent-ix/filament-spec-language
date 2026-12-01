@@ -3,6 +3,8 @@
 //! admits timed abstract models while refusing a clock read in a concrete
 //! mapping row; EN-6 decides the safety half on a combined-clock product.
 
+mod false_claim;
+
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::zone_check::{
     check_free_delay_refinement, check_timed_model, check_timed_refinement, TimedLivenessHalf,
@@ -1277,8 +1279,10 @@ pub(crate) fn analyzed(world: &Refining) -> fsl_analyze::analyze::AnalyzeRecord 
 
 fn analyzed_with_reference_budget(
     world: &Refining,
-    reference_budget: Option<(std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
-        filament_semantic_value::identity_limits::IdentityLimits)>,
+    reference_budget: Option<(
+        std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    )>,
 ) -> fsl_analyze::analyze::AnalyzeRecord {
     use fsl_analyze::analyze::{
         analyze_items, timed_refinement_item, Engines, TimedRefinementItem,
@@ -1289,7 +1293,10 @@ fn analyzed_with_reference_budget(
     let concrete = world.concrete_request();
     let mut request = safety_request(world);
     if let Some((budget, identity)) = reference_budget {
-        request.concrete.input = request.concrete.input.with_reference_budget(budget, identity);
+        request.concrete.input = request
+            .concrete
+            .input
+            .with_reference_budget(budget, identity);
     }
     let item = TimedRefinementItem {
         request,
@@ -1331,26 +1338,47 @@ fn timed_refinement_backend_output_uses_original_runtime_and_caller_policy() {
     let world = refining(&req(), &treq(), &format!("{DENSE}{CONTRACTS}{body}"))
         .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     let original = analyzed(&world);
-    let original_trace = original.counterexample().expect("native replayed trace").clone();
+    let original_trace = original
+        .counterexample()
+        .expect("native replayed trace")
+        .clone();
     let budget = std::sync::Arc::new(std::sync::Mutex::new(
-        fsl_package::V2ReadLimits::fixture().native_join_budget()));
+        fsl_package::V2ReadLimits::fixture().native_join_budget(),
+    ));
     let record = analyzed_with_reference_budget(&world, Some((budget, IdentityLimits::default())));
-    assert_eq!(record.terminal().expect("settled").value(), &fsl_replay::TerminalValue::Refuted);
+    assert_eq!(
+        record.terminal().expect("settled").value(),
+        &fsl_replay::TerminalValue::Refuted
+    );
     assert_eq!(record.counterexample(), Some(&original_trace));
     let (_, counterexamples) = fsl_analyze::analyze::split_records(vec![record], &world.package);
-    let [found] = counterexamples.as_slice() else { panic!("one refutation"); };
+    let [found] = counterexamples.as_slice() else {
+        panic!("one refutation");
+    };
     let wire = found.wire.as_ref().expect("backend trace");
     let prefix = wire["prefix"].as_array().expect("prefix");
     assert!(!prefix.is_empty(), "{wire}");
-    assert!(prefix[0]["transition"]["receiver"]["object_type"]["path"].is_array(), "{wire}");
+    assert!(
+        prefix[0]["transition"]["receiver"]["object_type"]["path"].is_array(),
+        "{wire}"
+    );
     let budget = std::sync::Arc::new(std::sync::Mutex::new(
-        fsl_package::V2ReadLimits::fixture().native_join_budget()));
-    let limited = analyzed_with_reference_budget(&world, Some((budget, IdentityLimits { input_bytes: 1 })));
-    assert!(limited.reference_output_error.is_some(), "original output refusal retained");
-    assert!(matches!(limited.terminal().expect("settled").value(),
+        fsl_package::V2ReadLimits::fixture().native_join_budget(),
+    ));
+    let limited =
+        analyzed_with_reference_budget(&world, Some((budget, IdentityLimits { input_bytes: 1 })));
+    assert!(
+        limited.reference_output_error.is_some(),
+        "original output refusal retained"
+    );
+    assert!(matches!(
+        limited.terminal().expect("settled").value(),
         fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-            limit: fsl_replay::ModelCheckLimit::IdentityInputBytes, value: 1, ..
-        })));
+            limit: fsl_replay::ModelCheckLimit::IdentityInputBytes,
+            value: 1,
+            ..
+        })
+    ));
 }
 
 /// FR-430-AC-1 and FR-144 end to end (TC-1170): the `TReq` refinement with

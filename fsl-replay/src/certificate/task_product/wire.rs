@@ -191,16 +191,67 @@ fn positive_integer(value: &Value, pointer: &str) -> Result<Integer, TaskProduct
     Ok(value)
 }
 
-/// The deepest `TypedValue` nesting the reader admits.
-const MAX_TYPED_DEPTH: usize = 64;
-
 /// Checks `value` against the schema's `TypedValue` definition (FSpec
 /// FR-181): a closed object per `type`.
 #[ix_trace_rs::string_edge]
-fn typed_value(value: &Value, pointer: &str, depth: usize) -> Result<(), TaskProductShapeRefusal> {
-    if depth > MAX_TYPED_DEPTH {
-        return refuse(pointer, TaskProductShapeReason::NotCanonical);
+#[implements("FR-356-AC-5")]
+fn typed_value(value: &Value, pointer: &str) -> Result<(), TaskProductShapeRefusal> {
+    let mut stack: Vec<Pending<'_>> = Vec::new();
+    stack.extend(typed_shallow(value, pointer)?);
+    while let Some(top) = stack.last_mut() {
+        match top.next_child()? {
+            Some((inner, at)) => stack.extend(typed_shallow(inner, &at)?),
+            None => {
+                stack.pop();
+            }
+        }
     }
+    Ok(())
+}
+
+/// The nested `TypedValue`s of a value, still to check in order.
+enum Pending<'v> {
+    One(Option<(&'v Value, String)>),
+    Elements {
+        items: std::iter::Enumerate<std::slice::Iter<'v, Value>>,
+        base: String,
+    },
+    Fields {
+        items: std::iter::Enumerate<std::slice::Iter<'v, Value>>,
+        base: String,
+    },
+}
+
+impl<'v> Pending<'v> {
+    /// The next nested value and its pointer, after the checks its row needs.
+    fn next_child(&mut self) -> Result<Option<(&'v Value, String)>, TaskProductShapeRefusal> {
+        match self {
+            Self::One(inner) => Ok(inner.take()),
+            Self::Elements { items, base } => Ok(items
+                .next()
+                .map(|(index, element)| (element, child(base, index)))),
+            Self::Fields { items, base } => {
+                for (index, field) in items.by_ref() {
+                    let at = child(base, index);
+                    let row = object(field, &at, &["name", "value"], &[])?;
+                    text(member(row, "name"), &child(&at, "name"))?;
+                    match member(row, "value") {
+                        Value::Null => {}
+                        inner => return Ok(Some((inner, child(&at, "value")))),
+                    }
+                }
+                Ok(None)
+            }
+        }
+    }
+}
+
+/// Checks `value` itself against the schema's `TypedValue` definition (FSpec
+/// FR-181), and returns the nested values it holds, to check in order.
+fn typed_shallow<'v>(
+    value: &'v Value,
+    pointer: &str,
+) -> Result<Option<Pending<'v>>, TaskProductShapeRefusal> {
     let Some(kind) = value.get("type").and_then(Value::as_str) else {
         return refuse(pointer, TaskProductShapeReason::WrongKind);
     };
@@ -221,14 +272,17 @@ fn typed_value(value: &Value, pointer: &str, depth: usize) -> Result<(), TaskPro
             refuse(&at(name), TaskProductShapeReason::NotCanonical)
         }
     };
-    let nested = |value: &Value, name: String| typed_value(value, &name, depth + 1);
-    let list = |map: &Map<String, Value>, name: &str| -> Result<(), TaskProductShapeRefusal> {
-        for (index, element) in array(member(map, name), &at(name))?.iter().enumerate() {
-            nested(element, child(&at(name), index))?;
-        }
-        Ok(())
+    let list = |map: &'v Map<String, Value>,
+                name: &str|
+     -> Result<Option<Pending<'v>>, TaskProductShapeRefusal> {
+        let base = at(name);
+        let items = array(member(map, name), &base)?;
+        Ok(Some(Pending::Elements {
+            items: items.iter().enumerate(),
+            base,
+        }))
     };
-    match kind {
+    let checked: Result<(), TaskProductShapeRefusal> = match kind {
         "null" => object(value, pointer, &["type"], &[]).map(drop),
         "integer" => {
             let map = object(value, pointer, &["type", "value"], &[])?;
@@ -285,34 +339,27 @@ fn typed_value(value: &Value, pointer: &str, depth: usize) -> Result<(), TaskPro
             let map = object(value, pointer, &["type", "value"], &[])?;
             match member(map, "value") {
                 Value::Null => Ok(()),
-                inner => nested(inner, at("value")),
+                inner => return Ok(Some(Pending::One(Some((inner, at("value")))))),
             }
         }
         "set" | "bag" | "sequence" | "ordered-set" => {
             let map = object(value, pointer, &["type", "elements"], &[])?;
-            list(map, "elements")
+            return list(map, "elements");
         }
         "record" => {
             let map = object(value, pointer, &["type", "name", "fields"], &[])?;
             text(member(map, "name"), &at("name"))?;
-            for (index, field) in array(member(map, "fields"), &at("fields"))?
-                .iter()
-                .enumerate()
-            {
-                let base = child(&at("fields"), index);
-                let row = object(field, &base, &["name", "value"], &[])?;
-                text(member(row, "name"), &child(&base, "name"))?;
-                match member(row, "value") {
-                    Value::Null => {}
-                    inner => nested(inner, child(&base, "value"))?,
-                }
-            }
-            Ok(())
+            let base = at("fields");
+            let items = array(member(map, "fields"), &base)?;
+            return Ok(Some(Pending::Fields {
+                items: items.iter().enumerate(),
+                base,
+            }));
         }
         "tuple" => {
             let map = object(value, pointer, &["type", "name", "components"], &[])?;
             text(member(map, "name"), &at("name"))?;
-            list(map, "components")
+            return list(map, "components");
         }
         "enum" => {
             let map = object(value, pointer, &["type", "name", "member"], &[])?;
@@ -328,7 +375,7 @@ fn typed_value(value: &Value, pointer: &str, depth: usize) -> Result<(), TaskPro
             )?;
             text(member(map, "name"), &at("name"))?;
             text(member(map, "member"), &at("member"))?;
-            list(map, "components")
+            return list(map, "components");
         }
         "reference" => {
             let map = object(
@@ -342,7 +389,8 @@ fn typed_value(value: &Value, pointer: &str, depth: usize) -> Result<(), TaskPro
             text(member(map, "identity"), &at("identity")).map(drop)
         }
         _ => refuse(&at("type"), TaskProductShapeReason::UnknownVariant),
-    }
+    };
+    checked.map(|()| None)
 }
 
 fn member_str<'v>(value: &'v Value, name: &str) -> Option<&'v str> {
@@ -443,7 +491,7 @@ pub(crate) fn source_transition(
     let identity = TransitionIdentity::read_within(value, IDENTITY_LIMITS)
         .map_err(|defect| shared_defect(pointer, defect))?;
     if let Some(receiver) = value.get("receiver").filter(|receiver| !receiver.is_null()) {
-        typed_value(receiver, &child(pointer, "receiver"), 0)?;
+        typed_value(receiver, &child(pointer, "receiver"))?;
     }
     let arguments_at = child(pointer, "arguments");
     for (index, argument) in value
@@ -453,7 +501,7 @@ pub(crate) fn source_transition(
         .flatten()
         .enumerate()
     {
-        typed_value(argument, &child(&arguments_at, index), 0)?;
+        typed_value(argument, &child(&arguments_at, index))?;
     }
     Ok(identity.into_model())
 }
@@ -1428,6 +1476,35 @@ mod tests {
             assert_eq!(refused.reason, TaskProductShapeReason::WrongKind, "{other}");
             assert_eq!(refused.pointer, "/operation", "{other}");
         }
+    }
+
+    /// A `TypedValue` nested 100,000 deep checks on a 512 KiB stack, where it
+    /// once met a depth cap, and a defect at the bottom is still refused.
+    #[trace("FR-356-AC-5", "TC-902")]
+    #[test]
+    fn a_deeply_nested_typed_value_checks_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                for (leaf, accepted) in [
+                    (json!({"type": "integer", "value": "1"}), true),
+                    (json!({"type": "integer", "value": "01"}), false),
+                ] {
+                    let mut value = leaf;
+                    for _ in 0..100_000 {
+                        let mut wrapper = Map::new();
+                        wrapper.insert("type".to_owned(), json!("option"));
+                        wrapper.insert("value".to_owned(), value);
+                        value = Value::Object(wrapper);
+                    }
+                    assert_eq!(typed_value(&value, "/v").is_ok(), accepted);
+                    // Dropping the nested value is serde_json's own recursion.
+                    std::mem::forget(value);
+                }
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the check does not overflow the stack");
     }
 
     /// Receivers and arguments are `TypedValue`s.

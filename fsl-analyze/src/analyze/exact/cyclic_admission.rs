@@ -75,7 +75,7 @@ pub fn admit_cyclic_eventual_subject_with_identity(
     let infinite = TemporalProfile::from_identity(claim.profile.identity())
         == Some(TemporalProfile::InfiniteTrace);
     let untimed = matches!(
-        TimedSystem::new(system, &claim.subject.alias),
+        TimedSystem::for_subject(system, &claim.subject),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     );
     if !infinite || !untimed || !claim.fairness.is_empty() {

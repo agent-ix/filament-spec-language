@@ -97,7 +97,14 @@ fn refute_symbolic(
     }
     let identity = match claim_subject::claim_identity(request.claim) {
         Ok(identity) => identity,
-        Err(error) => return graph_failure(error, request.limits, request.subject),
+        Err(error) => {
+            return graph_failure_at_claim(
+                error,
+                request.limits,
+                request.subject,
+                Some(request.claim),
+            )
+        }
     };
     let key_of = |state: &crate::exact_probabilistic::ProbKey| {
         state
@@ -128,9 +135,9 @@ fn refute_symbolic(
     values.sort_by(|left, right| left.state.cmp(&right.state));
     targets.sort();
     targets.dedup();
-    let timed = match fsl_eval::simulation::model::TimedSystem::new(
+    let timed = match fsl_eval::simulation::model::TimedSystem::for_subject(
         request.system,
-        &request.claim.subject.alias,
+        &request.claim.subject,
     ) {
         Ok(timed) => timed,
         Err(error) => return EngineReport::Refused(subject_refusal(&error)),
@@ -237,6 +244,7 @@ fn refute_symbolic(
 }
 
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
+#[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
 #[implements("FR-877-AC-6", "FR-940-AC-39")]
 #[implements(
     "FR-877-AC-1",
@@ -309,10 +317,8 @@ pub(super) fn run(
         Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
         None => return broken(),
     };
-    let timed = match fsl_eval::simulation::model::TimedSystem::new(
-        &system,
-        claim.subject.alias.as_str(),
-    ) {
+    let timed = match fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject)
+    {
         Ok(timed) => timed,
         Err(error) => return EngineReport::Refused(subject_refusal(&error)),
     };
@@ -368,7 +374,7 @@ pub(super) fn run(
     };
     let (built, monitor, region_analysis) = if exact_kernel {
         let build_timed =
-            match fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject.alias) {
+            match fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject) {
                 Ok(timed) => timed,
                 Err(error) => return EngineReport::Refused(subject_refusal(&error)),
             };
@@ -422,11 +428,11 @@ pub(super) fn run(
     if !activated {
         let identity = match claim_subject::claim_identity(claim) {
             Ok(identity) => identity,
-            Err(error) => return graph_failure(error, &limits, subject),
+            Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
         };
         let binding = match claim_binding(&system, claim) {
             Ok(binding) => binding,
-            Err(error) => return graph_failure(error, &limits, subject),
+            Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
         };
         let certificate = ExactProbabilityCertificate { values: Vec::new() };
         let document = ProbabilityCertificateDocument {
@@ -508,7 +514,7 @@ pub(super) fn run(
     if misses_bound {
         let binding = match claim_binding(&system, claim) {
             Ok(binding) => binding,
-            Err(error) => return graph_failure(error, &limits, subject),
+            Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
         };
         let refutation = Refutation {
             system: &system,
@@ -533,11 +539,11 @@ pub(super) fn run(
         .collect::<Vec<_>>();
     let identity = match claim_subject::claim_identity(claim) {
         Ok(identity) => identity,
-        Err(error) => return graph_failure(error, &limits, subject),
+        Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
     };
     let binding = match claim_binding(&system, claim) {
         Ok(binding) => binding,
-        Err(error) => return graph_failure(error, &limits, subject),
+        Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
     };
     let mut certificate = match certificate_of(
         &product,

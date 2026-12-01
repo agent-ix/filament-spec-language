@@ -44,6 +44,7 @@ use fsl_semantics::model::intake::PackageInput;
 use fsl_semantics::model::observation::{
     admit_record_sample, DocumentProvision, DocumentRef, ObservationLimits,
 };
+use ix_trace_rs::implements;
 use serde_json::{json, Value as Json};
 
 use super::package_authentication::PackageAuthentication;
@@ -370,6 +371,47 @@ pub fn pending_report() -> ClauseRunReport {
         authenticated_temporal_selection: None,
         refused_at: None,
     }
+}
+
+/// The stream's state bytes as the raw JSON member the clause state document
+/// embeds. The member stays text, never a `serde_json::Value`, so a deep
+/// checkpoint is not walked, cloned or dropped recursively (ADR-030 D-1.1).
+fn stream_json(bytes: &[u8]) -> Option<Box<serde_json::value::RawValue>> {
+    serde_json::value::RawValue::from_string(String::from_utf8(bytes.to_vec()).ok()?).ok()
+}
+
+/// The clause state document: its members written in member-name order, the
+/// stream member carried as raw text.
+#[implements("FR-356-AC-5")]
+fn document_bytes(members: Json, stream: Box<serde_json::value::RawValue>) -> Option<Vec<u8>> {
+    let Json::Object(members) = members else {
+        return None;
+    };
+    let mut document: BTreeMap<String, Box<serde_json::value::RawValue>> = BTreeMap::new();
+    for (name, member) in members {
+        document.insert(name, serde_json::value::to_raw_value(&member).ok()?);
+    }
+    document.insert("stream".to_owned(), stream);
+    serde_json::to_vec(&document).ok()
+}
+
+/// A clause state document split into its members other than the stream, and
+/// the stream member's raw text. Neither the stream nor its text is parsed.
+#[implements("FR-356-AC-5")]
+fn split_document(
+    bytes: &[u8],
+) -> Option<(
+    serde_json::Map<String, Json>,
+    Box<serde_json::value::RawValue>,
+)> {
+    let mut members: BTreeMap<String, Box<serde_json::value::RawValue>> =
+        serde_json::from_slice(bytes).ok()?;
+    let stream = members.remove("stream")?;
+    let mut others = serde_json::Map::new();
+    for (name, member) in members {
+        others.insert(name, serde_json::from_str(member.get()).ok()?);
+    }
+    Some((others, stream))
 }
 
 /// The state form of FR-100's incomplete record.
@@ -1900,8 +1942,11 @@ impl<'a> ClauseState<'a> {
         let stream = match (&self.stream, self.exhausted.is_some()) {
             (Some(stream), false) => stream
                 .to_state()
+                .and_then(|bytes| stream_json(&bytes))
                 .ok_or_else(|| fault("stream-has-a-state-form"))?,
-            (None, _) | (Some(_), true) => Json::Null,
+            (None, _) | (Some(_), true) => {
+                stream_json(b"null").ok_or_else(|| fault("stream-has-a-state-form"))?
+            }
         };
         let document = json!({
             "format": CLAUSE_STATE_FORMAT,
@@ -1910,7 +1955,6 @@ impl<'a> ClauseState<'a> {
             "positions": positions,
             "values": self.values.keys().collect::<Vec<_>>(),
             "texts": self.texts.iter().map(|(index, text)| json!([index, text])).collect::<Vec<_>>(),
-            "stream": stream,
             "exhausted": self.exhausted.as_ref().map(incomplete_json),
             "stop": self.stop.as_ref().map(|(index, _)| *index).or(self.objects.stop),
             "pinned": self.pinned.iter().collect::<Vec<_>>(),
@@ -1924,7 +1968,7 @@ impl<'a> ClauseState<'a> {
                 "progress": assertion.map(assertion_json),
             })),
         });
-        serde_json::to_vec(&document).map_err(|_| fault("state-serializes"))
+        document_bytes(document, stream).ok_or_else(|| fault("state-serializes"))
     }
 
     /// FR-820: read back a state [`Self::to_bytes`] wrote for `clause`, under
@@ -1945,15 +1989,14 @@ impl<'a> ClauseState<'a> {
     ) -> Result<Self, ClauseRefusal> {
         let mismatch = || ClauseRefusal::StateMismatch;
         let mut state = Self::open(package, clause, request)?;
-        let document: Json = serde_json::from_slice(bytes).map_err(|_| mismatch())?;
-        let object = document.as_object().ok_or_else(mismatch)?;
-        const MEMBERS: [&str; 15] = [
+        let (object, stream_member) = split_document(bytes).ok_or_else(mismatch)?;
+        let stream_text = stream_member.get();
+        const MEMBERS: [&str; 14] = [
             "exhausted",
             "texts",
             "atoms",
             "undefined_atom",
             "format",
-            "stream",
             "stop",
             "clause",
             "reading",
@@ -2121,12 +2164,12 @@ impl<'a> ClauseState<'a> {
                 ),
             };
             let mut meter = Meter::new(request.limits.accounting).with_cancel(cancel.clone());
-            state.stream = match &object["stream"] {
-                Json::Null => None,
+            state.stream = match stream_text {
+                "null" => None,
                 carried => Some(
                     ClauseStream::from_state(
                         &clause.clause().evaluator_view(),
-                        carried,
+                        carried.as_bytes(),
                         &mut meter,
                     )
                     .ok_or_else(mismatch)?,
@@ -2148,7 +2191,7 @@ impl<'a> ClauseState<'a> {
         }
         if state.reading == Reading::Snapshot {
             let mut meter = Meter::new(request.limits.accounting).with_cancel(cancel.clone());
-            state.restore_snapshot(&object["stream"], object["stop"].as_u64(), &mut meter)?;
+            state.restore_snapshot(stream_text, object["stop"].as_u64(), &mut meter)?;
             if request.kind == ClauseTraceKind::Finite {
                 if !state.seen.is_empty() {
                     state.report = Arc::new(state.snapshot_finite_report(&mut meter));
@@ -2175,7 +2218,7 @@ impl<'a> ClauseState<'a> {
             }
             let mut stream = ClauseStream::from_state(
                 &clause.clause().evaluator_view(),
-                &object["stream"],
+                stream_text.as_bytes(),
                 &mut meter,
             )
             .ok_or_else(mismatch)?;
@@ -2408,6 +2451,29 @@ mod tests {
                 )
                 .expect("the empty fixture package checks"),
         )
+    }
+
+    /// TC-902 (FR-356-AC-5): a clause state document whose stream member nests
+    /// 100,000 deep is written and split on a 512 KiB stack, without the
+    /// stream becoming a recursive value.
+    #[ix_trace_rs::trace("TC-902", "FR-356-AC-5")]
+    #[test]
+    fn a_deep_stream_member_is_embedded_and_split_on_a_small_stack() {
+        const DEPTH: usize = 100_000;
+        let worker = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let text = format!("{}0{}", "[".repeat(DEPTH), "]".repeat(DEPTH));
+                let stream = stream_json(text.as_bytes()).expect("a deep member");
+                let bytes = document_bytes(json!({"format": "f", "values": []}), stream)
+                    .expect("the document is written");
+                let (others, carried) = split_document(&bytes).expect("the document splits");
+                assert_eq!(others.len(), 2);
+                assert_eq!(carried.get(), text);
+                assert!(bytes.starts_with(b"{\"format\":\"f\",\"stream\":[["));
+            })
+            .expect("spawn a 512 KiB thread");
+        worker.join().expect("no overflow");
     }
 
     /// FR-860: an enum, decimal or timestamp capture has a state form, and

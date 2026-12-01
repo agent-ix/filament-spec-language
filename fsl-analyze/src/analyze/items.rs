@@ -38,8 +38,9 @@ use filament_exact::{Cancel, ObjectReference, ValueType};
 use super::{AnalyzeItem, EngineBounds, EngineReport, Refusal};
 use crate::claim_family::{claim_family, kind_family};
 use crate::model_check::{
-    check_model_retaining_system, check_model_with_stutter_closure, check_protocol_retaining, manifest as en1, HyperRefusal,
-    LivenessRefusal, ModelCheckRefusal, ModelCheckRequest, ProtocolCheckRequest,
+    check_model_retaining_system, check_model_with_stutter_closure, check_protocol_retaining,
+    manifest as en1, HyperRefusal, LivenessRefusal, ModelCheckRefusal, ModelCheckRequest,
+    ProtocolCheckRequest,
 };
 use crate::statistical::{
     check_statistical_with_references, manifest as en4, StatisticalOutputRefusal,
@@ -175,7 +176,11 @@ pub(super) fn run_model_item(
         | ModelCheckItem::LoopTermination { .. } => Capability::TemporalSatisfaction,
     };
     AnalyzeItem::new_with_claim(
-        index, kind, family, Mode::Bounded, en1::BACKEND_ID,
+        index,
+        kind,
+        family,
+        Mode::Bounded,
+        en1::BACKEND_ID,
         move |cancel, claim| settle_model_item_inner(item, cancel, Some(claim)),
     )
 }
@@ -251,9 +256,14 @@ fn settle_model_item_inner(
             let Some(claim) = claim_context else {
                 return EngineReport::Model(Box::new(record));
             };
-            let over = system.as_ref().and_then(|system| record.counterexample.as_ref()
-                .and_then(|found| found.over_binding.as_ref()).zip(clause)
-                .and_then(|(instance, clause)| bound_over(system, clause, instance)));
+            let over = system.as_ref().and_then(|system| {
+                record
+                    .counterexample
+                    .as_ref()
+                    .and_then(|found| found.over_binding.as_ref())
+                    .zip(clause)
+                    .and_then(|(instance, clause)| bound_over(system, clause, instance))
+            });
             let output = match (system.as_ref(), record.counterexample.as_ref()) {
                 (Some(system), Some(found)) if system.input().reference_budget().is_some() => {
                     let wire = match fsl_replay::temporal_wire(found, over.as_ref(), claim) {
@@ -264,7 +274,9 @@ fn settle_model_item_inner(
                         scope.retain_output(&wire, fsl_replay::ReferenceOutputKind::Temporal)
                     }) {
                         Ok(output) => output,
-                        Err(cause) => return EngineReport::Refused(Refusal::ReferenceOutput(Box::new(cause))),
+                        Err(cause) => {
+                            return EngineReport::Refused(Refusal::ReferenceOutput(Box::new(cause)))
+                        }
                     }
                 }
                 _ => None,
@@ -576,7 +588,9 @@ pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
                         scope.retain_output(&wire, fsl_replay::ReferenceOutputKind::Temporal)
                     }) {
                         Ok(output) => output,
-                        Err(cause) => return EngineReport::Refused(Refusal::ReferenceOutput(Box::new(cause))),
+                        Err(cause) => {
+                            return EngineReport::Refused(Refusal::ReferenceOutput(Box::new(cause)))
+                        }
                     }
                 }
                 _ => None,
@@ -1113,19 +1127,33 @@ pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
             if let TimedRefinementOutcome {
                 safety: TimedSafetyOutcome::Holds { .. },
                 liveness: Some(TimedLivenessHalf::Refused(refusal)),
-            } = &run.outcome {
+            } = &run.outcome
+            {
                 return EngineReport::Refused(zone_refusal(refusal));
             }
             let record = settle_timed_refinement(
                 &run.outcome,
                 cancel,
-                |proof| check_zone_certificate(certificate, &obligation,
-                    certificate_item, proof, certificate_limits, cancel),
+                |proof| {
+                    check_zone_certificate(
+                        certificate,
+                        &obligation,
+                        certificate_item,
+                        proof,
+                        certificate_limits,
+                        cancel,
+                    )
+                },
                 replay,
             );
             let output = match record.counterexample.as_ref() {
                 Some(found) => match super::reference_output::refinement_for_systems(
-                    &run.concrete, &run.abstract_system, found, None, claim, cancel,
+                    &run.concrete,
+                    &run.abstract_system,
+                    found,
+                    None,
+                    claim,
+                    cancel,
                 ) {
                     Ok(output) => output,
                     Err(refusal) => return EngineReport::Refused(refusal),

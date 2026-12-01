@@ -20,10 +20,11 @@ pub(super) mod instances;
 #[cfg(feature = "test-support")]
 pub use fairness::BoundedFairProbabilityPhase;
 pub use fairness::Record as FairnessRecord;
-pub use instances::{
-    on_each_has_instance, on_each_outcome, on_each_outcome_with_work_scope,
-    replay_on_each_undefined_witness_with_work_scope, OnEachInstances, OnEachOutcome,
+pub(in crate::probability_certificate) use instances::{
+    on_each_outcome, on_each_outcome_with_work_scope,
+    replay_on_each_undefined_witness_with_work_scope,
 };
+pub use instances::{OnEachInstances, OnEachOutcome};
 mod key;
 mod mdp;
 mod scheduler_choice;
@@ -40,6 +41,12 @@ pub(crate) use mdp::{
     check_cyclic_mdp_probability_certificate_with_identity,
 };
 pub(super) mod long_run;
+pub(super) mod reset_long_run;
+pub use reset_long_run::{
+    read_reset_long_run_probability_certificate, write_reset_long_run_probability_certificate,
+    ResetLongRunAnchor, ResetLongRunControl, ResetLongRunDocument, ResetLongRunInterval,
+    ResetLongRunRealization, ResetLongRunScope, ResetLongRunSide,
+};
 mod partial;
 pub(super) mod refutation;
 #[cfg(feature = "test-support")]
@@ -399,6 +406,9 @@ pub struct ProbabilityDocumentWireLocus {
 /// A document never becomes accepted evidence when one of these occurs.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ProbabilityDocumentError {
+    /// Independent original-subject admission retained its native cause.
+    #[error("probability certificate subject admission stopped: {0:?}")]
+    Subject(Box<fsl_semantics::model::observation::AdmissionFailure>),
     /// At least one covered state has infinite selected expected reward.
     #[error("finite evidence cannot cover an infinite expected-reward state")]
     MixedInfiniteCoverage,
@@ -516,11 +526,7 @@ impl ProbabilityDocumentError {
     /// error. Every other error passes through unchanged.
     #[must_use]
     #[implements("FR-940-AC-61", "FR-277-AC-14")]
-    pub fn retain_reference_output(
-        self,
-        system: &ModelSystem<'_>,
-        cancel: &Cancel,
-    ) -> Self {
+    pub fn retain_reference_output(self, system: &ModelSystem<'_>, cancel: &Cancel) -> Self {
         let Self::Build(issue) = self else {
             return self;
         };
@@ -532,7 +538,9 @@ impl ProbabilityDocumentError {
         }) {
             Ok(Some(Ok(transition))) => Self::BuildOutput { issue, transition },
             Ok(None) => Self::Build(issue),
-            Ok(Some(Err(cause))) => Self::ReferenceOutput(Box::new(crate::ReferenceOutputError::Codec(cause))),
+            Ok(Some(Err(cause))) => {
+                Self::ReferenceOutput(Box::new(crate::ReferenceOutputError::Codec(cause)))
+            }
             Err(cause) => Self::ReferenceOutput(Box::new(cause)),
         }
     }
@@ -706,7 +714,18 @@ fn read_timed_objective(
         "time-window-measure" => TimedProbabilityForm::TimeWindowMeasure,
         _ => return Err(ProbabilityDocumentError::MalformedMember("objective")),
     };
-    let unit: Value = serde_json::from_str(wire.unit.get())
+    let unit = read_timed_unit(wire.unit.get())?;
+    Ok(TimedProbabilityObjective {
+        route,
+        unit,
+        scale,
+        form,
+        chain,
+    })
+}
+
+fn read_timed_unit(bytes: &str) -> Result<filament_exact::NodeKey, ProbabilityDocumentError> {
+    let unit: Value = serde_json::from_str(bytes)
         .map_err(|_| ProbabilityDocumentError::MalformedMember("objective"))?;
     let Some(parts) = unit.as_array().filter(|parts| parts.len() == 2) else {
         return Err(ProbabilityDocumentError::MalformedMember("objective"));
@@ -716,13 +735,7 @@ fn read_timed_objective(
     }
     let unit = fsl_foundation::node_wire::node_key_from_json(&parts[1])
         .map_err(|_| ProbabilityDocumentError::MalformedMember("objective"))?;
-    Ok(TimedProbabilityObjective {
-        route,
-        unit,
-        scale,
-        form,
-        chain,
-    })
+    Ok(unit)
 }
 
 fn present_unit<'de, D: serde::Deserializer<'de>>(
@@ -900,6 +913,7 @@ enum ProfileDispatch {
     Measure,
     Exact,
     Timed,
+    ResetLongRun,
     LongRun,
     CyclicMdp,
     CyclicMdpReward,
@@ -942,7 +956,24 @@ fn profile_dispatch(
                 ProfileDispatch::LongRun
             }
             Some(quire_canonical::Node::String(measure::PROFILE)) => ProfileDispatch::Measure,
-            Some(quire_canonical::Node::String(TIMED_PROFILE)) => ProfileDispatch::Timed,
+            Some(quire_canonical::Node::String(TIMED_PROFILE)) => {
+                if matches!(
+                    parsed.root().get("kind").map(|node| node.node()),
+                    Some(quire_canonical::Node::String("long-run"))
+                ) && matches!(
+                    parsed
+                        .root()
+                        .get("objective")
+                        .and_then(|node| node.get("timed"))
+                        .and_then(|node| node.get("form"))
+                        .map(|node| node.node()),
+                    Some(quire_canonical::Node::String("delay-weighted-long-run"))
+                ) {
+                    ProfileDispatch::ResetLongRun
+                } else {
+                    ProfileDispatch::Timed
+                }
+            }
             Some(quire_canonical::Node::String(instances::PROFILE)) => ProfileDispatch::OnEach,
             Some(quire_canonical::Node::String(CYCLIC_MDP_PROFILE | CYCLIC_MDP_STATE_PROFILE)) => {
                 ProfileDispatch::CyclicMdp
@@ -1041,6 +1072,14 @@ fn decode_key_with(
     limits: ProbabilityDocumentLimits,
     on_each: bool,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
+    decode_key_admitting(text, limits, |parts| key::admit_parts(parts, on_each))
+}
+
+fn decode_key_admitting(
+    text: &str,
+    limits: ProbabilityDocumentLimits,
+    admit: impl FnOnce(&[quire_canonical::NodeRef<'_>]) -> Result<(), ProbabilityDocumentError>,
+) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     let bytes = URL_SAFE_NO_PAD
         .decode(text)
         .map_err(|_| ProbabilityDocumentError::Malformed)?;
@@ -1080,7 +1119,7 @@ fn decode_key_with(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    key::admit_parts(&parts, on_each)?;
+    admit(&parts)?;
     Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
 }
 
@@ -1782,7 +1821,7 @@ fn subject_graph_with_identity(
     }
     if (!claim.fairness.is_empty() && !allow_fair)
         || !matches!(
-            TimedSystem::new(system, &claim.subject.alias),
+            TimedSystem::for_subject(system, &claim.subject),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {
@@ -2000,7 +2039,9 @@ fn subject_graph_with_identity(
         _ => return Err(ProbabilityDocumentError::Unsupported),
     };
     let (graph, bounded_ranks) = enumerated.map_err(|error| match issue {
-        Some(issue) => ProbabilityDocumentError::Build(Box::new(issue)).retain_reference_output(system, cancel),
+        Some(issue) => {
+            ProbabilityDocumentError::Build(Box::new(issue)).retain_reference_output(system, cancel)
+        }
         None => match error {
             ProbabilityDocumentError::Graph(ExactProbabilityGraphError::LimitReached) => {
                 let bound = u64::try_from(limits.states).unwrap_or(u64::MAX);
@@ -2323,6 +2364,7 @@ impl Offer<'_> {
     "FR-201-AC-68",
     "FR-1051-AC-24"
 )]
+#[implements("FR-1042-AC-34")]
 fn check_document_bytes(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -2387,6 +2429,9 @@ fn check_document_bytes(
                 cancel,
                 work,
             );
+        }
+        ProfileDispatch::ResetLongRun => {
+            return reset_long_run::check(system, claims, item, bytes, limits, cancel, work);
         }
         ProfileDispatch::OnEach => {
             return instances::check(system, claims, item, bytes, limits, cancel, work)
@@ -2467,13 +2512,15 @@ fn check_document_bytes(
         }
     }
     fair_control.phase(fairness::BoundedFairProbabilityPhase::Graph)?;
-    let explored = bound_side == Some(SubsystemBoundKind::Lower)
+    let mut explored = bound_side == Some(SubsystemBoundKind::Lower)
         && offer.role == CertificateRole::Claim
         && fairness_records.is_empty()
         && partial::admits(claim);
-    let subject = if explored {
+    let mut found = None;
+    let before_named = storage;
+    if explored {
         let bound = u64::try_from(limits.states).unwrap_or(u64::MAX);
-        partial::explored_subject(
+        let named = partial::explored_subject(
             system,
             claims,
             item,
@@ -2490,9 +2537,30 @@ fn check_document_bytes(
             &mut meter,
             &mut storage,
             control,
-        )?
-    } else {
-        subject_graph_with_identity(
+        );
+        // A cyclic expected-reward `lower` whose named states do not reach
+        // every row it names is checked over its whole product, where an
+        // omitted successor takes the base's least value 0 (FR-1042-AC-19);
+        // the whole product then stops at `max_states` as before.
+        let cyclic_reward =
+            document.cyclic_dtmc && matches!(claim.form, ProbForm::ExpectedReward { .. });
+        match named {
+            Err(ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::States,
+                ..
+            }) if cyclic_reward => {
+                // Working storage holds what is retained, so the discarded named
+                // graph is released; the work meter only accumulates, and the
+                // work the named attempt spent stays charged.
+                storage = before_named;
+                explored = false;
+            }
+            named => found = Some(named?),
+        }
+    }
+    let subject = match found {
+        Some(subject) => subject,
+        None => subject_graph_with_identity(
             system,
             claims,
             item,
@@ -2505,7 +2573,7 @@ fn check_document_bytes(
             &mut meter,
             &mut storage,
             control,
-        )?
+        )?,
     };
     let (graph, objective, bound, bounded_ranks, event, failures, reward, _captured) = subject;
     if objective != document.optimization
@@ -2522,12 +2590,16 @@ fn check_document_bytes(
     // `reachability/v1` base admits workload, minimum and maximum objectives;
     // `check_document_equalities` rederives the objective's one-step values.
     let acyclic_eventual = !document.cyclic_dtmc && is_eventual_reach(claim);
+    let acyclic_state_predicate = !document.cyclic_dtmc && event.is_some();
     let bound_base = if document.cyclic_dtmc {
         event.is_none()
     } else {
-        bounded_ranks.is_some() || acyclic_eventual
+        bounded_ranks.is_some() || acyclic_eventual || acyclic_state_predicate
     };
-    if bound_side.is_some() && (!bound_base || !fairness_records.is_empty()) {
+    let bounded_fair_bounds = bound_side.is_some() && dispatch == ProfileDispatch::BoundedFair;
+    if bound_side.is_some()
+        && (!bound_base || (!fairness_records.is_empty() && !bounded_fair_bounds))
+    {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let relation = offer.relation();
@@ -2614,7 +2686,9 @@ fn check_document_bytes(
     let progress_checked = match bound_side {
         None => true,
         Some(SubsystemBoundKind::Lower) => {
-            (document.cyclic_dtmc && reward.is_none()) || acyclic_eventual
+            (document.cyclic_dtmc && reward.is_none())
+                || acyclic_eventual
+                || acyclic_state_predicate
         }
         Some(SubsystemBoundKind::Upper) => reward_upper,
     };
@@ -2989,6 +3063,13 @@ pub(super) fn certificate_identity(
     }
     if profile_dispatch(bytes, limits, cancel)? == ProfileDispatch::LongRun {
         return long_run::certificate_identity(bytes, limits, cancel);
+    }
+    if profile_dispatch(bytes, limits, cancel)? == ProfileDispatch::ResetLongRun {
+        return Ok(reset_long_run::read_reset_long_run_probability_certificate(
+            bytes, limits, cancel,
+        )?
+        .certificate
+        .identity);
     }
     Ok(read_probability_proof_document(bytes, limits, cancel)?
         .document()

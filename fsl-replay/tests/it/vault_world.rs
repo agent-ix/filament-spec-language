@@ -731,11 +731,11 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
     )
     .expect("the other unit reads back");
     assert_eq!(
-        ClauseIdentity::resolve_in(world.package(), read.admitted(), temporal_clause),
+        ClauseIdentity::resolve_in(world.package(), &read, temporal_clause),
         Ok(temporal_identity)
     );
     assert_eq!(
-        HyperIdentity::resolve_in(world.package(), read.admitted(), world.clause()),
+        HyperIdentity::resolve_in(world.package(), &read, world.clause()),
         Ok(hyper_identity)
     );
 }
@@ -809,6 +809,8 @@ fn a_held_strict_read_is_lent_only_where_it_repeats_the_lookup() {
 
 /// The TP-4 closure replay fixtures (FR-338-AC-24, FR-338-AC-25).
 mod tp4 {
+    mod false_claim;
+
     use std::collections::{BTreeMap, BTreeSet};
 
     use filament_checked::model::temporal::FormulaNodeId;
@@ -944,6 +946,13 @@ mod tp4 {
     }
 
     fn bounded_always_refutation(query: &[u8], positions: &[u64]) -> Vec<u8> {
+        bounded_always_refutation_of(query, positions, true)
+    }
+
+    /// The refutation template of a bounded `always` query; `grounded` says
+    /// the query must contain each reflexive equality the template resolves
+    /// (the true claim), and a forger leaves it off.
+    fn bounded_always_refutation_of(query: &[u8], positions: &[u64], grounded: bool) -> Vec<u8> {
         let script = String::from_utf8(query.to_vec()).expect("SMT script is UTF-8");
         let assertions = script
             .lines()
@@ -981,7 +990,10 @@ mod tp4 {
         resolution_premises.extend(negative_flags);
         for position in positions {
             let equality = format!("(= s{position}.v.l s{position}.v.l)");
-            assert!(script.contains(&equality), "query contains {equality}");
+            assert!(
+                !grounded || script.contains(&equality),
+                "query contains {equality}"
+            );
             let id = format!("value-{position}");
             proof.push_str(&format!("(step {id} (cl {equality}) :rule eq_reflexive)"));
             resolution_premises.push(id);

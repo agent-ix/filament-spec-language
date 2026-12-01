@@ -62,7 +62,7 @@ fn checked(source_text: &str) -> CheckedPackage {
     )
 }
 
-#[trace("TC-2103", "FR-753-AC-3")]
+#[trace("TC-2103", "FR-753-AC-3", "FSpec-FR-192-AC-8")]
 #[test]
 fn emission_keeps_package_identity_and_writes_the_plan_graph() {
     let without = checked(
@@ -84,6 +84,8 @@ fn emission_keeps_package_identity_and_writes_the_plan_graph() {
     assert_eq!(plan.format, "filament.verification-plan/v1");
     assert_eq!(plan.package, "test/package");
     assert_eq!(plan.plan.name, "Release");
+    // FSL grammar admits `verify` only as a top-level declaration, with no
+    // nested declaration scope; FR-192 therefore emits the plan name alone.
     assert_eq!(plan.plan.qualified_name, ["Release"]);
     assert_eq!(plan.plan.source_location.source.authority, "agent-ix");
     assert_eq!(plan.plan.source_location.source.identity, "test:qsl-2509");

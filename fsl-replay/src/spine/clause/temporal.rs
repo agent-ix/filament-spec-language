@@ -1447,6 +1447,7 @@ pub(crate) fn run_package_temporal_over(
         invocations: &DocumentProvision::default(),
     };
     let run = CompiledRun {
+        consequent_limits: None,
         packages: request.packages,
         model_limits: request.model_limits,
         provisions,

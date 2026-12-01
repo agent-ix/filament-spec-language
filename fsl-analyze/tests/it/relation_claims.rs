@@ -2,6 +2,8 @@
 //! FSL FR-179 (FSpec FR-400): explicit-state reachable-transition relation
 //! checking and replay.
 
+mod false_claim;
+
 use crate::relation_claims_support::{
     initial_world, package_and_relation, package_and_relation_with_document,
     step_with_result_document, subjects, DETERMINISTIC,

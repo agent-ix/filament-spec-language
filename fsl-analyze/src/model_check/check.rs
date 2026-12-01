@@ -719,7 +719,8 @@ pub fn check_model(
         &retained,
         #[cfg(feature = "engine-probe")]
         None,
-    ).map(|run| run.outcome)
+    )
+    .map(|run| run.outcome)
 }
 
 /// Decide a model item while recording engine work in `probe`.
@@ -753,7 +754,8 @@ pub(crate) fn check_model_with_stutter_closure(
         retained,
         #[cfg(feature = "engine-probe")]
         None,
-    ).map(|run| run.outcome)
+    )
+    .map(|run| run.outcome)
 }
 
 /// A model outcome paired with the actual runtime selected by the instance
@@ -765,7 +767,10 @@ pub(crate) struct ModelCheckRun<'a> {
 
 impl ModelCheckRun<'_> {
     fn without_system(outcome: ModelCheckOutcome) -> Self {
-        Self { outcome, system: None }
+        Self {
+            outcome,
+            system: None,
+        }
     }
 }
 
@@ -777,7 +782,11 @@ pub(crate) fn check_model_retaining_system<'a>(
     stutter_closure: bool,
     retained: &Budget,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
-    check_model_with_probe(request, cancel, stutter_closure, retained,
+    check_model_with_probe(
+        request,
+        cancel,
+        stutter_closure,
+        retained,
         #[cfg(feature = "engine-probe")]
         None,
     )
@@ -804,10 +813,12 @@ fn check_model_with_probe<'a>(
                         form: clause.property_form(),
                     })?;
                 if let Some(reduction) = reduce::not_preserving(&request.reductions, form) {
-                    return Ok(ModelCheckRun::without_system(settled(ReductionCause::NotPreserving {
-                        reduction,
-                        form: PropertyForm::Liveness,
-                    })));
+                    return Ok(ModelCheckRun::without_system(settled(
+                        ReductionCause::NotPreserving {
+                            reduction,
+                            form: PropertyForm::Liveness,
+                        },
+                    )));
                 }
             }
             return super::liveness::check(
@@ -920,11 +931,20 @@ fn combine_with_earlier(
     earlier: ModelCheckOutcome,
     kept: ModelCheckOutcome,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-    combine_runs_with_earlier(ModelCheckRun::without_system(earlier),
-        ModelCheckRun::without_system(kept)).map(|run| run.outcome)
+    combine_runs_with_earlier(
+        ModelCheckRun::without_system(earlier),
+        ModelCheckRun::without_system(kept),
+    )
+    .map(|run| run.outcome)
 }
 
-#[implements("FR-161-AC-5", "FR-126-AC-27", "FR-126-AC-28", "FR-125-AC-16", "FR-940-AC-61")]
+#[implements(
+    "FR-161-AC-5",
+    "FR-126-AC-27",
+    "FR-126-AC-28",
+    "FR-125-AC-16",
+    "FR-940-AC-61"
+)]
 fn combine_runs_with_earlier<'a>(
     earlier: ModelCheckRun<'a>,
     kept: ModelCheckRun<'a>,
@@ -959,11 +979,15 @@ fn combine_runs_with_earlier<'a>(
     }
     match fold.finish() {
         Ok(Combined::Refuted { index: 0, outcome } | Combined::Stopped { outcome, .. }) => {
-            Ok(ModelCheckRun { outcome: restat(outcome.outcome, |stats| sum(stats, kept_work)), system: outcome.system })
+            Ok(ModelCheckRun {
+                outcome: restat(outcome.outcome, |stats| sum(stats, kept_work)),
+                system: outcome.system,
+            })
         }
-        Ok(Combined::Refuted { outcome, .. }) => {
-            Ok(ModelCheckRun { outcome: restat(outcome.outcome, |stats| sum(stats, earlier_work)), system: outcome.system })
-        }
+        Ok(Combined::Refuted { outcome, .. }) => Ok(ModelCheckRun {
+            outcome: restat(outcome.outcome, |stats| sum(stats, earlier_work)),
+            system: outcome.system,
+        }),
         Ok(Combined::NotProved { .. } | Combined::Proved { .. }) | Err(_) => {
             Err(fault("a-kept-refutation-settles-the-item"))
         }
@@ -1051,139 +1075,142 @@ fn check_safety<'a>(
     let system =
         read_system(request).map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
     let outcome = (|| {
-    check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
-    // A loop-proof item is decided over a protocol subject only; a stated
-    // subject kind below must not instance it over a model.
-    if matches!(
-        request.item,
-        ModelCheckItem::LoopInvariant { .. } | ModelCheckItem::LoopTermination { .. }
-    ) {
-        return Err(ModelCheckRefusal::Item(ItemRefusal::LoopProofOverModel));
-    }
-    let (mut instances, root_cancelled) = if certified {
-        match request.item.instances_for(
-            &request.subject,
-            &system,
-            request.temporal_clock_selections,
-            cancel,
-            SubjectKind::Ordinary,
-            max_automaton_states,
+        check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
+        // A loop-proof item is decided over a protocol subject only; a stated
+        // subject kind below must not instance it over a model.
+        if matches!(
+            request.item,
+            ModelCheckItem::LoopInvariant { .. } | ModelCheckItem::LoopTermination { .. }
         ) {
-            Ok(instances) => (instances, None),
-            Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Cancelled(cause))) => {
-                (Vec::new(), Some(cause))
+            return Err(ModelCheckRefusal::Item(ItemRefusal::LoopProofOverModel));
+        }
+        let (mut instances, root_cancelled) = if certified {
+            match request.item.instances_for(
+                &request.subject,
+                &system,
+                request.temporal_clock_selections,
+                cancel,
+                SubjectKind::Ordinary,
+                max_automaton_states,
+            ) {
+                Ok(instances) => (instances, None),
+                Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Cancelled(cause))) => {
+                    (Vec::new(), Some(cause))
+                }
+                Err(ItemRefusal::Unbounded(refusal)) => return Err(not_simulated(refusal)),
+                Err(refusal) => return Err(ModelCheckRefusal::Item(refusal)),
             }
-            Err(ItemRefusal::Unbounded(refusal)) => return Err(not_simulated(refusal)),
-            Err(refusal) => return Err(ModelCheckRefusal::Item(refusal)),
-        }
-    } else {
-        (Vec::new(), None)
-    };
-    let mut empty = None;
-    if let (
-        Item::Clause {
-            bindings,
-            canonical,
-            ..
-        },
-        ModelCheckItem::Clause { clause, .. },
-    ) = (&mut item, request.item)
-    {
-        if certified {
-            *canonical = bounded_translations(&instances);
-        }
-        // FR-125: the instances come from the subject's universes; a
-        // certified proof's are those its certificate's translations carry.
-        let claim = claim_bindings(&system, &clause.over().1)?;
-        empty = claim.empty();
-        *bindings = if certified {
-            instances
-                .iter()
-                .filter_map(|instance| instance.binding.clone())
-                .collect()
         } else {
-            claim.into_instances()
+            (Vec::new(), None)
         };
-        listed.clone_from(bindings);
-        if let Some(cap) = cap {
-            bindings.truncate(cap);
-            canonical.truncate(cap);
+        let mut empty = None;
+        if let (
+            Item::Clause {
+                bindings,
+                canonical,
+                ..
+            },
+            ModelCheckItem::Clause { clause, .. },
+        ) = (&mut item, request.item)
+        {
+            if certified {
+                *canonical = bounded_translations(&instances);
+            }
+            // FR-125: the instances come from the subject's universes; a
+            // certified proof's are those its certificate's translations carry.
+            let claim = claim_bindings(&system, &clause.over().1)?;
+            empty = claim.empty();
+            *bindings = if certified {
+                instances
+                    .iter()
+                    .filter_map(|instance| instance.binding.clone())
+                    .collect()
+            } else {
+                claim.into_instances()
+            };
+            listed.clone_from(bindings);
+            if let Some(cap) = cap {
+                bindings.truncate(cap);
+                canonical.truncate(cap);
+            }
         }
-    }
-    refuse_capture_read(request.item)?;
-    if let Some(cap) = cap {
-        instances.truncate(cap);
-    }
-    let mut run = Run {
-        system: &system,
-        fairness: item.fairness(),
-        reducer: Some(&system),
-        item: &item,
-        workers: request.workers,
-        limits,
-        max_depth: request.max_depth,
-        meter,
-        max_candidates,
-        #[cfg(feature = "engine-probe")]
-        probe,
-        cancel,
-        retained,
-        nodes: Vec::new(),
-        canonical: Vec::new(),
-        atom_readings: BTreeMap::new(),
-        known: BTreeMap::new(),
-        uncounted_edges: Vec::new(),
-        enabled: BTreeMap::new(),
-        queue: VecDeque::new(),
-        edges: 0,
-        stutter_edges: 0,
-        horizon_cut: false,
-        first_bad: None,
-        deferred_local: BTreeMap::new(),
-        shared_names: BTreeSet::new(),
-        monitor: Monitor::bad_prefix(automaton, max_automaton_states)
-            .map_err(|_| fault("a-safety-item-has-a-safety-automaton"))?,
-        group: SymmetryGroup::default(),
-        constraint: None,
-        boundary: 0,
-        chooser: None,
-        memory_bound: None,
-        bound_limited: BTreeSet::new(),
-        message_bound: None,
-        message_bound_limited: BTreeSet::new(),
-        instance_bound: None,
-        instance_limited: BTreeSet::new(),
-    };
-    if let Some(source) = root_cancelled {
-        return Ok(ModelCheckOutcome::Stopped {
-            cause: IncompleteCause::Cancelled { source },
-            limit: None,
-            stats: run.stats(),
-        });
-    }
-    // A clause settles the typed empty claim here (FR-125-AC-13); an item
-    // with no `over` has no initial state or one implicit instance.
-    if let Some(empty) = empty {
-        return Ok(ModelCheckOutcome::Undecided {
-            cause: empty_cause(empty),
-            stats: run.stats(),
-        });
-    }
-    if no_initial {
-        return Ok(ModelCheckOutcome::Undecided {
-            cause: UndecidedCause::NoInitialState,
-            stats: run.stats(),
-        });
-    }
-    if item.instance_count() == 0 {
-        return Ok(ModelCheckOutcome::Undecided {
-            cause: UndecidedCause::NoInstance,
-            stats: run.stats(),
-        });
-    }
-    run.decide(&instances)
+        refuse_capture_read(request.item)?;
+        if let Some(cap) = cap {
+            instances.truncate(cap);
+        }
+        let mut run = Run {
+            system: &system,
+            fairness: item.fairness(),
+            reducer: Some(&system),
+            item: &item,
+            workers: request.workers,
+            limits,
+            max_depth: request.max_depth,
+            meter,
+            max_candidates,
+            #[cfg(feature = "engine-probe")]
+            probe,
+            cancel,
+            retained,
+            nodes: Vec::new(),
+            canonical: Vec::new(),
+            atom_readings: BTreeMap::new(),
+            known: BTreeMap::new(),
+            uncounted_edges: Vec::new(),
+            enabled: BTreeMap::new(),
+            queue: VecDeque::new(),
+            edges: 0,
+            stutter_edges: 0,
+            horizon_cut: false,
+            first_bad: None,
+            deferred_local: BTreeMap::new(),
+            shared_names: BTreeSet::new(),
+            monitor: Monitor::bad_prefix(automaton, max_automaton_states)
+                .map_err(|_| fault("a-safety-item-has-a-safety-automaton"))?,
+            group: SymmetryGroup::default(),
+            constraint: None,
+            boundary: 0,
+            chooser: None,
+            memory_bound: None,
+            bound_limited: BTreeSet::new(),
+            message_bound: None,
+            message_bound_limited: BTreeSet::new(),
+            instance_bound: None,
+            instance_limited: BTreeSet::new(),
+        };
+        if let Some(source) = root_cancelled {
+            return Ok(ModelCheckOutcome::Stopped {
+                cause: IncompleteCause::Cancelled { source },
+                limit: None,
+                stats: run.stats(),
+            });
+        }
+        // A clause settles the typed empty claim here (FR-125-AC-13); an item
+        // with no `over` has no initial state or one implicit instance.
+        if let Some(empty) = empty {
+            return Ok(ModelCheckOutcome::Undecided {
+                cause: empty_cause(empty),
+                stats: run.stats(),
+            });
+        }
+        if no_initial {
+            return Ok(ModelCheckOutcome::Undecided {
+                cause: UndecidedCause::NoInitialState,
+                stats: run.stats(),
+            });
+        }
+        if item.instance_count() == 0 {
+            return Ok(ModelCheckOutcome::Undecided {
+                cause: UndecidedCause::NoInstance,
+                stats: run.stats(),
+            });
+        }
+        run.decide(&instances)
     })();
-    outcome.map(|outcome| ModelCheckRun { outcome, system: Some(system) })
+    outcome.map(|outcome| ModelCheckRun {
+        outcome,
+        system: Some(system),
+    })
 }
 
 /// FR-215 "Model checking a protocol subject" (ADR-027 TS-6): one EN-1 run
@@ -1939,267 +1966,270 @@ fn check_reduced<'a>(
     let system =
         read_system(request).map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
     let outcome = (|| {
-    check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
-    let group = match precheck(
-        reductions,
-        &request.item,
-        &system,
-        request.limits.limits.max_states,
-    )? {
-        Admitted::Group(group) => group,
-        Admitted::Settled(outcome) => return Ok(outcome),
-    };
-    if no_initial {
-        return Ok(ModelCheckOutcome::Undecided {
-            cause: UndecidedCause::NoInitialState,
-            stats: RunStats::default(),
-        });
-    }
-    let symmetric = !reductions.symmetry.is_empty();
-    let plans = match request.item {
-        ModelCheckItem::Clause { clause, .. } => {
-            let claim = claim_bindings(&system, &clause.over().1)?;
-            if let Some(empty) = claim.empty() {
-                return Ok(ModelCheckOutcome::Undecided {
-                    cause: empty_cause(empty),
-                    stats: RunStats::default(),
-                });
-            }
-            let mut bindings = claim.into_instances();
-            listed.clone_from(&bindings);
-            if let Some(cap) = cap {
-                bindings.truncate(cap);
-            }
-            if bindings.is_empty() {
-                return Ok(ModelCheckOutcome::Undecided {
-                    cause: UndecidedCause::NoInstance,
-                    stats: RunStats::default(),
-                });
-            }
-            if symmetric {
-                reduce::instance_groups(Some(&bindings), &group)
-                    .into_iter()
-                    .map(|instance: InstanceGroup| Plan {
-                        bindings: instance.representative.into_iter().collect(),
-                        group: instance.group,
-                        orbit: instance.orbit,
-                    })
-                    .collect()
-            } else {
-                vec![Plan {
-                    bindings,
-                    group: SymmetryGroup::default(),
-                    orbit: Vec::new(),
-                }]
-            }
-        }
-        ModelCheckItem::DeadlockFreedom | ModelCheckItem::Invariant { .. } => vec![Plan {
-            bindings: Vec::new(),
-            group: group.clone(),
-            orbit: Vec::new(),
-        }],
-        ModelCheckItem::RaceFreedom => return Err(ModelCheckRefusal::RaceOverModel),
-        ModelCheckItem::LoopInvariant { .. } | ModelCheckItem::LoopTermination { .. } => {
-            return Err(ModelCheckRefusal::LoopProofOverModel);
-        }
-    };
-    refuse_capture_read(request.item)?;
-    let mut total = RunStats::default();
-    let mut boundary: usize = 0;
-    let mut horizon = false;
-    let mut applied = Vec::new();
-    for plan in plans {
-        let (mut item, automaton, _) =
-            prepare(request.item, max_automaton_states, Counting::Every)?;
-        if let Item::Clause { bindings, .. } = &mut item {
-            *bindings = plan.bindings;
-        }
-        let ample = if reductions.partial_order {
-            Some(ample_of(&system, &item, reductions.constraint.as_deref())?)
-        } else {
-            None
+        check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
+        let group = match precheck(
+            reductions,
+            &request.item,
+            &system,
+            request.limits.limits.max_states,
+        )? {
+            Admitted::Group(group) => group,
+            Admitted::Settled(outcome) => return Ok(outcome),
         };
-        let mut run = Run {
-            system: &system,
-            fairness: item.fairness(),
-            reducer: Some(&system),
-            item: &item,
-            workers: request.workers,
-            limits,
-            max_depth: request.max_depth,
-            meter,
-            max_candidates,
-            #[cfg(feature = "engine-probe")]
-            probe: None,
-            cancel,
-            retained,
-            nodes: Vec::new(),
-            canonical: Vec::new(),
-            atom_readings: BTreeMap::new(),
-            known: BTreeMap::new(),
-            uncounted_edges: Vec::new(),
-            enabled: BTreeMap::new(),
-            queue: VecDeque::new(),
-            edges: 0,
-            stutter_edges: 0,
-            horizon_cut: false,
-            first_bad: None,
-            deferred_local: BTreeMap::new(),
-            shared_names: BTreeSet::new(),
-            monitor: Monitor::bad_prefix(automaton, max_automaton_states)
-                .map_err(|_| fault("a-safety-item-has-a-safety-automaton"))?,
-            group: plan.group.clone(),
-            constraint: reductions.constraint.as_deref(),
-            boundary: 0,
-            chooser: ample.as_ref().map(|ample| ample as &dyn Chooser<_, _>),
-            memory_bound: None,
-            bound_limited: BTreeSet::new(),
-            message_bound: None,
-            message_bound_limited: BTreeSet::new(),
-            instance_bound: None,
-            instance_limited: BTreeSet::new(),
-        };
-        let explored = run.explore();
-        total = sum(total, run.stats());
-        match explored {
-            Ok(()) => {
-                boundary = boundary.saturating_add(run.boundary);
-                horizon |= run.horizon_cut;
-                if symmetric {
-                    applied.push(AppliedReduction::Symmetry {
-                        groups: group.classes.clone(),
-                        orbit: plan.orbit,
-                        stabiliser: plan.group.classes,
+        if no_initial {
+            return Ok(ModelCheckOutcome::Undecided {
+                cause: UndecidedCause::NoInitialState,
+                stats: RunStats::default(),
+            });
+        }
+        let symmetric = !reductions.symmetry.is_empty();
+        let plans = match request.item {
+            ModelCheckItem::Clause { clause, .. } => {
+                let claim = claim_bindings(&system, &clause.over().1)?;
+                if let Some(empty) = claim.empty() {
+                    return Ok(ModelCheckOutcome::Undecided {
+                        cause: empty_cause(empty),
+                        stats: RunStats::default(),
                     });
                 }
+                let mut bindings = claim.into_instances();
+                listed.clone_from(&bindings);
+                if let Some(cap) = cap {
+                    bindings.truncate(cap);
+                }
+                if bindings.is_empty() {
+                    return Ok(ModelCheckOutcome::Undecided {
+                        cause: UndecidedCause::NoInstance,
+                        stats: RunStats::default(),
+                    });
+                }
+                if symmetric {
+                    reduce::instance_groups(Some(&bindings), &group)
+                        .into_iter()
+                        .map(|instance: InstanceGroup| Plan {
+                            bindings: instance.representative.into_iter().collect(),
+                            group: instance.group,
+                            orbit: instance.orbit,
+                        })
+                        .collect()
+                } else {
+                    vec![Plan {
+                        bindings,
+                        group: SymmetryGroup::default(),
+                        orbit: Vec::new(),
+                    }]
+                }
             }
-            Err(Halt::Refusal(refusal)) => return Err(refusal),
-            // A refutation this plan found within its budget wins over an
-            // undecided successor, a bound or a limit that ended the search
-            // after it; only a cancellation overrides it (ADR-023 HV-8).
-            Err(Halt::Finish(ref finish))
-                if finish.yields_to_refutation()
-                    && run.first_bad.is_some()
-                    && !run.has_unresolved_local_access() =>
-            {
-                let Some((_, violation)) = run.first_bad.take() else {
-                    return Err(fault("a-found-refutation-is-held"));
-                };
-                let Violation { kind, at, binding } = *violation;
-                return match run.model_counterexample(kind, at, binding) {
-                    Ok(counterexample) => Ok(ModelCheckOutcome::Violated {
-                        counterexample: Box::new(counterexample),
-                        stats: total,
-                    }),
-                    Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
-                        Ok(ModelCheckOutcome::Stopped {
-                            cause,
-                            limit,
-                            stats: total,
-                        })
+            ModelCheckItem::DeadlockFreedom | ModelCheckItem::Invariant { .. } => vec![Plan {
+                bindings: Vec::new(),
+                group: group.clone(),
+                orbit: Vec::new(),
+            }],
+            ModelCheckItem::RaceFreedom => return Err(ModelCheckRefusal::RaceOverModel),
+            ModelCheckItem::LoopInvariant { .. } | ModelCheckItem::LoopTermination { .. } => {
+                return Err(ModelCheckRefusal::LoopProofOverModel);
+            }
+        };
+        refuse_capture_read(request.item)?;
+        let mut total = RunStats::default();
+        let mut boundary: usize = 0;
+        let mut horizon = false;
+        let mut applied = Vec::new();
+        for plan in plans {
+            let (mut item, automaton, _) =
+                prepare(request.item, max_automaton_states, Counting::Every)?;
+            if let Item::Clause { bindings, .. } = &mut item {
+                *bindings = plan.bindings;
+            }
+            let ample = if reductions.partial_order {
+                Some(ample_of(&system, &item, reductions.constraint.as_deref())?)
+            } else {
+                None
+            };
+            let mut run = Run {
+                system: &system,
+                fairness: item.fairness(),
+                reducer: Some(&system),
+                item: &item,
+                workers: request.workers,
+                limits,
+                max_depth: request.max_depth,
+                meter,
+                max_candidates,
+                #[cfg(feature = "engine-probe")]
+                probe: None,
+                cancel,
+                retained,
+                nodes: Vec::new(),
+                canonical: Vec::new(),
+                atom_readings: BTreeMap::new(),
+                known: BTreeMap::new(),
+                uncounted_edges: Vec::new(),
+                enabled: BTreeMap::new(),
+                queue: VecDeque::new(),
+                edges: 0,
+                stutter_edges: 0,
+                horizon_cut: false,
+                first_bad: None,
+                deferred_local: BTreeMap::new(),
+                shared_names: BTreeSet::new(),
+                monitor: Monitor::bad_prefix(automaton, max_automaton_states)
+                    .map_err(|_| fault("a-safety-item-has-a-safety-automaton"))?,
+                group: plan.group.clone(),
+                constraint: reductions.constraint.as_deref(),
+                boundary: 0,
+                chooser: ample.as_ref().map(|ample| ample as &dyn Chooser<_, _>),
+                memory_bound: None,
+                bound_limited: BTreeSet::new(),
+                message_bound: None,
+                message_bound_limited: BTreeSet::new(),
+                instance_bound: None,
+                instance_limited: BTreeSet::new(),
+            };
+            let explored = run.explore();
+            total = sum(total, run.stats());
+            match explored {
+                Ok(()) => {
+                    boundary = boundary.saturating_add(run.boundary);
+                    horizon |= run.horizon_cut;
+                    if symmetric {
+                        applied.push(AppliedReduction::Symmetry {
+                            groups: group.classes.clone(),
+                            orbit: plan.orbit,
+                            stabiliser: plan.group.classes,
+                        });
                     }
-                    Err(Halt::Finish(Finish::Undecided(cause))) => {
-                        Ok(ModelCheckOutcome::Undecided {
+                }
+                Err(Halt::Refusal(refusal)) => return Err(refusal),
+                // A refutation this plan found within its budget wins over an
+                // undecided successor, a bound or a limit that ended the search
+                // after it; only a cancellation overrides it (ADR-023 HV-8).
+                Err(Halt::Finish(ref finish))
+                    if finish.yields_to_refutation()
+                        && run.first_bad.is_some()
+                        && !run.has_unresolved_local_access() =>
+                {
+                    let Some((_, violation)) = run.first_bad.take() else {
+                        return Err(fault("a-found-refutation-is-held"));
+                    };
+                    let Violation { kind, at, binding } = *violation;
+                    return match run.model_counterexample(kind, at, binding) {
+                        Ok(counterexample) => Ok(ModelCheckOutcome::Violated {
+                            counterexample: Box::new(counterexample),
+                            stats: total,
+                        }),
+                        Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
+                            Ok(ModelCheckOutcome::Stopped {
+                                cause,
+                                limit,
+                                stats: total,
+                            })
+                        }
+                        Err(Halt::Finish(Finish::Undecided(cause))) => {
+                            Ok(ModelCheckOutcome::Undecided {
+                                cause,
+                                stats: total,
+                            })
+                        }
+                        Err(Halt::Finish(Finish::Memory(cause))) => Ok(ModelCheckOutcome::Memory {
                             cause,
                             stats: total,
-                        })
-                    }
-                    Err(Halt::Finish(Finish::Memory(cause))) => Ok(ModelCheckOutcome::Memory {
+                        }),
+                        Err(Halt::Finish(Finish::Violated(_))) => {
+                            Err(fault("a-concretised-path-ends-once"))
+                        }
+                        Err(Halt::Refusal(refusal)) => Err(refusal),
+                    };
+                }
+                Err(Halt::Finish(Finish::Undecided(cause))) => {
+                    return Ok(ModelCheckOutcome::Undecided {
                         cause,
                         stats: total,
-                    }),
-                    Err(Halt::Finish(Finish::Violated(_))) => {
-                        Err(fault("a-concretised-path-ends-once"))
-                    }
-                    Err(Halt::Refusal(refusal)) => Err(refusal),
-                };
-            }
-            Err(Halt::Finish(Finish::Undecided(cause))) => {
-                return Ok(ModelCheckOutcome::Undecided {
-                    cause,
-                    stats: total,
-                });
-            }
-            Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
-                return Ok(ModelCheckOutcome::Stopped {
-                    cause,
-                    limit,
-                    stats: total,
-                });
-            }
-            Err(Halt::Finish(Finish::Memory(cause))) => {
-                return Ok(ModelCheckOutcome::Memory {
-                    cause,
-                    stats: total,
-                });
-            }
-            Err(Halt::Finish(Finish::Violated(violation))) => {
-                let Violation { kind, at, binding } = *violation;
-                // FR-161 "Length and limits": a stop while concretising
-                // settles V-7.
-                return match run.model_counterexample(kind, at, binding) {
-                    Ok(counterexample) => Ok(ModelCheckOutcome::Violated {
-                        counterexample: Box::new(counterexample),
+                    });
+                }
+                Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
+                    return Ok(ModelCheckOutcome::Stopped {
+                        cause,
+                        limit,
                         stats: total,
-                    }),
-                    Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
-                        Ok(ModelCheckOutcome::Stopped {
-                            cause,
-                            limit,
-                            stats: total,
-                        })
-                    }
-                    Err(Halt::Finish(Finish::Undecided(cause))) => {
-                        Ok(ModelCheckOutcome::Undecided {
-                            cause,
-                            stats: total,
-                        })
-                    }
-                    Err(Halt::Finish(Finish::Memory(cause))) => Ok(ModelCheckOutcome::Memory {
+                    });
+                }
+                Err(Halt::Finish(Finish::Memory(cause))) => {
+                    return Ok(ModelCheckOutcome::Memory {
                         cause,
                         stats: total,
-                    }),
-                    Err(Halt::Finish(Finish::Violated(_))) => {
-                        Err(fault("a-concretised-path-ends-once"))
-                    }
-                    Err(Halt::Refusal(refusal)) => Err(refusal),
-                };
+                    });
+                }
+                Err(Halt::Finish(Finish::Violated(violation))) => {
+                    let Violation { kind, at, binding } = *violation;
+                    // FR-161 "Length and limits": a stop while concretising
+                    // settles V-7.
+                    return match run.model_counterexample(kind, at, binding) {
+                        Ok(counterexample) => Ok(ModelCheckOutcome::Violated {
+                            counterexample: Box::new(counterexample),
+                            stats: total,
+                        }),
+                        Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
+                            Ok(ModelCheckOutcome::Stopped {
+                                cause,
+                                limit,
+                                stats: total,
+                            })
+                        }
+                        Err(Halt::Finish(Finish::Undecided(cause))) => {
+                            Ok(ModelCheckOutcome::Undecided {
+                                cause,
+                                stats: total,
+                            })
+                        }
+                        Err(Halt::Finish(Finish::Memory(cause))) => Ok(ModelCheckOutcome::Memory {
+                            cause,
+                            stats: total,
+                        }),
+                        Err(Halt::Finish(Finish::Violated(_))) => {
+                            Err(fault("a-concretised-path-ends-once"))
+                        }
+                        Err(Halt::Refusal(refusal)) => Err(refusal),
+                    };
+                }
             }
         }
-    }
-    if reductions.partial_order {
-        applied.push(AppliedReduction::PartialOrder {
-            proviso: Proviso::BreadthFirstRevisit,
-        });
-    }
-    let max_depth = widen(request.max_depth.unwrap_or(0));
-    Ok(if boundary > 0 {
-        ModelCheckOutcome::Reduction {
-            cause: ReductionCause::ConstraintReached {
-                boundary_states: widen(boundary),
-            },
-            stats: total,
+        if reductions.partial_order {
+            applied.push(AppliedReduction::PartialOrder {
+                proviso: Proviso::BreadthFirstRevisit,
+            });
         }
-    } else if horizon && reductions.partial_order {
-        // ADR-021 RV-5: a reduced graph does not keep short counterexamples
-        // short, so a partial-order run to the horizon proves no bound.
-        ModelCheckOutcome::Reduction {
-            cause: ReductionCause::Horizon { max_depth },
-            stats: total,
-        }
-    } else if horizon {
-        ModelCheckOutcome::BoundReached {
-            depth: max_depth,
-            stats: total,
-        }
-    } else {
-        ModelCheckOutcome::HoldsReduced {
-            reductions: applied,
-            stats: total,
-        }
-    })
+        let max_depth = widen(request.max_depth.unwrap_or(0));
+        Ok(if boundary > 0 {
+            ModelCheckOutcome::Reduction {
+                cause: ReductionCause::ConstraintReached {
+                    boundary_states: widen(boundary),
+                },
+                stats: total,
+            }
+        } else if horizon && reductions.partial_order {
+            // ADR-021 RV-5: a reduced graph does not keep short counterexamples
+            // short, so a partial-order run to the horizon proves no bound.
+            ModelCheckOutcome::Reduction {
+                cause: ReductionCause::Horizon { max_depth },
+                stats: total,
+            }
+        } else if horizon {
+            ModelCheckOutcome::BoundReached {
+                depth: max_depth,
+                stats: total,
+            }
+        } else {
+            ModelCheckOutcome::HoldsReduced {
+                reductions: applied,
+                stats: total,
+            }
+        })
     })();
-    outcome.map(|outcome| ModelCheckRun { outcome, system: Some(system) })
+    outcome.map(|outcome| ModelCheckRun {
+        outcome,
+        system: Some(system),
+    })
 }
 
 /// The ample-set choice and the enforcing expansion of a partial-order run
@@ -2276,7 +2306,7 @@ fn take_worker_test_stop_merge() -> Option<usize> {
     WORKER_TEST_STOP_MERGE.with(Cell::take)
 }
 
-fn parallel_map<State, Output>(
+pub(super) fn parallel_map<State, Output>(
     states: Vec<State>,
     workers: usize,
     expand: impl Fn(&State) -> Output + Sync,
@@ -4839,31 +4869,63 @@ mod worker_determinism_tests {
         let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
         let mut documents = counter::Documents::new(document);
         let initial = vec![documents.start("initial", &[("a", 0)])];
-        let system = || ModelSystem::new(counter::subject(&package, &documents,
-            initial.clone(), &["a"], counter::UNLIMITED).simulation).expect("actual admitted runtime");
+        let system = || {
+            ModelSystem::new(
+                counter::subject(
+                    &package,
+                    &documents,
+                    initial.clone(),
+                    &["a"],
+                    counter::UNLIMITED,
+                )
+                .simulation,
+            )
+            .expect("actual admitted runtime")
+        };
         for cancelled in [false, true] {
             let earlier = system();
             let kept = system();
             let earlier_owner = earlier.reference_normalized_models().as_ptr();
             let kept_owner = kept.reference_normalized_models().as_ptr();
-            assert_ne!(earlier_owner, kept_owner, "independent actual admission owners");
+            assert_ne!(
+                earlier_owner, kept_owner,
+                "independent actual admission owners"
+            );
             let cause = if cancelled {
-                IncompleteCause::Cancelled { source: filament_exact::CancelCause::Requested }
+                IncompleteCause::Cancelled {
+                    source: filament_exact::CancelCause::Requested,
+                }
             } else {
                 IncompleteCause::ResourceExhausted
             };
             let selected = combine_runs_with_earlier(
-                ModelCheckRun { outcome: ModelCheckOutcome::Stopped {
-                    cause, limit: None, stats: Default::default(),
-                }, system: Some(earlier) },
-                ModelCheckRun { outcome: ModelCheckOutcome::BoundReached {
-                    depth: 7, stats: Default::default(),
-                }, system: Some(kept) },
-            ).expect("the native fold settles");
+                ModelCheckRun {
+                    outcome: ModelCheckOutcome::Stopped {
+                        cause,
+                        limit: None,
+                        stats: Default::default(),
+                    },
+                    system: Some(earlier),
+                },
+                ModelCheckRun {
+                    outcome: ModelCheckOutcome::BoundReached {
+                        depth: 7,
+                        stats: Default::default(),
+                    },
+                    system: Some(kept),
+                },
+            )
+            .expect("the native fold settles");
             let selected_system = selected.system.expect("chosen original runtime");
             let selected_owner = selected_system.reference_normalized_models().as_ptr();
-            assert_eq!(selected_owner, if cancelled { earlier_owner } else { kept_owner });
-            assert_eq!(matches!(selected.outcome, ModelCheckOutcome::Stopped { .. }), cancelled);
+            assert_eq!(
+                selected_owner,
+                if cancelled { earlier_owner } else { kept_owner }
+            );
+            assert_eq!(
+                matches!(selected.outcome, ModelCheckOutcome::Stopped { .. }),
+                cancelled
+            );
         }
     }
 
@@ -5090,6 +5152,28 @@ mod worker_determinism_tests {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
         ));
         assert_eq!(worker_hook.peak_workers.load(Ordering::Relaxed), 2);
+    }
+
+    /// FR-167-AC-8: a four-worker successor canonicalization batch occupies
+    /// four workers, and its result slots retain input order.
+    #[trace("FR-167-AC-8")]
+    #[test]
+    fn ordered_parallel_map_uses_each_requested_worker() {
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let results = parallel_map((0..4).collect(), 4, {
+            let active = Arc::clone(&active);
+            let peak = Arc::clone(&peak);
+            move |value| {
+                let now = active.fetch_add(1, Ordering::Relaxed) + 1;
+                peak.fetch_max(now, Ordering::Relaxed);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                active.fetch_sub(1, Ordering::Relaxed);
+                value * 2
+            }
+        });
+        assert_eq!(results, vec![0, 2, 4, 6]);
+        assert_eq!(peak.load(Ordering::Relaxed), 4);
     }
 
     /// The bounded setTo domain contributes its first extra candidates when

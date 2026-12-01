@@ -213,10 +213,8 @@ fn the_call_measures_the_package_listing() {
         .iter()
         .find(|node| node.clause().name() == "Due")
         .expect("Due");
-    assert_eq!(
-        subject.facts.formula().work(),
-        ClauseWork::of(source.clause().formula())
-    );
+    let formula = source.clause().formula().evaluator_view();
+    assert_eq!(subject.facts.formula().work(), ClauseWork::of(&formula));
 }
 
 const FIRST_SECOND: &str = "temporal First using t over (c: Config::ConfigVersion) clock \"model-steps\" on origin { eventually[0,1] holds(c.versionNumber <= 1) }\n\

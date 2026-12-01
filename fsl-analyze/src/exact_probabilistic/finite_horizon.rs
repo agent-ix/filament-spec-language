@@ -495,6 +495,7 @@ fn collapse_zero_time_components(
     Ok(Some((values, solver.policy)))
 }
 
+#[implements("FR-203-AC-28")]
 fn policy_failure(error: UnboundedError) -> FhError {
     match error {
         UnboundedError::InvalidState => FhError::InvalidState,
@@ -505,7 +506,9 @@ fn policy_failure(error: UnboundedError) -> FhError {
         UnboundedError::MaxPolicyIterations => FhError::PolicyIterationLimit,
         UnboundedError::MaxWorkingBytes => FhError::MaxWorkingBytes,
         UnboundedError::Cancelled(cause) => FhError::Cancelled(cause),
-        UnboundedError::WorkLimit => FhError::InvalidState,
+        // Accounting belongs to the fraction-bias entry, not this legacy
+        // unbounded reachability policy evaluator; neither stop can arise here.
+        UnboundedError::WorkLimit | UnboundedError::Accounting(_) => FhError::InvalidState,
         UnboundedError::Singular
         | UnboundedError::MissingReward
         | UnboundedError::ZeroWeightComponent => FhError::Cycle,

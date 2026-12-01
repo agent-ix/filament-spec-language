@@ -484,14 +484,15 @@ impl core::fmt::Debug for CheckedPackage {
 /// length drops on a constant native stack (ADR-030 D-1): the derived drop
 /// would recurse once per link.
 impl Drop for CheckedPackage {
+    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         let mut pending = Vec::new();
         self.release_into(&mut pending);
-        while let Some(package) = pending.pop() {
+        fsl_foundation::walk::drop_owned(pending, |package, pending| {
             if let Ok(mut owned) = Arc::try_unwrap(package) {
-                owned.release_into(&mut pending);
+                owned.release_into(pending);
             }
-        }
+        });
     }
 }
 

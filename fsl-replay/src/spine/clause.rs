@@ -13,6 +13,7 @@
 
 use filament_checked::node::{CheckedLiteral, Connective, NodeKind};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use filament_exact::{Cancel, Identifier, Meter, ScalarLimits, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
@@ -93,6 +94,10 @@ use super::{CompileRefusal, DependencyInput, RequestClocks, SpineLimits};
 use crate::proof_result::SettlementBasis;
 use crate::result::SeparatingWitnessRecord;
 use crate::witness::derive_separating_witness;
+pub use fsl_foundation::consequent::{
+    ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentObservationLimits,
+    ConsequentState,
+};
 
 /// FR-109's `Function` selection argument value: FR-100's canonical
 /// integer, or an object reference resolved in the selection's current
@@ -560,7 +565,7 @@ pub struct TemporalValuation {
     /// let command adapters render a package-independent canonical label.
     pub checked_conditions: Vec<(
         fsl_semantics::check::FormulaNodeId,
-        fsl_semantics::check::CheckedBody,
+        fsl_semantics::CheckedBody,
     )>,
     /// Alias-free declaration spellings referenced by the checked conditions.
     /// Structural package keys never provide surface labels by themselves.
@@ -1396,27 +1401,16 @@ pub struct ClauseRunUsage {
     pub evaluation_consumed: Vec<(filament_exact::LimitKind, u64)>,
 }
 
-/// Whether native evaluation entered one implication's consequent.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ConsequentState {
-    /// The implication was reached and its false antecedent skipped the
-    /// consequent.
-    Skipped,
-    /// The implication was reached and its true antecedent entered the
-    /// consequent.
-    Entered,
-    /// The implication sits in an operand that an enclosing connective's or
-    /// implication's own recorded decision provably skipped.
-    NotReached,
-}
-
 /// One checked implication's consequent at its source location, with the
 /// state observed in the native clause evaluation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConsequentSourceEvent {
-    /// The stable zero-based ordinal of this consequent in the pre-order
-    /// walk of the checked clause body. It equals the event's position in
-    /// the stream and does not depend on the evaluated values.
+    /// Native owning occurrence when expanded observation supplies the stream.
+    pub occurrence: Option<OccurrenceKey>,
+    /// This actual body visit, sharing the evaluation's parent arena.
+    pub context: Option<ConsequentContextRef>,
+    /// The zero-based stream position. Legacy static streams have
+    /// value-independent ordinals; expanded streams follow actual body visits.
     pub index: usize,
     /// The source region of the implication expression, which identifies
     /// the generated activation site.
@@ -1431,9 +1425,10 @@ pub struct ConsequentSourceEvent {
 /// does not determine every consequent's state, so none is guessed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConsequentEventRefusal {
+    /// The caller's separate observation byte/work allowance was exhausted.
+    ObservationLimit,
     /// A reachable implication sits under a quantifier, comprehension,
-    /// fold or sequence binder, whose per-element decisions the evaluator
-    /// does not record.
+    /// fold or sequence binder in the ordinary, unobserved entry.
     UnderBinder,
     /// The clause body calls or dispatches to a function whose body the
     /// events do not enumerate.
@@ -1450,8 +1445,10 @@ pub enum ConsequentEventRefusal {
 
 impl ConsequentEventRefusal {
     /// The stable code of this refusal.
+    #[implements("FR-109-AC-17")]
     pub const fn code(self) -> &'static str {
         match self {
+            Self::ObservationLimit => "consequent-events-observation-limit",
             Self::UnderBinder => "consequent-events-under-binder",
             Self::CalledFunction => "consequent-events-called-function",
             Self::DecisionNotRecorded => "consequent-events-decision-not-recorded",
@@ -1468,8 +1465,8 @@ pub enum ConsequentSourceEvents {
     /// were derived.
     #[default]
     Unavailable,
-    /// Every implication consequent of the completed Boolean clause, in
-    /// pre-order of the checked body; empty when the body has none.
+    /// Complete static or expanded preorder events of the Boolean clause;
+    /// empty when its evaluated bodies contain no implication occurrences.
     Produced(Vec<ConsequentSourceEvent>),
     /// The completed clause's events cannot be known from its evaluation.
     Refused(ConsequentEventRefusal),
@@ -1853,6 +1850,30 @@ pub fn run_clause(request: ClauseRunRequest) -> Result<ClauseRunReport, ClauseRu
     run_clause_with_temporal_selections(request, &[])
 }
 
+/// Run the same clause pipeline with explicitly bounded native consequent
+/// observation inside actual binder and called-function body occurrences.
+#[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
+pub fn run_clause_observed(
+    request: ClauseRunRequest,
+    limits: ConsequentObservationLimits,
+) -> Result<ClauseRunReport, ClauseRunRefusal> {
+    let mut binding = None;
+    let mut report = run_compiling(
+        request,
+        &[],
+        false,
+        None,
+        None,
+        ClauseObservers {
+            retain_source_map: None,
+            consequent_limits: Some(limits),
+        },
+        &mut binding,
+    )?;
+    report.binding = binding;
+    Ok(report)
+}
+
 /// Run one clause and retain the checked emission's source map for text output.
 ///
 /// The returned map shares the emission's admitted entries, so requesting
@@ -1963,7 +1984,10 @@ fn run_clause_reading_with_source_map(
         valuation,
         function_modes,
         behaviours,
-        retain_source_map,
+        ClauseObservers {
+            retain_source_map,
+            consequent_limits: None,
+        },
         &mut binding,
     )?;
     report.binding = binding;
@@ -1972,17 +1996,27 @@ fn run_clause_reading_with_source_map(
 
 /// The run of one request from its unit's source; `binding` is set once the
 /// unit has compiled.
+struct ClauseObservers<'capture> {
+    retain_source_map: Option<&'capture mut dyn FnMut(&fsl_package::Emission)>,
+    consequent_limits: Option<ConsequentObservationLimits>,
+}
+
 #[ix_trace_rs::implements("NFR-141-AC-10")]
 #[implements("FR-109-AC-1", "FR-109-AC-2", "FR-109-AC-3", "FR-109-AC-6")]
+#[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
 fn run_compiling(
     request: ClauseRunRequest,
     temporal_selections: &[fsl_package::TemporalClockSelection],
     valuation: bool,
     function_modes: Option<&BTreeMap<String, filament_semantic_value::checking::CheckMode>>,
     behaviours: Option<(&DocumentRef, usize)>,
-    mut retain_source_map: Option<&mut dyn FnMut(&fsl_package::Emission)>,
+    observers: ClauseObservers<'_>,
     binding: &mut Option<Box<RunBinding>>,
 ) -> Result<ClauseRunReport, ClauseRunRefusal> {
+    let ClauseObservers {
+        mut retain_source_map,
+        consequent_limits,
+    } = observers;
     let unit = request.source.unit();
     if unit.bytes.is_empty() {
         return Err(ClauseRunRefusal::EmptySource);
@@ -2129,6 +2163,7 @@ fn run_compiling(
     sources.extend(checked.libraries().iter().cloned());
 
     let run = CompiledRun {
+        consequent_limits,
         packages: &request.packages,
         model_limits: request.limits.model,
         provisions: Provisions {
@@ -2862,6 +2897,7 @@ fn evaluate_compiled_selection(
     };
     let package = compiled.checked.package();
     let run = CompiledRun {
+        consequent_limits: None,
         packages: &request.packages,
         model_limits: request.limits.model,
         provisions: Provisions {
@@ -3005,6 +3041,7 @@ fn evaluate_compiled_selection(
 /// FR-122's state-clause replay (`crate::execute`) from the recompiled
 /// package and byte provision.
 pub(crate) struct CompiledRun<'a> {
+    pub(crate) consequent_limits: Option<ConsequentObservationLimits>,
     /// FR-056's package input.
     pub(crate) packages: &'a fsl_semantics::model::intake::PackageInput,
     /// The limits admission re-reads (`intake.input_bytes`) and
@@ -3090,6 +3127,7 @@ fn check_clause_with_path(
 /// the evaluator's checked-node decision trail. The trail covers only the
 /// claim's own level, so a consequent whose decision it cannot hold is
 /// refused unless an enclosing recorded decision proves it unreached.
+#[implements("FR-109-AC-11", "FR-109-AC-12", "FR-109-AC-17")]
 fn derive_consequent_source_events(
     graph: &CheckedGraph,
     clause: &CheckedStateClause,
@@ -3143,6 +3181,8 @@ fn derive_consequent_source_events(
                 );
             };
             events.push(ConsequentSourceEvent {
+                occurrence: None,
+                context: None,
                 index: events.len(),
                 implication,
                 consequent,
@@ -3163,6 +3203,144 @@ fn derive_consequent_source_events(
         }
     }
     ConsequentSourceEvents::Produced(events)
+}
+
+#[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
+fn observed_source_events(
+    graph: &CheckedGraph,
+    mut observation: fsl_eval::value::ConsequentObservation,
+) -> ConsequentSourceEvents {
+    use fsl_eval::value::ConsequentObservationRefusal;
+    let refusal = |failure| {
+        ConsequentSourceEvents::Refused(match failure {
+            ConsequentObservationRefusal::Limit => ConsequentEventRefusal::ObservationLimit,
+            ConsequentObservationRefusal::Attribution => {
+                ConsequentEventRefusal::SourceRegionUnavailable
+            }
+            ConsequentObservationRefusal::Decision => ConsequentEventRefusal::DecisionNotRecorded,
+        })
+    };
+    let native = match observation.take_events() {
+        Ok(events) => events,
+        Err(failure) => return refusal(failure),
+    };
+    let contexts = match observation.take_contexts() {
+        Ok(contexts) => contexts,
+        Err(failure) => return refusal(failure),
+    };
+    let mut events = Vec::new();
+    for event in native {
+        if let Err(failure) = observation.admit_output(0, 1) {
+            return refusal(failure);
+        }
+        let implication = observed_region(graph, &event.implication, &mut observation);
+        let consequent = observed_region(graph, &event.consequent, &mut observation);
+        let (implication, consequent) = match (implication, consequent) {
+            (Ok(Some(implication)), Ok(Some(consequent))) => (implication, consequent),
+            (Err(failure), _) | (_, Err(failure)) => return refusal(failure),
+            _ => {
+                return ConsequentSourceEvents::Refused(
+                    ConsequentEventRefusal::SourceRegionUnavailable,
+                )
+            }
+        };
+        if let Err(failure) = observation.reserve_output(&mut events) {
+            return refusal(failure);
+        }
+        events.push(ConsequentSourceEvent {
+            index: events.len(),
+            occurrence: Some(event.implication),
+            context: event.context.map(|index| ConsequentContextRef {
+                index,
+                arena: Arc::clone(&contexts),
+            }),
+            implication,
+            consequent,
+            state: event.state,
+        });
+    }
+    ConsequentSourceEvents::Produced(events)
+}
+
+#[implements("FR-109-AC-16", "FR-109-AC-17")]
+#[ix_trace_rs::string_edge]
+fn observed_region(
+    graph: &CheckedGraph,
+    occurrence: &OccurrenceKey,
+    observation: &mut fsl_eval::value::ConsequentObservation,
+) -> Result<
+    Option<fsl_foundation::source::provenance::SourceRegion>,
+    fsl_eval::value::ConsequentObservationRefusal,
+> {
+    observation.admit_output(0, 1)?;
+    let mut pending = Vec::new();
+    observation.reserve_output(&mut pending)?;
+    pending.push(graph);
+    let mut selected = None;
+    while let Some(owner) = pending.pop() {
+        observation.admit_output(0, 1)?;
+        if owner.package_name() == occurrence.node().package() {
+            let mut failure = None;
+            let region = owner.occurrence_region_ref_with(
+                occurrence.node(),
+                occurrence.origin(),
+                &mut |spans, location| match observed_span(spans, location, observation) {
+                    Ok(span) => span,
+                    Err(cause) => {
+                        failure = Some(cause);
+                        None
+                    }
+                },
+            );
+            if let Some(failure) = failure {
+                return Err(failure);
+            }
+            if let Some(region) = region {
+                if selected
+                    .as_ref()
+                    .is_some_and(|previous| previous != &region)
+                {
+                    return Ok(None);
+                }
+                selected = Some(region);
+            }
+        }
+        for imported in owner.imported_graphs() {
+            observation.admit_output(0, 1)?;
+            observation.reserve_output(&mut pending)?;
+            pending.push(imported);
+        }
+    }
+    selected
+        .map(|region| observation.copy_region(region))
+        .transpose()
+}
+
+#[implements("FR-107-AC-23", "FR-109-AC-17")]
+fn observed_span(
+    spans: &fsl_forms::ExpressionSpans,
+    location: &filament_semantic_value::location::ExpressionLocation,
+    observation: &mut fsl_eval::value::ConsequentObservation,
+) -> Result<Option<fsl_foundation::Span>, fsl_eval::value::ConsequentObservationRefusal> {
+    use fsl_eval::value::ConsequentObservationRefusal;
+    observation.admit_output(0, 1)?;
+    let mut path = Vec::new();
+    let mut ancestry = location.ancestry();
+    for _ in 0..location.depth() {
+        observation.admit_output(0, 1)?;
+        let Some((_, index)) = ancestry.next() else {
+            return Ok(None);
+        };
+        observation.reserve_output(&mut path)?;
+        path.push(index);
+    }
+    path.reverse();
+    let work = u64::try_from(path.len())
+        .ok()
+        .and_then(|length| length.checked_add(1))
+        .ok_or(ConsequentObservationRefusal::Limit)?;
+    observation.admit_output(0, work)?;
+    Ok(spans.at(&path))
 }
 
 /// [`check_clause`]'s report, with the observations admission produced
@@ -3206,6 +3384,7 @@ pub(crate) struct FrameCheck<'a> {
     "FR-107-AC-8",
     "FR-107-AC-9"
 )]
+#[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
 pub(crate) fn check_clause_admitted(
     run: &CompiledRun<'_>,
     clause: &CheckedStateClause,
@@ -3252,13 +3431,29 @@ pub(crate) fn check_clause_admitted(
     let mut derived = None;
     let mut stopped_call = None;
     let mut consequent_source_events = ConsequentSourceEvents::Unavailable;
-    let disposition = match run
-        .package
-        .evaluate_clause(&qualified, &observations, &mut meter)
-    {
-        Ok(evaluation) => {
+    let disposition = match run.package.evaluate_clause_with_observation(
+        &qualified,
+        &observations,
+        &mut meter,
+        run.consequent_limits,
+    ) {
+        Ok(mut evaluation) => {
             stopped_call = evaluation.stopped_call().cloned();
             consequent_source_events = derive_consequent_source_events(graph, clause, &evaluation);
+            if matches!(
+                consequent_source_events,
+                ConsequentSourceEvents::Refused(
+                    ConsequentEventRefusal::UnderBinder | ConsequentEventRefusal::CalledFunction
+                )
+            ) {
+                if let Some(observation) = evaluation.take_consequent_observation() {
+                    consequent_source_events = if evaluation.completed_boolean().is_some() {
+                        observed_source_events(graph, observation)
+                    } else {
+                        ConsequentSourceEvents::Unavailable
+                    };
+                }
+            }
             match derive_separating_witness(graph, clause, &evaluation) {
                 Err(fault) => ClauseDisposition::EvaluateFault(fault),
                 Ok(witness) => {

@@ -8,6 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use arch_lint::walk::{self, Kind, UseLeafKind};
 use ix_trace_rs::implements;
 use syn::visit::Visit;
 
@@ -41,40 +42,31 @@ fn path_is(path: &[String], expected: &[&str]) -> bool {
 }
 
 impl Imports {
+    #[implements("FR-356-AC-10")]
     fn record(
         &mut self,
         tree: &syn::UseTree,
-        prefix: &mut Vec<String>,
         findings: &mut Vec<(usize, &'static str)>,
         line: usize,
     ) {
-        match tree {
-            syn::UseTree::Path(path) => {
-                prefix.push(path.ident.to_string());
-                self.record(&path.tree, prefix, findings, line);
-                prefix.pop();
-            }
-            syn::UseTree::Name(name) => {
-                let mut path = prefix.clone();
-                path.push(name.ident.to_string());
-                self.record_leaf(&path, None, findings, line);
-            }
-            syn::UseTree::Rename(rename) => {
-                let mut path = prefix.clone();
-                path.push(rename.ident.to_string());
-                self.record_leaf(&path, Some(rename.rename.to_string()), findings, line);
-            }
-            syn::UseTree::Group(group) => {
-                for member in &group.items {
-                    self.record(member, prefix, findings, line);
+        for leaf in walk::use_leaves(tree) {
+            let mut path: Vec<String> = leaf.prefix.iter().map(ToString::to_string).collect();
+            match leaf.kind {
+                UseLeafKind::Name(name) => {
+                    path.push(name.ident.to_string());
+                    self.record_leaf(&path, None, findings, line);
                 }
-            }
-            syn::UseTree::Glob(_) => {
-                if path_is(prefix, &["fsl_eval", "simulation", "model"]) {
-                    self.model_glob = true;
+                UseLeafKind::Rename(rename) => {
+                    path.push(rename.ident.to_string());
+                    self.record_leaf(&path, Some(rename.rename.to_string()), findings, line);
                 }
-                if path_is(prefix, &["fsl_eval", "value"]) {
-                    self.value_glob = true;
+                UseLeafKind::Glob(_) => {
+                    if path_is(&path, &["fsl_eval", "simulation", "model"]) {
+                        self.model_glob = true;
+                    }
+                    if path_is(&path, &["fsl_eval", "value"]) {
+                        self.value_glob = true;
+                    }
                 }
             }
         }
@@ -114,7 +106,6 @@ impl Imports {
             fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
                 self.imports.record(
                     &item.tree,
-                    &mut Vec::new(),
                     &mut self.findings,
                     item.use_token.span.start().line,
                 );
@@ -175,17 +166,15 @@ impl<'ast> Visit<'ast> for Paths<'_> {
     }
 }
 
+/// Append every `.rs` file or symbolic link under `directory` to `files`; a
+/// symbolic link to a directory is not followed.
+#[implements("FR-356-AC-10")]
 fn visit_rs_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
-    let entries = fs::read_dir(directory).map_err(|error| Error::io(directory, error))?;
-    for entry in entries {
-        let entry = entry.map_err(|error| Error::io(directory, error))?;
-        let path = entry.path();
-        if path.is_dir() {
-            visit_rs_files(&path, files)?;
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            files.push(path);
-        }
-    }
+    let found = walk::rs_files(directory, |path, kind| {
+        kind == Kind::Dir || walk::is_rs(path)
+    })
+    .map_err(|error| Error::io(&error.path, error.source))?;
+    files.extend(found);
     Ok(())
 }
 

@@ -14,6 +14,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use arch_lint::walk::{self, Kind};
 use ix_trace_rs::implements;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
@@ -166,21 +167,21 @@ pub fn scan_source(source: &str) -> std::result::Result<Vec<Finding>, syn::Error
     Ok(scan.findings)
 }
 
+/// Append every production `.rs` file under `dir` to `out`, sorted; a
+/// symbolic link to a directory is not followed.
 #[ix_trace_rs::string_edge]
+#[implements("FR-356-AC-10")]
 fn production_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
-    for entry in fs::read_dir(dir).map_err(|source| Error::io(dir, source))? {
-        let path = entry.map_err(|source| Error::io(dir, source))?.path();
+    let files = walk::rs_files(dir, |path, kind| {
         let stem = path.file_stem().and_then(std::ffi::OsStr::to_str);
         // `tests` and `*_tests` modules are compiled under `cfg(test)`.
         if stem.is_some_and(|stem| stem == "tests" || stem.ends_with("_tests")) {
-            continue;
+            return false;
         }
-        if path.is_dir() {
-            production_files(&path, out)?;
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            out.push(path);
-        }
-    }
+        kind == Kind::Dir || walk::is_rs(path)
+    })
+    .map_err(|error| Error::io(error.path, error.source))?;
+    out.extend(files);
     out.sort();
     Ok(())
 }

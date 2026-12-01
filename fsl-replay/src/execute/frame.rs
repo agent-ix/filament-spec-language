@@ -19,6 +19,7 @@ use fsl_semantics::check::CheckedOperationFrame;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::observation::{DocumentRef, FrameWitness, Provisions};
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 use super::{
     charges, check_envelope_target, domain_packages, recompile, wrong_target,
@@ -189,6 +190,7 @@ impl FrameReplayResult {
 ///
 /// Admission and the domain package re-normalization run under the request's
 /// `stage_limits` entries for their settings, or their published defaults.
+#[implements("FR-116-AC-1")]
 pub fn replay_frame(
     wire: ReplayRequestWire,
     envelope: &WitnessEnvelope<FrameCounterexample>,
@@ -258,6 +260,7 @@ pub fn replay_frame(
     sources.push(compiled.checked.source().clone());
     sources.extend(compiled.checked.libraries().iter().cloned());
     let run = CompiledRun {
+        consequent_limits: None,
         packages: &packages,
         model_limits: limits.spine.model,
         provisions: Provisions {

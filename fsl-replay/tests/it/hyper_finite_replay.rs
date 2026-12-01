@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-898 finite trace-set counterexample replay.
 
+mod false_claim;
+
 use fsl_eval::hyper::{
     FiniteFalseTuple, FiniteQuantifier::Forall, FiniteTrace, FiniteTraceClosure,
     FiniteTracePopulation, FiniteTupleOutcome,

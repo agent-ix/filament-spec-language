@@ -412,6 +412,35 @@ impl World {
         fsl_analyze::analyze::SourceProvision::single(self.package.graph().source(), &self.source)
     }
 
+    pub(crate) fn source_bytes(&self) -> &[u8] {
+        &self.source
+    }
+
+    pub(crate) fn document_bytes(&self) -> &[u8] {
+        &self.document
+    }
+
+    pub(crate) fn snapshot_bytes(
+        &self,
+    ) -> impl Iterator<Item = (&fsl_semantics::model::observation::DocumentRef, &Vec<u8>)> {
+        self.snapshots.iter()
+    }
+
+    pub(crate) fn model_trace_subject(&self, keys: &[&str]) -> fsl_replay::ModelTraceSubject {
+        fsl_replay::ModelTraceSubject {
+            timed: None,
+            initial: self.initial.clone(),
+            universes: vec![PopulationUniverse {
+                population: self.model.key(self.model.population),
+                keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+            }],
+            expansion: ExpansionLimits {
+                max_candidates: 1_000_000,
+            },
+            stutter_closure: false,
+        }
+    }
+
     /// Recompile and replay one state-graph witness through FR-170.
     pub(crate) fn replay_witness(
         &self,
@@ -567,6 +596,7 @@ impl World {
             deadlock_freedom: false,
             max_depth: None,
             limits,
+            workers: 1,
             seed: None,
             retained: None,
         }

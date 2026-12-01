@@ -53,7 +53,10 @@ fn a_violated_invariant_is_refuted_by_a_replayed_finite_prefix() {
         .as_array()
         .and_then(|prefix| prefix.last())
         .expect("a non-empty prefix");
-    assert!(last["transition"]["receiver"]["object_type"]["path"].is_array(), "{last}");
+    assert!(
+        last["transition"]["receiver"]["object_type"]["path"].is_array(),
+        "{last}"
+    );
     assert!(
         decoded_state(&last["post_state"])
             .to_string()

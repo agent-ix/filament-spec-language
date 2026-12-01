@@ -1069,3 +1069,60 @@ fn a_subset_cyclic_reward_lower_omits_the_only_successor_of_the_initial_state() 
     assert_eq!(output["rule"], "inequality-fails", "{output}");
     assert_eq!(output["at"], json!({"product_key": initial}), "{output}");
 }
+
+/// The claim-side lower of the cyclic retry base naming only the initial state
+/// and the boundary, so the named states never reach the boundary.
+fn subset_lower_request(scheduler: &str) -> Value {
+    let source = claim(
+        &retry_value_two(),
+        scheduler,
+        ">=",
+        "rational(1,2)",
+        "m.delivered",
+    );
+    let exact = proof(&source);
+    let base = document(&exact);
+    let target = base["objective"]["targets"][0].clone();
+    let initial = base["ranking"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .max_by_key(|row| row["rank"].as_u64().unwrap())
+        .unwrap()["state"]
+        .clone();
+    let values: Vec<_> = [(&initial, "1"), (&target, "0")]
+        .into_iter()
+        .map(|(state, numerator)| {
+            json!({"state": state, "value": {"numerator": numerator, "denominator": "1"}})
+        })
+        .collect();
+    let lower = json!({
+        "identity": base["identity"],
+        "objective": {
+            "profile": "filament.probability-objective/value-bounds/v1",
+            "base": base["objective"]
+        },
+        "kind": "lower",
+        "values": values,
+    });
+    let mut request = exact;
+    request["certificate"] = json!(serde_json::to_string(&lower).unwrap());
+    request["claim_side"] = json!(true);
+    request
+}
+
+/// FR-1042-AC-19: a subset lower whose named states miss the boundary is
+/// checked over the whole product, and the discarded named-state attempt
+/// leaves no working storage charged. The limits sit above what the whole
+/// product needs alone (about 0.85 and 1.04 million bytes) and below what it
+/// needed together with the discarded attempt (about 1.34 and 1.62 million).
+#[trace("TC-3212", "FR-1042-AC-19")]
+#[test]
+fn a_discarded_named_attempt_does_not_charge_the_whole_product_check() {
+    for (scheduler, storage_bytes) in [("Steady", 1_000_000), ("every scheduler", 1_300_000)] {
+        let mut request = subset_lower_request(scheduler);
+        request["limits"]["storage_bytes"] = json!(storage_bytes);
+        let (code, output) = run(&request);
+        assert_eq!(code, 0, "{scheduler} at {storage_bytes} bytes: {output}");
+    }
+}

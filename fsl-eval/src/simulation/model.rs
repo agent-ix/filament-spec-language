@@ -48,6 +48,7 @@ pub use outcome::{
     WindowLockValue, LOCKED_RUN_TERMINAL, LOCKED_WINDOW_MEASURE,
 };
 mod operation_coverage;
+mod packed;
 pub use operation_coverage::{
     model_operation_coverage, ModelCancelSource, ModelEnabledAt, ModelOperation,
     ModelOperationCase, ModelOperationCoverage, ModelOperationCoverageEntry,
@@ -55,6 +56,8 @@ pub use operation_coverage::{
     ModelOperationCoverageReasonKind, ModelOperationCoverageStatus,
     ModelOperationCoverageSummaryStatus, ModelStoppedBy,
 };
+use packed::CanonicalModelSnapshot;
+pub use packed::{PackedLayout, PackedModelSnapshot, PackedModelState};
 mod model_based_test;
 pub use model_based_test::{
     read_clause, run_model_based_state_invariant, run_model_based_state_invariant_with_value_bits,
@@ -90,6 +93,7 @@ mod walk;
 
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::OperationKey;
@@ -418,7 +422,7 @@ impl<'a> ModelSimulationRequest<'a> {
 }
 
 /// Provenance of a model state, separate from its canonical search identity.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ModelStateProvenance {
     /// A state admitted from an actual anchored observation or declared pre-state.
     Anchored {
@@ -603,13 +607,24 @@ impl ModelFinding {
     /// Whether this finding is a contract conjunction or a protocol
     /// expression that was refused, so the successor relation is not
     /// exactly known (ADR-018 V-6).
+    #[implements("FR-187-AC-8")]
     pub fn is_refused_contract(&self) -> bool {
-        matches!(
-            self,
+        self.refused_evaluation().is_some()
+    }
+
+    /// The original refused contract or protocol evaluation, including its
+    /// scalar accounting or family refusal cause; undefined is separate.
+    #[implements("FR-187-AC-8", "FR-921-AC-29")]
+    pub fn refused_evaluation(&self) -> Option<&ClauseOutcome> {
+        match self {
             Self::ContractUndetermined { evaluation, .. }
-                | Self::ProtocolExpressionUndetermined { evaluation, .. }
-                if evaluation.undefined_cause().is_none()
-        )
+            | Self::ProtocolExpressionUndetermined { evaluation, .. }
+                if evaluation.undefined_cause().is_none() =>
+            {
+                Some(evaluation)
+            }
+            _ => None,
+        }
     }
 }
 
@@ -994,6 +1009,11 @@ struct TransitionKeys {
 
 /// FR-120 transition system for exploring one checked package's state family.
 pub struct ModelSystem<'a> {
+    /// Original constructor inputs for an independently scoped probability worker.
+    worker_request: ModelSimulationRequest<'a>,
+    worker_selections: Vec<filament_checked::model::domain_package::DomainPackageRef>,
+    worker_other_populations: Option<Vec<fsl_semantics::model::state::StatePopulation>>,
+    worker_initial_set: InitialSet,
     /// The identity of the one domain package this system is over, when it
     /// is over one (FR-140's `WrongSystem` check reads it).
     over: Option<String>,
@@ -1019,6 +1039,9 @@ pub struct ModelSystem<'a> {
     /// The generated initial states, built by the first caller that needs a
     /// slice or an index; [`TransitionSystem::initial_iter`] never builds it.
     initial_all: std::sync::OnceLock<Vec<ModelSimState>>,
+    /// The checked finite scalar layout, or `None` when this model requires
+    /// canonical-key fallback.
+    packed_layout: std::sync::OnceLock<Option<std::sync::Arc<PackedLayout>>>,
     /// FR-1000: subject-specific resolutions for checked reference literals.
     reference_bindings: ReferenceBindings,
     /// FR-125 "Instancing": the type of the member record the initial states
@@ -1036,6 +1059,7 @@ pub struct ModelSystem<'a> {
     meter: ScalarLimits,
     probability_work: Option<filament_exact::WorkScope>,
     probability_cancel: Option<filament_exact::Cancel>,
+    diagnostic_budget: Option<DiagnosticAccounting>,
     probability_admission: std::sync::Mutex<Option<filament_exact::WorkScopeAdmission>>,
     shared_meter: std::sync::Arc<std::sync::Mutex<filament_exact::Meter>>,
     shared_accounting: std::sync::atomic::AtomicBool,
@@ -1092,14 +1116,30 @@ pub struct ModelSystem<'a> {
 
 /// An expression meter, shared across a source-plan request when enabled.
 pub enum EvaluationMeter<'a> {
+    /// An explicit diagnostic owner; ordinary caller tokens cannot replace it.
+    Diagnostic(Box<fsl_foundation::budget::DiagnosticMeter>),
     /// The existing independent evaluation contract outside source planning.
     Local(Box<filament_exact::Meter>),
     /// The request's serialized accounting session.
     Shared(std::sync::MutexGuard<'a, filament_exact::Meter>),
 }
+
+/// A diagnostic evaluator's actual owner and first original charge denial.
+struct DiagnosticAccounting {
+    budget: fsl_foundation::budget::DiagnosticBudget,
+    stopped: DiagnosticStopSlot,
+}
+
+type DiagnosticStopSlot =
+    std::sync::Arc<std::sync::Mutex<Option<fsl_foundation::budget::DiagnosticStop>>>;
 impl EvaluationMeter<'_> {
     /// Preserve consumed counters while attaching the caller's cancellation.
+    #[implements("FR-226-AC-13")]
     pub fn with_cancel(mut self, cancel: filament_exact::Cancel) -> Self {
+        if let Self::Diagnostic(meter) = &self {
+            meter.observe_cancellation(&cancel);
+            return self;
+        }
         *std::ops::DerefMut::deref_mut(&mut self) =
             std::ops::Deref::deref(&self).clone().with_cancel(cancel);
         self
@@ -1107,22 +1147,95 @@ impl EvaluationMeter<'_> {
 }
 impl std::ops::Deref for EvaluationMeter<'_> {
     type Target = filament_exact::Meter;
+    #[implements("FR-226-AC-13")]
     fn deref(&self) -> &Self::Target {
         match self {
+            Self::Diagnostic(meter) => meter,
             Self::Local(meter) => meter,
             Self::Shared(meter) => meter,
         }
     }
 }
 impl std::ops::DerefMut for EvaluationMeter<'_> {
+    #[implements("FR-226-AC-13")]
     fn deref_mut(&mut self) -> &mut Self::Target {
         match self {
+            Self::Diagnostic(meter) => meter,
             Self::Local(meter) => meter,
             Self::Shared(meter) => meter,
         }
     }
 }
 impl ModelSystem<'_> {
+    /// Use this independently owned, already admitted system for diagnostics.
+    ///
+    /// Consumes the system; it cannot change a borrowed verdict evaluator.
+    /// The caller supplies both the request-wide diagnostic grant and the
+    /// per-expansion candidate bound. This neither admits a model nor explores
+    /// states; initial-model admission and retained model storage remain the
+    /// caller's responsibility.
+    #[must_use]
+    #[implements("FR-226-AC-13")]
+    pub fn for_diagnostics(
+        mut self,
+        budget: &fsl_foundation::budget::DiagnosticBudget,
+        expansion: ExpansionLimits,
+    ) -> Self {
+        let meter = filament_exact::Meter::clone(&budget.meter());
+        self.meter = *meter.limits();
+        self.limits = expansion;
+        self.shared_meter = std::sync::Arc::new(std::sync::Mutex::new(meter));
+        self.shared_limits = std::sync::Mutex::new(self.meter);
+        self.shared_accounting = std::sync::atomic::AtomicBool::new(true);
+        self.request_cancel = std::sync::Mutex::new(Some(budget.cancellation_token()));
+        self.probability_work = None;
+        self.probability_cancel = None;
+        self.probability_admission = std::sync::Mutex::new(None);
+        // Optional key storage and its local meter belong to the old phase.
+        // Diagnostic key users recompute instead of inheriting that allowance.
+        self.transition_keys = std::sync::Mutex::new(TransitionKeys::default());
+        self.diagnostic_budget = Some(DiagnosticAccounting {
+            budget: budget.clone(),
+            stopped: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        });
+        self
+    }
+
+    /// Move the first original charge stop out after terminating a diagnostic
+    /// invocation. No denied amount is reconstructed and no cause is cloned.
+    /// Ordinary verdict evaluators and completed diagnostic calls have none.
+    ///
+    /// # Panics
+    /// A poisoned diagnostic-stop lock indicates an evaluator invariant failure.
+    #[implements("FR-226-AC-13")]
+    pub fn take_diagnostic_stop(&self) -> Option<fsl_foundation::budget::DiagnosticStop> {
+        self.diagnostic_budget.as_ref().and_then(|accounting| {
+            accounting
+                .stopped
+                .lock()
+                .expect("diagnostic stop lock")
+                .take()
+        })
+    }
+
+    /// Diagnostic work keeps its grant's token even when an ordinary native
+    /// caller supplies another signal. Reading that signal never trips it.
+    #[implements("FR-226-AC-13")]
+    fn evaluation_cancel(
+        &self,
+        signal: Option<&filament_exact::Cancel>,
+    ) -> Option<filament_exact::Cancel> {
+        match &self.diagnostic_budget {
+            Some(accounting) => {
+                if let Some(signal) = signal {
+                    accounting.budget.observe_cancellation(signal);
+                }
+                Some(accounting.budget.cancellation_token())
+            }
+            None => signal.cloned(),
+        }
+    }
+
     /// Native receiver identity text and its type-owned canonical reference.
     ///
     /// # Errors
@@ -1166,8 +1279,14 @@ impl ModelSystem<'_> {
     }
 
     /// Start the source adapter's single request evaluation session.
+    /// A diagnostic system retains its explicit grant and shared work prefix.
+    #[implements("FR-226-AC-13")]
     pub fn share_evaluation_meter(&self, limits: ScalarLimits) {
-        let meter = filament_exact::Meter::new(limits);
+        let meter = match &self.diagnostic_budget {
+            Some(accounting) => filament_exact::Meter::clone(&accounting.budget.meter()),
+            None => filament_exact::Meter::new(limits),
+        };
+        let limits = *meter.limits();
         let meter = match self
             .request_cancel
             .lock()
@@ -1184,7 +1303,13 @@ impl ModelSystem<'_> {
     }
     /// Native replay has its own evaluation allowance even after the search
     /// was cancelled. Its engine still enforces the independent replay bound.
+    /// Diagnostic systems instead retain their diagnostic grant and token.
+    #[implements("FR-226-AC-13")]
     pub fn begin_plan_replay(&self, limits: ScalarLimits) {
+        if self.diagnostic_budget.is_some() {
+            self.share_evaluation_meter(limits);
+            return;
+        }
         *self
             .request_cancel
             .lock()
@@ -1206,7 +1331,12 @@ impl ModelSystem<'_> {
     }
 
     /// Share cancellation with expansion and every evaluation charge.
+    /// Diagnostic systems observe the signal without adopting its token.
+    #[implements("FR-226-AC-13")]
     pub fn cancel_plan_with(&self, cancel: &filament_exact::Cancel) {
+        let cancel = self
+            .evaluation_cancel(Some(cancel))
+            .expect("an explicit native cancellation signal supplies a token");
         *self
             .request_cancel
             .lock()
@@ -1214,11 +1344,14 @@ impl ModelSystem<'_> {
         let mut meter = self.shared_meter.lock().expect("evaluation meter lock");
         let limits = *meter.limits();
         let owned = std::mem::replace(&mut *meter, filament_exact::Meter::new(limits));
-        *meter = owned.with_cancel(cancel.clone());
+        *meter = owned.with_cancel(cancel);
     }
     /// Acquire the evaluation meter for one non-nested expression evaluation.
+    #[implements("FR-226-AC-13")]
     pub fn evaluation_meter(&self) -> EvaluationMeter<'_> {
-        if self.shares_evaluation_meter() {
+        if let Some(accounting) = &self.diagnostic_budget {
+            EvaluationMeter::Diagnostic(Box::new(accounting.budget.meter()))
+        } else if self.shares_evaluation_meter() {
             EvaluationMeter::Shared(self.shared_meter.lock().expect("evaluation meter lock"))
         } else {
             EvaluationMeter::Local(Box::new(self.fresh_meter()))
@@ -1242,9 +1375,13 @@ impl ModelSystem<'_> {
             })
     }
 
-    /// A fresh evaluation meter, sharing only the probability item's work
-    /// allowance when this system belongs to such an item.
+    /// A fresh evaluation meter, sharing the diagnostic owner's work when
+    /// installed, otherwise the probability item's work when applicable.
+    #[implements("FR-226-AC-13")]
     pub fn fresh_meter(&self) -> filament_exact::Meter {
+        if let Some(budget) = &self.diagnostic_budget {
+            return filament_exact::Meter::clone(&budget.budget.meter());
+        }
         let meter = match &self.probability_work {
             Some(scope) => scope.meter(),
             None => filament_exact::Meter::new(self.meter),
@@ -1681,22 +1818,84 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     /// Ordinary admission failures, or the original scalar stop from a
     /// reward read admitted against the probability item's work scope.
+    #[implements("FR-921-AC-29")]
     pub fn new_with_work_scope(
         request: ModelSimulationRequest<'a>,
         scope: filament_exact::WorkScope,
         cancel: &filament_exact::Cancel,
     ) -> Result<Self, ProbabilityAdmissionFailure> {
         let selections = request.input.model_inputs();
+        Self::with_work_scope_over(
+            request,
+            selections,
+            None,
+            InitialSet::Snapshots,
+            scope,
+            cancel,
+        )
+    }
+
+    #[implements("FR-921-AC-29")]
+    fn with_work_scope_over(
+        request: ModelSimulationRequest<'a>,
+        selections: fsl_semantics::model::observation::ModelSelections<'_>,
+        other_models: Option<&StateModel>,
+        initial_set: InitialSet,
+        scope: filament_exact::WorkScope,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, ProbabilityAdmissionFailure> {
         let system = Self::over_scoped(
             request,
             selections,
             Some(cancel),
-            None,
+            other_models,
             Some(scope),
-            InitialSet::Snapshots,
+            initial_set,
         )?;
         system.check_rewards_metered(Some(cancel))?;
         Ok(system)
+    }
+
+    /// Rebuild this exact original subject with an independent probability
+    /// worker sharing the caller's work entitlement and cancellation.
+    ///
+    /// Original model selections, universe handling and initial-state mode
+    /// are retained; evaluated states, graph rows and caches are reconstructed.
+    /// Reward admission uses the same scoped constructor as a fresh item.
+    ///
+    /// # Errors
+    /// The original typed structural admission or scalar-evaluation stop.
+    #[implements("FR-921-AC-29")]
+    pub fn scoped_probability_worker(
+        &self,
+        scope: filament_exact::WorkScope,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, ProbabilityAdmissionFailure> {
+        let request = self.worker_request.clone();
+        let other_models = self
+            .worker_other_populations
+            .as_ref()
+            .map(|_| {
+                StateModel::new(
+                    request.input.model_inputs(),
+                    request.input.types,
+                    request.packages,
+                    request.normalization,
+                )
+            })
+            .transpose()?;
+        let selections = fsl_semantics::model::observation::ModelSelections::new(
+            &self.worker_selections,
+            request.input.source_packages,
+        );
+        Self::with_work_scope_over(
+            request,
+            selections,
+            other_models.as_ref(),
+            self.worker_initial_set,
+            scope,
+            cancel,
+        )
     }
 
     /// Admit an independent probability worker system whose sample work
@@ -1779,18 +1978,58 @@ impl<'a> ModelSystem<'a> {
         }
     }
 
-    /// Build an alias's model system from a hyper clause's authenticated root.
-    /// Package forms carry that mapping per clause; source forms use their graph.
-    /// Snapshot admission keeps the original bytes and excludes only populations
-    /// belonging to another selected model, as in [`Self::for_model_identity`].
+    /// Build a source-form alias's model system from its checked graph.
+    /// Package-form callers use [`Self::for_hyper_alias_with_package_models`]
+    /// to supply the source metadata paired with the evaluator clause.
+    /// Snapshot admission keeps the original bytes and excludes only
+    /// populations belonging to another selected model, as in
+    /// [`Self::for_model_identity`].
     ///
     /// # Errors
     /// Refuses an unknown alias or unselected model with `wrong-role-mapping`,
     /// and preserves the native scoped model admission refusals.
+    #[implements("FR-173-AC-6")]
     pub fn for_hyper_alias(
         request: ModelSimulationRequest<'a>,
         clause: &filament_checked::model::hyper::CheckedHyperClause,
         alias: &str,
+    ) -> Result<Self, AdmissionFailure> {
+        let models = request.source_package().and_then(|package| {
+            package
+                .graph()
+                .hyper_clauses()
+                .iter()
+                .find(|source| source.name() == clause.name())
+                .and_then(|source| source.package_subject_models())
+        });
+        Self::for_hyper_alias_with_models(request, clause, alias, models)
+    }
+
+    /// Build a package-form alias's model system from its authenticated
+    /// subject mapping. The package route has no source graph to recover this
+    /// mapping from, so callers pass the metadata paired with the evaluator
+    /// clause.
+    ///
+    /// # Errors
+    ///
+    /// Refuses an unknown alias or unselected model with `wrong-role-mapping`,
+    /// and preserves the native scoped model admission refusals.
+    #[implements("FR-173-AC-6")]
+    pub fn for_hyper_alias_with_package_models(
+        request: ModelSimulationRequest<'a>,
+        clause: &filament_checked::model::hyper::CheckedHyperClause,
+        alias: &str,
+        models: &BTreeMap<String, Arc<str>>,
+    ) -> Result<Self, AdmissionFailure> {
+        Self::for_hyper_alias_with_models(request, clause, alias, Some(models))
+    }
+
+    #[implements("FR-173-AC-6")]
+    fn for_hyper_alias_with_models(
+        request: ModelSimulationRequest<'a>,
+        clause: &filament_checked::model::hyper::CheckedHyperClause,
+        alias: &str,
+        models: Option<&BTreeMap<String, Arc<str>>>,
     ) -> Result<Self, AdmissionFailure> {
         let unknown_alias = || {
             refused(
@@ -1807,14 +2046,6 @@ impl<'a> ModelSystem<'a> {
         {
             return Err(unknown_alias());
         }
-        let models = request.source_package().and_then(|package| {
-            package
-                .graph()
-                .hyper_clauses()
-                .iter()
-                .find(|source| source.name() == clause.name())
-                .and_then(|source| source.package_subject_models())
-        });
         let Some(models) = models else {
             return Self::for_alias(request, alias);
         };
@@ -1942,6 +2173,7 @@ impl<'a> ModelSystem<'a> {
     }
 
     #[implements("FR-125-AC-9", "FR-120-AC-37", "FR-120-AC-38", "FR-940-AC-61")]
+    #[implements("FR-921-AC-29")]
     fn over_scoped(
         request: ModelSimulationRequest<'a>,
         selections: fsl_semantics::model::observation::ModelSelections<'_>,
@@ -1950,8 +2182,12 @@ impl<'a> ModelSystem<'a> {
         probability_work: Option<filament_exact::WorkScope>,
         initial_set: InitialSet,
     ) -> Result<Self, AdmissionFailure> {
+        let mut worker_request = request.clone();
+        let worker_selections = selections.selections().to_vec();
+        let worker_other_populations = other_models.map(StateModel::populations);
         let mut input = request.input;
         input.prepare_normalized_models(request.packages, request.normalization)?;
+        worker_request.input = input.clone();
         let types = input.types;
         let only = selections.selections();
         let selections = selections.with_clock_places(input.timed_models);
@@ -1967,9 +2203,7 @@ impl<'a> ModelSystem<'a> {
                 .ok_or_else(|| fault("missing-prepared-model-owners"))?,
         )?;
         let populations = model.populations();
-        let other_populations = other_models
-            .map(StateModel::populations)
-            .unwrap_or_default();
+        let other_populations = worker_other_populations.as_deref().unwrap_or_default();
 
         let mut universes = BTreeMap::new();
         for universe in request.universes {
@@ -2297,6 +2531,10 @@ impl<'a> ModelSystem<'a> {
             input.read_rewards,
         )?;
         let system = Self {
+            worker_request,
+            worker_selections,
+            worker_other_populations,
+            worker_initial_set: initial_set,
             over: match only {
                 [only] => Some(only.identity.clone()),
                 _ => None,
@@ -2313,6 +2551,7 @@ impl<'a> ModelSystem<'a> {
             #[cfg(feature = "test-support")]
             generated_initial: std::sync::atomic::AtomicU64::new(0),
             initial_all: std::sync::OnceLock::new(),
+            packed_layout: std::sync::OnceLock::new(),
             reference_bindings,
             admitted_types,
             split_identities,
@@ -2322,6 +2561,7 @@ impl<'a> ModelSystem<'a> {
             limits: request.expansion,
             meter: request.meter,
             probability_cancel: probability_work.as_ref().and(cancel.cloned()),
+            diagnostic_budget: None,
             probability_work,
             probability_admission: std::sync::Mutex::new(None),
             shared_meter: std::sync::Arc::new(std::sync::Mutex::new(filament_exact::Meter::new(
@@ -2376,6 +2616,61 @@ impl<'a> ModelSystem<'a> {
         }
         self.encode_state_key(state.state(), identity)
             .map(|key| (key.as_bytes().to_vec(), key))
+    }
+
+    /// The immutable layout derived from this system's checked populations
+    /// and effective field types, when every state component has a finite
+    /// scalar representation.
+    #[implements("FR-101-AC-21")]
+    pub fn packed_layout(&self) -> Option<std::sync::Arc<PackedLayout>> {
+        self.packed_layout
+            .get_or_init(|| {
+                let mut references = BTreeMap::<EffectiveId, Vec<ObjectReference>>::new();
+                for population in &self.populations {
+                    let Some(objects) = self.universes.get(&population.key) else {
+                        continue;
+                    };
+                    for type_key in &population.member_types {
+                        let Some(target) = self.model.type_identity(type_key) else {
+                            continue;
+                        };
+                        let values = references.entry(target).or_default();
+                        for object in objects {
+                            let Ok(reference) = self.model.object_reference(type_key, object)
+                            else {
+                                continue;
+                            };
+                            if !values.contains(&reference) {
+                                values.push(reference);
+                            }
+                        }
+                    }
+                }
+                PackedLayout::new(
+                    &self.populations,
+                    &self.universes,
+                    &self.fields,
+                    &references,
+                )
+                .map(std::sync::Arc::new)
+            })
+            .clone()
+    }
+
+    /// Pack `state` under the system's checked finite layout.
+    #[implements("FR-101-AC-21")]
+    pub fn pack_state(&self, state: &ModelSimState) -> Option<PackedModelState> {
+        self.packed_layout()?.pack(state.state())
+    }
+
+    /// Reconstruct the canonical RFC 8785 state key from a packed state.
+    #[implements("FR-101-AC-21")]
+    pub fn packed_state_key(
+        &self,
+        packed: &PackedModelState,
+    ) -> Option<crate::simulation::StateKey> {
+        let state = self.packed_layout()?.unpack(packed)?;
+        self.encode_state_key(&state, identity_limits()).ok()
     }
 
     #[implements("FR-101-AC-2")]
@@ -2579,8 +2874,12 @@ impl<'a> ModelSystem<'a> {
     }
 
     #[implements("FR-277-AC-1")]
+    #[implements("FR-226-AC-13")]
     fn retain_model_result(&self, keys: &mut TransitionKeys, units: u64) -> bool {
         use filament_exact::{Charge, ChargePoint, Meter};
+        if self.diagnostic_budget.is_some() {
+            return false;
+        }
         let retained = keys.retained.get_or_insert_with(|| {
             let mut limits = self.meter;
             limits.result_units = limits.result_units.min(identity_limits().input_bytes);
@@ -2615,10 +2914,14 @@ impl<'a> ModelSystem<'a> {
     /// Publish an optional source key only after the owning retention ledger
     /// admits its new shared storage. Encoding/refusal never escapes the memo.
     #[implements("FR-277-AC-1")]
+    #[implements("FR-226-AC-13")]
     fn optional_source_key<'s>(
         &self,
         state: &'s ModelSimState,
     ) -> Option<(&'s crate::simulation::StateKey, u64)> {
+        if self.diagnostic_budget.is_some() {
+            return None;
+        }
         let admitted = std::cell::Cell::new(0_u64);
         let key = state
             .memoized_key(|state| {
@@ -2701,6 +3004,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     /// The identity owner's original denial, cancellation or encoding failure.
+    #[implements("FR-196-AC-25")]
     pub fn pending_key_bytes_with_budget(
         &self,
         scheduled: &ScheduledIdentity,
@@ -2710,6 +3014,34 @@ impl<'a> ModelSystem<'a> {
         cancel: &filament_exact::Cancel,
     ) -> Result<Vec<u8>, ModelKeyError> {
         encode::bounded::pending_bytes(scheduled, random, self.typing(), identity, budget, cancel)
+    }
+
+    /// Canonical drawn-state identity of a complete scheduled transition,
+    /// including its concrete nonrandom clock-selector arguments.
+    ///
+    /// `scheduled` has already had its random arguments removed through
+    /// [`Self::scheduled_transition`]. Its remaining canonical argument
+    /// documents are retained without converting clock selectors to data values.
+    ///
+    /// # Errors
+    /// The identity owner's original denial, cancellation or encoding failure.
+    #[implements("FR-196-AC-25")]
+    pub fn pending_transition_key_bytes_with_budget(
+        &self,
+        scheduled: &ModelTransition,
+        random: &[filament_exact::Value],
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Vec<u8>, ModelKeyError> {
+        encode::bounded::pending_transition_bytes(
+            scheduled,
+            random,
+            self.typing(),
+            identity,
+            budget,
+            cancel,
+        )
     }
 
     /// FSpec FR-485 "Counterexample": the FR-181 typed `record` value of the
@@ -4060,6 +4392,36 @@ impl TransitionSystem for ModelSystem<'_> {
         key
     }
 
+    #[implements("FR-101-AC-21")]
+    fn packed_state(&self, state: &Self::State) -> Option<crate::simulation::PackedPayload> {
+        if let Some(snapshot) = self
+            .packed_layout()
+            .and_then(|layout| PackedModelSnapshot::pack(layout, state))
+        {
+            return Some(crate::simulation::PackedPayload::new(snapshot));
+        }
+        let (key, _) = self.state_key(state, identity_limits()).ok()?;
+        Some(crate::simulation::PackedPayload::new(
+            CanonicalModelSnapshot::new(key, state.provenance().clone()),
+        ))
+    }
+
+    #[implements("FR-101-AC-21")]
+    fn restore_packed_state(
+        &self,
+        payload: &crate::simulation::PackedPayload,
+    ) -> Option<Result<Self::State, ExpansionStop>> {
+        if let Some(snapshot) = payload.downcast_ref::<PackedModelSnapshot>() {
+            return Some(snapshot.unpack().ok_or_else(|| walk::stop(BROKEN)));
+        }
+        let snapshot = payload.downcast_ref::<CanonicalModelSnapshot>()?;
+        Some(
+            self.restore_state_key_for_reconstruction(snapshot.key(), identity_limits())
+                .map(|state| state.with_provenance(snapshot.provenance().clone()))
+                .map_err(|_| walk::stop(BROKEN)),
+        )
+    }
+
     #[implements("FR-101-AC-2")]
     fn encoded_state_key(
         &self,
@@ -4193,6 +4555,19 @@ impl TransitionSystem for ModelRunView<'_, '_> {
 
     fn key(&self, state: &Self::State) -> Self::Key {
         self.system.key(state)
+    }
+
+    #[implements("FR-101-AC-21")]
+    fn packed_state(&self, state: &Self::State) -> Option<crate::simulation::PackedPayload> {
+        self.system.packed_state(state)
+    }
+
+    #[implements("FR-101-AC-21")]
+    fn restore_packed_state(
+        &self,
+        payload: &crate::simulation::PackedPayload,
+    ) -> Option<Result<Self::State, ExpansionStop>> {
+        self.system.restore_packed_state(payload)
     }
 
     #[implements("FR-101-AC-2")]

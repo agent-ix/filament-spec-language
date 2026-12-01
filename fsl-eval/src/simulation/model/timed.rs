@@ -782,6 +782,9 @@ pub struct TimedSystem<'s, 'a> {
 
 impl<'s, 'a> TimedSystem<'s, 'a> {
     /// The timed subject of `system` under the timed model of `model`.
+    /// Two units may bind one alias to two packages (FR-480 "Selections and
+    /// imports"): the alias then names no timed model, and
+    /// [`Self::in_package`] names the package.
     ///
     /// # Errors
     ///
@@ -790,6 +793,33 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// universe.
     pub fn new(system: &'s ModelSystem<'a>, model: &str) -> Result<Self, TimedSubjectRefusal> {
         Self::with_max_clocks(system, model, DEFAULT_MAX_CLOCKS)
+    }
+
+    /// [`Self::new`] under the timed model of `model` on the package
+    /// `package`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`].
+    #[implements("FR-480-AC-22")]
+    pub fn in_package(
+        system: &'s ModelSystem<'a>,
+        model: &str,
+        package: &str,
+    ) -> Result<Self, TimedSubjectRefusal> {
+        Self::build(system, model, Some(package), DEFAULT_MAX_CLOCKS)
+    }
+
+    /// [`Self::in_package`] over the model a claim states its subject on.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`].
+    pub fn for_subject(
+        system: &'s ModelSystem<'a>,
+        subject: &fsl_semantics::source::ModelSubjectRef,
+    ) -> Result<Self, TimedSubjectRefusal> {
+        Self::in_package(system, &subject.alias, &subject.package.identity)
     }
 
     /// [`Self::new`] under the bound `max_clocks` on the live clocks of a
@@ -810,11 +840,24 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         model: &str,
         max_clocks: std::num::NonZeroU64,
     ) -> Result<Self, TimedSubjectRefusal> {
+        Self::build(system, model, None, max_clocks)
+    }
+
+    fn build(
+        system: &'s ModelSystem<'a>,
+        model: &str,
+        package: Option<&str>,
+        max_clocks: std::num::NonZeroU64,
+    ) -> Result<Self, TimedSubjectRefusal> {
         let input = system.input();
         let missing = || TimedSubjectRefusal::NoTimedModel {
             model: model.to_owned(),
         };
-        let timed = input.timed_model(model).ok_or_else(missing)?;
+        let timed = match package {
+            Some(package) => input.timed_model_in(model, package),
+            None => input.timed_model(model),
+        }
+        .ok_or_else(missing)?;
         let source = input
             .time_sources
             .iter()
@@ -2016,6 +2059,63 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             })),
             None => TimedStop::Undefined(Box::new(finding)),
         }
+    }
+
+    /// Concrete data actions evaluated with this timed subject's authenticated
+    /// post-place presence and clock-selector frame context. This entry does
+    /// not apply physical clock guards; combine it with guarded_expansion to
+    /// derive the feasible timed instances of each data action.
+    ///
+    /// # Errors
+    /// Returns the same expansion and evaluation stops as ModelSystem actions.
+    #[implements("FR-187-AC-1", "FR-187-AC-2", "FR-204-AC-43")]
+    pub fn actions_with_cancel(
+        &self,
+        state: &ModelSimState,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<
+        Result<Vec<super::probabilistic::Action>, super::probabilistic::UndecidedSuccessor>,
+        ExpansionStop,
+    > {
+        let post_presence = |candidate: &ModelState| self.place_presences(candidate);
+        self.system.actions_with_timed_context(
+            state,
+            &post_presence,
+            &self.clock_selectors,
+            cancel,
+            None,
+        )
+    }
+
+    /// Timed concrete actions with cumulative admission for raw state keys.
+    ///
+    /// # Errors
+    /// Identity admission and ordinary expansion stops remain distinct.
+    #[implements("FR-187-AC-1", "FR-187-AC-2", "FR-204-AC-43", "FR-203-AC-29")]
+    pub fn actions_with_budget(
+        &self,
+        state: &ModelSimState,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<
+        Result<Vec<super::probabilistic::Action>, super::probabilistic::UndecidedSuccessor>,
+        super::ModelKeyExpansionError,
+    > {
+        let scope = super::key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let post_presence = |candidate: &ModelState| self.place_presences(candidate);
+        scope.finish(self.system.actions_with_timed_context(
+            state,
+            &post_presence,
+            &self.clock_selectors,
+            cancel,
+            Some(&scope),
+        ))
     }
 
     /// The steps [`Self::guarded_steps`] returns, with the first contract

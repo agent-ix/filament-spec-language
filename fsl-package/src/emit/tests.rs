@@ -121,6 +121,7 @@ pub(in crate::emit) mod source_objects;
 mod source_record_rows;
 mod source_tuple_rows;
 mod source_union_rows;
+mod stack_safe_walks;
 mod state_graph_claim;
 mod state_transition;
 mod step_relation;

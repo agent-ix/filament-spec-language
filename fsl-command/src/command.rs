@@ -670,7 +670,7 @@ struct FunctionRunData {
     /// FR-960: the call's `requirements`; `None` settles no item.
     requirements: Option<requirements::Requirements>,
     /// FR-1052: which of those items' proofs settle `proved`.
-    certification: CertificationPolicy,
+    certification_override: Option<CertificationPolicy>,
     /// The limits its requirement items settle under.
     item_limits: fsl_analyze::analyze::AnalyzeLimits,
 }
@@ -697,8 +697,8 @@ impl PreparedFunctionRun {
         self.data.requirements.as_ref()
     }
 
-    pub(in crate::command) fn certification(&self) -> CertificationPolicy {
-        self.data.certification
+    pub(in crate::command) fn certification_override(&self) -> Option<CertificationPolicy> {
+        self.data.certification_override
     }
 
     /// Transfer the prepared typed values without executing a stage.
@@ -5440,7 +5440,7 @@ fn read_integer_division(
         })
 }
 
-#[implements("FR-960-AC-3")]
+#[implements("FR-960-AC-3", "FR-1052-AC-17")]
 fn prepare_complete_run(
     intake: &mut Intake<'_>,
     request: &wire::Request,
@@ -5637,7 +5637,9 @@ fn prepare_complete_run(
             call: spine_call,
             integer_division,
             requirements,
-            certification: analyze::read_certification(request.require_certified.clone())?,
+            certification_override: analyze::read_certification_override(
+                request.require_certified.clone(),
+            )?,
             item_limits: overrides::item_limits(overrides),
         }),
     }))
@@ -5877,7 +5879,10 @@ fn execute_prepared(prepared: PreparedRun, settle: &settle::Settle<'_>) -> Resul
                     &prepared.packages,
                     prepared.item_limits,
                     settle,
-                    prepared.certification,
+                    analyze::certification_for_profile(
+                        prepared.certification_override,
+                        checked.package().graph().assurance_profile_selected(),
+                    ),
                 )
             },
         )

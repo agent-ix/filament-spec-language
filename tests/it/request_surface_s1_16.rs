@@ -4653,7 +4653,6 @@ fn package_window_adapter_controls(
             (*label, expected_region)
         );
     }
-    let first = holds[0];
     let ledger = full
         .ledger
         .as_ref()
@@ -4684,14 +4683,17 @@ fn package_window_adapter_controls(
         ClauseDisposition::Temporal(TemporalVerdict::Incomplete(_))
     ));
     let mut invalid = vec![
-        Vec::new(),
-        vec![source(
-            SourceIdentity::new("other", "reference"),
-            unit.as_bytes(),
-        )],
-        vec![source(source_identity.clone(), b"short")],
+        (None, Vec::new()),
+        (
+            None,
+            vec![source(
+                SourceIdentity::new("other", "reference"),
+                unit.as_bytes(),
+            )],
+        ),
+        (None, vec![source(source_identity.clone(), b"short")]),
     ];
-    for selected in expected_regions.values() {
+    for (&position, selected) in &expected_regions {
         let end = usize::try_from(selected.end()).unwrap();
         assert!(end > 0 && end < unit.len());
         let mut bytes = unit.as_bytes().to_vec();
@@ -4700,9 +4702,12 @@ fn package_window_adapter_controls(
             std::str::from_utf8(&bytes).is_ok(),
             "the caller supplies valid UTF-8 with a split region endpoint"
         );
-        invalid.push(vec![source(source_identity.clone(), &bytes)]);
+        invalid.push((
+            Some(position),
+            vec![source(source_identity.clone(), &bytes)],
+        ));
     }
-    for missing in invalid {
+    for (affected, missing) in invalid {
         let refusal = run(
             &missing,
             None,
@@ -4717,9 +4722,41 @@ fn package_window_adapter_controls(
             *refusal,
             replay::RunRefusal::SourceNotSupplied { .. }
         ));
-        assert!(
-            matches!(replay::render_clause_atom(checked.package(), &missing, "StampedPulse", first), Err(ref refusal) if matches!(**refusal, replay::RunRefusal::SourceNotSupplied { .. }))
-        );
+        let mut unaffected = 0;
+        for ((position, label), expected_region) in
+            holds.iter().zip(labels).zip(expected_regions.values())
+        {
+            if affected.is_none() || affected == Some(*position) {
+                assert!(
+                    matches!(replay::render_clause_atom(checked.package(), &missing, "StampedPulse", *position), Err(ref refusal) if matches!(**refusal, replay::RunRefusal::SourceNotSupplied { .. })),
+                    "the affected consuming use must refuse its missing or split-endpoint source"
+                );
+            } else {
+                let selected = &expected_regions[&affected.unwrap()];
+                let disjoint = expected_region.end() <= selected.end() - 1
+                    || expected_region.start() >= selected.end() + 1;
+                if disjoint {
+                    let rendered = replay::render_clause_atom(
+                        checked.package(),
+                        &missing,
+                        "StampedPulse",
+                        *position,
+                    )
+                    .expect("an unaffected disjoint consuming use still has its caller text");
+                    assert_eq!(
+                        (rendered.name.as_str(), &rendered.region),
+                        (*label, expected_region)
+                    );
+                    unaffected += 1;
+                }
+            }
+        }
+        if affected.is_some() && holds.len() > 1 {
+            assert!(
+                unaffected > 0,
+                "the shared-atom fixture exercises per-use locality"
+            );
+        }
     }
 }
 
@@ -4836,9 +4873,22 @@ fn assert_package_refusal_sources(member: &str) {
         json!({"file":"caller.native","span":span})
     );
     if member == "clause" {
+        assert_eq!(
+            refusal["location"]["origin"],
+            json!({"kind":"type-declaration","name":"temporal 0 holds 1"})
+        );
+        assert_eq!(refusal["location"]["path"], json!([0, 0]));
         fsl_replay::spine::read_native_run_result(&serde_json::to_vec(&expected.1).unwrap())
             .unwrap();
     }
+    let mut expected_package_report = expected.1.clone();
+    if member == "clause" {
+        // The exact consuming rows carry the source-relative path and region,
+        // but no source arena declaration index for a TypeDeclaration owner.
+        expected_package_report["disposition"]["outcome"]["location"]["origin"] =
+            json!({"kind":"expression"});
+    }
+    let expected_package_outcome = outcome(&expected_package_report);
     let mut request = json!({"format":"native-run/1","request":{
         "models":models,"package":{"directory":"handoff"},"sources":[caller]
     }});
@@ -4850,12 +4900,21 @@ fn assert_package_refusal_sources(member: &str) {
         assert_eq!(actual.0, expected.0, "package {member}: {}", actual.1);
         assert_eq!(
             outcome(&actual.1),
-            refusal,
+            expected_package_outcome,
             "package {member}: {}",
             actual.1
         );
         if member == "clause" {
-            assert_eq!(actual, expected, "all original condition report fields");
+            assert_eq!(
+                outcome(&actual.1)["location"]["origin"],
+                json!({"kind":"expression"})
+            );
+            assert_eq!(outcome(&actual.1)["location"]["path"], json!([0, 0]));
+            assert_eq!(
+                actual,
+                (expected.0, expected_package_report.clone()),
+                "every condition report field except the explicitly asserted native owner is identical"
+            );
             fsl_replay::spine::read_native_run_result(&serde_json::to_vec(&actual.1).unwrap())
                 .unwrap();
         }

@@ -997,8 +997,8 @@ member set of its bad-prefix monitor. Its state body SHALL be
 array containing, for each member state `s`, one JSON string whose value is
 the UTF-8 decoding of the complete `K_P(S_s)` octets. `P` is the member
 property automaton's context, distinct from the outer qualified monitor's
-rederived item context `C`; `S_s` is that member's canonical configuration
-body. `K_P(S_s)` is the same `filament.automaton-state-key/v1` envelope with
+rederived item context `C`; `S_s` is that member's `property-state/v1`
+body defined below. `K_P(S_s)` is the same `filament.automaton-state-key/v1` envelope with
 `P` and `S_s` in its context and state positions. The property context is
 `["property-automaton-context/v1", kind, subject, atoms, formula, initial,
 activation]`: `kind` is `bounded`, `safety` or `liveness`; `subject` is
@@ -1012,8 +1012,7 @@ are `["constant",bool]`, `["atom",index]`, `["not",operand]`,
 `["future",kind,window,left-or-null,right]`; a window is
 `["closed",lower,upper]` or `["from",lower]`. `has_future` is the Boolean
 vector for those nodes and `cores` their lower-bound core indexes. `initial`
-is the translation's canonical initial configuration in FR-338's
-`[obligations,past,windows,acceptance]` form; and `activation` is the ordered
+is the translation's initial `property-state/v1` body; and `activation` is the ordered
 vector `[when, live, uncounted, activation_root, guarded]`, using JSON `null`
 for any absent member and a Boolean when `guarded` applies. All indexes inside `P`
 are canonical decimal strings local to those ordered vectors or tables,
@@ -1026,6 +1025,42 @@ binding. Sort
 lexicographic order before encoding. The empty member set is `[]`. The outer
 `K_C` does not replace or omit any member's `P`. Local member ids,
 discovery order, caches and a digest of the member set are not state facts.
+
+For the admitted `eventually[0,100] always[0,10] holds(P)` formula, the
+lowered node table is exactly the atom at index 0, its `not` at 1, the
+positive `always[0,10]` at 2 (operand 0), its dual `eventually[0,10]` at 3
+(operand 1), the positive `eventually[0,100]` at 4 (operand 2), and its dual
+`always[0,100]` at 5 (operand 3). The atom's letter index is 0; `atoms`
+contains its checked formula-node index. Both lower bounds are zero, so
+`cores` is `["0","1","2","3","4","5"]`, and `has_future` is
+`[false,false,true,true,true,true]`. The initial body is
+`["property-state/v1",["4"],[],[],[]]`; all five activation members are
+null. This fixes the complete property context independently of a producer's
+lowering or reached-state numbering.
+
+A reached member body is `["property-state/v1",must,counters,shifts,memory]`.
+For this admitted formula `must`, `shifts` and `memory` are empty after each
+observation. A still available outer choice with `d` counted positions left
+is the one counter `["4","deadline",true,d]`; a selected inner obligation
+with `d` positions left is `["2","extent",true,d]`. Each is a separate
+member with that single counter. A completed inner obligation contributes
+the empty-counter member `["property-state/v1",[],[],[],[]]`, which remains
+present on later observations. No member id is encoded.
+
+Read position zero as well as both closed endpoints. An outer choice may
+start the inner obligation at every position from 0 through 100, retaining
+the later outer choices until that endpoint. A true letter starts an inner
+obligation with distance 10; each subsequent true letter reduces its distance
+by one, and the eleventh consecutive true letter completes it. A false
+letter removes every unfinished inner obligation. Thus at position 0 a
+false letter leaves only outer distance 100; a true letter leaves that
+member and inner distance 10. At position 100, a true letter can start the
+last inner obligation; at 110 its eleventh true letter settles acceptance.
+An outer distance `d` contributes rank `11*d`, an inner distance `d` rank
+`d`; an undecided subset has their maximum, while a decided verdict has
+rank zero. On a terminal trace all remaining letters through the horizon
+are false, so an undecided monitor rejects. These are semantic and byte
+oracles for the checker, not calls to the producer's monitor or key writer.
 
 For a settled qualified formula decision, the state body is
 `["qualified-formula-state/v1",["decided",accepted]]`, with `accepted` a JSON

@@ -78,6 +78,9 @@ use filament_checked::model::domain_package::DomainPackageRef;
 /// A slot no local carries: a predicate has no `self`.
 const NO_SLOT: usize = usize::MAX;
 
+#[cfg(test)]
+mod package_formula_tests;
+
 /// The model a claim is over: the `model` alias it names, and the domain
 /// package the alias selects (FR-125). The subject is part of every claim's
 /// normal form.
@@ -87,6 +90,31 @@ pub struct ModelSubjectRef {
     pub alias: String,
     /// The domain package the alias selects.
     pub package: DomainPackageRef,
+}
+
+impl ModelSubjectRef {
+    /// Whether the operation of `model` with the declaration key `key` is an
+    /// operation of this subject's model: the subject's alias on the subject's
+    /// package. Two units may bind one
+    /// alias to two packages (FR-480 "Selections and imports"), so the alias
+    /// alone does not name the model.
+    #[implements("FR-480-AC-20")]
+    pub fn owns_operation(&self, model: &str, key: &DeclarationKey) -> bool {
+        self.owns(model, &key.package)
+    }
+
+    /// Whether `workload` is declared on this subject's model.
+    #[implements("FR-480-AC-20")]
+    pub fn owns_workload(&self, workload: &super::model::Workload) -> bool {
+        self.owns(workload.model(), workload.package())
+    }
+
+    /// Whether the model `alias` on the package `package` is this subject's
+    /// model, for a record that carries the two as its own parts.
+    #[implements("FR-480-AC-20")]
+    pub fn owns(&self, alias: &str, package: &str) -> bool {
+        alias == self.alias && package == self.package.identity
+    }
 }
 
 /// The scheduler a claim is stated under (ADR-024 PM-8).
@@ -188,6 +216,19 @@ enum PredicateBody {
 }
 
 impl CheckedPredicate {
+    /// Retain an already typed package predicate and its owning claim.
+    /// No source body or source normal form is reconstructed.
+    #[implements("FR-940-AC-39", "FR-940-AC-58")]
+    pub fn of_package(claim: OccurrenceKey, node: NodeKey, slots: usize) -> Self {
+        Self {
+            body: PredicateBody::Package { claim, node },
+            slots,
+            slot_names: Vec::new(),
+            normal_form: None,
+            clock: None,
+        }
+    }
+
     /// The source-checked Boolean body, absent for an admitted package predicate.
     pub fn body(&self) -> Option<CheckedNode<'_>> {
         match &self.body {
@@ -378,10 +419,52 @@ impl StatePredicate for CheckedPredicate {
 pub struct CheckedTemporalFormula {
     formula: CheckedFormula,
     conditions: BTreeMap<usize, CheckedPredicate>,
-    normal_form: Vec<u8>,
+    normal_form: Option<Vec<u8>>,
 }
 
 impl CheckedTemporalFormula {
+    /// Rebuild the shared formula arena with its package-owned predicates.
+    /// The complete atom map belongs to `claim`; no source body is retained.
+    /// Returns the formula and its checked step horizon.
+    ///
+    /// # Errors
+    ///
+    /// The package arena/horizon refusal, or `Shape` for a missing, extra,
+    /// source-backed or foreign-claim predicate.
+    #[implements("FR-940-AC-39", "FR-940-AC-58")]
+    pub fn of_package_form(
+        claim: &OccurrenceKey,
+        nodes: &[super::super::temporal_clause::PackageFormulaNode],
+        conditions: BTreeMap<usize, CheckedPredicate>,
+    ) -> Result<(Self, u64), super::super::temporal_clause::PackageClauseRefusal> {
+        use super::super::temporal_clause::{package_horizon, PackageClauseRefusal};
+        let (formula, _) = CheckedFormula::of_package_nodes(nodes)?;
+        let atoms = formula
+            .nodes()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, node)| matches!(node, FormulaNode::Holds { .. }).then_some(index))
+            .collect::<Vec<_>>();
+        if atoms.len() != conditions.len()
+            || atoms.iter().any(|index| {
+                conditions
+                    .get(index)
+                    .is_none_or(|predicate| predicate.package_claim() != Some(claim))
+            })
+        {
+            return Err(PackageClauseRefusal::Shape);
+        }
+        let horizon = package_horizon(formula.nodes())?;
+        Ok((
+            Self {
+                formula,
+                conditions,
+                normal_form: None,
+            },
+            horizon,
+        ))
+    }
+
     /// The checked formula.
     pub fn formula(&self) -> &CheckedFormula {
         &self.formula
@@ -757,7 +840,7 @@ pub struct PackageProbabilityClaimForm {
     pub declaration_index: usize,
     /// The model alias and selected domain package.
     pub subject: ModelSubjectRef,
-    /// The selected infinite-trace temporal profile.
+    /// The selected temporal profile, retaining bounded event semantics.
     pub profile: DefinitionRef,
     /// The selected scheduler.
     pub scheduler: ProbScheduler,
@@ -780,6 +863,15 @@ pub struct PackageProbabilityClaimForm {
 /// both package and source analysis.
 #[derive(Debug)]
 pub enum PackageProbabilityClaimBody {
+    /// A bounded step formula whose atoms evaluate from admitted package nodes.
+    Formula {
+        /// The shared checked formula and its package predicate handles.
+        formula: CheckedTemporalFormula,
+        /// The independently read closed-interval horizon.
+        horizon: u64,
+        /// The exact probability comparison.
+        bound: Bound,
+    },
     /// `probability op θ [eventually holds(P)]`.
     Eventually {
         /// The admitted predicate node.
@@ -823,7 +915,7 @@ impl CheckedProbabilisticClaim {
     /// Read an admitted exact claim without constructing a source body or
     /// checked graph. The caller supplies facts from the strict package
     /// reader and retains this claim in its owning probabilistic model.
-    #[implements("FR-940-AC-39")]
+    #[implements("FR-940-AC-39", "FR-940-AC-58")]
     pub fn of_package_claim(form: PackageProbabilityClaimForm) -> Self {
         let PackageProbabilityClaimForm {
             occurrence,
@@ -840,17 +932,21 @@ impl CheckedProbabilisticClaim {
             time_unit,
             form,
         } = form;
-        let package_predicate = |node, slots| CheckedPredicate {
-            body: PredicateBody::Package {
-                claim: occurrence.clone(),
-                node,
-            },
-            slots,
-            slot_names: Vec::new(),
-            normal_form: None,
-            clock: None,
-        };
+        let package_predicate =
+            |node, slots| CheckedPredicate::of_package(occurrence.clone(), node, slots);
         let form = match form {
+            PackageProbabilityClaimBody::Formula {
+                formula,
+                horizon,
+                bound,
+            } => ProbForm::Probability {
+                bound,
+                event: Event::Formula {
+                    formula,
+                    horizon,
+                    timed_horizon: None,
+                },
+            },
             PackageProbabilityClaimBody::Eventually {
                 predicate,
                 slots,
@@ -1443,6 +1539,7 @@ impl Pass<'_, '_> {
     /// measure's threshold, `invalid_timed_model`/
     /// `clock-read-outside-constraint` (FR-230).
     #[implements("FR-254-AC-13")]
+    #[implements("FR-254-AC-15")]
     fn clock_reading_predicate(&self, claim: &ClaimCx<'_>) -> Option<SemanticCheckRefusal> {
         let thresholds = claim_thresholds(claim.form);
         let guard = match &claim.form.activation {
@@ -1748,7 +1845,7 @@ impl Pass<'_, '_> {
                         span: name.span,
                     })
                 })?;
-                if workload.model() != subject.alias {
+                if !subject.owns_workload(workload) {
                     return Err(refusal(ProbabilisticCause::ForeignWorkload {
                         claim,
                         workload: name.name.clone(),
@@ -2359,7 +2456,7 @@ impl Pass<'_, '_> {
             CheckedTemporalFormula {
                 formula: checked,
                 conditions,
-                normal_form: encode_event(formula, claim.binder()),
+                normal_form: Some(encode_event(formula, claim.binder())),
             },
             horizon,
             timed_horizon,
@@ -2644,7 +2741,10 @@ impl Pass<'_, '_> {
             .rewards
             .iter()
             .filter(|reward| {
-                reward.name() == name && reward.operation().model() == claim.subject.alias
+                reward.name() == name
+                    && claim
+                        .subject
+                        .owns_operation(reward.operation().model(), reward.operation().key())
             })
             .map(|reward| match reward.value_type() {
                 ValueType::Quantity(unit) => RewardValue::Quantity(unit.clone()),
@@ -2821,6 +2921,7 @@ impl Pass<'_, '_> {
     /// (FR-186 "Events and measures", "Thresholds and units"). A quantity in
     /// another unit of the reward's dimension converts exactly (FSpec
     /// FR-142); one of another dimension refuses.
+    #[implements("FR-480-AC-20")]
     fn threshold(
         &mut self,
         claim: &ClaimCx<'_>,
@@ -2861,7 +2962,7 @@ impl Pass<'_, '_> {
             },
         };
         let body = input
-            .typer(nodes, cx)
+            .typer(nodes, cx, input.seen_by(claim.index))
             .infer(&expression.expression, hint.as_ref(), &location)
             // A `rational(n, d)` has no type to take where the measure is
             // not a fraction: that is a threshold of the wrong type.
@@ -3068,7 +3169,7 @@ impl Pass<'_, '_> {
                 node_bytes(b"fairness", &fairness),
                 over,
                 activation,
-                self.form_bytes(&claim.subject.alias, form)?,
+                self.form_bytes(claim.subject, form)?,
                 confidence,
             ],
         )))
@@ -3156,13 +3257,14 @@ impl Pass<'_, '_> {
         Ok(node_bytes(b"reference", &[key.node.as_bytes().to_vec()]))
     }
 
-    fn reward_bytes(&self, subject: &str, name: &Identifier) -> Vec<u8> {
+    fn reward_bytes(&self, subject: &ModelSubjectRef, name: &Identifier) -> Vec<u8> {
         let mut operations: Vec<Vec<u8>> = self
             .model
             .rewards
             .iter()
             .filter(|reward| {
-                reward.name() == name.as_str() && reward.operation().model() == subject
+                reward.name() == name.as_str()
+                    && subject.owns_operation(reward.operation().model(), reward.operation().key())
             })
             .map(|reward| reward.operation().key().node.as_bytes().to_vec())
             .collect();
@@ -3176,7 +3278,7 @@ impl Pass<'_, '_> {
         )
     }
 
-    fn weight_bytes(&self, subject: &str, weight: Option<&Weighting>) -> Vec<u8> {
+    fn weight_bytes(&self, subject: &ModelSubjectRef, weight: Option<&Weighting>) -> Vec<u8> {
         match weight {
             None => node_bytes(b"unweighted", &[]),
             Some(Weighting::Delay) => node_bytes(b"delay", &[]),
@@ -3186,7 +3288,7 @@ impl Pass<'_, '_> {
 
     fn fraction_bytes(
         &self,
-        subject: &str,
+        subject: &ModelSubjectRef,
         fraction: &FractionMeasure,
     ) -> Result<Vec<u8>, SemanticCheckRefusal> {
         let window = fraction.timed_window.as_ref().map_or_else(
@@ -3205,7 +3307,7 @@ impl Pass<'_, '_> {
 
     fn measure_bytes(
         &self,
-        subject: &str,
+        subject: &ModelSubjectRef,
         measure: &BoundedMeasure,
     ) -> Result<Vec<u8>, SemanticCheckRefusal> {
         Ok(match measure {
@@ -3260,7 +3362,12 @@ impl Pass<'_, '_> {
         })
     }
 
-    fn form_bytes(&self, subject: &str, form: &ProbForm) -> Result<Vec<u8>, SemanticCheckRefusal> {
+    #[implements("FR-186-AC-4")]
+    fn form_bytes(
+        &self,
+        subject: &ModelSubjectRef,
+        form: &ProbForm,
+    ) -> Result<Vec<u8>, SemanticCheckRefusal> {
         Ok(match form {
             ProbForm::Probability { bound, event } => {
                 let event = match event {
@@ -3268,7 +3375,12 @@ impl Pass<'_, '_> {
                         formula, horizon, ..
                     } => node_bytes(
                         b"formula",
-                        &[formula.normal_form.clone(), horizon.to_be_bytes().to_vec()],
+                        &[
+                            formula.normal_form.clone().ok_or_else(|| {
+                                broken("a-package-formula-has-no-source-normal-form")
+                            })?,
+                            horizon.to_be_bytes().to_vec(),
+                        ],
                     ),
                     Event::Compare { measure, bound } => node_bytes(
                         b"compare",

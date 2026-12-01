@@ -9,7 +9,7 @@
 
 use super::*;
 use filament_semantic_value::checking::CheckMode;
-use fsl_semantics::check::CheckedBody;
+use fsl_semantics::CheckedBody;
 use std::fmt::{self, Write};
 
 mod explicit_limit;

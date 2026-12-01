@@ -74,12 +74,12 @@ struct UndefinedRead {
 
 enum WalkOutcome {
     Complete(Walk),
-    Undefined(UndefinedRead),
+    Undefined(Box<UndefinedRead>),
 }
 
 enum RootsOutcome {
     Complete(Vec<Root>),
-    Undefined(ProbabilityUndefinedWitness),
+    Undefined(Box<ProbabilityUndefinedWitness>),
 }
 
 /// One instance read from one initial state.
@@ -202,7 +202,7 @@ fn admit<'a>(
         || fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
             != Some(fsl_semantics::check::TemporalProfile::InfiniteTrace)
         || !matches!(
-            TimedSystem::new(system, &claim.subject.alias),
+            TimedSystem::for_subject(system, &claim.subject),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {
@@ -332,7 +332,8 @@ fn moves(
                 Unsteppable::UndecidedSuccessor(_) => {
                     crate::ExactProbBuildIssue::UndecidedSuccessor
                 }
-            })).retain_reference_output(system, cancel)
+            }))
+            .retain_reference_output(system, cancel)
         })?;
     if steps
         .iter()
@@ -381,14 +382,14 @@ fn walk(
         Err(ProbabilityDocumentError::UndefinedPredicate(cause)) => {
             let root = key(start, false)?;
             spent.state(&root, limits)?;
-            return Ok(WalkOutcome::Undefined(UndefinedRead {
+            return Ok(WalkOutcome::Undefined(Box::new(UndefinedRead {
                 cause,
                 state: start.clone(),
                 product_state: root.clone(),
                 root,
                 locus: crate::UndefinedLocus::Activation,
                 trail: Vec::new(),
-            }));
+            })));
         }
         Err(error) => return Err(error),
     };
@@ -417,14 +418,14 @@ fn walk(
                 Ok(false) => {}
                 Err(ProbabilityDocumentError::UndefinedPredicate(cause)) => {
                     let trail = walk_path(&root, &at, &parents, &states, &models)?;
-                    return Ok(WalkOutcome::Undefined(UndefinedRead {
+                    return Ok(WalkOutcome::Undefined(Box::new(UndefinedRead {
                         cause,
                         state,
                         product_state: at,
                         root,
                         locus: crate::UndefinedLocus::ClaimPredicate(crate::ClaimPredicate::Target),
                         trail,
-                    }));
+                    })));
                 }
                 Err(error) => return Err(error),
             }
@@ -469,14 +470,14 @@ fn walk(
                             .into_iter()
                             .chain([(edge, step.post.clone())])
                             .collect();
-                        return Ok(WalkOutcome::Undefined(UndefinedRead {
+                        return Ok(WalkOutcome::Undefined(Box::new(UndefinedRead {
                             cause,
                             state: step.post.clone(),
                             product_state,
                             root,
                             locus: crate::UndefinedLocus::Activation,
                             trail,
-                        }));
+                        })));
                     }
                     Err(error) => return Err(error),
                 }
@@ -611,14 +612,14 @@ fn roots_over(
                             subject.claim,
                         )
                         .map_err(|_| ProbabilityDocumentError::Malformed)?;
-                        return Ok(RootsOutcome::Undefined(undefined_witness(
+                        return Ok(RootsOutcome::Undefined(Box::new(undefined_witness(
                             system,
                             &item,
                             start,
                             over.as_ref().map(|(_, reference)| reference.clone()),
                             reference.clone(),
-                            read,
-                        )?));
+                            *read,
+                        )?)));
                     }
                 };
                 found.push(Root {
@@ -918,22 +919,6 @@ pub enum OnEachOutcome {
 /// `claims` that are not the subject's own, a claim whose activation is not
 /// `on each`, a population that has no universe or does not expand, or the
 /// supplied cancellation.
-pub fn on_each_has_instance(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    cancel: &Cancel,
-) -> Result<OnEachInstances, ProbabilityDocumentError> {
-    let claim = each_claim(system, claims, item, cancel)?;
-    Ok(match super::super::instancing_outcome(system, claim)? {
-        Some(super::super::ExactProbabilityCertificateCheck::NoInitialState) => {
-            OnEachInstances::NoInitialState
-        }
-        Some(_) => OnEachInstances::NoInstance,
-        None => OnEachInstances::Some,
-    })
-}
-
 /// What an `on each` claim's instances are (FR-125 "Instancing").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OnEachInstances {
@@ -951,7 +936,7 @@ pub enum OnEachInstances {
 /// # Errors
 /// An unsupported claim form or subject, a refused expansion or predicate,
 /// the configured limits or the supplied cancellation.
-pub fn on_each_outcome(
+pub(in crate::probability_certificate) fn on_each_outcome(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
@@ -964,7 +949,7 @@ pub fn on_each_outcome(
 
 /// [`on_each_outcome`] using the item's shared work allowance.
 #[implements("FR-203-AC-29", "FR-875-AC-9", "FR-875-AC-10")]
-pub fn on_each_outcome_with_work_scope(
+pub(in crate::probability_certificate) fn on_each_outcome_with_work_scope(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
@@ -987,11 +972,7 @@ pub fn on_each_outcome_with_work_scope(
     let subject = admit(system, claim)?;
     let found = match roots_over(system, &subject, &instances, limits, cancel)? {
         RootsOutcome::Complete(found) => found,
-        RootsOutcome::Undefined(evidence) => {
-            return Ok(OnEachOutcome::Undefined {
-                evidence: Box::new(evidence),
-            })
-        }
+        RootsOutcome::Undefined(evidence) => return Ok(OnEachOutcome::Undefined { evidence }),
     };
     let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let mut arith = Arith {
@@ -1422,7 +1403,7 @@ pub fn replay_on_each_witness_with_work_scope(
 /// producer's product graph.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-203-AC-33", "FR-875-AC-9", "FR-875-AC-10")]
-pub fn replay_on_each_undefined_witness_with_work_scope(
+pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_work_scope(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,

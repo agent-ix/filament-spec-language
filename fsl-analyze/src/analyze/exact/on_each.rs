@@ -42,7 +42,7 @@ use ix_trace_rs::implements;
 use quire_canonical::{Encode, Reservation, ReservationDenied, Sink, Writer};
 
 use super::model_graph::poll;
-use crate::model_check::{parameter_instances, ParameterRequest};
+use super::on_each_instancing::{instancing, not_simulated, OnEachInstances};
 
 const PROFILE: &str = "filament.probability-objective/on-each-reachability/v1";
 
@@ -169,7 +169,7 @@ fn admit<'a>(
         || TemporalProfile::from_identity(claim.profile.identity())
             != Some(TemporalProfile::InfiniteTrace)
         || !matches!(
-            TimedSystem::new(system, &claim.subject.alias),
+            TimedSystem::for_subject(system, &claim.subject),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {
@@ -216,82 +216,6 @@ impl Instances {
             each: references(system, value_type)?,
         })
     }
-}
-
-/// What an `on each` claim's instances are (FR-125 "Instancing").
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum OnEachInstances {
-    /// The subject has an initial state and the claim has an instance.
-    Some,
-    /// The subject has no initial state.
-    NoInitialState,
-    /// The subject has an initial state and the claim no instance.
-    NoInstance,
-}
-
-/// The object types `claim` ranges over, its `over` parameter then its
-/// `on each` binder, as FR-125's ordering reads them (`parameter_instances`).
-/// S3 admits only object types in both places.
-pub(super) fn claim_parameters<'a, 'm>(
-    system: &'a ModelSystem<'m>,
-    claim: &'a CheckedProbabilisticClaim,
-) -> Vec<ParameterRequest<'a, 'm>> {
-    let over = claim
-        .over
-        .as_ref()
-        .map(|over| (over.name.as_str(), &over.value_type));
-    let each = match &claim.activation {
-        ClaimActivation::Each {
-            binder, value_type, ..
-        } => Some((binder.as_str(), &**value_type)),
-        _ => None,
-    };
-    over.into_iter()
-        .chain(each)
-        .filter_map(|(name, value_type)| match value_type {
-            filament_exact::ValueType::Reference(object) => Some(ParameterRequest {
-                name,
-                object,
-                system,
-            }),
-            _ => None,
-        })
-        .collect()
-}
-
-/// The producer's own FR-125 instancing reading of an `on each` claim, over
-/// its `over` type and its activation type together. Only the populations
-/// are read.
-fn instancing(
-    system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
-) -> Result<OnEachInstances, ProbabilityDocumentError> {
-    use fsl_eval::simulation::model::NoClaimInstances;
-    if !matches!(claim.activation, ClaimActivation::Each { .. }) {
-        return Err(ProbabilityDocumentError::Unsupported);
-    }
-    match parameter_instances(&[system], &claim_parameters(system, claim)) {
-        Ok(_) => Ok(OnEachInstances::Some),
-        Err(NoClaimInstances::NoInitialState) => Ok(OnEachInstances::NoInitialState),
-        Err(NoClaimInstances::NoInstance) => Ok(OnEachInstances::NoInstance),
-        Err(NoClaimInstances::NotSimulated(error)) => Err(not_simulated(error)),
-    }
-}
-
-/// A population that does not expand, as the document refusal it settles.
-fn not_simulated(error: fsl_eval::simulation::NotSimulated) -> ProbabilityDocumentError {
-    ProbabilityDocumentError::from(match error {
-        fsl_eval::simulation::NotSimulated::RequiresBound(_) => {
-            ExactProbabilityGraphError::RequiresBound
-        }
-        fsl_eval::simulation::NotSimulated::Extent(
-            fsl_semantics::family::ClassifyFailure::Limit(_),
-        ) => ExactProbabilityGraphError::ExtentLimit,
-        fsl_eval::simulation::NotSimulated::ConflictingIdentity(_) => {
-            ExactProbabilityGraphError::ConflictingIdentity
-        }
-        _ => ExactProbabilityGraphError::ExpansionRefused,
-    })
 }
 
 /// The written reference of each instance of `value_type` (FR-741
@@ -718,25 +642,6 @@ fn values(rows: &Rows) -> Vec<ExactProbabilityValue> {
             value: value.clone(),
         })
         .collect()
-}
-
-/// What the `on each` claim's instances over `system` are: no initial state,
-/// then no `over` instance or no object of the activation's type, settle
-/// first (FR-125 "Instancing", FR-875 "Instances"). Only the populations are
-/// read, so an empty instance set settles whatever the claim's form or
-/// evidence kind.
-///
-/// # Errors
-/// A claim whose activation is not `on each`, a population that has no
-/// universe or does not expand, or the cancellation cause.
-#[implements("FR-875-AC-1")]
-pub fn on_each_has_instance(
-    system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
-    cancel: &Cancel,
-) -> Result<OnEachInstances, ProbabilityDocumentError> {
-    poll(cancel)?;
-    instancing(system, claim)
 }
 
 /// Settle every instance of the `on each` claim `claim` (the obligation

@@ -50,7 +50,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{Integer, Meter, NodeKey, ObjectReference, Outcome, Value, ValueType};
+use filament_exact::{Integer, NodeKey, ObjectReference, Outcome, Value, ValueType};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::memory::MemoryModelName;
@@ -726,22 +726,22 @@ impl Instance {
             ))
             .saturating_add(tree_map_retained_bytes::<
                 ThreadPath,
-                BTreeMap<fsl_semantics::check::ProtocolNodeId, Bound>,
+                BTreeMap<fsl_semantics::source::ProtocolNodeId, Bound>,
             >(self.environments.len()))
             .saturating_add(tree_map_retained_bytes::<
-                (fsl_semantics::check::ProtocolNodeId, ThreadPath),
+                (fsl_semantics::source::ProtocolNodeId, ThreadPath),
                 u64,
             >(self.counters.len()))
             .saturating_add(tree_map_retained_bytes::<
-                (fsl_semantics::check::ProtocolNodeId, ThreadPath),
+                (fsl_semantics::source::ProtocolNodeId, ThreadPath),
                 Value,
             >(self.loop_variants.len()))
             .saturating_add(tree_map_retained_bytes::<
-                (fsl_semantics::check::ProtocolNodeId, ThreadPath),
+                (fsl_semantics::source::ProtocolNodeId, ThreadPath),
                 u64,
             >(self.message_ordinals.len()))
             .saturating_add(tree_map_retained_bytes::<
-                (fsl_semantics::check::ProtocolNodeId, ThreadPath),
+                (fsl_semantics::source::ProtocolNodeId, ThreadPath),
                 u64,
             >(self.effect_ordinals.len()))
             .saturating_add(tree_map_retained_bytes::<MessageOccurrence, u64>(
@@ -751,7 +751,7 @@ impl Instance {
                 self.queues.len(),
             ))
             .saturating_add(tree_map_retained_bytes::<
-                (ThreadPath, fsl_semantics::check::ProtocolNodeId),
+                (ThreadPath, fsl_semantics::source::ProtocolNodeId),
                 PendingSend,
             >(self.pending_sends.len()))
             .saturating_add(tree_map_retained_bytes::<Registered, Registration>(
@@ -761,7 +761,7 @@ impl Instance {
                 self.compensating.len(),
             ))
             .saturating_add(tree_set_retained_bytes::<
-                fsl_semantics::check::ProtocolNodeId,
+                fsl_semantics::source::ProtocolNodeId,
             >(self.committed.len()))
             .saturating_add(std::mem::size_of_val(&self.loop_proof_violation));
 
@@ -790,7 +790,7 @@ impl Instance {
             bytes = bytes
                 .saturating_add(thread_path_retained_bytes(path))
                 .saturating_add(tree_map_retained_bytes::<
-                    fsl_semantics::check::ProtocolNodeId,
+                    fsl_semantics::source::ProtocolNodeId,
                     Bound,
                 >(environment.len()));
             for bound in environment.values() {
@@ -3205,6 +3205,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// variant to a Boolean verdict.
     #[deny(clippy::wildcard_enum_match_arm)]
     #[implements("FR-063-AC-7")]
+    #[implements("FR-226-AC-13")]
     fn evaluate_loop_value(
         &self,
         body: &fsl_semantics::source::CheckedBody,
@@ -3218,7 +3219,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 body,
                 frame,
                 &observation.environment,
-                &mut Meter::new(self.model.meter()),
+                &mut self.model.fresh_meter(),
             )
             .map_err(|_| broken())?;
         let result = match evaluation.outcome {
@@ -3254,6 +3255,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     }
 
     /// `body` with `frame`, read over `observation`.
+    #[implements("FR-226-AC-13")]
     fn evaluate_in(
         &self,
         body: &fsl_semantics::source::CheckedBody,
@@ -3266,7 +3268,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 body,
                 frame,
                 &observation.environment,
-                &mut Meter::new(self.model.meter()),
+                &mut self.model.fresh_meter(),
             )
             .map_err(|_| broken())?;
         Ok(verdict(&evaluation.outcome))
@@ -3274,6 +3276,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 
     /// Evaluate a protocol expression that yields a value rather than a
     /// Boolean predicate (FR-390, FR-731).
+    #[implements("FR-226-AC-13")]
     fn evaluate_value_in(
         &self,
         body: &fsl_semantics::source::CheckedBody,
@@ -3286,13 +3289,14 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 body,
                 frame,
                 &observation.environment,
-                &mut Meter::new(self.model.meter()),
+                &mut self.model.fresh_meter(),
             )
             .map_err(|_| broken())?;
         Ok(value_outcome(evaluation.outcome))
     }
 
     /// Evaluate an admitted native value slot with precisely its required binders.
+    #[implements("FR-226-AC-13")]
     fn evaluate_package_value(
         &self,
         slot: &crate::value::ProtocolSlot,
@@ -3306,7 +3310,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             .supply_for_slot(slot, binders, Some(&observation))
             .map_err(|_| broken())?;
         let result = package
-            .evaluate_slot(slot, &supply, &mut Meter::new(self.model.meter()))
+            .evaluate_slot(slot, &supply, &mut self.model.fresh_meter())
             .map_err(|_| broken())?;
         match result {
             crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) => {
@@ -3360,6 +3364,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     }
 
     /// Evaluate an admitted package predicate, including a choice case guard.
+    #[implements("FR-226-AC-13")]
     pub(super) fn evaluate_package_slot(
         &self,
         slot: &crate::value::ProtocolSlot,
@@ -3373,12 +3378,13 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             .supply_for_slot(slot, binders, Some(&observation))
             .map_err(|_| broken())?;
         let result = package
-            .evaluate_slot(slot, &supply, &mut Meter::new(self.model.meter()))
+            .evaluate_slot(slot, &supply, &mut self.model.fresh_meter())
             .map_err(|_| broken())?;
         package_slot_verdict(Some(result))
     }
 
     /// Evaluate the package finish constraint over its finish record.
+    #[implements("FR-226-AC-13")]
     pub(super) fn evaluate_package_finish(
         &self,
         frame: Vec<Option<Value>>,
@@ -3396,7 +3402,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             .supply_for_slot(slot, binders, Some(&observation))
             .map_err(|_| broken())?;
         let result = package
-            .evaluate_finish(&supply, &mut Meter::new(self.model.meter()))
+            .evaluate_finish(&supply, &mut self.model.fresh_meter())
             .map_err(|_| broken())?;
         result
             .map(|evaluation| package_slot_verdict(Some(evaluation)))
@@ -3520,6 +3526,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// FR-211 and ADR-027 PD-1: the class of `state`. A state with no live
     /// instance is intended; otherwise the protocol's `terminal` member
     /// decides, read through the one clause evaluator.
+    #[implements("FR-226-AC-13")]
     fn classify(
         &self,
         state: &ProtocolState<M>,
@@ -3583,7 +3590,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                             .evaluate_package_protocol_slot(
                                 slot,
                                 &supply,
-                                &mut Meter::new(self.model.meter()),
+                                &mut self.model.fresh_meter(),
                             )
                             .map_err(|_| broken())?;
                         package_slot_verdict(Some(result))?

@@ -23,8 +23,9 @@
 //! and thread takes its ordinal.
 
 use filament_eval::FamilyOutcome;
-use filament_exact::{Meter, Outcome, Value};
+use filament_exact::{Outcome, Value};
 use fsl_semantics::source::{CheckedBody, ProtocolNodeId};
+use ix_trace_rs::implements;
 
 use super::identity::{ProtocolTransition, StepKind, ThreadPath, WaitCause};
 use super::memory::{Access, GatedStep, MemoryModel, Written};
@@ -97,6 +98,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// The value of `body` over `frame` at the model state `model`, or the
     /// finding, named `owner`, of an undecided evaluation.
+    #[implements("FR-226-AC-13")]
     pub(super) fn decide_body(
         &self,
         owner: &str,
@@ -111,7 +113,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 body,
                 frame,
                 &observation.environment,
-                &mut Meter::new(self.model.meter()),
+                &mut self.model.fresh_meter(),
             )
             .map_err(|_| super::broken())?;
         if let FamilyOutcome::Evaluated(Outcome::Completed(value)) = &evaluation.outcome {

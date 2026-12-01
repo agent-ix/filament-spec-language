@@ -231,98 +231,101 @@ pub(super) fn check<'a>(
     let system = ModelSystem::new(request.subject.simulation.clone())
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
     let outcome = (|| {
-    check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
-    let group = if request.reductions.is_empty() {
-        SymmetryGroup::default()
-    } else {
-        match precheck(
-            &request.reductions,
-            &request.item,
-            &system,
-            request.limits.limits.max_states,
-        )? {
-            Admitted::Group(group) => group,
-            Admitted::Settled(outcome) => return Ok(outcome),
-        }
-    };
-    // The instances are the keys of the universes of the populations that
-    // admit the clause's `over` type (FR-125 Instancing); under symmetry one
-    // per orbit, run under its stabiliser (FR-151 "Instances").
-    let claim = claim_bindings(&system, &clause.over().1)?;
-    let empty = claim.empty();
-    let instances = claim.into_instances();
-    refuse_capture_read(request.item)?;
-    let bindings: Vec<Binding> = if symmetric {
-        reduce::instance_groups(Some(&instances), &group)
-            .into_iter()
-            .filter_map(|instance| {
-                let representative = instance.representative?;
-                Some(Binding {
-                    applied: Some(AppliedReduction::Symmetry {
-                        groups: group.classes.clone(),
-                        orbit: instance.orbit,
-                        stabiliser: instance.group.classes.clone(),
-                    }),
-                    instance: representative,
-                    group: instance.group,
+        check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
+        let group = if request.reductions.is_empty() {
+            SymmetryGroup::default()
+        } else {
+            match precheck(
+                &request.reductions,
+                &request.item,
+                &system,
+                request.limits.limits.max_states,
+            )? {
+                Admitted::Group(group) => group,
+                Admitted::Settled(outcome) => return Ok(outcome),
+            }
+        };
+        // The instances are the keys of the universes of the populations that
+        // admit the clause's `over` type (FR-125 Instancing); under symmetry one
+        // per orbit, run under its stabiliser (FR-151 "Instances").
+        let claim = claim_bindings(&system, &clause.over().1)?;
+        let empty = claim.empty();
+        let instances = claim.into_instances();
+        refuse_capture_read(request.item)?;
+        let bindings: Vec<Binding> = if symmetric {
+            reduce::instance_groups(Some(&instances), &group)
+                .into_iter()
+                .filter_map(|instance| {
+                    let representative = instance.representative?;
+                    Some(Binding {
+                        applied: Some(AppliedReduction::Symmetry {
+                            groups: group.classes.clone(),
+                            orbit: instance.orbit,
+                            stabiliser: instance.group.classes.clone(),
+                        }),
+                        instance: representative,
+                        group: instance.group,
+                    })
                 })
-            })
-            .collect()
-    } else {
-        instances
-            .into_iter()
-            .map(|instance| Binding {
-                instance,
-                group: SymmetryGroup::default(),
-                applied: None,
-            })
-            .collect()
-    };
-    decide_bindings(
-        &system,
-        Bound {
-            clause,
-            letters,
-            fairness: clause.fairness(),
-            diagnostic_fairness: None,
-            bindings: &bindings,
-            memory_bound: None,
-            message_bound: None,
-            instance_bound: None,
-            constraint: request.reductions.constraint.as_deref(),
-            retained,
-            root_cancelled,
-            empty,
-            certify: Certify {
-                instances: &|| {
-                    request.item.instances_for(
-                        &request.subject,
-                        &system,
-                        request.temporal_clock_selections,
-                        cancel,
-                        SubjectKind::Ordinary,
-                        request.limits.max_automaton_states,
-                    )
+                .collect()
+        } else {
+            instances
+                .into_iter()
+                .map(|instance| Binding {
+                    instance,
+                    group: SymmetryGroup::default(),
+                    applied: None,
+                })
+                .collect()
+        };
+        decide_bindings(
+            &system,
+            Bound {
+                clause,
+                letters,
+                fairness: clause.fairness(),
+                diagnostic_fairness: None,
+                bindings: &bindings,
+                memory_bound: None,
+                message_bound: None,
+                instance_bound: None,
+                constraint: request.reductions.constraint.as_deref(),
+                retained,
+                root_cancelled,
+                empty,
+                certify: Certify {
+                    instances: &|| {
+                        request.item.instances_for(
+                            &request.subject,
+                            &system,
+                            request.temporal_clock_selections,
+                            cancel,
+                            SubjectKind::Ordinary,
+                            request.limits.max_automaton_states,
+                        )
+                    },
                 },
             },
-        },
-        RunRequest {
-            max_depth: request.max_depth,
-            workers: request.workers,
-            partial_order: request.reductions.partial_order,
-            stutter_closure,
-            limits: request.limits,
-            meter,
-            max_candidates,
-            #[cfg(feature = "engine-probe")]
-            probe,
-            #[cfg(not(feature = "engine-probe"))]
-            _probe: std::marker::PhantomData,
-        },
-        cancel,
-    )
+            RunRequest {
+                max_depth: request.max_depth,
+                workers: request.workers,
+                partial_order: request.reductions.partial_order,
+                stutter_closure,
+                limits: request.limits,
+                meter,
+                max_candidates,
+                #[cfg(feature = "engine-probe")]
+                probe,
+                #[cfg(not(feature = "engine-probe"))]
+                _probe: std::marker::PhantomData,
+            },
+            cancel,
+        )
     })();
-    outcome.map(|outcome| super::check::ModelCheckRun { outcome, system: Some(system) })
+    outcome.map(|outcome| super::check::ModelCheckRun {
+        outcome,
+        system: Some(system),
+    })
 }
 
 /// FR-126 and FR-212 for a liveness (TP-4) clause over a protocol subject
@@ -642,7 +645,7 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
     fn restore_reconstruction(
         &self,
         reconstruction: &Self::Reconstruction,
-        model_key: &StateKey,
+        _model_key: &StateKey,
     ) -> Result<Self::State, StateRebuildError>;
 
     /// The subject's expansion of `state`, its steps held to their
@@ -750,7 +753,7 @@ fn retained<'l, S: LiveSubject>(
 }
 
 impl<'a> LiveSubject for ModelSystem<'a> {
-    type Reconstruction = ();
+    type Reconstruction = ModelLiveReconstruction;
 
     #[implements("FR-255-AC-42")]
     fn successor_state_retained_bytes(&self, state: &Self::State) -> usize {
@@ -758,23 +761,35 @@ impl<'a> LiveSubject for ModelSystem<'a> {
             .saturating_add(model_state_retained_bytes(state.state()))
     }
 
-    #[implements("FR-126-AC-32")]
+    #[implements("FR-126-AC-32", "FR-101-AC-21")]
     fn reconstruction(
         &self,
-        _state: &ModelSimState,
-        _model_key: &StateKey,
+        state: &ModelSimState,
+        model_key: &StateKey,
     ) -> Result<Self::Reconstruction, quire_canonical::Error> {
-        Ok(())
+        Ok(match self.packed_state(state) {
+            Some(payload) => ModelLiveReconstruction::Packed(payload),
+            None => ModelLiveReconstruction::CanonicalKey(copy_product_key(model_key.as_bytes())?),
+        })
     }
 
-    #[implements("FR-126-AC-32")]
+    #[implements("FR-126-AC-32", "FR-101-AC-21")]
     fn restore_reconstruction(
         &self,
-        _reconstruction: &Self::Reconstruction,
-        model_key: &StateKey,
+        reconstruction: &Self::Reconstruction,
+        _model_key: &StateKey,
     ) -> Result<Self::State, StateRebuildError> {
-        self.restore_state_key_for_reconstruction(model_key.as_bytes(), IdentityLimits::default())
-            .map_err(|error| StateRebuildError::Restore(error.to_string()))
+        match reconstruction {
+            ModelLiveReconstruction::Packed(payload) => self
+                .restore_packed_state(payload)
+                .ok_or_else(|| {
+                    StateRebuildError::Restore("packed model restore is unavailable".into())
+                })?
+                .map_err(|stop| StateRebuildError::Restore(format!("{:?}", stop.cause))),
+            ModelLiveReconstruction::CanonicalKey(key) => self
+                .restore_state_key_for_reconstruction(key, IdentityLimits::default())
+                .map_err(|error| StateRebuildError::Restore(error.to_string())),
+        }
     }
 
     fn constraint_value(
@@ -900,6 +915,12 @@ impl<'a> LiveSubject for ModelSystem<'a> {
     ) -> Result<Second<ModelTransition>, ModelCheckRefusal> {
         run.quotient_phase(explored)
     }
+}
+
+#[derive(Clone, Debug)]
+enum ModelLiveReconstruction {
+    Packed(fsl_eval::simulation::PackedPayload),
+    CanonicalKey(Vec<u8>),
 }
 
 impl<M> LiveSubject for ProtocolSystem<'_, M>

@@ -355,8 +355,22 @@ fn write_simulation(
     document.insert("kind".to_owned(), json!("simulation"));
     document.insert("simulation".to_owned(), settings.echo());
     let category = match settings.mode {
-        SimulationMode::Enumerate => enumerate(&system, settings, limits, cancel, &mut document, scope.as_deref_mut())?,
-        SimulationMode::Sample => sample(&system, settings, limits, cancel, &mut document, scope.as_deref_mut())?,
+        SimulationMode::Enumerate => enumerate(
+            &system,
+            settings,
+            limits,
+            cancel,
+            &mut document,
+            scope.as_deref_mut(),
+        )?,
+        SimulationMode::Sample => sample(
+            &system,
+            settings,
+            limits,
+            cancel,
+            &mut document,
+            scope.as_deref_mut(),
+        )?,
     };
     document.insert("category".to_owned(), json!(category.as_str()));
     let mut document = Value::Object(document);
@@ -485,8 +499,11 @@ fn enumerate(
             .collect::<Result<Vec<_>, SimulationFault>>()?;
         let mut trace = json!({"states": states, "steps": choices});
         if let Some(scope) = scope.as_deref_mut() {
-            trace = scope.convert_output_at(&trace, fsl_replay::ReferenceOutputKind::SimulationTrace,
-                &format!("/traces/{}", traces.len()))?;
+            trace = scope.convert_output_at(
+                &trace,
+                fsl_replay::ReferenceOutputKind::SimulationTrace,
+                &format!("/traces/{}", traces.len()),
+            )?;
         }
         if let Err(cause) = emission.account(&trace) {
             cut = Some(cause);
@@ -671,8 +688,11 @@ fn sample(
         let mut trace = json!({"seed": seed.to_string(), "trace_index": index.to_string(),
             "states": states, "steps": steps});
         if let Some(scope) = scope.as_deref_mut() {
-            trace = scope.convert_output_at(&trace, fsl_replay::ReferenceOutputKind::SimulationTrace,
-                &format!("/traces/{}", written.len()))?;
+            trace = scope.convert_output_at(
+                &trace,
+                fsl_replay::ReferenceOutputKind::SimulationTrace,
+                &format!("/traces/{}", written.len()),
+            )?;
         }
         if let Err(cause) = emission.account(&trace) {
             cut = Some(cause);

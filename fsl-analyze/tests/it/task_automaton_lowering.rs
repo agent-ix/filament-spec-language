@@ -727,14 +727,24 @@ fn one_shot_miss_refutes_with_terminal_stutter_replay() {
     let mut reference_steps = 0;
     for step in prefix {
         let transition = &step["transition"];
-        for source in [transition, &transition["release"], &transition["source_transition"]] {
+        for source in [
+            transition,
+            &transition["release"],
+            &transition["source_transition"],
+        ] {
             if source["type"] == "transition" {
                 reference_steps += 1;
-                assert!(source["receiver"]["object_type"]["path"].is_array(), "{source}");
+                assert!(
+                    source["receiver"]["object_type"]["path"].is_array(),
+                    "{source}"
+                );
             }
         }
     }
-    assert!(reference_steps > 0, "the replayed task prefix contains its source release");
+    assert!(
+        reference_steps > 0,
+        "the replayed task prefix contains its source release"
+    );
     assert_eq!(
         prefix.last().expect("completion step")["transition"]["action"],
         "complete"

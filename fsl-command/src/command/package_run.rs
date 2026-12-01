@@ -234,7 +234,7 @@ fn beneath(member: &str, path: &str) -> Result<String> {
 /// restate the package's records refuses before any selected file is opened;
 /// then the package and the request's domain packages are read and the
 /// strict reader admits the package.
-#[implements("FR-1039-AC-1")]
+#[implements("FR-1039-AC-1", "FR-1052-AC-17")]
 pub(super) fn prepare(
     directory: &Path,
     request: &wire::Request,
@@ -319,6 +319,10 @@ pub(super) fn prepare(
             relationship_navigation: admitted.relationship_navigation.clone(),
         });
     }
+    let certification = super::analyze::certification_from_profile_selections(
+        super::analyze::read_certification_override(request.require_certified.clone())?,
+        &admitted.package.lock().profile_selections,
+    );
     Ok(PreparedPackageRun {
         package: admitted.package,
         package_bytes: admitted.package_bytes,
@@ -330,7 +334,7 @@ pub(super) fn prepare(
         packages: admitted.packages,
         model_limits: admitted.model_limits,
         work: Work::Call(Box::new(spine_call), requirements),
-        certification: super::analyze::read_certification(request.require_certified.clone())?,
+        certification,
         item_limits: super::overrides::item_limits(overrides),
         selection: admitted.selection,
         models: admitted.models,

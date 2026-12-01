@@ -94,7 +94,11 @@ pub(super) fn objective(
         .rewards()
         .iter()
         .find(|reward| {
-            reward.name() == name.as_str() && reward.operation().model() == claim.subject.alias
+            reward.name() == name.as_str()
+                && claim.subject.owns(
+                    reward.operation().model(),
+                    &reward.operation().key().package,
+                )
         })
         .ok_or(ProbabilityDocumentError::Unsupported)?;
     charge(storage, limits.storage_bytes, name.as_str().len() as u64)?;
@@ -697,7 +701,8 @@ fn step_costs(
         ProbabilityDocumentError::Build(Box::new(match stop {
             Unsteppable::NotMarkov(cause) => crate::ExactProbBuildIssue::NotMarkov(cause),
             Unsteppable::UndecidedSuccessor(_) => crate::ExactProbBuildIssue::UndecidedSuccessor,
-        })).retain_reference_output(system, cancel)
+        }))
+        .retain_reference_output(system, cancel)
     };
     if let Some(workload) = workload {
         let mut admission =

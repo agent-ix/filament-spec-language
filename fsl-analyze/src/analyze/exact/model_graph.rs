@@ -209,11 +209,16 @@ pub(super) fn distributions(
 }
 
 /// A step the model owner could not take.
-pub(super) fn unsteppable(system: &ModelSystem<'_>, stop: Unsteppable, cancel: &Cancel) -> ProbabilityDocumentError {
+pub(super) fn unsteppable(
+    system: &ModelSystem<'_>,
+    stop: Unsteppable,
+    cancel: &Cancel,
+) -> ProbabilityDocumentError {
     ProbabilityDocumentError::Build(Box::new(match stop {
         Unsteppable::NotMarkov(cause) => ExactProbBuildIssue::NotMarkov(cause),
         Unsteppable::UndecidedSuccessor(_) => ExactProbBuildIssue::UndecidedSuccessor,
-    })).retain_reference_output(system, cancel)
+    }))
+    .retain_reference_output(system, cancel)
 }
 
 fn sizes() -> (usize, usize, usize) {

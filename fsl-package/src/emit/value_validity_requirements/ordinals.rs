@@ -176,6 +176,7 @@ fn use_of(owner: &ExpressionOwner) -> Use {
 
 /// Renumber the expression occurrences of `nodes` and `source_map` by the
 /// package-wide owner walk.
+#[implements("FSpec-FR-825-AC-11", "FSpec-FR-322-AC-490")]
 pub(in crate::emit) fn renumber(
     ids: &StructuralIds,
     graph: &CheckedGraph,
@@ -212,9 +213,8 @@ pub(in crate::emit) fn renumber(
     }
     // The visits each needed node receives, with both the package-root owner
     // and the function whose syntax the visit is inside.
-    let walked = frames::visits(nodes, source_map, &keep);
     let mut visited = HashMap::<usize, Vec<(Use, bool, usize)>>::new();
-    for visit in &walked {
+    frames::visits(nodes, source_map, &keep, |visit| {
         let function = function_index.get(&node_keys[visit.syntax_owner]).copied();
         let used = match function {
             Some(function) if visit.syntax_measure => Use::Measure(function),
@@ -226,13 +226,12 @@ pub(in crate::emit) fn renumber(
             visit.owner == visit.syntax_owner && visit.measure == visit.syntax_measure,
             visit.syntax_ordinal,
         ));
-    }
+    });
     for (&position, uses) in &visited {
         if uses.iter().any(|(_, root_owner, _)| !root_owner) {
             needed.insert(node_keys[position].clone());
         }
     }
-    drop(walked);
     let by_key: HashSet<&NodeKey> = node_keys
         .iter()
         .zip(&keep)
@@ -476,6 +475,7 @@ fn apply(
 /// of an owner takes the ordinal the owner's j-th visit takes in the new walk.
 /// The nodes and the source map are renumbered; the mapping by final node id is
 /// returned for the rows that name an occurrence.
+#[implements("FSpec-FR-825-AC-11")]
 pub(in crate::emit) fn rewalk(
     base_nodes: &[CheckedSemanticNodeV2],
     base_source_map: &[CheckedSourceMapEntry],
@@ -501,7 +501,7 @@ pub(in crate::emit) fn rewalk(
                   source_map: &[CheckedSourceMapEntry]|
      -> HashMap<usize, Vec<WalkVisit>> {
         let mut owners = HashMap::<usize, Vec<WalkVisit>>::new();
-        for visit in frames::visits(nodes, source_map, &keep) {
+        frames::visits(nodes, source_map, &keep, |visit| {
             owners.entry(visit.node).or_default().push(WalkVisit {
                 owner: visit.owner,
                 measure: visit.measure,
@@ -511,7 +511,7 @@ pub(in crate::emit) fn rewalk(
                     visit.syntax_ordinal,
                 ),
             });
-        }
+        });
         owners
     };
     let before = owners(base_nodes, base_source_map);

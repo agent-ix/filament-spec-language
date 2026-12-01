@@ -15,6 +15,8 @@ use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 
+mod alias_identity;
+
 use super::{
     admit_types_with, model_field, model_operation, model_value_type, AssemblyCause, AssemblyError,
     AssemblyRefusal, TopologyFault, Unmapped,

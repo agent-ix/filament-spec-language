@@ -219,6 +219,7 @@ fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         deadlock_freedom: false,
         max_depth: form.max_depth,
         limits: model_limits,
+        workers: 1,
         seed: form.seed,
         retained: Some(&retained),
     };

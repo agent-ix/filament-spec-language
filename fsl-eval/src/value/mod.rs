@@ -116,6 +116,10 @@ pub(crate) use expression::{
     package_node_reads, package_operation_footprint, package_term_reads, source_post_targets,
     ProjectedClause, StateGraphOver,
 };
+pub use expression::{
+    ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentObservation,
+    ConsequentObservationLimits, ConsequentObservationRefusal, ConsequentState, ObservedConsequent,
+};
 
 #[cfg(test)]
 mod map_order_tests {

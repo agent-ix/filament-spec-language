@@ -63,7 +63,7 @@ fn checked_term_privacy_examples_are_paired_and_matrix_bound() {
         &ir,
         "E0451",
         "CheckedBody { data:",
-        "use fsl_semantics::check::CheckedBody;",
+        "use fsl_semantics::CheckedBody;",
     );
     assert_compile_fail_pair(
         &ir,

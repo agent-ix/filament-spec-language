@@ -23,6 +23,7 @@ use fsl_semantics::model::observation::{
     ClauseSelection, ClauseSelectionInput, DocumentRef, ObservationForm, OutOfRange,
     PostStateRange, Provisions,
 };
+use ix_trace_rs::implements;
 
 use super::{
     check_envelope_target, consumed, domain_packages, recompile, wrong_target, ReplayRefusal,
@@ -181,6 +182,7 @@ impl StateClauseReplayResult {
 /// Admission and the domain package re-normalization run under the request's
 /// `stage_limits` entries for their settings, or their published defaults.
 /// The request's accounting limits build the evaluation meter.
+#[implements("FR-122-AC-1")]
 pub fn replay_state_clause(
     wire: ReplayRequestWire,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
@@ -453,6 +455,7 @@ pub(crate) fn prepare_state_clause(
         input: payload.observation.clone(),
     };
     let run = CompiledRun {
+        consequent_limits: None,
         packages: &packages,
         model_limits: limits.spine.model,
         provisions: Provisions {
