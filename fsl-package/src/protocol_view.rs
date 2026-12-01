@@ -257,6 +257,7 @@ pub struct ProtocolControlView<'p> {
     /// The admitted declaration ordinal, including leading compensation
     /// templates and structural branch/case declarations. Legacy packages
     /// without declaration regions retain their physical tree position.
+    /// Use identity lookup instead of indexing the control vector with this value.
     pub id: ProtocolNodeId,
     /// The checked package node for this control.
     pub node: &'p CheckedSemanticNodeV2,
@@ -771,7 +772,7 @@ pub fn protocol_execution_view<'p>(
             .copied()
             .ok_or_else(|| missing(view.clause, "run"))?;
         controls.push(ProtocolControlView {
-            id: ordinals.get(id).copied().unwrap_or(ProtocolNodeId(index)),
+            id: ordinals.get(*id).copied().unwrap_or(ProtocolNodeId(index)),
             node,
             operation: control_operation(node)?,
             path: control_path(node, &protocol_path),
