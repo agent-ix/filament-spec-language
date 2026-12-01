@@ -5645,8 +5645,16 @@ fn workload_weight(
 fn operation_shares(
     tied: &[(fsl_eval::simulation::model::ScheduledIdentity, Rational)],
 ) -> Result<Vec<Rational>, ProbabilityDocumentError> {
+    operation_shares_of(tied.iter())
+}
+
+/// [`operation_shares`] over `tied` given as references, so a caller holding
+/// positions into one list need not copy the identities.
+fn operation_shares_of<'a>(
+    tied: impl Iterator<Item = &'a (fsl_eval::simulation::model::ScheduledIdentity, Rational)> + Clone,
+) -> Result<Vec<Rational>, ProbabilityDocumentError> {
     let mut operations: Vec<(&str, &Rational, u64)> = Vec::new();
-    for (identity, weight) in tied {
+    for (identity, weight) in tied.clone() {
         match operations
             .iter_mut()
             .find(|(name, _, _)| *name == identity.operation)
@@ -5658,18 +5666,17 @@ fn operation_shares(
     let total = operations
         .iter()
         .fold(zero(), |sum, (_, weight, _)| sum.add(weight));
-    tied.iter()
-        .map(|(identity, _)| {
-            let (_, weight, count) = operations
-                .iter()
-                .find(|(name, _, _)| *name == identity.operation)
-                .ok_or(ProbabilityDocumentError::Malformed)?;
-            weight
-                .div(&total)
-                .and_then(|share| share.div(&Rational::from_integer(Integer::from(*count))))
-                .ok_or(ProbabilityDocumentError::Unsupported)
-        })
-        .collect()
+    tied.map(|(identity, _)| {
+        let (_, weight, count) = operations
+            .iter()
+            .find(|(name, _, _)| *name == identity.operation)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        weight
+            .div(&total)
+            .and_then(|share| share.div(&Rational::from_integer(Integer::from(*count))))
+            .ok_or(ProbabilityDocumentError::Unsupported)
+    })
+    .collect()
 }
 
 /// Every ordering of the tied identities with its probability times
@@ -5685,7 +5692,9 @@ fn weighted_orderings(
     )>,
     limit: usize,
 ) -> Result<(), ProbabilityDocumentError> {
-    type Tied = Vec<(fsl_eval::simulation::model::ScheduledIdentity, Rational)>;
+    /// The positions in the input of the identities still to draw: an index
+    /// per identity, so a level holds no copy of the identities themselves.
+    type Tied = Vec<usize>;
     /// The identities still to draw, on the explicit heap stack that replaces
     /// the call stack. Each frame but the first holds one identity pushed
     /// onto `prefix`.
@@ -5697,6 +5706,7 @@ fn weighted_orderings(
     }
     /// A frame for `tied`, or the ordering `tied` completes.
     fn enter(
+        all: &[(fsl_eval::simulation::model::ScheduledIdentity, Rational)],
         tied: Tied,
         probability: Rational,
         prefix: &[fsl_eval::simulation::model::ScheduledIdentity],
@@ -5717,7 +5727,7 @@ fn weighted_orderings(
             out.push((prefix.to_vec(), probability));
             return Ok(None);
         }
-        let shares = operation_shares(&tied)?;
+        let shares = operation_shares_of(tied.iter().map(|&position| &all[position]))?;
         Ok(Some(Frame {
             tied,
             probability,
@@ -5727,7 +5737,8 @@ fn weighted_orderings(
     }
     let mut stack: Vec<Frame> = Vec::new();
     stack.extend(enter(
-        tied.to_vec(),
+        tied,
+        (0..tied.len()).collect(),
         probability.clone(),
         prefix,
         out,
@@ -5748,11 +5759,11 @@ fn weighted_orderings(
             .iter()
             .enumerate()
             .filter(|(position, _)| *position != index)
-            .map(|(_, entry)| entry.clone())
+            .map(|(_, &position)| position)
             .collect();
         let child_probability = top.probability.mul(&top.shares[index]);
-        prefix.push(top.tied[index].0.clone());
-        match enter(rest, child_probability, prefix, out, limit)? {
+        prefix.push(tied[top.tied[index]].0.clone());
+        match enter(tied, rest, child_probability, prefix, out, limit)? {
             Some(frame) => stack.push(frame),
             None => {
                 prefix.pop();

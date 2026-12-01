@@ -3182,6 +3182,7 @@ fn assert_check_cancelled_at(
 #[trace("TC-757", "FR-276-AC-2")]
 #[test]
 fn a_check_cancelled_from_another_thread_stops_within_one_charge() {
+    let _heavy = crate::heavy_test::heavy_test();
     let unit = parsed_declarations(DECLARATIONS);
     let total = charges_of(|cancel| {
         check(
