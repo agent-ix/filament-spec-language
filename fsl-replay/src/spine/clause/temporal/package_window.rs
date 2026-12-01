@@ -378,11 +378,6 @@ impl<'a, 'p> Context<'a, 'p> {
         source.slice(span).map(str::to_owned).ok_or_else(missing)
     }
 
-    /// Read the caller text selected by this actual formula use.
-    pub fn atom_name(&self, atom: FormulaNodeId) -> Result<String, PackageSelectionNotRead> {
-        self.render_atom(atom).map(|rendered| rendered.name)
-    }
-
     #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67")]
     fn render_atom(
         &self,
