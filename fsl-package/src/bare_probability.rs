@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Exact eventuality claims and predicates read from admitted package nodes.
+//! Exact probability claims and predicates read from admitted package nodes.
 
 use filament_checked::key::DeclarationKey;
 use filament_contract_model::{
@@ -27,6 +27,15 @@ use crate::protocol_view::{group_member, text};
 use crate::reader_protocol_projection::{BareWalker, UnsupportedView};
 use crate::{BarePackage, BareStatePredicate, CheckedTimedModel};
 use ix_trace_rs::{implements, string_edge};
+
+mod projection;
+
+struct ProjectedProbabilityForm {
+    body: PackageProbabilityClaimBody,
+    profile: DefinitionRef,
+    time_unit: Option<NodeKey>,
+    declaration_index: usize,
+}
 
 impl BarePackage<'_> {
     /// Project closed step F/G syntax and package predicate handles, without
@@ -188,9 +197,9 @@ impl BarePackage<'_> {
         Ok((node, read, row))
     }
 
-    /// Read a bounded F/G, exact `eventually` or `expected elapsed` claim with an origin
-    /// activation and an admitted scheduler. Unsupported probability forms remain typed
-    /// pending selections; this never reconstructs a source checked body.
+    /// Read an admitted exact probability claim with origin activation and
+    /// an admitted scheduler. Predicates retain package node identities;
+    /// unread forms remain typed pending selections.
     ///
     /// # Errors
     ///
@@ -205,6 +214,9 @@ impl BarePackage<'_> {
             BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone()))
         };
         let (node, read, row) = self.probability_claim_read(claim)?;
+        if let Some(projected) = self.additional_probability_form(claim, read, row)? {
+            return self.complete_probability_form(claim, read, row, projected);
+        }
         let pending = |fact| BareClauseRefusal::Pending {
             fact,
             node: node.node_id.clone(),
@@ -258,59 +270,6 @@ impl BarePackage<'_> {
         if self.reads_a_clock_predicate(claim, &predicates)? {
             return Err(pending("probabilistic-clock-predicate"));
         }
-        let (scheduler, fairness, fairness_declaring) = match &read.scheduler {
-            ProbabilisticScheduler::Workload(workload) => {
-                let workload = self.node_key(workload).ok_or_else(malformed)?;
-                let workload = self
-                    .node_by_key(&workload)?
-                    .and_then(|node| group_member(&node.body, "name"))
-                    .and_then(text)
-                    .ok_or_else(malformed)?
-                    .to_owned();
-                (ProbScheduler::Workload(workload), Vec::new(), Vec::new())
-            }
-            ProbabilisticScheduler::Every(members) => {
-                let admitted = members
-                    .iter()
-                    .map(|member| {
-                        let declaring = self
-                            .protocol_role_model(&member.declaring)
-                            .map_err(|_| malformed())?;
-                        let kind = match member.kind {
-                            filament_contract_model::CheckedFairnessKind::Weak => {
-                                FairnessKind::Weak
-                            }
-                            filament_contract_model::CheckedFairnessKind::Strong => {
-                                FairnessKind::Strong
-                            }
-                        };
-                        let granularity = match member.granularity {
-                            filament_contract_model::CheckedFairnessGranularity::Whole => {
-                                FairnessGranularity::Whole
-                            }
-                            filament_contract_model::CheckedFairnessGranularity::Each => {
-                                FairnessGranularity::Each
-                            }
-                        };
-                        let key = declaring.original();
-                        let declaration = Some(DeclarationKey {
-                            package: key.package().to_owned(),
-                            node: key.node().to_owned(),
-                        });
-                        Ok((
-                            FairnessConstraint::new(
-                                kind,
-                                FairnessOperation::new(declaring, member.operation.to_string()),
-                                granularity,
-                            ),
-                            declaration,
-                        ))
-                    })
-                    .collect::<Result<Vec<_>, BareSelectionFailure>>()?;
-                let (constraints, declaring): (Vec<_>, Vec<_>) = admitted.into_iter().unzip();
-                (ProbScheduler::Every, constraints, declaring)
-            }
-        };
         if !matches!(read.activation, ProbabilisticActivation::Origin)
             || (elapsed_quantile.is_some() && (!read.rewards.is_empty() || !read.delays.is_empty()))
             || (!mean_time && !read.rewards.is_empty())
@@ -330,34 +289,6 @@ impl BarePackage<'_> {
             DefinitionRef::new(definition.authority, definition.identity)
                 .map_err(|_| malformed())?
         };
-        let subject = self.node_key(&read.subject).ok_or_else(malformed)?;
-        let subject = self
-            .model_selections()
-            .into_iter()
-            .find(|model| model.identity == subject.package())
-            .ok_or_else(malformed)?;
-        let over = read
-            .over
-            .as_ref()
-            .map(|over| {
-                let key = self.node_key(over).ok_or_else(malformed)?;
-                let parameter = self.node_by_key(&key)?.ok_or_else(malformed)?;
-                let name = group_member(&parameter.body, "name")
-                    .and_then(text)
-                    .ok_or_else(malformed)?
-                    .to_owned();
-                let object = self
-                    .exact_type_projections()
-                    .get(&parameter.node_id)
-                    .and_then(|projection| projection.as_ref().ok())
-                    .and_then(|projection| match projection.value_type() {
-                        ValueType::Reference(object) => Some(object.clone()),
-                        _ => None,
-                    })
-                    .ok_or_else(malformed)?;
-                Ok::<_, BareSelectionFailure>((name, object))
-            })
-            .transpose()?;
         let (rational, time_unit) = if mean_time {
             self.elapsed_bound(&read.subject, bound)
                 .map(|(rational, unit)| (rational, Some(unit)))
@@ -441,6 +372,117 @@ impl BarePackage<'_> {
                 }
             }
         };
+        self.complete_probability_form(
+            claim,
+            read,
+            row,
+            ProjectedProbabilityForm {
+                body: form,
+                profile,
+                time_unit,
+                declaration_index,
+            },
+        )
+    }
+
+    #[implements("FR-940-AC-39", "FR-940-AC-58")]
+    fn complete_probability_form(
+        &self,
+        claim: &OccurrenceKey,
+        read: &filament_contract_model::CheckedProbabilisticClaimNode,
+        row: &filament_contract_model::ClaimNameRow,
+        projected: ProjectedProbabilityForm,
+    ) -> Result<PackageProbabilityClaimForm, BareClauseRefusal> {
+        let malformed = || {
+            BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone()))
+        };
+        let ProjectedProbabilityForm {
+            body: form,
+            profile,
+            time_unit,
+            declaration_index,
+        } = projected;
+        let (scheduler, fairness, fairness_declaring) = match &read.scheduler {
+            ProbabilisticScheduler::Workload(workload) => {
+                let workload = self.node_key(workload).ok_or_else(malformed)?;
+                let workload = self
+                    .node_by_key(&workload)?
+                    .and_then(|node| group_member(&node.body, "name"))
+                    .and_then(text)
+                    .ok_or_else(malformed)?
+                    .to_owned();
+                (ProbScheduler::Workload(workload), Vec::new(), Vec::new())
+            }
+            ProbabilisticScheduler::Every(members) => {
+                let admitted = members
+                    .iter()
+                    .map(|member| {
+                        let declaring = self
+                            .protocol_role_model(&member.declaring)
+                            .map_err(|_| malformed())?;
+                        let kind = match member.kind {
+                            filament_contract_model::CheckedFairnessKind::Weak => {
+                                FairnessKind::Weak
+                            }
+                            filament_contract_model::CheckedFairnessKind::Strong => {
+                                FairnessKind::Strong
+                            }
+                        };
+                        let granularity = match member.granularity {
+                            filament_contract_model::CheckedFairnessGranularity::Whole => {
+                                FairnessGranularity::Whole
+                            }
+                            filament_contract_model::CheckedFairnessGranularity::Each => {
+                                FairnessGranularity::Each
+                            }
+                        };
+                        let key = declaring.original();
+                        let declaration = Some(DeclarationKey {
+                            package: key.package().to_owned(),
+                            node: key.node().to_owned(),
+                        });
+                        Ok((
+                            FairnessConstraint::new(
+                                kind,
+                                FairnessOperation::new(declaring, member.operation.to_string()),
+                                granularity,
+                            ),
+                            declaration,
+                        ))
+                    })
+                    .collect::<Result<Vec<_>, BareSelectionFailure>>()?;
+                let (constraints, declaring): (Vec<_>, Vec<_>) = admitted.into_iter().unzip();
+                (ProbScheduler::Every, constraints, declaring)
+            }
+        };
+        let subject = self.node_key(&read.subject).ok_or_else(malformed)?;
+        let subject = self
+            .model_selections()
+            .into_iter()
+            .find(|model| model.identity == subject.package())
+            .ok_or_else(malformed)?;
+        let over = read
+            .over
+            .as_ref()
+            .map(|over| {
+                let key = self.node_key(over).ok_or_else(malformed)?;
+                let parameter = self.node_by_key(&key)?.ok_or_else(malformed)?;
+                let name = group_member(&parameter.body, "name")
+                    .and_then(text)
+                    .ok_or_else(malformed)?
+                    .to_owned();
+                let object = self
+                    .exact_type_projections()
+                    .get(&parameter.node_id)
+                    .and_then(|projection| projection.as_ref().ok())
+                    .and_then(|projection| match projection.value_type() {
+                        ValueType::Reference(object) => Some(object.clone()),
+                        _ => None,
+                    })
+                    .ok_or_else(malformed)?;
+                Ok::<_, BareSelectionFailure>((name, object))
+            })
+            .transpose()?;
         Ok(PackageProbabilityClaimForm {
             occurrence: claim.clone(),
             name: row.name.to_string(),

@@ -10,11 +10,64 @@ use fsl_definitional_reference::{
     ReferenceRefusal,
 };
 use fsl_replay::TerminalValue;
-use ix_trace_rs::trace;
+use ix_trace_rs::{implements, trace};
 
 use super::super::probability_forgery_support::{proof, settled};
 use super::cases::{self, Case};
 use crate::prob_world::World;
+
+/// One Storm input prepared from a named case and its hand value.
+#[allow(
+    dead_code,
+    reason = "consumed by the dedicated FR-1051 external test target"
+)]
+pub(crate) struct StormCase {
+    pub(crate) route: String,
+    pub(crate) name: String,
+    pub(crate) model: String,
+    pub(crate) property: String,
+    pub(crate) value: String,
+    pub(crate) states: usize,
+    pub(crate) transitions: usize,
+}
+
+/// Prepare every exported PRISM claim and hand answer for the external test.
+#[implements("FR-1051-AC-28")]
+#[allow(
+    dead_code,
+    reason = "consumed by the dedicated FR-1051 external test target"
+)]
+pub(crate) fn storm_cases() -> Vec<StormCase> {
+    let mut exports = Vec::new();
+    for case in cases::probabilistic() {
+        let world = World::new(&case.model());
+        for quantity in &case.quantities {
+            let export = export(&world, &case, &quantity.at()).unwrap_or_else(|refusal| {
+                panic!("{} {}: {}", case.route, quantity.name, refusal.construct)
+            });
+            let value = quantity.value.map_or_else(
+                || "Infinity".to_owned(),
+                |(numerator, denominator)| {
+                    if denominator == 1 {
+                        numerator.to_string()
+                    } else {
+                        format!("{numerator}/{denominator}")
+                    }
+                },
+            );
+            exports.push(StormCase {
+                route: case.route.to_owned(),
+                name: format!("{}-{}", case.name, quantity.name),
+                model: export.model,
+                property: export.property,
+                value,
+                states: export.states,
+                transitions: export.transitions,
+            });
+        }
+    }
+    exports
+}
 
 /// The export of claim `claim` of `case` as built in `world`.
 fn export(

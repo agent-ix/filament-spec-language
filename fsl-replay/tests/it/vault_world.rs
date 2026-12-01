@@ -808,6 +808,11 @@ fn a_held_strict_read_is_lent_only_where_it_repeats_the_lookup() {
 }
 
 /// The TP-4 closure replay fixtures (FR-338-AC-24, FR-338-AC-25).
+///
+/// The explicit path keeps the child module directory the same for every
+/// includer: fsl-conformance includes this file by `#[path]`, which would
+/// otherwise resolve `tp4/` beside this file instead of under `vault_world/`.
+#[path = "vault_world/tp4"]
 mod tp4 {
     mod false_claim;
 
@@ -1548,6 +1553,85 @@ mod tp4 {
         // Nothing handed: the settlement stands as it was.
         let bare = item(Some(certificate), None);
         assert!(bare.get("cross_check").is_none() && bare.get("warnings").is_none());
+    }
+
+    /// FR-290-AC-16, FSpec FR-349-AC-8: a cvc5 `incomplete`, `failed` (a
+    /// failed tool run included), `unsupported` or `declined` result, and an
+    /// `inconclusive` the core settled on its own account (`replay-parity`),
+    /// keep their settlement beside each Z3 verdict, with no `cross_check`
+    /// and no refusal.
+    #[trace("TC-774", "FR-290-AC-16")]
+    #[test]
+    fn other_cvc5_results_and_replay_parity_keep_their_settlement_beside_any_z3_verdict() {
+        use filament_semantic_value::catalog::Category;
+        use fsl_replay::{
+            DeclineCode, DisagreementCause, IncompleteCause, ProofRefusalCause, ToolFailure,
+            UnavailabilityCause, Verdict,
+        };
+        let index = RequestIndex::new(0);
+        let backend = || BackendId::new("cvc5");
+        let records = [
+            (
+                "incomplete",
+                TerminalRecord::incomplete(index, backend(), IncompleteCause::TimedOut),
+            ),
+            ("failed", TerminalRecord::failed(index, backend())),
+            (
+                "failed tool run",
+                TerminalRecord::tool_failed(index, backend(), ToolFailure::Crash),
+            ),
+            (
+                "unsupported",
+                TerminalRecord::unsupported(index, backend(), UnavailabilityCause::SolverAbsent),
+            ),
+            (
+                "declined",
+                TerminalRecord::declined(
+                    index,
+                    backend(),
+                    ProofRefusalCause::Refused,
+                    DeclineCode::Fsl(fsl_replay::Code::InvalidRequest),
+                ),
+            ),
+            (
+                "replay-parity",
+                TerminalRecord::inconclusive(
+                    index,
+                    backend(),
+                    InconclusiveCause::ReplayParity(DisagreementCause::NoValue {
+                        proved: Verdict::from_category(Category::Violation),
+                        replayed: Verdict::from_category(Category::Inconclusive),
+                    }),
+                ),
+            ),
+        ];
+        for (name, record) in records {
+            for verdict in [
+                CrossCheckVerdict::Proved,
+                CrossCheckVerdict::Refuted,
+                CrossCheckVerdict::Inconclusive,
+            ] {
+                let settled = record
+                    .clone()
+                    .with_cross_check(CrossCheckRun::Ran(CrossCheck {
+                        tool: "z3".to_owned(),
+                        verdict,
+                    }))
+                    .unwrap_or_else(|e| panic!("{name} beside Z3 {verdict:?}: {:?}", e.refusal));
+                assert_eq!(settled, record, "{name} beside {verdict:?}");
+                // FR-286 round trip: the serialized item is the record's own
+                // and carries no `cross_check` member.
+                let item = serde_json::to_value(OutcomeItem::from_terminal(&settled))
+                    .expect("the item serializes");
+                assert_eq!(
+                    item,
+                    serde_json::to_value(OutcomeItem::from_terminal(&record))
+                        .expect("the item serializes"),
+                    "{name} beside {verdict:?}"
+                );
+                assert!(item.get("cross_check").is_none(), "{name} beside {verdict:?}");
+            }
+        }
     }
 
     /// A report the cross-check table cannot settle, and a serialized member

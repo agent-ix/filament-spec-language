@@ -10,8 +10,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::protocol::{
-    blocked_json, fairness_json, location_json, send_record_json, transition_json,
-    ProtocolFairness, ProtocolTransition,
+    blocked_json, fairness_json, location_json, ProtocolFairness, ProtocolTransition,
 };
 use fsl_eval::simulation::SubjectTransition;
 use fsl_foundation::node_wire::node_key_to_json;
@@ -26,7 +25,8 @@ use crate::model_check::counterexample::{
 };
 use crate::refinement::{RefinementFailure, StepRejection};
 use crate::shared_wire::{
-    write_reference_identities, ProbabilisticBound, StateLocus, TransitionIdentity, WireDefect,
+    protocol_send_record_wire, protocol_transition_wire, write_reference_identities,
+    ProbabilisticBound, StateLocus, TransitionIdentity, WireDefect,
     WireDefectKind,
 };
 
@@ -980,9 +980,7 @@ impl Spelling for ProtocolTransition {
     #[implements("FR-741-AC-7")]
     fn transition(&self) -> Result<Json, CounterexampleWireError> {
         let unspelled = || CounterexampleWireError::Unspelled("protocol transition");
-        let mut written = transition_json(self).ok_or_else(unspelled)?;
-        write_reference_identities(&mut written, "").map_err(|_| unspelled())?;
-        Ok(written)
+        protocol_transition_wire(self).ok_or_else(unspelled)
     }
 
     #[implements("FR-741-AC-7")]
@@ -990,9 +988,7 @@ impl Spelling for ProtocolTransition {
         ProtocolTransition::send_record(self)
             .map(|record| {
                 let unspelled = || CounterexampleWireError::Unspelled("send record");
-                let mut written = send_record_json(record).ok_or_else(unspelled)?;
-                write_reference_identities(&mut written, "").map_err(|_| unspelled())?;
-                Ok(written)
+                protocol_send_record_wire(record).ok_or_else(unspelled)
             })
             .transpose()
     }

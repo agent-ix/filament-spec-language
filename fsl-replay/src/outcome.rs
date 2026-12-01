@@ -2675,6 +2675,13 @@ impl OutcomeDiagnostic {
         }
     }
 
+    /// This diagnostic located at a caller-input position.
+    #[must_use]
+    pub fn with_locus(mut self, locus: Option<OutcomeLocus>) -> Self {
+        self.locus = locus;
+        self
+    }
+
     /// This diagnostic with the source label a blank-label refusal names.
     #[must_use]
     pub fn with_source_label(mut self, label: Option<SourceLabel>) -> Self {

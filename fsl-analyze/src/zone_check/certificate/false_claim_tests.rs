@@ -202,6 +202,7 @@ fn settle(claim_name: &str) -> Settled {
 /// (the trapped one included) is rejected by the check entry, and the honest
 /// certificate decides the claim violated, never holds.
 #[trace("FR-1051")]
+#[trace("FR-1051-AC-17")]
 #[test]
 fn seed_qsl_3478_always_possible_forgery_is_rejected() {
     let settled = settle("Done");

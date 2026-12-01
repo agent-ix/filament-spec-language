@@ -152,6 +152,7 @@ mod hybrid;
 mod hybrid_locus;
 mod hyper_clause;
 mod node_key;
+pub mod node_path;
 mod observation;
 mod operation_body;
 mod operation_clause;
@@ -197,8 +198,8 @@ pub mod test_support {
 mod settings;
 mod source_model;
 pub use source_model::{
-    object_types_of_source_rows, package_of_source_rows, source_identity, source_type_node_key,
-    SourceRowField, SourceRowObject, SourceRowOperation, SourceRowParameter,
+    package_of_source_rows, source_identity, source_type_node_key, SourceRowField, SourceRowObject,
+    SourceRowOperation, SourceRowParameter,
 };
 mod finite_domain;
 mod plan_value;
@@ -326,6 +327,7 @@ pub use node_key::{
 pub use node_key::{
     EnvironmentEntry, ImplementationGuaranteeTerm, MeasureEntry, ProgressEntry, SuppliesEntry,
 };
+pub use node_path::BuiltinScalar;
 
 /// Carry a declared node identity from an admitted package name and its
 /// explicit, ordered path segments. An opaque IR declaration string is one
@@ -335,18 +337,7 @@ pub(crate) fn declared_node_key(
     declared_path: Vec<String>,
     ordinal: u64,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    let requested = declared_path
-        .len()
-        .saturating_mul(std::mem::size_of::<filament_exact::PathSegment>());
-    let mut path = Vec::new();
-    path.try_reserve_exact(declared_path.len())
-        .map_err(|_| filament_exact::InvalidNodeKey::Allocation { requested })?;
-    path.extend(
-        declared_path
-            .into_iter()
-            .map(filament_exact::PathSegment::Text),
-    );
-    filament_exact::NodeKey::new(package, path, ordinal)
+    node_path::node_key(&package, node_path::declared_path(declared_path)?, ordinal)
 }
 
 /// Mint a producer-selected structural identity under FSpec FR-322's
@@ -357,7 +348,7 @@ pub fn structural_node_key(
     path: Vec<filament_exact::PathSegment>,
     ordinal: u64,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    filament_exact::NodeKey::new(package_name.to_owned(), path, ordinal)
+    node_path::node_key(package_name, path, ordinal)
 }
 
 /// The structural identity S3 assigns to the `ordinal`th clock-place
@@ -366,14 +357,7 @@ pub(crate) fn clock_place_node_key(
     package_name: &str,
     ordinal: u64,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    filament_exact::NodeKey::new(
-        package_name.to_owned(),
-        vec![
-            filament_exact::PathSegment::Text("timed_model".to_owned()),
-            filament_exact::PathSegment::Text("clock_place".to_owned()),
-        ],
-        ordinal,
-    )
+    node_path::node_key(package_name, node_path::clock_place_path()?, ordinal)
 }
 
 /// The kernel type of `Reference<Clock>` (FR-230-AC-71): filament-exact's
@@ -404,20 +388,19 @@ pub fn derived_node_key(
     operands: Vec<filament_exact::PathSegment>,
     ordinal: u64,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    let requested = operands
-        .len()
-        .checked_add(2)
-        .and_then(|len| len.checked_mul(std::mem::size_of::<filament_exact::PathSegment>()))
-        .unwrap_or(usize::MAX);
-    let mut path = Vec::new();
-    path.try_reserve_exact(operands.len().saturating_add(2))
-        .map_err(|_| filament_exact::InvalidNodeKey::Allocation { requested })?;
-    path.push(filament_exact::PathSegment::Text(
-        node_tag.as_str().to_owned(),
-    ));
-    path.push(filament_exact::PathSegment::Text(semantic_form.to_owned()));
-    path.extend(operands);
-    structural_node_key(package_name, path, ordinal)
+    node_path::node_key(
+        package_name,
+        node_path::derived_path(node_tag, semantic_form, operands)?,
+        ordinal,
+    )
+}
+
+/// The structural key of the built-in `scalar` type (FSpec FR-322), ordinal 0.
+pub fn builtin_scalar_type_key(
+    package_name: &str,
+    scalar: BuiltinScalar,
+) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
+    node_path::node_key(package_name, node_path::builtin_scalar_path(scalar)?, 0)
 }
 
 /// The operands of a `clock_predicate` expression's structural path
@@ -491,43 +474,31 @@ pub fn push_timed_literal(
     operands.push(filament_exact::PathSegment::Text(text.to_owned()));
 }
 
-/// The structural key of FSpec's built-in Rational scalar type (FR-092).
+/// The structural key of FSpec's built-in Rational scalar type (FSpec FR-322).
 /// Timed tick sources use this primitive literal type even when the checked
 /// unit contains no other rational expression from which S4 could discover it.
 pub fn builtin_rational_type_key(
     package_name: &str,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    declared_node_key(
-        package_name.to_owned(),
-        vec!["scalar_type".to_owned(), "rational".to_owned()],
-        0,
-    )
+    builtin_scalar_type_key(package_name, BuiltinScalar::Rational)
 }
 
-/// The structural key of FSpec's built-in Integer scalar type (FR-092): the
+/// The structural key of FSpec's built-in Integer scalar type (FSpec FR-322): the
 /// symbolic element selector of a `clock_place` slot step (FSpec FR-322
 /// "Timed-model nodes") references it.
 pub fn builtin_integer_type_key(
     package_name: &str,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    declared_node_key(
-        package_name.to_owned(),
-        vec!["scalar_type".to_owned(), "integer".to_owned()],
-        0,
-    )
+    builtin_scalar_type_key(package_name, BuiltinScalar::Integer)
 }
 
-/// The structural key of FSpec's built-in Boolean scalar type (FR-092): the
+/// The structural key of FSpec's built-in Boolean scalar type (FSpec FR-322): the
 /// result bound of a task-set claim's requirement record (FSL FR-246-AC-4),
 /// whose claim node sits beside the semantic graph.
 pub fn builtin_boolean_type_key(
     package_name: &str,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    declared_node_key(
-        package_name.to_owned(),
-        vec!["scalar_type".to_owned(), "boolean".to_owned()],
-        0,
-    )
+    builtin_scalar_type_key(package_name, BuiltinScalar::Boolean)
 }
 
 /// The structural key of the built-in String scalar type. A requirement
@@ -535,24 +506,16 @@ pub fn builtin_boolean_type_key(
 pub fn builtin_string_type_key(
     package_name: &str,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    declared_node_key(
-        package_name.to_owned(),
-        vec!["scalar_type".to_owned(), "string".to_owned()],
-        0,
-    )
+    builtin_scalar_type_key(package_name, BuiltinScalar::String)
 }
 
-/// The structural key of FSpec's built-in Text scalar type (FR-092).
+/// The structural key of FSpec's built-in Text scalar type (FSpec FR-322).
 /// Timed source metadata uses this primitive even when no source expression
 /// already caused its scalar node to enter the checked graph.
 pub fn builtin_text_type_key(
     package_name: &str,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    declared_node_key(
-        package_name.to_owned(),
-        vec!["scalar_type".to_owned(), "text".to_owned()],
-        0,
-    )
+    builtin_scalar_type_key(package_name, BuiltinScalar::Text)
 }
 // PR #303 review, finding N7b: `empty_scope`/`root_location` used to be
 // defined twice -- once here (`check::family`'s own `checking_tests`

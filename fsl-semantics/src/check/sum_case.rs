@@ -159,9 +159,11 @@ pub fn mint_union_member_key(
     declaration: &NodeKey,
     member: &str,
 ) -> Result<NodeKey, filament_exact::InvalidNodeKey> {
-    let mut path = declaration.path();
-    path.push(filament_exact::PathSegment::Text(member.to_owned()));
-    NodeKey::new(declaration.package(), path, 0)
+    super::node_path::node_key(
+        declaration.package(),
+        super::node_path::union_member_path(declaration, member)?,
+        0,
+    )
 }
 
 /// One member of a declared union, named by a construction `U::m` or
