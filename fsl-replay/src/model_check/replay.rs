@@ -1583,6 +1583,7 @@ pub fn replay_model_trace_with_temporal_selections(
 ///
 /// [`ReplayRefusal`] when the envelope names another clause, its fairness
 /// differs, or witness re-execution refuses.
+#[implements("FR-621-AC-31", "FR-128-AC-18")]
 pub fn replay_checked_source_model_trace(
     package: &CheckedPackage,
     system: &ModelSystem<'_>,

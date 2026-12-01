@@ -17,6 +17,7 @@
 //! identity, this engine as backend and the canonical [`CLAUSE_TRANSCRIPT`].
 
 use filament_exact::Identifier;
+use ix_trace_rs::implements;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -344,6 +345,7 @@ impl<'a> ClauseSubject<'a> {
         }
     }
     /// FR-128's replay of `payload` over the same source and subject.
+    #[implements("FR-621-AC-31", "FR-128-AC-18")]
     fn replay(
         &self,
         payload: &TemporalCounterexample,
@@ -629,6 +631,7 @@ pub(super) struct WireParts<'r, 'a> {
 /// `payload`, the counterexample of the item `shape` names, with the
 /// subject's documents and `byte_provision`: the source entries on the
 /// source route, none on the package route (FR-850).
+#[implements("FR-621-AC-31", "FR-128-AC-18")]
 pub(super) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTransition>(
     parts: WireParts<'_, '_>,
     shape: ReplayShape,
@@ -673,6 +676,7 @@ pub(super) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
 }
 
 /// The same bounded envelope for byte-request and retained source replay.
+#[implements("FR-621-AC-31", "FR-128-AC-18")]
 fn replay_envelope<T: Clone + fsl_eval::simulation::SubjectTransition>(
     shape: &ReplayShape,
     payload: &TemporalCounterexample<T>,
@@ -703,6 +707,7 @@ fn replay_envelope<T: Clone + fsl_eval::simulation::SubjectTransition>(
 
 /// A complete retained declaration can replay from its immutable source;
 /// it supplies no package bytes or admitted evaluation facts.
+#[implements("FR-621-AC-31", "FR-128-AC-18")]
 fn retained_replay_envelope(
     inputs: &ReplayInputs<'_, '_>,
     shape: &ReplayShape,
