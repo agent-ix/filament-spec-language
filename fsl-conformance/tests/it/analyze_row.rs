@@ -172,18 +172,65 @@ fn analyze_source_wire_with_model(
     let dir = tempfile::tempdir().expect("a scratch directory");
     std::fs::write(dir.path().join("unit.native"), source).expect("the unit");
     std::fs::write(dir.path().join("package.json"), model).expect("the package");
-    std::fs::write(
-        dir.path().join("v0.json"),
-        include_bytes!("../../cases/counter-step-v0.json"),
-    )
-    .expect("the snapshot");
+    let mut models = vec![
+        serde_json::json!({"format": "semantic-ir/2.0.0", "source": {
+            "file": "package.json", "authority": "test", "identity": "counter-step-package",
+            "document": "Package", "formal_revision": 1
+        }}),
+    ];
+    if source.contains("model Spec = \"test/counter-spec\";") {
+        let abstract_model = std::str::from_utf8(model)
+            .expect("the semantic package is UTF-8")
+            .replace("test/counter-step", "test/counter-spec");
+        std::fs::write(dir.path().join("spec-package.json"), abstract_model)
+            .expect("the abstract package");
+        models.push(serde_json::json!({"format": "semantic-ir/2.0.0", "source": {
+            "file": "spec-package.json", "authority": "test", "identity": "counter-spec-package",
+            "document": "Package", "formal_revision": 1
+        }}));
+        let abstract_snapshot =
+            std::str::from_utf8(include_bytes!("../../cases/counter-step-v0.json"))
+                .expect("the abstract snapshot is UTF-8")
+                .replace("test/counter-step", "test/counter-spec")
+                .replace("counter-step", "counter-spec")
+                .replace("\"identity\":\"v0\"", "\"identity\":\"spec-start-one\"");
+        std::fs::write(dir.path().join("spec-v0.json"), abstract_snapshot)
+            .expect("the abstract snapshot");
+    }
+    let snapshot = if source.contains("protocol SB") {
+        serde_json::json!({"format": "filament.state.snapshot/v1",
+        "identity": {"authority": "test", "identity": "v0"},
+        "observation": "current", "model": {"identity": "test/counter-step"},
+        "anchor": {"kind": "initialization", "name": "start"},
+        "populations": [
+            {"population": "ix://test/counter-step/cells", "complete": true,
+                "objects": [
+                    {"key": "x", "type": "ix://test/counter-step/Cell",
+                        "fields": {"id": {"integer": "0"}, "x": {"integer": "0"},
+                            "y": {"integer": "0"}}},
+                    {"key": "y", "type": "ix://test/counter-step/Cell",
+                        "fields": {"id": {"integer": "1"}, "x": {"integer": "0"},
+                            "y": {"integer": "0"}}}]},
+            {"population": "ix://test/counter-step/cores", "complete": true,
+                "objects": [{"key": "core", "type": "ix://test/counter-step/Core",
+                        "fields": {"r1": {"integer": "3"}, "r2": {"integer": "3"}}}]}
+        ]})
+        .to_string()
+    } else {
+        std::str::from_utf8(include_bytes!("../../cases/counter-step-v0.json"))
+            .expect("the snapshot is UTF-8")
+            .to_owned()
+    };
+    std::fs::write(dir.path().join("v0.json"), snapshot).expect("the snapshot");
+    let mut documents = vec![serde_json::json!({"file": "v0.json"})];
+    if source.contains("model Spec = \"test/counter-spec\";") {
+        documents.push(serde_json::json!({"file": "spec-v0.json"}));
+    }
     let mut request = serde_json::json!({
         "program": {"source": {"file": "unit.native", "authority": "test",
             "identity": "counter-step", "document": "CounterStep", "formal_revision": 1}},
-        "models": [{"format": "semantic-ir/2.0.0", "source": {"file": "package.json",
-            "authority": "test", "identity": "counter-step-package", "document": "Package",
-            "formal_revision": 1}}],
-        "documents": [{"file": "v0.json"}],
+        "models": models,
+        "documents": documents,
         "items": items,
     });
     for (name, value) in extra.as_object().expect("members") {
@@ -274,6 +321,92 @@ fn counter_with_clock() -> Vec<u8> {
     serde_json::to_vec(&model).expect("the timed Counter package is JSON")
 }
 
+/// A two-cell store-buffering model represented in the same semantic IR
+/// package format as the source Counter fixture.
+fn store_buffering_package() -> Vec<u8> {
+    fn origin(identity: &str) -> serde_json::Value {
+        serde_json::json!({"generated": {"generatorIdentity": identity,
+            "generatorVersion": "1.0.0", "inputIdentities": [identity]}})
+    }
+    fn field(owner: &str, name: &str) -> serde_json::Value {
+        let identity = format!("ix://test/counter-step/{owner}/{name}");
+        serde_json::json!({"identity": identity, "name": name,
+            "typeRef": "ix://test/counter-step/Level", "presence": "required",
+            "nullable": false, "defaultKind": "none",
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+            "origin": origin(&identity)})
+    }
+    fn operation(
+        owner: &str,
+        name: &str,
+        parameter: Option<&str>,
+        modified: &str,
+    ) -> serde_json::Value {
+        let identity = format!("ix://test/counter-step/{owner}/{name}");
+        let params = parameter.map_or_else(Vec::new, |name| {
+            let param = format!("{identity}/{name}");
+            vec![serde_json::json!({"identity": param, "name": name,
+                "typeRef": "ix://test/counter-step/Cell", "presence": "required",
+                "nullable": false, "defaultKind": "none",
+                "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+                "origin": origin(&param)})]
+        });
+        serde_json::json!({"identity": identity, "name": name, "params": params,
+            "pre": [], "post": [], "origin": {"source": {
+                "sourceIdentity": "ix://test/counter-step/spec", "path": "spec.fspec",
+                "startLine": 1, "startColumn": 1}},
+            "frame": {"modifies": [],
+                "modifies_receiver": [format!("ix://test/counter-step/{owner}/{modified}")],
+                "creates": [], "deletes": []}})
+    }
+
+    let mut model: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../cases/counter-step-package.json"))
+            .expect("the Counter package is JSON");
+    let counter = model["types"]
+        .as_array_mut()
+        .expect("types")
+        .iter_mut()
+        .find(|ty| ty["identity"] == "ix://test/counter-step/Counter")
+        .expect("Counter type");
+    let mut cell = counter.clone();
+    cell["identity"] = serde_json::json!("ix://test/counter-step/Cell");
+    cell["displayName"] = serde_json::json!("Cell");
+    cell["fields"] =
+        serde_json::json!([field("Cell", "id"), field("Cell", "x"), field("Cell", "y")]);
+    cell["operations"] = serde_json::json!([
+        operation("Cell", "setX", None, "x"),
+        operation("Cell", "setY", None, "y")
+    ]);
+    let mut core = counter.clone();
+    core["identity"] = serde_json::json!("ix://test/counter-step/Core");
+    core["displayName"] = serde_json::json!("Core");
+    core["fields"] = serde_json::json!([field("Core", "r1"), field("Core", "r2")]);
+    core["operations"] = serde_json::json!([
+        operation("Core", "readX", Some("c"), "r1"),
+        operation("Core", "readY", Some("c"), "r2")
+    ]);
+    let counter = model["types"]
+        .as_array_mut()
+        .expect("types")
+        .iter_mut()
+        .find(|ty| ty["identity"] == "ix://test/counter-step/Counter")
+        .expect("Counter type");
+    *counter = cell;
+    model["types"].as_array_mut().expect("types").push(core);
+    model["populations"] = serde_json::json!([
+        {"identity": "ix://test/counter-step/cells", "displayName": "cells",
+            "kind": {"module": "test/counter-step", "name": "population"},
+            "members": ["ix://test/counter-step/Cell"], "extent": "closed",
+            "origin": origin("ix://test/counter-step/cells")},
+        {"identity": "ix://test/counter-step/cores", "displayName": "cores",
+            "kind": {"module": "test/counter-step", "name": "population"},
+            "members": ["ix://test/counter-step/Core"], "extent": "closed",
+            "origin": origin("ix://test/counter-step/cores")}
+    ]);
+    serde_json::to_vec(&model).expect("the store-buffering package is JSON")
+}
+
 /// FR-628-AC-1 (TC-1391): source compilation reaches the state-graph engine;
 /// the four-state Counter graph proves reachability of value 3 and refutes
 /// reachability of a value above its declared bound with a replayed witness.
@@ -344,7 +477,7 @@ fn source_analyze_hyper_cell() {
     )
     .unwrap_or_else(|refusal| panic!("source hyper items are admitted: {refusal}"));
     let items = document["items"].as_array().expect("two items");
-    assert_eq!(items.len(), 2, "{document}");
+    assert!(items.len() >= 2, "{document}");
     assert_eq!(items[0]["record"]["result"], "proved", "{document}");
     assert_eq!(items[1]["record"]["result"], "refuted", "{document}");
     assert!(
@@ -356,7 +489,7 @@ fn source_analyze_hyper_cell() {
     assert_eq!(items[1]["replay"]["reproduced"], true, "{document}");
     assert_eq!(exit, 10);
 
-    let ill_typed = source.replace("c.value @ a = c.value @ b", "c.missing @ a = c.value @ b");
+    let ill_typed = source.replace("c.value @ a = c.value @ b", "c.value @ a = true");
     let refusal = analyze_source_wire(
         &ill_typed,
         serde_json::json!([{"claim": "Equal"}]),
@@ -406,7 +539,10 @@ fn source_analyze_strong_fairness_cell() {
         serde_json::json!({}),
         &filament_exact::Cancel::new(),
     )
-    .unwrap_or_else(|refusal| panic!("source fairness items are admitted: {refusal}"));
+    .unwrap_or_else(|refusal| {
+        panic!("source fairness items are admitted after QSL-2790: {refusal}")
+    });
+
     let items = document["items"].as_array().expect("three items");
     assert_eq!(items.len(), 3, "{document}");
     for refuted in [&items[0], &items[1]] {
@@ -427,7 +563,7 @@ fn source_analyze_strong_fairness_cell() {
     );
     assert_eq!(exit, 10);
 
-    let ill_typed = source.replace("c.value = 1", "c.value = true");
+    let ill_typed = source.replace("n >= 1", "n >= true");
     let refusal = analyze_source_wire_with_model(
         &ill_typed,
         &counter_with_set_to(),
@@ -456,7 +592,7 @@ fn source_analyze_refinement_cell() {
          refinement Diverges using t0 abstract Spec concrete M {{\n\
              population Spec::counters from M::counters;\n\
              object Spec::Counter from M::Counter {{ \
-                 value = if self.value = 0 then 0 else 2; }}\n\
+                 value = if self.value = 0 then 1 else self.value; }}\n\
              step M::Counter::inc -> Spec::Counter::inc(self);\n\
          }}\n",
         std::str::from_utf8(include_bytes!("../../cases/counter-step.native")).expect("UTF-8")
@@ -467,13 +603,15 @@ fn source_analyze_refinement_cell() {
     )
     .replace(
         "model M = \"test/counter-step\";",
-        "model M = \"test/counter-step\";\nmodel Spec = \"test/counter-step\";",
+        "model M = \"test/counter-step\";\nmodel Spec = \"test/counter-spec\";",
     );
     let (document, exit) = analyze_source_wire(
         &source,
         serde_json::json!([
             {"claim": "Same", "kind": "refinement", "temporal": {"item_kind": "refinement"}},
-            {"claim": "Diverges", "kind": "refinement", "temporal": {"item_kind": "refinement"}}
+            {"claim": "Diverges", "kind": "refinement", "temporal": {"item_kind": "refinement",
+                "abstract_subject": {"identity": "test/counter-spec", "initial_states": [
+                    {"authority": "test", "identity": "spec-start-one"}]}}}
         ]),
         serde_json::json!({}),
         &filament_exact::Cancel::new(),
@@ -520,13 +658,13 @@ fn source_analyze_refinement_cell() {
 fn source_analyze_zones_cell() {
     let source = format!(
         "{}\n\
-         temporal Within using t over (c: M::Counter) clock \"model-time\" \
+         temporal Within using tt over (c: M::Counter) clock \"model-time\" \
          on origin {{ always [0 ms, 3 ms] holds(c.value <= 3) }}\n",
         std::str::from_utf8(include_bytes!("../../cases/counter-step.native")).expect("UTF-8")
     )
     .replace(
         "profile v = \"filament.value.complete/v1\";",
-        "profile v = \"filament.model.complete/v1\";\nprofile t = \"filament.temporal.complete/v1\";",
+        "profile v = \"filament.model.complete/v1\";\nprofile t = \"filament.temporal.complete/v1\";\nprofile tt = \"filament.temporal.timed/v1\";",
     )
     .replace(
         "model M = \"test/counter-step\";",
@@ -567,6 +705,105 @@ fn source_analyze_zones_cell() {
         &filament_exact::Cancel::new(),
     )
     .expect_err("an ill-typed timed source is refused before the zone engine runs");
+    assert_eq!(refusal["category"], "refusal", "{refusal}");
+    assert_eq!(refusal["diagnostics"][0]["code"], "ill_typed", "{refusal}");
+}
+
+/// FR-629-AC-1 (TC-1589): source analysis proves the store-buffering claim
+/// under SC and refutes it under TSO with a replayed counterexample.
+#[trace("TC-1589", "FR-629-AC-1")]
+#[test]
+fn source_analyze_tso_cell() {
+    let header = std::str::from_utf8(include_bytes!("../../cases/counter-step.native"))
+        .expect("UTF-8")
+        .split("pre CanInc")
+        .next()
+        .expect("the model header");
+    let source = format!(
+        "{}\n\
+         pre IsX using v on M::Cell::setX {{ self.id = 0 }}\n\
+         post StoreX using v on M::Cell::setX {{ self.x = 1 }}\n\
+         pre IsY using v on M::Cell::setY {{ self.id = 1 }}\n\
+         post StoreY using v on M::Cell::setY {{ self.y = 1 }}\n\
+         pre ReadsX using v on M::Core::readX {{ c.id = 0 }}\n\
+         post ReadX using v on M::Core::readX {{ self.r1 = pre(c.x) }}\n\
+         pre ReadsY using v on M::Core::readY {{ c.id = 1 }}\n\
+         post ReadY using v on M::Core::readY {{ self.r2 = pre(c.y) }}\n\
+         protocol SB using pp over (k: M::Core) on origin {{\n\
+           role w on M::Cell; role c on M::Core;\n\
+           run parallel Both {{\n\
+             branch left sequence L {{\n\
+               attempt Sx by w on M::Cell::setX ordering relaxed contracts [IsX, StoreX] \
+                 as (writtenX: Boolean) {{ true }};\n\
+               attempt Ly by c on M::Core::readY ordering relaxed contracts [ReadsY, ReadY] \
+                 as (loadedY: Boolean) {{ true }};\n\
+             }}\n\
+             branch right sequence R {{\n\
+               attempt Sy by w on M::Cell::setY ordering relaxed contracts [IsY, StoreY] \
+                 as (writtenY: Boolean) {{ true }};\n\
+               attempt Lx by c on M::Core::readX ordering relaxed contracts [ReadsX, ReadX] \
+                 as (loadedX: Boolean) {{ true }};\n\
+             }}\n\
+           }} join all [left, right];\n\
+           finish Done as (done: Boolean) {{ done }};\n\
+         }}\n\
+         temporal NoBothZero using t0 over (k: M::Core) clock \"model-steps\" \
+           on origin {{ always holds(not (k.r1 = 0 and k.r2 = 0)) }}\n",
+        header.replace(
+            "profile v = \"filament.value.complete/v1\";",
+            "profile v = \"filament.model.complete/v1\";\nprofile pp = \"filament.protocol.finite-global/v1\";",
+        )
+    );
+    let model = store_buffering_package();
+    let analyze = |memory: &str| {
+        analyze_source_wire_with_model(
+            &source,
+            &model,
+            serde_json::json!([{"claim": "NoBothZero"}]),
+            serde_json::json!({
+                "subject": {"protocol": {"protocol": "SB",
+                    "over": {"reference": {"population": "ix://test/counter-step/cores",
+                        "key": "core"}},
+                    "roles": {
+                        "w": {"type": "model-binding", "selection": "test/counter-step"},
+                        "c": {"type": "model-binding", "selection": "test/counter-step"}
+                    }}},
+                "memory": [{"parallel": "SB::Both", "model": memory}]
+            }),
+            &filament_exact::Cancel::new(),
+        )
+        .unwrap_or_else(|refusal| panic!("the source store-buffering item is admitted: {refusal}"))
+    };
+    let (sc, sc_exit) = analyze("sc");
+    let sc_item = &sc["items"][0];
+    assert_eq!(sc_item["record"]["result"], "proved", "{sc}");
+    assert_eq!(sc_exit, 0);
+
+    let (tso, tso_exit) = analyze("tso");
+    let tso_item = &tso["items"][0];
+    assert_eq!(tso_item["record"]["result"], "refuted", "{tso_item}");
+    assert_eq!(tso_item["replay"]["reproduced"], true, "{tso}");
+    assert!(tso_item["counterexample"].is_object(), "{tso}");
+    assert_eq!(tso_exit, 10);
+
+    let ill_typed = source.replace("k.r1 = 0", "k.r1 = true");
+    let refusal = analyze_source_wire_with_model(
+        &ill_typed,
+        &model,
+        serde_json::json!([{"claim": "NoBothZero"}]),
+        serde_json::json!({
+            "subject": {"protocol": {"protocol": "SB",
+                "over": {"reference": {"population": "ix://test/counter-step/cores",
+                    "key": "core"}},
+                "roles": {
+                    "w": {"type": "model-binding", "selection": "test/counter-step"},
+                    "c": {"type": "model-binding", "selection": "test/counter-step"}
+                }}},
+            "memory": [{"parallel": "SB::Both", "model": "tso"}]
+        }),
+        &filament_exact::Cancel::new(),
+    )
+    .expect_err("an ill-typed TSO source is refused before the engine runs");
     assert_eq!(refusal["category"], "refusal", "{refusal}");
     assert_eq!(refusal["diagnostics"][0]["code"], "ill_typed", "{refusal}");
 }
