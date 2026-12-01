@@ -206,9 +206,9 @@ location when present and `None` where the bytes carry none (FR-531 "What the
 bytes do not carry"). Atomic enum-value bodies carry no function-body term
 row under FSpec FR-322, so this rule supplies no invented body origin.
 
-Model runtime preparation on the checked-source and admitted-package routes
-SHALL retain the genuine normalized model owners produced at that runtime's
-original normalization boundary, including their effective views, declaration
+The model runtime SHALL retain the genuine normalized model owners produced
+at its original normalization boundary on the checked-source and
+admitted-package routes, including their effective views, declaration
 identities, reverse lookup, implicit source-package and clock declaration
 data, original normalization limits and cumulative meters.
 
