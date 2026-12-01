@@ -1027,3 +1027,92 @@ mod tests {
         }
     }
 }
+
+impl LawCell {
+    // Methods for the existing independent LawCell owner.
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    pub(super) fn fork(&self, budget: &mut Budget<'_>) -> Result<Self, Error> {
+        budget.matrix(self.relation.dim())?;
+        budget.retain(
+            self.proposals
+                .len()
+                .saturating_add(self.original_tie.len())
+                .saturating_mul(std::mem::size_of::<usize>()),
+        )?;
+        Ok(self.clone())
+    }
+
+    /// Authenticate the actual model corner image. A saturated free COMMIT
+    /// coordinate is normalized to zero and does not erase accumulated virtual
+    /// elapsed: the finite controller supplies that count before physical wait.
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+    pub(super) fn operation_corners(
+        &self,
+        ages: &[Age],
+        live_slots: &[usize],
+        before: &[u64],
+        after: &[u64],
+        target: &[ClockPlace],
+        deadline: bool,
+        budget: &mut Budget<'_>,
+    ) -> Result<bool, Error> {
+        if before.len() != live_slots.len()
+            || after.len() != live_slots.len().saturating_add(1)
+            || target.len() != after.len()
+        {
+            return Err(unavailable());
+        }
+        let Some(mut closed) = self.close_lawful(budget)? else {
+            return Ok(false);
+        };
+        for (index, (slot, coordinate)) in live_slots.iter().zip(before).enumerate() {
+            if let Age::Origin(origin) = ages.get(*slot).ok_or_else(unavailable)? {
+                let value = Integer::from(self.shift).sub(&Integer::from(*coordinate));
+                budget.integer(&value)?;
+                budget.matrix(closed.relation.dim())?;
+                closed
+                    .relation
+                    .constrain(*origin, 0, &value, false)
+                    .map_err(zone_error)?;
+                budget.matrix(closed.relation.dim())?;
+                closed
+                    .relation
+                    .constrain(0, *origin, &value.neg(), false)
+                    .map_err(zone_error)?;
+                if target[index] != ClockPlace::Saturated {
+                    let image = Integer::from(after[index]);
+                    budget.matrix(closed.relation.dim())?;
+                    closed
+                        .relation
+                        .constrain(self.winner, *origin, &image, false)
+                        .map_err(zone_error)?;
+                    budget.matrix(closed.relation.dim())?;
+                    closed
+                        .relation
+                        .constrain(*origin, self.winner, &image.neg(), false)
+                        .map_err(zone_error)?;
+                }
+            } else if !matches!(ages.get(*slot), Some(Age::Above(_)))
+                || target[index] != ClockPlace::Saturated
+            {
+                return Err(unavailable());
+            }
+        }
+        if deadline || target.last() != Some(&ClockPlace::Saturated) {
+            let value = Integer::from(self.shift)
+                .add(&Integer::from(*after.last().ok_or_else(unavailable)?));
+            budget.integer(&value)?;
+            budget.matrix(closed.relation.dim())?;
+            closed
+                .relation
+                .constrain(self.winner, 0, &value, false)
+                .map_err(zone_error)?;
+            budget.matrix(closed.relation.dim())?;
+            closed
+                .relation
+                .constrain(0, self.winner, &value.neg(), false)
+                .map_err(zone_error)?;
+        }
+        Ok(!closed.relation.is_empty())
+    }
+}

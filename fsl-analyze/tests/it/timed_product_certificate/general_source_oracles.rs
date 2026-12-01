@@ -186,6 +186,34 @@ fn assert_same_discrete(system: &ModelSystem<'_>, left: &TimedState, right: &Tim
     assert_eq!(key(left), key(right));
 }
 
+/// Use exactly the analyzed request's document and scalar ceilings. The
+/// legacy tiny-codec fixture's independent default meter is not this source.
+fn general_check(
+    world: &World,
+    name: &str,
+    proof: &Value,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let original = request(world, name);
+    let identity = claim_identity(original.claim).expect("original claim identity");
+    world.checker().check_document(
+        world.package.graph().probabilistic_model().claims(),
+        &identity,
+        &serde_json::to_vec(proof).expect("candidate bytes"),
+        fsl_replay::ProbabilityDocumentLimits::for_exact(
+            &original.limits,
+            original.subject.simulation.meter,
+        ),
+        &Cancel::new(),
+    )
+}
+
+fn general_accepted(world: &World, name: &str, proof: &Value) -> bool {
+    matches!(
+        general_check(world, name, proof),
+        Ok(ExactProbabilityCertificateCheck::Accepted(_))
+    )
+}
+
 fn general_proof(world: &World, name: &str, expected: &Rational) -> Value {
     // S1-S3, the initial model and the independent checker subject must all
     // admit before a missing numerical route can be the intended failure.
@@ -198,7 +226,7 @@ fn general_proof(world: &World, name: &str, expected: &Rational) -> Value {
     let proof = document(&record);
     assert_general_metadata(&proof);
     assert!(
-        accepted(world, name, &proof),
+        general_accepted(world, name, &proof),
         "independent original-source replay"
     );
     proof
@@ -262,7 +290,7 @@ fn general_refutation_with_initial_key(
     // ThresholdMissed is distinct from an Accepted proof of that false claim.
     assert!(
         matches!(
-            check(world, name, &proof),
+            general_check(world, name, &proof),
             Ok(ExactProbabilityCertificateCheck::Rejected(
                 fsl_replay::ProbabilityCertificateRejection {
                     rule: ProbabilityCertificateRule::ThresholdMissed,
@@ -277,7 +305,7 @@ fn general_refutation_with_initial_key(
 
 fn numerically_checked(world: &World, name: &str, proof: &Value) -> bool {
     matches!(
-        check(world, name, proof),
+        general_check(world, name, proof),
         Ok(ExactProbabilityCertificateCheck::Accepted(_))
             | Ok(ExactProbabilityCertificateCheck::Rejected(
                 fsl_replay::ProbabilityCertificateRejection {
@@ -421,9 +449,9 @@ fn fresh_grid_general_certifies_two_thirds_on_full_lcd_two() {
         rejects_changed_bound(&world, name, &proof);
         let mut altered = proof.clone();
         altered["objective"]["timed"]["scale"] = json!("1");
-        assert!(!accepted(&world, name, &altered));
+        assert!(!general_accepted(&world, name, &altered));
         assert!(
-            !accepted(&fresh_grid("4000 us"), name, &proof),
+            !general_accepted(&fresh_grid("4000 us"), name, &proof),
             "Fresh constants are original-source evidence"
         );
     }

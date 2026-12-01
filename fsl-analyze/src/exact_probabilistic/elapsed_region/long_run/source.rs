@@ -36,6 +36,12 @@ use super::Geometry;
 #[path = "source/key.rs"]
 mod key;
 
+#[path = "source/law_cell.rs"]
+mod law_cell;
+
+#[path = "source/planner.rs"]
+mod planner;
+
 /// A physical source frame and its complete declared General stage.
 pub(super) struct Position {
     pub(super) model: Rc<ModelSimState>,
@@ -47,22 +53,51 @@ pub(super) struct Position {
 }
 
 /// The whole source graph, before accepting-component or numerical reduction.
-pub(super) struct Source {
-    pub(super) product: ProbProduct,
+pub(crate) struct Source {
+    pub(crate) product: ProbProduct,
     pub(super) positions: Vec<Position>,
     /// One full scheduled identity per current physical enabledness label.
     pub(super) enabled: Vec<Vec<ModelTransition>>,
     /// Actual post/qualified-idle observations only, indexed by product edge.
     pub(super) observations: BTreeSet<usize>,
     /// Source dead ends, awaiting original physical continuation classification.
-    pub(super) dead: Vec<ProbStateId>,
+    pub(crate) dead: Vec<ProbStateId>,
 }
 
 impl Source {
+    pub(crate) fn model_at(&self, state: ProbStateId) -> Option<&ModelSimState> {
+        self.positions
+            .get(state.index())
+            .map(|position| position.model.as_ref())
+    }
+
+    pub(crate) fn schedule_for(
+        &self,
+        state: ProbStateId,
+        choice: &ProductAction,
+    ) -> Option<&Schedule> {
+        let mut selected = None;
+        for edge in self.product.edges.iter().filter(|edge| {
+            edge.from == state
+                && super::super::super::super::unbounded::same_action(&edge.choice, choice)
+                && edge.probability > zero()
+        }) {
+            let GeneralLongRunControl::Operation { identity, .. } =
+                &self.positions.get(edge.to.index())?.control
+            else {
+                return None;
+            };
+            if selected.is_some_and(|previous| previous != identity.as_ref()) {
+                return None;
+            }
+            selected = Some(identity.as_ref());
+        }
+        selected
+    }
     /// Original enabledness is read before component restriction. An actual
     /// post fires its full selected identity; draw and dispatch markers do not.
     #[implements("FR-924-AC-10", "FR-204-AC-45", "FSpec-FR-725-AC-16")]
-    pub(super) fn accepting_components(
+    pub(crate) fn accepting_components(
         &self,
         meter: &mut filament_exact::Meter,
         cancel: &Cancel,
@@ -181,7 +216,7 @@ impl Source {
 }
 
 #[derive(Debug)]
-pub(super) enum Error {
+pub(crate) enum Error {
     Document(ProbabilityDocumentError),
     Timed(TimedStop),
     Product(ProductRefusal),
@@ -362,13 +397,6 @@ where
             .clone())
     }
 
-    #[implements("FR-196-AC-29", "FR-204-AC-45")]
-    fn physical(&mut self, at: usize) -> Result<TimedState, Error> {
-        let model = Rc::clone(&self.source.positions[at].model);
-        let geometry = self.cloned_geometry(at)?;
-        self.representative_of(&model, &geometry)
-    }
-
     #[implements("FR-196-AC-30", "FSpec-FR-725-AC-16")]
     fn read(&mut self, state: &TimedState) -> Result<bool, Error> {
         self.work(1)?;
@@ -503,7 +531,6 @@ where
         Ok(())
     }
 
-    #[implements("FR-196-AC-30")]
     fn expand_free(&mut self, at: usize) -> Result<(), Error> {
         let laws = self.laws(at)?;
         self.enabled(at, &laws)?;
@@ -531,7 +558,7 @@ where
                     None,
                 )?;
             }
-            for law in laws {
+            for tie in self.complete_free_ties(at)? {
                 let geometry = self.cloned_geometry(at)?;
                 let ready = self.ready_reference(at)?;
                 let held = self.source.positions[at].control.held();
@@ -542,10 +569,10 @@ where
                         held,
                         ready,
                         given: Vec::new(),
-                        tie: vec![law.schedule],
+                        tie,
                     },
                     tail: DigitalTail::Running,
-                    selected: Some(law.selected),
+                    selected: None,
                     pending: None,
                 };
                 self.post_action(at, target, zero(), false, None)?;
@@ -556,64 +583,67 @@ where
         self.free_waits(at)
     }
 
-    #[implements("FR-196-AC-25", "FR-204-AC-43")]
     fn expand_fire(&mut self, at: usize) -> Result<(), Error> {
-        let selected = self.selected(at)?;
         let laws = self.laws(at)?;
         self.enabled(at, &laws)?;
-        let mut law = laws
-            .into_iter()
-            .find(|law| law.selected == selected)
-            .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
-        for draw in std::mem::take(&mut law.draws) {
-            let geometry = self.cloned_geometry(at)?;
-            let physical_pre = self.key_at(at)?;
-            let identity = Schedule::read_canonical_with_budget(
-                law.schedule.as_bytes(),
-                IdentityLimits::default(),
-                &mut self.admission,
-                self.cancel,
-            )
-            .map_err(|error| Error::Document(self.admission.refusal(error)))?;
-            let pending = self
-                .system
-                .pending_transition_key_bytes_with_budget(
-                    &selected,
-                    &draw.random,
+        let (fire, remaining) = self.due(at)?;
+        for due in &remaining {
+            let Some(law) = laws.iter().find(|law| &law.schedule == due) else {
+                self.skip_due(at, &fire, &remaining, due)?;
+                continue;
+            };
+            for draw in &law.draws {
+                let geometry = self.cloned_geometry(at)?;
+                let physical_pre = self.key_at(at)?;
+                let identity = Schedule::read_canonical_with_budget(
+                    law.schedule.as_bytes(),
                     IdentityLimits::default(),
                     &mut self.admission,
                     self.cancel,
                 )
                 .map_err(|error| Error::Document(self.admission.refusal(error)))?;
-            self.reserve(selected.retained_bytes())?;
-            let target = Position {
-                model: Rc::clone(&self.source.positions[at].model),
-                geometry,
-                control: GeneralLongRunControl::Operation {
-                    held: self.source.positions[at].control.held(),
-                    physical_pre,
-                    identity: Box::new(identity),
-                },
-                tail: DigitalTail::Running,
-                selected: Some(selected.clone()),
-                pending: Some((draw.random.clone(), pending)),
-            };
-            let choice = ProductAction::Identity(self.identity(&law)?);
-            self.edge(
-                at,
-                target,
-                choice,
-                draw.probability,
-                zero(),
-                false,
-                None,
-                Some(draw.random),
-            )?;
+                let pending = self
+                    .system
+                    .pending_transition_key_bytes_with_budget(
+                        &law.selected,
+                        &draw.random,
+                        IdentityLimits::default(),
+                        &mut self.admission,
+                        self.cancel,
+                    )
+                    .map_err(|error| Error::Document(self.admission.refusal(error)))?;
+                self.reserve(
+                    law.selected.retained_bytes()
+                        + 2 * draw.random.iter().map(Value::retained_bytes).sum::<usize>(),
+                )?;
+                let target = Position {
+                    model: Rc::clone(&self.source.positions[at].model),
+                    geometry,
+                    control: GeneralLongRunControl::Operation {
+                        held: self.source.positions[at].control.held(),
+                        physical_pre,
+                        identity: Box::new(identity),
+                    },
+                    tail: DigitalTail::Running,
+                    selected: Some(law.selected.clone()),
+                    pending: Some((draw.random.clone(), pending)),
+                };
+                let choice = ProductAction::Identity(self.identity(law)?);
+                self.edge(
+                    at,
+                    target,
+                    choice,
+                    draw.probability.clone(),
+                    zero(),
+                    false,
+                    None,
+                    Some(draw.random.clone()),
+                )?;
+            }
         }
         Ok(())
     }
 
-    #[implements("FR-196-AC-25", "FR-204-AC-43")]
     fn expand_operation(&mut self, at: usize) -> Result<(), Error> {
         let selected = self.selected(at)?;
         let pending_length = self.source.positions[at]
@@ -649,7 +679,27 @@ where
             if pending != expected {
                 continue;
             }
-            for post in draw.posts {
+            let (fire, mut remaining) = self.due(at)?;
+            remaining.retain(|schedule| schedule != &law.schedule);
+            for mut post in draw.posts {
+                if remaining.is_empty() {
+                    self.finish_plan(&mut post)?;
+                } else {
+                    self.reserve(
+                        fire.as_bytes().len()
+                            + remaining
+                                .iter()
+                                .map(|schedule| {
+                                    std::mem::size_of::<Schedule>() + schedule.as_bytes().len()
+                                })
+                                .sum::<usize>(),
+                    )?;
+                    post.control = GeneralLongRunControl::Tied {
+                        held: post.control.held(),
+                        fire: fire.clone(),
+                        remaining: remaining.clone(),
+                    };
+                }
                 let identity = self.identity(&law)?;
                 self.post_action(at, post, zero(), true, Some(identity))?;
             }
@@ -668,9 +718,15 @@ where
 {
     #[implements("FR-196-AC-25", "FR-204-AC-43")]
     fn laws(&mut self, at: usize) -> Result<Vec<Law>, Error> {
+        let model = Rc::clone(&self.source.positions[at].model);
+        let geometry = self.cloned_geometry(at)?;
+        self.laws_in(&model, &geometry)
+    }
+
+    fn laws_in(&mut self, model: &ModelSimState, geometry: &Geometry) -> Result<Vec<Law>, Error> {
         use super::super::super::super::reset_long_run::{data_prefix, selected_draw};
         self.work(1)?;
-        let physical = self.physical(at)?;
+        let physical = self.representative_of(model, geometry)?;
         let expansion = self.timed.guarded_expansion(physical.discrete())?;
         if let Some(finding) = expansion.undefined {
             return Err(Error::Timed(self.timed.undefined_stop(finding)));
@@ -755,10 +811,24 @@ where
                         }) {
                             continue;
                         }
-                        let geometry = self.source.positions[at]
-                            .geometry
-                            .post(self.timed, step, self.caps, self.scale, &mut self.admission)?
-                            .ok_or(ProbabilityDocumentError::MalformedMember("clocks"))?;
+                        let geometry = if geometry.region.caps().len() > geometry.live.len() {
+                            geometry.post_committed(
+                                self.timed,
+                                step,
+                                self.caps,
+                                self.scale,
+                                &mut self.admission,
+                            )?
+                        } else {
+                            geometry.post(
+                                self.timed,
+                                step,
+                                self.caps,
+                                self.scale,
+                                &mut self.admission,
+                            )?
+                        }
+                        .ok_or(ProbabilityDocumentError::MalformedMember("clocks"))?;
                         let post = self.representative_of(step.post(), &geometry)?;
                         if self.timed.broken_invariant(&post)?.is_some() {
                             continue;
@@ -1227,11 +1297,11 @@ where
         match &builder.source.positions[at].control {
             GeneralLongRunControl::Ready { .. } => builder.expand_ready(at)?,
             GeneralLongRunControl::Free { .. } => builder.expand_free(at)?,
-            GeneralLongRunControl::Fire { .. } => builder.expand_fire(at)?,
+            GeneralLongRunControl::Fire { .. } | GeneralLongRunControl::Tied { .. } => {
+                builder.expand_fire(at)?
+            }
             GeneralLongRunControl::Operation { .. } => builder.expand_operation(at)?,
-            GeneralLongRunControl::Given { .. }
-            | GeneralLongRunControl::Wait { .. }
-            | GeneralLongRunControl::Tied { .. } => {
+            GeneralLongRunControl::Given { .. } | GeneralLongRunControl::Wait { .. } => {
                 return Err(ProbabilityDocumentError::MalformedMember("state").into());
             }
         }
@@ -1244,7 +1314,7 @@ where
 
 /// Construct keys from the original source owners without JSON staging.
 #[implements("FR-196-AC-28", "FR-196-AC-30", "FR-204-AC-45")]
-pub(super) fn every_free_native<'b, 's, 'm, 'a>(
+pub(crate) fn every_free_native<'b, 's, 'm, 'a>(
     system: &'s ModelSystem<'m>,
     timed: &'b TimedSystem<'s, 'm>,
     claim: &'b CheckedProbabilisticClaim,
@@ -1458,6 +1528,174 @@ mod tests {
             assert_eq!(
                 solution.values[initial.index()],
                 crate::exact_probabilistic::unbounded::ExtRational::Finite(zero())
+            );
+        }
+    }
+
+    fn planner_source(operations: &[(&str, &str)]) -> Source {
+        let names = operations
+            .iter()
+            .map(|(name, _)| (*name, &[][..]))
+            .collect::<Vec<_>>();
+        let package = crate::timed_world::document(&["x"], &names);
+        let mut body = crate::timed_world::DENSE.to_owned();
+        for (name, guard) in operations {
+            body.push_str(&format!("\npre P_{name} using v on M::Call::{name} {{ {guard} }}\npost Q_{name} using v on M::Call::{name} {{ true }}\n"));
+        }
+        body.push_str("probabilistic Q using inf on M over (c: M::Call) under every scheduler on origin { long_run_fraction holds(c.x <= 1 ms) weighted by delay <= rational(1,2) }\n");
+        let world = crate::timed_world::world(
+            &package,
+            "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
+            &body,
+        );
+        let system = world.system();
+        let timed = TimedSystem::new(&system, "M").expect("native timed source");
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Q")
+            .unwrap();
+        let reference = world.reference("c");
+        let instance = system
+            .claim_bindings(&claim.over.as_ref().unwrap().value_type)
+            .unwrap()
+            .into_instances()
+            .pop()
+            .unwrap();
+        let cancel = Cancel::new();
+        let accounting = system.meter_limits();
+        let limits = ProbabilityDocumentLimits {
+            bytes: 1 << 24,
+            storage_bytes: 1 << 30,
+            states: 4096,
+            edges: 65_536,
+            scalar_bits: 4096,
+            accounting,
+        };
+        let mut meter = filament_exact::Meter::new(accounting).with_cancel(cancel.clone());
+        let mut storage = 0;
+        let mut admission =
+            ProbabilityKeyAdmission::new(&mut meter, &mut storage, limits.storage_bytes, &cancel);
+        let grid = super::super::grid::derive(
+            &timed,
+            claim,
+            &fsl_replay::ExactProbLimits::default(),
+            &cancel,
+            &mut admission,
+        )
+        .expect("native source grid");
+        every_free_native(
+            &system,
+            &timed,
+            claim,
+            Some(instance),
+            Some(&reference),
+            &grid.caps,
+            grid.scale,
+            limits,
+            &cancel,
+            admission,
+        )
+        .expect("whole original free source")
+    }
+
+    #[trace("FR-196-AC-29")]
+    #[test]
+    fn general_free_planner_cannot_drop_a_loser_whose_window_expired() {
+        let source = planner_source(&[("early", "self.x = 1 ms"), ("late", "self.x = 2 ms")]);
+        let initial = source.product.initial[0].2;
+        let ready = source.product.states[initial.index()]
+            .certificate_state
+            .as_ref()
+            .unwrap();
+        let fires = source
+            .positions
+            .iter()
+            .filter(|position| {
+                matches!(&position.control,
+            GeneralLongRunControl::Fire { ready: original, .. } if original == ready)
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            !fires.is_empty(),
+            "the earlier complete race remains available"
+        );
+        assert!(
+            fires
+                .iter()
+                .all(|position| position.geometry.region.places()[0]
+                    == fsl_replay::ClockPlace::Integer(1)),
+            "late cannot win an original race whose mandatory early proposal is at 1"
+        );
+    }
+
+    #[trace("FR-196-AC-25", "FR-196-AC-29")]
+    #[test]
+    fn general_free_planner_keeps_forced_ties_and_each_original_order() {
+        let source = planner_source(&[("a", "self.x = 1 ms"), ("b", "self.x = 1 ms")]);
+        let initial = source.product.initial[0].2;
+        let ready = source.product.states[initial.index()]
+            .certificate_state
+            .as_ref()
+            .unwrap();
+        let fires = source
+            .positions
+            .iter()
+            .enumerate()
+            .filter(|(_, position)| {
+                matches!(&position.control,
+            GeneralLongRunControl::Fire { ready: original, .. } if original == ready)
+            })
+            .collect::<Vec<_>>();
+        assert!(!fires.is_empty(), "the forced original tie is feasible");
+        for (at, position) in fires {
+            let GeneralLongRunControl::Fire { tie, .. } = &position.control else {
+                unreachable!()
+            };
+            assert_eq!(
+                tie.len(),
+                2,
+                "neither singleton is a full proposal assignment"
+            );
+            let choices = source
+                .product
+                .outgoing(ProbStateId(at))
+                .iter()
+                .filter(|edge| matches!(edge.choice, ProductAction::Identity(_)))
+                .count();
+            assert_eq!(
+                choices, 2,
+                "Every retains both choices of first tied identity"
+            );
+        }
+        let tied = source
+            .positions
+            .iter()
+            .enumerate()
+            .filter(|(_, position)| matches!(position.control, GeneralLongRunControl::Tied { .. }))
+            .collect::<Vec<_>>();
+        assert!(
+            !tied.is_empty(),
+            "the second still-enabled identity stays due after the first actual post"
+        );
+        for (at, position) in tied {
+            let GeneralLongRunControl::Tied { remaining, .. } = &position.control else {
+                unreachable!()
+            };
+            assert_eq!(remaining.len(), 1);
+            assert_eq!(
+                position.geometry.region.caps().len(),
+                position.geometry.live.len() + 1,
+                "the same COMMIT survives the first physical operation"
+            );
+            assert!(
+                source
+                    .product
+                    .outgoing(ProbStateId(at))
+                    .iter()
+                    .all(|edge| edge.elapsed.is_zero()),
+                "committed tied resolution admits no physical waiting or redraw"
             );
         }
     }

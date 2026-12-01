@@ -18,6 +18,9 @@ mod admission;
 mod chain;
 mod chain_replay;
 mod elapsed;
+pub(in crate::probability_certificate) use elapsed::{
+    check_general_long_run, replay_general_long_run,
+};
 mod mean_bounds;
 mod mean_policy;
 pub(in crate::probability_certificate) use mean_policy::replay as replay_mean_subsystem;

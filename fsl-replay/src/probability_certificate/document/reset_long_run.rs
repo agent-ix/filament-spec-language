@@ -2876,7 +2876,7 @@ pub(super) fn refused_finding(
 }
 
 #[implements("FR-921-AC-29")]
-fn worker_failure(
+pub(super) fn worker_failure(
     failure: fsl_eval::simulation::model::ProbabilityAdmissionFailure,
     cancel: &Cancel,
 ) -> ProbabilityDocumentError {
@@ -3103,46 +3103,20 @@ pub(in crate::probability_certificate) fn replay(
                 return Err(ProbabilityWitnessError::CertificateRejected(rejection))
             }
         };
-    let mut actual = false;
-    for root in &graph.roots {
-        cx.work(1)?;
-        if root.key != witness.initial_key || root.binding != witness.binding {
-            continue;
-        }
-        let initial = root
-            .initial
-            .as_ref()
-            .ok_or(ProbabilityDocumentError::Malformed)?;
-        if initial.anchor() == witness.initial.anchor()
-            && initial.reached_by() == witness.initial.reached_by()
-            && cx.discrete(system, initial)? == cx.discrete(system, &witness.initial)?
-        {
-            actual = true;
-            break;
-        }
-    }
-    if !actual {
-        return Err(ProbabilityWitnessError::Refused);
-    }
-    let value = document
-        .certificate
-        .values
-        .iter()
-        .find(|row| row.state == witness.initial_key)
-        .ok_or_else(|| malformed("values"))?;
-    let refutes = match bound {
-        Bound::AtLeast(threshold) => value.value < threshold,
-        Bound::AtMost(threshold) => value.value > threshold,
-    };
-    poll(cancel)?;
-    Ok(if refutes {
-        ProbabilityWitnessReplay::Reproduced(Box::new(ReproducedProbabilityWitness::reproduced(
-            witness.clone(),
-            whole(1),
-        )))
-    } else {
-        ProbabilityWitnessReplay::Parity
-    })
+    super::refutation::replay_exact_initial_value(
+        system,
+        witness,
+        graph
+            .roots
+            .iter()
+            .map(|root| (&root.key, &root.binding, root.initial.as_ref())),
+        &document.certificate.values,
+        &bound,
+        limits,
+        cancel,
+        &mut cx.meter,
+        &mut cx.storage,
+    )
 }
 
 #[cfg(test)]

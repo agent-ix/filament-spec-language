@@ -115,10 +115,15 @@ impl<'a> NativeKeys<'a> {
         }
         let mut claim_clocks = Vec::with_capacity(1);
         if places.len() > live.len() {
-            // This constructor currently serves the all-free source cohort.
-            // A Given row supplies its authenticated minimum in its own plan.
+            let bound = position
+                .geometry
+                .region
+                .caps()
+                .get(live.len())
+                .and_then(|cap| cap.checked_sub(1))
+                .ok_or(ProbabilityDocumentError::MalformedMember("clocks"))?;
             claim_clocks.push(ClaimClock::Commit {
-                bound: 0,
+                bound,
                 place: places[live.len()],
             });
             coordinates.push(position.geometry.corner[live.len()]);

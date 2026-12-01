@@ -2,12 +2,12 @@
 //! The closed General initial-envelope document. Decoding establishes no source premise.
 
 use super::super::{
-    canonical, check_scalar, exceeded, fairness, long_run, ratio_checked, read_timed_unit,
-    ExactProbabilityValue, LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow,
-    LongRunProbabilityComponent, LongRunProbabilityDocument, ObligationIdentity,
-    ProbabilityConditional, ProbabilityDocumentError, ProbabilityDocumentLimit,
-    ProbabilityDocumentLimits, ProbabilityProductKey, WireIdentity, WireRank, WireRational,
-    WireValue, MAX_COUNT, TIMED_PROFILE,
+    canonical, check_scalar, exceeded, fairness, long_run, ratio_checked, ExactProbabilityValue,
+    LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent,
+    LongRunProbabilityDocument, ObligationIdentity, ProbabilityConditional,
+    ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
+    ProbabilityProductKey, WireIdentity, WireRank, WireRational, WireValue, MAX_COUNT,
+    TIMED_PROFILE,
 };
 use super::GeneralLongRunControl;
 use crate::{Cancel, ProductAction};
@@ -204,8 +204,7 @@ pub(in super::super) fn identity_with_budget(
         return Err(ProbabilityDocumentError::Noncanonical);
     }
     Ok(ObligationIdentity::new(
-        fsl_foundation::node_wire::node_key_from_text(wire.identity.node_id.get())
-            .map_err(|_| ProbabilityDocumentError::Malformed)?,
+        cx.node(wire.identity.node_id.get())?,
         wire.identity.model.map(crate::ModelIdentity::new),
         wire.identity.ordinal,
     ))
@@ -219,6 +218,22 @@ struct Context<'a> {
 }
 
 impl Context<'_> {
+    fn node(&mut self, text: &str) -> Result<NodeKey, ProbabilityDocumentError> {
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        fsl_foundation::node_wire::node_key_from_text_with_budget(text, &mut admission).map_err(
+            |error| match error {
+                fsl_foundation::node_wire::NodeWireError::Denied => {
+                    admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied)
+                }
+                _ => ProbabilityDocumentError::Malformed,
+            },
+        )
+    }
     fn work(&mut self, count: usize) -> Result<(), ProbabilityDocumentError> {
         super::super::timed::charge_work(
             self.meter,
@@ -448,6 +463,32 @@ pub(in super::super) fn read_with_budget(
     meter: &mut Meter,
     storage: &mut u64,
 ) -> Result<GeneralLongRunDocument, ProbabilityDocumentError> {
+    read_with_metadata(
+        bytes,
+        limits,
+        cancel,
+        meter,
+        storage,
+        |_, _, _, _, _| Ok(()),
+    )
+}
+
+/// Compare the original objective before decoding numerical evidence rows.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-13")]
+pub(in super::super) fn read_with_metadata(
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut Meter,
+    storage: &mut u64,
+    compare: impl FnOnce(
+        &ObligationIdentity,
+        &NodeKey,
+        u64,
+        LongRunOptimization,
+        ProbabilityLimitReading,
+    ) -> Result<(), ProbabilityDocumentError>,
+) -> Result<GeneralLongRunDocument, ProbabilityDocumentError> {
     let mut cx = Context {
         limits,
         cancel,
@@ -471,12 +512,28 @@ pub(in super::super) fn read_with_budget(
     let (optimization, scale) = check_metadata(&wire)?;
     wire.check_members()?;
     let identity = ObligationIdentity::new(
-        fsl_foundation::node_wire::node_key_from_text(wire.identity.node_id.get())
-            .map_err(|_| ProbabilityDocumentError::Malformed)?,
+        cx.node(wire.identity.node_id.get())?,
         wire.identity.model.map(crate::ModelIdentity::new),
         wire.identity.ordinal,
     );
-    let unit = read_timed_unit(wire.objective.timed.unit.get())?;
+    let unit = {
+        let mut admission =
+            crate::ProbabilityKeyAdmission::new(cx.meter, cx.storage, limits.storage_bytes, cancel);
+        super::super::read_timed_unit_with_budget(wire.objective.timed.unit.get(), &mut admission)
+            .map_err(|error| match error {
+            fsl_foundation::node_wire::NodeWireError::Denied => {
+                admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied)
+            }
+            _ => ProbabilityDocumentError::MalformedMember("objective"),
+        })?
+    };
+    compare(
+        &identity,
+        &unit,
+        scale,
+        optimization,
+        wire.objective.timed.reading,
+    )?;
     let fairness = fairness::read(
         &wire.objective.fairness,
         limits,

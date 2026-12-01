@@ -19,7 +19,7 @@ use super::{
 type SourceKey = Vec<u8>;
 
 #[path = "elapsed_region/long_run.rs"]
-mod long_run;
+pub(crate) mod long_run;
 
 #[path = "elapsed_region/solve.rs"]
 mod solve;

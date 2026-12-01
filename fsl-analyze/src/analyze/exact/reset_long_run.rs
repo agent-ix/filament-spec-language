@@ -50,7 +50,13 @@ pub(super) fn run(
         || !claim.fairness.is_empty()
         || predicate.clock_parts().is_some()
     {
-        return unavailable(subject);
+        return super::long_run::run_delay_general_in_scope(
+            request,
+            cancel,
+            tamper,
+            tamper_witness,
+            work.clone(),
+        );
     }
     let system = match admit_in_scope(simulation.clone(), work.clone(), cancel) {
         Ok(system) => system,
@@ -80,6 +86,15 @@ pub(super) fn run(
         Ok(source) => source,
         Err(BuildError::UndefinedReplay) => {
             return super::long_run::run_in_scope(
+                request,
+                cancel,
+                tamper,
+                tamper_witness,
+                work.clone(),
+            )
+        }
+        Err(BuildError::OutsideStage) => {
+            return super::long_run::run_delay_general_in_scope(
                 request,
                 cancel,
                 tamper,
@@ -334,7 +349,7 @@ struct Part {
 
 type ClaimBinding = (Option<ModelInstance>, Option<ObjectReference>);
 
-fn bindings(
+pub(super) fn bindings(
     system: &ModelSystem<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
 ) -> Result<Vec<ClaimBinding>, ProductRefusal> {
@@ -370,7 +385,7 @@ pub(super) fn unavailable(subject: SubjectLimits<'_>) -> EngineReport {
         subject,
     )
 }
-fn build_error(error: BuildError, subject: SubjectLimits<'_>) -> EngineReport {
+pub(super) fn build_error(error: BuildError, subject: SubjectLimits<'_>) -> EngineReport {
     match error {
         BuildError::OutsideStage => unavailable(subject),
         BuildError::UndefinedReplay => broken(),

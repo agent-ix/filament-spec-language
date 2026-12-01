@@ -15,6 +15,10 @@ use fsl_replay::{
 };
 use ix_trace_rs::implements;
 
+#[path = "long_run/general.rs"]
+mod general;
+pub(super) use general::run_in_scope as run_delay_general_in_scope;
+
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
 #[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
 #[implements("FR-202-AC-24", "FR-202-AC-25")]

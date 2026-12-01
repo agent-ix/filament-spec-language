@@ -13,9 +13,9 @@ use num_bigint::BigInt;
 use num_integer::Integer as _;
 use num_traits::{One, ToPrimitive};
 
-pub(super) struct Grid {
-    pub(super) scale: u64,
-    pub(super) caps: Vec<u64>,
+pub(crate) struct Grid {
+    pub(crate) scale: u64,
+    pub(crate) caps: Vec<u64>,
 }
 
 type Error = crate::exact_probabilistic::reset_long_run::BuildError;
@@ -37,7 +37,7 @@ fn denied(budget: &mut ProbabilityKeyAdmission<'_>) -> ProbabilityDocumentError 
 /// Resets and every Given support contribute denominators, including disabled
 /// nested Fresh constructors, without inventing additional clock boundaries.
 #[implements("FR-196-AC-27", "FR-196-AC-30", "FR-204-AC-45", "FR-924-AC-10")]
-pub(super) fn derive(
+pub(crate) fn derive(
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
     limits: &ExactProbLimits,

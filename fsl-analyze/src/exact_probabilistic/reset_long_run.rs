@@ -191,7 +191,7 @@ fn key(
         .map_err(|error| BuildError::Document(admission.refusal(error)))
 }
 
-fn timed_error(error: TimedStop) -> BuildError {
+pub(crate) fn timed_error(error: TimedStop) -> BuildError {
     match error {
         TimedStop::Expansion(error) => ProductRefusal::Expansion(error).into(),
         TimedStop::MaxClocks { max_clocks } => {

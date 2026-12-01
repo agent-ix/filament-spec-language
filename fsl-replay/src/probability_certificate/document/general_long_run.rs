@@ -13,7 +13,10 @@ use quire_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use serde_json::Value;
 
 mod envelope;
-pub(super) use envelope::{identity_with_budget, read_with_budget};
+pub(in crate::probability_certificate) use super::timed::{
+    check_general_long_run as check, replay_general_long_run as replay,
+};
+pub(super) use envelope::{identity_with_budget, read_with_budget, read_with_metadata};
 pub use envelope::{
     read_general_long_run_probability_certificate, write_general_long_run_probability_certificate,
     GeneralLongRunDocument, ProbabilityLimitReading,
@@ -1350,4 +1353,13 @@ mod tests {
         let mut meter = limits().accounting_meter(&cancel);
         assert!(identity_with_budget(&bytes, limits(), &cancel, &mut meter, &mut 0).is_err());
     }
+}
+
+/// Family identification does not establish a source or numerical premise.
+pub(in crate::probability_certificate) fn owns(
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &crate::Cancel,
+) -> Result<bool, ProbabilityDocumentError> {
+    Ok(super::profile_dispatch(bytes, limits, cancel)? == super::ProfileDispatch::GeneralLongRun)
 }

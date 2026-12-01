@@ -3,11 +3,14 @@
 
 mod activation;
 mod approximation;
+mod check;
 mod continuation;
 mod given;
 mod grid;
 mod law_cell;
+mod plans;
 mod realization;
+pub(in crate::probability_certificate) use check::{check, replay};
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -579,6 +582,7 @@ pub(super) struct SourceGraph {
     roots: Vec<(u32, ProbabilityProductKey, Option<ObjectReference>)>,
     edges: usize,
     pending_nodes: VecDeque<ProbabilityProductKey>,
+    law_cells: BTreeMap<ProbabilityProductKey, law_cell::LawCell>,
     #[cfg(test)]
     key_attempts: usize,
     #[cfg(test)]
@@ -1445,6 +1449,7 @@ fn enumerate_every(
         roots: Vec::new(),
         edges: 0,
         pending_nodes: VecDeque::new(),
+        law_cells: BTreeMap::new(),
         #[cfg(test)]
         key_attempts: 0,
         #[cfg(test)]
@@ -1687,41 +1692,16 @@ fn enumerate_every(
                         )?;
                     }
                 } else {
-                    for choice in physical_choices(&current.frame, timed_system, scale, budget)? {
-                        if given::is_given(timed_system, &choice.identity.operation) {
-                            continue;
-                        }
-                        let target = graph.admit(
-                            timed_system,
-                            caps,
-                            scale,
-                            SourceNode {
-                                frame: current.frame.clone(),
-                                control: GeneralLongRunControl::Fire {
-                                    held,
-                                    ready: ready.clone(),
-                                    given: Vec::new(),
-                                    tie: vec![choice.schedule.clone()],
-                                },
-                                binding: current.binding.clone(),
-                                activation: current.activation.clone(),
-                                pending: None,
-                                tail: DigitalTail::Running,
-                                payload: Payload::Fire(vec![choice]),
-                                actions: Vec::new(),
-                            },
-                            budget,
-                        )?;
-                        graph.deterministic(
-                            &key,
-                            ProductAction::PostState(target.clone()),
-                            target,
-                            zero.clone(),
-                            None,
-                            false,
-                            budget,
-                        )?;
-                    }
+                    plans::fire_at_current(
+                        &mut graph,
+                        &key,
+                        &current,
+                        ready,
+                        timed_system,
+                        caps,
+                        scale,
+                        budget,
+                    )?;
                 }
             }
             GeneralLongRunControl::Fire { ref tie, .. } => {
@@ -2764,6 +2744,7 @@ mod tests {
         let document = crate::timed_world::document(&["x"], &[("read", &["x"])]);
         let body = format!(
             "{}\
+            unit us : Time = rational(1, 1000000) * s;\n\
             pre Ready using v on M::Call::read {{ self.x > 0 ms }}\n\
             post Reset using v on M::Call::read {{ self.x = 4500 us }}\n\
             delay M::Call::read ~ discrete {{ 750 us: 1 }};\n\

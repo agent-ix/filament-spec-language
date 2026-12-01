@@ -1681,7 +1681,7 @@ impl<'a> Graph<'a> {
     }
 
     #[implements("FR-203-AC-29", "FR-204-AC-45", "FR-924-AC-10")]
-    fn almost_sure_reach_with_work(
+    pub(crate) fn almost_sure_reach_with_work(
         &self,
         target: &[bool],
         work: &mut impl FnMut() -> Result<(), UnboundedError>,

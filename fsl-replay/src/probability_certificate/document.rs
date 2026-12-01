@@ -708,6 +708,27 @@ fn read_timed_unit(bytes: &str) -> Result<filament_exact::NodeKey, ProbabilityDo
     Ok(unit)
 }
 
+/// Read the same declared-unit descriptor with the original caller's native
+/// identity admission, without constructing a recursive JSON value tree.
+fn read_timed_unit_with_budget(
+    bytes: &str,
+    budget: &mut dyn filament_exact::IntegerDecimalBudget,
+) -> Result<filament_exact::NodeKey, fsl_foundation::node_wire::NodeWireError> {
+    use fsl_foundation::node_wire::{node_key_from_text_with_budget, NodeWireError};
+    budget
+        .work(u64::try_from(bytes.len()).unwrap_or(u64::MAX))
+        .map_err(|_| NodeWireError::Denied)?;
+    budget
+        .reserve(bytes.len().saturating_mul(2))
+        .map_err(|_| NodeWireError::Denied)?;
+    let (tag, node): (&str, Box<serde_json::value::RawValue>) =
+        serde_json::from_str(bytes).map_err(|_| NodeWireError::Shape)?;
+    if tag != "declared" {
+        return Err(NodeWireError::Shape);
+    }
+    node_key_from_text_with_budget(node.get(), budget)
+}
+
 fn present_unit<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Box<serde_json::value::RawValue>>, D::Error> {
@@ -980,6 +1001,7 @@ enum ProfileDispatch {
     Exact,
     Timed,
     ResetLongRun,
+    GeneralLongRun,
     LongRun,
     CyclicMdp,
     CyclicMdpReward,
@@ -1024,6 +1046,16 @@ fn profile_dispatch(
             Some(quire_canonical::Node::String(measure::PROFILE)) => ProfileDispatch::Measure,
             Some(quire_canonical::Node::String(TIMED_PROFILE)) => {
                 if matches!(
+                    parsed
+                        .root()
+                        .get("objective")
+                        .and_then(|node| node.get("timed"))
+                        .and_then(|node| node.get("projection"))
+                        .map(|node| node.node()),
+                    Some(quire_canonical::Node::String("region-corner-envelope/v1"))
+                ) {
+                    ProfileDispatch::GeneralLongRun
+                } else if matches!(
                     parsed.root().get("kind").map(|node| node.node()),
                     Some(quire_canonical::Node::String("long-run"))
                 ) && matches!(
@@ -2443,6 +2475,12 @@ fn check_document_bytes(
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let bound_side = offer.side;
     let dispatch = profile_dispatch(bytes, limits, cancel)?;
+    if dispatch == ProfileDispatch::GeneralLongRun {
+        if offer.policy.is_some() || offer.side.is_some() {
+            return document_admission_error(ProbabilityDocumentError::MalformedMember("policy"));
+        }
+        return general_long_run::check(system, claims, item, bytes, limits, cancel, work);
+    }
     // Only a cyclic MDP base resolves hints against its existential choices.
     if offer.policy.is_some()
         && !matches!(
@@ -2496,6 +2534,9 @@ fn check_document_bytes(
         }
         ProfileDispatch::ResetLongRun => {
             return reset_long_run::check(system, claims, item, bytes, limits, cancel, work);
+        }
+        ProfileDispatch::GeneralLongRun => {
+            return general_long_run::check(system, claims, item, bytes, limits, cancel, work);
         }
         ProfileDispatch::OnEach => {
             return instances::check(system, claims, item, bytes, limits, cancel, work)
@@ -3134,6 +3175,17 @@ pub(super) fn certificate_identity(
         )?
         .certificate
         .identity);
+    }
+    if profile_dispatch(bytes, limits, cancel)? == ProfileDispatch::GeneralLongRun {
+        let mut meter = limits.accounting_meter(cancel);
+        let mut storage = 0;
+        return general_long_run::identity_with_budget(
+            bytes,
+            limits,
+            cancel,
+            &mut meter,
+            &mut storage,
+        );
     }
     Ok(read_probability_proof_document(bytes, limits, cancel)?
         .document()

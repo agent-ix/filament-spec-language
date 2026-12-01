@@ -805,7 +805,7 @@ fn fixed_law(
 
 // Append to given.rs. Entire ordered tie tree is reconstructed before closure.
 #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
-fn ordered_tree(
+pub(super) fn ordered_tree(
     cell: &mut LawCell,
     prefire: &Frame,
     ages: &[law_cell::Age],

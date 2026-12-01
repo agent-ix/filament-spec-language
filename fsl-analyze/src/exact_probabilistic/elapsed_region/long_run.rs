@@ -23,6 +23,9 @@ mod source;
 #[path = "long_run/grid.rs"]
 mod grid;
 
+pub(crate) use grid::{derive as derive_grid, Grid};
+pub(crate) use source::{every_free_native, Error as SourceError, Source};
+
 /// The current live source coordinates, followed by COMMIT while a plan is
 /// active. Absent slots remain part of the complete wire key, but are never
 /// fed to the region successor as advancing zero clocks.
@@ -43,6 +46,31 @@ impl Geometry {
         step: &GuardedStep,
         caps: &[u64],
         scale: u64,
+        admission: &mut ProbabilityKeyAdmission<'_>,
+    ) -> Result<Option<Self>, ProbabilityDocumentError> {
+        self.post_image(timed, step, caps, scale, false, admission)
+    }
+
+    /// Same original post map while an original tie is still being processed.
+    /// COMMIT is carried unchanged; an authored operation cannot reset it.
+    pub(super) fn post_committed(
+        &self,
+        timed: &TimedSystem<'_, '_>,
+        step: &GuardedStep,
+        caps: &[u64],
+        scale: u64,
+        admission: &mut ProbabilityKeyAdmission<'_>,
+    ) -> Result<Option<Self>, ProbabilityDocumentError> {
+        self.post_image(timed, step, caps, scale, true, admission)
+    }
+
+    fn post_image(
+        &self,
+        timed: &TimedSystem<'_, '_>,
+        step: &GuardedStep,
+        caps: &[u64],
+        scale: u64,
+        keep_commit: bool,
         admission: &mut ProbabilityKeyAdmission<'_>,
     ) -> Result<Option<Self>, ProbabilityDocumentError> {
         let count = timed.places().len();
@@ -114,6 +142,13 @@ impl Geometry {
                 };
                 resets.push((target, value));
             }
+        }
+        if keep_commit {
+            if self.region.caps().len() != self.live.len() + 1 {
+                return Err(ProbabilityDocumentError::MalformedMember("clocks"));
+            }
+            target_caps.push(self.region.caps()[self.live.len()]);
+            origins.push(Some(self.live.len()));
         }
         let Some((region, corner)) =
             self.region
@@ -249,7 +284,7 @@ pub(super) fn intersect_actual_region(
 }
 
 #[implements("FR-196-AC-29", "FR-204-AC-45")]
-fn intersect_bound(
+pub(super) fn intersect_bound(
     cell: &mut Dbm,
     left: usize,
     right: usize,
