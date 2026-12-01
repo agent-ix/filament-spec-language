@@ -1019,13 +1019,16 @@ impl ProtocolReferenceCause {
 /// The catalog code and tag a [`ProtocolAnchorCause::BinderType`] refuses
 /// with: the same classes `type_form::TypeFormError`'s own refusal uses
 /// (a missing or ambiguous name, else a type mismatch).
+#[implements("FR-091-AC-44")]
 pub(super) fn type_fault_class(fault: &super::type_form::TypeFormFault) -> (Code, &'static str) {
     use super::type_form::TypeFormFault as F;
     match fault {
         F::MissingName(_) | F::MissingQualifiedName(_) | F::UnresolvedUnitName { .. } => {
             (Code::MissingDeclaration, "missing-name")
         }
-        F::AmbiguousName(_) => (Code::AmbiguousDeclaration, "ambiguous-name"),
+        F::AmbiguousName(_) | F::AmbiguousUnitName { .. } => {
+            (Code::AmbiguousDeclaration, "ambiguous-name")
+        }
         F::UnitArithmetic(_) => (Code::IllTyped, "operator-ineligible"),
         F::IneligibleMapKey => (Code::IllTyped, "operator-ineligible"),
         F::UnitIdentity(IdentityRefusal::InputBytes { .. }) => (
