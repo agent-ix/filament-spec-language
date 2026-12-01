@@ -92,7 +92,7 @@ fn incomplete(record: &AnalyzeRecord) {
     );
 }
 
-#[trace("FR-204-AC-41", "FR-920-AC-6", "FR-922-AC-10")]
+#[trace("FR-204-AC-41", "FR-920-AC-6", "FR-922-AC-12")]
 #[test]
 fn strict_two_phase_ratio_has_exact_infimum_and_closed_maximum() {
     let claims = claim("Lower", "on origin", ">= rational(1, 2)")

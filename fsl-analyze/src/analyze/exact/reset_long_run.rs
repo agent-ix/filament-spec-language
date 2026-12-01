@@ -23,7 +23,8 @@ use serde_json::{json, Value as JsonValue};
 mod document;
 use document::document;
 
-#[implements("FR-204-AC-41", "FR-204-AC-45", "FR-204-AC-46", "FR-922-AC-10")]
+#[implements("FR-204-AC-41", "FR-204-AC-45", "FR-204-AC-46", "FR-922-AC-12")]
+#[implements("FR-480-AC-22")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -55,7 +56,7 @@ pub(super) fn run(
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject),
     };
-    let timed = match TimedSystem::new(&system, &claim.subject.alias) {
+    let timed = match TimedSystem::for_subject(&system, &claim.subject) {
         Ok(timed) => timed,
         Err(_) => return unavailable(subject),
     };
@@ -68,7 +69,14 @@ pub(super) fn run(
         accounting: simulation.meter,
     };
     let mut candidate = CandidateBudget::new(document_limits, &work, cancel);
-    let source = match kernel::source(&system, &timed, &limits, cancel, &mut candidate.meter) {
+    let source = match kernel::source(
+        &system,
+        &timed,
+        &claim.subject,
+        &limits,
+        cancel,
+        &mut candidate.meter,
+    ) {
         Ok(source) => source,
         Err(BuildError::UndefinedReplay) => {
             return super::long_run::run_in_scope(
