@@ -14,6 +14,7 @@ use super::{EmitLimits, EmitRefusal};
 pub(super) struct UseEmissionBudget<'a> {
     ledger: NativeJoinBudget,
     cancel: &'a Cancel,
+    first_denial: Option<SourceUseLocus>,
 }
 
 impl<'a> UseEmissionBudget<'a> {
@@ -25,6 +26,7 @@ impl<'a> UseEmissionBudget<'a> {
                 limits.use_location_storage,
             ),
             cancel,
+            first_denial: None,
         }
     }
 
@@ -146,7 +148,7 @@ impl<'a> UseEmissionBudget<'a> {
 
     #[implements("FR-531-AC-68")]
 
-    fn denied(&self, native: crate::NativeRowError, locus: SourceUseLocus) -> EmitRefusal {
+    fn denied(&mut self, native: crate::NativeRowError, locus: SourceUseLocus) -> EmitRefusal {
         let Some(denied) = native.denied() else {
             return EmitRefusal::UseLocationInvariant { locus: Some(locus) };
         };
@@ -156,6 +158,7 @@ impl<'a> UseEmissionBudget<'a> {
         if original_locus.source != NativeJoinLocusSource::AuthorityRow {
             return EmitRefusal::UseLocationInvariant { locus: Some(locus) };
         }
+        let locus = *self.first_denial.get_or_insert(locus);
         let consumed = self.ledger.consumed();
         let (setting, bound, before) = match denied.kind {
             NativeJoinChargeKind::Work => (
@@ -307,6 +310,9 @@ mod tests {
             .charge(NativeJoinChargeKind::Storage, 1, SourceUseLocus::Root(9))
             .unwrap_err();
         assert_eq!(repeated.native_use_charge(), Some((native, native_locus)));
+        assert!(
+            matches!(&repeated, EmitRefusal::UseLocationLimit { locus: actual, .. } if *actual == locus)
+        );
         let repeated_limit = repeated.limit().unwrap();
         assert_eq!(repeated_limit.setting(), limit.setting());
         assert_eq!(repeated_limit.configured_bound(), limit.configured_bound());
