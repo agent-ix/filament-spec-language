@@ -110,6 +110,9 @@ pub(super) fn settle_call(
         certification,
     };
     settle_run(run, settle.negotiate, settle.cancel).map_err(|error| match error {
+        AnalyzeDocumentError::ReferenceOutput(error) => {
+            super::analyze::reference_output_cause(error)
+        }
         AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
         AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
         AnalyzeDocumentError::Identity(error) => super::identity_cause(error),

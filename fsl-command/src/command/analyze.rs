@@ -35,7 +35,7 @@ fn invalid(member: &str, reason: impl Into<String>) -> RunCause {
 }
 
 #[implements("FR-940-AC-61")]
-fn reference_output_cause(error: Box<fsl_replay::ReferenceOutputError>) -> RunCause {
+pub(super) fn reference_output_cause(error: Box<fsl_replay::ReferenceOutputError>) -> RunCause {
     let catalog = error.catalog_code();
     RunCause::AnalyzePackage {
         code: fsl_foundation::Code::from_code(catalog.code())
@@ -545,7 +545,9 @@ fn run_package(
         PackageRunError::Document(AnalyzeDocumentError::Refused(refusal)) => {
             admission_cause(refusal)
         }
-        PackageRunError::Document(AnalyzeDocumentError::ReferenceOutput(error)) => reference_output_cause(error),
+        PackageRunError::Document(AnalyzeDocumentError::ReferenceOutput(error)) => {
+            reference_output_cause(error)
+        }
         PackageRunError::Document(AnalyzeDocumentError::Fault) => RunCause::AnalyzeFault,
         PackageRunError::Document(AnalyzeDocumentError::TemporalSmtOutcome(_)) => {
             RunCause::AnalyzeFault
@@ -562,7 +564,7 @@ fn run_package(
         .map_err(|failure| match failure {
             AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
             AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
-        AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
+            AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
             AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
             AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
         })?;
@@ -1361,7 +1363,7 @@ pub(super) fn settle_items<'u>(
         .map_err(|error| match error {
             AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
             AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
-        AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
+            AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
             AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
             AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
         })?;
