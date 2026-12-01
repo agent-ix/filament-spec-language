@@ -3733,6 +3733,138 @@ mod tests {
         edge
     }
 
+    #[trace("FR-199-AC-9", "FR-924-AC-9")]
+    #[test]
+    fn elapsed_long_run_requires_a_positive_tight_policy_at_a_later_bias() {
+        // t is first: its zero return exposes the feasible but improper
+        // h(t)=h(s) face before the sharp h(s)-h(t)=1 face.
+        let mut stay_false = choice_edge(0, 0, one(), 1);
+        stay_false.elapsed = one();
+        let mut leave_true = choice_edge(1, 0, one(), 3);
+        leave_true.elapsed = one();
+        let product = graph(
+            ProductKind::Mdp,
+            vec![
+                choice_edge(0, 1, one(), 0),
+                stay_false,
+                choice_edge(1, 1, one(), 2),
+                leave_true,
+            ],
+        );
+        let cancel = Cancel::new();
+        for (predicate, objective, expected, policy) in [
+            (
+                [false, true],
+                UnboundedObjective::Min,
+                zero(),
+                vec![Some(1), Some(1)],
+            ),
+            (
+                [true, false],
+                UnboundedObjective::Max,
+                one(),
+                vec![Some(1), Some(1)],
+            ),
+            (
+                [false, true],
+                UnboundedObjective::Max,
+                one(),
+                vec![Some(0), Some(1)],
+            ),
+        ] {
+            let result = decide_delay_long_run_mdp(
+                &product,
+                &predicate,
+                objective,
+                &ExactProbLimits::default(),
+                &cancel,
+                &mut default_refinement_meter(&cancel),
+            )
+            .expect("a zero-time policy does not remove the positive-progress optimum");
+            assert_eq!(result.values, vec![ExtRational::Finite(expected); 2]);
+            assert_eq!(result.component_policy.as_ref().unwrap(), &policy);
+        }
+    }
+
+    #[trace("FR-199-AC-9", "FR-924-AC-9")]
+    #[test]
+    fn elapsed_long_run_selects_progress_among_tight_zero_loops() {
+        let mut progress = choice_edge(0, 0, one(), 1);
+        progress.elapsed = one();
+        let product = graph(
+            ProductKind::Mdp,
+            vec![choice_edge(0, 0, one(), 0), progress],
+        );
+        let cancel = Cancel::new();
+        for objective in [UnboundedObjective::Min, UnboundedObjective::Max] {
+            let result = decide_delay_long_run_mdp(
+                &product,
+                &[true],
+                objective,
+                &ExactProbLimits::default(),
+                &cancel,
+                &mut default_refinement_meter(&cancel),
+            )
+            .expect("the later tight action advances time");
+            assert_eq!(result.values, vec![ExtRational::Finite(one())]);
+            assert_eq!(result.component_policy, Some(vec![Some(1)]));
+        }
+    }
+
+    #[trace("FR-199-AC-10", "FR-924-AC-9")]
+    #[test]
+    fn elapsed_long_run_routes_zero_mecs_only_through_exits() {
+        let mut product = graph(
+            ProductKind::Mdp,
+            vec![
+                choice_edge(0, 0, one(), 0),
+                choice_edge(0, 1, ratio(1, 2), 1),
+                choice_edge(0, 2, ratio(1, 2), 1),
+            ],
+        );
+        product.decided = vec![
+            (ProbStateId(1), super::super::MonitorVerdict::Reject),
+            (ProbStateId(2), super::super::MonitorVerdict::Accept),
+        ];
+        let cancel = Cancel::new();
+        for objective in [UnboundedObjective::Min, UnboundedObjective::Max] {
+            let result = decide_delay_long_run_mdp(
+                &product,
+                &[false, false, true],
+                objective,
+                &ExactProbLimits::default(),
+                &cancel,
+                &mut default_refinement_meter(&cancel),
+            )
+            .expect("the stochastic exit is the only elapsed-admissible choice");
+            assert_eq!(result.values[0], ExtRational::Finite(ratio(1, 2)));
+            assert!(result.components.is_empty());
+            assert_eq!(result.policy.as_ref().unwrap()[0], Some(1));
+        }
+        let positional = decide_long_run_mdp(
+            &product,
+            &[false, false, true],
+            None,
+            UnboundedObjective::Min,
+            &ExactProbLimits::default(),
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(positional.values[0], ExtRational::Finite(zero()));
+        let closed = graph(ProductKind::Mdp, vec![choice_edge(0, 0, one(), 0)]);
+        assert!(matches!(
+            decide_delay_long_run_mdp(
+                &closed,
+                &[true],
+                UnboundedObjective::Min,
+                &ExactProbLimits::default(),
+                &cancel,
+                &mut default_refinement_meter(&cancel),
+            ),
+            Err(UnboundedError::ZeroWeightComponent)
+        ));
+    }
+
     #[trace("FR-204-AC-41")]
     #[test]
     fn elapsed_long_run_uses_total_waits_and_not_the_expansion_stage_count() {
