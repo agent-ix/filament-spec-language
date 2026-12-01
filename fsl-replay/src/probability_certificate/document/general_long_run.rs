@@ -240,6 +240,7 @@ impl GeneralLongRunControl {
     /// Admit an existing complete General key's canonical octets and return its
     /// typed monitor. Original binding and activation bytes are retained.
     #[implements("FR-920-AC-11", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
+    #[implements("FR-921-AC-32")]
     pub fn from_key(
         key: &ProbabilityProductKey,
         limits: ProbabilityDocumentLimits,
@@ -251,6 +252,7 @@ impl GeneralLongRunControl {
     /// Read complete unpadded KeyText through the existing eight-slot native
     /// owner, with this family's explicit admission instead of legacy admission.
     #[implements("FR-920-AC-11", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
+    #[implements("FR-921-AC-32")]
     pub fn read_key(
         text: &str,
         limits: ProbabilityDocumentLimits,
