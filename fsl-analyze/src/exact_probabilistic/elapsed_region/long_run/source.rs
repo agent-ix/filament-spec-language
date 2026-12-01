@@ -1204,16 +1204,20 @@ mod tests {
             }),
         };
         let cancel = Cancel::new();
+        // Complete referenced keys are admitted repeatedly during source
+        // expansion. This source oracle supplies its own explicit allowance;
+        // production requests retain their configured accounting limits.
+        let mut accounting = system.meter_limits();
+        accounting.work_units = 20_000_000;
         let limits = ProbabilityDocumentLimits {
             bytes: 1 << 24,
             storage_bytes: 1 << 30,
             states: 4096,
             edges: 65_536,
             scalar_bits: 4096,
-            accounting: system.meter_limits(),
+            accounting,
         };
-        let mut meter =
-            super::super::super::super::super::unbounded::default_refinement_meter(&cancel);
+        let mut meter = filament_exact::Meter::new(accounting).with_cancel(cancel.clone());
         let mut storage = 0;
         let admission =
             ProbabilityKeyAdmission::new(&mut meter, &mut storage, limits.storage_bytes, &cancel);
