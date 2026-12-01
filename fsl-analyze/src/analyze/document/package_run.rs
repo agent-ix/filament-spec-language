@@ -519,7 +519,7 @@ fn settle_package_run_inner(
     let explicit_items = items.is_some();
     let defaults = items
         .is_none()
-        .then(|| default_selections(package, &binding, subject, &limits))
+        .then(|| default_selections(package, &binding, &subject, &limits))
         .transpose()?;
     let items: &[ItemSelection] = items.or(defaults.as_deref()).unwrap_or_default();
     let source_object_probability =
@@ -4719,7 +4719,7 @@ fn package_non_atomic_access(
     limits: &AnalyzeLimits,
 ) -> bool {
     use fsl_eval::simulation::model::ModelSystem;
-    use fsl_eval::simulation::protocol::{ProtocolSystem, SubjectMemory};
+    use fsl_eval::simulation::protocol::{ProtocolSystem, Sc, SubjectMemory};
 
     let classify = || {
         let input = PackageModelInput::of(view, binding.packages, limits.normalization).ok()?;
@@ -4738,9 +4738,24 @@ fn package_non_atomic_access(
         )
         .ok()?;
         let model = ModelSystem::new(selected.model.simulation.clone()).ok()?;
-        let memory = SubjectMemory::of(&selected.memory, None, None);
-        let system = ProtocolSystem::new_package(model, &selected, memory).ok()?;
-        Some(!system.weak_accesses().non_atomic().is_empty())
+        let non_atomic = match SubjectMemory::of(&selected.memory, None, None) {
+            SubjectMemory::Sc => !ProtocolSystem::new_package(model, &selected, Sc)
+                .ok()?
+                .weak_accesses()
+                .non_atomic()
+                .is_empty(),
+            SubjectMemory::Tso(memory) => !ProtocolSystem::new_package(model, &selected, memory)
+                .ok()?
+                .weak_accesses()
+                .non_atomic()
+                .is_empty(),
+            SubjectMemory::Ra(memory) => !ProtocolSystem::new_package(model, &selected, memory)
+                .ok()?
+                .weak_accesses()
+                .non_atomic()
+                .is_empty(),
+        };
+        Some(non_atomic)
     };
     classify().unwrap_or(false)
 }
