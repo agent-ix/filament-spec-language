@@ -71,12 +71,8 @@ fn storm_agrees_with_each_exported_hand_value() {
     .expect("storm: build a pinned invocation");
     let version = external_oracle::runner::run(version, Duration::from_secs(30))
         .expect("storm: run the pinned image");
-    let version = String::from_utf8(version).expect("storm: version output is UTF-8");
-    assert!(
-        version.contains(&pins.storm.version),
-        "storm: expected version {}, got {version}",
-        pins.storm.version
-    );
+    external_oracle::runner::check_storm_version(&version, &pins.storm.version)
+        .expect("storm: verify the pinned semantic version");
 
     for case in cases {
         let filename = format!("{}.pm", case.name);

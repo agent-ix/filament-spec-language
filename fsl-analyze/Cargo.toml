@@ -66,6 +66,7 @@ engine-probe = ["fsl-eval/engine-probe"]
 fsl-definitional-reference = { path = "../fsl-definitional-reference" }
 # FR-1051: the external test oracles' pins file and the SHA-256 of a pinned
 # binary.
+semver = "1.0.28"
 sha2 = "0.10.9"
 toml = "0.8.23"
 fsl-certificate-mutation = { path = "../fsl-certificate-mutation" }

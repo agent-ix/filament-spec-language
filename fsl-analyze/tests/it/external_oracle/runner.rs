@@ -56,6 +56,56 @@ pub(crate) struct StormOutput {
     pub(crate) transitions: usize,
 }
 
+/// Check the version printed by Storm against the pinned semantic version.
+#[implements("FR-1051-AC-31")]
+pub(crate) fn check_storm_version(output: &[u8], pinned: &str) -> Result<(), Failure> {
+    let text = std::str::from_utf8(output)
+        .map_err(|_| Failure::Exit(Tool::Storm, "version output is not UTF-8".to_owned()))?;
+    let expected = semver::Version::parse(pinned)
+        .map_err(|_| Failure::Exit(Tool::Storm, format!("invalid pinned version: {pinned}")))?;
+    let mut versions = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            let mut fields = line.split_whitespace();
+            let first = fields.next().unwrap_or_default();
+            let version = if first == "Storm" {
+                match fields.next() {
+                    Some("version") => fields.next(),
+                    other => other,
+                }
+            } else if fields.clone().next().is_none() {
+                Some(first)
+            } else {
+                None
+            };
+            version
+                .map(|version| version.strip_prefix('v').unwrap_or(version))
+                .and_then(|version| semver::Version::parse(version).ok())
+        })
+        .flatten();
+    let Some(actual) = versions.next() else {
+        return Err(Failure::Exit(
+            Tool::Storm,
+            format!("version output does not contain a version matching {expected}"),
+        ));
+    };
+    if versions.next().is_some() {
+        return Err(Failure::Exit(
+            Tool::Storm,
+            "version output contains multiple versions".to_owned(),
+        ));
+    }
+    if actual != expected {
+        return Err(Failure::Exit(
+            Tool::Storm,
+            format!("expected version {expected}, got {actual}"),
+        ));
+    }
+    Ok(())
+}
+
 /// Parse the stable exact-mode summary emitted by the pinned Storm release.
 /// Duplicate or missing summary fields are refused rather than guessed.
 #[implements("FR-1051-AC-31")]
@@ -225,6 +275,14 @@ fn storm_summary_requires_one_exact_value_and_both_counts() {
             .value,
         "Infinity"
     );
+}
+
+#[trace("FR-1051-AC-31")]
+#[test]
+fn storm_version_requires_an_exact_semantic_version_match() {
+    assert!(check_storm_version(b"Storm 2.0.0\n", "2.0.0").is_ok());
+    assert!(check_storm_version(b"Storm 12.0.0\n", "2.0.0").is_err());
+    assert!(check_storm_version(b"Storm v2.0.0\n", "2.0.0").is_ok());
 }
 
 #[trace("FR-1051-AC-31")]
