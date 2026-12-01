@@ -324,7 +324,18 @@ pub(in crate::analyze::exact) fn run_in_scope(
         if let Err(error) = &replayed {
             eprintln!("General original witness replay: {error:?}");
         }
-        return finish_replay(replayed, claim, &system, &witness, &[], &limits, subject);
+        return finish_replay(
+            replayed,
+            claim,
+            &system,
+            ReplayWitness {
+                witness: &witness,
+                scheduler: &[],
+            },
+            &limits,
+            subject,
+            cancel,
+        );
     }
     let mut certificate = ExactProbabilityCertificate {
         values: document.certificate.values.clone(),
