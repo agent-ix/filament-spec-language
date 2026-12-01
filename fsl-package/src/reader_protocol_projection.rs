@@ -3741,7 +3741,8 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         else {
             return Err(fault("reader-tuple-projection-has-admitted-position").into());
         };
-        let ValueType::Composite(declaration) = self.value_type(&declaration)? else {
+        let tuple_type = self.value_type(&declaration)?;
+        let ValueType::Composite(declaration) = &tuple_type else {
             return Err(fault("reader-tuple-projection-has-declared-type").into());
         };
         let position = position
@@ -3755,7 +3756,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         Ok((
             NodeKind::TupleProject {
                 operand,
-                declaration,
+                declaration: declaration.clone(),
                 position,
             },
             vec![operand],
