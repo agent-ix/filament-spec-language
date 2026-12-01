@@ -1018,15 +1018,15 @@ fn read_queue_bound<E: From<TaskProductShapeRefusal>>(
         .as_str()
     };
     Ok(TaskQueueBound {
-        task_set: resources.read_text(member(map, "taskset"), &at("taskset"))?,
-        task: resources.read_text(member(map, "task"), &at("task"))?,
-        arrival: resources.enumerated(member(map, "arrival"), &at("arrival"), &ARRIVALS)?,
-        interarrival: resources.rational(member(map, "interarrival"), &at("interarrival"))?,
+        task_set: resources.read_text(member(map, "taskset"), at("taskset"))?,
+        task: resources.read_text(member(map, "task"), at("task"))?,
+        arrival: resources.enumerated(member(map, "arrival"), at("arrival"), &ARRIVALS)?,
+        interarrival: resources.rational(member(map, "interarrival"), at("interarrival"))?,
         relative_deadline: resources
-            .rational(member(map, "relative_deadline"), &at("relative_deadline"))?,
-        max_jitter: resources.rational(member(map, "max_jitter"), &at("max_jitter"))?,
-        work_lower: resources.rational(member(map, "work_lower"), &at("work_lower"))?,
-        work_upper: resources.rational(member(map, "work_upper"), &at("work_upper"))?,
+            .rational(member(map, "relative_deadline"), at("relative_deadline"))?,
+        max_jitter: resources.rational(member(map, "max_jitter"), at("max_jitter"))?,
+        work_lower: resources.rational(member(map, "work_lower"), at("work_lower"))?,
+        work_upper: resources.rational(member(map, "work_upper"), at("work_upper"))?,
         max_jobs: read_positive_count(member(map, "max_jobs"), at("max_jobs"), resources)?,
     })
 }

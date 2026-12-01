@@ -668,7 +668,7 @@ enum VerdictOutput {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(untagged)]
 enum ProofBasisOutput {
-    Native(ProofBasis),
+    Native(Box<ProofBasis>),
     Backend(crate::ReferenceOutput),
 }
 
@@ -1612,7 +1612,7 @@ impl OutcomeItem {
                 if result == ItemLabel::Proved {
                     (
                         Some(record.backend_basis().map_or_else(
-                            || ProofBasisOutput::Native(basis.clone()),
+                            || ProofBasisOutput::Native(Box::new(basis.clone())),
                             |basis| ProofBasisOutput::Backend(basis.clone()),
                         )),
                         Some(*certification),
