@@ -4436,6 +4436,7 @@ fn package_window_adapter_controls(
         .as_ref()
         .unwrap();
     let mut expected_regions = std::collections::BTreeMap::new();
+    let mut expected_use_regions = std::collections::BTreeMap::new();
     for ((position, offset), label) in holds.iter().zip(&authored_offsets).zip(labels) {
         assert!(body[*offset..].starts_with(*label));
         let start = formula_start + *offset;
@@ -4458,6 +4459,7 @@ fn package_window_adapter_controls(
         assert_eq!(selected.len(), 1, "one exact Formula root/visit row");
         assert_eq!(region(&selected[0].region), expected);
         let source_atom = source_clause.formula().node_id(*position).unwrap();
+        expected_use_regions.insert(*position, expected.clone());
         expected_regions.insert(source_atom, expected);
     }
     // This explicit legacy key-only control supplies no claim/use context.
@@ -4648,9 +4650,8 @@ fn package_window_adapter_controls(
         &replay::DependencyInput::default(),
     )
     .unwrap();
-    for ((position, label), expected_region) in
-        holds.iter().zip(labels).zip(expected_regions.values())
-    {
+    for (position, label) in holds.iter().zip(labels) {
+        let expected_region = &expected_use_regions[position];
         let rendered =
             replay::render_clause_atom(checked.package(), &sources, "StampedPulse", *position)
                 .unwrap();
@@ -4699,7 +4700,7 @@ fn package_window_adapter_controls(
         ),
         (None, vec![source(source_identity.clone(), b"short")]),
     ];
-    for (&position, selected) in &expected_regions {
+    for (&position, selected) in &expected_use_regions {
         let end = usize::try_from(selected.end()).unwrap();
         assert!(end > 0 && end < unit.len());
         let mut bytes = unit.as_bytes().to_vec();
@@ -4729,16 +4730,15 @@ fn package_window_adapter_controls(
             replay::RunRefusal::SourceNotSupplied { .. }
         ));
         let mut unaffected = 0;
-        for ((position, label), expected_region) in
-            holds.iter().zip(labels).zip(expected_regions.values())
-        {
+        for (position, label) in holds.iter().zip(labels) {
+            let expected_region = &expected_use_regions[position];
             if affected.is_none() || affected == Some(*position) {
                 assert!(
                     matches!(replay::render_clause_atom(checked.package(), &missing, "StampedPulse", *position), Err(ref refusal) if matches!(**refusal, replay::RunRefusal::SourceNotSupplied { .. })),
                     "the affected consuming use must refuse its missing or split-endpoint source"
                 );
             } else {
-                let selected = &expected_regions[&affected.unwrap()];
+                let selected = &expected_use_regions[&affected.unwrap()];
                 let disjoint = expected_region.end() <= selected.end() - 1
                     || expected_region.start() >= selected.end() + 1;
                 if disjoint {
