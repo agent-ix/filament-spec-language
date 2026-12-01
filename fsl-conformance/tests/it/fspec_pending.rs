@@ -322,95 +322,36 @@ pub(crate) const PENDING: &[Pending] = &[
         ticket: "QSL-3040",
         pin: r#"graph-budget-is-not-depth-bound: the model has no `reaches`; the typing model's Node is not written as a domain package"#,
     },
-    // G15: typing request adapters
-    Pending {
-        runner: "state-core",
-        case: "typing/pre-guard-cannot-protect-post",
-        ticket: "QSL-3041",
-        pin: r#"pre-guard-cannot-protect-post: a post anchor needs an operation invocation adapter"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/same-pre-value-guard",
-        ticket: "QSL-3041",
-        pin: r#"same-pre-value-guard: a post anchor needs an operation invocation adapter"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/captured-post-value-not-retagged",
-        ticket: "QSL-3041",
-        pin: r#"captured-post-value-not-retagged: a post anchor needs an operation invocation adapter"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/pre-preserves-captured-alias",
-        ticket: "QSL-3041",
-        pin: r#"pre-preserves-captured-alias: a post anchor needs an operation invocation adapter"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/boolean-operation-result",
-        ticket: "QSL-3041",
-        pin: r#"boolean-operation-result: a post anchor needs an operation invocation adapter"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/wrong-invocation",
-        ticket: "QSL-3041",
-        pin: r#"wrong-invocation: a post anchor needs an operation invocation adapter"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/missing-pre-observation",
-        ticket: "QSL-3041",
-        pin: r#"missing-pre-observation: a post anchor needs an operation invocation adapter"#,
-    },
+    // G15: proposal-only inputs that conflict with or have no representation
+    // in accepted FSL snapshot semantics remain explicitly unsupported.
     Pending {
         runner: "state-core",
         case: "typing/deleted-post-self",
         ticket: "QSL-3041",
-        pin: r#"deleted-post-self: a post anchor needs an operation invocation adapter"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/zero-expression-budget",
-        ticket: "QSL-3041",
-        pin: r#"zero-expression-budget: an expression or graph budget has no request adapter"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/let-initializer-once",
-        ticket: "QSL-3041",
-        pin: r#"let-initializer-once: an expression or graph budget has no request adapter"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/let-exhausted-before-second-read",
-        ticket: "QSL-3041",
-        pin: r#"let-exhausted-before-second-read: an expression or graph budget has no request adapter"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/skipped-dangling-reference",
-        ticket: "QSL-3041",
-        pin: r#"skipped-dangling-reference: the hypotheses are not a plain snapshot of self and other"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/incomplete-universe",
-        ticket: "QSL-3041",
-        pin: r#"incomplete-universe: the hypotheses are not a plain snapshot of self and other"#,
+        pin: r#"deleted-post-self: proposed packet expects Refused("wrong_snapshot"); accepted FR-106 check 9 requires invalid_runtime_input/wrong-role-mapping when post self is absent; actual Refused("invalid_runtime_input")"#,
     },
     Pending {
         runner: "state-core",
         case: "typing/nullable-is-not-absence",
         ticket: "QSL-3041",
-        pin: r#"nullable-is-not-absence: the hypotheses are not a plain snapshot of self and other"#,
+        pin: r#"nullable-is-not-absence: FSL FR-106 has no present-nullable reference value in snapshot/v1; the proposed packet input has no FSL wire representation"#,
     },
     Pending {
         runner: "state-core",
-        case: "typing/cancelled-expression",
+        case: "typing/pre-preserves-captured-alias",
         ticket: "QSL-3041",
-        pin: r#"cancelled-expression: the hypotheses are not a plain snapshot of self and other"#,
+        pin: r#"pre-preserves-captured-alias: proposal expects Completed(true), but its post-captured `other` reference has no object in the pre snapshot; accepted FR-106 resolves pre references against that snapshot and FSL returns wrong_snapshot"#,
+    },
+    Pending {
+        runner: "state-core",
+        case: "typing/zero-expression-budget",
+        ticket: "QSL-3041",
+        pin: r#"zero-expression-budget: proposed expressionSteps=0 expects resource_exhausted; accepted FSL accounting exposes work_units, not expressionSteps, and this source case completed true under work_units=0"#,
+    },
+    Pending {
+        runner: "state-core",
+        case: "typing/let-exhausted-before-second-read",
+        ticket: "QSL-3041",
+        pin: r#"let-exhausted-before-second-read: proposed expressionSteps=4 expects resource_exhausted; accepted FSL accounting exposes work_units, not expressionSteps, and this source case completed true under work_units=4"#,
     },
 ];
