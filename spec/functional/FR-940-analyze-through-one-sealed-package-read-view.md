@@ -227,6 +227,28 @@ graph retained only for result identities remains graph authority, never
 admitted execution facts; available sibling items retain their ordinary
 results and an unavailable declaration retains its original typed cause.
 
+Reference restoration for model analysis SHALL select an observation produced
+by the consuming runtime. The shared reference codec SHALL authenticate that
+runtime and observation before using the observation's admitted object
+environment. Sharing prepared model owners or a probability work scope does
+not authenticate another runtime's observation. A codec with model identity
+authority alone remains available for encoding, but SHALL return a typed
+missing-observation refusal when asked to restore a reference.
+
+After validating the complete declaration, universe and native object identity,
+restoration SHALL require that complete reference to be present in the selected
+observation's admitted objects. A key permitted by a model universe, a matching
+object key under another type or universe, or presence only in another state
+does not establish membership. A later state may admit objects absent from the
+initial state; it is the selected observation, not a saved initial population,
+that governs restoration. Failure SHALL retain the offending member's pointer
+and a typed membership cause. This check SHALL use the caller's cumulative
+work/storage budget and original Cancel. Direct-call restoration SHALL retain
+FR-098's existing unresolved-reference policy where the genuine call
+environment explicitly selects it. Restoring an `over` binding additionally
+requires the original explicit population selection and that population's
+actual binding; membership SHALL NOT infer or replace that selection.
+
 - While a `package` is selected, every analysis engine, the default-item
   rule, the claim-name lookup, the subject binding and counterexample replay SHALL read
   the package only through `AnalysisView`, and no engine SHALL take a
@@ -1063,6 +1085,7 @@ step.
 | FR-940-AC-59 | A Counter unit declares an ordered enum and an invariant that reads `1 div self.value`, compiled through `native-compile/1` with `check_mode: kernel`. At the initial counter value 0, a package-only EN-1 invariant item is `refuted` with cause `undefined-evaluation`, reason division-by-zero and reproduced replay, while an independent enum-valued Boolean function validity item is `proved`. The request exits 10 after the source file and handoff sources are removed; neither item becomes `unsupported` or an internal failure, and the Kernel artifact is not rechecked under Linked mode. | Test (TC-2958) |
 | FR-940-AC-60 | A checked unit declares the source tuple `Pair(Integer, Boolean)` and pure functions that construct `Pair(x, true)` and read positions 0 and 1. Calls over the checked source and the admitted handoff with `x = 1` return Integer 1 and Boolean true, respectively, with equal semantic charge logs. Both reads use the admitted positional operation and original tuple identity; neither package call refuses the tuple projection. | Test (TC-2958) |
 | FR-940-AC-61 | A genuine model fixture is prepared from checked source without a prebuilt owner and from its strictly admitted package. Each resulting runtime and reference catalog retains the same original normalized model payload, declaration-row and reverse-lookup pointers as its preparation owner, and charging reference work through one retained context advances that owner's cumulative meter as observed by another context without resetting its limits or counters. Scoped model systems reuse the corresponding selected owners; implicit source packages and checked clock declaration data remain available. Both routes preserve the ordinary positive state-graph, HP-1/refinement, probability and task results required by AC-11/17/18/23/24/39. A checked source unit with an available model item and an unrelated temporal declaration missing its clock selection still prepares the model item and its catalog without strict whole-package emission; the item retains its ordinary result, the temporal declaration retains its original typed refusal, and the full canonical identity graph retains its original node order under FR-621-AC-31. No owner is obtained through a dummy snapshot, repeated normalization, copied replacement rows, fresh meter or fabricated admission. | Test |
+| FR-940-AC-62 | On checked-source and admitted-package model routes, a reference restored against its consuming runtime's observation succeeds only for the complete admitted declaration/universe/object triple. Controls reject a universe-permitted but absent key, an equal key belonging to another type or universe, an object present only in another state, and an observation produced by another runtime even when both systems share prepared owners and probability work. A later observation admits an object created after the initial state. An identity-only model codec still encodes references but restoration returns the typed missing-observation cause; malformed declaration/universe/identity, work/storage denial and original cancellation retain their existing typed causes and nested pointers. Explicit `over` population selection remains required, and a genuine direct-call environment with FR-098 unresolved references retains that policy. | Test |
 
 ## Dependencies
 
