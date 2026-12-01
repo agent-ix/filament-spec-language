@@ -567,15 +567,35 @@ fn a_time_lock_admits_digital_clocks_for_the_maximum_only() {
     assert_region(&world, "Least");
 }
 
+/// A free-delay subject read from a later position takes the region process
+/// for an elapsed quantile (FR-877-AC-7, ADR-038 argument L), and the claim is
+/// decided there. On `Skew` the measure is `2 - t` after `lost` and `1 + t`
+/// after kept, so `Pr(M <= 1 ms)` has minimum 0 (any `t` in (0, 1)); `quantile
+/// 0.4 <= 1 ms` needs that probability at least 0.4 on every scheduler, so it
+/// is refuted with the region process's counterexample. The result exposes no
+/// shifted minimum, so FR-877-AC-8 stays traced on `row_3445_elapsed_quantile_routes`.
 #[trace("TC-2490", "FR-921-AC-5")]
-#[trace("FSpec-FR-331-AC-74")]
 #[test]
-fn a_free_subject_read_from_a_later_position_needs_regions() {
+fn a_free_subject_read_from_a_later_position_is_decided_on_regions() {
     let world = models::skew(&every(
         "Later",
         "quantile 0.4 of (elapsed from holds(c.inflight) until holds(c.late) within 4 ms) <= 1 ms",
     ));
-    assert_region_not_built(&world, "Later", RegionCause::LaterPosition);
+    let record = settle(&world, "Later");
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Refuted)
+        ),
+        "Later: {record:#?}"
+    );
+    assert_eq!(record.region_cause, None, "Later");
+    assert!(record.probabilistic_counterexample.is_some(), "Later");
+    let found = checker(&world, "Later");
+    assert!(
+        matches!(found, Ok(TimedProbabilityRoute::Region)),
+        "Later: {found:?}"
+    );
 }
 
 #[trace("TC-2490", "FR-921-AC-5")]

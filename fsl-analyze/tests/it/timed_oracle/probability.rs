@@ -120,6 +120,10 @@ struct Claim {
     sampled: Option<&'static str>,
     exact_expect: Expect,
     sampled_expect: Expect,
+    /// The value an EN-5 proof states where it differs from the compared
+    /// extreme: a quantile proof states the minimum of the transform
+    /// `P(M <= c) - q` (FR-877), not the probability itself.
+    exact_value: Option<Rational>,
     payoff: Payoff,
     bound: Bound,
     min: Rational,
@@ -132,6 +136,7 @@ fn claim(name: &'static str, payoff: Payoff, bound: Bound, min: Rational, max: R
         sampled: None,
         exact_expect: Expect::Hand,
         sampled_expect: Expect::Hand,
+        exact_value: None,
         payoff,
         bound,
         min,
@@ -150,6 +155,11 @@ impl Claim {
         self
     }
 
+    fn exact_states(mut self, value: Rational) -> Self {
+        self.exact_value = Some(value);
+        self
+    }
+
     fn sampled_expects(mut self, expect: Expect) -> Self {
         self.sampled_expect = expect;
         self
@@ -161,6 +171,9 @@ impl Claim {
         // its estimate, the value where every behaviour has one.
         let proof_value = |value: &Option<Rational>| match (route, value) {
             ("en-4", Some(value)) => self.min != self.max || value == &self.min,
+            ("en-5", Some(value)) if self.exact_value.is_some() => {
+                self.exact_value.as_ref() == Some(value)
+            }
             (_, Some(value)) => value == self.extreme(),
             (_, None) => false,
         };
@@ -1050,10 +1063,13 @@ fn at_least_four(name: &'static str, send: u32, comparison: &str, bound: Bound) 
     row
 }
 
-/// `M` is 3 ms whenever `send` runs.
+/// `M` is 3 ms whenever `send` runs, so `P(M <= 3 ms) = 1`. EN-5 decides
+/// `quantile 0.5 of M <= 3 ms` as the minimum of `[M <= 3 ms] - 0.5` being
+/// at least 0 and states that minimum, `1 - 1/2 = 1/2` (FR-877: "certify that
+/// minimum"), where the sampled route states the probability 1.
 fn quantile_three() -> Row {
     let form = format!("quantile 0.5 of ({FOUR}) <= 3 ms");
-    elapsed(
+    let mut row = elapsed(
         "3463-quantile",
         3,
         3,
@@ -1061,7 +1077,9 @@ fn quantile_three() -> Row {
         Payoff::ElapsedAtMost("P1", "P2", 4, 3),
         AtLeast(half()),
         one(),
-    )
+    );
+    row.claims = row.claims.into_iter().map(|claim| claim.exact_states(half())).collect();
+    row
 }
 
 fn four_after_three() -> Row {
@@ -1353,6 +1371,7 @@ fn sampled_lock() -> Row {
             sampled: Some("LockS"),
             exact_expect: Expect::Hand,
             sampled_expect: Expect::Hand,
+            exact_value: None,
             payoff: Payoff::Holds("F"),
             bound: AtMost(half()),
             min: one(),

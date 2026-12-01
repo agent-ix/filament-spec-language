@@ -1198,7 +1198,11 @@ no state, key or edge in it. The other edges of its source keep their own
 probabilities, so a row of the prefix may sum to less than 1. `lower_product`
 is a completion of `product` for the solver alone, in which every omitted
 edge, with its choice, action, draw, probability and rewards, leads to one
-added absorbing state decided `Reject`; no row is renormalized. The added
+added absorbing state decided `Reject`; no row is renormalized. Over an
+exact-only form, whose keys carry no monitor, the added state is absorbing as
+a terminal state is (FSpec FR-406 "Behaviours and their measure"): its one
+edge is a terminal stutter to itself with probability 1 and zero reward. Over
+a monitored form its decided control absorbs it and it has no edge. The added
 state is no product state: its key enters no certificate document, path or
 result.
 
