@@ -15,6 +15,7 @@ pub mod composite;
 mod expression;
 pub(crate) use expression::evaluate_clause_set;
 pub(crate) use expression::evaluate_generated_package_protocol_slot;
+pub(crate) use expression::evaluate_bare_model_capture;
 pub use expression::{
     convert_text_value, evaluate_model_relation, evaluate_model_relation_transitions,
     ModelRelationEvaluation, S6aRewardEvaluator,

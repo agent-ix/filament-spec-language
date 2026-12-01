@@ -571,8 +571,12 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         let handoff = world.handoff();
         let bare = handoff.bare();
         let source = world.subject(&["c"], UNLIMITED);
+        let native_budget = std::sync::Arc::new(std::sync::Mutex::new(
+            fsl_package::V2ReadLimits::fixture().native_join_budget()));
         let input = PackageModelInput::of(&bare, source.simulation.packages,
-            ModelNormalizationLimits::default()).expect("the package model input");
+            ModelNormalizationLimits::default()).expect("the package model input")
+            .with_reference_budget(native_budget.clone(),
+                filament_semantic_value::identity_limits::IdentityLimits::default());
         let mut bytes = source.clone();
         bytes.simulation.input = input.input();
         assert!(bytes.simulation.source_package().is_none());
@@ -585,7 +589,7 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
             filament_semantic_value::checking::CheckingLimits::default().nodes())
             .expect("package model-check clause with captures");
         let source_letters = source_system.clause_letters(node).expect("source letters");
-        let bytes_letters = bytes_system.package_clause_letters(&clause, &key)
+        let bytes_letters = bytes_system.package_clause_letters_for_use(&clause, &claim)
             .expect("package letters");
         assert_eq!(bytes_letters.captured_read(), source_letters.captured_read());
         let expected_reads = source_letters.activation_reads().expect("source reads");
@@ -594,6 +598,7 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
             "{activation} {captures}");
         let instance = ModelInstance { population: world.domain.key(world.domain.population),
             key: "c".to_owned() };
+        let before_capture = native_budget.lock().expect("native budget").consumed();
         for limits in [UNLIMITED, filament_exact::ScalarLimits { work_units: 0, ..UNLIMITED }] {
             let mut source_meter = Meter::new(limits);
             let mut bytes_meter = Meter::new(limits);
@@ -606,6 +611,9 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
             assert_eq!(filament_exact::LimitKind::ALL.map(|kind| bytes_meter.consumed(kind)),
                 filament_exact::LimitKind::ALL.map(|kind| source_meter.consumed(kind)));
         }
+        let after_capture = native_budget.lock().expect("native budget").consumed();
+        assert!(after_capture.work > before_capture.work,
+            "capture projection charges the retained invocation ledger");
         for reduced in [false, true] {
             let run = |subject, clause, letters| check_model(ModelCheckRequest {
                 workers: 1, temporal_clock_selections: &[], subject,
