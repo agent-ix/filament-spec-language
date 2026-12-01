@@ -842,14 +842,15 @@ impl<'c> Form<'c> {
                     FormulaNode::And(..)
                         | FormulaNode::Or(..)
                         | FormulaNode::Unary {
-                        operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
-                        interval: Some(CheckedInterval::Timed(_)),
-                        ..
-                    } | FormulaNode::Binary {
-                        operator: BinaryTemporal::Until | BinaryTemporal::Release,
-                        interval: Some(CheckedInterval::Timed(_)),
-                        ..
-                    }
+                            operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
+                            interval: Some(CheckedInterval::Timed(_)),
+                            ..
+                        }
+                        | FormulaNode::Binary {
+                            operator: BinaryTemporal::Until | BinaryTemporal::Release,
+                            interval: Some(CheckedInterval::Timed(_)),
+                            ..
+                        }
                 ) {
                     return Err(shape_at(&[root_at]));
                 }
