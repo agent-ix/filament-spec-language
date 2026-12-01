@@ -2565,10 +2565,12 @@ fn run_program_batch_with_compile(
                 )
                 .and_then(|outcome| {
                     let requirements = if include_requirements {
-                        Some(crate::call_requirements_for(
-                            &compiled.program.checked,
-                            &call,
-                        )?.with_temporal_selections(compiled.program.temporal_selections.clone()))
+                        Some(
+                            crate::call_requirements_for(&compiled.program.checked, &call)?
+                                .with_temporal_selections(
+                                    compiled.program.temporal_selections.clone(),
+                                ),
+                        )
                     } else {
                         None
                     };

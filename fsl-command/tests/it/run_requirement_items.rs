@@ -1763,16 +1763,24 @@ fn an_unused_temporal_declaration_keeps_run_requirements_and_held_selection() {
     assert_eq!(actual[0]["record"], expected[0]["record"]);
     request["request"]["clocks"] =
         json!({"events": {"kind": "event_position", "sequence_authority": "events"}});
-    let call = request["request"].as_object_mut().unwrap().remove("call").unwrap();
+    let call = request["request"]
+        .as_object_mut()
+        .unwrap()
+        .remove("call")
+        .unwrap();
     request["request"]["items"] = json!({"selections": [{"call": call}, {"call": call}]});
     std::fs::write(&path, request.to_string()).unwrap();
-    let batch = command::run(&path, &Fr290).expect("shared compilation retains configured selections");
+    let batch =
+        command::run(&path, &Fr290).expect("shared compilation retains configured selections");
     let batch = documents(&batch).0;
     let items = batch["items"].as_array().expect("batch items");
     assert_eq!(items.len(), 2, "{batch}");
     for item in items {
         let records = entries(&item["result"]);
-        assert_eq!(records[0]["request"]["claim"], actual[0]["request"]["claim"]);
+        assert_eq!(
+            records[0]["request"]["claim"],
+            actual[0]["request"]["claim"]
+        );
         assert_eq!(records[0]["record"], actual[0]["record"]);
     }
 }

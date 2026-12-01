@@ -1061,7 +1061,12 @@ pub(crate) fn run_reading_with_integer_division<T>(
     integer_division: Option<crate::AdmittedIntegerDivision>,
     emission_policy: CallEmissionPolicy,
     cancel: &Cancel,
-    read: impl FnOnce(&CheckedUnit, Option<&EmittedUnit>, &AdmittedModels, &[fsl_package::TemporalClockSelection]) -> Result<T, Box<RunRefusal>>,
+    read: impl FnOnce(
+        &CheckedUnit,
+        Option<&EmittedUnit>,
+        &AdmittedModels,
+        &[fsl_package::TemporalClockSelection],
+    ) -> Result<T, Box<RunRefusal>>,
 ) -> Result<(CallOutcome, T), Box<RunRefusal>> {
     let parser_context = fsl_cst::ParserContext::new();
     // FR-296: a backend the caller did not supply refuses before any stage.

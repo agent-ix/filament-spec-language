@@ -192,7 +192,8 @@ pub(super) fn run_bytes(
                 RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(Box::new(refusal)))
             })?;
             let plan = select(&plans, plan_request.plan.as_deref())?;
-            let mut provision = SourceProvision::default().with_temporal_selections(selections.to_vec());
+            let mut provision =
+                SourceProvision::default().with_temporal_selections(selections.to_vec());
             for unit in std::iter::once(&source).chain(units) {
                 provision.insert(
                     unit.source().reference(),

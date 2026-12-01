@@ -51,7 +51,13 @@ pub(super) fn settle_call(
         .map(|member| fsl_replay::claim_locus_wire(member.occurrence()))
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(|_| RunCause::AnalyzeFault)?;
-    let resolved = resolve_held_claims(checked, packages, (limits.emit, limits.read), members.temporal_selections(), selection)?;
+    let resolved = resolve_held_claims(
+        checked,
+        packages,
+        (limits.emit, limits.read),
+        members.temporal_selections(),
+        selection,
+    )?;
     // FR-960 "Unknown claim": a claim of no item of the call refuses the
     // request before any item is negotiated, naming the claim as supplied.
     if let Some(position) = resolved
@@ -86,7 +92,8 @@ pub(super) fn settle_call(
             .map_err(|_| RunCause::AnalyzeFault)?;
     }
     let resolved = resolve_call_items(package, members.function(), &items, &registry);
-    let mut provision = SourceProvision::default().with_temporal_selections(members.temporal_selections().to_vec());
+    let mut provision =
+        SourceProvision::default().with_temporal_selections(members.temporal_selections().to_vec());
     for source in std::iter::once(checked.source()).chain(checked.libraries()) {
         provision.insert(source.reference(), source.text().as_bytes().to_vec());
     }
@@ -151,9 +158,14 @@ fn resolve_held_claims<'a>(
     {
         return Ok(std::borrow::Cow::Borrowed(selection));
     }
-    let graph =
-        fsl_analyze::analyze::DocumentGraphs::of_package_with_temporal_selections(checked.package(), packages, emit, read, selections)
-            .map_err(|refusal| RunCause::AnalyzeRefused(Box::new(refusal)))?;
+    let graph = fsl_analyze::analyze::DocumentGraphs::of_package_with_temporal_selections(
+        checked.package(),
+        packages,
+        emit,
+        read,
+        selections,
+    )
+    .map_err(|refusal| RunCause::AnalyzeRefused(Box::new(refusal)))?;
     resolve_held_claims_in(&graph, selection)
 }
 

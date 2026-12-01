@@ -705,8 +705,14 @@ fn an_unused_temporal_declaration_does_not_change_verification_steps() {
         expected["verification_plan"]["dispositions"]["ready"]["status"], "proved",
         "{expected}"
     );
-    assert_eq!(expected["verification_plan"]["dispositions"]["safe"]["status"], "refuted", "{expected}");
-    assert_eq!(expected["verification_plan"]["dispositions"]["timely"]["status"], "blocked", "{expected}");
+    assert_eq!(
+        expected["verification_plan"]["dispositions"]["safe"]["status"], "refuted",
+        "{expected}"
+    );
+    assert_eq!(
+        expected["verification_plan"]["dispositions"]["timely"]["status"], "blocked",
+        "{expected}"
+    );
     assert_eq!(
         actual["verification_plan"]["dispositions"],
         expected["verification_plan"]["dispositions"]
