@@ -700,7 +700,8 @@ the definitional reference (AC-18, AC-19), the certificate mutation harness
 Routes table; the routes marked "not yet" still carry hand-derived truth in
 the corpus, and the five timed, region and hyper reference procedures with
 their seeds and AC-16 route coverage are QSL-3550, a later commit of the
-block. AC-20 to AC-22 are PLANNED: route parity and admission (this block).
+block. AC-20 to AC-22 are implemented by the rule-owner call check, shared
+checker admissions and paired source/package controls.
 AC-23, the call-site count of the exception rows, is implemented. AC-24 to
 AC-26, the runtime checks of the checker subject and of the producer's own
 derivations (QSL-3501), are implemented.
