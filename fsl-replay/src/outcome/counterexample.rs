@@ -47,7 +47,7 @@ pub enum CounterexampleWireError {
     /// not carry (FSpec FR-485-AC-20).
     #[error("the counterexample's state spans the models {models:?}")]
     CrossModelState {
-        /// The context model's name, then the other model's.
+        /// The context model's name, then every other model's.
         models: Vec<String>,
     },
 }

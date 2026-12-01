@@ -288,8 +288,7 @@ fn an_initial_state_that_breaks_an_invariant_is_refuted_with_no_operation() {
 /// The wire document of the one refuted item of `world`'s claim `name`.
 fn written(world: &World, name: &str) -> serde_json::Value {
     let record = run(world, &clause(world, name), None);
-    let (_, counterexamples) =
-        fsl_analyze::analyze::split_records(vec![record], &world.package);
+    let (_, counterexamples) = fsl_analyze::analyze::split_records(vec![record], &world.package);
     let [found] = counterexamples.as_slice() else {
         panic!("one refuted item");
     };
@@ -320,7 +319,12 @@ fn a_preservation_state_is_the_record_of_the_context_with_its_receiver_named() {
         let fields = state["fields"].as_array().expect("fields");
         // The object's field, then the population `config_history`.
         assert_eq!(fields.len(), 2, "{state}");
-        assert_eq!(fields[0]["name"].as_str().map(|n| n.ends_with("versionNumber")), Some(true));
+        assert_eq!(
+            fields[0]["name"]
+                .as_str()
+                .map(|n| n.ends_with("versionNumber")),
+            Some(true)
+        );
         assert_eq!(fields[1]["name"], "config_history", "{state}");
         let entries = fields[1]["value"]["entries"].as_array().expect("entries");
         assert!(
@@ -344,7 +348,10 @@ fn an_initial_state_violation_names_its_object_as_the_context_object() {
     let execution = &wire["executions"][0];
     assert_eq!(wire["obligation"], "initial-state");
     assert!(execution["operation"].is_null(), "{execution}");
-    assert_eq!(execution["context_object"]["type"], "reference", "{execution}");
+    assert_eq!(
+        execution["context_object"]["type"], "reference",
+        "{execution}"
+    );
     let state = &execution["pre_state"];
     let fields = state["fields"].as_array().expect("fields");
     let entries = fields[1]["value"]["entries"].as_array().expect("entries");
@@ -753,8 +760,14 @@ mod simulation {
         let state = &execution["pre_state"];
         assert_eq!(state["type"], "record", "{state}");
         let fields = state["fields"].as_array().expect("fields");
-        assert_eq!(fields.len(), 1, "an empty first part, one population: {state}");
-        let entries = fields[0]["value"]["entries"].as_array().expect("map entries");
+        assert_eq!(
+            fields.len(),
+            1,
+            "an empty first part, one population: {state}"
+        );
+        let entries = fields[0]["value"]["entries"]
+            .as_array()
+            .expect("map entries");
         assert_eq!(entries.len(), 2, "{state}");
     }
 
@@ -820,8 +833,7 @@ mod simulation {
             ("simulation-step", {
                 let world = Cas::with(Variant::LOST_UPDATE, &lost_update_refinement());
                 let record = run(&world, &item(&world, Some("commitA")));
-                let (_, found) =
-                    fsl_analyze::analyze::split_records(vec![record], world.package());
+                let (_, found) = fsl_analyze::analyze::split_records(vec![record], world.package());
                 found[0].wire.clone().expect("spelled")
             }),
             ("simulation-initial", {
@@ -834,8 +846,7 @@ mod simulation {
                     &["c0", "c1"],
                 );
                 let record = run(&world, &item(&world, None));
-                let (_, found) =
-                    fsl_analyze::analyze::split_records(vec![record], world.package());
+                let (_, found) = fsl_analyze::analyze::split_records(vec![record], world.package());
                 found[0].wire.clone().expect("spelled")
             }),
         ];
@@ -850,7 +861,11 @@ mod simulation {
                     assert_valid(&typed, &execution[member], obligation);
                 }
             }
-            for argument in execution["abstract_arguments"].as_array().into_iter().flatten() {
+            for argument in execution["abstract_arguments"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
                 assert_valid(&typed, &argument["value"], obligation);
             }
         }

@@ -52,11 +52,11 @@ use serde::{Deserialize, Serialize};
 
 pub mod state_read;
 
-use fsl_eval::simulation::model::ContractStateError;
+use fsl_eval::simulation::model::{ContractExecutionSource, ContractStateError};
 
 use crate::refinement::{
-    abstract_step_arguments, check_initial, check_step, initial_history, map_state, ConcreteStep, MappingFailure,
-    RefinementPosition, RefinementRead, RefinementWorld, StepVerdict, Undetermined,
+    abstract_step_arguments, check_initial, check_step, initial_history, map_state, ConcreteStep,
+    MappingFailure, RefinementPosition, RefinementRead, RefinementWorld, StepVerdict, Undetermined,
 };
 
 /// The claim form a target selects (FSpec FR-485 "Forms").
@@ -913,9 +913,9 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     ///
     /// [`crate::CounterexampleWireError::Unspelled`] when a node, state or
     /// value has no encoding, or a receiver names no object of a state.
-    #[implements("FR-485-AC-15")]
-    #[implements("FR-485-AC-16")]
-    #[implements("FR-485-AC-20")]
+    #[implements("FSpec-FR-485-AC-15")]
+    #[implements("FSpec-FR-485-AC-16")]
+    #[implements("FSpec-FR-485-AC-20")]
     pub fn document(
         &self,
         counterexample: &ContractCounterexample,
@@ -941,26 +941,14 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
             .executions
             .iter()
             .map(|execution| {
-                let state = |state: &ModelState| {
-                    self.concrete
-                        .contract_state_record(
-                            state,
-                            &execution.context,
-                            execution.subject.as_ref(),
-                        )
-                        .map_err(|error| match error {
-                            ContractStateError::OtherModel { context, other } => {
-                                crate::CounterexampleWireError::CrossModelState {
-                                    models: vec![context, other],
-                                }
-                            }
-                            ContractStateError::Unspelled => Unspelled("contract state"),
-                        })
-                };
-                let context_object = self
-                    .concrete
-                    .contract_context_object(&execution.context, execution.subject.as_ref())
-                    .map_err(|_| Unspelled("contract context object"))?;
+                // FR-485-AC-21: a `simulation-step` execution always records its
+                // abstract arguments; one whose row has none is not written
+                // without the member.
+                if counterexample.obligation == ContractObligation::SimulationStep
+                    && execution.abstract_arguments.is_none()
+                {
+                    return Err(Unspelled("contract abstract arguments"));
+                }
                 let parameters = self.parameters(execution)?;
                 if parameters.len() != execution.arguments.len() {
                     return Err(Unspelled("contract argument"));
@@ -968,65 +956,64 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                 let arguments = parameters
                     .into_iter()
                     .zip(&execution.arguments)
-                    .map(|(parameter, argument)| {
-                        Ok(DocumentArgument {
-                            parameter,
-                            value: value(argument)?,
-                        })
-                    })
+                    .map(|(parameter, argument)| Ok((parameter, value(argument)?)))
                     .collect::<Result<Vec<_>, crate::CounterexampleWireError>>()?;
+                let abstract_arguments = execution
+                    .abstract_arguments
+                    .as_ref()
+                    .map(|(operation, values)| {
+                        let parameters = self
+                            .abstract_system
+                            .and_then(|system| system.operation_key_parameters(operation))
+                            .ok_or(Unspelled("contract abstract parameter"))?;
+                        if parameters.len() != values.len() {
+                            return Err(Unspelled("contract abstract argument"));
+                        }
+                        parameters
+                            .into_iter()
+                            .zip(values)
+                            .map(|(parameter, argument)| Ok((parameter, value(argument)?)))
+                            .collect::<Result<Vec<_>, crate::CounterexampleWireError>>()
+                    })
+                    .transpose()?;
+                // The one assembly of an execution, shared with the
+                // model-based test's evidence.
+                let parts = self
+                    .concrete
+                    .contract_execution(ContractExecutionSource {
+                        context: &execution.context,
+                        receiver: execution.subject.as_ref(),
+                        pre_state: &execution.pre_state,
+                        post_state: execution.post_state.as_ref(),
+                        arguments,
+                        result: execution.result.as_ref().map(value).transpose()?,
+                        abstract_arguments,
+                    })
+                    .map_err(|error| match error {
+                        ContractStateError::OtherModel { context, others } => {
+                            crate::CounterexampleWireError::CrossModelState {
+                                models: std::iter::once(context).chain(others).collect(),
+                            }
+                        }
+                        ContractStateError::Unspelled => Unspelled("contract state"),
+                    })?;
+                let document_arguments = |arguments: Vec<(String, serde_json::Value)>| {
+                    arguments
+                        .into_iter()
+                        .map(|(parameter, value)| DocumentArgument { parameter, value })
+                        .collect::<Vec<_>>()
+                };
                 Ok(ContractExecutionDocument {
                     operation: execution.operation.clone().map(NodeId),
-                    context_object,
-                    pre_state: state(&execution.pre_state)?,
-                    arguments,
-                    result: execution.result.as_ref().map(value).transpose()?,
-                    post_state: execution.post_state.as_ref().map(state).transpose()?,
-                    abstract_arguments: execution
-                        .abstract_arguments
-                        .as_ref()
-                        .map(|(operation, values)| {
-                            let parameters = self
-                                .abstract_system
-                                .and_then(|system| system.operation_key_parameters(operation))
-                                .ok_or(Unspelled("contract abstract parameter"))?;
-                            if parameters.len() != values.len() {
-                                return Err(Unspelled("contract abstract argument"));
-                            }
-                            parameters
-                                .into_iter()
-                                .zip(values)
-                                .map(|(parameter, argument)| {
-                                    Ok(DocumentArgument {
-                                        parameter,
-                                        value: value(argument)?,
-                                    })
-                                })
-                                .collect::<Result<Vec<_>, crate::CounterexampleWireError>>()
-                        })
-                        .transpose()?,
+                    context_object: parts.context_object,
+                    pre_state: parts.pre_state,
+                    arguments: document_arguments(parts.arguments),
+                    result: parts.result,
+                    post_state: parts.post_state,
+                    abstract_arguments: parts.abstract_arguments.map(document_arguments),
                 })
             })
             .collect::<Result<Vec<_>, crate::CounterexampleWireError>>()?;
-        let mut executions = executions;
-        for execution in &mut executions {
-            let respelled = std::iter::once(&mut execution.pre_state)
-                .chain(execution.context_object.as_mut())
-                .chain(execution.post_state.as_mut())
-                .chain(execution.result.as_mut())
-                .chain(execution.arguments.iter_mut().map(|argument| &mut argument.value))
-                .chain(
-                    execution
-                        .abstract_arguments
-                        .iter_mut()
-                        .flatten()
-                        .map(|argument| &mut argument.value),
-                );
-            for value in respelled {
-                fsl_eval::simulation::model::respell_references(value)
-                    .map_err(|_| Unspelled("contract reference"))?;
-            }
-        }
         let violated = &counterexample.violated;
         Ok(ContractCounterexampleDocument {
             kind: ContractCounterexampleTag::ContractCounterexample,
@@ -1219,11 +1206,14 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     /// a state of the subject writes the very document received. A bound
     /// document is not replayed.
     ///
+    /// This reader does not yet evaluate the premises and the obligation on
+    /// the state the records hold (FR-485-AC-18, FR-485-AC-21); that replay is
+    /// tracked on QSL-3671, and no AC-18 or AC-21 claim is made here.
+    ///
     /// # Errors
     ///
     /// An [`InternalFault`] when the evaluator breaks one of its invariants.
-    #[implements("FR-485-AC-18")]
-    #[implements("FR-485-AC-19")]
+    #[implements("FSpec-FR-485-AC-19")]
     pub fn read_document(
         &self,
         document: &ContractCounterexampleDocument,
@@ -1238,8 +1228,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         let [recorded] = document.executions.as_slice() else {
             return Ok(ReadDocument::NotReproduced(None));
         };
-        let wanted = serde_json::to_value(document)
-            .map_err(|_| fault("a-document-serializes"))?;
+        let wanted = serde_json::to_value(document).map_err(|_| fault("a-document-serializes"))?;
         let cases: Vec<ContractCase> = match document.obligation {
             ContractObligation::InitialState | ContractObligation::SimulationInitial => {
                 self.initial_cases()
@@ -1272,22 +1261,47 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                 let Ok(written) = self.document(&found) else {
                     continue;
                 };
-                if let [execution] = found.executions.as_slice() {
-                    if let Err(error) = self.read_states(execution, recorded) {
-                        refusal = Some(error);
+                // The strict reading judges the received records against the
+                // context they name, and only against that one: another
+                // violation's context says nothing about this document.
+                let read = match found.executions.as_slice() {
+                    [execution] if self.names_context(execution, recorded) => {
+                        self.read_states(execution, recorded)
                     }
-                }
+                    _ => Ok(()),
+                };
                 if serde_json::to_value(&written).ok().as_ref() == Some(&wanted) {
-                    return Ok(match refusal {
-                        None => ReadDocument::Reproduced(Box::new(ReproducedContractViolation {
+                    return Ok(match read {
+                        Ok(()) => ReadDocument::Reproduced(Box::new(ReproducedContractViolation {
                             counterexample: found,
                         })),
-                        Some(refusal) => ReadDocument::NotReproduced(Some(refusal)),
+                        Err(refusal) => ReadDocument::NotReproduced(Some(refusal)),
                     });
+                }
+                if let (Err(error), None) = (read, refusal) {
+                    refusal = Some(error);
                 }
             }
         }
         Ok(ReadDocument::NotReproduced(refusal))
+    }
+
+    /// Whether the received pre-state record is named by the context of
+    /// `found`: the record's name is the declaration-key text of its context.
+    fn names_context(
+        &self,
+        found: &ContractExecution,
+        recorded: &ContractExecutionDocument,
+    ) -> bool {
+        self.concrete
+            .contract_state_shape(&found.context)
+            .is_some_and(|shape| {
+                recorded
+                    .pre_state
+                    .get("name")
+                    .and_then(serde_json::Value::as_str)
+                    == Some(shape.context.as_str())
+            })
     }
 
     /// The strict reading (FR-485-AC-19) of the state records `recorded`
@@ -1684,9 +1698,13 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                     known.identity == identity && known.kind == ContractClauseKind::Precondition
                 })
         };
-        let cases =
-            self.concrete
-                .operation_cases(state, declaring.clone(), operation, context.clone(), &select)?;
+        let cases = self.concrete.operation_cases(
+            state,
+            declaring.clone(),
+            operation,
+            context.clone(),
+            &select,
+        )?;
         evaluated.checks = cases.enabled;
         for contract in cases.undecided {
             let undefined = undefined_of(&contract.evaluation);
@@ -1719,7 +1737,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
             .ok_or_else(|| Stop::Fault(fault("a-simulation-item-has-its-abstract-system")))
     }
 
-    #[implements("FR-485-AC-16")]
+    #[implements("FSpec-FR-485-AC-16")]
     fn simulation_initial(
         &self,
         refinement: &dyn RefinementRead,
@@ -1751,13 +1769,23 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         self.judge(
             verdict,
             ContractObligation::SimulationInitial,
-            || self.execution(initial_context.clone(), None, None, state, Vec::new(), None, None),
+            || {
+                self.execution(
+                    initial_context.clone(),
+                    None,
+                    None,
+                    state,
+                    Vec::new(),
+                    None,
+                    None,
+                )
+            },
             &mut evaluated,
         )?;
         Ok(evaluated)
     }
 
-    #[implements("FR-485-AC-21")]
+    #[implements("FSpec-FR-485-AC-21")]
     fn simulation_step(
         &self,
         refinement: &dyn RefinementRead,
@@ -1839,14 +1867,14 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                     post,
                 } = OperationStepParts::from(first);
                 let mut execution = self.execution_anchor(
-                        context.clone(),
-                        Some(operation.anchor.clone()),
-                        Some(transition),
-                        state,
-                        arguments,
-                        result,
-                        Some(post),
-                    );
+                    context.clone(),
+                    Some(operation.anchor.clone()),
+                    Some(transition),
+                    state,
+                    arguments,
+                    result,
+                    Some(post),
+                );
                 execution.abstract_arguments = abstract_arguments;
                 evaluated.violations.push(self.violation(
                     ContractObligation::SimulationStep,

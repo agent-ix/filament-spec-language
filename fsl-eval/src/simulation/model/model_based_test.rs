@@ -3479,14 +3479,6 @@ fn contract_evidence(
     let context = system
         .declaration_key_of_type(context)
         .ok_or(ModelBasedTestError::Unspelled)?;
-    let record = |state: &ModelSimState| {
-        system
-            .contract_state_record(state.state(), &context, receiver.as_ref())
-            .map_err(|_| ModelBasedTestError::Unspelled)
-    };
-    let context_object = system
-        .contract_context_object(&context, receiver.as_ref())
-        .map_err(|_| ModelBasedTestError::Unspelled)?;
     let parameters = system
         .operation_parameter_identities(declaring, operation)
         .ok_or(ModelBasedTestError::Unspelled)?;
@@ -3505,24 +3497,29 @@ fn contract_evidence(
         .map(serde_json::from_str)
         .transpose()
         .map_err(|_| ModelBasedTestError::Unspelled)?;
-    let mut contract = ModelBasedContractEvidence {
+    // The one assembly of the FR-485 execution, shared with the contract
+    // checker's document.
+    let parts = system
+        .contract_execution(super::ContractExecutionSource {
+            context: &context,
+            receiver: receiver.as_ref(),
+            pre_state: pre.state(),
+            post_state: post.map(ModelSimState::state),
+            arguments,
+            result,
+            abstract_arguments: None,
+        })
+        .map_err(|_| ModelBasedTestError::Unspelled)?;
+    let contract = ModelBasedContractEvidence {
         operation: (declaring.clone(), operation.to_owned()),
         operation_anchor: None,
         claim: None,
-        context_object,
-        pre_state: record(pre)?,
-        arguments,
-        result,
-        post_state: post.map(record).transpose()?,
+        context_object: parts.context_object,
+        pre_state: parts.pre_state,
+        arguments: parts.arguments,
+        result: parts.result,
+        post_state: parts.post_state,
     };
-    let respelled = std::iter::once(&mut contract.pre_state)
-        .chain(contract.context_object.as_mut())
-        .chain(contract.post_state.as_mut())
-        .chain(contract.result.as_mut())
-        .chain(contract.arguments.iter_mut().map(|(_, value)| value));
-    for value in respelled {
-        super::respell_references(value).map_err(|_| ModelBasedTestError::Unspelled)?;
-    }
     Ok(ModelBasedTraceEvidence {
         initial_state: initial_state_index(system, trace)?,
         over: None,

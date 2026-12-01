@@ -582,6 +582,12 @@ pub struct ItemEvidenceSubject<'s> {
 /// arms, one per instance in instance order; every other item holds a single
 /// value and no array.
 ///
+/// No verdict path calls this reader yet: it is the public reader of an
+/// item-evidence array, exercised by `tests/it/item_evidence_read.rs`, and is
+/// listed in the trusted base as a codec because the crate exports it. The
+/// replay boundary that receives an item-evidence array reads it with this
+/// function.
+///
 /// # Errors
 ///
 /// [`ReplayRefusal::ModelGraphEvidence`] naming the offending member.

@@ -261,10 +261,7 @@ pub fn check_contract(
                                 models,
                             }) = &wire
                             {
-                                return Err(ContractRefusal::CrossModelState(
-                                    form,
-                                    models.clone(),
-                                ));
+                                return Err(ContractRefusal::CrossModelState(form, models.clone()));
                             }
                             ContractOutcome::Refuted(Box::new(reproduced), Box::new(wire))
                         }
@@ -553,9 +550,9 @@ pub fn contract_item<'a>(
                 Err(ContractRefusal::Unsupported(form, reason)) => {
                     EngineReport::Contract(Box::new(ContractReport::Unsupported(form, reason)))
                 }
-                Err(ContractRefusal::CrossModelState(form, models)) => EngineReport::Contract(
-                    Box::new(ContractReport::CrossModelState(form, models)),
-                ),
+                Err(ContractRefusal::CrossModelState(form, models)) => {
+                    EngineReport::Contract(Box::new(ContractReport::CrossModelState(form, models)))
+                }
                 Err(ContractRefusal::Admission) => EngineReport::Refused(Refusal::Failed(
                     CatalogCode::new("invalid_runtime_input", "invalid-value"),
                 )),
@@ -656,9 +653,9 @@ pub(crate) fn package_simulation_item<'a>(
                 Err(ContractRefusal::Unsupported(form, reason)) => {
                     EngineReport::Contract(Box::new(ContractReport::Unsupported(form, reason)))
                 }
-                Err(ContractRefusal::CrossModelState(form, models)) => EngineReport::Contract(
-                    Box::new(ContractReport::CrossModelState(form, models)),
-                ),
+                Err(ContractRefusal::CrossModelState(form, models)) => {
+                    EngineReport::Contract(Box::new(ContractReport::CrossModelState(form, models)))
+                }
                 Err(ContractRefusal::Admission) => EngineReport::Refused(Refusal::Failed(
                     CatalogCode::new("invalid_runtime_input", "invalid-value"),
                 )),

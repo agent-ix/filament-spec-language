@@ -208,12 +208,12 @@ mod tests {
         Ok(counterexample)
     }
 
-    /// FR-267-AC-30, FR-120-AC-40: the model arm reads a source step's written
+    /// FR-267-AC-30, FR-120-AC-39: the model arm reads a source step's written
     /// `node` URI and a written name as that name's JSON string; resolving the
     /// URI to a declaration identity text needs the checked package, which the
     /// native result reader does not hold.
     #[test]
-    #[trace("TC-1160", "FR-267-AC-30", "TC-471", "FR-120-AC-40")]
+    #[trace("TC-1160", "FR-267-AC-30", "TC-471", "FR-120-AC-39")]
     fn a_source_step_reads_back_its_declaration_identity() {
         for (written, identity) in [
             (

@@ -1603,7 +1603,7 @@ impl StateModel {
             .find_map(|view| view.declaration_key(identity.clone()))
     }
 
-    /// The original operation member declared by `owner` under `name`.
+    /// The original operation member whose declaration key is `key`.
     /// This borrows the retained normalized domain records; it creates no
     /// declaration, type identity or operation binding.
     pub fn operation_by_key(
@@ -1621,7 +1621,9 @@ impl StateModel {
             })
     }
 
-    /// The operation member declared under `owner` with the member `name`.
+    /// The original operation member declared by `owner` under `name`.
+    /// This borrows the retained normalized domain records; it creates no
+    /// declaration, type identity or operation binding.
     pub fn operation_declaration(
         &self,
         owner: &DeclarationKey,

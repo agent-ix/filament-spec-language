@@ -2547,7 +2547,7 @@ fn evaluate_arguments(
 /// value of its parameter's domain over the objects of the abstract
 /// pre-state. `None` when the row applies no abstract operation or an
 /// argument has no value.
-#[implements("FR-485-AC-21")]
+#[implements("FSpec-FR-485-AC-21")]
 pub fn abstract_step_arguments(
     refinement: &dyn RefinementRead,
     (concrete_system, abstract_system): (&ModelSystem<'_>, &ModelSystem<'_>),
@@ -2562,9 +2562,14 @@ pub fn abstract_step_arguments(
     let resolved = concrete_system
         .resolve_step(&pre.concrete, transition, step.post)
         .ok()??;
-    let (arguments, _) =
-        evaluate_arguments(refinement, (concrete_system, abstract_system), pre, step, (row, &resolved))
-            .ok()?;
+    let (arguments, _) = evaluate_arguments(
+        refinement,
+        (concrete_system, abstract_system),
+        pre,
+        step,
+        (row, &resolved),
+    )
+    .ok()?;
     let arguments = arguments?;
     let parameters = abstract_system.operation_parameter_types(operation)?;
     let objects: Vec<ObjectReference> = pre

@@ -1309,10 +1309,10 @@ mod tests {
         template
     }
 
-    /// FR-120-AC-40 (TC-471): the certificate source-transition reader reads
+    /// FR-120-AC-39 and AC-40 (TC-471): the certificate source-transition reader reads
     /// an identity text as itself and any other string as a name, and refuses
     /// a member that is not a string.
-    #[trace("TC-471", "FR-120-AC-40")]
+    #[trace("TC-471", "FR-120-AC-39", "FR-120-AC-40")]
     #[test]
     fn the_source_transition_reader_reads_an_operation_string_by_fr_120() {
         let read = |operation: Value| {

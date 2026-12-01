@@ -26,8 +26,9 @@ pub enum ContractStateError {
     OtherModel {
         /// The context model's name.
         context: String,
-        /// The other model's name.
-        other: String,
+        /// The name of every other model the state lists, in ascending
+        /// declaration key of the first key each lists.
+        others: Vec<String>,
     },
     /// A declaration, object or value has no canonical form, or the context
     /// is declared by no selected model.
@@ -50,6 +51,46 @@ fn field(name: &str, value: Json) -> Json {
 
 fn spelled(enc: &Enc) -> Result<Json, ContractStateError> {
     encode::canonical_json(enc).ok_or(ContractStateError::Unspelled)
+}
+
+/// What the execution of one `contract-counterexample` (FSpec FR-485
+/// "Counterexample") holds for the system that spells it: the one shared
+/// interface between the contract checker's document and the model-based
+/// test's evidence, so neither assembles the execution by hand.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ContractExecutionParts {
+    /// The FR-181 `reference` of the context object, or `null`.
+    pub context_object: Option<Json>,
+    /// The pre-state's typed `record`.
+    pub pre_state: Json,
+    /// One `(parameter declaration identity text, typed value)` per
+    /// parameter, in order.
+    pub arguments: Vec<(String, Json)>,
+    /// The typed result, or `null`.
+    pub result: Option<Json>,
+    /// The post-state's typed `record`, or `null` when the obligation reads
+    /// none.
+    pub post_state: Option<Json>,
+    /// A `simulation-step` execution's abstract operation arguments.
+    pub abstract_arguments: Option<Vec<(String, Json)>>,
+}
+
+/// The execution a writer holds before its states are spelled.
+pub struct ContractExecutionSource<'e> {
+    /// The context type's declaration key.
+    pub context: &'e DeclarationKey,
+    /// The receiver the operation applies to, if any.
+    pub receiver: Option<&'e ObjectReference>,
+    /// The state the execution starts from.
+    pub pre_state: &'e ModelState,
+    /// The state it ends in, when the obligation reads one.
+    pub post_state: Option<&'e ModelState>,
+    /// The typed arguments beside their parameters' declaration identities.
+    pub arguments: Vec<(String, Json)>,
+    /// The typed result, if any.
+    pub result: Option<Json>,
+    /// The typed abstract arguments of a `simulation-step`.
+    pub abstract_arguments: Option<Vec<(String, Json)>>,
 }
 
 impl<'a> ModelSystem<'a> {
@@ -106,6 +147,50 @@ impl<'a> ModelSystem<'a> {
             .transpose()
     }
 
+    /// The one assembly of an FR-485 execution (FR-485-AC-15, FR-485-AC-16,
+    /// FR-485-AC-20): the context object, both state records and the FR-181
+    /// respelling of every reference, so the contract checker and the
+    /// model-based test write one execution by one rule.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::contract_state_record`] and [`Self::contract_context_object`];
+    /// [`ContractStateError::Unspelled`] when a reference cannot be respelled.
+    #[implements("FSpec-FR-485-AC-15")]
+    #[implements("FSpec-FR-485-AC-16")]
+    #[implements("FSpec-FR-485-AC-20")]
+    pub fn contract_execution(
+        &self,
+        source: ContractExecutionSource<'_>,
+    ) -> Result<ContractExecutionParts, ContractStateError> {
+        let record =
+            |state: &ModelState| self.contract_state_record(state, source.context, source.receiver);
+        let mut parts = ContractExecutionParts {
+            pre_state: record(source.pre_state)?,
+            post_state: source.post_state.map(record).transpose()?,
+            context_object: self.contract_context_object(source.context, source.receiver)?,
+            arguments: source.arguments,
+            result: source.result,
+            abstract_arguments: source.abstract_arguments,
+        };
+        let respelled = std::iter::once(&mut parts.pre_state)
+            .chain(parts.context_object.as_mut())
+            .chain(parts.post_state.as_mut())
+            .chain(parts.result.as_mut())
+            .chain(parts.arguments.iter_mut().map(|(_, value)| value))
+            .chain(
+                parts
+                    .abstract_arguments
+                    .iter_mut()
+                    .flatten()
+                    .map(|(_, value)| value),
+            );
+        for value in respelled {
+            respell_references(value)?;
+        }
+        Ok(parts)
+    }
+
     /// The object `object` names in `state`, whichever population holds it.
     fn state_object<'s>(
         state: &'s ModelState,
@@ -130,10 +215,10 @@ impl<'a> ModelSystem<'a> {
     /// [`ContractStateError::OtherModel`] when the state lists a population or
     /// relationship of another model; [`ContractStateError::Unspelled`] when
     /// a name, reference or value has no canonical form.
-    #[implements("FR-485-AC-15")]
-    #[implements("FR-485-AC-16")]
-    #[implements("FR-485-AC-17")]
-    #[implements("FR-485-AC-20")]
+    #[implements("FSpec-FR-485-AC-15")]
+    #[implements("FSpec-FR-485-AC-16")]
+    #[implements("FSpec-FR-485-AC-17")]
+    #[implements("FSpec-FR-485-AC-20")]
     pub fn contract_state_record(
         &self,
         state: &ModelState,
@@ -146,12 +231,14 @@ impl<'a> ModelSystem<'a> {
             .ok_or(ContractStateError::Unspelled)?;
         self.refuse_other_models(state, &members)?;
         let typing = self.typing();
-        let object_record = |held: &StateObject| {
-            spelled(&encode::object_enc(&self.model, held, typing, &|_| None))
-        };
+        let object_record =
+            |held: &StateObject| spelled(&encode::object_enc(&self.model, held, typing, &|_| None));
         let first_part: Vec<Json> = {
             let held = if members.populations.is_empty() {
-                let mut all = state.populations.values().flat_map(|objects| objects.values());
+                let mut all = state
+                    .populations
+                    .values()
+                    .flat_map(|objects| objects.values());
                 all.next()
                     .filter(|_| all.next().is_none())
                     .map(|held| &**held)
@@ -246,24 +333,39 @@ impl<'a> ModelSystem<'a> {
         members: &StateModelMembers,
     ) -> Result<(), ContractStateError> {
         let held = |key: &DeclarationKey| {
-            members.populations.iter().any(|population| &population.key == key)
-                || members.relationships.iter().any(|relationship| relationship == key)
+            members
+                .populations
+                .iter()
+                .any(|population| &population.key == key)
+                || members
+                    .relationships
+                    .iter()
+                    .any(|relationship| relationship == key)
         };
-        let stray = state
+        // Every other model the state lists, once each: FR-485-AC-20 asks one
+        // cause per other model, so no model after the first is dropped.
+        let mut others: Vec<String> = Vec::new();
+        for key in state
             .populations
             .keys()
             .chain(state.extents.iter().map(|extent| &extent.relationship))
-            .find(|key| !held(key));
-        match stray {
-            None => Ok(()),
-            Some(key) => Err(ContractStateError::OtherModel {
-                context: members.name.clone(),
-                other: self
-                    .model
-                    .model_name_declaring(key)
-                    .unwrap_or_else(|| key.package.clone()),
-            }),
+            .filter(|key| !held(key))
+        {
+            let name = self
+                .model
+                .model_name_declaring(key)
+                .unwrap_or_else(|| key.package.clone());
+            if !others.contains(&name) {
+                others.push(name);
+            }
         }
+        if others.is_empty() {
+            return Ok(());
+        }
+        Err(ContractStateError::OtherModel {
+            context: members.name.clone(),
+            others,
+        })
     }
 }
 
@@ -376,32 +478,59 @@ impl<'a> ModelSystem<'a> {
 /// [`ContractStateError::Unspelled`] when a respelled member has no canonical
 /// form.
 pub fn respell_references(value: &mut Json) -> Result<(), ContractStateError> {
-    match value {
-        Json::Array(items) => {
-            for item in items {
-                respell_references(item)?;
+    // The walk keeps its own work on a heap stack, so a value of any depth
+    // costs heap and never thread stack (ADR-030). A container waits on the
+    // task stack for its children, which are taken out of it.
+    enum Shape {
+        Object(Vec<String>),
+        Array(usize),
+    }
+    enum Task {
+        Enter(Json),
+        Finish(Shape),
+    }
+    let mut tasks = vec![Task::Enter(std::mem::take(value))];
+    let mut results: Vec<Json> = Vec::new();
+    while let Some(task) = tasks.pop() {
+        match task {
+            Task::Enter(Json::Object(object)) => {
+                let (names, members): (Vec<String>, Vec<Json>) = object.into_iter().unzip();
+                tasks.push(Task::Finish(Shape::Object(names)));
+                tasks.extend(members.into_iter().rev().map(Task::Enter));
             }
-        }
-        Json::Object(members) => {
-            for member in members.values_mut() {
-                respell_references(member)?;
+            Task::Enter(Json::Array(items)) => {
+                tasks.push(Task::Finish(Shape::Array(items.len())));
+                tasks.extend(items.into_iter().rev().map(Task::Enter));
             }
-            match members.get("type").and_then(Json::as_str) {
-                Some("reference") => {
-                    if let Some(Json::String(identity)) = members.get_mut("identity") {
-                        *identity = identity
-                            .bytes()
-                            .map(|byte| format!("{byte:02x}"))
-                            .collect();
+            Task::Enter(scalar) => results.push(scalar),
+            Task::Finish(shape) => {
+                let count = match &shape {
+                    Shape::Object(names) => names.len(),
+                    Shape::Array(count) => *count,
+                };
+                let children = results.split_off(results.len().saturating_sub(count));
+                let mut rebuilt = match shape {
+                    Shape::Object(names) => Json::Object(names.into_iter().zip(children).collect()),
+                    Shape::Array(_) => Json::Array(children),
+                };
+                if let Json::Object(members) = &mut rebuilt {
+                    match members.get("type").and_then(Json::as_str) {
+                        Some("reference") => {
+                            if let Some(Json::String(identity)) = members.get_mut("identity") {
+                                *identity =
+                                    identity.bytes().map(|byte| format!("{byte:02x}")).collect();
+                            }
+                        }
+                        Some("map") => sort_by_canonical(members.get_mut("entries"), "key")?,
+                        Some("set") => sort_by_canonical(members.get_mut("elements"), "")?,
+                        _ => {}
                     }
                 }
-                Some("map") => sort_by_canonical(members.get_mut("entries"), "key")?,
-                Some("set") => sort_by_canonical(members.get_mut("elements"), "")?,
-                _ => {}
+                results.push(rebuilt);
             }
         }
-        _ => {}
     }
+    *value = results.pop().ok_or(ContractStateError::Unspelled)?;
     Ok(())
 }
 
@@ -424,4 +553,54 @@ fn sort_by_canonical(items: Option<&mut Json>, by: &str) -> Result<(), ContractS
     keyed.dedup_by(|later, earlier| later.0 == earlier.0 && by.is_empty());
     items.extend(keyed.into_iter().map(|(_, item)| item));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::respell_references;
+    use ix_trace_rs::trace;
+    use serde_json::{json, Value};
+
+    /// FSpec FR-181-AC-21, ADR-030: a reference 100,000 levels deep is
+    /// respelled on a 512 KiB stack.
+    #[trace("FR-356-AC-5")]
+    #[test]
+    fn respell_references_walks_a_deep_value_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut value = json!({"type": "reference", "identity": "ab"});
+                for _ in 0..100_000 {
+                    value = Value::Array(vec![value]);
+                }
+                respell_references(&mut value).expect("the deep value respells");
+                let mut innermost = &value;
+                while let Value::Array(items) = innermost {
+                    innermost = &items[0];
+                }
+                assert_eq!(innermost["identity"], "6162");
+                fsl_foundation::node_wire::discard_node_json(value);
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the walk does not overflow the stack");
+    }
+
+    /// FSpec FR-181-AC-21: a set is put back in byte order of the spelling.
+    #[trace("FSpec-FR-181-AC-21")]
+    #[test]
+    fn a_set_of_references_is_ordered_by_its_respelling() {
+        let mut value = json!({"type": "set", "elements": [
+            {"type": "reference", "identity": "b"},
+            {"type": "reference", "identity": "a"},
+        ]});
+        respell_references(&mut value).expect("respells");
+        let order: Vec<&str> = value["elements"]
+            .as_array()
+            .expect("elements")
+            .iter()
+            .map(|element| element["identity"].as_str().expect("identity"))
+            .collect();
+        assert_eq!(order, ["61", "62"]);
+    }
 }

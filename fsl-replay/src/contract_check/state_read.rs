@@ -94,7 +94,9 @@ fn read_population(
     let mut previous: Option<Vec<u8>> = None;
     let mut read = Vec::with_capacity(entries.len());
     for entry in entries {
-        let key = entry.get("key").ok_or(StateRecordRefusal::KeyNotReference)?;
+        let key = entry
+            .get("key")
+            .ok_or(StateRecordRefusal::KeyNotReference)?;
         if key.get("type").and_then(Json::as_str) != Some("reference") {
             return Err(StateRecordRefusal::KeyNotReference);
         }
@@ -142,10 +144,7 @@ fn read_population(
     Ok(read)
 }
 
-fn read_links(
-    name: &str,
-    elements: &[Json],
-) -> Result<Vec<(Json, Json)>, StateRecordRefusal> {
+fn read_links(name: &str, elements: &[Json]) -> Result<Vec<(Json, Json)>, StateRecordRefusal> {
     elements
         .iter()
         .map(|link| {
@@ -177,7 +176,7 @@ fn read_links(
 /// # Errors
 ///
 /// The first rule of FSpec FR-485-AC-19 the record breaks.
-#[implements("FR-485-AC-19")]
+#[implements("FSpec-FR-485-AC-19")]
 pub fn read_state_record(
     record: &Json,
     shape: &StateRecordShape,

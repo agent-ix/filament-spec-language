@@ -8,8 +8,9 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 fn vectors() -> Vec<Value> {
-    let bytes = filament_specification::published_file("proposals/backend-check-arm-v1/vectors.json")
-        .expect("FSpec publishes the check-arm vectors");
+    let bytes =
+        filament_specification::published_file("proposals/backend-check-arm-v1/vectors.json")
+            .expect("FSpec publishes the check-arm vectors");
     let document: Value = serde_json::from_slice(bytes).expect("the vectors are JSON");
     document["cases"].as_array().expect("cases").clone()
 }
@@ -86,12 +87,16 @@ fn every_state_the_check_arm_vectors_write_reads_under_the_strict_rules() {
         }
         let shape = shape_of(&case);
         for state in states_of(&case) {
-            read_state_record(&state, &shape)
-                .unwrap_or_else(|refusal| panic!("{id}: the written state is refused: {refusal:?}"));
+            read_state_record(&state, &shape).unwrap_or_else(|refusal| {
+                panic!("{id}: the written state is refused: {refusal:?}")
+            });
             read += 1;
         }
     }
-    assert!(read >= 7, "each of the seven vectors writes a state: {read}");
+    assert!(
+        read >= 7,
+        "each of the seven vectors writes a state: {read}"
+    );
 }
 
 fn oc30() -> (Value, StateRecordShape) {
@@ -207,7 +212,10 @@ fn a_state_record_that_breaks_a_reader_rule_is_refused() {
 
     let mut over_shape = shape.clone();
     over_shape.populations[0].maximum = Some(0);
-    assert_eq!(refusal_of(&state, &over_shape), StateRecordRefusal::OverMaximum);
+    assert_eq!(
+        refusal_of(&state, &over_shape),
+        StateRecordRefusal::OverMaximum
+    );
 
     let mut unknown_shape = shape.clone();
     unknown_shape.types.clear();

@@ -23,8 +23,8 @@ mod constraint;
 mod contract;
 mod contract_state;
 pub use contract_state::{
-    population_name, respell_references, ContractStateError, ObjectShape, PopulationShape,
-    StateRecordShape,
+    population_name, respell_references, ContractExecutionParts, ContractExecutionSource,
+    ContractStateError, ObjectShape, PopulationShape, StateRecordShape,
 };
 mod contracts;
 mod domain;
