@@ -458,6 +458,19 @@ pub fn push_timed_binding(operands: &mut Vec<filament_exact::PathSegment>, name:
     operands.push(filament_exact::PathSegment::Text(name.to_owned()));
 }
 
+/// The ordinal of a timed node's key: a `clock_constraint` is its content, so it
+/// takes none (FSpec FR-322 "Clause nodes"); any other timed node keeps the
+/// ordinal the checker minted. The checker predicts, and the package writer
+/// writes, a timed node's key with this one rule.
+#[must_use]
+pub fn timed_node_ordinal(semantic_form: &str, minted: u64) -> u64 {
+    if semantic_form == "clock_constraint" {
+        0
+    } else {
+        minted
+    }
+}
+
 /// Append the node a timed body's reference names to its key operands.
 pub fn push_timed_reference(
     operands: &mut Vec<filament_exact::PathSegment>,

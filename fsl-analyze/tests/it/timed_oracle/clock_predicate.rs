@@ -501,15 +501,20 @@ fn source_claim_occurrence<'w>(world: &'w timed_world::World, name: &str) -> &'w
 /// The package occurrence of the claim `E` over `holds(predicate)`, and the
 /// checked claim's own, from one unit.
 fn claim_occurrences(predicate: &str) -> (OccurrenceKey, OccurrenceKey) {
+    claim_occurrences_in(&document(), predicate)
+}
+
+/// [`claim_occurrences`] over the domain package `document`.
+fn claim_occurrences_in(document: &[u8], predicate: &str) -> (OccurrenceKey, OccurrenceKey) {
     let claim = format!(
         "probabilistic E using inf on M over (c: M::Call) under every scheduler on origin \
          {{ expected elapsed until holds({predicate}) <= 3 ms }}\n"
     );
-    let world = timed_world::world(&document(), PROFILES, &body(&claim));
+    let world = timed_world::world(document, PROFILES, &body(&claim));
     let emission = fsl_package::emit_checked(&world.package, EmitLimits::fixture())
         .expect("the package emits");
-    let domain = fsl_semantics::model::intake::package_input([document().as_slice()])
-        .expect("the domain package admits");
+    let domain =
+        fsl_semantics::model::intake::package_input([document]).expect("the domain package admits");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         &domain,
@@ -552,6 +557,64 @@ fn a_two_part_disjunction_keys_its_claim_as_the_package_does() {
     let (source, packaged) =
         claim_occurrences("(c.phase = 1 and c.x >= 2 ms) or (c.phase = 0 and c.x <= 5 ms)");
     assert_eq!(source, packaged);
+}
+
+/// Every shape of clock-reading claim keys as the package does: the source
+/// claim occurrence equals the package's. Rows: a claim on the first, the
+/// second and both clocks of a two-clock model, two comparisons and two bounds
+/// on one clock, two comparisons on each of two clocks, and a disjunction over
+/// both clocks.
+#[test]
+fn every_clock_claim_shape_keys_its_claim_as_the_package_does() {
+    let one = document();
+    let two = timed_world::document(&["x", "y"], &[("go", &["phase"])]);
+    let rows: &[(&str, &[u8], &str)] = &[
+        ("one clock, one comparison", &one, "c.x >= 2 ms"),
+        ("two clocks, claim on the first", &two, "c.x >= 2 ms"),
+        ("two clocks, claim on the second", &two, "c.y >= 2 ms"),
+        (
+            "two clocks, claim on both",
+            &two,
+            "c.x >= 2 ms and c.y <= 5 ms",
+        ),
+        (
+            "second clock, two comparisons",
+            &two,
+            "c.y >= 2 ms and c.y <= 5 ms",
+        ),
+        (
+            "second clock, two bounds",
+            &two,
+            "c.y >= 2 ms and c.y >= 10 ms",
+        ),
+        (
+            "two clocks, two comparisons each",
+            &two,
+            "c.x >= 2 ms and c.x <= 5 ms and c.y >= 3 ms and c.y <= 9 ms",
+        ),
+        (
+            "two parts over two clocks",
+            &two,
+            "(c.phase = 1 and c.y >= 2 ms) or (c.phase = 0 and c.x <= 5 ms)",
+        ),
+        (
+            "two parts on the second clock",
+            &two,
+            "(c.phase = 1 and c.y >= 2 ms and c.y <= 7 ms) or (c.phase = 0 and c.y <= 5 ms)",
+        ),
+    ];
+    let disagreeing: Vec<_> = rows
+        .iter()
+        .filter(|(_, document, predicate)| {
+            let (source, packaged) = claim_occurrences_in(document, predicate);
+            source != packaged
+        })
+        .map(|(row, _, _)| *row)
+        .collect();
+    assert!(
+        disagreeing.is_empty(),
+        "rows keyed differently: {disagreeing:?}"
+    );
 }
 
 /// FSpec TC-353 PF-34: no package route reads a `clock_predicate` yet, so a
