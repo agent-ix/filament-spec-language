@@ -314,6 +314,11 @@ fn compile_native_request(
                     );
                 }
             }
+            if let Some(locus) = actual.pointer("/details/locus").cloned() {
+                if let Some(object) = actual.as_object_mut() {
+                    object.insert("locus".to_owned(), locus);
+                }
+            }
             Ok(Execution {
                 actual: Deep::new(actual),
                 bytes: None,
@@ -1099,5 +1104,6 @@ mod native_compile_request_tests {
             }),
             "{actual:?}"
         );
+        assert_eq!(actual["locus"], actual["details"]["locus"], "{actual:?}");
     }
 }
