@@ -27,6 +27,9 @@ pub fn drop_children<T>(root: &mut T, mut take_children: impl FnMut(&mut T, &mut
 
 #[cfg(test)]
 mod tests {
+    // The crate is `no_std` without its `std` feature; the tests need threads.
+    extern crate std;
+
     use super::drop_children;
     use alloc::boxed::Box;
     use alloc::vec::Vec;
