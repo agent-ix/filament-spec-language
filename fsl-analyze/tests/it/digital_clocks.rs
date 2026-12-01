@@ -1615,18 +1615,17 @@ fn delay_weighting_and_elapsed_quantiles_check_over_retx() {
     }
 }
 
-/// FR-421's digital-clock table decides a `weighted by delay` long-run
-/// fraction over given delays (FR-407-AC-7), and #4260 computes it exactly for a
-/// reset subject. Here every run ends delivered (`late` forever), so the
-/// time-weighted long-run fraction is 1 and `<= 0.5` is refuted by EN-5. A
-/// Reward weight under every scheduler stays EN-5's typed unsupported
-/// disposition (see the reward-weighted test below).
-#[trace("TC-2169", "FR-186-AC-15", "FR-407-AC-7")]
+/// Retx has no `delay`, so it is a free-delay subject decided by the
+/// reset-position delay-weighted long-run route (FR-204-AC-41, FR-204-AC-44).
+/// Every run ends delivered with `late` constant true in the idle tail, so both
+/// delay-weighted readings are 1 (FSpec FR-407-AC-31) and `<= 0.5` is refuted
+/// by EN-5 with a replayed counterexample of mass 1 and initial ratio 1.
+#[trace("TC-2169", "FR-186-AC-15", "FR-204-AC-44", "FSpec-FR-407-AC-31")]
 #[test]
-fn long_run_weighting_guards_keep_typed_unsupported_and_deciding_engine() {
+fn delay_weighted_long_run_over_retx_is_refuted_by_en5() {
     let claims = "probabilistic DelayLongRun using ev on M over (c: M::Call) under every scheduler on origin \
          { long_run_fraction holds(c.late) weighted by delay <= 0.5 }\n";
-    let world = retx(GUARD, true, "reward cost on M::Call::send = 1;\n", claims);
+    let world = retx(GUARD, true, "", claims);
     let model = world.package.graph().probabilistic_model();
     assert!(matches!(
         &model
@@ -1667,6 +1666,10 @@ fn long_run_weighting_guards_keep_typed_unsupported_and_deciding_engine() {
     assert_eq!(
         terminal.backend().map(|backend| backend.as_str()),
         Some("en-5")
+    );
+    assert_eq!(
+        crate::timed_product_certificate::refuted_ratio_value(&record),
+        ratio(1, 1)
     );
 }
 
