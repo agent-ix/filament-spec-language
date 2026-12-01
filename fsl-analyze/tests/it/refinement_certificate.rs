@@ -40,7 +40,11 @@ use crate::refinement_fixture::{
 
 fn request(world: &World) -> SimulationCertificateRequest<'_> {
     SimulationCertificateRequest {
-        concrete: world.concrete_request(UNLIMITED),
+        concrete: fsl_analyze::analyze::checked_subject(
+            &world.concrete_request(UNLIMITED),
+            Vec::new(),
+        )
+        .expect("the concrete input names its package"),
         refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     }
@@ -882,10 +886,14 @@ fn a_cancelled_check_stops() {
 
 fn request_under(world: &World, work: u64) -> SimulationCertificateRequest<'_> {
     SimulationCertificateRequest {
-        concrete: world.concrete_request(ScalarLimits {
-            work_units: work,
-            ..UNLIMITED
-        }),
+        concrete: fsl_analyze::analyze::checked_subject(
+            &world.concrete_request(ScalarLimits {
+                work_units: work,
+                ..UNLIMITED
+            }),
+            Vec::new(),
+        )
+        .expect("the concrete input names its package"),
         ..request(world)
     }
 }
@@ -972,7 +980,11 @@ fn a_subject_with_no_initial_state_settles_no_initial_state() {
         panic!("the safety half holds");
     };
     let empty = SimulationCertificateRequest {
-        concrete: world.request(CAS, Vec::new(), UNLIMITED),
+        concrete: fsl_analyze::analyze::checked_subject(
+            &world.request(CAS, Vec::new(), UNLIMITED),
+            Vec::new(),
+        )
+        .expect("the concrete input names its package"),
         ..request(&world)
     };
     let record = settle_refinement_safety(
@@ -1294,7 +1306,11 @@ fn a_refinement_the_checked_package_does_not_declare_is_not_accepted() {
         "the certificate is accepted against its own package"
     );
     let request = SimulationCertificateRequest {
-        concrete: package.concrete_request(UNLIMITED),
+        concrete: fsl_analyze::analyze::checked_subject(
+            &package.concrete_request(UNLIMITED),
+            Vec::new(),
+        )
+        .expect("the concrete input names its package"),
         refinement: fsl_replay::RefinementRead::name(package.refinement()).to_owned(),
         abstract_initial: vec![package.abstract_initial()].into(),
     };

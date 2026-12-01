@@ -1080,12 +1080,6 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     object(
         "O-9",
-        "fsl_replay::certificate::simulation::check_simulation_certificate",
-        "ModelEvaluator",
-        1,
-    ),
-    object(
-        "O-9",
         "fsl_replay::certificate::smt::check_smt_proof",
         "ModelEvaluator",
         1,

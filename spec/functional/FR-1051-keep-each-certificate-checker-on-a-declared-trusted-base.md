@@ -296,8 +296,18 @@ not caught by mutation; the false-claim corpus is the evidence against them.
 - The must-fix commits of QSL-3499 (QSL-3503, QSL-3506, QSL-3550, QSL-3551)
   remove no row through QSL-3501. QSL-3551 and QSL-3625 take the `dyn RefinementRead`
   and `dyn RefinementWorld` request fields out of `check_simulation_certificate`
-  and add the claim's refinement name; O-9 otherwise stays as written, for
-  the model evaluator. `RefinementCheckRequest`, the
+  and add the claim's refinement name. The second QSL-3501 group removes
+  the model evaluator from `check_simulation_certificate`, which now takes
+  no refinement object and no producer-built subject: it reads the concrete
+  subject's model input from the checked package, opens the refinement and
+  both subjects from that package (source and package route), serves the
+  abstract model of the declaring package only (a dependency abstract
+  package, ADR-020 RM-1, is not served, so such a refinement does not open
+  and no certificate of it is accepted), and refuses a certificate that
+  does not name the refinement of the claim it settles (FR-149-AC-12). The
+  same group removes the evaluator from `check_product_closure` and
+  `check_refinement_smt_proof`; O-9 otherwise stays as written, for the
+  model evaluator. `RefinementCheckRequest`, the
   producer's request, keeps both `dyn` types; it is not a checker request. The first QSL-3501 group is P-1, P-2's
   untimed key builders, P-3, P-4, P-5, O-1 and O-7; it is a later commit of
   the block or a stacked follow-on and does not hold the must-fix commits.
@@ -369,7 +379,7 @@ item a row already records raises the count and fails the check (AC-23).
 | O-5 | Producer object | `model_check/hyper_replay.rs`, `model_check/finite_hyper_replay.rs`, `certificate/product.rs` | Hyper trace and match-witness replay take the producer's systems, letters and step matcher; model-relation replay takes its systems and evaluator; finite hyper replay decides with the producer's population, body closure and quantifier list; the package-hyper and model-relation closure requests carry the producer's evaluator | QSL-3501 |
 | O-6 | Producer object | `contract_check.rs` | The operation-contract replay reads the `ModelSystem` the producer opened through `self` | QSL-3501 |
 | O-8 | Producer object | `certificate/zone_certificate.rs` | `check_zone_certificate`, `check_state_graph_certificate` and `check_free_delay_zone_certificate` take the producer's `item_of` closure, which maps the certificate's obligation to the item identity the FR-245 identity check compares | QSL-3501 |
-| O-9 | Producer object | `certificate/closure.rs`, `certificate/simulation.rs`, `certificate/smt.rs`, `certificate/state_graph.rs`, `certificate/zone_certificate.rs` | The zone, explicit state-graph, closure, SCC-components, protocol-closure, SMT proof and simulation checkers take the producer's model evaluator in the request's subject and evaluate the model's values with it; `check_simulation_certificate` takes no refinement object: it opens the refinement and both subjects from the checked package (source and package route), serves the abstract model of the declaring package only (a dependency abstract package, ADR-020 RM-1, is not served, so such a refinement does not open and no certificate of it is accepted), and refuses a certificate that does not name the refinement of the claim it settles (FR-149-AC-12) | QSL-3501 |
+| O-9 | Producer object | `certificate/closure.rs`, `certificate/smt.rs`, `certificate/state_graph.rs`, `certificate/zone_certificate.rs` | The zone, explicit state-graph, closure, SCC-components, protocol-closure and SMT proof checkers take the producer's model evaluator in the request's subject and evaluate the model's values with it | QSL-3501 |
 
 ### Routes
 

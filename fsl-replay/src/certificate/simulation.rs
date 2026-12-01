@@ -39,8 +39,7 @@ use filament_exact::{Cancel, LimitKind};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_eval::simulation::model::{
-    check_model_bounds, ClauseOutcome, ModelFinding, ModelSimState, ModelSimulationRequest,
-    ModelSystem,
+    check_model_bounds, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem,
 };
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{TransitionSystem, BOUND_POSITIONS};
@@ -54,6 +53,7 @@ use crate::certificate::check::{
     expansion_halt, finish, poll, stopped, widen, Budgets, Checker, Halt, Step,
 };
 use crate::certificate::closure::{CertificateRejection, ClosureRefusal, TemporalCertificateCheck};
+use crate::certificate::subject::{CheckedSubject, SubjectPackage};
 use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::model_check::counterexample::{UndefinedEvaluation, UndefinedLocus};
 use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits};
@@ -452,10 +452,11 @@ fn undefined_cause_kind(cause: &UndefinedCause) -> &'static str {
 /// the refinement and both subjects from that package itself, never from
 /// objects the producer built (FR-1051 "No producer objects").
 pub struct SimulationCertificateRequest<'a> {
-    /// The concrete subject's request, under the meter the check evaluates
-    /// each clause with. Its package (source or admitted) holds the
-    /// refinement and the abstract model.
-    pub concrete: ModelSimulationRequest<'a>,
+    /// The concrete subject, under the meter the check evaluates each clause
+    /// with. Its package (source or admitted) holds the refinement and the
+    /// abstract model; the checker reads the subject's model input from
+    /// that package itself (FR-1051 "No producer objects").
+    pub concrete: CheckedSubject<'a>,
     /// The name of the refinement the claim being settled declares. The
     /// certificate must name it: a valid certificate of another declared
     /// refinement settles nothing for this claim. Checker data, not a
@@ -494,19 +495,21 @@ enum Declared<'a> {
     Package(&'a PackageModelInput<'a>, PackageRefinement<'a>),
 }
 
-/// The refinement of `request`'s own package named `name`, or `None`.
-fn find_declared<'a>(request: &ModelSimulationRequest<'a>, name: &str) -> Option<Declared<'a>> {
+/// The refinement of `package` named `name`, or `None`.
+fn find_declared<'a>(package: &SubjectPackage<'a>, name: &str) -> Option<Declared<'a>> {
     use filament_contract_model::CheckedTerm;
     use fsl_package::AnalysisView;
-    if let Some(package) = request.source_package() {
-        return package
-            .graph()
-            .refinements()
-            .iter()
-            .find(|declared| declared.name() == name)
-            .map(|found| Declared::Source(package, found));
-    }
-    let owner = request.input.package_owner()?;
+    let owner = match *package {
+        SubjectPackage::Source { package, .. } => {
+            return package
+                .graph()
+                .refinements()
+                .iter()
+                .find(|declared| declared.name() == name)
+                .map(|found| Declared::Source(package, found));
+        }
+        SubjectPackage::Package(owner) => owner,
+    };
     let bare = owner.package();
     let package = bare.package();
     package.resolved_graph().nodes.iter().find_map(|node| {
@@ -549,21 +552,22 @@ pub fn check_simulation_certificate(
             declared: request.refinement.clone(),
         });
     }
-    let found = find_declared(&request.concrete, &request.refinement)
+    let found = find_declared(&request.concrete.package, &request.refinement)
         .ok_or_else(|| Checker::Simulation.fault("the-claimed-refinement-is-declared"))?;
     let (declared, world): (&dyn crate::RefinementRead, &dyn crate::RefinementWorld) = match &found
     {
         Declared::Source(package, refinement) => (*refinement, *package),
         Declared::Package(owner, refinement) => (refinement, *owner),
     };
-    let budgets = Budgets::of(&request.concrete);
+    let concrete_request = request.concrete.simulation();
+    let budgets = Budgets::of(&concrete_request);
     let RefinementSystems {
         concrete,
         abstract_system,
         ..
     } = open_systems(
         declared,
-        &request.concrete,
+        &concrete_request,
         world,
         request.abstract_initial.clone(),
     )
