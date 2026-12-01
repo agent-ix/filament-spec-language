@@ -501,7 +501,6 @@ pub use family::fixtures::{
     empty_scope, fixture_source, json_depth, limits, measure_resolved, received_kernel_causes,
     root_location, scope_with, SCALAR_LIMITS_UNLIMITED,
 };
-pub(crate) use ir::CheckedBody;
 pub use ir::{
     CheckedNode, EqualityConversionEdgeIdentity, EqualityDimensionIdentity, EqualityDimensionRole,
     EqualityDimensionTermIdentity, EqualityOperandTypeFact, EqualityOperandTypeIdentity,
@@ -667,7 +666,7 @@ struct CheckedFunction {
     /// (`lowering`), independent of this function's position in the
     /// package's function list.
     identity: filament_exact::NodeKey,
-    body: CheckedBody,
+    body: ir::CheckedBody,
     slots: usize,
     /// Compound units the body's checked typing formed; evaluation needs
     /// these identities to read compound conversion sources and targets.
@@ -1592,23 +1591,23 @@ pub struct TemporalClauseNode {
     formula_nodes: Vec<filament_exact::NodeKey>,
     /// Each `holds` atom's checked condition and its slot count, by the
     /// atom's formula node index.
-    conditions: BTreeMap<usize, (CheckedBody, usize)>,
+    conditions: BTreeMap<usize, (ir::CheckedBody, usize)>,
     /// Each aggregate atom's checked expressions and slot counts.
     aggregates: BTreeMap<usize, CheckedAggregateConditions>,
     /// An `on each ... when (g)` activation's checked guard and its slot
     /// count.
-    guard: Option<(CheckedBody, usize)>,
+    guard: Option<(ir::CheckedBody, usize)>,
     /// Each capture's checked initializer and its slot count, in source
     /// order.
-    captures: Vec<(CheckedBody, usize)>,
+    captures: Vec<(ir::CheckedBody, usize)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 struct CheckedAggregateConditions {
-    value: Option<(CheckedBody, usize)>,
-    filter: Option<(CheckedBody, usize)>,
-    predicate: Option<(CheckedBody, usize)>,
-    threshold: (CheckedBody, usize),
+    value: Option<(ir::CheckedBody, usize)>,
+    filter: Option<(ir::CheckedBody, usize)>,
+    predicate: Option<(ir::CheckedBody, usize)>,
+    threshold: (ir::CheckedBody, usize),
 }
 
 /// Borrowed checked expressions of one temporal aggregate.
@@ -1827,7 +1826,7 @@ pub struct CheckedExpression {
     /// The exact checked graph that established this expression's typing.
     graph_identity: CheckedGraphIdentity,
     parameters: Vec<(String, ValueType)>,
-    root: CheckedBody,
+    root: ir::CheckedBody,
     slots: usize,
     /// Compound units the expression's checked typing formed.
     formed_units: FormedUnits,
@@ -1874,7 +1873,7 @@ impl CheckedExpression {
     }
 
     /// The checked expression's whole node arena.
-    pub fn body(&self) -> &CheckedBody {
+    pub fn body(&self) -> &ir::CheckedBody {
         &self.root
     }
 
@@ -4267,7 +4266,7 @@ impl PackageDeclarations {
         // declaration, claim or requirement record; its body is kept for
         // evaluation per value.
         let mut type_invariants = Vec::with_capacity(self.type_invariants.len());
-        let function_bodies: Vec<&CheckedBody> =
+        let function_bodies: Vec<&ir::CheckedBody> =
             drafts.iter().map(|(_, body, _)| &body.body).collect();
         for invariant in &self.type_invariants {
             let location = invariant.location();
@@ -5859,7 +5858,7 @@ impl PackageDeclarations {
             .map(|(signature, body, _)| termination::TerminationSubject {
                 name: &signature.name,
                 parameters: &signature.parameters,
-                measure: body.measure.as_ref().map(CheckedBody::root),
+                measure: body.measure.as_ref().map(ir::CheckedBody::root),
                 calls: &body.calls,
             })
             .collect();
@@ -6143,7 +6142,7 @@ impl PackageDeclarations {
                         result: &signature.result,
                         body: body.body.root(),
                         body_slots: &body.slot_names,
-                        measure: body.measure.as_ref().map(CheckedBody::root),
+                        measure: body.measure.as_ref().map(ir::CheckedBody::root),
                         measure_slots: &body.measure_slot_names,
                         population_targets: population_targets
                             .get(index)
