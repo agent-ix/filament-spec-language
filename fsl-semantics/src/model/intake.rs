@@ -2728,21 +2728,7 @@ fn missing_reader_reference(
     let origin = owner.get("origin")?.clone();
     // TC-235 M05/M06: a transition's unresolved `from`, `to`, `trigger`,
     // `guard` or `emits` names the state machine, not the transition node.
-    let node = if operation_clause_reference {
-        let position = pointer
-            .strip_prefix("/types/")?
-            .split('/')
-            .next()?
-            .parse::<usize>()
-            .ok()?;
-        document
-            .tree
-            .get("types")?
-            .as_array()?
-            .get(position)?
-            .get("identity")?
-            .as_str()?
-    } else if transition_reference {
+    let node = if operation_clause_reference || transition_reference {
         let position = pointer
             .strip_prefix("/types/")?
             .split('/')
