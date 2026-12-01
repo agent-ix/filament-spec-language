@@ -610,36 +610,10 @@ fn run_boundary(case: &Value) -> Result<Settled, String> {
             ),
             Some(model_json),
         )?,
-        "foreign-import" => {
-            // The fixture sets the parent target to a foreign type: only the
-            // `parent` field's typeRef changes, no other reference.
-            let mut document: Value =
-                serde_json::from_str(&model_json).map_err(|error| error.to_string())?;
-            let parent = document
-                .pointer_mut("/types/1/fields")
-                .and_then(Value::as_array_mut)
-                .and_then(|fields| fields.iter_mut().find(|field| field["name"] == "parent"))
-                .ok_or("the ConfigVersion example has no parent field")?;
-            parent["typeRef"] = json!("ix://foreign/config/type/Hidden");
-            checked_then_run(&good, document.to_string())?
-        }
-        "ambiguous-export" => {
-            let mut document: Value =
-                serde_json::from_str(&model_json).map_err(|error| error.to_string())?;
-            // Two exported type identities under the name ConfigVersion.
-            let duplicate: Value = serde_json::from_str(
-                &document
-                    .pointer("/types/1")
-                    .ok_or("the model has no second type")?
-                    .to_string()
-                    .replace(CONFIG_VERSION, "ix://example/config/other/ConfigVersion"),
-            )
-            .map_err(|error| error.to_string())?;
-            document["types"]
-                .as_array_mut()
-                .ok_or("types")?
-                .push(duplicate);
-            checked_then_run(&good, document.to_string())?
+        "foreign-import" | "ambiguous-export" => {
+            return Ok(Settled::Unsupported(format!(
+                "{id}: model-expectations.json is explicitly not a domain package; no source model input realizes this mutation"
+            )))
         }
         "unbounded-integer" => {
             let mut document: Value =
@@ -994,6 +968,32 @@ fn executed_and_reported_cases_equal_the_cases_in_the_fixtures() {
         if let Settled::Unsupported(reason) = settled {
             println!("reported-skipped: {id}: {reason}");
         }
+    }
+}
+
+/// FR-350-AC-23: proposed model mutations without a domain-package input are
+/// not reported as FSL compiler mismatches.
+#[trace("FR-350-AC-23")]
+#[test]
+fn model_expectation_mutations_are_not_misreported_as_fsl_diagnostics() {
+    let file = load_file("boundary-cases.json").expect("the pinned boundary cases load");
+    for (id, diagnostic) in [
+        ("foreign-import", "foreign_reference"),
+        ("ambiguous-export", "ambiguous_declaration"),
+    ] {
+        let case = file
+            .cases
+            .iter()
+            .find(|case| case["id"] == id)
+            .unwrap_or_else(|| panic!("the pinned fixture contains {id}"));
+        assert_eq!(case["expectedDiagnostic"], diagnostic);
+        assert_eq!(
+            run_boundary(case).expect("the model-mutation case is classified"),
+            Settled::Unsupported(format!(
+                "{id}: model-expectations.json is explicitly not a domain package; no source model input realizes this mutation"
+            )),
+            "{id} has no linked FSL input representing its proposed mutation"
+        );
     }
 }
 

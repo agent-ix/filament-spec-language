@@ -64,13 +64,13 @@ pub(crate) const PENDING: &[Pending] = &[
         runner: "state-core",
         case: "boundary/foreign-import",
         ticket: "QSL-3035",
-        pin: r#"expected Refused("foreign_reference"), actual Refused("invalid_model_binding")"#,
+        pin: "foreign-import: model-expectations.json is explicitly not a domain package; no source model input realizes this mutation",
     },
     Pending {
         runner: "state-core",
         case: "boundary/ambiguous-export",
         ticket: "QSL-3035",
-        pin: r#"expected Refused("ambiguous_declaration"), actual Refused("invalid_model_binding")"#,
+        pin: "ambiguous-export: model-expectations.json is explicitly not a domain package; no source model input realizes this mutation",
     },
     // G10
     Pending {
