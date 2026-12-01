@@ -941,6 +941,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
     /// # Errors
     ///
     /// As [`Self::atom`].
+    #[implements("FR-337-AC-11")]
     fn captures(
         &self,
         instance: &ModelInstance,
