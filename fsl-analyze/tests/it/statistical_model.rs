@@ -5495,6 +5495,8 @@ mod time_window_exact {
 
     const W1: &str =
         "mean of (fraction holds(c.phase = 1) over [0, 5 ms] weighted by cost) <= 0.25";
+    const STEPS_12: &str =
+        "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 2]";
     const STEPS_5: &str =
         "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2]";
 
@@ -5842,6 +5844,38 @@ mod time_window_exact {
                  {{ {claim} }}\n"
             ),
         )
+    }
+
+    /// FR-204-AC-43: over AC-27's `Send` with free delays under `Even`, the
+    /// workload names the identity and the scheduler the delay of `send`
+    /// (within or past the window), so the value is the minimum for `>=` and
+    /// the maximum for `<=`. Hand values: with `send` within 5 ms the window
+    /// holds phase 1 and `reply` leaves it at cost 3, `t/T = 3/4`; with `send`
+    /// past 5 ms the window holds phase 0 only (`send` costs 1), `t = 0`,
+    /// `T = 1`: 0. Within 12 ms `reply` completes in time (2 steps, payoff 1)
+    /// or is censored (payoff 0).
+    #[trace("TC-709", "FR-204-AC-43")]
+    #[test]
+    fn exact_free_delay_window_rows_settle_under_a_workload() {
+        let rows = [
+            (W1, "<= 0.25", "<= 0.25", refuted(ratio(3, 4))),
+            (W1, "<= 0.25", ">= 0.25", refuted(ratio(0, 1))),
+            (W1, "<= 0.25", "<= 0.8", proved(ratio(3, 4))),
+            (STEPS_12, ">= 0.5", ">= 0.5", refuted(ratio(0, 1))),
+            (STEPS_12, ">= 0.5", "<= 0.5", refuted(ratio(1, 1))),
+        ];
+        for (claim, from, to, expected) in rows {
+            let claim = if claim.ends_with(from) {
+                format!("{}{to}", &claim[..claim.len() - from.len()])
+            } else {
+                claim.replace(from, to)
+            };
+            assert_eq!(
+                exact_settled(&send_under(None, "", "Even", &claim)),
+                expected,
+                "{claim}"
+            );
+        }
     }
 
     /// FR-204-AC-37: under a workload with a free delay, and on the region
