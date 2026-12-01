@@ -375,7 +375,7 @@ fn call_closure<'b>(
                 NodeKind::ImportedCall {
                     callee, function, ..
                 } => {
-                    let library = graph.scope().imported_graph(&callee).ok_or(
+                    let library = graph.scope().imported_graph(callee).ok_or(
                         MonitorPlanRefusal::UnresolvedImportedCall {
                             function: *function,
                         },
