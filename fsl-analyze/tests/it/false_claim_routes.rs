@@ -326,6 +326,22 @@ const CORPUS: &[Entry] = &[
         asserts: "Inconclusive",
         forged: true,
     },
+    Entry {
+        route: "R-45",
+        ticket: "QSL-3550",
+        file: "tests/it/schedulability/false_claim.rs",
+        test: "r45_evidence_forged_for_a_missed_deadline_disagrees_at_an_iterate",
+        asserts: "Iterate",
+        forged: true,
+    },
+    Entry {
+        route: "R-53",
+        ticket: "QSL-3550",
+        file: "tests/it/task_product/false_claim.rs",
+        test: "r53_a_miss_trace_forged_for_a_schedulable_task_is_refused_by_the_replay",
+        asserts: "replay_trace",
+        forged: true,
+    },
 ];
 
 fn spec() -> String {
@@ -412,7 +428,7 @@ fn the_routes_table_names_sixty_two_routes_and_the_corpus_names_only_them() {
     assert_eq!(named.len(), CORPUS.len(), "a route has one corpus entry");
     assert_eq!(
         CORPUS.iter().filter(|entry| entry.forged).count(),
-        35,
+        37,
         "every entry forges a certificate or a witness except R-26 and R-28, which are decided violated"
     );
 }
@@ -421,7 +437,7 @@ fn the_routes_table_names_sixty_two_routes_and_the_corpus_names_only_them() {
 /// fails naming each route without one.
 #[trace("FR-1051")]
 #[test]
-#[ignore = "QSL-3550: 25 of the 62 routes have no corpus entry yet (see the FR-1051 Status)"]
+#[ignore = "QSL-3550: 23 of the 62 routes have no corpus entry yet (see the FR-1051 Status)"]
 fn every_route_of_the_routes_table_has_a_corpus_entry() {
     let covered: BTreeSet<String> = CORPUS.iter().map(|entry| entry.route.to_owned()).collect();
     let missing: Vec<String> = table_routes()
