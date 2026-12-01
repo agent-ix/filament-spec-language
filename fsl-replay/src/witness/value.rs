@@ -8,6 +8,7 @@
 //! an explicit heap stack, as the kernel's own values are.
 
 use filament_exact::{EffectiveId, NodeKey, UnitId, UniverseId};
+use ix_trace_rs::implements;
 use std::fmt;
 
 use filament_exact::Integer;
@@ -541,6 +542,7 @@ impl Clone for WitnessValue {
 /// Dropping walks the tree from an explicit heap stack, so a value of any
 /// depth drops on a small fixed native stack.
 impl Drop for WitnessValue {
+    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         fsl_foundation::walk::drop_children(self, Self::take_children);
     }

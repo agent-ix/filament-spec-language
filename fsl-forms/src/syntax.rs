@@ -324,6 +324,7 @@ impl fmt::Debug for TypeForm {
 impl Drop for TypeForm {
     /// Moves every descendant onto one heap stack and drops each with its
     /// arguments already taken, so dropping a deep type never recurses.
+    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         fsl_foundation::walk::drop_children(self, |form, out| out.append(&mut form.arguments));
     }
