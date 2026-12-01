@@ -1882,7 +1882,7 @@ fn a_state_graph_predicate_evaluates_and_charges_as_the_source() {
 /// derived through the evaluator port from the package's own nodes, equal the
 /// source route's over the Counter unit's `pre CanInc`, `post Inc` (a
 /// `pre(..)` read), `invariant`, two-atom and guarded clauses.
-#[trace("TC-3034", "FR-940-AC-11")]
+#[trace("TC-3034", "FR-940-AC-11", "FR-940-AC-6")]
 #[test]
 fn the_port_derives_the_package_footprints_the_source_derives() {
     use fsl_eval::simulation::model::ModelEvaluator;
