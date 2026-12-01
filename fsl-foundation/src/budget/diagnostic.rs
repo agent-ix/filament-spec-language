@@ -14,6 +14,7 @@ use ix_trace_rs::implements;
 
 mod grant;
 mod stop;
+mod usage;
 pub use grant::{DiagnosticGrant, RequestDiagnostics};
 pub use stop::{DiagnosticContextUnavailable, DiagnosticStop};
 

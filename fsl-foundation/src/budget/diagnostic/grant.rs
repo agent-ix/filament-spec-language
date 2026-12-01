@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The delivered FR-331 `LoadBufferingDiagnosticGrant`, owned at layer F.
 
-use alloc::string::{String, ToString};
+use crate::scalar_wire::U64String as Count;
 use filament_exact::{Cancel, ScalarLimits};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -67,29 +67,6 @@ impl<'de> Deserialize<'de> for DiagnosticGrant {
         crate::serde_object::from_object::<D, GrantWire>(decoder)
             .map(Self::from)
             .map_err(|error| serde::de::Error::custom(alloc::format!("load_buffering: {error}")))
-    }
-}
-
-/// One canonical U64String, never a rounded JSON number or signed integer.
-#[derive(Clone, Copy)]
-struct Count(u64);
-
-impl Serialize for Count {
-    #[implements("FSpec-FR-331-AC-78")]
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&self.0.to_string())
-    }
-}
-
-impl<'de> Deserialize<'de> for Count {
-    #[implements("FSpec-FR-331-AC-78")]
-    fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
-        let text = String::deserialize(decoder)?;
-        let value = text.parse::<u64>().map_err(serde::de::Error::custom)?;
-        if value.to_string() != text {
-            return Err(serde::de::Error::custom("expected a canonical u64 string"));
-        }
-        Ok(Self(value))
     }
 }
 
