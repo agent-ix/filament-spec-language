@@ -16,14 +16,6 @@ use ix_trace_rs::implements;
 #[path = "general/document.rs"]
 mod document;
 
-macro_rules! diagnostic {
-    ($error:expr, $result:expr) => {{
-        #[cfg(feature = "test-support")]
-        eprintln!("General producer at line {}: {:?}", line!(), &$error);
-        $result
-    }};
-}
-
 struct Part {
     source: kernel::Source,
     solution: LongRunResult,
@@ -42,8 +34,6 @@ pub(in crate::analyze::exact) fn run_in_scope(
     work: WorkScope,
 ) -> EngineReport {
     let claim = request.claim;
-    #[cfg(feature = "test-support")]
-    eprintln!("General producer claim {}", claim.name);
     let ProbForm::LongRunFraction {
         predicate: _,
         bound,
@@ -74,7 +64,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
     }
     let system = match admit_in_scope(simulation.clone(), work.clone(), cancel) {
         Ok(system) => system,
-        Err(error) => return diagnostic!(error, build_refusal(error, subject)),
+        Err(error) => return build_refusal(error, subject),
     };
     let timed = match TimedSystem::for_subject(&system, &claim.subject) {
         Ok(timed) => timed,
@@ -96,11 +86,11 @@ pub(in crate::analyze::exact) fn run_in_scope(
     let grid = match kernel::derive_grid(&timed, claim, &limits, cancel, &mut candidate.admission())
     {
         Ok(grid) => grid,
-        Err(error) => return diagnostic!(error, reset_long_run::build_error(error, subject)),
+        Err(error) => return reset_long_run::build_error(error, subject),
     };
     let bindings = match reset_long_run::bindings(&system, claim) {
         Ok(bindings) => bindings,
-        Err(error) => return diagnostic!(error, build_refusal(error, subject)),
+        Err(error) => return build_refusal(error, subject),
     };
     if bindings.is_empty() {
         return EngineReport::Exact(Box::new(ExactReport::NoInstance));
@@ -138,12 +128,8 @@ pub(in crate::analyze::exact) fn run_in_scope(
             )) => {
                 return super::run_in_scope(request, cancel, tamper, tamper_witness, work.clone());
             }
-            Err(kernel::SourceError::Document(error)) => {
-                return diagnostic!(error, document_failure(error, subject))
-            }
-            Err(kernel::SourceError::Product(error)) => {
-                return diagnostic!(error, build_refusal(error, subject))
-            }
+            Err(kernel::SourceError::Document(error)) => return document_failure(error, subject),
+            Err(kernel::SourceError::Product(error)) => return build_refusal(error, subject),
             Err(kernel::SourceError::Kernel(error)) => {
                 return reset_long_run::build_error(error, subject)
             }
@@ -184,7 +170,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
         }
         let graph = match Graph::new(&source.product) {
             Ok(graph) => graph,
-            Err(error) => return diagnostic!(error, unbounded_failure(error, &limits, subject)),
+            Err(error) => return unbounded_failure(error, &limits, subject),
         };
         let domain = graph.almost_sure_reach_with_work(&target, &mut || {
             crate::exact_probabilistic::charge_refinement_work(&mut candidate.meter, cancel)
@@ -192,7 +178,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
         match domain {
             Ok(domain) if domain.iter().all(|covered| *covered) => {}
             Ok(_) => return unavailable(),
-            Err(error) => return diagnostic!(error, unbounded_failure(error, &limits, subject)),
+            Err(error) => return unbounded_failure(error, &limits, subject),
         }
         let predicate = source
             .product
@@ -210,7 +196,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
             &mut candidate.meter,
         ) {
             Ok(solution) => solution,
-            Err(error) => return diagnostic!(error, unbounded_failure(error, &limits, subject)),
+            Err(error) => return unbounded_failure(error, &limits, subject),
         };
         if let Err(error) = candidate.reserve(std::mem::size_of::<Part>()) {
             return document_failure(error, subject);
@@ -241,7 +227,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
         &mut candidate.retained,
     ) {
         Ok(fairness) => fairness,
-        Err(error) => return diagnostic!(error, document_failure(error, subject)),
+        Err(error) => return document_failure(error, subject),
     };
     let mut document = match document::document(
         identity.clone(),
@@ -256,7 +242,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
         },
     ) {
         Ok(document) => document,
-        Err(error) => return diagnostic!(error, document_failure(error, subject)),
+        Err(error) => return document_failure(error, subject),
     };
     let failing = parts.iter().enumerate().find_map(|(part, data)| {
         data.source
@@ -283,12 +269,12 @@ pub(in crate::analyze::exact) fn run_in_scope(
             cancel,
         ) {
             Ok(bytes) => bytes,
-            Err(error) => return diagnostic!(error, document_failure(error, subject)),
+            Err(error) => return document_failure(error, subject),
         };
         let subsystem =
             match ProbabilitySubsystemCertificate::from_bytes(&bytes, document_limits, cancel) {
                 Ok(subsystem) => subsystem,
-                Err(error) => return diagnostic!(error, document_failure(error, subject)),
+                Err(error) => return document_failure(error, subject),
             };
         let data = &parts[part];
         let Some(initial) = data.source.model_at(state) else {
@@ -320,10 +306,6 @@ pub(in crate::analyze::exact) fn run_in_scope(
             cancel,
             Some(&work),
         );
-        #[cfg(feature = "test-support")]
-        if let Err(error) = &replayed {
-            eprintln!("General original witness replay: {error:?}");
-        }
         return finish_replay(
             replayed,
             claim,
@@ -347,7 +329,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
     let bytes =
         match write_general_long_run_probability_certificate(&document, document_limits, cancel) {
             Ok(bytes) => bytes,
-            Err(error) => return diagnostic!(error, document_failure(error, subject)),
+            Err(error) => return document_failure(error, subject),
         };
     let claims = match simulation.source_package() {
         Some(package) => package.graph().probabilistic_model().claims(),
@@ -362,10 +344,6 @@ pub(in crate::analyze::exact) fn run_in_scope(
         cancel,
         &work,
     );
-    #[cfg(feature = "test-support")]
-    if !matches!(&checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))) {
-        eprintln!("General independent check: {checked:?}");
-    }
     checked_report(checked, certificate, None, None, subject)
 }
 
