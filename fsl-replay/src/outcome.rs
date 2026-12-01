@@ -549,6 +549,15 @@ pub struct ItemCause {
     /// An `insufficient-data` cause's `min_count`.
     #[serde(skip_serializing_if = "Option::is_none")]
     min_count: Option<u64>,
+    /// The selected width of an inexact fingerprint search.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fingerprint_bits: Option<u8>,
+    /// The run-specific HMAC key as 64 lowercase hexadecimal digits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fingerprint_seed: Option<String>,
+    /// Every canonical-key input occurrence counted by an inexact search.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fingerprint_key_inputs: Option<u64>,
     /// An accounting limit's attempted counter value, as a decimal string.
     #[serde(skip_serializing_if = "Option::is_none")]
     counter: Option<String>,
@@ -885,6 +894,9 @@ impl ItemCause {
             required: None,
             count: None,
             min_count: None,
+            fingerprint_bits: None,
+            fingerprint_seed: None,
+            fingerprint_key_inputs: None,
             counter: None,
             lower: None,
             upper: None,
@@ -942,7 +954,7 @@ impl ItemCause {
     }
 
     #[implements("FR-290-AC-16")]
-    #[implements("FR-940-AC-61")]
+    #[implements("FR-127-AC-20", "FR-940-AC-61")]
     fn inconclusive(cause: &ReportedInconclusiveCause) -> Self {
         let mut item = Self::kind(cause.as_str());
         match cause {
@@ -968,6 +980,15 @@ impl ItemCause {
             }) => {
                 item.count = Some(*count);
                 item.min_count = Some(*min_count);
+            }
+            ReportedInconclusiveCause::Cause(InconclusiveCause::FingerprintCollisionBound {
+                fingerprint_bits,
+                fingerprint_seed,
+                fingerprint_key_inputs,
+            }) => {
+                item.fingerprint_bits = Some(*fingerprint_bits);
+                item.fingerprint_seed = Some(hex_bytes(fingerprint_seed));
+                item.fingerprint_key_inputs = Some(*fingerprint_key_inputs);
             }
             ReportedInconclusiveCause::Cause(InconclusiveCause::HypothesesNotEstablished {
                 hypothesis,
@@ -2601,6 +2622,16 @@ fn accounting_limit_cause(
         setting: Some(setting),
         ..ItemCause::kind(kind)
     }
+}
+
+fn hex_bytes(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(bytes.len().saturating_mul(2));
+    for byte in bytes {
+        encoded.push(char::from(HEX[usize::from(*byte >> 4)]));
+        encoded.push(char::from(HEX[usize::from(*byte & 0x0f)]));
+    }
+    encoded
 }
 
 /// A diagnostic's position (ADR-013 T-5), as the document writes it.
@@ -4516,6 +4547,27 @@ mod tests {
             json!({"code": "witnesses-beyond-limit",
                 "details": {"kept": "2", "found": "5"}})
         );
+    }
+
+    #[test]
+    #[trace("TC-3244", "FR-127-AC-20")]
+    fn fingerprint_collision_cause_reports_its_selected_parameters() {
+        let seed = [0xab; 32];
+        let cause = ReportedInconclusiveCause::Cause(
+            InconclusiveCause::FingerprintCollisionBound {
+                fingerprint_bits: 64,
+                fingerprint_seed: seed,
+                fingerprint_key_inputs: 19,
+            },
+        );
+
+        let written = serde_json::to_value(ItemCause::inconclusive(&cause))
+            .expect("the fingerprint cause serializes");
+
+        assert_eq!(written["kind"], "fingerprint-collision-bound");
+        assert_eq!(written["fingerprint_bits"], 64);
+        assert_eq!(written["fingerprint_seed"], "ab".repeat(32));
+        assert_eq!(written["fingerprint_key_inputs"], 19);
     }
 
     fn measured_verdict_for_reader(decision: Decision) -> StatisticalVerdict {

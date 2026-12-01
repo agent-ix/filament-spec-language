@@ -4,6 +4,7 @@
 
 use filament_exact::{LimitKind, ScalarLimits};
 use fsl_eval::simulation::Limits;
+use ix_trace_rs::implements;
 
 use crate::statistical::StatisticalLimit;
 
@@ -173,8 +174,6 @@ pub enum ExactProbLimit {
     MaxTransitions,
     /// Monitor states, from `exact_prob.max_automaton_states`.
     MaxAutomatonStates,
-    /// FR-126: resident frontier/seen-set memory ceiling.
-    SpillMemoryBytes,
     /// Interval-iteration sweeps.
     MaxIterations,
     /// Dyadic precision.
@@ -217,6 +216,7 @@ impl ModelCheckLimits {
 /// member that raises it: a member of [`ModelCheckLimits`], or a run-specific
 /// solver or encoding setting.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[implements("FR-127-AC-19")]
 pub enum ModelCheckLimit {
     /// `ModelCheckLimits::limits.max_states`.
     MaxStates,
@@ -224,6 +224,8 @@ pub enum ModelCheckLimit {
     MaxTransitions,
     /// `ModelCheckLimits::max_automaton_states`.
     MaxAutomatonStates,
+    /// FR-126: resident frontier/seen-set memory ceiling.
+    SpillMemoryBytes,
     /// EN-5's product bound `max_states` (FR-203), read from the exact
     /// run's `ModelCheckLimits::limits.max_states`: limit name `max_states`,
     /// setting `exact_prob.max_states`.

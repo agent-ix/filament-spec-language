@@ -31,6 +31,7 @@
 
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
+use ix_trace_rs::implements;
 
 use crate::certificate::simulation::{
     check_simulation_certificate, SimulationCertificateRequest, SimulationRefusal,
@@ -161,6 +162,7 @@ pub fn settle_refinement_with_assumption_replay(
 
 /// The liveness half's record: `proved` `Uncertified` when it holds, `refuted`
 /// when its lasso replays, and the same rows as the safety half's otherwise.
+#[implements("FR-127-AC-20")]
 fn settle_liveness(
     outcome: &ModelCheckOutcome,
     limits: &ModelCheckLimits,
@@ -208,6 +210,16 @@ fn settle_liveness(
             Row::inconclusive(InconclusiveCause::RefutedIgnoringConstraints)
         }
         ModelCheckOutcome::Stopped { cause, limit, .. } => Row::stopped_run(cause.clone(), *limit),
+        ModelCheckOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+            ..
+        } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
+            fingerprint_bits: *fingerprint_bits,
+            fingerprint_seed: *fingerprint_seed,
+            fingerprint_key_inputs: *fingerprint_key_inputs,
+        }),
         // The second phase of a refinement returns no other outcome.
         ModelCheckOutcome::Holds { .. }
         | ModelCheckOutcome::Reduction { .. }
