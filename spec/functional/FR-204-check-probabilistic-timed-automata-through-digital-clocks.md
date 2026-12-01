@@ -451,8 +451,8 @@ reset-position projection and the independently checked timed long-run
 document of
 [FR-920](FR-920-emit-a-timed-product-probability-certificate.md).
 This staged construction does not narrow the admitted language or scheduler
-domain. When EN-5 cannot establish R and has no construction for the required
-general region process, the item SHALL stop with
+domain. When EN-5 can establish neither R nor its verified observed-reset reduction
+and has no construction for the required general region process, the item SHALL stop with
 `IncompleteCause::RouteUnavailableRegionMdp`, wire
 `{"kind":"route-unavailable","reason":"region-mdp"}`, not a guessed value,
 `Unsupported`, or a fabricated resource limit. The unrestricted exact route
@@ -595,8 +595,65 @@ product key and that edge label.
 | FR-204-AC-42 | Adding a schedulable zero-time no-op or a nonresetting query prevents establishing R; it is not silently omitted. A positive-time full-reset no-op remains a macro operation. An identity enabled only after waiting is scanned and can affect the result. Distinct live collection slots that collide in the existing canonical clock-key identity remain admitted and require the general route, without field aliases or a private slot encoding. | Test |
 | FR-204-AC-43 | A current draw with two feasible posts retains both post choices; a boundary whose complete post law differs from the neighboring open cell remains a separate singleton. A changed collection shape/new clock/carry that leaves a next live age nonzero prevents R, even if every syntactically assigned clock resets. | Test |
 | FR-204-AC-44 | A true-P lock or reachable operation-free flow-to-lock contributes 0; constant true/false terminal idle tails contribute 1/0. A nonterminal root with an optional idle tail prevents R. A stricter unproved classifier never fabricates a locked endpoint or a numerical answer. | Test |
-| FR-204-AC-45 | An admitted free-delay weighted long-run subject outside R stops with route-unavailable/region-mdp while its required general construction is unavailable, without Unsupported or an invented limit. Each existing clock/state/edge/storage/work/rational limit and cancellation stops before a verdict at the actual interrupted phase. | Test |
+| FR-204-AC-45 | An admitted free-delay weighted long-run subject for which neither R nor the verified observed-reset reduction is established stops with route-unavailable/region-mdp while its required general construction is unavailable, without Unsupported or an invented limit. Each existing clock/state/edge/storage/work/rational limit and cancellation stops before a verdict at the actual interrupted phase. | Test |
 | FR-204-AC-46 | The otherwise-valid two-phase model of AC-41 read on origin is eligible for R. Its on-each claim with an always-true guard, or a guard reached with probability below 1, remains admitted and stops with RouteUnavailableRegionMdp while its required general route is unavailable; neither the producer nor checker silently treats it as on-origin or emits Unsupported at source admission. | Test |
+
+### Observed reset-position reduction
+
+The engine MAY apply FSpec FR-725's `observed-reset-position/v1` reduction
+when class R's remaining premises hold and the only failed full-reset premise
+concerns unobserved ages. All source initial live clocks, including omitted
+ones, SHALL be zero. The predicate remains clock independent, the reading is
+on origin under Every without authored fairness, and every material operation
+retains the bounded positive-delay premise. This does not erase an operation.
+
+The first verified observed-reset implementation establishes the age-read
+closure for required scalar clock declarations. Presence, union, collection
+and inherited aggregate/carry bindings whose exact membership is not proved
+SHALL retain the required general route; a conservative cap set is not a
+replacement canonical mask. This is an implementation proof boundary, not a
+restriction on admitted models or the required unrestricted construction.
+
+The retained clock fields SHALL be exactly the least fixed point specified by
+FSpec FR-725: seed every authored age reading and selectable clock-parameter
+target (an unlisted range contributes every model clock field), then propagate
+backward through every declared carry/collection-write dependency. Every
+possible live slot of each retained field is retained in the existing owner
+order. An optional conservative superset is not canonical. Each next live
+retained age SHALL reset to zero at every actual operation. Complete nonclock
+state, source operations, current draws, post choices, timing and held predicate
+truth remain; an omitted age cannot affect their law or a retained age.
+
+| ID | Criteria | Verification |
+|----|----------|--------------|
+| FR-204-AC-48 | AC-41's two-phase cycle with a second unread live clock y left unreset has exact lower 1/2 and upper 3/4 under observed-reset-position/v1, with independently checked certificates. Adding an unread fully reset z retains exactly x, omitting both y and z. An observed unreset age still requires General; no actual no-op, draw or post choice is erased to establish this reduction. The existing reset-position/v1 full-source reset premise remains unchanged. | Test |
+
+### Given-delay window acceptance
+
+| ID | Criteria | Verification |
+|----|----------|--------------|
+| FR-204-AC-47 | A single window opening after zero over given discrete delays is decided on the region route under every scheduler and under a workload, with an independently accepted certificate. A sole step at 3 ms leaves no position in [1 ms, 2 ms]: eventually and until there have value 0 and always has value 1. A workload completes its committed ordered race even when expiry during the drawn delay has already settled the residual; its decided terminal key retains the actual final post-state, and the draw itself creates no predicate position. An until whose left operand becomes false at a 1 ms operation before its right operand becomes true at a subsequent operation at the same time has value 0. Altering a certified value to its opposite is rejected. | Test |
+
+### General initial-envelope construction
+
+Outside the two reset reductions, EN-5 SHALL reconstruct FSpec FR-725's
+`region-corner-envelope/v1` source product and certify the original initial
+lower expected liminf or upper expected limsup through `corner-limit/v1`.
+Rows describe the exact finite abstract product; they SHALL NOT assert a
+constant concrete continuation value throughout an actual region. The source
+construction retains every actual operation, complete current draw and causal
+post choice, all live authenticated clock slots, original activation and
+fairness, and the held actual-position predicate. Its closure follows only
+nonempty strict source-law cells with original min/tie labels; endpoint ties
+never replace the original race law. The full static LCD and backward carry
+caps precede this construction. Accounting transitions introduce no source
+position. FR-924 supplies independent elapsed and actual-observation progress.
+
+| ID | Criteria | Verification |
+|----|----------|--------------|
+| FR-204-AC-49 | From initial x=y=0, a setup after delta in (0,1) resets x alone and enters the alternating cycle down at y=1 resetting y, then up at x=1 resetting x. True residence is 1-delta and false residence delta, so concrete continuation values vary inside one ordinary region while the original initial lower/upper envelopes are exactly 0 and 1. Honest General certificates are independently accepted; forged bounds or missing reachable rows reject. | Test |
+| FR-204-AC-50 | A cycle spends exactly 1 ms true before constructing a Timer at 4500 us, then exactly 1/2 ms false until its clock equals 5 ms and the sequence is cleared. Its exact lower and upper delay fractions are 2/3 on LCD2. Both source operations actually execute; the empty collection and fractional fresh reset cannot be treated as the static unreachable-constructor reduction. Altered scale or fresh source constant cannot retain acceptance. | Test |
+| FR-204-AC-51 | At phase0, each 1 ms action a stays true and each b enters a 1 ms false excursion c before returning; strong fairness requires b. The upper fair initial envelope is 1, approached by finite positive-progress fair covers, without requiring a finite fair controller to attain 1. Its General certificate is accepted, and altered fairness or numerical rows reject. | Test |
 
 ## Worked example: given delays racing under weights
 

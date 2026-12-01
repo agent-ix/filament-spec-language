@@ -76,7 +76,14 @@ pub(super) fn run(
                 EngineReport::Exact(Box::new(ExactReport::NoInstance))
             }
             Ok(super::on_each_instancing::OnEachInstances::Some) => {
-                super::reset_long_run::outside_stage(request, cancel, tamper_witness, work, subject)
+                super::reset_long_run::outside_stage(
+                    request,
+                    cancel,
+                    None,
+                    tamper_witness,
+                    work,
+                    subject,
+                )
             }
             Err(error) => failure(error, &limits, subject),
         };

@@ -27,6 +27,7 @@ use serde_json::Value as Json;
 
 use filament_checked::key::DeclarationKey;
 use fsl_semantics::model::state::{ModelState, StateField, StateModel};
+use fsl_semantics::source::PlaceStep;
 use fsl_semantics::source::{EnumBinding, VariantTypeDeclaration};
 use ix_trace_rs::implements;
 
@@ -1073,6 +1074,19 @@ pub(super) fn node_declaration_text(key: &NodeKey) -> Option<String> {
 /// FR-181's reference triple.
 pub(crate) fn reference_enc(reference: &ObjectReference) -> Enc {
     projection::reference(reference)
+}
+
+pub(super) fn clock_place_enc(
+    object: &ObjectReference,
+    field: &DeclarationKey,
+    path: &[PlaceStep],
+    slots: &[usize],
+) -> Enc {
+    projection::clock_place(object, field, path, slots)
+}
+
+pub(super) fn clock_place_step_enc(step: &PlaceStep, slot: Option<usize>) -> Enc {
+    projection::clock_place_step(step, slot)
 }
 
 /// FR-181's reference triple as RFC 8785 text: the encoding FR-196 names for

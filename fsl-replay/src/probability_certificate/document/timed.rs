@@ -18,6 +18,9 @@ mod admission;
 mod chain;
 mod chain_replay;
 mod elapsed;
+pub(in crate::probability_certificate) use elapsed::{
+    check_general_long_run, replay_general_long_run,
+};
 mod mean_bounds;
 mod mean_policy;
 pub(in crate::probability_certificate) use mean_policy::replay as replay_mean_subsystem;
@@ -4071,6 +4074,7 @@ fn enumerate_digital_deadline(
     reason = "timed certificate checks bind the subject and claim with independent scale, accounting, storage, and cancellation limits"
 )]
 #[implements("FR-204-AC-21", "FR-922-AC-10")]
+#[implements("FR-204-AC-47")]
 fn enumerate_region_deadline(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -4471,17 +4475,17 @@ fn enumerate_region_deadline(
         }
         // A race over given draws, when some enabled operation draws one; an
         // operation with a free delay is read by the region delay below.
-        let given_actions = if matches!(watch, Watch::Residual { .. })
-            && matches!(claim.scheduler, fsl_semantics::check::ProbScheduler::Every)
-        {
-            Some(digital_enabled_actions(
-                system,
-                timed,
-                &current.timed,
-                claim,
-                cancel,
-            )?)
-            .filter(|actions| {
+        let given_actions = if matches!(watch, Watch::Residual { .. }) {
+            // A race is conditioned on each identity's complete future
+            // window. A clock-disabled identity can become enabled at its
+            // drawn delay, so enumerate data-enabled identities here and
+            // check their clocks after delaying in region_given_race.
+            let actions = system
+                .actions_with_cancel(current.timed.discrete(), cancel)
+                .map_err(|_| ProbabilityDocumentError::Unsupported)?
+                .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+            admit_workload(system, claim, &actions)?;
+            Some(actions).filter(|actions| {
                 actions
                     .iter()
                     .any(|action| discrete_delay(system, &action.identity.operation).is_some())
@@ -5809,12 +5813,13 @@ fn discrete_delay(system: &ModelSystem<'_>, operation: &str) -> Option<Vec<(Rati
         })
 }
 
-/// The every-scheduler race over given draws for a nested-window region
+/// The race over given draws for a window region
 /// state. Each identity's delay is conditioned on that identity remaining
-/// enabled after the draw; the least draw fires, with ties retained for the
-/// scheduler's next choice.
+/// enabled after the draw; the least draw fires. A workload orders minimum
+/// ties by its weights; every-scheduler ties retain the next choice.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-204-AC-29")]
+#[implements("FR-204-AC-47")]
 fn region_given_race(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -6137,7 +6142,7 @@ type ProductKeyFn<'a> =
 /// delay; when two or more draw it, the edge ends at the tie decision state
 /// after the delay, whose picks [`digital_tie_choices`] builds.
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-204-AC-29")]
+#[implements("FR-204-AC-29", "FR-204-AC-47")]
 #[implements("FR-877-AC-14", "FR-877-AC-16", "FR-877-AC-17", "FR-877-AC-18")]
 fn digital_conditioned_race(
     mut positive_targets: Option<&mut BTreeSet<ProbabilityProductKey>>,
@@ -6204,14 +6209,23 @@ fn digital_conditioned_race(
             .collect();
         let first = *winners.first().ok_or(ProbabilityDocumentError::Malformed)?;
         let (_, _, delayed) = &racers[first].1[draw[first]];
-        let free_enabled = !delayed.phase.decided()
+        // A workload commits to the complete ordered race. Expiry during
+        // its delay settles the residual without inventing a position,
+        // but the terminal key still contains the race's actual post-state.
+        let stop_before_fire = delayed.phase.decided()
+            && !(matches!(watch, Watch::Residual { .. })
+                && matches!(
+                    claim.scheduler,
+                    fsl_semantics::check::ProbScheduler::Workload(_)
+                ));
+        let free_enabled = !stop_before_fire
             && digital_enabled_actions(system, timed, &delayed.timed, claim, cancel)?
                 .iter()
                 .any(|candidate| discrete_delay(system, &candidate.identity.operation).is_none());
         if free_enabled {
             return Err(ProbabilityDocumentError::Unsupported);
         }
-        if delayed.phase.decided() {
+        if stop_before_fire {
             add(
                 &mut choice,
                 delayed.clone(),

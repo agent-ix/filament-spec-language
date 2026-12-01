@@ -2,8 +2,10 @@
 //! Cumulative candidate identity admission shared by quantitative proof profiles.
 
 use super::*;
+use crate::exact_probabilistic::{action_steps, policy_action};
 use fsl_replay::ProbabilityKeyAdmission;
 use ix_trace_rs::implements;
+use std::collections::VecDeque;
 
 pub(super) fn rational_bytes(value: &Rational) -> usize {
     usize::try_from(
@@ -18,7 +20,7 @@ pub(super) fn rational_bytes(value: &Rational) -> usize {
 
 pub(super) struct CandidateBudget<'a> {
     pub(super) meter: filament_exact::Meter,
-    retained: u64,
+    pub(super) retained: u64,
     storage_bound: u64,
     pub(super) identity: filament_semantic_value::identity_limits::IdentityLimits,
     pub(super) cancel: &'a Cancel,
@@ -218,4 +220,63 @@ fn compare_rows<T>(
             None => ProbabilityDocumentError::Accounting(Box::new(error)),
         })?;
     Ok(ordering)
+}
+
+#[implements("FR-920-AC-8", "FR-920-AC-11")]
+pub(super) fn ranks(
+    product: &ProbProduct,
+    policy: &[Option<usize>],
+    committed: &[bool],
+    candidate: &mut CandidateBudget<'_>,
+) -> Result<Vec<Option<u64>>, ProbabilityDocumentError> {
+    let count = product.states.len();
+    let mut reverse = vec![Vec::new(); count];
+    let mut rank: Vec<Option<u64>> = vec![None; count];
+    let mut queue = VecDeque::new();
+    for state in product.ids() {
+        tick(candidate)?;
+        if committed[state.index()]
+            || product
+                .decided
+                .iter()
+                .any(|(terminal, _)| *terminal == state)
+        {
+            rank[state.index()] = Some(0);
+            queue.push_back(state.index());
+            continue;
+        }
+        let choice =
+            policy_action(product, state, policy).ok_or(ProbabilityDocumentError::Malformed)?;
+        for step in
+            action_steps(product, state, &choice).ok_or(ProbabilityDocumentError::Malformed)?
+        {
+            tick(candidate)?;
+            if step.probability > Rational::from_integer(filament_exact::Integer::from(0_u64)) {
+                reverse[step.to.index()].push(state.index());
+            }
+        }
+    }
+    while let Some(next) = queue.pop_front() {
+        tick(candidate)?;
+        let following = rank[next]
+            .ok_or(ProbabilityDocumentError::Malformed)?
+            .checked_add(1)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        for previous in &reverse[next] {
+            if rank[*previous].is_none() {
+                rank[*previous] = Some(following);
+                queue.push_back(*previous);
+            }
+        }
+    }
+    if rank.iter().any(Option::is_none) {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    Ok(rank)
+}
+
+fn tick(candidate: &mut CandidateBudget<'_>) -> Result<(), ProbabilityDocumentError> {
+    let mut admission = candidate.admission();
+    filament_exact::IntegerDecimalBudget::work(&mut admission, 1)
+        .map_err(|_| admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied))
 }

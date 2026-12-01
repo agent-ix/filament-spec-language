@@ -914,6 +914,12 @@ pub(in crate::probability_certificate) fn admit_subsystem(
             )
             .map(|_| ());
         }
+        ProfileDispatch::GeneralLongRun => {
+            return super::general_long_run::read_general_long_run_probability_certificate(
+                bytes, limits, cancel,
+            )
+            .map(|_| ());
+        }
         // A time-window fraction's subsystem is its timed-product document,
         // exact or a bound of it.
         ProfileDispatch::Timed => {
@@ -1285,4 +1291,74 @@ pub(super) fn enabled_schedules(
         schedules.insert(key, row);
     }
     Ok(schedules)
+}
+
+/// Compare already source-checked exact values at an original native initial
+/// state. Both dense long-run families retain this one strict-refutation owner.
+#[implements("FR-921-AC-24", "FR-921-AC-28", "FR-921-AC-29", "FR-921-AC-33")]
+pub(super) fn replay_exact_initial_value<'a>(
+    system: &ModelSystem<'_>,
+    witness: &crate::ProbabilisticCounterexample,
+    roots: impl Iterator<
+        Item = (
+            &'a ProbabilityProductKey,
+            &'a Option<ObjectReference>,
+            Option<&'a ModelSimState>,
+        ),
+    >,
+    values: &[ExactProbabilityValue],
+    bound: &Bound,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<crate::ProbabilityWitnessReplay, crate::ProbabilityWitnessError> {
+    let mut actual = false;
+    for (key, binding, initial) in roots {
+        super::timed::charge_work(meter, cancel, 1)?;
+        if key != &witness.initial_key || binding != &witness.binding {
+            continue;
+        }
+        let initial = initial.ok_or(ProbabilityDocumentError::Malformed)?;
+        if initial.anchor() != witness.initial.anchor()
+            || initial.reached_by() != witness.initial.reached_by()
+        {
+            continue;
+        }
+        let mut admission =
+            crate::ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+        let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+        let left = system
+            .state_key_bytes_with_budget(initial, identity, &mut admission, cancel)
+            .map_err(|error| admission.refusal(error))?;
+        let right = system
+            .state_key_bytes_with_budget(&witness.initial, identity, &mut admission, cancel)
+            .map_err(|error| admission.refusal(error))?;
+        if left == right {
+            actual = true;
+            break;
+        }
+    }
+    if !actual {
+        return Err(crate::ProbabilityWitnessError::Refused);
+    }
+    let value = values
+        .iter()
+        .find(|row| row.state == witness.initial_key)
+        .ok_or(ProbabilityDocumentError::MalformedMember("values"))?;
+    let refutes = match bound {
+        Bound::AtLeast(threshold) => &value.value < threshold,
+        Bound::AtMost(threshold) => &value.value > threshold,
+    };
+    super::poll(cancel)?;
+    Ok(if refutes {
+        crate::ProbabilityWitnessReplay::Reproduced(Box::new(
+            crate::ReproducedProbabilityWitness::reproduced(
+                witness.clone(),
+                Rational::from_integer(Integer::from(1_u64)),
+            ),
+        ))
+    } else {
+        crate::ProbabilityWitnessReplay::Parity
+    })
 }
