@@ -31,6 +31,7 @@ use fsl_eval::simulation::model::{
     ClauseOutcome, ExpansionLimits, LettersRefusal, ModelSimState, ModelSimulationRequest,
     ModelSystem, PopulationUniverse,
 };
+use fsl_eval::simulation::{with_seen_set_probe, SeenSetProbe};
 use fsl_eval::simulation::{NotSimulated, RequiresBound};
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_foundation::bound::DomainKind;
@@ -55,6 +56,20 @@ use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
 use crate::counter::{declarations_in, declarations_with_model_profile, unit_text_in, UNLIMITED};
 
 pub(crate) const PACKAGE: &str = "test/things";
+
+fn colliding_seen_hash(_: &[u8]) -> u64 {
+    0
+}
+
+fn with_constant_seen_hash<T>(run: impl FnOnce() -> T) -> T {
+    with_seen_set_probe(
+        SeenSetProbe {
+            hash: Some(colliding_seen_hash),
+            ..SeenSetProbe::default()
+        },
+        run,
+    )
+}
 
 pub(crate) fn ident(suffix: &str) -> String {
     format!("ix://{PACKAGE}/{suffix}")
@@ -691,7 +706,7 @@ fn metered_instances_cross_populations_in_order_and_take_a_repeated_key_once() {
 /// FR-125-AC-15: a state-graph claim uses the same ordered instances as a
 /// temporal claim over AC-10's populations, and both expose the same excluded
 /// universe keys.
-#[trace("TC-520", "FR-125-AC-15")]
+#[trace("TC-520", "FR-125-AC-15", "FR-101-AC-20")]
 #[test]
 fn state_graph_claims_share_temporal_instance_and_excluded_key_order() {
     let world = world(
@@ -719,7 +734,8 @@ fn state_graph_claims_share_temporal_instance_and_excluded_key_order() {
     let excluded = system
         .excluded_keys(&temporal.clause().over().1)
         .expect("excluded keys");
-    let graph_instances = world.reach("Thing", bounded).expect("state graph claim");
+    let graph_instances =
+        with_constant_seen_hash(|| world.reach("Thing", bounded).expect("state graph claim"));
     assert_eq!(
         temporal_instances,
         [instance("P1", "d"), instance("P2", "a")]
@@ -2342,13 +2358,16 @@ fn one_state() -> ModelCheckLimits {
 /// time and refuses at `max_states` before keying the rest. Two distinct
 /// initial states are both keyed under the default budget, but only the first
 /// under `max_states` 0, which stops with `MaxStates` naming 0.
-#[trace("TC-521", "FR-126-AC-26")]
+#[trace("TC-521", "FR-126-AC-26", "FR-101-AC-20")]
 #[test]
-fn check_model_refuses_at_max_states_before_keying_the_later_initial_states() {
+fn check_model_keeps_distinct_product_keys_under_constant_hash() {
     let world = two_state_world();
     let both = || universes(&[("P1", &["l", "s"])]);
+    let baseline = world.run("Thing", both(), true).expect("baseline checked");
     let before = fsl_analyze::model_check::keyed_initial_states();
-    let held = world.run("Thing", both(), true).expect("checked");
+    let held = with_constant_seen_hash(|| world.run("Thing", both(), true))
+        .expect("checked under forced hash collisions");
+    assert_eq!(held, baseline);
     assert!(matches!(held, ModelCheckOutcome::Holds { .. }), "{held:?}");
     assert_eq!(fsl_analyze::model_check::keyed_initial_states() - before, 2);
     let before = fsl_analyze::model_check::keyed_initial_states();
@@ -2390,6 +2409,25 @@ fn check_model_refuses_at_max_states_before_keying_the_later_initial_states() {
         "{stopped:?}"
     );
     assert_eq!(stopped.stats().generated_model_initial_states, 1);
+}
+
+/// FR-101-AC-20: state-graph admission retains two distinct initial keys that
+/// collide under the constant-hash probe.
+#[trace("TC-1417", "FR-101-AC-20")]
+#[test]
+fn state_graph_keeps_distinct_initial_keys_under_constant_hash() {
+    let world = two_state_world();
+    let explore = || {
+        world.reach_run(
+            "Thing",
+            universes(&[("P1", &["l", "s"])]),
+            ModelCheckLimits::default(),
+        )
+    };
+    let baseline = explore().expect("baseline has two distinct initial keys");
+    let run = with_constant_seen_hash(explore).expect("two distinct keys fit under collisions");
+    assert_eq!(run, baseline);
+    assert_eq!(run.graph.initial().len(), 2);
 }
 
 /// FR-126-AC-26 (TC-521): the state-graph explorer refuses at `max_states`

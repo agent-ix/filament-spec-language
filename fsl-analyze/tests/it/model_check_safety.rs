@@ -122,7 +122,7 @@ struct CountingLetters {
 }
 
 impl CountingLetters {
-    fn new(clause: &fsl_semantics::check::CheckedTemporalClause) -> Self {
+    fn new(clause: &filament_checked::model::temporal::CheckedTemporalClause) -> Self {
         let atoms = translate(clause, 1 << 20)
             .expect("the clause translates")
             .atoms()
@@ -201,7 +201,8 @@ fn safety_atoms_are_memoized_by_model_key_and_instance() {
     );
 
     let decide = || {
-        let letters = CountingLetters::new(&world.clauses[0]);
+        let evaluator_clause = world.clauses[0].evaluator_view();
+        let letters = CountingLetters::new(&evaluator_clause);
         let temporal_clock_selections =
             crate::fill::tcb_01_event_position_selection(&world.package);
         let outcome = check_model(
@@ -272,7 +273,8 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
             ("b", json!({"value": {"integer": "0"}})),
         ],
     );
-    let letters = CountingLetters::new(&world.clauses[0]);
+    let evaluator_clause = world.clauses[0].evaluator_view();
+    let letters = CountingLetters::new(&evaluator_clause);
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     let item = ModelItem {
         request: ModelCheckRequest {

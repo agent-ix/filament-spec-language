@@ -51,7 +51,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::protocol::{ProtocolRefusal, ProtocolTarget};
 use fsl_eval::simulation::{
-    ExpansionLimit, ExpansionStop, InitialStateRefusal, SubjectSystem, TransitionSystem,
+    ExpansionLimit, ExpansionStop, InitialStateRefusal, SeenIndex, SubjectSystem, TransitionSystem,
 };
 use fsl_replay::{
     abstract_classes, candidate_lasso_has_fair_run, check_initial,
@@ -79,7 +79,7 @@ use super::fair_summary::{
     CandidateEnables, CandidateRelation, FairLabel, FairMark, FairScope, WalkSummary,
 };
 use super::fair_walk::{fairness_constraints, FairModel};
-use super::initial::{admit_initial, Refused};
+use super::initial::{admit_initial_with_indices, Refused};
 use crate::analyze::EngineBounds;
 use fsl_foundation::budget::Budget;
 
@@ -120,8 +120,6 @@ pub struct AbstractProtocolBinding {
 
 /// A product state's key: the concrete state's key bytes, its history
 /// values' key and its candidates' sorted state keys.
-type ProductKey = (Vec<u8>, Vec<u8>, Vec<Vec<u8>>);
-
 /// The protocol operation whose checked contract could not be evaluated,
 /// and the contract clause that was undefined.
 #[derive(Clone, Copy)]
@@ -136,6 +134,8 @@ struct UndeterminedContract<'a> {
 struct Node {
     state: ModelSimState,
     position: RefinementPosition,
+    concrete_key: Vec<u8>,
+    history_key: Vec<u8>,
     /// Model candidate keys in the position's canonical candidate order.
     abstract_keys: Vec<Vec<u8>>,
     depth: usize,
@@ -381,7 +381,7 @@ fn check_with(
             .cloned()
             .unwrap_or_else(|| EngineBounds::default().item_budget(simulation.meter, cancel)),
         nodes: Vec::new(),
-        known: BTreeMap::new(),
+        known: SeenIndex::default(),
         queue: VecDeque::new(),
         initial_positions: Vec::new(),
         transitions: 0,
@@ -563,7 +563,7 @@ struct Run<'r, 'a> {
     /// Each product state's index by its key: the concrete state's key
     /// bytes, its history values' key and its candidates' sorted state
     /// keys.
-    known: BTreeMap<ProductKey, usize>,
+    known: SeenIndex,
     queue: VecDeque<usize>,
     /// The position of each concrete initial state, in the subject's order.
     initial_positions: Vec<usize>,
@@ -2142,36 +2142,35 @@ impl Run<'_, '_> {
         states: impl Iterator<Item = Result<ModelSimState, InitialStateRefusal>>,
     ) -> Result<(), End> {
         self.poll()?;
-        let mut keys: Vec<Vec<u8>> = Vec::new();
-        let mut at_key = BTreeMap::new();
         // Equal keys coalesce into the first initial state that has the key;
         // the budget refuses before the remaining states are keyed.
-        let initial = admit_initial(states, self.limits.limits.max_states, |_, state| {
-            let (key, _) = Self::encoding(self.concrete.state_key(
-                &state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            ))?;
-            keys.push(key.clone());
-            Ok::<_, End>((key, state))
-        })
-        .map_err(|refused| match refused {
-            Refused::OverBudget | Refused::Construction(InitialStateRefusal::OverBudget(_)) => {
-                Self::stopped(
-                    ModelCheckLimit::MaxStates,
-                    widen(self.limits.limits.max_states),
-                )
-            }
-            Refused::Construction(InitialStateRefusal::Encoding(refusal)) => {
-                End::Refusal(ModelCheckRefusal::Encoding(refusal))
-            }
-            Refused::Construction(InitialStateRefusal::Expansion(stop)) => {
-                expansion_end(stop, &self.meter, self.max_candidates)
-            }
-            Refused::Construction(InitialStateRefusal::Construction(refusal)) => {
-                End::Refusal(ModelCheckRefusal::Protocol(refusal))
-            }
-            Refused::Keying(end) => end,
-        })?;
+        let (initial, source_to_first) =
+            admit_initial_with_indices(states, self.limits.limits.max_states, |_, state| {
+                let (key, _) = Self::encoding(self.concrete.state_key(
+                    &state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                ))?;
+                Ok::<_, End>((key, state))
+            })
+            .map_err(|refused| match refused {
+                Refused::OverBudget | Refused::Construction(InitialStateRefusal::OverBudget(_)) => {
+                    Self::stopped(
+                        ModelCheckLimit::MaxStates,
+                        widen(self.limits.limits.max_states),
+                    )
+                }
+                Refused::Construction(InitialStateRefusal::Encoding(refusal)) => {
+                    End::Refusal(ModelCheckRefusal::Encoding(refusal))
+                }
+                Refused::Construction(InitialStateRefusal::Expansion(stop)) => {
+                    expansion_end(stop, &self.meter, self.max_candidates)
+                }
+                Refused::Construction(InitialStateRefusal::Construction(refusal)) => {
+                    End::Refusal(ModelCheckRefusal::Protocol(refusal))
+                }
+                Refused::Keying(end) => end,
+            })?;
+        let mut first_to_node = vec![None; source_to_first.len()];
         for (key, index, state) in initial {
             let verdict = match self.abstract_protocol {
                 Some(protocol) => {
@@ -2208,10 +2207,12 @@ impl Run<'_, '_> {
             };
             let (position, _) = self.judge(verdict, None, None, index)?;
             let at = self.create(
-                key.clone(),
+                key,
                 Node {
                     state: state.clone(),
                     position,
+                    concrete_key: Vec::new(),
+                    history_key: Vec::new(),
                     abstract_keys: Vec::new(),
                     depth: 0,
                     parent: None,
@@ -2219,10 +2220,10 @@ impl Run<'_, '_> {
                     edges: Vec::new(),
                 },
             )?;
-            at_key.insert(key, at);
+            first_to_node[index] = Some(at);
         }
-        for key in keys {
-            let Some(&at) = at_key.get(&key) else {
+        for first in source_to_first {
+            let Some(at) = first_to_node.get(first).copied().flatten() else {
                 return Err(End::Fault(InternalFault::new(
                     "refinement-check",
                     "every-initial-state-has-a-position",
@@ -2539,6 +2540,8 @@ impl Run<'_, '_> {
                 Node {
                     state,
                     position,
+                    concrete_key: Vec::new(),
+                    history_key: Vec::new(),
                     abstract_keys,
                     depth: depth.saturating_add(1),
                     parent: step.map(|step| (at, step)),
@@ -2688,11 +2691,24 @@ impl Run<'_, '_> {
                         .push(Self::encoding(self.abstract_system.state_key_of(candidate))?.0);
                 }
             }
-            node.abstract_keys.clone()
+            std::mem::take(&mut node.abstract_keys)
         };
         candidates.sort();
-        let product = (key, history, candidates);
-        if let Some(&existing) = self.known.get(&product) {
+        node.concrete_key = key;
+        node.history_key = history;
+        node.abstract_keys = candidates;
+        let product = (
+            node.concrete_key.as_slice(),
+            node.history_key.as_slice(),
+            node.abstract_keys.as_slice(),
+        );
+        if let Some(existing) = self.known.find(&product, |index, product| {
+            self.nodes.get(index).is_some_and(|node| {
+                node.concrete_key.as_slice() == product.0
+                    && node.history_key.as_slice() == product.1
+                    && node.abstract_keys.as_slice() == product.2
+            })
+        }) {
             return Ok(existing);
         }
         if self.nodes.len() >= self.limits.limits.max_states {
@@ -2702,9 +2718,9 @@ impl Run<'_, '_> {
             ));
         }
         let at = self.nodes.len();
+        self.known.insert(&product, at);
         self.nodes.push(node);
         self.queue.push_back(at);
-        self.known.insert(product, at);
         Ok(at)
     }
 
@@ -4082,7 +4098,7 @@ mod tests {
             cancel: &cancel,
             retained: EngineBounds::default().item_budget(UNLIMITED, &cancel),
             nodes: Vec::new(),
-            known: BTreeMap::new(),
+            known: SeenIndex::default(),
             queue: VecDeque::new(),
             initial_positions: Vec::new(),
             transitions: 0,

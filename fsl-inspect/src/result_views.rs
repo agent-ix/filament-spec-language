@@ -303,6 +303,8 @@ pub struct ModelCheckStateGraphView<'a> {
     pub states: Vec<&'a fsl_analyze::model_check::GraphNode>,
     /// Retained transitions in the producer's order.
     pub transitions: Vec<&'a fsl_analyze::model_check::GraphEdge>,
+    /// Interned transition identities referenced by retained edges.
+    pub transition_identities: &'a [filament_semantic_value::model_transition::ModelTransition],
     /// Open nodes and their reasons, preserving the producer's partial frontier.
     pub open: &'a alloc::collections::BTreeMap<
         fsl_analyze::model_check::NodeIndex,
@@ -342,6 +344,7 @@ pub fn inspect_model_check_graph<'a>(
         ModelCheckStateGraphView {
             states,
             transitions,
+            transition_identities: run.graph.transitions(),
             open: &run.graph.open,
             end: &run.graph.end,
             partial,

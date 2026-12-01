@@ -6,13 +6,14 @@
 //! it is keyed, and each retained edge keeps the permutation its target was
 //! canonicalised by: the annotated quotient (AQ-1).
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::protocol::ProtocolRefusal;
 use fsl_eval::simulation::protocol::ProtocolSystem;
+use fsl_eval::simulation::SeenIndex;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
     EncodingRefusal, ExpansionStop, Limit, Limits, Outcome, Permutation, Stats, SymmetryGroup,
@@ -576,7 +577,7 @@ where
         .iter()
         .map(|(key, _)| StateKey::from_canonical_bytes(key.clone()))
         .collect();
-    let mut known = BTreeMap::new();
+    let mut known = SeenIndex::default();
     let too_many_initial = initial.len() > limits.max_states;
     for (key, state) in initial.into_iter().take(limits.max_states) {
         if let Err(cause) = admit(&state, key.len()) {
@@ -588,8 +589,8 @@ where
             return Ok(GraphExploration { graph, outcome });
         }
         let reconstruction = system.reconstruction(&state)?;
-        let id = graph.insert(state, reconstruction, key.clone(), 0, None);
-        known.insert(key, id);
+        let id = graph.insert(state, reconstruction, key, 0, None);
+        known.insert(graph.states[id.0].key.as_slice(), id.0);
         graph.initial.push(id);
     }
     if too_many_initial {
@@ -682,7 +683,16 @@ where
         if let Some(ample) = ample {
             let candidates: Vec<_> = successors
                 .iter()
-                .map(|(_, key, transition, ..)| (transition, !known.contains_key(key)))
+                .map(|(_, key, transition, ..)| {
+                    (
+                        transition,
+                        known
+                            .find(key, |index, key| {
+                                graph.states[index].key.as_slice() == key.as_slice()
+                            })
+                            .is_none(),
+                    )
+                })
                 .collect();
             let choice = ample.choose(&source_state, &expansion.findings, &candidates);
             match choice {
@@ -708,8 +718,10 @@ where
                 };
             }
             transitions += 1;
-            let target = if let Some(id) = known.get(&key) {
-                *id
+            let target = if let Some(id) = known.find(&key, |index, key| {
+                graph.states[index].key.as_slice() == key.as_slice()
+            }) {
+                ProductStateId(id)
             } else {
                 if graph.states.len() >= limits.max_states {
                     let mut frontier = graph.frontier(source, &queue);
@@ -734,11 +746,11 @@ where
                 let id = graph.insert(
                     state,
                     reconstruction,
-                    key.clone(),
+                    key,
                     depth.saturating_add(1),
                     Some(parent),
                 );
-                known.insert(key, id);
+                known.insert(graph.states[id.0].key.as_slice(), id.0);
                 queue.push_back(id);
                 id
             };
@@ -760,6 +772,7 @@ where
 mod worker_capacity_tests {
     use super::*;
     use fsl_eval::simulation::Expansion;
+    use fsl_eval::simulation::{with_seen_set_probe, SeenSetProbe};
     use ix_trace_rs::trace;
 
     struct OneState;
@@ -803,6 +816,91 @@ mod worker_capacity_tests {
         fn restore(&self, reconstruction: &u8) -> Result<u8, StateRebuildError> {
             Ok(*reconstruction)
         }
+    }
+
+    struct Branching;
+
+    impl TransitionSystem for Branching {
+        type State = u8;
+        type TransitionId = u8;
+        type Key = u8;
+        type Finding = ();
+        type InitialError = std::convert::Infallible;
+
+        fn initial_iter(
+            &self,
+        ) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
+            std::iter::once(Ok(0))
+        }
+
+        fn key(&self, state: &Self::State) -> Self::Key {
+            *state
+        }
+
+        fn successors(
+            &self,
+            state: &Self::State,
+        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
+        {
+            Ok(Expansion {
+                successors: if *state == 0 {
+                    vec![(1, 1), (2, 2)]
+                } else {
+                    Vec::new()
+                },
+                findings: Vec::new(),
+            })
+        }
+    }
+
+    impl RetainedTransitionSystem for Branching {
+        type Reconstruction = u8;
+
+        fn reconstruction(&self, state: &u8) -> Result<u8, quire_canonical::Error> {
+            Ok(*state)
+        }
+
+        fn restore(&self, reconstruction: &u8) -> Result<u8, StateRebuildError> {
+            Ok(*reconstruction)
+        }
+    }
+
+    /// FR-101-AC-20: retained graph discovery keeps distinct successor keys
+    /// when every key hashes to the same bucket.
+    #[trace("TC-1417", "FR-101-AC-20")]
+    #[test]
+    fn retained_graph_keeps_distinct_keys_under_constant_hash() {
+        let explore = || {
+            retain_reduced_with_key(
+                &Branching,
+                &SymmetryGroup::default(),
+                None,
+                RetainConfig {
+                    limits: Limits::default(),
+                    identity: IdentityLimits::default(),
+                    max_depth: None,
+                },
+                1,
+                RetainHooks::<Branching, _, _, _, _>::new(
+                    |_: &Branching, _: &[u8], _: usize| {},
+                    || false,
+                    |state: &u8| encode(state, IdentityLimits::default()),
+                    |_: &u8, _: usize| Ok(()),
+                ),
+            )
+        };
+        let baseline = explore().expect("the baseline graph is encodable");
+        let exploration = with_seen_set_probe(
+            SeenSetProbe {
+                hash: Some(|_| 0),
+                ..SeenSetProbe::default()
+            },
+            explore,
+        )
+        .expect("the branching graph is encodable under forced collisions");
+        assert_eq!(exploration, baseline);
+        assert_eq!(exploration.graph.states().len(), 3);
+        assert_eq!(exploration.graph.edges().len(), 2);
     }
 
     /// A valid maximal worker count is bounded by the available frontier.

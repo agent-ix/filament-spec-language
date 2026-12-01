@@ -23,7 +23,7 @@ use fsl_eval::simulation::model::{
     ModelSimState, ModelSystem, PredicateReading, TerminalClass, TerminalModel,
 };
 use fsl_eval::simulation::StateKey;
-use fsl_eval::simulation::{StopReason, TransitionSystem};
+use fsl_eval::simulation::{StopReason, SubjectSystem, TransitionSystem};
 use fsl_replay::{
     CounterexampleKind, DisagreementCause, GraphEvidence, GraphReplaySettlement, GraphUndefined,
     GraphWitness, IncompleteCause, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelPath,
@@ -555,11 +555,11 @@ fn symmetry_reduction_quotients_state_graph_and_marks_the_proof_reduced() {
     assert_eq!(reduced.graph.stats.nodes, 18);
     assert_eq!(plain.graph.stats.nodes, 27);
     assert_eq!(reduced.graph.stats.edges, 54);
-    assert!(reduced
-        .graph
-        .edges
-        .iter()
-        .any(|edge| edge.permutation != fsl_eval::simulation::Permutation::identity()));
+    assert!(reduced.graph.edges.iter().any(|edge| {
+        edge.permutation.as_ref().is_some_and(|permutation| {
+            permutation != &fsl_eval::simulation::Permutation::identity()
+        })
+    }));
     let StateGraphOutcome::HoldsReduced {
         reductions,
         witnesses: Some(paths),
@@ -856,7 +856,11 @@ fn edge_names(run: &StateGraphRun, node: NodeIndex) -> Vec<String> {
         .outgoing(node)
         .map(|edge: &GraphEdge| {
             operation(&ModelStep {
-                transition: edge.transition.clone(),
+                transition: run
+                    .graph
+                    .transition(edge)
+                    .expect("retained edge has an interned transition")
+                    .clone(),
                 post_state: run.graph.nodes[edge.target.index()].key.clone(),
                 delay: None,
             })
@@ -1619,6 +1623,16 @@ fn state_graph_symmetry_closure_keeps_concrete_initial_roots() {
 fn sampled_state_graph_generates_each_initial_state_once() {
     let starts = [(0, 0), (1, 1), (1, 2), (2, 2)];
     let world = config_world(REACHES_TWO, &starts);
+    let model = system(&world, AB);
+    let expected_initials: Vec<_> = model
+        .initial()
+        .iter()
+        .map(|state| {
+            model
+                .canonical_state_key(state)
+                .expect("initial state keys")
+        })
+        .collect();
     let limits = ModelCheckLimits {
         witness_samples: 1,
         ..ModelCheckLimits::default()
@@ -1631,6 +1645,13 @@ fn sampled_state_graph_generates_each_initial_state_once() {
         starts.len() as u64
     );
     assert_eq!(result.graph.initial().len(), starts.len());
+    let actual_initials: Vec<_> = result
+        .graph
+        .initial()
+        .iter()
+        .map(|node| result.graph.nodes[node.index()].key.clone())
+        .collect();
+    assert_eq!(actual_initials, expected_initials);
     for instance in &result.items[0] {
         assert_eq!(instance.sampled.len(), starts.len());
         let witness = instance.sampled[3]

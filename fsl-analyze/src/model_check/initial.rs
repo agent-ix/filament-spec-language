@@ -42,23 +42,38 @@ pub(super) enum Refused<E, I> {
 pub(super) fn admit_initial<T, K: Ord, P, E, I>(
     states: impl IntoIterator<Item = Result<T, I>>,
     max_states: usize,
-    mut key: impl FnMut(usize, T) -> Result<(K, P), E>,
+    key: impl FnMut(usize, T) -> Result<(K, P), E>,
 ) -> Result<Vec<AdmittedInitial<K, P>>, Refused<E, I>> {
+    admit_initial_with_indices(states, max_states, key).map(|(states, _)| states)
+}
+
+/// [`admit_initial`] with a source-position mapping to each key's first
+/// occurrence, so callers retain indices instead of another copy of keys.
+pub(super) fn admit_initial_with_indices<T, K: Ord, P, E, I>(
+    states: impl IntoIterator<Item = Result<T, I>>,
+    max_states: usize,
+    mut key: impl FnMut(usize, T) -> Result<(K, P), E>,
+) -> Result<(Vec<AdmittedInitial<K, P>>, Vec<usize>), Refused<E, I>> {
     let mut distinct: BTreeMap<K, (usize, P)> = BTreeMap::new();
+    let mut source_to_first = Vec::new();
     for (index, state) in states.into_iter().enumerate() {
         let state = state.map_err(Refused::Construction)?;
         #[cfg(feature = "test-support")]
         KEYED.with(|keyed| keyed.set(keyed.get().saturating_add(1)));
         let (bytes, payload) = key(index, state).map_err(Refused::Keying)?;
-        distinct.entry(bytes).or_insert((index, payload));
+        let first = distinct.entry(bytes).or_insert((index, payload)).0;
+        source_to_first.push(first);
         if distinct.len() > max_states {
             return Err(Refused::OverBudget);
         }
     }
-    Ok(distinct
-        .into_iter()
-        .map(|(bytes, (index, payload))| (bytes, index, payload))
-        .collect())
+    Ok((
+        distinct
+            .into_iter()
+            .map(|(bytes, (index, payload))| (bytes, index, payload))
+            .collect(),
+        source_to_first,
+    ))
 }
 
 #[cfg(test)]
@@ -100,13 +115,14 @@ mod tests {
     #[trace("TC-521", "FR-126-AC-26")]
     fn equal_keys_coalesce_into_the_first_state() {
         let source = [3_u8, 1, 3, 1].map(Ok::<_, Infallible>);
-        let admitted = admit_initial(source, 2, |index, state| -> Result<_, ()> {
+        let admitted = admit_initial_with_indices(source, 2, |index, state| -> Result<_, ()> {
             Ok((vec![state], index))
         });
-        let Ok(admitted) = admitted else {
+        let Ok((admitted, source_to_first)) = admitted else {
             panic!("two distinct keys fit a budget of two");
         };
         assert_eq!(admitted, vec![(vec![1], 1, 1), (vec![3], 0, 0)]);
+        assert_eq!(source_to_first, vec![0, 1, 0, 1]);
     }
 
     /// FR-126-AC-26: a keying failure before the budget is exceeded is
