@@ -78,6 +78,7 @@ mod capability;
 mod check;
 mod checked_dispatch;
 mod claims;
+mod clock_order;
 mod composition;
 mod dispatch_link;
 pub mod evaluator;
@@ -92,6 +93,7 @@ pub use abstraction::{
     OperationKey, PopulationBinding, RustField, RustParameter, RustPath, RustReceiver,
 };
 pub use abstraction::{AbstractionNodeRefusal, AbstractionNodes};
+pub use clock_order::{ClockConstraintOrder, ClockStepOrder, SlotMaximum};
 pub use composition::{
     composition_components, CheckedComponent, CheckedComposition, ClauseRef, ComponentGuaranteeKey,
     ComponentPackages, ComponentSubject, CompositionClauseFacts, CompositionCycle,
@@ -446,6 +448,33 @@ pub fn clock_predicate_operands<'k>(
         }
     }
     operands
+}
+
+/// Append a binding's name to the key operands of a closed timed body
+/// (FSpec FR-322 "Timed-model nodes"). The checker and the package writer
+/// build a timed node's key through these three functions, so a node holds
+/// one layout in both; each supplies the literal text its own term spells.
+pub fn push_timed_binding(operands: &mut Vec<filament_exact::PathSegment>, name: &str) {
+    operands.push(filament_exact::PathSegment::Text(name.to_owned()));
+}
+
+/// Append the node a timed body's reference names to its key operands.
+pub fn push_timed_reference(
+    operands: &mut Vec<filament_exact::PathSegment>,
+    target: &filament_exact::NodeKey,
+) {
+    operands.push(filament_exact::PathSegment::Node(target.clone()));
+}
+
+/// Append a timed body's literal to its key operands: the node of its type,
+/// then its text.
+pub fn push_timed_literal(
+    operands: &mut Vec<filament_exact::PathSegment>,
+    type_node: &filament_exact::NodeKey,
+    text: &str,
+) {
+    operands.push(filament_exact::PathSegment::Node(type_node.clone()));
+    operands.push(filament_exact::PathSegment::Text(text.to_owned()));
 }
 
 /// The structural key of FSpec's built-in Rational scalar type (FR-092).

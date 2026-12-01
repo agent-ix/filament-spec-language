@@ -8384,14 +8384,11 @@ fn timed_body_operands(body: &BodyTerm) -> Option<Vec<filament_exact::PathSegmen
         match term {
             LeafTerm::Reference {
                 target: NodeRef::Admitted(key),
-            } => out.push(PathSegment::Node(key.clone())),
+            } => super::push_timed_reference(out, key),
             LeafTerm::Literal {
                 ty: NodeRef::Admitted(ty),
                 value,
-            } => {
-                out.push(PathSegment::Node(ty.clone()));
-                out.push(PathSegment::Text(literal_operand_text(value)));
-            }
+            } => super::push_timed_literal(out, ty, &literal_operand_text(value)),
             _ => return None,
         }
         Some(())
@@ -8401,7 +8398,7 @@ fn timed_body_operands(body: &BodyTerm) -> Option<Vec<filament_exact::PathSegmen
             match member {
                 GroupMember::Leaf(term) => leaf(term, out)?,
                 GroupMember::Binding(binding) => {
-                    out.push(PathSegment::Text(binding.name.clone()));
+                    super::push_timed_binding(out, &binding.name);
                     leaf(&binding.value, out)?;
                 }
             }
@@ -8414,7 +8411,7 @@ fn timed_body_operands(body: &BodyTerm) -> Option<Vec<filament_exact::PathSegmen
                 MemberTerm::Leaf(term) => leaf(term, out)?,
                 MemberTerm::Group(term) => group(term, out)?,
                 MemberTerm::Binding(binding) => {
-                    out.push(PathSegment::Text(binding.name.clone()));
+                    super::push_timed_binding(out, &binding.name);
                     match &binding.value {
                         BindingValue::Leaf(term) => leaf(term, out)?,
                         BindingValue::Group(term) => group(term, out)?,

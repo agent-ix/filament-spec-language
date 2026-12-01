@@ -7230,20 +7230,20 @@ fn timed_body_operands(
             }
         }
         CheckedTerm::Binding { name, value, .. } => {
-            operands.push(PathSegment::Text(name.as_ref().to_owned()));
+            fsl_semantics::check::push_timed_binding(operands, name.as_ref());
             timed_body_operands(keys, value, operands)?;
         }
         CheckedTerm::Reference { target } => {
-            operands.push(PathSegment::Node(admitted_key(keys, target)?));
+            fsl_semantics::check::push_timed_reference(operands, &admitted_key(keys, target)?);
         }
         CheckedTerm::Literal { type_id, value, .. } => {
-            operands.push(PathSegment::Node(admitted_key(keys, type_id)?));
+            let type_node = admitted_key(keys, type_id)?;
             let text = value
                 .as_str()
                 .map(str::to_owned)
                 .or_else(|| value.number_text().map(str::to_owned))
                 .ok_or(EmitRefusal::LiteralEncoding)?;
-            operands.push(PathSegment::Text(text));
+            fsl_semantics::check::push_timed_literal(operands, &type_node, &text);
         }
         _ => {
             return Err(EmitRefusal::TimedModelWriterInvariant(
