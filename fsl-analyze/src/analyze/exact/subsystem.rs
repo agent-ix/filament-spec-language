@@ -382,10 +382,13 @@ pub(super) fn refute(
         checker.replay_witness_with_work_scope(&item, &witness, limits, cancel, Some(&work)),
         claim,
         system,
-        &witness,
-        &spelled,
+        ReplayWitness {
+            witness: &witness,
+            scheduler: &spelled,
+        },
         limits,
         subject,
+        cancel,
     );
     record_work_checkpoint(
         ExactWorkPhase::WitnessReplay,

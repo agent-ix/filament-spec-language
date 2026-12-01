@@ -507,6 +507,43 @@ pub enum ProbabilityDocumentError {
     /// Subject expansion or predicate admission retained its actual stop cause.
     #[error("probability certificate subject stopped: {0:?}")]
     Build(Box<crate::ExactProbBuildIssue>),
+    /// The original build issue with spelling retained at its actual runtime.
+    #[error("probability product build refused: {issue:?}")]
+    BuildOutput {
+        /// The unmodified native build issue.
+        issue: Box<crate::ExactProbBuildIssue>,
+        /// Its complete backend transition carrier.
+        transition: crate::ReferenceOutput,
+    },
+    /// Reference conversion retained the original typed catalog/resource cause.
+    #[error(transparent)]
+    ReferenceOutput(Box<crate::ReferenceOutputError>),
+}
+
+impl ProbabilityDocumentError {
+    /// Retain a native NotMarkov error's reference spelling before its actual
+    /// runtime ends. Native callers without backend policy keep the original
+    /// error. Every other error passes through unchanged.
+    #[must_use]
+    #[implements("FR-940-AC-61", "FR-277-AC-14")]
+    pub fn retain_reference_output(self, system: &ModelSystem<'_>, cancel: &Cancel) -> Self {
+        let Self::Build(issue) = self else {
+            return self;
+        };
+        let crate::ExactProbBuildIssue::NotMarkov(cause) = issue.as_ref() else {
+            return Self::Build(issue);
+        };
+        match crate::with_model_output_context(system, cancel, |scope| {
+            scope.retain_transition(&cause.drawn_transition)
+        }) {
+            Ok(Some(Ok(transition))) => Self::BuildOutput { issue, transition },
+            Ok(None) => Self::Build(issue),
+            Ok(Some(Err(cause))) => {
+                Self::ReferenceOutput(Box::new(crate::ReferenceOutputError::Codec(cause)))
+            }
+            Err(cause) => Self::ReferenceOutput(Box::new(cause)),
+        }
+    }
 }
 
 impl From<ChainRefusal> for ProbabilityDocumentError {
@@ -2002,7 +2039,9 @@ fn subject_graph_with_identity(
         _ => return Err(ProbabilityDocumentError::Unsupported),
     };
     let (graph, bounded_ranks) = enumerated.map_err(|error| match issue {
-        Some(issue) => ProbabilityDocumentError::Build(Box::new(issue)),
+        Some(issue) => {
+            ProbabilityDocumentError::Build(Box::new(issue)).retain_reference_output(system, cancel)
+        }
         None => match error {
             ProbabilityDocumentError::Graph(ExactProbabilityGraphError::LimitReached) => {
                 let bound = u64::try_from(limits.states).unwrap_or(u64::MAX);

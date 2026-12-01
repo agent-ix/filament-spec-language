@@ -1564,6 +1564,12 @@ impl<'a> ModelSystem<'a> {
         &self.model
     }
 
+    /// The genuine normalization owners retained by this actual runtime.
+    #[implements("FR-940-AC-61")]
+    pub fn reference_normalized_models(&self) -> &[fsl_semantics::model::intake::NormalizedModel] {
+        self.model.normalized_models().unwrap_or_default()
+    }
+
     /// Apply integer-range proof bounds to matching unbounded state-field
     /// roots in an EN-1 model check. The ordinary FR-120 simulation API
     /// remains unbounded unless a caller explicitly opts into this behavior.
@@ -2109,8 +2115,9 @@ impl<'a> ModelSystem<'a> {
     /// another selected model owns when `skip_other_models` (a hyper clause's
     /// universes name the populations of every model its aliases range over).
     /// A universe of no selected model's population is refused either way.
+    #[implements("FR-940-AC-61")]
     fn over_model_of(
-        request: ModelSimulationRequest<'a>,
+        mut request: ModelSimulationRequest<'a>,
         model: &str,
         skip_other_models: bool,
     ) -> Result<Self, AdmissionFailure> {
@@ -2129,12 +2136,17 @@ impl<'a> ModelSystem<'a> {
             ));
         }
         let sources = request.input.source_packages;
+        request
+            .input
+            .prepare_normalized_models(request.packages, request.normalization)?;
         let others = if skip_other_models {
-            Some(StateModel::new(
+            Some(StateModel::from_prepared_models(
                 request.input.model_inputs(),
                 request.input.types,
-                request.packages,
-                request.normalization,
+                request
+                    .input
+                    .normalized_models()
+                    .ok_or_else(|| fault("missing-prepared-model-owners"))?,
             )?)
         } else {
             None
@@ -2165,7 +2177,7 @@ impl<'a> ModelSystem<'a> {
         Ok(system)
     }
 
-    #[implements("FR-125-AC-9", "FR-120-AC-37", "FR-120-AC-38")]
+    #[implements("FR-125-AC-9", "FR-120-AC-37", "FR-120-AC-38", "FR-940-AC-61")]
     #[implements("FR-921-AC-29")]
     fn over_scoped(
         request: ModelSimulationRequest<'a>,
@@ -2175,10 +2187,12 @@ impl<'a> ModelSystem<'a> {
         probability_work: Option<filament_exact::WorkScope>,
         initial_set: InitialSet,
     ) -> Result<Self, AdmissionFailure> {
-        let worker_request = request.clone();
+        let mut worker_request = request.clone();
         let worker_selections = selections.selections().to_vec();
         let worker_other_populations = other_models.map(StateModel::populations);
-        let input = request.input;
+        let mut input = request.input;
+        input.prepare_normalized_models(request.packages, request.normalization)?;
+        worker_request.input = input.clone();
         let types = input.types;
         let only = selections.selections();
         let selections = selections.with_clock_places(input.timed_models);
@@ -2186,7 +2200,13 @@ impl<'a> ModelSystem<'a> {
             Some(table) => selections.with_clock_declaration_table(table),
             None => selections,
         };
-        let model = StateModel::new(selections, types, request.packages, request.normalization)?;
+        let model = StateModel::from_prepared_models(
+            selections,
+            types,
+            input
+                .normalized_models()
+                .ok_or_else(|| fault("missing-prepared-model-owners"))?,
+        )?;
         let populations = model.populations();
         let other_populations = worker_other_populations.as_deref().unwrap_or_default();
 

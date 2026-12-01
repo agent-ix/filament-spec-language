@@ -18,8 +18,9 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 
 use super::{
-    broken, build_refusal, check_subject, checked_report, document_failure, finish_replay,
+    broken, build_refusal, check_subject, checked_report_in, document_failure, finish_replay,
     graph_failure, settled, EngineReport, ExactReport, ProductRefusal, ProductRequest, Refusal,
+    ReplayWitness,
 };
 
 #[implements(
@@ -119,7 +120,7 @@ pub(super) fn run(
                 }
                 _ => ExactProbabilityCertificate { values: Vec::new() },
             };
-            checked_report(checked, certificate, None, None, subject)
+            checked_report_in(checked, certificate, None, None, subject, &system, cancel)
         }
         OnEachOutcome::Fails { evidence } => {
             let mut witness = *evidence;
@@ -143,10 +144,13 @@ pub(super) fn run(
                 Ok(replayed),
                 claim,
                 &system,
-                &witness,
-                &[],
+                ReplayWitness {
+                    witness: &witness,
+                    scheduler: &[],
+                },
                 &limits,
                 subject,
+                cancel,
             )
         }
         OnEachOutcome::Undefined { evidence } => {
@@ -157,12 +161,14 @@ pub(super) fn run(
                 cancel,
                 Some(&work),
             );
-            finish_undefined(replayed, &system, claim, &evidence, &limits, subject)
+            finish_undefined(
+                replayed, &system, claim, &evidence, &limits, subject, cancel,
+            )
         }
     }
 }
 
-#[implements("FR-875-AC-9", "FR-875-AC-10")]
+#[implements("FR-875-AC-9", "FR-875-AC-10", "FR-940-AC-61")]
 fn finish_undefined(
     replayed: Result<fsl_replay::ProbabilityWitnessReplay, fsl_replay::ProbabilityWitnessError>,
     system: &ModelSystem<'_>,
@@ -170,6 +176,7 @@ fn finish_undefined(
     witness: &ProbabilityUndefinedWitness,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     subject: SubjectLimits<'_>,
+    cancel: &Cancel,
 ) -> EngineReport {
     match replayed {
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(token)) => {
@@ -207,9 +214,7 @@ fn finish_undefined(
                 &[],
             );
             match wire {
-                Ok(wire) => {
-                    EngineReport::Exact(Box::new(ExactReport::Refuted(token, Box::new(Ok(wire)))))
-                }
+                Ok(wire) => super::refuted_output(token, Ok(wire), system, cancel),
                 Err(_) => broken(),
             }
         }

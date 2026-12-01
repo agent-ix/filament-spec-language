@@ -15,6 +15,7 @@ use std::{
     sync::Arc,
 };
 
+use super::use_budget::UseEmissionBudget;
 use filament_contract_model::CheckedNodePathSegment as Segment;
 use filament_contract_model::{CheckedSemanticNodeV2, CheckedTerm};
 use filament_exact::Rational;
@@ -392,6 +393,8 @@ fn emit_monitor_plan(
     plan: &MonitorPlanWire<'_>,
     limits: crate::checked::EmitLimits,
 ) -> Result<Emission, EmitRefusal> {
+    let cancel = filament_exact::Cancel::new();
+    let mut use_budget = UseEmissionBudget::new(limits, &cancel);
     let ids = &StructuralIds::default();
     let mut probe = super::NoopEmitProbe;
     let mut nodes = base.resolved_graph().nodes.clone();
@@ -741,10 +744,13 @@ fn emit_monitor_plan(
         base,
         retained,
         &all_changes,
-        nodes,
-        source_map,
-        inspection,
+        PlanGraph {
+            nodes,
+            source_map,
+            inspection_source_map: inspection,
+        },
         limits,
+        &mut use_budget,
     )
 }
 
@@ -1365,16 +1371,27 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// The rewritten graph and both source-map views passed to the final writer.
+pub(super) struct PlanGraph {
+    pub nodes: Vec<CheckedSemanticNodeV2>,
+    pub source_map: Vec<CheckedSourceMapEntry>,
+    pub inspection_source_map: fsl_foundation::source::provenance::PackageSourceMap,
+}
+
 #[implements("FSpec-FR-322-AC-309")]
 pub(super) fn finish(
     base: &CheckedPackageV2,
     retained: &Emission,
     changes: &[(CheckedNodeId, CheckedNodeId)],
-    mut nodes: Vec<CheckedSemanticNodeV2>,
-    mut source_map: Vec<CheckedSourceMapEntry>,
-    inspection_source_map: fsl_foundation::source::provenance::PackageSourceMap,
+    graph: PlanGraph,
     limits: crate::checked::EmitLimits,
+    use_budget: &mut UseEmissionBudget<'_>,
 ) -> Result<Emission, EmitRefusal> {
+    let PlanGraph {
+        mut nodes,
+        mut source_map,
+        inspection_source_map,
+    } = graph;
     let lock = base.lock().clone();
     super::order_dependencies(&mut nodes, invariant)?;
     let (requirement_rows, path_condition_frames, renumbered, synthetics) =
@@ -1398,16 +1415,20 @@ pub(super) fn finish(
         .collect::<Vec<_>>()
     });
     let rekey = Rekey(changes);
-    let mut checked_term_data = base.checked_term_data().cloned();
+    let mut checked_term_data = base
+        .checked_term_data()
+        .map(|data| use_budget.copy_term_data(data))
+        .transpose()?;
     if let Some(data) = &mut checked_term_data {
         for (old, new) in changes {
-            super::replace_term_data_node(data, old, new);
+            super::replace_term_data_node(data, old, new, use_budget)?;
         }
-        super::value_validity_requirements::ordinals::relabel_term_data(
+        super::value_validity_requirements::ordinals::relabel_term_data_with_budget(
             &renumbered,
             &synthetics,
             data,
-        );
+            use_budget,
+        )?;
     }
     let operation_bodies = base.operation_body_rows().map(|rows| {
         let mut rows = rows.to_vec();
@@ -1621,10 +1642,13 @@ mod tests {
             &base,
             &retained,
             &changes,
-            nodes,
-            source_map,
-            (*retained.source_map).clone(),
+            PlanGraph {
+                nodes,
+                source_map,
+                inspection_source_map: (*retained.source_map).clone(),
+            },
             limits,
+            &mut UseEmissionBudget::new(limits, &filament_exact::Cancel::new()),
         )
         .expect("the actual final writer emits rekeyed scalar functions");
         let final_package = match read_checked_package(
@@ -1757,10 +1781,13 @@ mod tests {
             &base,
             &retained,
             &changes,
-            nodes,
-            source_map,
-            (*retained.source_map).clone(),
+            PlanGraph {
+                nodes,
+                source_map,
+                inspection_source_map: (*retained.source_map).clone(),
+            },
             limits,
+            &mut UseEmissionBudget::new(limits, &filament_exact::Cancel::new()),
         )
         .expect("the final writer emits rekeyed scalar functions");
         let final_package = match read_checked_package(

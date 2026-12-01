@@ -220,7 +220,16 @@ pub(super) fn hyper_item<'a>(
                     },
                 );
                 match settled {
-                    Ok(record) => EngineReport::Hyper(Box::new(record)),
+                    Ok(record) => match super::reference_output::hyper(
+                        &record,
+                        clause.assembled_occurrence(),
+                        &owned,
+                        |_, alias| slot_of(alias),
+                        cancel,
+                    ) {
+                        Ok(wire) => EngineReport::Hyper(Box::new(record), wire),
+                        Err(cause) => EngineReport::Refused(cause),
+                    },
                     Err(_) => EngineReport::Refused(Refusal::Failed(BROKEN)),
                 }
             },
@@ -378,6 +387,9 @@ fn single(
             }
         };
         let report = super::GraphReport {
+            backend_instance: None,
+            backend_counterexample: None,
+            backend_evidence: None,
             record: settled.record,
             instance: named,
             exploration: instance.stats,
@@ -401,7 +413,7 @@ fn single(
         };
         return undecided(cause, &method, budgets.witness_samples);
     }
-    single_existential_item(reports)
+    super::reference_output::graph(system, single_existential_item(reports), cancel)
 }
 
 /// The item-level binding of `instance`: the clause's object parameter bound
@@ -637,7 +649,24 @@ fn run_relation(
         },
     );
     match settled {
-        Ok(record) => EngineReport::Hyper(Box::new(record)),
+        Ok(record) => match super::reference_output::hyper(
+            &record,
+            Some(relation.occurrence()),
+            &systems,
+            |variable, alias| {
+                relation
+                    .executions()
+                    .iter()
+                    .zip(relation.execution_aliases())
+                    .position(|((execution, _), expected_alias)| {
+                        execution == variable && expected_alias == alias
+                    })
+            },
+            cancel,
+        ) {
+            Ok(wire) => EngineReport::Hyper(Box::new(record), wire),
+            Err(cause) => EngineReport::Refused(cause),
+        },
         Err(_) => EngineReport::Refused(Refusal::Failed(BROKEN)),
     }
 }

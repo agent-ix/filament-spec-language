@@ -19,6 +19,11 @@ use ix_trace_rs::implements;
 /// The shared proof-pass and certificate-check work default (FR-239, FR-255).
 pub const DEFAULT_ZONE_CHECK_MAX_CHECK_WORK: u64 = 100_000;
 
+/// The published consuming-use emission work allowance (FR-255).
+pub const DEFAULT_EMIT_USE_LOCATION_WORK_UNITS: u64 = 16_777_216;
+/// The published consuming-use emission storage allowance (FR-255).
+pub const DEFAULT_EMIT_USE_LOCATION_STORAGE: u64 = 16_777_216;
+
 /// How a setting's counter accumulates: what a denied charge's count is.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum CountKind {
@@ -148,6 +153,8 @@ settings! {
     I2WorkUnits => "i2.work_units", "I2 v2 reader", WorkBudget, Some(1_000_000);
     I2NativeJoinStorage => "i2.native_join_storage", "I2 v2 reader native identity join", LogicalStorage, Some(16_777_216);
     EmitOutputBytes => "emit.output_bytes", "E4 emit", InputBytes, Some(16_777_216);
+    EmitUseLocationWorkUnits => "emit.use_location_work_units", "E4 consuming-use metadata", WorkBudget, Some(DEFAULT_EMIT_USE_LOCATION_WORK_UNITS);
+    EmitUseLocationStorage => "emit.use_location_storage", "E4 consuming-use metadata", LogicalStorage, Some(DEFAULT_EMIT_USE_LOCATION_STORAGE);
     ExportOutputBytes => "export.output_bytes", "export", InputBytes, Some(16_777_216);
     ExportNodes => "export.nodes", "export", NodeCount, Some(100_000);
     ExportWorkUnits => "export.work_units", "export", WorkBudget, Some(16_777_216);
@@ -218,6 +225,15 @@ settings! {
 }
 
 impl Setting {
+    /// Whether this setting belongs to the independent E4 emission limits.
+    #[implements("FR-255-AC-50")]
+    pub const fn is_emission_limit(self) -> bool {
+        matches!(
+            self,
+            Self::EmitOutputBytes | Self::EmitUseLocationWorkUnits | Self::EmitUseLocationStorage
+        )
+    }
+
     /// How many settings there are.
     pub const COUNT: usize = Self::ALL.len();
 
@@ -694,6 +710,8 @@ mod tests {
             ("i2.work_units", Some(1000000)),
             ("i2.native_join_storage", Some(16777216)),
             ("emit.output_bytes", Some(16777216)),
+            ("emit.use_location_work_units", Some(16777216)),
+            ("emit.use_location_storage", Some(16777216)),
             ("export.output_bytes", Some(16777216)),
             ("export.nodes", Some(100000)),
             ("export.work_units", Some(16777216)),

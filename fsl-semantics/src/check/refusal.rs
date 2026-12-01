@@ -2791,6 +2791,7 @@ impl TryFrom<Setting> for CheckingLimitKind {
     /// `StageFailure::Limit` arm. Matched exhaustively rather than with a
     /// `_` catch-all, so a new setting forces a decision here. Every other
     /// setting names a limit of a stage other than checking, and refuses.
+    #[implements("FR-255-AC-50")]
     fn try_from(setting: Setting) -> Result<Self, Setting> {
         match setting {
             Setting::S3Nodes => Ok(Self::Nodes),
@@ -2856,6 +2857,8 @@ impl TryFrom<Setting> for CheckingLimitKind {
             | Setting::I2WorkUnits
             | Setting::I2NativeJoinStorage
             | Setting::EmitOutputBytes
+            | Setting::EmitUseLocationWorkUnits
+            | Setting::EmitUseLocationStorage
             | Setting::ExportOutputBytes
             | Setting::ExportNodes
             | Setting::ExportWorkUnits
@@ -4490,6 +4493,7 @@ mod tests {
     /// The four settings a checking limit names convert back; every other
     /// setting names a limit of another stage, refuses, and names the
     /// `KeyFault` `check::mod` raises for it.
+    #[trace("FR-255-AC-50")]
     #[test]
     fn only_checking_settings_convert_from_a_setting() {
         for setting in Setting::ALL.iter().copied() {

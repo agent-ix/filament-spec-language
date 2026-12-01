@@ -298,10 +298,13 @@ pub(super) fn refute(
         checked,
         request.claim,
         request.system,
-        &witness,
-        &[],
+        ReplayWitness {
+            witness: &witness,
+            scheduler: &[],
+        },
         request.limits,
         request.subject,
+        request.cancel,
     ))
 }
 

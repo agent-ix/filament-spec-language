@@ -1142,10 +1142,11 @@ fn subject(
         &mut |error| issue = Some(error),
     );
     if let Some(error) = stopped.borrow_mut().take() {
-        return Err(error);
+        return Err(error.retain_reference_output(system, cancel));
     }
     if let Some(issue) = issue {
-        return Err(ProbabilityDocumentError::Build(Box::new(issue)));
+        return Err(ProbabilityDocumentError::Build(Box::new(issue))
+            .retain_reference_output(system, cancel));
     }
     let mut graph = graph.map_err(|error| match error {
         ExactProbabilityGraphError::LimitReached => exceeded(

@@ -4388,6 +4388,9 @@ pub enum AnalyzeDocumentError {
     /// ran (FR-624).
     #[error(transparent)]
     Refused(#[from] super::AnalyzeRefusal),
+    /// The actual runtime's reference catalog or output policy refused.
+    #[error(transparent)]
+    ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
     /// An internal fault stopped the run.
     #[error("the analyze run faulted")]
     Fault,
@@ -4697,8 +4700,22 @@ pub fn settle_run_with_temporal_smt_outcomes(
                 .ok_or_else(|| AnalyzeDocumentError::Fault)
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
+    // The engines, later SMT replay and simulations share the original
+    // operation's normalization owners and native-join allowance.
+    let mut analysis = super::RunInput::source(package);
+    analysis
+        .model
+        .prepare_normalized_models(binding.packages, limits.normalization)
+        .map_err(|failure| {
+            AnalyzeDocumentError::Refused(super::AnalyzeRefusal::Binding(failure))
+        })?;
+    analysis.model = analysis.model.with_reference_budget(
+        std::sync::Arc::new(std::sync::Mutex::new(limits.read.native_join_budget())),
+        super::reference_output::identity_limits(&limits),
+    );
+    let source_input = analysis.model.clone();
     let mut outcome = super::request::analyze_bound(
-        super::RunInput::source(package),
+        analysis,
         &binding,
         &provision,
         &negotiated,
@@ -4990,6 +5007,9 @@ pub fn settle_run_with_temporal_smt_outcomes(
                 return Err(AnalyzeDocumentError::Refused(
                     super::AnalyzeRefusal::Binding(failure),
                 ));
+            }
+            Err(super::simulation_item::SimulationFault::ReferenceOutput(cause)) => {
+                return Err(AnalyzeDocumentError::ReferenceOutput(cause));
             }
             Err(super::simulation_item::SimulationFault::Fault) => {
                 return Err(AnalyzeDocumentError::Fault);
@@ -5412,6 +5432,7 @@ struct SettledParts {
 /// settled without running, each item's entry, the aggregate, the registry
 /// and the exit code. The source route and the package route (FR-850)
 /// write their documents through this one function.
+#[implements("FR-621-AC-30", "FR-621-AC-31", "FR-621-AC-32")]
 fn write_run(
     outcome: SettledParts,
     settled: &BTreeMap<RequestIndex, (Option<String>, TerminalRecord)>,
@@ -5424,13 +5445,25 @@ fn write_run(
     let mut records: Vec<TerminalRecord> = outcome.records;
     records.extend(settled.values().map(|(_, record)| record.clone()));
     records.sort_by_key(TerminalRecord::request_index);
+    let entered_stage = records
+        .iter()
+        .map(|record| {
+            super::item_stage(
+                record,
+                &outcome.counterexamples,
+                routes.get(&record.request_index()).copied(),
+            )
+        })
+        .max_by_key(|stage| super::stage_rank(*stage))
+        .unwrap_or(fsl_replay::OutcomeStage::S4);
     let base = super::analyze_document_routed(&records, &outcome.counterexamples, routes)
         .map_err(|_| AnalyzeDocumentError::Fault)?;
     let mut document = serde_json::to_value(&base).map_err(|_| AnalyzeDocumentError::Fault)?;
     let written: Vec<Value> = document["items"].as_array().cloned().unwrap_or_default();
     let mut items = Vec::with_capacity(records.len());
+    let mut unavailable = BTreeSet::new();
     let mut gaps = Vec::new();
-    for (record, mut written) in records.iter().zip(written) {
+    for (record, mut written) in records.iter_mut().zip(written) {
         let index = record.request_index();
         if let Some(bytes) = record.exact_certificate_document() {
             if let Ok(document) = serde_json::from_slice::<Value>(bytes) {
@@ -5468,15 +5501,6 @@ fn write_run(
         };
         let required = echo.is_none_or(|echo| echo.required);
         let disposed = record.settled_by_disposition();
-        if required
-            && !matches!(
-                record.value(),
-                TerminalValue::Proved { .. } | TerminalValue::Measured(_)
-            )
-        {
-            gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
-                "result": written["result"].as_str().unwrap_or("invalid-request")}));
-        }
         let replay_was_published = outcome
             .protocol_conformance
             .get(&index)
@@ -5522,15 +5546,69 @@ fn write_run(
                 smt_cross_check_disagreement: smt_cross_check_disagreement_note(record),
             },
         );
-        hold_item(&mut item, &outcome.graphs, echo)?;
+        if let Err(error) = hold_item(&mut item, &outcome.graphs, echo) {
+            let AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(cause)) = error else {
+                return Err(error);
+            };
+            *record = unavailable_graph_record(index, &cause)?;
+            item = unavailable_graph_item(record, item["claim_name"].clone())?;
+            unavailable.insert(index);
+        }
+        if required
+            && !matches!(
+                record.value(),
+                TerminalValue::Proved { .. } | TerminalValue::Measured(_)
+            )
+        {
+            gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
+                "result": item["record"]["result"].as_str().unwrap_or("invalid-request")}));
+        }
         items.push(item);
     }
-    for (written, _) in simulated {
+    let mut simulated_categories = Vec::with_capacity(simulated.len());
+    for (written, category) in simulated {
         let mut item = written.clone();
-        hold_item(&mut item, &outcome.graphs, None)?;
+        if let Err(error) = hold_item(&mut item, &outcome.graphs, None) {
+            let AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(cause)) = error else {
+                return Err(error);
+            };
+            let index = item["request_index"]
+                .as_u64()
+                .and_then(|index| usize::try_from(index).ok())
+                .map(RequestIndex::new)
+                .ok_or(AnalyzeDocumentError::Fault)?;
+            let record = unavailable_graph_record(index, &cause)?;
+            item = unavailable_graph_item(&record, item["claim_name"].clone())?;
+            gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
+                "result": item["record"]["result"].as_str().unwrap_or("invalid-request")}));
+            unavailable.insert(index);
+            records.push(record);
+        } else {
+            simulated_categories.push(*category);
+        }
         items.push(item);
     }
+    records.sort_by_key(TerminalRecord::request_index);
     items.sort_by_key(|item| item["request_index"].as_u64().unwrap_or(u64::MAX));
+    let counterexamples: Vec<_> = outcome
+        .counterexamples
+        .into_iter()
+        .filter(|found| !unavailable.contains(&found.request_index))
+        .collect();
+    if !unavailable.is_empty() {
+        let routes = routes
+            .iter()
+            .filter(|(index, _)| !unavailable.contains(index))
+            .map(|(index, route)| (*index, *route))
+            .collect();
+        let base = super::analyze_document_routed(&records, &counterexamples, &routes)
+            .map_err(|_| AnalyzeDocumentError::Fault)?;
+        document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
+        if document["category"] != "internal-failure" {
+            document["last_stage"] =
+                serde_json::to_value(entered_stage).map_err(|_| AnalyzeDocumentError::Fault)?;
+        }
+    }
     document["items"] = Value::Array(items.clone());
     document["aggregate"] = json!({
         "status": if gaps.is_empty() { "complete" } else { "incomplete" },
@@ -5553,17 +5631,74 @@ fn write_run(
         records
             .iter()
             .map(|record| record.value().category().exit_code())
-            .chain(simulated.iter().map(|(_, category)| category.exit_code())),
+            .chain(
+                simulated_categories
+                    .iter()
+                    .map(|category| category.exit_code()),
+            ),
     )
     .unwrap_or(0);
     Ok(SettledRun {
         records,
-        counterexamples: outcome.counterexamples,
+        counterexamples,
         items,
         registry,
         document,
         exit_code,
     })
+}
+
+/// Keep the emitter's typed stop on the item whose ids need its graph.
+#[implements("FR-621-AC-30", "FR-621-AC-32")]
+fn unavailable_graph_record(
+    index: RequestIndex,
+    cause: &super::GraphUnavailable,
+) -> Result<TerminalRecord, AnalyzeDocumentError> {
+    if matches!(cause, super::GraphUnavailable::EmitRefused(refusal) if refusal.cause().is_none()) {
+        return Err(HeldIdentityError::NoGraph(cause.clone()).into());
+    }
+    let reason = match cause {
+        super::GraphUnavailable::EmitRefused(refusal) => refusal.to_string(),
+        super::GraphUnavailable::NotEmitted => {
+            "the package has no complete emitted node graph".to_owned()
+        }
+        super::GraphUnavailable::Unreadable(reason) => reason.clone(),
+    };
+    Ok(TerminalRecord::disposition_unavailable_graph(
+        index,
+        cause.code(),
+        CatalogCode::new(
+            cause.code().as_str(),
+            cause.cause().unwrap_or("invalid-value"),
+        ),
+        Map::from_iter([("reason".to_owned(), json!(reason))]),
+    ))
+}
+
+/// A graph stop carries no request locus or evidence requiring that graph.
+#[implements("FR-621-AC-30")]
+fn unavailable_graph_item(
+    record: &TerminalRecord,
+    claim_name: Value,
+) -> Result<Value, AnalyzeDocumentError> {
+    let base = super::analyze_document_routed(std::slice::from_ref(record), &[], &BTreeMap::new())
+        .map_err(|_| AnalyzeDocumentError::Fault)?;
+    let document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
+    Ok(item_document(
+        document["items"][0].clone(),
+        ItemMembers {
+            claim_name: claim_name.as_str().map(str::to_owned),
+            request: None,
+            identity: None,
+            target: None,
+            detail: None,
+            scoped: false,
+            axes: OutcomeAxes::of_record(record.value(), true),
+            producer: None,
+            disposed: true,
+            smt_cross_check_disagreement: None,
+        },
+    ))
 }
 
 /// Whether an item of `kind` has an activation scope, so it carries
@@ -5614,6 +5749,7 @@ fn refuse_clock_claim_items(
 /// (a composition's component-guarantee premise) names that dependency in
 /// its `package` member and indexes the dependency's graph.
 #[ix_trace_rs::string_edge]
+#[implements("FR-621-AC-17", "FR-621-AC-30", "FR-621-AC-31")]
 fn hold_item(
     item: &mut Value,
     graphs: &super::DocumentGraphs,
@@ -5623,6 +5759,10 @@ fn hold_item(
     if let (Some(identity), Value::Object(members)) = (dependency, &mut *item) {
         members.insert("package".to_owned(), identity.into());
     }
+    let model = echo
+        .and_then(|echo| echo.identity.as_ref())
+        .and_then(|identity| identity["model"].as_str());
+    held_identity::complete_identity_models(item, model);
     if !held_identity::needs_hold(item) {
         return Ok(());
     }
@@ -5635,6 +5775,9 @@ fn hold_item(
     }
     .as_ref()
     .map_err(|cause| held_identity::HeldIdentityError::NoGraph(cause.clone()))?;
+    if let Some(unavailable) = graphs.unavailable_nodes.get(&dependency.map(str::to_owned)) {
+        held_identity::ensure_available(item, unavailable)?;
+    }
     // FSpec FR-322 "Scope": a composition item over the request's own
     // package writes the ids of a component slot in the component's graph
     // (FR-621 "Node ids in an item").
@@ -5643,12 +5786,9 @@ fn hold_item(
         .map(|echo| held_identity::ComponentScope {
             components: &echo.components,
             graphs: &graphs.dependencies,
+            unavailable: Some(&graphs.unavailable_nodes),
         });
-    let model = echo
-        .and_then(|echo| echo.identity.as_ref())
-        .and_then(|identity| identity["model"].as_str())
-        .map(str::to_owned);
-    *item = held_identity::hold(item, graph, scope.as_ref(), model.as_deref())?;
+    *item = held_identity::hold(item, graph, scope.as_ref(), model)?;
     Ok(())
 }
 
@@ -6113,6 +6253,25 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
         item.insert("counterpart".to_owned(), counterpart);
     }
     Value::Object(item)
+}
+
+#[cfg(test)]
+mod graph_failure_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-621-AC-32")]
+    #[test]
+    fn a_cause_less_emission_failure_keeps_its_original_typed_representation() {
+        let cause = super::super::GraphUnavailable::EmitRefused(Box::new(
+            fsl_package::EmitRefusal::SourceMapInvariant,
+        ));
+        let error = unavailable_graph_record(RequestIndex::new(0), &cause)
+            .expect_err("there is no published item catalog cause to invent");
+        assert!(
+            matches!(error, AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(original)) if original == cause)
+        );
+    }
 }
 
 #[cfg(test)]

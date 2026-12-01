@@ -2694,6 +2694,81 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             .ok()
     }
 
+    /// Write the source clock identity through the caller's admitted canonical
+    /// writer, borrowing its original object, declaration and resolved path.
+    ///
+    /// # Errors
+    /// The writer's resource/encoding refusal, or an absent source clock place.
+    pub fn encode_clock_place<S: quire_canonical::Sink + ?Sized>(
+        &self,
+        place: usize,
+        writer: &mut quire_canonical::Writer<'_, S>,
+    ) -> Result<(), quire_canonical::Error> {
+        let place = self
+            .places
+            .get(place)
+            .ok_or_else(|| quire_canonical::Error::Serialize("source clock place".into()))?;
+        let field = self
+            .model
+            .and_then(|model| model.clock(place.clock))
+            .ok_or_else(|| quire_canonical::Error::Serialize("source clock declaration".into()))?;
+        writer.begin_object()?;
+        writer.name("type")?;
+        writer.string("clock_place")?;
+        writer.name("object")?;
+        super::encode::encode_reference(&place.object, writer)?;
+        writer.name("field")?;
+        super::encode::encode_declaration(field.field(), writer)?;
+        writer.name("path")?;
+        writer.begin_array()?;
+        let mut slots = place.slots.iter();
+        for step in field.path() {
+            writer.begin_object()?;
+            writer.name("type")?;
+            match step {
+                PlaceStep::Field(name) => {
+                    writer.string("field")?;
+                    writer.name("name")?;
+                    writer.string(name.as_str())?;
+                }
+                PlaceStep::Union(case) => {
+                    writer.string("union")?;
+                    writer.name("case")?;
+                    writer.string(case.as_str())?;
+                }
+                PlaceStep::Slot(_) => {
+                    writer.string("slot")?;
+                    writer.name("index")?;
+                    if let Some(slot) = slots.next() {
+                        // A usize has at most 20 decimal digits on supported
+                        // targets; formatting into stack storage cannot allocate.
+                        let mut digits = [0_u8; 20];
+                        let mut position = digits.len();
+                        let mut value = *slot;
+                        loop {
+                            position -= 1;
+                            digits[position] =
+                                b'0' + u8::try_from(value % 10).expect("a decimal digit fits u8");
+                            value /= 10;
+                            if value == 0 {
+                                break;
+                            }
+                        }
+                        writer.string(
+                            std::str::from_utf8(&digits[position..])
+                                .expect("decimal digits are ASCII"),
+                        )?;
+                    } else {
+                        writer.string("")?;
+                    }
+                }
+            }
+            writer.end_object()?;
+        }
+        writer.end_array()?;
+        writer.end_object()
+    }
+
     /// [`Self::placed`] for an instance: a constraint reading a `Clock`
     /// parameter constrains the place `instance` binds it to; `None` when
     /// that place is not of the constraint's clock, so the part is not this

@@ -252,7 +252,7 @@ pub use call::{
 };
 #[cfg(test)]
 pub(crate) use call::{run_compiled, CallSources};
-pub(crate) use call::{run_reading, run_reading_with_integer_division};
+pub(crate) use call::{run_reading, run_reading_with_integer_division, CallEmissionPolicy};
 pub(crate) use identity_form::is_effective_form;
 pub use identity_form::{effective_form, node_key_form, universe_form};
 pub use package_call::{
@@ -261,6 +261,10 @@ pub use package_call::{
     PackageSourceAttributionFailure,
 };
 pub(crate) use run_value::unit_bound_defect;
+pub(crate) use run_value::{
+    catalog_error_cause, catalog_error_code, reference_cancel_cause, reference_error_cause,
+    reference_error_code, reference_error_pointer,
+};
 pub use run_value::{ArgumentDefect, UnitBoundDefect};
 
 pub(crate) mod clause;
@@ -270,14 +274,15 @@ pub use clause::{
     incomplete_of, name_clause_atom, pending_report, profile_reads, read_evidence_ledger,
     read_ledger, render_clause_atom, run_clause, run_clause_batch, run_clause_observed,
     run_clause_with_source_map, run_clause_with_temporal_selections, run_package_behaviours,
-    run_package_sampled, run_package_sampled_authenticated, run_package_snapshots,
-    run_package_temporal, run_package_temporal_bounded, run_package_trace_subject,
-    run_package_valuation, run_program_batch, run_temporal_behaviours, run_temporal_valuation,
-    run_trace_subject_clause, sample_position, settle_correction, settle_run_correction,
-    temporal_batch_exit_code, temporal_batch_outcome, write_ledger, AdmittedLate, AdmittedPosition,
-    AdmittedValue, Advance, AuthenticatedTemporalSelection, AuthenticationFailure, ClauseArgument,
-    ClauseArgumentValue, ClauseDisposition, ClauseLimits, ClauseMark, ClauseOpen, ClauseProgress,
-    ClauseRefusal, ClauseRunBatchOutcome, ClauseRunBatchRefusal, ClauseRunRefusal, ClauseRunReport,
+    run_package_sampled, run_package_sampled_authenticated,
+    run_package_sampled_authenticated_with_budget, run_package_snapshots, run_package_temporal,
+    run_package_temporal_bounded, run_package_trace_subject, run_package_valuation,
+    run_program_batch, run_temporal_behaviours, run_temporal_valuation, run_trace_subject_clause,
+    sample_position, settle_correction, settle_run_correction, temporal_batch_exit_code,
+    temporal_batch_outcome, write_ledger, AdmittedLate, AdmittedPosition, AdmittedValue, Advance,
+    AuthenticatedTemporalSelection, AuthenticationFailure, ClauseArgument, ClauseArgumentValue,
+    ClauseDisposition, ClauseLimits, ClauseMark, ClauseOpen, ClauseProgress, ClauseRefusal,
+    ClauseRunBatchOutcome, ClauseRunBatchRefusal, ClauseRunRefusal, ClauseRunReport,
     ClauseRunRequest, ClauseRunSelection, ClauseRunSource, ClauseRunStage, ClauseRunUsage,
     ClauseState, ClauseTraceKind, ConsequentContext, ConsequentContextKind, ConsequentContextRef,
     ConsequentEventRefusal, ConsequentObservationLimits, ConsequentSourceEvent,
@@ -567,6 +572,7 @@ impl CompileRefusal {
     pub fn limit(&self) -> Option<&LimitExceeded> {
         match self {
             Self::Limit(limit) => Some(limit),
+            Self::Emit(refusal, _) => refusal.limit(),
             Self::Dependency { refusal, .. } => refusal.limit(),
             _ => None,
         }
@@ -579,6 +585,11 @@ impl CompileRefusal {
     pub fn render_for(&self, request: fsl_foundation::diagnostic::RequestKind) -> String {
         match self {
             Self::Limit(limit) => limit.render(request).to_string(),
+            Self::Emit(refusal, _) if refusal.limit().is_some() => refusal
+                .limit()
+                .expect("guarded reached producer limit")
+                .render(request)
+                .to_string(),
             Self::Dependency { path, refusal } => {
                 library_refused(path, refusal.render_for(request))
             }
@@ -773,7 +784,9 @@ impl CompileRefusal {
                         "format, render, export and prepare limits are not compile refusals"
                     )
                 }
-                Setting::EmitOutputBytes => SpineStage::Emit,
+                Setting::EmitOutputBytes
+                | Setting::EmitUseLocationWorkUnits
+                | Setting::EmitUseLocationStorage => SpineStage::Emit,
                 Setting::S1InputBytes
                 | Setting::S1Tokens
                 | Setting::S1Nodes

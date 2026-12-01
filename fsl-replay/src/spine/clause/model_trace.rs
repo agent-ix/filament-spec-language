@@ -300,6 +300,7 @@ pub(super) fn run_model(
     let ModelTraceRun {
         bound_over,
         terminal_state,
+        use_failure,
         outcome,
         decisive,
         observation,
@@ -307,6 +308,15 @@ pub(super) fn run_model(
         mut meter,
         ..
     } = evaluated;
+    if let Some(failure) = use_failure {
+        return stopped(
+            ClauseDisposition::UseSource {
+                failure,
+                slot: None,
+            },
+            admitted,
+        );
+    }
     let undefined = undefined_evaluation(&outcome, undefined);
     let (disposition, _) = observed_disposition(None, outcome, run.package.graph(), run.sources);
     let violated = matches!(
@@ -668,6 +678,10 @@ pub(super) fn claim_instances(
 pub(super) fn replay_refusal(refusal: ReplayRefusal) -> ClauseDisposition {
     match refusal {
         ReplayRefusal::Admission(failure) => ClauseDisposition::Admit(failure),
+        ReplayRefusal::ConsumingUse { failure, .. } => ClauseDisposition::UseSource {
+            failure: *failure,
+            slot: None,
+        },
         other => refused(
             "invalid-value",
             BTreeMap::from([("reason", other.to_string())]),

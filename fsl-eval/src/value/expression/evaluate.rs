@@ -5701,7 +5701,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     /// FR-265: record `value` as the decision of the `and`, `or`,
     /// `implies` or `if` at `node`, on the claim's own level.
-    #[implements("FR-107-AC-21", "FR-265-AC-10")]
+    #[implements("FR-107-AC-21", "FR-265-AC-10", "FR-531-AC-71")]
     fn decide(&mut self, node: N, value: bool) {
         if matches!(
             node.kind(),
@@ -5715,6 +5715,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             if let Some(trail) = self.trail.as_mut() {
                 if let Some(location) = node.location() {
                     trail.decide(location, value);
+                } else if let Some(position) = node.runtime_position() {
+                    trail.decide_runtime(position, value);
                 }
             }
         }

@@ -68,14 +68,14 @@ pub use temporal::SAMPLE_AUTHORITY;
 pub use temporal::{
     admit_progress, authenticate_package_trace, clause_trace_binding, disposition_report,
     name_clause_atom, render_clause_atom, run_package_sampled, run_package_sampled_authenticated,
-    run_package_snapshots, run_package_temporal, run_package_temporal_bounded,
-    run_package_valuation, sample_position, AdmittedLate, FiniteWindowAssessment,
-    FiniteWindowPremises, FiniteWindowReport, FiniteWindowSupport, LateEntry, LateInputs,
-    OverObject, PackageAtomAttributionFailure, PackageSampledRequest, PackageSelectionNotRead,
-    PackageSnapshotRequest, PackageTemporalRequest, ProgressRefusal, RenderedClauseAtom,
-    TemporalAuthentication, TimedObservation, TimestampedCover, TimestampedMissingValuation,
-    TimestampedObservation, TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput,
-    DEFAULT_MODEL_MAX_CANDIDATES,
+    run_package_sampled_authenticated_with_budget, run_package_snapshots, run_package_temporal,
+    run_package_temporal_bounded, run_package_valuation, sample_position, AdmittedLate,
+    FiniteWindowAssessment, FiniteWindowPremises, FiniteWindowReport, FiniteWindowSupport,
+    LateEntry, LateInputs, OverObject, PackageAtomAttributionFailure, PackageSampledRequest,
+    PackageSelectionNotRead, PackageSnapshotRequest, PackageTemporalRequest, ProgressRefusal,
+    RenderedClauseAtom, TemporalAuthentication, TimedObservation, TimestampedCover,
+    TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey, TimestampedWindow,
+    TraceBinding, TraceInput, DEFAULT_MODEL_MAX_CANDIDATES,
 };
 pub(crate) use temporal::{trace_refusal, verdict};
 pub use trace_refusal::profile_reads;
@@ -429,6 +429,20 @@ pub enum ClauseRunStage {
 /// outcome (FR-100's mapping, reused unchanged) for `Evaluate`.
 #[derive(Debug)]
 pub enum ClauseDisposition {
+    /// Exact source attribution or its original native owner refused.
+    UseSource {
+        /// The original typed refusal, without a substituted evaluator fault.
+        failure: fsl_package::occurrence_source::UseSourceRefusal,
+        /// The actual consuming slot, when the evaluator retained one.
+        slot: Option<filament_contract_model::CheckedUseLocationSlot>,
+    },
+    /// An original disposition retained with its actual consuming slot.
+    ConsumingSlot {
+        /// The original semantic or call disposition.
+        original: Box<ClauseDisposition>,
+        /// The consuming slot that initiated the evaluation, never a callee root override.
+        slot: filament_contract_model::CheckedUseLocationSlot,
+    },
     /// Stage `compile`: the spine compile refused, naming its own cause
     /// code.
     Compile(Box<CompileRefusal>),
@@ -845,9 +859,21 @@ fn source_function_identity(key: &filament_exact::NodeKey) -> Option<String> {
 }
 
 impl ClauseDisposition {
+    /// Borrow the original disposition behind retained consuming-slot metadata.
+    #[implements("FR-531-AC-69")]
+    pub(crate) fn semantic(&self) -> &Self {
+        let mut current = self;
+        while let Self::ConsumingSlot { original, .. } = current {
+            current = original;
+        }
+        current
+    }
     /// The FR-109 stage this disposition reports at.
+    #[implements("FR-531-AC-69")]
     pub fn stage(&self) -> ClauseRunStage {
         match self {
+            Self::UseSource { .. } => ClauseRunStage::Evaluate,
+            Self::ConsumingSlot { original, .. } => original.stage(),
             Self::Compile(_)
             | Self::UnknownLanguage { .. }
             | Self::ExtractionClauseCount { .. } => ClauseRunStage::Compile,
@@ -880,9 +906,15 @@ impl ClauseDisposition {
     /// (FR-301), while its kernel or family reason remains the item cause; a
     /// finite-window `Temporal` verdict is `Pending` or `Indeterminate` where
     /// the catalog says so.
+    #[implements("FR-531-AC-69")]
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         use filament_semantic_value::catalog::Category;
         match self {
+            Self::UseSource { failure, .. } => {
+                fsl_foundation::Code::from_code(failure.catalog_code().code())
+                    .map_or(Category::InternalFailure, |code| code.category())
+            }
+            Self::ConsumingSlot { original, .. } => original.category(),
             Self::Compile(refusal) => refusal.code().category(),
             Self::ArgumentRefusal(refusal) => refusal.category(),
             Self::UnknownLanguage { .. }
@@ -942,8 +974,10 @@ impl ClauseDisposition {
     }
 
     /// FR-109 Outputs' `truth`: only for `success` and `violation`.
+    #[implements("FR-531-AC-69")]
     pub fn truth(&self) -> Option<bool> {
         match self {
+            Self::ConsumingSlot { original, .. } => original.truth(),
             Self::Evaluate(CallOutcome::Completed(CallValue::Boolean(value))) => Some(*value),
             Self::Evaluate(CallOutcome::Undefined { .. }) => Some(false),
             Self::FrameViolation(_) | Self::OperationContractViolation(_) => Some(false),
@@ -1631,9 +1665,11 @@ impl ClauseRunReport {
     /// from `basis`. The category does not decide any of them.
     pub fn axes(&self) -> crate::OutcomeAxes {
         use crate::{ActivationAxis, ExecutionAxis, TruthAxis};
-        let activation = match &self.disposition {
+        let activation = match self.disposition.semantic() {
             ClauseDisposition::Temporal(TemporalVerdict::Inactive) => ActivationAxis::Inactive,
-            ClauseDisposition::Compile(_)
+            ClauseDisposition::UseSource { .. }
+            | ClauseDisposition::ConsumingSlot { .. }
+            | ClauseDisposition::Compile(_)
             | ClauseDisposition::UnknownLanguage { .. }
             | ClauseDisposition::ExtractionClauseCount { .. }
             | ClauseDisposition::MissingName { .. }
@@ -2316,6 +2352,7 @@ struct CompiledClauseProgram {
     emitted: super::EmittedUnit,
     sources: Vec<Source>,
     temporal_package: Option<Box<filament_contract_model::CheckedPackageV2>>,
+    temporal_selections: std::sync::Arc<[fsl_package::TemporalClockSelection]>,
 }
 
 /// Source and compile inputs shared by a whole FR-651 `items` request.
@@ -2535,6 +2572,7 @@ pub fn run_program_batch(
     run_program_batch_with_compile(compilation, selections, compile_program_context)
 }
 
+#[implements("FR-621-AC-31")]
 fn run_program_batch_with_compile(
     compilation: ProgramCompilationRequest,
     selections: Vec<ProgramBatchSelection>,
@@ -2598,10 +2636,12 @@ fn run_program_batch_with_compile(
                 )
                 .and_then(|outcome| {
                     let requirements = if include_requirements {
-                        Some(crate::call_requirements_for(
-                            &compiled.program.checked,
-                            &call,
-                        )?)
+                        Some(
+                            crate::call_requirements_for(&compiled.program.checked, &call)?
+                                .with_temporal_selections(
+                                    compiled.program.temporal_selections.clone(),
+                                ),
+                        )
                     } else {
                         None
                     };
@@ -2677,6 +2717,7 @@ fn run_compiled_value_invariants(
 }
 
 #[ix_trace_rs::implements("NFR-141-AC-10")]
+#[implements("FR-621-AC-31")]
 fn compile_program_parts(
     unit: Unit<'_>,
     package_name: String,
@@ -2754,9 +2795,9 @@ fn compile_program_parts(
             &cancel,
         )?
         .into_value();
-        Ok(Ok((models, checked, emitted)))
+        Ok(Ok((models, checked, emitted, package_selections.into())))
     };
-    let (models, checked, emitted) = match front_end() {
+    let (models, checked, emitted, temporal_selections) = match front_end() {
         Ok(Ok(compiled)) => compiled,
         Ok(Err(actual)) => {
             return Err(Box::new(report(ClauseDisposition::ExtractionClauseCount {
@@ -2816,6 +2857,7 @@ fn compile_program_parts(
         emitted,
         sources,
         temporal_package,
+        temporal_selections,
     })
 }
 

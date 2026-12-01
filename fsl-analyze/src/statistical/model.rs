@@ -159,7 +159,70 @@ pub fn check_statistical(
     request: StatisticalRequest<'_>,
     cancel: &Cancel,
 ) -> Result<StatisticalOutcome, StatisticalRefusal> {
-    check_statistical_inner(request, cancel, None)
+    check_statistical_inner(request, cancel, None, None)
+}
+
+/// Backend output keeps the engine's native refusal distinct from a typed
+/// reference conversion refusal made against that engine's actual runtime.
+pub(crate) enum StatisticalOutputRefusal {
+    Statistical(StatisticalRefusal),
+    Reference(fsl_replay::ReferenceOutputError),
+    Wire(fsl_replay::CounterexampleWireError),
+}
+
+#[implements("FR-940-AC-61", "FR-741-AC-1")]
+pub(crate) fn check_statistical_with_references(
+    request: StatisticalRequest<'_>,
+    cancel: &Cancel,
+) -> Result<
+    (
+        StatisticalOutcome,
+        crate::analyze::reference_output::StatisticalOutput,
+    ),
+    StatisticalOutputRefusal,
+> {
+    use crate::analyze::reference_output::StatisticalOutput;
+    use fsl_replay::ReferenceOutputKind;
+    let mut converted = Ok(StatisticalOutput::default());
+    let mut write = |system: &ModelSystem<'_>, outcome: &mut StatisticalOutcome| {
+        let verdict = if let StatisticalOutcome::Completed(verdict) = &*outcome {
+            match fsl_replay::statistical_verdict_wire(verdict) {
+                Ok(wire) => Some(wire),
+                Err(cause) => {
+                    converted = Err(StatisticalOutputRefusal::Wire(cause));
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        converted = crate::analyze::reference_output::with_system(system, cancel, |scope| {
+            let mut output = StatisticalOutput::default();
+            if let Some(verdict) = &verdict {
+                output.verdict =
+                    Some(scope.retain_output(verdict, ReferenceOutputKind::StatisticalVerdict)?);
+            }
+            if let StatisticalOutcome::Unsupported { cause, .. } = &*outcome {
+                use fsl_replay::statistical::StatisticalUnsupported;
+                output.transition = match cause {
+                    StatisticalUnsupported::NotMarkov(cause) => {
+                        Some(scope.retain_transition(&cause.drawn_transition)?)
+                    }
+                    StatisticalUnsupported::NotStochastic { identity, .. } => {
+                        Some(scope.retain_transition(identity)?)
+                    }
+                    StatisticalUnsupported::TotalAboveDrawRange { .. }
+                    | StatisticalUnsupported::NotStochasticIdleTail { .. } => None,
+                };
+            }
+            Ok(output)
+        })
+        .map(Option::unwrap_or_default)
+        .map_err(StatisticalOutputRefusal::Reference);
+    };
+    let outcome = check_statistical_inner(request, cancel, None, Some(&mut write))
+        .map_err(StatisticalOutputRefusal::Statistical)?;
+    converted.map(|output| (outcome, output))
 }
 
 /// The model-sample event visible to the test-only worker observer.
@@ -208,14 +271,17 @@ where
             },
         )
     });
-    check_statistical_inner(request, cancel, Some(adapter))
+    check_statistical_inner(request, cancel, Some(adapter), None)
 }
+
+type StatisticalOutputObserver<'a> = dyn FnMut(&ModelSystem<'_>, &mut StatisticalOutcome) + 'a;
 
 #[implements("FR-191-AC-8")]
 fn check_statistical_inner(
     request: StatisticalRequest<'_>,
     cancel: &Cancel,
     worker_observer: Option<WorkerSampleObserver>,
+    output: Option<&mut StatisticalOutputObserver<'_>>,
 ) -> Result<StatisticalOutcome, StatisticalRefusal> {
     let StatisticalRequest {
         subject,
@@ -437,6 +503,9 @@ fn check_statistical_inner(
         for witness in &mut verdict.witnesses {
             witness.wire = Some(fsl_replay::sampled_witness_wire(witness, &spelling));
         }
+    }
+    if let Some(output) = output {
+        output(&system, &mut outcome);
     }
     Ok(outcome)
 }

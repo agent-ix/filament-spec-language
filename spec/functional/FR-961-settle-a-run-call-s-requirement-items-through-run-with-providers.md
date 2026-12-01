@@ -154,6 +154,13 @@ The entry SHALL work in this order:
    returns the call's outcome, the same as `run` returns for the same inputs,
    with the items of the call. A refusal, or a compile-stage limit stop
    (FR-255), before the call settles no item and is the run's outcome.
+   FR-621's missing-temporal-selection exception applies after source checking:
+   when only that refusal prevents the replay package from being emitted, the
+   checked-source call SHALL run and its requirement items SHALL settle through
+   the shared analysis path. An admission that needs that artifact SHALL return
+   the original refusal. No fabricated bytes or clock configuration may supply
+   the missing artifact. Other compile refusals and stage limits retain the
+   preceding rule.
 4. When the call carries `requirements`, for each item of the call, in
    FR-395's package order: write its named backend and options (FR-960),
    check its options against the named backend's manifest (FR-967): an item

@@ -6,6 +6,8 @@
 //! (`execute::replay_state_clause`) both call [`derive_separating_witness`],
 //! so producer and replay derive the record the same way.
 
+use ix_trace_rs::implements;
+
 use filament_checked::node::{Connective, ConnectiveOrigin, NodeKind, Visit};
 use filament_eval::FamilyOutcome;
 use filament_exact::{Outcome, Value};
@@ -177,7 +179,9 @@ fn classify_clause_outcome(
             "replay",
             "state-clause-resolved-by-name",
         ))),
-        ClauseDisposition::Compile(_)
+        ClauseDisposition::UseSource { .. }
+        | ClauseDisposition::ConsumingSlot { .. }
+        | ClauseDisposition::Compile(_)
         | ClauseDisposition::UnknownLanguage { .. }
         | ClauseDisposition::ExtractionClauseCount { .. }
         | ClauseDisposition::NotAPredicate { .. }
@@ -515,8 +519,10 @@ pub(crate) fn decisive_stop<'e>(
     }
 }
 
-/// The same decision walk over the admitted evaluator projection. Locations
-/// are the projection's actual checker paths, including repeated visits.
+/// The same decision walk over the admitted evaluator projection. Runtime
+/// decisions use actual operand positions; quantifier stops retain their
+/// admitted source locations.
+#[implements("FR-531-AC-71", "FR-265-AC-3")]
 pub(crate) fn decisive_package_stop<'e>(
     projection: &fsl_package::ReaderProtocolProjection,
     evaluation: &'e ClauseEvaluation,
@@ -525,10 +531,19 @@ pub(crate) fn decisive_package_stop<'e>(
     let mut node = projection.root();
     loop {
         let kind = projection.kind(node).ok_or_else(fault)?;
-        let location = projection.location(node).ok_or_else(fault)?;
-        match decisive_step(kind, || evaluation.decision(location).ok_or_else(fault))? {
+        match decisive_step(kind, || {
+            if let Some(location) = projection.location(node) {
+                evaluation.decision(location).ok_or_else(fault)
+            } else {
+                let position = projection.runtime_position(node).ok_or_else(fault)?;
+                evaluation.runtime_decision(position).ok_or_else(fault)
+            }
+        })? {
             DecisiveStep::Child(next) => node = *next,
-            DecisiveStep::Quantifier => return Ok(evaluation.stop(location)),
+            DecisiveStep::Quantifier => {
+                let location = projection.location(node).ok_or_else(fault)?;
+                return Ok(evaluation.stop(location));
+            }
             DecisiveStep::End => return Ok(None),
         }
     }

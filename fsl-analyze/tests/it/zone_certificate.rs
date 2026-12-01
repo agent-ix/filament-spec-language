@@ -1090,15 +1090,17 @@ fn the_certificate_members_are_the_reconciled_schema_set() {
         }
     }
     let mut owned = std::collections::BTreeSet::new();
+    // Only certificate-owned definitions contribute member loci. References
+    // into identities and domain values retain their own closed vocabularies.
     for definition in [
         "ProbabilityCertificate",
+        "LegacyProbabilityCertificate",
         "ZoneCertificate",
         "CertificateIdentity",
         "DbmBound",
         "ComponentReason",
         "RefinementPart",
         "ProbabilityProductKey",
-        "LegacyProbabilityCertificate",
         "DelayLongRunCertificate",
         "DelayLongRunObjective",
         "DelayLongRunRealization",
