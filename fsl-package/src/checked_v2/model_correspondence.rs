@@ -2,7 +2,8 @@
 //! Typed projection of FR-081 model-correspondence flat terms (FR-400-AC-14).
 
 use filament_contract_model::{
-    CheckedModelCorrespondenceMember, CheckedNodeTag, CheckedPackageV2, CheckedTerm, LiteralKind,
+    CheckedModelCorrespondenceMember, CheckedNodeKind, CheckedNodeTag, CheckedPackageV2,
+    CheckedTerm, LiteralKind, ScalarTypeForm,
 };
 use filament_exact::{EffectiveId, OriginalDeclarationKey};
 use fsl_semantics::model::key::{
@@ -20,36 +21,25 @@ use ix_trace_rs::implements;
 #[implements("FR-400-AC-14", "FSpec-FR-322-AC-553")]
 pub(super) fn read(package: &CheckedPackageV2) -> Result<Vec<EffectiveDeclarationPreimage>, ()> {
     let mut rows = Vec::new();
-    let graph = package.resolved_graph();
-    for node in &graph.nodes {
-        if node.node_tag.as_ref() != CheckedNodeTag::Correspondence.as_wire()
-            || node.semantic_form.as_ref() != "model_correspondence"
+    for node in package.graph().nodes() {
+        if node.node_tag().as_ref() != CheckedNodeTag::Correspondence.as_wire()
+            || node.semantic_form().as_ref() != "model_correspondence"
         {
             continue;
         }
         let CheckedTerm::ModelCorrespondence {
             literal_types,
             members,
-        } = &node.body
+        } = node.resolved_body()
         else {
             return Err(());
         };
         let literal_kinds = literal_types
             .iter()
-            .map(|type_id| {
-                let type_node = graph
-                    .nodes
-                    .iter()
-                    .find(|candidate| {
-                        candidate.node_id == *type_id
-                            && candidate.node_tag.as_ref() == CheckedNodeTag::ScalarType.as_wire()
-                    })
-                    .ok_or(())?;
-                match type_node.semantic_form.as_ref() {
-                    "integer" => Ok(LiteralKind::Integer),
-                    "text" => Ok(LiteralKind::Text),
-                    _ => Err(()),
-                }
+            .map(|type_id| match package.node_kind(type_id).ok_or(())? {
+                CheckedNodeKind::ScalarType(ScalarTypeForm::Integer) => Ok(LiteralKind::Integer),
+                CheckedNodeKind::ScalarType(ScalarTypeForm::Text) => Ok(LiteralKind::Text),
+                _ => Err(()),
             })
             .collect::<Result<Vec<_>, ()>>()?;
         let mut cursor = Cursor {
