@@ -231,7 +231,10 @@ pub(super) fn run(
                         "the source intake byte allowance exceeds the native emit limit representation",
                     )
                 })?,
-            }),
+            }).with_use_location_limits(
+                effective.spine.package.use_location_work_units,
+                effective.spine.package.use_location_storage,
+            ),
         },
         model_identity,
     )

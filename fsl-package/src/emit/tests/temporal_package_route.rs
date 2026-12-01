@@ -52,6 +52,132 @@ fn sequence_authority(row: &filament_contract_model::TemporalBinding) -> &str {
 
 const BODY: &str = "eventually[0,1] holds(true)";
 
+#[trace("FR-531-AC-65", "FR-531-AC-66")]
+#[test]
+fn consuming_formula_rows_keep_original_descending_occurrences() {
+    use filament_contract_model::{CheckedUseLocationRoot, CheckedUseLocationSlot};
+    let compiled = compile(&unit(
+        EVENT,
+        &declared(
+            "Repeated",
+            "holds(c.versionNumber = 2) and holds(c.versionNumber = 2)",
+        ),
+    ));
+    let rows = compiled.wire["checked_term_data"]["use_locations"]
+        .as_array()
+        .expect("complete producer channel");
+    let formula: Vec<_> = rows
+        .iter()
+        .filter(|row| row["root"]["slot"]["kind"] == "formula")
+        .collect();
+    assert_eq!(formula.len(), 3, "the shared holds node is reached twice");
+    assert_eq!(
+        formula
+            .iter()
+            .map(|row| row["occurrence"]["ordinal"].as_u64().expect("ordinal"))
+            .collect::<Vec<_>>(),
+        [0, 1, 0]
+    );
+    assert_eq!(formula[1]["application"], formula[2]["application"]);
+    let admitted = admit_bytes(compiled.emission.package().bytes(), &compiled.wire);
+    let mut root: CheckedUseLocationRoot =
+        serde_json::from_value(formula[0]["root"].clone()).expect("typed exact root");
+    for (ordinal, selected) in [(1, 1), (2, 0)] {
+        root.slot = CheckedUseLocationSlot::Holds {
+            formula_ordinal: ordinal,
+        };
+        let mut cursor = admitted
+            .use_locations(&root, 1_000_000)
+            .expect("admitted exact holds root");
+        let first = cursor
+            .next_location()
+            .expect("bounded row")
+            .expect("comparison row");
+        assert_eq!(
+            first.row.occurrence.ordinal, selected,
+            "the original lowered comparison occurrence is selected"
+        );
+    }
+}
+
+#[trace("FR-531-AC-66")]
+#[test]
+fn consuming_rows_retain_selected_region_when_it_is_not_first() {
+    use filament_contract_model::CheckedUseLocationRoot;
+    let compiled = compile(&unit(
+        EVENT,
+        &declared("Region", "holds(c.versionNumber = 2)"),
+    ));
+    let mut wire = compiled.wire.clone();
+    let row = wire["checked_term_data"]["use_locations"][0].clone();
+    let selected = row["region"].clone();
+    let entry = wire["source_map"]
+        .as_array_mut()
+        .expect("source map")
+        .iter_mut()
+        .find(|entry| {
+            entry["node_id"] == row["application"]
+                && entry["role"] == row["occurrence"]["role"]
+                && entry["ordinal"] == row["occurrence"]["ordinal"]
+        })
+        .expect("the selected exact source-map occurrence");
+    let mut other = selected.clone();
+    other["end"] = Value::from(selected["start"].as_u64().expect("start") + 1);
+    assert_ne!(other, selected);
+    entry["regions"]
+        .as_array_mut()
+        .expect("region set")
+        .insert(0, other);
+    let bytes = serde_json::to_vec(&wire).expect("modified region set");
+    let admitted = admit_bytes(&bytes, &wire);
+    let root: CheckedUseLocationRoot =
+        serde_json::from_value(row["root"].clone()).expect("typed root");
+    let mut cursor = admitted
+        .use_locations(&root, 1_000_000)
+        .expect("exact root");
+    let actual = cursor
+        .next_location()
+        .expect("bounded row")
+        .expect("formula row");
+    assert_eq!(
+        serde_json::to_value(&actual.row.region).expect("region value"),
+        selected
+    );
+}
+
+#[trace("FR-531-AC-65", "FR-531-AC-66")]
+#[test]
+fn consuming_rows_are_required_by_strict_admission() {
+    let compiled = compile(&unit(
+        EVENT,
+        &declared("Complete", "holds(c.versionNumber = 2)"),
+    ));
+    let _admitted = admit_bytes(compiled.emission.package().bytes(), &compiled.wire);
+    let mut wire = compiled.wire.clone();
+    assert!(wire["checked_term_data"]["use_locations"]
+        .as_array_mut()
+        .expect("complete use rows")
+        .pop()
+        .is_some());
+    let bytes = serde_json::to_vec(&wire).expect("one missing use row");
+    let result = filament_contract_model::CheckedPackageV2::read(
+        &bytes,
+        filament_contract_model::CheckedPackageReadLimits::bounded(),
+        &evidence(&compiled.wire),
+    );
+    let filament_contract_model::CheckedPackageV2ReadResult::Refused(refusal) = result else {
+        panic!("missing producer row must refuse: {result:?}");
+    };
+    assert_eq!(
+        refusal
+            .loci
+            .first()
+            .and_then(|locus| locus.path.as_ref())
+            .map(|path| path.as_str()),
+        Some("/checked_term_data/use_locations")
+    );
+}
+
 /// FR-940-AC-39: a package selecting a built-in temporal profile is admitted
 /// by the checked package route with the package's model evidence.
 #[trace("FR-940-AC-39")]
@@ -453,5 +579,109 @@ fn aggregate_formula_graph_retains_members_and_capture_binding() {
     assert_eq!(
         instance_bound_atoms(&view).expect("aggregate binder scan"),
         [true]
+    );
+}
+
+#[trace("FR-531-AC-68", "FR-255-AC-50")]
+#[test]
+fn consuming_producer_has_one_exact_caller_allowance_for_all_roots() {
+    use fsl_foundation::Setting;
+    #[derive(Default)]
+    struct Spend {
+        work: u64,
+        storage: u64,
+    }
+    impl EmitProbe for Spend {
+        fn event(&mut self, _: EmitProbeEvent<'_>) {}
+        fn use_location_spend(&mut self, work: u64, storage: u64) {
+            self.work = work;
+            self.storage = storage;
+        }
+    }
+    let declarations = format!(
+        "{}\n{}",
+        declared(
+            "First",
+            "holds(c.versionNumber = 2) and holds(c.versionNumber = 2)"
+        ),
+        declared("Second", "eventually[0,1] holds(c.versionNumber = 2)")
+    );
+    let text = unit(EVENT, &declarations);
+    let run = |limits: EmitLimits, probe: &mut Spend| {
+        // A new owner bypasses complete-emission reuse on every boundary.
+        let graph = check_graph(&text);
+        let selections = graph
+            .temporal_clauses()
+            .iter()
+            .map(|node| {
+                TemporalClockSelection::new(
+                    graph.source().clone(),
+                    node.clause().span(),
+                    fixture_clock(node.clause().profile()).expect("supported clock"),
+                )
+            })
+            .collect::<Vec<_>>();
+        let package = CheckedPackage::link(graph);
+        let graph = package.graph();
+        emit_package_nodes(
+            &package,
+            |location| graph.region(location),
+            |_| None,
+            &filament_exact::Cancel::new(),
+            &ir_decodes,
+            &selections,
+            limits,
+            false,
+            None,
+            probe,
+        )
+    };
+    let mut measured = Spend::default();
+    let (expected, _) =
+        run(EmitLimits::fixture(), &mut measured).expect("measure a complete emission");
+    assert!(measured.work > 1 && measured.storage > 1);
+    let exact = EmitLimits::fixture().with_use_location_limits(measured.work, measured.storage);
+    let (actual, _) = run(exact, &mut Spend::default()).expect("both exact allowances admit");
+    assert_eq!(actual.package().bytes(), expected.package().bytes());
+    for (setting, work, storage, bound) in [
+        (
+            Setting::EmitUseLocationWorkUnits,
+            measured.work - 1,
+            measured.storage,
+            measured.work - 1,
+        ),
+        (
+            Setting::EmitUseLocationStorage,
+            measured.work,
+            measured.storage - 1,
+            measured.storage - 1,
+        ),
+        (Setting::EmitUseLocationWorkUnits, 0, measured.storage, 0),
+        (Setting::EmitUseLocationStorage, measured.work, 0, 0),
+    ] {
+        let refusal = run(
+            EmitLimits::fixture().with_use_location_limits(work, storage),
+            &mut Spend::default(),
+        )
+        .expect_err("the shared operation allowance denies");
+        let EmitRefusal::UseLocationLimit { limit, native, .. } = refusal else {
+            panic!("typed producer limit: {refusal:?}");
+        };
+        assert_eq!(limit.setting(), setting);
+        assert_eq!(limit.configured_bound(), bound);
+        assert!(limit.actual() > u128::from(bound));
+        assert!(
+            native.denied().is_some(),
+            "original first unpaid charge is retained"
+        );
+    }
+    let defaults = EmitLimits::new(123);
+    assert_eq!(
+        defaults.use_location_work_units,
+        fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_WORK_UNITS
+    );
+    assert_eq!(
+        defaults.use_location_storage,
+        fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_STORAGE
     );
 }

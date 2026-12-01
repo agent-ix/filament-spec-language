@@ -41,7 +41,10 @@ use crate::model_check::{
     check_model_with_stutter_closure, check_protocol_retaining, manifest as en1, HyperRefusal,
     LivenessRefusal, ModelCheckRefusal, ModelCheckRequest, ProtocolCheckRequest,
 };
-use crate::statistical::{check_statistical, manifest as en4, StatisticalRequest};
+use crate::statistical::{
+    check_statistical_with_references, manifest as en4, StatisticalOutputRefusal,
+    StatisticalRequest,
+};
 use crate::zone_check::{
     certificate_item, check_timed_model, check_timed_refinement, manifest as en6,
     settle_timed_refinement, settle_zone_check, TimedLivenessHalf, TimedRefinementOutcome,
@@ -200,7 +203,7 @@ pub(super) fn run_model_item(
                             let system = ModelSystem::new(simulation).ok()?;
                             bound_over(&system, clause, instance)
                         });
-                    EngineReport::Clause(model, over, None)
+                    EngineReport::Clause(model, over, None, None)
                 }
                 other => other,
             }
@@ -415,24 +418,38 @@ pub fn statistical_item<'a>(
             let simulation = &request.subject.simulation;
             let expansion = simulation.expansion;
             let meter = simulation.meter;
-            match check_statistical(request, cancel) {
-                Ok(outcome) => EngineReport::Statistical(Box::new(settle_statistical(
-                    &outcome,
-                    SubjectLimits {
-                        expansion,
-                        meter: &meter,
-                    },
-                ))),
-                Err(fsl_replay::statistical::StatisticalRefusal::OnEach(read)) => {
-                    super::exact::statistical_on_each(
-                        *read,
+            match check_statistical_with_references(request, cancel) {
+                Ok((outcome, transition)) => EngineReport::Statistical(
+                    Box::new(settle_statistical(
+                        &outcome,
                         SubjectLimits {
                             expansion,
                             meter: &meter,
                         },
-                    )
+                    )),
+                    transition,
+                ),
+                Err(StatisticalOutputRefusal::Statistical(
+                    fsl_replay::statistical::StatisticalRefusal::OnEach(read),
+                )) => super::exact::statistical_on_each(
+                    *read,
+                    SubjectLimits {
+                        expansion,
+                        meter: &meter,
+                    },
+                ),
+                Err(StatisticalOutputRefusal::Statistical(refusal)) => {
+                    statistical_refusal(&refusal)
                 }
-                Err(refusal) => statistical_refusal(&refusal),
+                Err(StatisticalOutputRefusal::Reference(refusal)) => {
+                    EngineReport::Refused(Refusal::ReferenceOutput(Box::new(refusal)))
+                }
+                Err(StatisticalOutputRefusal::Wire(
+                    fsl_replay::CounterexampleWireError::Unspelled(member),
+                )) => EngineReport::Refused(Refusal::failed_with_detail(
+                    BROKEN,
+                    serde_json::Map::from_iter([("member".to_owned(), member.into())]),
+                )),
             }
         },
     )
@@ -1428,7 +1445,7 @@ pub(super) fn statistical_refusal(
         // FR-192's map settles the rest, a refused predicate by FR-192-AC-7's
         // rows (its own code, or `incomplete`/`limit-reached`).
         settled => match settle_statistical_refusal(settled) {
-            Ok(record) => return EngineReport::Statistical(Box::new(record)),
+            Ok(record) => return EngineReport::Statistical(Box::new(record), Default::default()),
             Err(_) => Refusal::Failed(BROKEN),
         },
     })
@@ -1760,7 +1777,7 @@ mod tests {
         use filament_exact::{ChargePoint, Incomplete, Integer, LimitKind};
 
         let settled = |refusal: StatisticalRefusal| match statistical_refusal(&refusal) {
-            EngineReport::Statistical(record) => {
+            EngineReport::Statistical(record, _) => {
                 assert_eq!(
                     *record,
                     settle_statistical_refusal(&refusal).expect("a terminal record")

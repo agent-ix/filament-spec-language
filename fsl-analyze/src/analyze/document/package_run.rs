@@ -541,7 +541,7 @@ fn settle_package_run_inner(
         .any(|named| !matches!(named, Named::Settled(_)));
     // The input is built only for an item that runs, so a request whose
     // items all settle by name settles as the source route's does.
-    let input = runnable
+    let mut input = runnable
         .then(|| {
             if source_object_probability {
                 PackageModelInput::of_source_objects(
@@ -572,6 +572,10 @@ fn settle_package_run_inner(
             );
         }
     }
+    let reference_budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
+    let reference_identity = super::super::reference_output::identity_limits(&limits);
+    input = input
+        .map(|input| input.with_reference_budget(reference_budget.clone(), reference_identity));
     let needed: Vec<&str> = facts
         .values()
         .flat_map(super::composition_item::CompositionFacts::guarantee_packages)
@@ -597,6 +601,9 @@ fn settle_package_run_inner(
         .iter()
         .map(|component| {
             PackageModelInput::of(component.package, binding.packages, limits.normalization)
+                .map(|input| {
+                    input.with_reference_budget(reference_budget.clone(), reference_identity)
+                })
                 .map_err(input_refusal)
         })
         .collect::<Result<Vec<_>, _>>()?;

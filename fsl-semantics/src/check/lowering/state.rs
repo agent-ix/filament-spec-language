@@ -17,6 +17,7 @@
 
 use std::collections::BTreeMap;
 
+use filament_contract_model::CheckedUseLocationSlot as UseSlot;
 use filament_exact::{EffectiveId, NodeKey, Origin, ValueType};
 
 use super::{fault, Binder, Binders, Lowering};
@@ -322,8 +323,8 @@ impl Lowering<'_> {
             .map(|binder| super::require_admitted(binder.parameter.clone(), location))
             .collect::<Result<_, _>>()?;
         let mut binders = Binders::new(clause.body_slots, &scope);
-        let condition = self.expression(clause.body, &mut binders)?;
-        let condition = match condition {
+        let captured_condition = self.captured_expression(clause.body, &mut binders)?;
+        let condition = match captured_condition.term {
             LeafTerm::Reference { target } => target,
             LeafTerm::Literal { .. } | LeafTerm::DependencyReference { .. } => {
                 return Err(fault(
@@ -378,7 +379,13 @@ impl Lowering<'_> {
                 ],
             ),
         )?;
-        self.record(key.clone(), OccurrenceRole::Claim, location.clone());
+        let claim_record = self.selected_record(key.clone(), OccurrenceRole::Claim, location)?;
+        self.capture_owner(
+            claim_record,
+            vec![(UseSlot::StateCondition, captured_condition.edge)],
+            None,
+            location,
+        )?;
         let mut population_objects = Vec::with_capacity(clause.population_types.len());
         for object in clause.population_types {
             let object = self.object_node(object.clone(), location)?;

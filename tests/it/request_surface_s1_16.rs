@@ -3317,7 +3317,7 @@ fn remove_type_argument_aliases(directory: &Path) {
 /// aliases), and a copy of the package with the alias removed prints
 /// `count<Int[0, 4]>`.
 #[test]
-#[trace("TC-2601", "FR-931-AC-16")]
+#[trace("TC-2601", "FR-931-AC-16", "FR-1039-AC-7")]
 fn a_named_count_type_argument_prints_over_the_package() {
     let model = model_with_xs();
     let identity = "test:s1-16:unit.native";

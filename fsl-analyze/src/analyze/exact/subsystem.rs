@@ -385,6 +385,7 @@ pub(super) fn refute(
         &spelled,
         limits,
         subject,
+        cancel,
     );
     record_work_checkpoint(
         ExactWorkPhase::WitnessReplay,

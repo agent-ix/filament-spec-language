@@ -682,6 +682,14 @@ pub fn encode_reference<S: Sink + ?Sized>(
     projection::write_reference(reference, writer)
 }
 
+/// Write the existing declaration record directly through the caller's writer.
+pub(crate) fn encode_declaration<S: Sink + ?Sized>(
+    key: &DeclarationKey,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), Error> {
+    projection::write_declaration(writer, DeclarationRecord::of_key(key))
+}
+
 /// The UnitId text: the RFC 8785 text of its structural identity record.
 fn unit_enc(unit: &filament_exact::UnitId) -> Enc {
     identity_text(unit_identity_enc(unit), "a unit identity")

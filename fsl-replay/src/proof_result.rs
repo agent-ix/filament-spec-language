@@ -1671,7 +1671,7 @@ impl TerminalValue {
 /// (ADR-013 O-24), and a consumer joins on the index, never on text.
 ///
 /// filament:canonical
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct TerminalRecord {
     request_index: RequestIndex,
     /// The producing backend, present when this record was settled from a
@@ -1704,9 +1704,70 @@ pub struct TerminalRecord {
     /// The `detail` of `diagnostic` for a record an engine settled, naming
     /// what the refusal concerns (a replayed trace step's position).
     diagnostic_detail: Option<serde_json::Map<String, serde_json::Value>>,
+    /// Backend spelling retained while the actual reference runtime was live.
+    /// The original native cause remains in `value` for settlement and replay.
+    backend_transition: Option<crate::ReferenceOutput>,
+    backend_verdict: Option<crate::ReferenceOutput>,
 }
 
+impl PartialEq for TerminalRecord {
+    fn eq(&self, other: &Self) -> bool {
+        self.request_index == other.request_index
+            && self.backend == other.backend
+            && self.value == other.value
+            && self.cross_check == other.cross_check
+            && self.replay == other.replay
+            && self.protocol_analysis_key == other.protocol_analysis_key
+            && self.protocol_analysis_root == other.protocol_analysis_root
+            && self.diagnostic == other.diagnostic
+            && self.exact_certificate == other.exact_certificate
+            && self.exact_certificate_document == other.exact_certificate_document
+            && self.exact_counterpart_document == other.exact_counterpart_document
+            && self.disposition_detail == other.disposition_detail
+            && self.disposed == other.disposed
+            && self.diagnostic_detail == other.diagnostic_detail
+    }
+}
+
+impl Eq for TerminalRecord {}
+
 impl TerminalRecord {
+    /// Retain the backend transition spelling of the original native cause.
+    #[must_use]
+    pub fn with_backend_transition(mut self, transition: crate::ReferenceOutput) -> Self {
+        self.backend_transition = Some(transition);
+        self
+    }
+
+    /// The backend spelling prepared against the cause's actual runtime.
+    pub fn backend_transition(&self) -> Option<&crate::ReferenceOutput> {
+        self.backend_transition.as_ref()
+    }
+
+    /// Retain the complete backend verdict prepared by the original runtime.
+    #[must_use]
+    pub fn with_backend_verdict(mut self, verdict: crate::ReferenceOutput) -> Self {
+        self.backend_verdict = Some(verdict);
+        self
+    }
+
+    /// Borrow the complete backend verdict without rebuilding its references.
+    pub fn backend_verdict(&self) -> Option<&crate::ReferenceOutput> {
+        self.backend_verdict.as_ref()
+    }
+
+    /// Preserve a backend output refusal's existing catalog diagnostic and
+    /// member pointer beside the settlement that classified its typed cause.
+    #[must_use]
+    pub fn with_reference_output_error(mut self, error: &crate::ReferenceOutputError) -> Self {
+        self.diagnostic = Some(error.catalog_code());
+        self.diagnostic_detail = Some(serde_json::Map::from_iter([(
+            "pointer".to_owned(),
+            serde_json::Value::String(error.pointer().to_owned()),
+        )]));
+        self
+    }
+
     /// Build a refuted terminal record from a replay result that reproduced
     /// a violation.  The backend identity is required evidence for the
     /// producing provider; a replay that did not settle `violation` is
@@ -1789,6 +1850,8 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
             disposed: false,
             cross_check: None,
         })
@@ -2265,6 +2328,8 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
             disposed: true,
             cross_check: None,
         }
@@ -2314,6 +2379,8 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: Some(detail),
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
             disposed: true,
             cross_check: None,
         }
@@ -2344,6 +2411,8 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: Some(detail),
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
             disposed: true,
             cross_check: None,
         }
@@ -2388,6 +2457,8 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
             disposed: true,
             cross_check: None,
         }
@@ -2566,6 +2637,8 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: Some(detail),
+            backend_transition: None,
+            backend_verdict: None,
             disposed: false,
             cross_check: None,
         }
@@ -2596,6 +2669,8 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: Some(detail),
+            backend_transition: None,
+            backend_verdict: None,
             disposed: false,
             cross_check: None,
         }
@@ -2624,6 +2699,8 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: Some(detail),
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
             disposed: true,
             cross_check: None,
         }
@@ -2665,6 +2742,8 @@ impl TerminalRecord {
             },
             disposition_detail: disposed.then(serde_json::Map::new),
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
             disposed,
             cross_check: None,
             exact_certificate: None,
@@ -2700,6 +2779,8 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
             disposed: false,
             cross_check: None,
         }

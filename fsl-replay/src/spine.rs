@@ -261,6 +261,10 @@ pub use package_call::{
     PackageSourceAttributionFailure,
 };
 pub(crate) use run_value::unit_bound_defect;
+pub(crate) use run_value::{
+    catalog_error_cause, catalog_error_code, reference_cancel_cause, reference_error_cause,
+    reference_error_code, reference_error_pointer,
+};
 pub use run_value::{ArgumentDefect, UnitBoundDefect};
 
 pub(crate) mod clause;
@@ -503,6 +507,7 @@ impl CompileRefusal {
     pub fn limit(&self) -> Option<&LimitExceeded> {
         match self {
             Self::Limit(limit) => Some(limit),
+            Self::Emit(refusal, _) => refusal.limit(),
             Self::Dependency { refusal, .. } => refusal.limit(),
             _ => None,
         }
@@ -515,6 +520,11 @@ impl CompileRefusal {
     pub fn render_for(&self, request: fsl_foundation::diagnostic::RequestKind) -> String {
         match self {
             Self::Limit(limit) => limit.render(request).to_string(),
+            Self::Emit(refusal, _) if refusal.limit().is_some() => refusal
+                .limit()
+                .expect("guarded reached producer limit")
+                .render(request)
+                .to_string(),
             Self::Dependency { path, refusal } => {
                 library_refused(path, refusal.render_for(request))
             }

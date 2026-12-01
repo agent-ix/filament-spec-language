@@ -718,7 +718,13 @@ impl RunRefusal {
                 | fsl_package::SourceEnumCatalogError::MissingIdentityWitness => None,
             },
             Self::Reference(error) => {
-                object(json!({"path": super::run_value::reference_error_pointer(error)}))
+                let mut fields = json!({"path": super::run_value::reference_error_pointer(error)});
+                if let Some((helper, tracking)) = super::run_value::reference_helper_details(error)
+                {
+                    fields["helper"] = json!(helper);
+                    fields["tracking"] = json!(tracking);
+                }
+                object(fields)
             }
             Self::RelationshipRequest { member } => object(json!({"path": member})),
             Self::MissingDeclaration { function } | Self::UnsupportedResult { function } => {

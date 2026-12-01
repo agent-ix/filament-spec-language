@@ -47,6 +47,7 @@ pub(crate) mod items;
 mod package_hyper;
 pub(crate) mod protocol_item;
 mod reduction_item;
+pub(crate) mod reference_output;
 mod refinement_item;
 pub(crate) mod request;
 pub(crate) use request::dependency_packages;
@@ -713,7 +714,8 @@ impl SubjectBinding<'_> {
 /// exception: it is accepted and carried in [`EngineBounds`], but no engine
 /// in this repository reads it yet (FR-255 states only that it is carried).
 /// `plan_search.*` is never listed: neither operation executes it.
-pub const ENGINE_SETTINGS: [Setting; 47] = [
+pub const ENGINE_SETTINGS: [Setting; 48] = [
+    Setting::IdentityInputBytes,
     Setting::ExpansionMaxCandidates,
     Setting::ModelCheckMaxStates,
     Setting::ModelCheckMaxTransitions,
@@ -1749,6 +1751,12 @@ pub enum Counterexample {
 /// the instance that decides it and the spelling of its evidence.
 #[derive(Clone, Debug)]
 pub struct GraphReport {
+    /// Backend fields prepared while their original runtime was available.
+    pub backend_instance: Option<fsl_replay::ReferenceOutput>,
+    /// Backend spelling of a refuting graph evidence arm.
+    pub backend_counterexample: Option<fsl_replay::ReferenceOutput>,
+    /// Backend spelling of the graph's witness evidence.
+    pub backend_evidence: Option<fsl_replay::ReferenceOutput>,
     /// The decisive instance's FR-169 record.
     pub record: fsl_replay::StateGraphRecord,
     /// The selected claim binding, including for a non-proved record without
@@ -2123,11 +2131,23 @@ pub fn analyze_item(
         .iter()
         .find(|found| found.request_index == record.request_index());
     if let Some(Counterexample::StateGraph(graph)) = found.map(|found| &found.counterexample) {
+        let item = OutcomeItem::from_state_graph(record.request_index(), &graph.record);
         return Ok(
-            OutcomeItem::from_state_graph(record.request_index(), &graph.record)
-                .with_state_graph_instance(graph.instance.clone())
-                .with_graph_evidence(graph.counterexample.clone(), graph.evidence.clone())
-                .with_graph_certificate_document(graph.certificate_document.clone()),
+            if graph.backend_instance.is_some()
+                || graph.backend_counterexample.is_some()
+                || graph.backend_evidence.is_some()
+            {
+                item.with_backend_graph_output(
+                    graph.backend_instance.clone(),
+                    graph.backend_counterexample.clone(),
+                    graph.backend_evidence.clone(),
+                )
+                .with_graph_certificate_document(graph.certificate_document.clone())
+            } else {
+                item.with_state_graph_instance(graph.instance.clone())
+                    .with_graph_evidence(graph.counterexample.clone(), graph.evidence.clone())
+                    .with_graph_certificate_document(graph.certificate_document.clone())
+            },
         );
     }
     if let Some(found) = found {
@@ -2462,7 +2482,10 @@ pub struct Disposed {
 /// construct one, from the engine's own layer-6 settlement.
 pub(crate) enum EngineReport {
     /// EN-1's replay-gated hyperproperty settlement.
-    Hyper(Box<fsl_replay::HyperRecord>),
+    Hyper(
+        Box<fsl_replay::HyperRecord>,
+        Option<fsl_replay::ReferenceOutput>,
+    ),
     /// EN-1's record, settled by `settle_model_check`.
     Model(Box<ModelCheckRecord>),
     /// EN-1's record over an authored clause, with the object the clause's
@@ -2471,10 +2494,15 @@ pub(crate) enum EngineReport {
         Box<ModelCheckRecord>,
         Option<ObjectReference>,
         Option<fsl_replay::NonZeno>,
+        Option<fsl_replay::ReferenceOutput>,
     ),
     /// EN-1's record over a refinement (FR-630), with the counterexample's
     /// per-position abstract images and FR-146 step records.
-    Refinement(Box<ModelCheckRecord>, Option<serde_json::Value>),
+    Refinement(
+        Box<ModelCheckRecord>,
+        Option<serde_json::Value>,
+        Option<fsl_replay::ReferenceOutput>,
+    ),
     /// EN-1's record over a protocol subject, settled by
     /// `settle_protocol_check`.
     Protocol(
@@ -2482,7 +2510,7 @@ pub(crate) enum EngineReport {
         Option<Box<fsl_replay::ProtocolWire>>,
     ),
     /// EN-4's record, settled by FR-192's map.
-    Statistical(Box<StatisticalRecord>),
+    Statistical(Box<StatisticalRecord>, reference_output::StatisticalOutput),
     /// The value-validity arm's finding.
     Value(Box<value_check::ValueReport>),
     /// The operation-contract arm's finding.
@@ -2527,6 +2555,8 @@ pub(crate) struct FiniteHyperReport {
 
 /// The FR-281 "Engine refusals" table's rows.
 pub(crate) enum Refusal {
+    /// Original typed catalog/codec output refusal, retained through settlement.
+    ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
     /// A replay-document allocator stopped this item before replay settlement.
     Allocation(usize),
     /// `declined`, with the refusal's cause, `DeclineCode` and full
@@ -2886,6 +2916,10 @@ fn unsupported_kind(kind: Capability) -> Diagnostic {
 /// One item's settlement.
 #[derive(Debug)]
 pub struct AnalyzeRecord {
+    /// Backend counterexample spelling prepared against the actual runtime.
+    pub(crate) backend_counterexample: Option<fsl_replay::ReferenceOutput>,
+    /// The original typed backend output refusal, when conversion stopped.
+    pub reference_output_error: Option<Box<fsl_replay::ReferenceOutputError>>,
     /// EN-1's hyperproperty record, retaining a reproduced trace tuple.
     pub hyper_check: Option<Box<fsl_replay::HyperRecord>>,
     /// The item's request index.
@@ -2987,6 +3021,8 @@ impl AnalyzeRecord {
     fn of(request_index: RequestIndex, settlement: Settlement) -> Self {
         Self {
             request_index,
+            backend_counterexample: None,
+            reference_output_error: None,
             hyper_check: None,
             claim: None,
             settlement,
@@ -3051,6 +3087,9 @@ impl AnalyzeRecord {
         &self,
         package: Option<&CheckedPackage>,
     ) -> Option<Result<serde_json::Value, CounterexampleWireError>> {
+        if let Some(wire) = &self.backend_counterexample {
+            return Some(Ok(wire.form().clone()));
+        }
         let claim = self.claim.as_ref();
         if let Some(wire) = self
             .protocol_analysis
@@ -3853,11 +3892,12 @@ fn settle(
         )
     };
     match report {
-        EngineReport::Hyper(hyper) => {
+        EngineReport::Hyper(hyper, wire) => {
             let terminal_record = TerminalRecord::of_hyper(index, backend.clone(), &hyper)
                 .unwrap_or_else(|_| TerminalRecord::failed(index, backend));
             AnalyzeRecord {
                 hyper_check: Some(hyper),
+                backend_counterexample: wire,
                 ..AnalyzeRecord::of(index, terminal(terminal_record))
             }
         }
@@ -3871,15 +3911,17 @@ fn settle(
             ),
             Some(model),
         ),
-        EngineReport::Clause(model, over, non_zeno) => {
+        EngineReport::Clause(model, over, non_zeno, wire) => {
             let mut settled = settle(index, kind, engine, EngineReport::Model(model));
             settled.over_reference = over;
             settled.non_zeno = non_zeno;
+            settled.backend_counterexample = wire;
             settled
         }
-        EngineReport::Refinement(model, steps) => {
+        EngineReport::Refinement(model, steps, wire) => {
             let mut settled = settle(index, kind, engine, EngineReport::Model(model));
             settled.refinement_steps = steps;
+            settled.backend_counterexample = wire;
             settled
         }
         EngineReport::Value(report) => {
@@ -3932,8 +3974,15 @@ fn settle(
                 ..AnalyzeRecord::of(index, settlement)
             }
         }
-        EngineReport::Statistical(statistical) => {
-            record(terminal(statistical.into_terminal(index, backend)), None)
+        EngineReport::Statistical(statistical, output) => {
+            let mut terminal_record = statistical.into_terminal(index, backend);
+            if let Some(transition) = output.transition {
+                terminal_record = terminal_record.with_backend_transition(transition);
+            }
+            if let Some(verdict) = output.verdict {
+                terminal_record = terminal_record.with_backend_verdict(verdict);
+            }
+            record(terminal(terminal_record), None)
         }
         EngineReport::FiniteReplay(report) => {
             use crate::protocol_analysis::FiniteReplayReport;
@@ -4046,8 +4095,10 @@ fn settle(
             let mut settled = record(terminal(settled_record), None);
             settled.region_cause = region_cause;
             settled.exact_probabilistic = evidence;
-            settled.probabilistic_counterexample =
-                counterexample.map(|(found, wire)| Spelled { found, wire });
+            settled.probabilistic_counterexample = counterexample.map(|(found, wire, output)| {
+                settled.backend_counterexample = output;
+                Spelled { found, wire }
+            });
             settled
         }
         EngineReport::ClosedForm(report) => {
@@ -4207,6 +4258,36 @@ fn settle(
                 ),
                 None,
             )
+        }
+        EngineReport::Refused(Refusal::ReferenceOutput(error)) => {
+            use fsl_eval::simulation::model::ModelKeyError;
+            use fsl_replay::{ReferenceCodecError, ReferenceOutputError};
+            let code = error.catalog_code();
+            let classified = if let Some(source) = error.cancellation() {
+                TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source })
+            } else if let ReferenceOutputError::Codec(ReferenceCodecError::Key {
+                source: ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Limit(limit)), ..
+            }) = error.as_ref() {
+                TerminalRecord::incomplete(index, backend, IncompleteCause::LimitReached {
+                    limit: fsl_replay::ModelCheckLimit::IdentityInputBytes,
+                    value: limit.configured_bound(),
+                    required: None,
+                })
+            } else {
+                match fsl_foundation::Code::from_code(code.code()).map(|code| code.category()) {
+                    Some(filament_semantic_value::catalog::Category::Incomplete) => {
+                        TerminalRecord::incomplete(index, backend, IncompleteCause::ResourceExhausted)
+                    }
+                    Some(filament_semantic_value::catalog::Category::InternalFailure) => {
+                        TerminalRecord::failed(index, backend)
+                    }
+                    _ => TerminalRecord::declined_with(index, backend, ProofRefusalCause::InvalidInput,
+                        DeclineCode::Fsl(fsl_foundation::Code::from_code(code.code()).unwrap_or(fsl_foundation::Code::InvalidRuntimeInput)), code),
+                }
+            }.with_reference_output_error(&error);
+            let mut settled = record(terminal(classified), None);
+            settled.reference_output_error = Some(error);
+            settled
         }
         EngineReport::Refused(Refusal::Incomplete(cause)) => record(
             terminal(TerminalRecord::incomplete(index, backend, cause)),

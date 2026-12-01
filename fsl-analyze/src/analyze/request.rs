@@ -615,7 +615,7 @@ pub fn analyze(
 /// composition) instead of the run's.
 #[implements("FR-281-AC-9", "FR-281-AC-20", "FR-621-AC-31")]
 pub(crate) fn analyze_bound<'a>(
-    analysis: super::RunInput<'a>,
+    mut analysis: super::RunInput<'a>,
     binding: &super::SubjectBinding<'_>,
     provision: &SourceProvision,
     requested: &[NegotiatedItem],
@@ -631,8 +631,18 @@ pub(crate) fn analyze_bound<'a>(
         cancel,
         certification,
     } = execution;
-    let (package, input) = (analysis.package, &analysis.model);
     use fsl_foundation::diagnostic::{StageFailure, Staged};
+    analysis
+        .model
+        .prepare_normalized_models(binding.packages, limits.normalization)
+        .map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Binding(failure)))?;
+    let reference_budget =
+        std::sync::Arc::new(std::sync::Mutex::new(limits.read.native_join_budget()));
+    let reference_identity = super::reference_output::identity_limits(limits);
+    analysis.model = analysis
+        .model
+        .with_reference_budget(reference_budget.clone(), reference_identity);
+    let (package, input) = (analysis.package, &analysis.model);
     // The compiled package is read back through the strict reader once,
     // before the binding is admitted and before any item runs: a reader
     // refusal (a domain package the binding leaves out, among them) is this
@@ -754,7 +764,13 @@ pub(crate) fn analyze_bound<'a>(
     own_run.model.source_read = shared.map(|shared| shared.read);
     let component_runs: BTreeMap<RequestIndex, super::RunInput<'_>> = components
         .iter()
-        .map(|(index, package)| (*index, super::RunInput::source(package)))
+        .map(|(index, package)| {
+            let mut input = super::RunInput::source(package);
+            input.model = input
+                .model
+                .with_reference_budget(reference_budget.clone(), reference_identity);
+            (*index, input)
+        })
         .collect();
     let items = requested
         .iter()

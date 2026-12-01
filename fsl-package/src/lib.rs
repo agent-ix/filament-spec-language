@@ -81,6 +81,8 @@ pub use model_relation_form::{
     PackageModelRelationForm,
 };
 #[cfg(feature = "std")]
+pub use occurrence_source::{UseSourceCoordinate, UseSourceRefusal};
+#[cfg(feature = "std")]
 mod bare;
 #[cfg(feature = "std")]
 mod clock_authority;

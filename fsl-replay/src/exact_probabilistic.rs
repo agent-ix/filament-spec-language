@@ -59,14 +59,31 @@ pub enum ExactProbBuildIssue {
 
 /// One settled EN-5 build issue. It is always non-refuted: a counterexample
 /// can settle only after FR-202 replays its evidence.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct ExactProbBuildRecord {
     value: TerminalValue,
     diagnostic: Option<CatalogCode>,
     region: Option<RegionCause>,
+    backend_transition: Option<crate::ReferenceOutput>,
 }
 
+impl PartialEq for ExactProbBuildRecord {
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value
+            && self.diagnostic == other.diagnostic
+            && self.region == other.region
+    }
+}
+
+impl Eq for ExactProbBuildRecord {}
+
 impl ExactProbBuildRecord {
+    /// Retain the backend spelling prepared before the original runtime ended.
+    #[must_use]
+    pub fn with_backend_transition(mut self, transition: crate::ReferenceOutput) -> Self {
+        self.backend_transition = Some(transition);
+        self
+    }
     /// Why the claim leaves digital clocks, when the run stopped because the
     /// region process it needs is not built.
     pub fn region_cause(&self) -> Option<RegionCause> {
@@ -85,7 +102,7 @@ impl ExactProbBuildRecord {
 
     /// Build this non-refuted EN-5 result's terminal record.
     pub fn into_terminal(self, request_index: RequestIndex, backend: BackendId) -> TerminalRecord {
-        match (self.value, self.diagnostic) {
+        let record = match (self.value, self.diagnostic) {
             (TerminalValue::Incomplete(cause), None) => {
                 TerminalRecord::incomplete(request_index, backend, cause)
             }
@@ -99,6 +116,10 @@ impl ExactProbBuildRecord {
                 TerminalRecord::failed_with(request_index, backend, diagnostic)
             }
             _ => unreachable!("an exact build issue has a non-refuted terminal value"),
+        };
+        match self.backend_transition {
+            Some(transition) => record.with_backend_transition(transition),
+            None => record,
         }
     }
 }
@@ -117,11 +138,13 @@ pub fn settle_exact_prob_build_issue(
         }),
         diagnostic: None,
         region: None,
+        backend_transition: None,
     };
     let failed = |diagnostic| ExactProbBuildRecord {
         value: TerminalValue::Failed,
         diagnostic: Some(diagnostic),
         region: None,
+        backend_transition: None,
     };
     match issue {
         ExactProbBuildIssue::Limit { limit, value } => incomplete(*limit, *value),
@@ -129,11 +152,13 @@ pub fn settle_exact_prob_build_issue(
             value: TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
             diagnostic: None,
             region: None,
+            backend_transition: None,
         },
         ExactProbBuildIssue::Cancelled(source) => ExactProbBuildRecord {
             value: TerminalValue::Incomplete(IncompleteCause::Cancelled { source: *source }),
             diagnostic: None,
             region: None,
+            backend_transition: None,
         },
         ExactProbBuildIssue::PrecisionBudget { lower, upper } => ExactProbBuildRecord {
             value: TerminalValue::Incomplete(IncompleteCause::PrecisionBudget {
@@ -142,16 +167,19 @@ pub fn settle_exact_prob_build_issue(
             }),
             diagnostic: None,
             region: None,
+            backend_transition: None,
         },
         ExactProbBuildIssue::NotMarkov(cause) => ExactProbBuildRecord {
             value: TerminalValue::Unsupported(UnavailabilityCause::NotMarkov(cause.clone())),
             diagnostic: None,
             region: None,
+            backend_transition: None,
         },
         ExactProbBuildIssue::UndecidedSuccessor => ExactProbBuildRecord {
             value: TerminalValue::Inconclusive(InconclusiveCause::UndecidedSuccessor),
             diagnostic: None,
             region: None,
+            backend_transition: None,
         },
         ExactProbBuildIssue::Expansion(stop) => match stop.limit {
             Some(ExpansionLimit::EvaluationMeter(counter)) => incomplete(
@@ -174,11 +202,13 @@ pub fn settle_exact_prob_build_issue(
             value: TerminalValue::Incomplete(IncompleteCause::RouteUnavailableRegionMdp),
             diagnostic: None,
             region: Some(*cause),
+            backend_transition: None,
         },
         ExactProbBuildIssue::Unsupported(cause) => ExactProbBuildRecord {
             value: TerminalValue::Unsupported(cause.clone()),
             diagnostic: None,
             region: None,
+            backend_transition: None,
         },
     }
 }

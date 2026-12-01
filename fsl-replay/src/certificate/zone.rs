@@ -118,6 +118,123 @@ impl Exact for i64 {
 /// `None` is `∞`.
 type Cell<W> = Option<W>;
 
+impl Zone<Integer> {
+    /// The existing bound decoding through reserved owner integer operations.
+    pub(crate) fn bound_with<E: From<crate::ReferenceCodecError>>(
+        &self,
+        i: usize,
+        j: usize,
+        resources: &mut crate::ReferenceScope<'_, '_, '_, '_>,
+        shape: impl Fn(ZoneError) -> E,
+    ) -> Result<Option<(Integer, bool)>, E> {
+        resources.resource_work(1)?;
+        self.check_clock(i).map_err(&shape)?;
+        self.check_clock(j).map_err(&shape)?;
+        let Some(encoded) = self.cell(i, j) else {
+            return Ok(None);
+        };
+        let is_strict = encoded.is_even();
+        let value = if is_strict {
+            resources.resource_half(encoded)?
+        } else {
+            let twice = resources.resource_add(encoded, &Integer::from(-1_i64))?;
+            resources.resource_half(&twice)?
+        };
+        Ok(Some((value, is_strict)))
+    }
+
+    /// The same encoded matrix and shortest-path closure as `from_matrix`,
+    /// with each integer helper and cell visit admitted by the original scope.
+    pub(crate) fn from_matrix_with<E: From<crate::ReferenceCodecError>>(
+        dim: usize,
+        bounds: Vec<Option<(Integer, bool)>>,
+        resources: &mut crate::ReferenceScope<'_, '_, '_, '_>,
+        shape: impl Fn(ZoneError) -> E,
+    ) -> Result<Self, E> {
+        let count = dim
+            .checked_mul(dim)
+            .ok_or_else(|| resources.resource_overflow())?;
+        if bounds.len() != count {
+            return Err(shape(ZoneError::MatrixShape {
+                cells: bounds.len(),
+                dim,
+            }));
+        }
+        let mut cells = resources.resource_vec(count)?;
+        for bound in bounds {
+            resources.resource_work(1)?;
+            cells.push(match bound {
+                None => None,
+                Some((value, strict)) => {
+                    let doubled = resources.resource_add(&value, &value)?;
+                    Some(if strict {
+                        doubled
+                    } else {
+                        resources.resource_add(&doubled, &Integer::one())?
+                    })
+                }
+            });
+        }
+        let mut zone = Self { dim, cells };
+        for k in 0..dim {
+            resources.resource_work(1)?;
+            let index = k * dim + k;
+            let tighter = match &zone.cells[index] {
+                None => true,
+                Some(bound) => resources.resource_compare(&Integer::one(), bound)?.is_lt(),
+            };
+            if tighter {
+                zone.cells[index] = Some(Integer::one());
+            }
+        }
+        for k in 0..dim {
+            for i in 0..dim {
+                for j in 0..dim {
+                    resources.resource_work(1)?;
+                    let via = match (zone.cell(i, k), zone.cell(k, j)) {
+                        (Some(left), Some(right)) => {
+                            let sum = resources.resource_add(left, right)?;
+                            Some(if !left.is_even() || !right.is_even() {
+                                resources.resource_add(&sum, &Integer::from(-1_i64))?
+                            } else {
+                                sum
+                            })
+                        }
+                        _ => None,
+                    };
+                    let tighter = match (&via, zone.cell(i, j)) {
+                        (Some(left), Some(right)) => {
+                            resources.resource_compare(left, right)?.is_lt()
+                        }
+                        (Some(_), None) => true,
+                        _ => false,
+                    };
+                    if tighter {
+                        zone.cells[i * dim + j] = via;
+                    }
+                }
+            }
+        }
+        let mut empty = false;
+        for k in 0..dim {
+            resources.resource_work(1)?;
+            if let Some(bound) = zone.cell(k, k) {
+                if resources.resource_compare(bound, &Integer::one())?.is_lt() {
+                    empty = true;
+                    break;
+                }
+            }
+        }
+        if empty {
+            for cell in &mut zone.cells {
+                resources.resource_work(1)?;
+                *cell = Some(Integer::zero());
+            }
+        }
+        Ok(zone)
+    }
+}
+
 /// A zone: a conjunction of `x_i - x_j ≺ c` over the reference clock and
 /// `dim - 1` clocks, as an encoded difference-bound matrix. Its order is an
 /// arbitrary total one, for keying.

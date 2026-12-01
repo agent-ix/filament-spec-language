@@ -232,6 +232,7 @@ fn refute_symbolic(
         &[],
         request.limits,
         request.subject,
+        request.cancel,
     )
 }
 

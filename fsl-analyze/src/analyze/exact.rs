@@ -198,12 +198,20 @@ fn record_work_checkpoint(phase: ExactWorkPhase, work: &WorkScope, completed: bo
 pub type ProbabilityWire = Result<serde_json::Value, fsl_replay::CounterexampleWireError>;
 
 /// A reproduced path set with its spelling.
-pub(crate) type SpelledWitness = (Box<ReproducedProbabilityWitness>, ProbabilityWire);
+pub(crate) type SpelledWitness = (
+    Box<ReproducedProbabilityWitness>,
+    ProbabilityWire,
+    Option<fsl_replay::ReferenceOutput>,
+);
 
 /// What EN-5 reports for one item.
 pub(crate) enum ExactReport {
     /// Only independently reproduced path evidence can settle refuted.
-    Refuted(Box<ReproducedProbabilityWitness>, Box<ProbabilityWire>),
+    Refuted(
+        Box<ReproducedProbabilityWitness>,
+        Box<ProbabilityWire>,
+        Option<fsl_replay::ReferenceOutput>,
+    ),
     /// The checker accepted a refuting chain of an expected-elapsed claim
     /// (FR-922-AC-6).
     RefutedByChain(Box<fsl_replay::ReproducedTimedChain>),
@@ -281,7 +289,7 @@ impl ExactReport {
         Option<SpelledWitness>,
     ) {
         let (record, evidence) = match self {
-            Self::Refuted(reproduced, wire) => {
+            Self::Refuted(reproduced, wire, output) => {
                 return (
                     TerminalRecord::refuted_by_probability_witness(
                         index,
@@ -291,7 +299,7 @@ impl ExactReport {
                     )
                     .expect("the token's own claim matches"),
                     None,
-                    Some((reproduced, *wire)),
+                    Some((reproduced, *wire, output)),
                 );
             }
             Self::RefutedByChain(reproduced) => {
@@ -1503,7 +1511,16 @@ fn refute_window_subsystem(
     let Some(witness) = witness else {
         return broken();
     };
-    finish_replay(replayed, claim, system, &witness, &[], limits, subject)
+    finish_replay(
+        replayed,
+        claim,
+        system,
+        &witness,
+        &[],
+        limits,
+        subject,
+        cancel,
+    )
 }
 
 #[implements("FR-201-AC-81", "FR-201-AC-82")]
@@ -4008,6 +4025,9 @@ fn bounded_monitor_key(
 fn build_refusal(refusal: ProductRefusal, subject: SubjectLimits<'_>) -> EngineReport {
     match settle_product_refusal(refusal, subject) {
         Ok(record) => EngineReport::Exact(Box::new(ExactReport::Settled(record))),
+        Err(ProductRefusal::ReferenceOutput(cause)) => {
+            EngineReport::Refused(Refusal::ReferenceOutput(cause))
+        }
         Err(ProductRefusal::Admission(failure)) => EngineReport::Refused(admission(&failure)),
         Err(ProductRefusal::NotSimulated(fsl_eval::simulation::NotSimulated::RequiresBound(_))) => {
             EngineReport::Refused(Refusal::RequiresBound)
@@ -5028,6 +5048,7 @@ fn replay_produced_witness(
         &spelled_scheduler,
         limits,
         subject,
+        cancel,
     )
 }
 
@@ -5069,6 +5090,28 @@ pub(super) fn check_subject<'p>(
 
 /// The report a witness replay settles: refuted on a reproduction, otherwise
 /// the typed reason it did not.
+fn refuted_output(
+    token: Box<ReproducedProbabilityWitness>,
+    wire: ProbabilityWire,
+    system: &ModelSystem<'_>,
+    cancel: &Cancel,
+) -> EngineReport {
+    let output = match &wire {
+        Ok(wire) => match super::reference_output::with_system(system, cancel, |scope| {
+            scope.retain_output(wire, fsl_replay::ReferenceOutputKind::ProbabilisticWitness)
+        }) {
+            Ok(output) => output,
+            Err(cause) => return EngineReport::Refused(Refusal::ReferenceOutput(Box::new(cause))),
+        },
+        Err(_) => None,
+    };
+    EngineReport::Exact(Box::new(ExactReport::Refuted(
+        token,
+        Box::new(wire),
+        output,
+    )))
+}
+
 fn finish_replay(
     replayed: Result<ProbabilityWitnessReplay, ProbabilityWitnessError>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
@@ -5080,6 +5123,7 @@ fn finish_replay(
     )],
     limits: &crate::exact_probabilistic::ExactProbLimits,
     subject: SubjectLimits<'_>,
+    cancel: &Cancel,
 ) -> EngineReport {
     match replayed {
         Ok(ProbabilityWitnessReplay::Reproduced(token)) => {
@@ -5113,7 +5157,7 @@ fn finish_replay(
                 &state_key,
                 spelled_scheduler,
             );
-            EngineReport::Exact(Box::new(ExactReport::Refuted(token, Box::new(wire))))
+            refuted_output(token, wire, system, cancel)
         }
         Ok(ProbabilityWitnessReplay::Parity) => {
             EngineReport::Exact(Box::new(ExactReport::ReplayParity))
@@ -5564,6 +5608,7 @@ fn replay_timed_paths(
         &[],
         limits,
         subject,
+        cancel,
     )
 }
 

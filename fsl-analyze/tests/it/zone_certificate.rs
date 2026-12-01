@@ -1061,11 +1061,26 @@ fn the_certificate_members_are_the_reconciled_schema_set() {
         .collect();
     assert_eq!(members.len(), names.len(), "no duplicate schema member");
     fn property_names<'a>(
+        root: &'a serde_json::Value,
         schema: &'a serde_json::Value,
         names: &mut std::collections::BTreeSet<&'a str>,
+        visited: &mut std::collections::BTreeSet<&'a str>,
     ) {
         match schema {
             serde_json::Value::Object(members) => {
+                if let Some(reference) = members.get("$ref").and_then(serde_json::Value::as_str) {
+                    let pointer = reference
+                        .strip_prefix('#')
+                        .expect("a local schema reference");
+                    if visited.insert(pointer) {
+                        property_names(
+                            root,
+                            root.pointer(pointer).expect("an owned schema target"),
+                            names,
+                            visited,
+                        );
+                    }
+                }
                 if let Some(properties) = members
                     .get("properties")
                     .and_then(serde_json::Value::as_object)
@@ -1073,18 +1088,19 @@ fn the_certificate_members_are_the_reconciled_schema_set() {
                     names.extend(properties.keys().map(String::as_str));
                 }
                 for member in members.values() {
-                    property_names(member, names);
+                    property_names(root, member, names, visited);
                 }
             }
             serde_json::Value::Array(members) => {
                 for member in members {
-                    property_names(member, names);
+                    property_names(root, member, names, visited);
                 }
             }
             _ => {}
         }
     }
     let mut owned = std::collections::BTreeSet::new();
+    let mut visited = std::collections::BTreeSet::new();
     for definition in [
         "ProbabilityCertificate",
         "ZoneCertificate",
@@ -1097,7 +1113,7 @@ fn the_certificate_members_are_the_reconciled_schema_set() {
         let definition = schema["$defs"]
             .get(definition)
             .expect("a certificate-owned schema definition");
-        property_names(definition, &mut owned);
+        property_names(&schema, definition, &mut owned, &mut visited);
     }
     assert_eq!(
         names, owned,

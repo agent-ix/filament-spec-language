@@ -297,7 +297,10 @@ fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
     let Ok(named) = item_instance(record, claim, instance.over.as_ref()) else {
         return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
     };
-    EngineReport::StateGraph(Box::new(GraphReport {
+    let report = EngineReport::StateGraph(Box::new(GraphReport {
+        backend_instance: None,
+        backend_counterexample: None,
+        backend_evidence: None,
         record: record.clone(),
         instance: named,
         exploration,
@@ -305,7 +308,8 @@ fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         evidence,
         certificate_document: None,
         checker: None,
-    }))
+    }));
+    super::reference_output::graph(&system, report, cancel)
 }
 
 #[implements(
@@ -626,6 +630,9 @@ fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
             return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
         };
         let report = GraphReport {
+            backend_instance: None,
+            backend_counterexample: None,
+            backend_evidence: None,
             record,
             instance: selected_instance,
             exploration: fsl_replay::RunStats {
@@ -642,7 +649,7 @@ fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
             break;
         }
     }
-    combined_report(read, fold)
+    super::reference_output::graph(&system, combined_report(read, fold), cancel)
 }
 
 type DigitalPredicateValues = (Vec<bool>, Vec<(usize, fsl_replay::GraphUndefined)>);
@@ -1480,6 +1487,9 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
             return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
         };
         let report = GraphReport {
+            backend_instance: None,
+            backend_counterexample: None,
+            backend_evidence: None,
             record,
             instance: selected_instance,
             exploration: fsl_replay::RunStats {
@@ -1496,7 +1506,7 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
             break;
         }
     }
-    combined_report(read, fold)
+    super::reference_output::graph(&system, combined_report(read, fold), cancel)
 }
 
 /// The shared fold over `count` instances of a timed state-graph item.

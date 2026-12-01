@@ -1860,14 +1860,18 @@ impl<'c> Builder<'_, '_, 'c> {
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
                     )
                     .map_err(|_| fault("state-key-encodes"))?;
-                return Err(ProductRefusal::NotMarkov(Box::new(NotMarkov {
-                    state,
-                    transition: action.identity.clone(),
-                    drawn_transition: blocked.transition.clone(),
-                    random: blocked.random.clone(),
-                    post_states: 0,
-                    post_state_examples: Vec::new(),
-                }))
+                return Err(crate::analyze::reference_output::not_markov(
+                    self.system,
+                    Box::new(NotMarkov {
+                        state,
+                        transition: action.identity.clone(),
+                        drawn_transition: blocked.transition.clone(),
+                        random: blocked.random.clone(),
+                        post_states: 0,
+                        post_state_examples: Vec::new(),
+                    }),
+                    self.cancel,
+                )
                 .into());
             }
             found.push(Enabled {
@@ -4220,15 +4224,19 @@ impl<'c> Builder<'_, '_, 'c> {
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
                     )
                     .map_err(|_| fault("state-key-encodes"))?;
-                return Err(ProductRefusal::NotMarkov(Box::new(NotMarkov {
-                    state: source,
-                    transition: action.identity.clone(),
-                    drawn_transition: draw.transition.clone(),
-                    random: draw.random.clone(),
-                    post_states: u64::try_from(draw.posts.len())
-                        .expect("supported targets have at most 64-bit usize"),
-                    post_state_examples: self.not_markov_post_keys(&draw.posts)?,
-                }))
+                return Err(crate::analyze::reference_output::not_markov(
+                    self.system,
+                    Box::new(NotMarkov {
+                        state: source,
+                        transition: action.identity.clone(),
+                        drawn_transition: draw.transition.clone(),
+                        random: draw.random.clone(),
+                        post_states: u64::try_from(draw.posts.len())
+                            .expect("supported targets have at most 64-bit usize"),
+                        post_state_examples: self.not_markov_post_keys(&draw.posts)?,
+                    }),
+                    self.cancel,
+                )
                 .into());
             }
             let identity_bytes = self
@@ -4925,15 +4933,19 @@ impl<'c> Builder<'_, '_, 'c> {
                                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                             )
                             .map_err(|_| fault("state-key-encodes"))?;
-                        return Err(ProductRefusal::NotMarkov(Box::new(NotMarkov {
-                            state,
-                            transition: identity.clone(),
-                            drawn_transition: draw.transition.clone(),
-                            random: draw.random.clone(),
-                            post_states: u64::try_from(draw.posts.len())
-                                .expect("supported targets have at most 64-bit usize"),
-                            post_state_examples: self.not_markov_post_keys(&draw.posts)?,
-                        }))
+                        return Err(crate::analyze::reference_output::not_markov(
+                            self.system,
+                            Box::new(NotMarkov {
+                                state,
+                                transition: identity.clone(),
+                                drawn_transition: draw.transition.clone(),
+                                random: draw.random.clone(),
+                                post_states: u64::try_from(draw.posts.len())
+                                    .expect("supported targets have at most 64-bit usize"),
+                                post_state_examples: self.not_markov_post_keys(&draw.posts)?,
+                            }),
+                            self.cancel,
+                        )
                         .into());
                     };
                     let reached_state = DState {

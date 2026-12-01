@@ -287,6 +287,11 @@ use fsl_foundation::source::node_table::{
     NodeValueMap, Seq, ValueMap, With,
 };
 use fsl_foundation::source::provenance::SourceRegion;
+
+pub use lowering::use_capture::{
+    SourceUseBudget, SourceUseLocation, SourceUseLocations, SourceUseLocus, SourceUseRefusal,
+    SourceUseRefusalCode, SourceUseRoot, SourceUseRoots,
+};
 use std::fmt;
 
 pub use check::Scope;
@@ -948,6 +953,7 @@ fn occurrences_by_location(occurrences: &family::OccurrenceMap<Location>) -> Occ
 /// filament:canonical
 #[derive(Clone)]
 pub struct FslCheckedGraph {
+    use_captures: std::sync::Arc<lowering::use_capture::Captures>,
     /// Process-local identity shared with standalone expressions checked
     /// against this graph. It is never serialized or used as package identity.
     graph_identity: CheckedGraphIdentity,
@@ -1296,6 +1302,7 @@ impl CheckedGraphIdentity {
 impl DebugWith for FslCheckedGraph {
     fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
         let FslCheckedGraph {
+            use_captures: _,
             graph_identity: _,
             source,
             sources,
@@ -7455,6 +7462,7 @@ impl PackageDeclarations {
         let parameter_spans = lowered.parameter_spans;
         let source_parameter_nodes = lowered.source_parameter_nodes;
         let checked_node_keys = lowered.checked_node_keys;
+        let use_captures = lowered.use_captures;
         // Every clause and attempt lowered above (a failed one refused, and
         // `refusals` is empty here); a slot left empty is an internal fault,
         // never a silent omission.
@@ -8894,6 +8902,7 @@ impl PackageDeclarations {
             function_check_modes,
             semantic_graph,
             checked_node_keys: std::sync::Arc::new(checked_node_keys),
+            use_captures: std::sync::Arc::new(use_captures),
             dependency_references,
             equality_producer_data,
             equality_producer_identities,
@@ -10282,6 +10291,25 @@ impl FslCheckedGraph {
     /// FR-092/FR-093: every lowered, keyed node of this package's functions.
     pub fn semantic_graph(&self) -> &SemanticGraph {
         &self.semantic_graph
+    }
+
+    /// Original consuming roots, preserving claim occurrences and raw formula
+    /// preorder repeats. Advancing the cursor requires the caller's allowance.
+    pub fn use_location_roots(&self) -> SourceUseRoots<'_> {
+        self.use_captures.roots(&self.occurrences)
+    }
+
+    /// Borrow selected original application occurrences for one exact root.
+    /// Setup and every subsequent advance use the same caller-owned budget.
+    pub fn use_locations<B: SourceUseBudget>(
+        &self,
+        declaration: &filament_exact::NodeKey,
+        occurrence: &filament_exact::Origin,
+        slot: filament_contract_model::CheckedUseLocationSlot,
+        budget: &mut B,
+    ) -> Result<SourceUseLocations<'_>, SourceUseRefusal<B::Error>> {
+        self.use_captures
+            .locations(&self.occurrences, declaration, occurrence, slot, budget)
     }
 
     /// FR-952: the mode the function at declaration `index` was checked under.

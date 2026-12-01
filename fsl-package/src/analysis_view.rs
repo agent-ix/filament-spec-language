@@ -151,6 +151,19 @@ pub trait AnalysisView: sealed::Sealed {
         crate::occurrence_source::body_source(self.package(), coordinate, selected, work_limit)
     }
 
+    /// Resolve one exact consuming root/visit under the invocation's original
+    /// native allowance. The admitted row selects its source region explicitly.
+    fn use_source(
+        &self,
+        coordinate: crate::occurrence_source::UseSourceCoordinate<'_>,
+        budget: &mut filament_contract_model::NativeJoinBudget,
+    ) -> Result<
+        crate::occurrence_source::OccurrenceSource,
+        crate::occurrence_source::UseSourceRefusal,
+    > {
+        crate::occurrence_source::use_source(self.package(), coordinate, budget)
+    }
+
     /// The model identities the package selects, ascending (FR-533).
     fn model_selections(&self) -> Vec<DomainPackageRef> {
         self.package()

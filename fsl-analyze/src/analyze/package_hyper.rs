@@ -244,7 +244,16 @@ impl<'a> PackageHyperSubject<'a> {
             },
         );
         match settled {
-            Ok(record) => EngineReport::Hyper(Box::new(record)),
+            Ok(record) => match super::reference_output::hyper(
+                &record,
+                Some(occurrence),
+                &owned,
+                |_, alias| slot_of(alias),
+                cancel,
+            ) {
+                Ok(wire) => EngineReport::Hyper(Box::new(record), wire),
+                Err(cause) => EngineReport::Refused(cause),
+            },
             Err(_) => EngineReport::Refused(Refusal::Failed(BROKEN)),
         }
     }
@@ -360,6 +369,9 @@ impl<'a> PackageHyperSubject<'a> {
             let refuted = matches!(settled.record.value, TerminalValue::Refuted);
             let proved = matches!(settled.record.value, TerminalValue::Proved { .. });
             reports.push(super::GraphReport {
+                backend_instance: None,
+                backend_counterexample: None,
+                backend_evidence: None,
                 record: settled.record,
                 instance: None,
                 exploration: instance.stats,
@@ -380,6 +392,10 @@ impl<'a> PackageHyperSubject<'a> {
             };
             return super::instance_records::undecided(cause, &method, budgets.witness_samples);
         }
-        super::instance_records::single_existential_item(reports)
+        super::reference_output::graph(
+            system,
+            super::instance_records::single_existential_item(reports),
+            cancel,
+        )
     }
 }

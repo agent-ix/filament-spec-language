@@ -226,6 +226,10 @@ pub struct ModelCheckInput<'a> {
     /// such read.
     pub source_read: Option<fsl_package::SourceRead<'a>>,
     normalized_models: Option<std::sync::Arc<Vec<fsl_semantics::model::intake::NormalizedModel>>>,
+    reference_budget: Option<(
+        std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    )>,
     /// Retain the constructor's owner so replay can reject mixed public tables.
     package_owner: Option<&'a PackageModelInput<'a>>,
     #[cfg(feature = "engine-probe")]
@@ -243,6 +247,31 @@ pub enum ProtocolDefinition<'a> {
 }
 
 impl<'a> ModelCheckInput<'a> {
+    /// Carry the invocation's original native-join ledger and identity ceiling
+    /// to every runtime cloned from this input. Resource metadata grants no
+    /// declaration or evaluator authority.
+    #[must_use]
+    pub fn with_reference_budget(
+        mut self,
+        budget: std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Self {
+        self.reference_budget = Some((budget, identity));
+        self
+    }
+
+    /// The same original ledger and identity policy supplied by the operation.
+    pub fn reference_budget(
+        &self,
+    ) -> Option<(
+        &std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    )> {
+        self.reference_budget
+            .as_ref()
+            .map(|(budget, identity)| (budget, *identity))
+    }
+
     /// Attach the caller's untimed model-check work probe to every system
     /// constructed from this input. Ordinary builds have no observer field.
     #[cfg(feature = "engine-probe")]
@@ -314,6 +343,7 @@ impl<'a> ModelCheckInput<'a> {
             admitted: None,
             source_read: None,
             normalized_models: None,
+            reference_budget: None,
             package_owner: None,
             #[cfg(feature = "engine-probe")]
             work_observer: None,
@@ -735,9 +765,23 @@ pub struct PackageModelInput<'p> {
     state_clauses: Vec<StateClauseEntry>,
     timed_models: Vec<TimedModel>,
     time_sources: Vec<ModelTimeSource>,
+    reference_budget: Option<(
+        std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    )>,
 }
 
 impl<'p> PackageModelInput<'p> {
+    /// Carry the already consumed invocation ledger into package runtimes.
+    #[must_use]
+    pub fn with_reference_budget(
+        mut self,
+        budget: std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Self {
+        self.reference_budget = Some((budget, identity));
+        self
+    }
     /// Borrow the world constructed by this input's original admission.
     /// No declaration, type environment or budget is rebuilt for mapping rows.
     pub fn refinement_world(&self) -> &fsl_package::BareWorld {
@@ -928,6 +972,7 @@ impl<'p> PackageModelInput<'p> {
             terminals,
             timed_models,
             time_sources,
+            reference_budget: None,
         })
     }
 
@@ -1344,6 +1389,7 @@ impl<'p> PackageModelInput<'p> {
             admitted: Some(self.package.package()),
             source_read: None,
             normalized_models: self.model.shared_normalized_models().cloned(),
+            reference_budget: self.reference_budget.clone(),
             package_owner: Some(self),
             #[cfg(feature = "engine-probe")]
             work_observer: None,
@@ -4041,10 +4087,8 @@ mod tests {
     #[test]
     fn prepared_source_runtime_keeps_implicit_source_package_and_checked_clock_data() {
         let extra = "dimension Time; unit ms : Time = rational(1, 1); time Call dense unit ms;\nobject Call { x: Clock; }\n";
-        let (checked, packages) = owner_fixture(
-            "profile t = \"filament.temporal.complete/v1\";",
-            extra,
-        );
+        let (checked, packages) =
+            owner_fixture("profile t = \"filament.temporal.complete/v1\";", extra);
         let mut input = super::ModelCheckInput::source(&checked);
         assert!(!input.source_packages.is_empty());
         assert!(!input.timed_models.is_empty());

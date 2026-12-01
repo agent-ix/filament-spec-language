@@ -314,12 +314,37 @@ fn open_systems_inner<'a>(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let admit = |failure| SubjectRefusal::Admission(Box::new(failure));
+    let mut concrete_request = concrete.clone();
+    concrete_request
+        .input
+        .prepare_normalized_models(concrete.packages, concrete.normalization)
+        .map_err(admit)?;
+    let concrete = &concrete_request;
     let (snapshots, mapped) = match abstract_initial {
         AbstractInitial::Snapshots(snapshots) => (snapshots, false),
         AbstractInitial::Mapped => (Vec::new(), true),
     };
+    let mut abstract_input = abstract_package.refinement_input();
+    let same_source = concrete
+        .input
+        .reference_source_owner()
+        .zip(abstract_input.reference_source_owner())
+        .is_some_and(|(concrete, abstract_owner)| std::ptr::eq(concrete, abstract_owner));
+    let same_package = concrete
+        .input
+        .package_owner()
+        .zip(abstract_input.package_owner())
+        .is_some_and(|(concrete, abstract_owner)| std::ptr::eq(concrete, abstract_owner));
+    if same_source || same_package {
+        abstract_input = concrete.input.clone();
+    } else if let Some((budget, identity)) = concrete.input.reference_budget() {
+        // A foreign declaration owner keeps its own semantic tables and
+        // normalization. Only the invocation's resource policy is shared.
+        abstract_input =
+            abstract_input.with_reference_budget(std::sync::Arc::clone(budget), identity);
+    }
     let abstract_request = ModelSimulationRequest {
-        input: abstract_package.refinement_input(),
+        input: abstract_input,
         packages: concrete.packages,
         normalization: concrete.normalization,
         snapshots: concrete.snapshots,

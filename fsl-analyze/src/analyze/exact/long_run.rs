@@ -387,6 +387,7 @@ pub(super) fn run(
             &[],
             &limits,
             subject,
+            cancel,
         );
     }
     if let Some(tamper) = tamper {
@@ -847,7 +848,9 @@ fn every_scheduler(
         cancel,
         Some(candidate.work_scope()),
     );
-    finish_replay(replayed, claim, system, &witness, &spelled, limits, subject)
+    finish_replay(
+        replayed, claim, system, &witness, &spelled, limits, subject, cancel,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1041,6 +1044,7 @@ fn fair_randomized_refutation(
         &spelled,
         limits,
         subject,
+        cancel,
     )
 }
 

@@ -84,6 +84,7 @@ pub(super) fn refinement_item<'a>(
     // model's selection (ADR-020 RM-1).
     let abstract_initial = AbstractInitial::from(form.abstract_initial.clone());
     let form = form.clone();
+    let output_claim = claim.clone();
     Some(
         AnalyzeItem::new(
             index,
@@ -101,6 +102,7 @@ pub(super) fn refinement_item<'a>(
                     &form,
                     &retained,
                     cancel,
+                    &output_claim,
                 )
             },
         )
@@ -117,6 +119,7 @@ fn run(
     form: &TemporalItem,
     retained: &Budget,
     cancel: &Cancel,
+    claim: &OccurrenceKey,
 ) -> EngineReport {
     let checked = check_refinement(
         RefinementCheckRequest {
@@ -151,6 +154,7 @@ fn run(
     // FR-630 "Outputs": the replay that reproduces a counterexample gives
     // the abstract image of each of its positions.
     let mut steps = None;
+    let mut output = Ok(None);
     let replay = |payload: &TemporalCounterexample| {
         let systems = open_systems(refinement, concrete, package, abstract_initial.clone())
             .map_err(|_| {
@@ -168,11 +172,21 @@ fn run(
         )?;
         if let RefinementTraceSettlement::Reproduced { mapped, .. } = &settled {
             steps = Some(counterexample_steps(refinement, &systems, mapped)?);
+            output = super::reference_output::refinement(
+                &systems,
+                payload,
+                steps.as_ref(),
+                claim,
+                cancel,
+            );
         }
         Ok(settled)
     };
     let settled = settle_refinement(&outcome, &form.limits, &certified, cancel, replay);
-    EngineReport::Refinement(Box::new(settled.record), steps)
+    match output {
+        Ok(output) => EngineReport::Refinement(Box::new(settled.record), steps, output),
+        Err(cause) => EngineReport::Refused(cause),
+    }
 }
 
 /// A reproduced refinement counterexample's members: `steps`, for each position, from
@@ -286,6 +300,7 @@ impl<'a> PackageRefinementSubject<'a> {
                     &self.form,
                     &retained,
                     cancel,
+                    &self.claim,
                 )
             },
         )

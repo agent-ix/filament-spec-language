@@ -17,6 +17,7 @@
 //! When the clause has no object-parameter slots, its temporal wrapper is
 //! anchored to the first selected model root.
 
+use filament_contract_model::CheckedUseLocationSlot as UseSlot;
 use std::collections::BTreeMap;
 
 use filament_checked::node::NodeKind;
@@ -148,7 +149,9 @@ impl Lowering<'_> {
             });
         }
         let mut binders = Binders::new(&body_slot_names, &scope);
-        let body = self.expression(clause.typed_body().root(), &mut binders)?;
+        let body = self.captured_expression(clause.typed_body().root(), &mut binders)?;
+        let body_capture = body.edge;
+        let body = body.term;
 
         let mut quantifiers = Vec::with_capacity(clause.quantifiers().len());
         for quantifier in clause.quantifiers() {
@@ -194,7 +197,14 @@ impl Lowering<'_> {
                 clause.profile(),
             ),
         )?;
-        self.record(key.clone(), OccurrenceRole::Claim, claim);
+        let claim_record =
+            self.selected_record(key.clone().into(), OccurrenceRole::Claim, &claim)?;
+        self.capture_owner(
+            claim_record,
+            vec![(UseSlot::HyperBody, body_capture)],
+            None,
+            &claim,
+        )?;
         Ok(LoweredFiniteHyperClause { key })
     }
 
@@ -521,7 +531,7 @@ impl Lowering<'_> {
             })
             .collect();
         let wrapper_at = at(Site::Body);
-        let formula = self.temporal_formula(
+        let (formula, _, formula_capture) = self.captured_temporal_formula_nodes(
             &FormulaInput {
                 formula: clause.body(),
                 node_site: &|node| hyper_location(input.index, Site::Node(node)),
@@ -578,7 +588,7 @@ impl Lowering<'_> {
             )));
         }
         let quantifiers = self.quantifiers(input, &boolean, &claim)?;
-        let conjuncts = self.conjuncts(input)?;
+        let (conjuncts, match_captures) = self.conjuncts(input)?;
         let align_skip = GroupTerm::references(input.align_skip.iter().cloned());
         let key = self.insert(
             &claim,
@@ -599,7 +609,9 @@ impl Lowering<'_> {
                 MemberTerm::bound("body", LeafTerm::reference(wrapper)),
             ]),
         )?;
-        self.record(key.clone(), OccurrenceRole::Claim, claim);
+        let claim_record =
+            self.selected_record(key.clone().into(), OccurrenceRole::Claim, &claim)?;
+        self.capture_owner(claim_record, match_captures, Some(formula_capture), &claim)?;
         Ok(LoweredHyperClause { key })
     }
 
@@ -676,9 +688,10 @@ impl Lowering<'_> {
     fn conjuncts(
         &mut self,
         input: &HyperClauseInput<'_>,
-    ) -> Result<GroupTerm, SemanticCheckRefusal> {
+    ) -> Result<(GroupTerm, Vec<(UseSlot, Option<usize>)>), SemanticCheckRefusal> {
         let clause = input.clause;
         let mut members = Vec::new();
+        let mut captured = Vec::new();
         for (part, index) in clause.conjuncts() {
             let (conjunct, site, slot_site): (_, Site, &dyn Fn(usize) -> Site) = match part {
                 MatchPart::Universal => (
@@ -718,10 +731,17 @@ impl Lowering<'_> {
                 });
             }
             let mut binders = Binders::new(&lowered.slot_names, &scope);
-            let term = self.expression(lowered.body.root(), &mut binders)?;
-            members.push(GroupMember::Leaf(term));
+            let term = self.captured_expression(lowered.body.root(), &mut binders)?;
+            captured.push((
+                UseSlot::HyperMatch {
+                    index: u64::try_from(members.len())
+                        .map_err(|_| stage_fault(&site, "match-index-fits"))?,
+                },
+                term.edge,
+            ));
+            members.push(GroupMember::Leaf(term.term));
         }
-        Ok(GroupTerm::new(members))
+        Ok((GroupTerm::new(members), captured))
     }
 }
 

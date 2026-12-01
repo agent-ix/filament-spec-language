@@ -302,6 +302,7 @@ pub(super) fn refute(
         &[],
         request.limits,
         request.subject,
+        request.cancel,
     ))
 }
 

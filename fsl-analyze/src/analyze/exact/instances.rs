@@ -128,6 +128,7 @@ pub(super) fn run(
                 &[],
                 &limits,
                 subject,
+                cancel,
             )
         }
         OnEachOutcome::Undefined { evidence } => finish_undefined(
@@ -190,9 +191,7 @@ fn finish_undefined(
                 &[],
             );
             match wire {
-                Ok(wire) => {
-                    EngineReport::Exact(Box::new(ExactReport::Refuted(token, Box::new(Ok(wire)))))
-                }
+                Ok(wire) => super::refuted_output(token, Ok(wire), &system, cancel),
                 Err(_) => broken(),
             }
         }

@@ -211,6 +211,7 @@ impl<'a> ClauseSubject<'a> {
     pub fn item(&self, index: RequestIndex) -> AnalyzeItem<'a> {
         let subject = self.clone();
         let claim = OccurrenceKey::new(self.node.identity(), self.node.claim().clone());
+        let output_claim = claim.clone();
         AnalyzeItem::new(
             index,
             Capability::TemporalSatisfaction,
@@ -292,7 +293,14 @@ impl<'a> ClauseSubject<'a> {
                             .as_ref()
                             .and_then(|found| found.over_binding.as_ref())
                             .and_then(|instance| letters.instance_reference(instance));
-                        EngineReport::Clause(model, over, None)
+                        super::reference_output::clause(
+                            &system,
+                            model,
+                            over,
+                            None,
+                            Some(&output_claim),
+                            cancel,
+                        )
                     }
                     other => other,
                 }
@@ -941,6 +949,7 @@ impl<'a> PackageClauseSubject<'a> {
     /// form, replaying a counterexample from the package bytes.
     pub fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let claim = self.occurrence.clone();
+        let output_claim = claim.clone();
         AnalyzeItem::new(
             index,
             Capability::TemporalSatisfaction,
@@ -1025,7 +1034,14 @@ impl<'a> PackageClauseSubject<'a> {
                             .as_ref()
                             .and_then(|found| found.over_binding.as_ref())
                             .and_then(|instance| letters.instance_reference(instance));
-                        EngineReport::Clause(model, over, None)
+                        super::reference_output::clause(
+                            &system,
+                            model,
+                            over,
+                            None,
+                            Some(&output_claim),
+                            cancel,
+                        )
                     }
                     other => other,
                 }

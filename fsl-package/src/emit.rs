@@ -9,7 +9,6 @@
 //! The emitter preserves graph order, occurrences, source regions, lock
 //! selections and omission causes. The IR encoder writes the envelope.
 
-
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     sync::Arc,
@@ -96,6 +95,7 @@ pub trait EmitProbe {
     fn repeated_compile_index_rewrites(&self) -> bool {
         false
     }
+    fn use_location_spend(&mut self, _work: u64, _storage: u64) {}
     fn event(&mut self, event: EmitProbeEvent<'_>);
 }
 
@@ -264,6 +264,56 @@ pub enum EmitRefusal {
     /// bytes.
     #[error("{0}")]
     OutputLimit(fsl_foundation::diagnostic::LimitExceeded),
+    /// The consuming-use producer stopped at its original caller allowance.
+    #[error("{limit} at {locus:?}")]
+    UseLocationLimit {
+        /// Original setting, configured bound and attempted cumulative count.
+        limit: fsl_foundation::diagnostic::LimitExceeded,
+        /// The exact nonowning producer position of the first unpaid operation.
+        locus: fsl_semantics::check::SourceUseLocus,
+        /// Original native-row denial, without display-text classification.
+        native: crate::NativeRowError,
+    },
+    /// A paid producer reservation could not allocate its requested bytes.
+    #[error("use-location allocation of {requested} bytes failed at {locus:?}")]
+    UseLocationAllocation {
+        /// Full actual allocation request, in bytes.
+        requested: u128,
+        /// Original producer position.
+        locus: fsl_semantics::check::SourceUseLocus,
+    },
+    /// An opaque collection could not reserve the requested additional entries.
+    #[error(
+        "use-location reservation of {additional} additional entries failed at {locus:?}: {source}"
+    )]
+    UseLocationEntryAllocation {
+        /// Additional entry capacity requested from the collection owner.
+        additional: u128,
+        /// Original allocation error.
+        source: std::collections::TryReserveError,
+        /// Original producer position.
+        locus: fsl_semantics::check::SourceUseLocus,
+    },
+    /// The shared structural-key owner could not reserve its prepaid storage.
+    #[error("use-location structural-key allocation failed at {locus:?}: {source}")]
+    UseLocationKeyAllocation {
+        /// Original opaque owner error, without an invented byte request.
+        source: std::collections::TryReserveError,
+        /// Original producer position.
+        locus: fsl_semantics::check::SourceUseLocus,
+    },
+    /// A producer size cannot be represented on this platform.
+    #[error("use-location size overflow at {locus:?}")]
+    UseLocationSizeOverflow {
+        /// Original producer position.
+        locus: fsl_semantics::check::SourceUseLocus,
+    },
+    /// Compiler-retained capture facts disagree with their exact owner.
+    #[error("inconsistent use-location capture at {locus:?}")]
+    UseLocationInvariant {
+        /// Original position, absent only when the requested root is missing.
+        locus: Option<fsl_semantics::check::SourceUseLocus>,
+    },
     /// A protocol reference is bound to a key that is not the key of a node
     /// the emitter writes (FR-218 stale target): a reference binds a key,
     /// never a name, and a name is never looked up again.
@@ -738,6 +788,14 @@ fn locate_output_limit(refusal: EmitRefusal, graph: &CheckedGraph) -> EmitRefusa
 }
 
 impl EmitRefusal {
+    /// The original caller ceiling reached by this emission operation.
+    pub fn limit(&self) -> Option<&fsl_foundation::diagnostic::LimitExceeded> {
+        match self {
+            Self::OutputLimit(limit) | Self::UseLocationLimit { limit, .. } => Some(limit),
+            _ => None,
+        }
+    }
+
     /// The catalog code (FR-010).
     pub fn code(&self) -> Code {
         match self {
@@ -755,6 +813,12 @@ impl EmitRefusal {
             Self::Abstraction(_) => Code::UnsupportedProjection,
             Self::StaleProtocolReference { .. } => Code::MissingDeclaration,
             Self::Cancelled { .. } => Code::Cancelled,
+            Self::UseLocationAllocation { .. }
+            | Self::UseLocationEntryAllocation { .. }
+            | Self::UseLocationKeyAllocation { .. }
+            | Self::UseLocationSizeOverflow { .. } => Code::ResourceExhausted,
+            Self::UseLocationInvariant { .. } => Code::RuntimeInvariant,
+            Self::UseLocationLimit { .. } => Code::StageLimitExceeded,
             Self::ProbabilisticModelNotEmitted { .. } | Self::TimedModelNotEmitted { .. } => {
                 Code::UnsupportedConstruct
             }
@@ -839,6 +903,12 @@ impl EmitRefusal {
             | Self::UnrecordedProtocolTerm { .. } => None,
             Self::ProtocolResultInvariant => None,
             Self::OutputLimit(limit) => Some(limit.kind().catalog_cause()),
+            Self::UseLocationLimit { limit, .. } => Some(limit.kind().catalog_cause()),
+            Self::UseLocationAllocation { .. }
+            | Self::UseLocationEntryAllocation { .. }
+            | Self::UseLocationKeyAllocation { .. } => Some("allocation-failed"),
+            Self::UseLocationSizeOverflow { .. } => Some("size-overflow"),
+            Self::UseLocationInvariant { .. } => None,
         }
     }
 }
@@ -4793,6 +4863,7 @@ fn checked_equality_term_data(
         dispatch_tables: Vec::new(),
         probabilistic_claims: Vec::new(),
         body_locations: Vec::new(),
+        use_locations: None,
     }))
 }
 
@@ -5072,7 +5143,9 @@ fn checked_term_data(
     nodes: &[CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
     source_keys: &SourceDeclarationKeys,
+    regions: &impl Fn(&Location) -> Option<SourceRegion>,
     meter: &mut OutputMeter,
+    use_budget: &mut impl use_locations::UseProducerBudget,
 ) -> Result<Option<filament_contract_model::CheckedTermDataV2>, EmitRefusal> {
     let mut term_data = checked_equality_term_data(
         graph,
@@ -5100,11 +5173,20 @@ fn checked_term_data(
         source_keys,
         meter,
     )?;
+    term_data.use_locations = Some(use_locations::checked_use_locations(
+        graph,
+        producer_node_ids,
+        source_map,
+        regions,
+        meter,
+        use_budget,
+    )?);
     Ok((!term_data.equality_decisions.is_empty()
         || !term_data.protocol_locations.is_empty()
         || !term_data.dispatch_tables.is_empty()
         || !term_data.probabilistic_claims.is_empty()
-        || !term_data.body_locations.is_empty())
+        || !term_data.body_locations.is_empty()
+        || term_data.use_locations.is_some())
     .then_some(term_data))
 }
 
@@ -6993,6 +7075,10 @@ fn replace_term_data_node(
         let CheckedBodyLocationOrigin::FunctionBody { function, .. } = &mut row.location.origin;
         fix(function);
     }
+    for row in data.use_locations.iter_mut().flatten() {
+        fix(&mut row.application);
+        fix(&mut row.root.declaration);
+    }
 }
 
 /// Replace producer-local temporary timed identities with their structural
@@ -7654,7 +7740,25 @@ pub fn emit_timed_models(
     let mut source_map = base.source_map().to_vec();
     let mut probe = NoopEmitProbe;
     read_index_segments(ids, &mut nodes, &mut source_map, &mut probe)?;
-    let mut checked_term_data = base.checked_term_data().cloned();
+    let use_cancel = Cancel::new();
+    let mut use_budget = UseEmissionBudget::new(limits, &use_cancel);
+    let mut checked_term_data = base
+        .checked_term_data()
+        .map(|data| {
+            Ok::<_, EmitRefusal>(filament_contract_model::CheckedTermDataV2 {
+                equality_decisions: data.equality_decisions.clone(),
+                protocol_locations: data.protocol_locations.clone(),
+                dispatch_tables: data.dispatch_tables.clone(),
+                probabilistic_claims: data.probabilistic_claims.clone(),
+                body_locations: data.body_locations.clone(),
+                use_locations: data
+                    .use_locations
+                    .as_deref()
+                    .map(|rows| use_budget.copy_use_rows(rows))
+                    .transpose()?,
+            })
+        })
+        .transpose()?;
     rekey_timed_model_nodes(ids, &mut nodes, &mut source_map, &mut checked_term_data)?;
     let inspection_source_map = inspection_source_map(ids, &source_map)?;
     write_index_segments(
@@ -7670,7 +7774,7 @@ pub fn emit_timed_models(
     let (requirement_rows, path_condition_frames, renumbered, synthetics) =
         value_validity_requirements::carry_rows(base, &mut nodes, &mut source_map)?;
     if let Some(data) = &mut checked_term_data {
-        value_validity_requirements::ordinals::relabel_term_data(&renumbered, &synthetics, data);
+        value_validity_requirements::ordinals::relabel_term_data(&renumbered, &synthetics, data)?;
     }
     let operand_rows = write_operand_slots(&mut nodes, limits)?;
     let semantic_graph = CheckedSemanticGraphV2 {
@@ -8251,6 +8355,7 @@ fn emit_package_nodes(
     mut retained_graph: Option<&mut AnalysisGraphCapture>,
     probe: &mut dyn EmitProbe,
 ) -> Result<(Emission, Vec<CheckedSemanticNodeV2>), EmitRefusal> {
+    let mut use_budget = UseEmissionBudget::new(limits, cancel);
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::PreLockGraphTemporal));
     let ids_table = StructuralIds::default();
     let ids = &ids_table;
@@ -8971,8 +9076,12 @@ fn emit_package_nodes(
         &nodes,
         &source_map,
         &source_keys,
+        &regions,
         &mut meter,
+        &mut use_budget,
     )?;
+    let (use_work, use_storage) = use_budget.consumed();
+    probe.use_location_spend(use_work, use_storage);
     if value_validity.renumbering.renumbers() {
         let mut row_ids = emitted_node_ids.clone();
         row_ids.extend(
@@ -8981,7 +9090,9 @@ fn emit_package_nodes(
                 .map(|(key, id)| (key.clone(), id.clone())),
         );
         if let Some(data) = &mut checked_term_data {
-            value_validity.renumbering.relabel_term_data(&row_ids, data);
+            value_validity
+                .renumbering
+                .relabel_term_data(&row_ids, data)?;
         }
         value_validity.renumbering.relabel_equality_rows(
             &row_ids,
@@ -12428,6 +12539,9 @@ pub(crate) mod body_locations;
 mod id_map;
 mod identity_rows;
 mod location_paths;
+mod use_budget;
+mod use_locations;
+use use_budget::{source_use_refusal, UseEmissionBudget};
 mod monitor_plan;
 pub(crate) mod protocol_locations;
 pub use monitor_plan::{declaration_less_function_id, emit_monitor_plan_over, MonitorPlanWire};

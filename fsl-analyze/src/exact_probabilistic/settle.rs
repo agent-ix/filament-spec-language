@@ -21,6 +21,14 @@ pub fn settle_product_refusal(
     subject: SubjectLimits<'_>,
 ) -> Result<ExactProbBuildRecord, ProductRefusal> {
     let issue = match refusal {
+        ProductRefusal::NotMarkovOutput(cause, output) => {
+            return Ok(settle_exact_prob_build_issue(
+                &ExactProbBuildIssue::NotMarkov(cause),
+                subject,
+            )
+            .with_backend_transition(output));
+        }
+        request @ ProductRefusal::ReferenceOutput(_) => return Err(request),
         request @ ProductRefusal::Admission(_) => return Err(request),
         request @ ProductRefusal::NotSimulated(
             NotSimulated::RequiresBound(_)

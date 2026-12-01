@@ -12,6 +12,7 @@
 
 use std::collections::{hash_map, BTreeMap, BTreeSet};
 
+use filament_contract_model::CheckedUseLocationSlot as UseSlot;
 use filament_exact::{NodeKey, PathSegment, Rational, ValueType};
 use fsl_forms::DeclaredClauseKind;
 use ix_trace_rs::implements;
@@ -154,7 +155,8 @@ impl Lowering<'_> {
             })
             .collect();
         let mut paths: Vec<Vec<PathSegment>> = Vec::with_capacity(claims.len());
-        let mut lowered: Vec<(Option<NodeKey>, Statement)> = Vec::with_capacity(claims.len());
+        let mut lowered: Vec<(Option<NodeKey>, Statement, ClaimUses)> =
+            Vec::with_capacity(claims.len());
         for claim in claims {
             let mut path = claim
                 .reads(&self.package_name, model, &reward_keys)
@@ -173,11 +175,11 @@ impl Lowering<'_> {
                     })
                     .and_then(|(_, unit)| unit.clone())
             });
-            let statement =
+            let (statement, uses) =
                 self.claim_statement(claim, over.as_ref(), scope, reward_unit.as_ref())?;
             statement.spell(&mut path);
             paths.push(path);
-            lowered.push((over, statement));
+            lowered.push((over, statement, uses));
         }
         let mut ranked: Vec<(usize, &CheckedProbabilisticClaim)> =
             claims.iter().enumerate().collect();
@@ -199,8 +201,14 @@ impl Lowering<'_> {
                 ordinal = 0;
             }
             previous = Some(path);
-            let key = self.probabilistic_claim(claim, &paths[index], ordinal)?;
-            let (over, statement) = lowered[index].clone();
+            let (key, claim_record) = self.probabilistic_claim(claim, &paths[index], ordinal)?;
+            let (over, statement, uses) = lowered[index].clone();
+            self.capture_owner(
+                claim_record,
+                uses.direct,
+                uses.formula,
+                &claim.declaration_location(),
+            )?;
             keys.push((index, (key, over, statement)));
         }
         keys.sort_by_key(|(index, _)| *index);
@@ -215,7 +223,7 @@ impl Lowering<'_> {
         claim: &CheckedProbabilisticClaim,
         operands: &[PathSegment],
         ordinal: u64,
-    ) -> Result<NodeKey, SemanticCheckRefusal> {
+    ) -> Result<(NodeKey, usize), SemanticCheckRefusal> {
         let at = claim.declaration_location();
         self.charge(1, &at)?;
         let mut path = Vec::with_capacity(operands.len() + 1);
@@ -245,8 +253,8 @@ impl Lowering<'_> {
                 return Err(stage_fault(&at, "probabilistic-claim-key-is-unheld"));
             }
         }
-        self.record(key.clone(), OccurrenceRole::Claim, at);
-        Ok(key)
+        let claim_record = self.selected_record(key.clone().into(), OccurrenceRole::Claim, &at)?;
+        Ok((key, claim_record))
     }
 }
 
@@ -366,6 +374,12 @@ struct StatementCx<'c> {
     reward_unit: Option<&'c NodeKey>,
 }
 
+#[derive(Clone, Default)]
+struct ClaimUses {
+    direct: Vec<(UseSlot, Option<usize>)>,
+    formula: Option<usize>,
+}
+
 /// The type of a bound's value (FSpec FR-640 "Exact-value positions").
 enum Threshold {
     Rational,
@@ -454,7 +468,7 @@ impl Lowering<'_> {
         over: Option<&NodeKey>,
         mut scope: Vec<Binder>,
         reward_unit: Option<&NodeKey>,
-    ) -> Result<Statement, SemanticCheckRefusal> {
+    ) -> Result<(Statement, ClaimUses), SemanticCheckRefusal> {
         let at = claim.declaration_location();
         let boolean = self.type_node(&ValueType::Boolean, &at)?;
         let trigger = match &claim.activation {
@@ -483,7 +497,8 @@ impl Lowering<'_> {
             at: &at,
             reward_unit,
         };
-        let form = self.form_statement(&cx)?;
+        let mut uses = ClaimUses::default();
+        let form = self.form_statement(&cx, &mut uses)?;
         let over = over.map_or_else(
             || Statement::Aggregate(Vec::new()),
             |over| Statement::Ref(over.clone()),
@@ -500,10 +515,14 @@ impl Lowering<'_> {
                 let guard = match guard {
                     Some(guard) => {
                         let mut binders = Binders::new(guard_slot_names, &scope);
-                        let term = self.expression(guard.root(), &mut binders)?;
-                        self.statement_ref(term, &cx)?
+                        let term = self.captured_expression(guard.root(), &mut binders)?;
+                        uses.direct.push((UseSlot::ActivationGuard, term.edge));
+                        self.statement_ref(term.term, &cx)?
                     }
-                    None => self.true_literal(&cx)?,
+                    None => {
+                        uses.direct.push((UseSlot::ActivationGuard, None));
+                        self.true_literal(&cx)?
+                    }
                 };
                 Statement::Aggregate(vec![
                     ("kind", Statement::Text("each".into())),
@@ -533,12 +552,15 @@ impl Lowering<'_> {
                 ])
             }
         };
-        Ok(Statement::Aggregate(vec![
-            ("form", form),
-            ("over", over),
-            ("activation", activation),
-            ("confidence", confidence),
-        ]))
+        Ok((
+            Statement::Aggregate(vec![
+                ("form", form),
+                ("over", over),
+                ("activation", activation),
+                ("confidence", confidence),
+            ]),
+            uses,
+        ))
     }
 
     /// The `value`/`literal` node of the Boolean constant `true`.
@@ -843,7 +865,11 @@ impl Lowering<'_> {
         Ok((statement, threshold))
     }
 
-    fn form_statement(&mut self, cx: &StatementCx<'_>) -> Result<Statement, SemanticCheckRefusal> {
+    fn form_statement(
+        &mut self,
+        cx: &StatementCx<'_>,
+        uses: &mut ClaimUses,
+    ) -> Result<Statement, SemanticCheckRefusal> {
         let kind = |name: &str| ("kind", Statement::Text(name.to_owned()));
         let reward = || {
             cx.reward_unit.map_or(Threshold::Rational, |unit| {
@@ -854,7 +880,8 @@ impl Lowering<'_> {
             ProbForm::Probability { bound, event } => {
                 let event = match event {
                     Event::Formula { formula, .. } => {
-                        let (root, nodes) = self.formula_statement(formula, cx)?;
+                        let (root, nodes, capture) = self.formula_statement(formula, cx)?;
+                        uses.formula = Some(capture);
                         Statement::Aggregate(vec![
                             kind("formula"),
                             ("formula", Statement::Formula { root, nodes }),
@@ -967,7 +994,7 @@ impl Lowering<'_> {
         &mut self,
         formula: &CheckedTemporalFormula,
         cx: &StatementCx<'_>,
-    ) -> Result<(NodeKey, Vec<NodeKey>), SemanticCheckRefusal> {
+    ) -> Result<(NodeKey, Vec<NodeKey>, usize), SemanticCheckRefusal> {
         let conditions: BTreeMap<usize, FormulaCondition<'_>> = formula
             .conditions()
             .iter()
@@ -986,7 +1013,7 @@ impl Lowering<'_> {
             .collect::<Result<_, SemanticCheckRefusal>>()?;
         let aggregates = BTreeMap::new();
         let at = cx.at.clone();
-        self.temporal_formula_nodes(
+        self.captured_temporal_formula_nodes(
             &FormulaInput {
                 formula: formula.formula(),
                 node_site: &|_| at.clone(),
