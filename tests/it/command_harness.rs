@@ -49,6 +49,21 @@ pub(crate) fn compile(directory: &Path) -> Output {
     compile_file(&directory.join("compile.json"))
 }
 
+/// `command::compile_with_overrides` over `<directory>/compile.json`.
+pub(crate) fn compile_with_overrides(
+    directory: &Path,
+    overrides: &command::RequestOverrides<'_>,
+) -> Output {
+    match command::compile_with_overrides(&directory.join("compile.json"), overrides) {
+        Ok(bytes) => Output {
+            status: Status(0),
+            stdout: bytes,
+            stderr: Vec::new(),
+        },
+        Err(error) => refusal(&error, true),
+    }
+}
+
 /// `command::compile` over the request file at `path`.
 pub(crate) fn compile_file(path: &Path) -> Output {
     match command::compile(path) {
