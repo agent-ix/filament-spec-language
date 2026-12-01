@@ -1092,10 +1092,17 @@ fn finite_layout_fallback_states_coalesce_by_exact_canonical_identity() {
         .filter(|(state, _)| state.state().extents.is_empty())
         .map(|(_, key)| key)
         .collect();
-    assert_eq!(outside.len(), 2, "both linked states lie outside the layout");
+    assert_eq!(
+        outside.len(),
+        2,
+        "both linked states lie outside the layout"
+    );
     assert_eq!(inside.len(), 1, "the unlinked state lies inside the layout");
     assert_eq!(outside[0], outside[1], "duplicate extents have equal keys");
-    assert_ne!(outside[0], inside[0], "extents produce a distinct exact key");
+    assert_ne!(
+        outside[0], inside[0],
+        "extents produce a distinct exact key"
+    );
 
     for state in &states {
         assert_eq!(
@@ -1111,7 +1118,10 @@ fn finite_layout_fallback_states_coalesce_by_exact_canonical_identity() {
             .expect("the system recognizes the fallback snapshot")
             .expect("canonical bytes restore the state with extents");
         assert_eq!(
-            system.state_key(&restored, Default::default()).expect("key").0,
+            system
+                .state_key(&restored, Default::default())
+                .expect("key")
+                .0,
             system.state_key(state, Default::default()).expect("key").0,
         );
     }
