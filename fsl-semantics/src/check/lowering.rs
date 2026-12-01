@@ -5172,7 +5172,7 @@ impl<'a> Lowering<'a> {
                     let target = self.type_node(node.value_type(), node.location())?;
                     if binder_type != NodeRef::from(target.clone()) {
                         return self
-                            .typed_application(
+                            .captured_typed_application(
                                 node.location(),
                                 target.clone(),
                                 Operator::Convert,
@@ -5184,6 +5184,7 @@ impl<'a> Lowering<'a> {
                                     ..plain("filament.op.reference.upcast")
                                 },
                                 vec![MemberTerm::reference_node(key)],
+                                Vec::new(),
                             )
                             .map(LowerStep::Lowered);
                     }
