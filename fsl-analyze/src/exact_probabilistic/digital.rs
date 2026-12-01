@@ -5126,6 +5126,19 @@ impl<'c> Builder<'_, '_, 'c> {
         enabled.retain(|action| self.given(&action.identity.operation).is_none());
         let mut planned = Vec::new();
         self.running_delays(at, state, local, &mut planned)?;
+        // A window measure under a workload: an enabled free identity fires at
+        // a finite delay the scheduler picks (past the window if it likes), so
+        // the run never idles forever with it enabled. Entering the idle tail
+        // there would leave the position's own weight unread and misread the
+        // window as total weight 0 (QSL-3683 F2, FR-204-AC-43).
+        if matches!(self.form, Form::Window(_)) && !enabled.is_empty() {
+            planned.retain(|edge| {
+                !matches!(
+                    edge.choice,
+                    ProductAction::EnterIdleDelay | ProductAction::EnterIdleTail
+                )
+            });
+        }
         let mut operations: BTreeMap<String, (Rational, u64)> = BTreeMap::new();
         for action in &enabled {
             let operation = action.identity.operation.clone();

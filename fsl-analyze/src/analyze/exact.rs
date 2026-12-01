@@ -884,8 +884,11 @@ fn run_timed(
             ..
         }
     );
+    // QSL-3683 F2: a workload over free delays only is decided (the scheduler
+    // picks the delay, FR-204-AC-43); mixed given and free delays stay pending.
     let free_under_workload = matches!(claim.scheduler, ProbScheduler::Workload(_))
-        && !crate::exact_probabilistic::every_delay_given(&system, claim);
+        && !crate::exact_probabilistic::every_delay_given(&system, claim)
+        && !crate::exact_probabilistic::every_delay_free(&system, claim);
     let free_timed_steps =
         timed_steps_each && !crate::exact_probabilistic::every_delay_given(&system, claim);
     if window && (region || free_under_workload || free_timed_steps) {
