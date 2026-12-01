@@ -317,7 +317,7 @@ pub struct AnalyzeInput {
     /// The run's deadline in milliseconds.
     pub deadline_ms: Option<u64>,
     /// Which proofs settle `proved` (FR-1052).
-    pub certification: CertificationPolicy,
+    pub certification_override: Option<CertificationPolicy>,
     /// The optional request-supplied integer-division law.
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
 }
@@ -374,7 +374,7 @@ struct PackageSelection {
     memory: Vec<fsl_eval::simulation::protocol::MemorySelection>,
     items: Option<Vec<ItemSelection>>,
     deadline_ms: Option<u64>,
-    certification: CertificationPolicy,
+    certification_override: Option<CertificationPolicy>,
 }
 
 /// FR-531 "Denial is its own typed refusal": a denied identity join names the
@@ -451,7 +451,7 @@ fn run_package(
         memory,
         items,
         deadline_ms,
-        certification,
+        certification_override,
     } = selection;
     let AdmittedHandoff {
         package: admitted,
@@ -510,7 +510,10 @@ fn run_package(
         engines: &engines,
         limits,
         budget,
-        certification,
+        certification: certification_from_profile_selections(
+            certification_override,
+            &admitted.lock().profile_selections,
+        ),
     };
     let mut settled = with_deadline(cancel, deadline_ms, || {
         settle_package_run(run, negotiate, cancel).map_err(Box::new)
@@ -936,7 +939,7 @@ fn read<'d>(
         cause => cause,
     })?;
     validate_items(request.items.as_deref())?;
-    let certification = read_certification(request.require_certified.take())?;
+    let certification = read_certification_override(request.require_certified.take())?;
     if let Some(package) = &request.package {
         let (admitted, mut intake) =
             admit_package(directory, dependent_bytes, &request, package, caller)?;
@@ -948,7 +951,7 @@ fn read<'d>(
             memory,
             items: request.items,
             deadline_ms: request.deadline_ms,
-            certification,
+            certification_override: certification,
         })));
     }
     let integer_division = request_integer_division(request.integer_division.take())?;
@@ -1000,7 +1003,7 @@ fn read<'d>(
             items: request.items,
             limits,
             deadline_ms: request.deadline_ms,
-            certification,
+            certification_override: certification,
             integer_division,
         }),
         intake,
@@ -1010,13 +1013,115 @@ fn read<'d>(
 /// FR-620 "Reading": `require_certified` selects the certification policy.
 #[implements("FR-1052-AC-7")]
 pub(super) fn read_certification(member: Option<serde_json::Value>) -> Result<CertificationPolicy> {
+    Ok(read_certification_override(member)?.unwrap_or(CertificationPolicy::AdmitAny))
+}
+
+/// FR-1052: retain whether the request explicitly selected a certification
+/// policy so an assurance profile can supply the absent-member default.
+pub(super) fn read_certification_override(
+    member: Option<serde_json::Value>,
+) -> Result<Option<CertificationPolicy>> {
     match member {
-        None | Some(serde_json::Value::Bool(false)) => Ok(CertificationPolicy::AdmitAny),
-        Some(serde_json::Value::Bool(true)) => Ok(CertificationPolicy::RequireCertified),
+        None => Ok(None),
+        Some(serde_json::Value::Bool(false)) => Ok(Some(CertificationPolicy::AdmitAny)),
+        Some(serde_json::Value::Bool(true)) => Ok(Some(CertificationPolicy::RequireCertified)),
         Some(_) => Err(invalid(
             "require_certified",
             "require_certified must be a boolean",
         )),
+    }
+}
+
+/// The explicit request policy wins; otherwise the checked assurance role
+/// chooses the default.
+#[implements("FR-1052-AC-17")]
+pub(super) fn certification_from_profile_selections(
+    requested: Option<CertificationPolicy>,
+    selections: &[filament_contract_model::CheckedSelection],
+) -> CertificationPolicy {
+    certification_for_profile(
+        requested,
+        selections.iter().any(|selection| {
+            selection.role == filament_contract_model::CheckedSelectionRole::AssuranceProfile
+                && selection.definition.authority.as_ref() == "agent-ix"
+                && selection.definition.identity.as_ref()
+                    == fsl_semantics::check::AssuranceProfile::Certified.identity()
+        }),
+    )
+}
+
+/// Apply the request override or derive its default from the checked source.
+pub(super) fn certification_for_profile(
+    requested: Option<CertificationPolicy>,
+    profile_selected: bool,
+) -> CertificationPolicy {
+    requested.unwrap_or(if profile_selected {
+        CertificationPolicy::RequireCertified
+    } else {
+        CertificationPolicy::AdmitAny
+    })
+}
+
+#[cfg(test)]
+mod assurance_profile_policy_tests {
+    use super::{certification_for_profile, certification_from_profile_selections};
+    use filament_contract_model::{CheckedArtifactRef, CheckedSelection, CheckedSelectionRole};
+    use fsl_replay::CertificationPolicy;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("TC-3240", "FR-1052-AC-17")]
+    fn profile_default_respects_explicit_overrides_and_exact_lock_identity() {
+        let selected = CheckedSelection {
+            role: CheckedSelectionRole::AssuranceProfile,
+            definition: CheckedArtifactRef {
+                authority: "agent-ix".into(),
+                identity: "filament.assurance.certified/v1".into(),
+            },
+        };
+        let other_authority = CheckedSelection {
+            definition: CheckedArtifactRef {
+                authority: "other".into(),
+                identity: "filament.assurance.certified/v1".into(),
+            },
+            ..selected.clone()
+        };
+        let other_identity = CheckedSelection {
+            definition: CheckedArtifactRef {
+                authority: "agent-ix".into(),
+                identity: "filament.assurance.other/v1".into(),
+            },
+            ..selected.clone()
+        };
+
+        assert_eq!(
+            certification_from_profile_selections(None, std::slice::from_ref(&selected)),
+            CertificationPolicy::RequireCertified
+        );
+        assert_eq!(
+            certification_from_profile_selections(
+                Some(CertificationPolicy::AdmitAny),
+                std::slice::from_ref(&selected)
+            ),
+            CertificationPolicy::AdmitAny
+        );
+        assert_eq!(
+            certification_from_profile_selections(
+                Some(CertificationPolicy::RequireCertified),
+                std::slice::from_ref(&selected)
+            ),
+            CertificationPolicy::RequireCertified
+        );
+        for non_profile in [&other_authority, &other_identity] {
+            assert_eq!(
+                certification_from_profile_selections(None, std::slice::from_ref(non_profile)),
+                CertificationPolicy::AdmitAny
+            );
+        }
+        assert_eq!(
+            certification_for_profile(None, false),
+            CertificationPolicy::AdmitAny
+        );
     }
 }
 
@@ -1182,7 +1287,7 @@ fn run_input(
         items,
         limits,
         deadline_ms,
-        certification,
+        certification_override,
         integer_division,
     } = input;
     let routed = RoutedItems {
@@ -1192,7 +1297,7 @@ fn run_input(
         items,
         limits,
         deadline_ms,
-        certification,
+        certification: certification_override,
     };
     let sources = std::slice::from_ref(&source);
     check_sources(
@@ -1245,7 +1350,7 @@ pub(super) struct RoutedItems {
     /// The run's deadline in milliseconds.
     pub deadline_ms: Option<u64>,
     /// Which proofs settle `proved` (FR-1052).
-    pub certification: CertificationPolicy,
+    pub certification: Option<CertificationPolicy>,
 }
 
 /// The FR-620 settlement of `routed` over the compiled `package`: each item
@@ -1324,7 +1429,10 @@ pub(super) fn settle_items<'u>(
         items: resolved,
         engines: settle.engines,
         limits: routed.limits,
-        certification: routed.certification,
+        certification: certification_for_profile(
+            routed.certification,
+            package.graph().assurance_profile_selected(),
+        ),
     };
     let mut settled = with_deadline(settle.cancel, routed.deadline_ms, || {
         settle_run(run, settle.negotiate, settle.cancel)

@@ -1389,27 +1389,9 @@ fn find_literal_type(
     nodes: &BTreeMap<CheckedNodeId, &CheckedSemanticNodeV2>,
     kind: &str,
 ) -> Option<CheckedNodeId> {
-    fn visit(value: &CheckedTerm, kind: &str) -> Option<CheckedNodeId> {
-        match value {
-            CheckedTerm::Literal {
-                type_id,
-                value_kind,
-                ..
-            } if value_kind.as_wire() == kind => Some(type_id.clone()),
-            CheckedTerm::Aggregate { members, .. } => {
-                members.iter().find_map(|child| visit(child, kind))
-            }
-            CheckedTerm::Binding { value, .. } => visit(value, kind),
-            CheckedTerm::Application { arguments, .. } => {
-                arguments.iter().find_map(|child| visit(child, kind))
-            }
-            CheckedTerm::ExtensionForm { clauses, .. } => {
-                clauses.iter().find_map(|child| visit(child, kind))
-            }
-            _ => None,
-        }
-    }
-    nodes.values().find_map(|node| visit(&node.body, kind))
+    nodes
+        .values()
+        .find_map(|node| crate::term_scan::first_literal_type(&node.body, kind))
 }
 
 #[cfg(test)]

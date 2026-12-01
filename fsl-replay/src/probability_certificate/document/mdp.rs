@@ -1248,7 +1248,7 @@ fn check_with_context(
         // only accumulates, and the work the named attempt spent stays
         // charged. The reward route captures no model states, so nothing else
         // is charged twice.
-        found = None;
+        drop(found.take());
         cx.storage = before_named;
         match subject(system, claims, item, &mut cx, captured.as_ref()) {
             Ok(whole) => {

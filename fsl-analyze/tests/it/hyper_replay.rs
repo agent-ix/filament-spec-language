@@ -37,6 +37,7 @@ use crate::hyper_world::{
 };
 
 mod certificate_boundary_cases;
+mod false_claim;
 
 /// The counterexample of `world`'s run.
 fn refuted(world: &World) -> HyperCounterexample {

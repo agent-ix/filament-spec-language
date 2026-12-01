@@ -2,13 +2,13 @@
 //! FR-202 finite event-position witness replay, independent of solver products.
 
 use super::*;
-use fsl_eval::automaton::{
-    AutomatonError, BoundedState, QualifiedBoundedError, QualifiedBoundedMonitor, StateId,
+use crate::probability_certificate::bounded_monitor::{
+    BoundedMonitor, Handle, MonitorError, Verdict,
 };
 use fsl_semantics::check::Event;
 use ix_trace_rs::implements;
 
-#[implements("FR-203-AC-32")]
+#[implements("FR-203-AC-32", "FR-1051-AC-25")]
 pub(super) fn replay(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -65,7 +65,7 @@ pub(super) fn replay(
         return Err(ProbabilityWitnessError::Refused);
     }
     let context = probabilistic_formula_monitor_context(claim, reference)?;
-    let mut monitor = QualifiedBoundedMonitor::new(
+    let mut monitor = BoundedMonitor::new(
         &formula.formula().evaluator_view(),
         &context,
         limits.model.max_automaton_states,
@@ -91,7 +91,7 @@ pub(super) fn replay(
     let root = monitor
         .start(observes(system, predicate, reference, initial, cancel)?)
         .map_err(monitor_error)?;
-    let key_of = |state: &ModelSimState, control: StateId, monitor: &QualifiedBoundedMonitor| {
+    let key_of = |state: &ModelSimState, control: Handle, monitor: &BoundedMonitor| {
         let (bytes, _) = system
             .state_key(
                 state,
@@ -143,7 +143,7 @@ pub(super) fn replay(
             admit_state(&key, &mut seen, &mut storage, limits)?;
             if !matches!(
                 monitor.state(control).map_err(monitor_error)?,
-                BoundedState::Open { .. }
+                Verdict::Open { .. }
             ) {
                 return Ok(ProbabilityWitnessReplay::Parity);
             }
@@ -188,7 +188,7 @@ pub(super) fn replay(
         }
         admit_state(&key, &mut seen, &mut storage, limits)?;
         let mut verdict = monitor.state(control).map_err(monitor_error)?;
-        if matches!(verdict, BoundedState::Open { .. }) {
+        if matches!(verdict, Verdict::Open { .. }) {
             let mut issue = None;
             let distributions =
                 model_distributions(system, &state, workload, cancel, &mut |failure| {
@@ -206,7 +206,7 @@ pub(super) fn replay(
         }
         if !matches!(
             (bound, verdict),
-            (Bound::AtMost(_), BoundedState::Accept) | (Bound::AtLeast(_), BoundedState::Reject)
+            (Bound::AtMost(_), Verdict::Accept) | (Bound::AtLeast(_), Verdict::Reject)
         ) {
             return Ok(ProbabilityWitnessReplay::Parity);
         }
@@ -355,18 +355,14 @@ pub(super) fn document_error(error: ProbabilityDocumentError) -> ProbabilityWitn
     error.into()
 }
 
-pub(super) fn monitor_error(error: QualifiedBoundedError) -> ProbabilityWitnessError {
+pub(super) fn monitor_error(error: MonitorError) -> ProbabilityWitnessError {
     match error {
-        QualifiedBoundedError::Translation(_) => {
-            ExactProbabilityGraphError::UnsupportedClaimForm.into()
-        }
-        QualifiedBoundedError::Automaton(AutomatonError::StateLimit { limit }) => {
-            ProbabilityWitnessError::Limit {
-                limit: ModelCheckLimit::ExactProbMaxAutomatonStates,
-                value: limit,
-            }
-        }
-        QualifiedBoundedError::Automaton(_) | QualifiedBoundedError::Key(_) => {
+        MonitorError::Unsupported => ExactProbabilityGraphError::UnsupportedClaimForm.into(),
+        MonitorError::StateLimit { limit } => ProbabilityWitnessError::Limit {
+            limit: ModelCheckLimit::ExactProbMaxAutomatonStates,
+            value: limit,
+        },
+        MonitorError::UnknownState | MonitorError::Key => {
             ExactProbabilityGraphError::ExpansionRefused.into()
         }
     }

@@ -3,9 +3,9 @@
 
 use filament_checked::key::DeclarationKey;
 use filament_contract_model::{
-    BoundDirection, CheckedNodeId, CheckedOccurrenceRole, ProbabilisticActivation,
-    ProbabilisticBound, ProbabilisticClaimForm, ProbabilisticExact, ProbabilisticMeasure,
-    ProbabilisticReachTarget, ProbabilisticScheduler,
+    BoundDirection, CheckedNodeId, CheckedOccurrenceRole, CheckedSelectionRole,
+    ProbabilisticActivation, ProbabilisticBound, ProbabilisticClaimForm, ProbabilisticEvent,
+    ProbabilisticExact, ProbabilisticMeasure, ProbabilisticReachTarget, ProbabilisticScheduler,
 };
 use filament_exact::{Integer, NodeKey, Rational, ValueType};
 use filament_semantic_value::fairness::{
@@ -14,8 +14,11 @@ use filament_semantic_value::fairness::{
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_semantics::check::{
-    Bound, PackageProbabilityClaimBody, PackageProbabilityClaimForm, ProbScheduler, TemporalProfile,
+    Bound, CheckedInterval, CheckedPredicate, CheckedTemporalFormula, PackageFormulaNode,
+    PackageProbabilityClaimBody, PackageProbabilityClaimForm, ProbScheduler, TemporalProfile,
+    UnaryTemporal,
 };
+use std::collections::BTreeMap;
 
 use crate::bare_slot::BareSelectionFailure;
 use crate::bare_term::{fault, walk_failure, BareClauseRefusal};
@@ -23,9 +26,133 @@ use crate::protocol_selection::SlotSelectionFailure;
 use crate::protocol_view::{group_member, text};
 use crate::reader_protocol_projection::{BareWalker, UnsupportedView};
 use crate::{BarePackage, BareStatePredicate, CheckedTimedModel};
-use ix_trace_rs::implements;
+use ix_trace_rs::{implements, string_edge};
 
 impl BarePackage<'_> {
+    /// Project closed step F/G syntax and package predicate handles, without
+    /// running a monitor or reconstructing a source expression body.
+    #[implements("FR-940-AC-39", "FR-940-AC-58")]
+    fn bounded_probability_formula(
+        &self,
+        claim: &OccurrenceKey,
+        root: &CheckedNodeId,
+        row: &filament_contract_model::ClaimNameRow,
+    ) -> Result<(CheckedTemporalFormula, u64), BareClauseRefusal> {
+        use crate::checked_views::{formula_graph_with_predicates, FormulaOperation};
+        use filament_semantic_value::bound::TemporalUpper;
+        let pending = |fact| BareClauseRefusal::Pending {
+            fact,
+            node: root.clone(),
+        };
+        // The probabilistic read names a structural key; the formula view
+        // walks the document-held IDs of the admitted graph.
+        let root_key = self
+            .node_key(root)
+            .ok_or_else(|| pending("probabilistic-bounded-formula"))?;
+        let root_node = self
+            .node_by_key(&root_key)?
+            .ok_or_else(|| pending("probabilistic-bounded-formula"))?;
+        let (uses, leaves) = formula_graph_with_predicates(self.package(), &root_node.node_id)
+            .map_err(|_| pending("probabilistic-bounded-formula"))?;
+        let [leaf] = leaves.as_slice() else {
+            return Err(pending("probabilistic-bounded-formula"));
+        };
+        let predicate = self
+            .node_key(leaf)
+            .ok_or_else(|| pending("probabilistic-bounded-formula"))?;
+        if self.reads_a_clock_predicate(claim, std::slice::from_ref(&predicate))? {
+            return Err(pending("probabilistic-clock-predicate"));
+        }
+        let declaration_index = self.probability_declaration_index(claim)?;
+        let projected =
+            self.project_probability_predicate_at(claim, &predicate, declaration_index)?;
+        let mut nodes = Vec::with_capacity(uses.len());
+        let mut conditions = BTreeMap::new();
+        for (index, entry) in uses.iter().enumerate() {
+            let node = match entry.kind() {
+                Some(FormulaOperation::Holds)
+                    if entry.operands.is_empty() && index + 1 == uses.len() =>
+                {
+                    conditions.insert(
+                        index,
+                        CheckedPredicate::of_package(
+                            claim.clone(),
+                            predicate.clone(),
+                            projected.projection().frame_slots(),
+                        ),
+                    );
+                    PackageFormulaNode::Holds {
+                        span: fsl_foundation::Span {
+                            start: usize::try_from(row.declaration_region.start)
+                                .map_err(|_| pending("probabilistic-formula-source"))?,
+                            end: usize::try_from(row.declaration_region.end)
+                                .map_err(|_| pending("probabilistic-formula-source"))?,
+                        },
+                    }
+                }
+                Some(kind @ (FormulaOperation::Eventually | FormulaOperation::Always))
+                    if entry.operands.as_slice() == [index + 1] =>
+                {
+                    let interval = entry
+                        .interval
+                        .as_ref()
+                        .and_then(crate::bare_term::checked_interval)
+                        .ok_or_else(|| pending("probabilistic-bounded-formula"))?;
+                    if !matches!(&interval, CheckedInterval::Steps(steps) if matches!(steps.upper(), TemporalUpper::Finite(_)))
+                    {
+                        return Err(pending("probabilistic-bounded-formula"));
+                    }
+                    PackageFormulaNode::Unary {
+                        operator: if kind == FormulaOperation::Eventually {
+                            UnaryTemporal::Eventually
+                        } else {
+                            UnaryTemporal::Always
+                        },
+                        interval: Some(interval),
+                        operand: index + 1,
+                    }
+                }
+                _ => return Err(pending("probabilistic-bounded-formula")),
+            };
+            nodes.push(node);
+        }
+        CheckedTemporalFormula::of_package_form(claim, &nodes, conditions)
+            .map_err(|_| pending("probabilistic-bounded-formula"))
+    }
+
+    #[implements("FR-940-AC-39", "FR-940-AC-58")]
+    #[string_edge]
+    fn bounded_probability_profile(
+        &self,
+        node: &CheckedNodeId,
+    ) -> Result<DefinitionRef, BareClauseRefusal> {
+        let pending = || BareClauseRefusal::Pending {
+            fact: "probabilistic-bounded-profile",
+            node: node.clone(),
+        };
+        let mut profiles = self
+            .package()
+            .lock()
+            .profile_selections
+            .iter()
+            .filter(|row| row.role == CheckedSelectionRole::TemporalProfile);
+        let Some(profile) = profiles.next() else {
+            return Err(pending());
+        };
+        if profiles.next().is_some()
+            || profile.definition.authority.as_ref() != "agent-ix"
+            || profile.definition.identity.as_ref()
+                != TemporalProfile::EventPositionFalseExtension.identity()
+        {
+            return Err(pending());
+        }
+        DefinitionRef::new(
+            profile.definition.authority.as_ref(),
+            profile.definition.identity.as_ref(),
+        )
+        .map_err(|_| pending())
+    }
+
     fn probability_claim_read(
         &self,
         claim: &OccurrenceKey,
@@ -61,7 +188,7 @@ impl BarePackage<'_> {
         Ok((node, read, row))
     }
 
-    /// Read one exact `eventually` or `expected elapsed` claim with an origin
+    /// Read a bounded F/G, exact `eventually` or `expected elapsed` claim with an origin
     /// activation and an admitted scheduler. Unsupported probability forms remain typed
     /// pending selections; this never reconstructs a source checked body.
     ///
@@ -69,7 +196,7 @@ impl BarePackage<'_> {
     ///
     /// A selection fault for inconsistent admitted facts, or a pending fact
     /// for a probability form outside this package projection.
-    #[implements("FR-940-AC-39")]
+    #[implements("FR-940-AC-39", "FR-940-AC-58")]
     pub fn probability_claim_form(
         &self,
         claim: &OccurrenceKey,
@@ -82,7 +209,15 @@ impl BarePackage<'_> {
             fact,
             node: node.node_id.clone(),
         };
+        let mut bounded_formula = None;
         let (predicate, bound, mean_time, elapsed_quantile) = match &read.form {
+            ProbabilisticClaimForm::Probability {
+                event: ProbabilisticEvent::Formula(root),
+                bound,
+            } => {
+                bounded_formula = Some(self.bounded_probability_formula(claim, root, row)?);
+                (root, bound, false, None)
+            }
             ProbabilisticClaimForm::Reach {
                 target: ProbabilisticReachTarget::Eventually(predicate),
                 bound,
@@ -188,9 +323,13 @@ impl BarePackage<'_> {
         // interval-less exact eventuality to infinite-trace semantics;
         // FR-407 refuses its use under a bounded profile before admission.
         // No unrelated package profile selection supplies this fact.
-        let definition = TemporalProfile::InfiniteTrace.definition();
-        let profile = DefinitionRef::new(definition.authority, definition.identity)
-            .map_err(|_| malformed())?;
+        let profile = if bounded_formula.is_some() {
+            self.bounded_probability_profile(&node.node_id)?
+        } else {
+            let definition = TemporalProfile::InfiniteTrace.definition();
+            DefinitionRef::new(definition.authority, definition.identity)
+                .map_err(|_| malformed())?
+        };
         let subject = self.node_key(&read.subject).ok_or_else(malformed)?;
         let subject = self
             .model_selections()
@@ -244,53 +383,62 @@ impl BarePackage<'_> {
             BoundDirection::AtMost => Bound::AtMost(rational),
         };
         let declaration_index = self.probability_declaration_index(claim)?;
-        let projected =
-            self.project_probability_predicate_at(claim, &predicate, declaration_index)?;
-        let form = if let Some((level, from, within)) = elapsed_quantile {
-            let q = Rational::new(
-                level.numerator.parse().map_err(|_| malformed())?,
-                level.denominator.parse().map_err(|_| malformed())?,
-            )
-            .map_err(|_| malformed())?;
-            let within = self
-                .elapsed_bound(
-                    &read.subject,
-                    &ProbabilisticBound {
-                        direction: BoundDirection::AtMost,
-                        value: within.clone(),
-                    },
-                )
-                .filter(|(_, unit)| time_unit.as_ref() == Some(unit))
-                .map(|(value, _)| value)
-                .ok_or_else(|| pending("probabilistic-exact-eventual-form"))?;
-            let from = self.node_key(from).ok_or_else(malformed)?;
-            let projected_from =
-                self.project_probability_predicate_at(claim, &from, declaration_index)?;
-            PackageProbabilityClaimBody::ElapsedQuantile {
-                q,
-                from,
-                from_slots: projected_from.projection().frame_slots(),
-                until: predicate,
-                until_slots: projected.projection().frame_slots(),
-                span: fsl_foundation::Span {
-                    start: usize::try_from(row.declaration_region.start)
-                        .map_err(|_| malformed())?,
-                    end: usize::try_from(row.declaration_region.end).map_err(|_| malformed())?,
-                },
-                within,
-                threshold: Box::new(bound),
-            }
-        } else if mean_time {
-            PackageProbabilityClaimBody::MeanTime {
-                until: predicate,
-                slots: projected.projection().frame_slots(),
+        let form = if let Some((formula, horizon)) = bounded_formula {
+            PackageProbabilityClaimBody::Formula {
+                formula,
+                horizon,
                 bound,
             }
         } else {
-            PackageProbabilityClaimBody::Eventually {
-                predicate,
-                slots: projected.projection().frame_slots(),
-                bound,
+            let projected =
+                self.project_probability_predicate_at(claim, &predicate, declaration_index)?;
+            if let Some((level, from, within)) = elapsed_quantile {
+                let q = Rational::new(
+                    level.numerator.parse().map_err(|_| malformed())?,
+                    level.denominator.parse().map_err(|_| malformed())?,
+                )
+                .map_err(|_| malformed())?;
+                let within = self
+                    .elapsed_bound(
+                        &read.subject,
+                        &ProbabilisticBound {
+                            direction: BoundDirection::AtMost,
+                            value: within.clone(),
+                        },
+                    )
+                    .filter(|(_, unit)| time_unit.as_ref() == Some(unit))
+                    .map(|(value, _)| value)
+                    .ok_or_else(|| pending("probabilistic-exact-eventual-form"))?;
+                let from = self.node_key(from).ok_or_else(malformed)?;
+                let projected_from =
+                    self.project_probability_predicate_at(claim, &from, declaration_index)?;
+                PackageProbabilityClaimBody::ElapsedQuantile {
+                    q,
+                    from,
+                    from_slots: projected_from.projection().frame_slots(),
+                    until: predicate,
+                    until_slots: projected.projection().frame_slots(),
+                    span: fsl_foundation::Span {
+                        start: usize::try_from(row.declaration_region.start)
+                            .map_err(|_| malformed())?,
+                        end: usize::try_from(row.declaration_region.end)
+                            .map_err(|_| malformed())?,
+                    },
+                    within,
+                    threshold: Box::new(bound),
+                }
+            } else if mean_time {
+                PackageProbabilityClaimBody::MeanTime {
+                    until: predicate,
+                    slots: projected.projection().frame_slots(),
+                    bound,
+                }
+            } else {
+                PackageProbabilityClaimBody::Eventually {
+                    predicate,
+                    slots: projected.projection().frame_slots(),
+                    bound,
+                }
             }
         };
         Ok(PackageProbabilityClaimForm {
@@ -451,7 +599,7 @@ impl BarePackage<'_> {
     }
 
     /// Project one predicate node of a supported exact package claim.
-    #[implements("FR-940-AC-39")]
+    #[implements("FR-940-AC-39", "FR-940-AC-58")]
     pub fn project_probability_predicate_node(
         &self,
         claim: &OccurrenceKey,
@@ -464,6 +612,7 @@ impl BarePackage<'_> {
         )
     }
 
+    #[implements("FR-940-AC-39", "FR-940-AC-58")]
     fn project_probability_predicate_at(
         &self,
         claim: &OccurrenceKey,
@@ -495,7 +644,8 @@ impl BarePackage<'_> {
             self.exact_type_projections(),
             self.dependency_views(),
         )
-        .map_err(SlotSelectionFailure::Fault)?;
+        .map_err(SlotSelectionFailure::Fault)?
+        .with_populations(self);
         let projection = walker
             .project_term(
                 predicate,

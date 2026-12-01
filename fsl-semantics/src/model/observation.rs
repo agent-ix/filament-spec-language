@@ -1840,7 +1840,7 @@ fn structure_identity<'t>(
                 }
                 RawForm::Record(record) => {
                     let mut fields: Vec<_> = record.fields().collect();
-                    fields.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+                    fields.sort_unstable_by_key(|(left, _)| *left);
                     let names: Vec<String> = std::iter::once(record.type_identity().to_owned())
                         .chain(std::iter::once(record.has_extra_member().to_string()))
                         .chain(fields.iter().map(|(name, _)| (*name).to_owned()))

@@ -846,7 +846,7 @@ pub fn evaluate_activation_guard(
 #[implements("FR-1000-AC-5")]
 pub(crate) fn evaluate_activation_guard_with_reference_bindings(
     package: &CheckedPackage,
-    guard: &(impl fsl_semantics::check::StatePredicate + ?Sized),
+    guard: &(impl fsl_semantics::source::StatePredicate + ?Sized),
     current: &ObjectEnvironment,
     bound: filament_exact::ObjectReference,
     reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
@@ -1045,7 +1045,7 @@ pub fn evaluate_capture(
 #[implements("FR-1000-AC-5")]
 pub(crate) fn evaluate_capture_with_reference_bindings(
     package: &CheckedPackage,
-    capture: &(impl fsl_semantics::check::StatePredicate + ?Sized),
+    capture: &(impl fsl_semantics::source::StatePredicate + ?Sized),
     current: &ObjectEnvironment,
     bindings: Vec<Value>,
     absent: Option<(Vec<usize>, String)>,
@@ -1101,7 +1101,7 @@ pub fn evaluate_activation_guard_at_absent_key(
 /// FR-1000 literal decisions.
 pub(crate) fn evaluate_activation_guard_at_absent_key_with_reference_bindings(
     package: &CheckedPackage,
-    guard: &(impl fsl_semantics::check::StatePredicate + ?Sized),
+    guard: &(impl fsl_semantics::source::StatePredicate + ?Sized),
     current: &ObjectEnvironment,
     key: filament_exact::ObjectReference,
     binding: String,
@@ -1653,7 +1653,7 @@ pub fn expression_locus(
                 && graph
                     .semantic_graph()
                     .node(node.clone())
-                    .is_some_and(|n| n.node_tag() != fsl_semantics::check::NodeTag::Value)
+                    .is_some_and(|n| n.node_tag() != fsl_semantics::source::NodeTag::Value)
         })
         .map(|(node, origin, _)| {
             filament_semantic_value::provenance::OccurrenceKey::new(node.clone(), origin)

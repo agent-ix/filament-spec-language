@@ -1902,6 +1902,20 @@ pub fn fifo_key_reads_message(
     Ok(reads.contains(binder))
 }
 
+/// Every node `root` references, in term pre-order, found from a heap stack.
+fn collect_references<'t>(root: &'t CheckedTerm, out: &mut Vec<&'t CheckedNodeId>) {
+    let mut pending = vec![root];
+    while let Some(term) = pending.pop() {
+        match term {
+            CheckedTerm::Reference { target } => out.push(target),
+            CheckedTerm::Application { arguments, .. } => pending.extend(arguments.iter().rev()),
+            CheckedTerm::Aggregate { members, .. } => pending.extend(members.iter().rev()),
+            CheckedTerm::Binding { value, .. } => pending.push(value),
+            _ => {}
+        }
+    }
+}
+
 /// The nodes referenced from `start`, followed through `value` nodes.
 fn reads_from(
     index: &Index<'_>,
@@ -1909,19 +1923,6 @@ fn reads_from(
     member: &'static str,
     start: &[&CheckedNodeId],
 ) -> Result<BTreeSet<CheckedNodeId>, ViewRefusal> {
-    fn collect<'t>(term: &'t CheckedTerm, out: &mut Vec<&'t CheckedNodeId>) {
-        match term {
-            CheckedTerm::Reference { target } => out.push(target),
-            CheckedTerm::Application { arguments, .. } => {
-                arguments.iter().for_each(|argument| collect(argument, out));
-            }
-            CheckedTerm::Aggregate { members, .. } => {
-                members.iter().for_each(|held| collect(held, out));
-            }
-            CheckedTerm::Binding { value, .. } => collect(value, out),
-            _ => {}
-        }
-    }
     let mut seen = BTreeSet::new();
     // The start nodes are the expressions themselves and are always read;
     // a node they reference is read through only when it is a value node.
@@ -1933,7 +1934,7 @@ fn reads_from(
         let node = index.target(owner, member, id)?;
         if forced || has_tag(node, WireTag::Value) {
             let mut found = Vec::new();
-            collect(&node.body, &mut found);
+            collect_references(&node.body, &mut found);
             pending.extend(found.into_iter().map(|id| (id, false)));
         }
     }
@@ -2095,4 +2096,67 @@ pub fn selection(
             member: "profile_selections",
             name: format!("{role:?}"),
         })
+}
+
+#[cfg(test)]
+mod stack_safety {
+    use super::*;
+    use crate::term_scan::deep::{
+        aggregate_chain, binding_chain, dismantle, id, on_small_stack, DEPTH,
+    };
+
+    /// The recursive form this module replaced.
+    fn recursive_collect<'t>(term: &'t CheckedTerm, out: &mut Vec<&'t CheckedNodeId>) {
+        match term {
+            CheckedTerm::Reference { target } => out.push(target),
+            CheckedTerm::Application { arguments, .. } => {
+                arguments
+                    .iter()
+                    .for_each(|argument| recursive_collect(argument, out));
+            }
+            CheckedTerm::Aggregate { members, .. } => {
+                members.iter().for_each(|held| recursive_collect(held, out));
+            }
+            CheckedTerm::Binding { value, .. } => recursive_collect(value, out),
+            _ => {}
+        }
+    }
+
+    /// The references come out in the recursive form's order.
+    #[test]
+    fn collect_references_matches_the_recursive_form() {
+        let term = CheckedTerm::aggregate(vec![
+            CheckedTerm::reference(id(1)),
+            CheckedTerm::binding(
+                "b",
+                CheckedTerm::aggregate(vec![
+                    CheckedTerm::reference(id(2)),
+                    CheckedTerm::literal_text(id(9), "x"),
+                    CheckedTerm::reference(id(3)),
+                ]),
+            ),
+            CheckedTerm::reference(id(4)),
+        ]);
+        let (mut found, mut expected) = (Vec::new(), Vec::new());
+        collect_references(&term, &mut found);
+        recursive_collect(&term, &mut expected);
+        assert_eq!(found, expected);
+        assert_eq!(found, [&id(1), &id(2), &id(3), &id(4)]);
+    }
+
+    /// A reference under 100,000 nested aggregates and bindings is found on a
+    /// 512 KiB stack.
+    #[test]
+    fn collect_references_walks_a_deep_term_on_a_small_stack() {
+        on_small_stack(|| {
+            let term = aggregate_chain(
+                DEPTH,
+                binding_chain(DEPTH, "b", CheckedTerm::reference(id(5))),
+            );
+            let mut found = Vec::new();
+            collect_references(&term, &mut found);
+            assert_eq!(found, [&id(5)]);
+            dismantle(term);
+        });
+    }
 }

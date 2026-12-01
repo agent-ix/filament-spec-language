@@ -171,7 +171,8 @@ refused. The member's bytes are what a later request's `ledger` file holds.
   a step with exactly `max_candidates` candidates is expanded in full), the run SHALL report
   `incomplete`, exit 22, with `LimitReached{limit: max_candidates, value:
   N, setting: expansion.max_candidates}` (FR-127's spelling of the stop, the
-  run report's outcome `{"kind": "incomplete", "limit": "max_candidates"}`),
+  run report's outcome `{"kind": "incomplete", "limit": "max_candidates",
+  "value": "N", "setting": "expansion.max_candidates"}`, `value` a string),
   no truth value and no counterexample, and SHALL NOT read the step as
   absent or the trace as refused: the bound stopped the work, and raising
   it decides the trace.
