@@ -425,6 +425,17 @@ successful projection; neither a coarser declaration locus nor candidate
 matching supplies missing facts. An operation that specifically needs the
 unavailable bounded cursor reconstruction uses the QSL-3930 boundary above.
 
+The consuming-use report attribution introduced here serves the named-atom and
+decision-support paths of FR-283 and the supported timestamped/supplied-sample
+aggregate paths of FR-501. The producer and admitted-row accessor retain the
+complete closed root/slot vocabulary, including StateCondition. This does not
+assign an original use to a normalized timed guard-part predicate: such a
+predicate can be synthesized from several source terms, and its existing timed
+carrier does not identify a selected original consuming edge. Existing timed
+normalization and evaluation retain their accepted behavior; neither selecting
+the first equal node nor imposing a new whole-package refusal supplies that
+missing association.
+
 ### What the bytes do not carry
 
 The package holds no source text and no source spans beyond its source map (FR-528
