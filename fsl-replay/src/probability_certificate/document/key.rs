@@ -577,7 +577,7 @@ pub(super) fn admit_parts(
         // FR-204 D1 uses the ordinary Steps/Reward accumulator without an
         // elapsed claim-clock axis.
         (false, Node::Array(accumulator))
-            if step_measure_accumulator(accumulator.clone()) => {}
+            if step_measure && step_measure_accumulator(accumulator.clone()) => {}
         (false, _) => return Err(ProbabilityDocumentError::Unsupported),
     }
     match parts.get(7).map(|part| part.node()) {
