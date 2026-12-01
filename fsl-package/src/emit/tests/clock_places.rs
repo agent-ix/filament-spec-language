@@ -787,13 +787,12 @@ fn clock_reference_field_readback(document: Vec<u8>, emission: Emission, wire: &
     .into_value()
     .admitted;
     let object = admitted
-        .resolved_graph()
-        .nodes
-        .iter()
-        .find(|node| node.semantic_form.as_ref() == "object_type")
+        .graph()
+        .nodes()
+        .find(|node| node.semantic_form().as_ref() == "object_type")
         .expect("object node");
     let fields = admitted
-        .model_object_fields(&object.node_id)
+        .model_object_fields(&object.node_id())
         .expect("typed fields");
     assert_eq!(
         fields.field("r").expect("r").member_type(),

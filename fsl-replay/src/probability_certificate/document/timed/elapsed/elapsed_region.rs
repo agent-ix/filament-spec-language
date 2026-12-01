@@ -1151,6 +1151,17 @@ impl Context<'_, '_, '_> {
                     self.storage,
                     &mut captured,
                     &mut queue,
+                    &|state| {
+                        digital_key(
+                            self.system,
+                            self.timed,
+                            self.binding.as_ref(),
+                            state,
+                            &self.caps,
+                            self.scale,
+                            self.window,
+                        )
+                    },
                 )?;
                 if choices.len() != names.len() {
                     return Err(Error::Malformed);
@@ -1242,6 +1253,17 @@ impl Context<'_, '_, '_> {
                         self.storage,
                         &mut captured,
                         &mut queue,
+                        &|state| {
+                            digital_key(
+                                self.system,
+                                self.timed,
+                                self.binding.as_ref(),
+                                state,
+                                &self.caps,
+                                self.scale,
+                                self.window,
+                            )
+                        },
                     )?;
                     if !choice.is_empty() {
                         kernels.push((names, choice));
@@ -1740,9 +1762,9 @@ fn quotient(
         });
         component_flags.push(Some(stay));
     }
-    for at in 0..graph.positions.len() {
-        if of[at] == usize::MAX {
-            of[at] = nodes.len();
+    for (at, quotient) in of.iter_mut().enumerate() {
+        if *quotient == usize::MAX {
+            *quotient = nodes.len();
             nodes.push(QuotientNode {
                 members: vec![at],
                 reward: graph.rewards[at].as_ref().map(|r| r.0.clone()),

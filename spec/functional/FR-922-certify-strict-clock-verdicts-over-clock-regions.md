@@ -52,7 +52,8 @@ unsound, and the checker rejects a certificate that states it.
 
 ## Behavior
 
-- The region MDP's states SHALL be FR-920's region keys. A delay move SHALL
+- Except for the proved reset-position projection below, the region MDP's
+  states SHALL be FR-920's region keys. A delay move SHALL
   go from a region to its time successor and be admissible when the time
   invariants hold on the successor and the state is not urgent; a discrete
   move SHALL apply its guard to the region, which decides each
@@ -106,17 +107,19 @@ unsound, and the checker rejects a certificate that states it.
   `row_3444_two_clock_regions_bounded_maximum_routes` pin strictness alone
   (FR-922-AC-4 subject A). Every other strict claim with a second cause (mixed
   delays, fairness, an unweighted time fraction, a delay weight, a later
-  position) takes that cause's outcome, `incomplete` or declined. A strict
-  nested dual timed window (a timed `eventually` or `always` whose operand is
-  its dual timed operator) keeps its closed outcome, `incomplete` with no
-  verdict, until the QSL-3324 window monitor lands. The public
-  product builder, which reads no route, builds no product for a nested dual
-  timed window. For the shape its form parser admits (a closed outer window
-  over a closed punctual inner window), over closed and strict constraints
-  alike, it returns the typed refusal `NestedWindowNotBuilt`, which settles
-  `incomplete` as an unbuilt region process. It refuses a non-punctual inner
-  window or an open interval earlier, as `TimedFormShape`, which settles
-  `unsupported`. The time-lock
+  position) takes that cause's outcome, `incomplete` or declined. A nested
+  timed window (a timed `eventually` or `always` whose operand is another,
+  nested to any depth over one state predicate) has its own cause, built as a
+  single window not opening at zero is: over free delays and under every
+  scheduler, closed or strict. On the walk every bounded-window formula other
+  than a plain deadline event is read by FR-196's window monitor: a delay of
+  one grid tick advances each obligation clock and reads no predicate. The
+  walk represents a window state's region only while its live clocks, model
+  and obligation clocks together, hold fewer distinct fractional parts than
+  the grid's subdivisions less one, so that a later position can still take
+  a fraction of its own; the checker refuses a document whose product
+  reaches an undecided window state at that bound rather than certify an
+  inexact walk. The time-lock
   rows read a locked run as FSpec FR-416 "How claims read a time-lock" states
   (ADR-038 RL-7): `row_3468_time_lock_closed_early_routes` is live;
   `row_3468_time_lock_closed_later_routes` waits on the region MDP
@@ -127,16 +130,37 @@ unsound, and the checker rejects a certificate that states it.
   is a defect of the interim, closed by the region MDP of QSL-3495 (After
   alpha).
 - EN-5 SHALL build a region product only within three limits, each a setting
-  of FR-255: `exact_prob.max_clocks` (the model clocks plus the claim clock,
-  default 10 clocks), `exact_prob.max_clock_scale` (the plain LCD scale of the
+  of FR-255: `exact_prob.max_clocks` (the clock count, default 10 clocks),
+  `exact_prob.max_clock_scale` (the plain LCD scale of the
   constraint constants, default 1048576 ticks per base unit) and
   `exact_prob.max_clock_cap` (the largest constraint constant, default 1048576
   ticks). A subject over one of them SHALL settle `incomplete` through
   `LimitReached`, naming that setting and its bound, before any state is built
-  and never as a verdict.
+  and never as a verdict. The clock count is the model's clocks plus the
+  obligation clocks the claim adds, checked at every product state: for a
+  window monitor, the distinct obligation clocks of that state's residual.
 - The checker SHALL refuse `ObjectiveMismatch` for a digital document over a
   claim the region route decides (FR-204 Admission "Route"), and for a region
   document over a claim the digital route decides.
+
+### Strict long-run endpoint realization
+
+For [FR-204](FR-204-check-probabilistic-timed-automata-through-digital-clocks.md)'s
+class R, the region route SHALL use
+[FR-196](FR-196-build-the-probabilistic-product.md)'s finite reset-position
+endpoint projection, not raw subdivision states or a finer clock grid. The
+producer and checker SHALL establish the whole interval law before using its
+one-sided closure endpoint. A different singleton boundary law remains a
+separate choice.
+
+An excluded stationary delay does not establish nonattainment of a long-run
+bound. The producer SHALL certify a strict endpoint through
+[FR-920](FR-920-emit-a-timed-product-probability-certificate.md)'s defined
+history recipe; [FR-921](FR-921-check-a-timed-product-certificate-without-the-engine.md)
+independently establishes feasibility and its ratio limit. A concrete
+refutation SHALL replay actual legal rational delays and recompute the
+induced chain's recurrent ratios. The ordinary expected-elapsed attainment
+and witness rules above remain unchanged.
 
 ## Acceptance Criteria
 
@@ -150,7 +174,10 @@ unsound, and the checker rejects a certificate that states it.
 | FR-922-AC-6 | A refutation of an expected-elapsed claim carries a finite chain with exact rational delays and probabilities and its value; the checker accepts it only if its own recomputation of that value violates the claim. | Test (TC-2491) |
 | FR-922-AC-7 | The checker recomputes the value of a refuting chain from the replayed chain alone; a chain whose stated value differs from the recomputed one, whose branch probabilities do not sum to 1, or whose stated state differs from the replayed state is refused. | Test (TC-2491) |
 | FR-922-AC-8 | `Retx` with the guard `self.x > 1 ms` and `exact_prob.max_clocks` below its clock count settles `incomplete`, `LimitReached` naming `exact_prob.max_clocks` and its bound; with the bound equal to its clock count the claim builds and settles as in AC-1. The same holds for `exact_prob.max_clock_scale` against the plain LCD scale and `exact_prob.max_clock_cap` against the largest constraint constant. | Test (TC-2491) |
-| FR-922-AC-9 | For a nested dual timed window with a closed outer window over a closed punctual inner window, over closed and strict constraints alike, the public product builder builds no product: it returns the typed refusal `NestedWindowNotBuilt`, which settles `incomplete` as an unbuilt region process. | Test (TC-2491) |
+| FR-922-AC-9 | Over a subject whose one `step` sets `late` and runs after 2 ms and no later than 3 ms (guard `self.x > 2 ms` with the invariant `self.x <= 3 ms`, so it can run anywhere in (2, 3] ms) or at exactly 3 ms (guard `self.x >= 3 ms`), the public product builder builds the nested window `always[0 ms, 0 ms] eventually[2 ms, 2 ms] holds(not c.late)` with FR-196's window monitor, and the product's minimum at the initial state is `0`: position 0 is the only position at 0 ms and no position is at 2 ms (FSpec FR-416). It never gives the value `1` that reading a position at the 2 ms instant inside the delay would give. | Test (TC-2491) |
+| FR-922-AC-10 | The checker walks a window claim only while its live clocks, model and obligation clocks together, hold fewer distinct fractional parts than `WINDOW_CLOCKS` (10) plus one: a state with 10 is walked and a state with 11 (ten model clocks with distinct fractions and the claim's obligation clock) is refused (`Unsupported`), never certified inexactly. `WINDOW_CLOCKS` is the checker's own limit, never read from the document or from `exact_prob.max_clocks`. With `exact_prob.max_clocks` raised above 10, a window claim whose product reaches such a state is built by the producer but settles without a verdict (neither `proved` nor `refuted`), while the same claim over nine clocks settles with its value. | Test (TC-2491) |
+| FR-922-AC-11 | A singleton endpoint with a different post/draw law is not substituted for an interval's one-sided closure action. A fixed witness outside a strict guard is rejected; an honest rational interior policy whose recomputed ratio crosses the threshold is accepted. | Test |
+| FR-922-AC-12 | In FR-204-AC-41, A delays tending to 1 from above and B=1 realize the long-run lower value 1/2 under the reset-epsilon recipe; A=3,B=1 realize maximum 3/4 under fixed/v1. The accepted bound is not classified unattained solely because a stationary A=1 is excluded. | Test |
 
 ## Dependencies
 

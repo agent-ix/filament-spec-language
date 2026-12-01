@@ -20,23 +20,36 @@ const CALLS: &str = "reward calls on Service::call = 1;\n";
 
 // Hand-counted on main from the deterministic expected-reward subsystem
 // charge path (main's SUBSYSTEM_PREFIX_WORK and SUBSYSTEM_REPLAY_WORK): the
-// first witness-production charge follows the 110,432-unit product prefix
-// (70,989 plus the 39,443 read beyond decided control, ADR-018 UE-6), and
-// independent replay admits 165,143. Witness production now writes the
+// first witness-production charge follows the 78,890-unit product prefix
+// (including the read beyond decided control, ADR-018 UE-6), and
+// independent replay admits 102,059. Witness production now writes the
 // certificate from the producer's own base objective, so its length is read
 // from the production checkpoints and FR-203-AC-31/32 pin that the phases
 // share one count, not its value; the writer's own charge is hand-counted in
 // `subsystem_certificate_production_uses_the_shared_work_scope`.
+// The prefix was 110,432 while FR-187 weighted steps also
+// encoded each successor's budgeted key to order a draw of one successor;
+// since QSL-3826 (#4353) only the product builder keys a successor, once.
+// The prefix holds two weighted expansions, the initial (down) state and the
+// decided up state read beyond decided control, each with the successors
+// `call(false)` (down, 7,886 units) and `call(true)` (up, 7,885), so the
+// prefix is 110,432 - 2 * (7,886 + 7,885) = 78,890. Independent replay was
+// 165,143 on the same rule: the checker's replay makes four weighted
+// expansions, three for step distributions (`model_distributions_with_budget`)
+// and one for step costs (`reward::step_costs`), so it is
+// 165,143 - 4 * (7,886 + 7,885) = 102,059.
 #[cfg(feature = "test-support")]
-const SUBSYSTEM_PREFIX_WORK: u64 = 110_432;
+const SUBSYSTEM_PREFIX_WORK: u64 = 78_890;
 #[cfg(feature = "test-support")]
-const SUBSYSTEM_REPLAY_WORK: u64 = 165_143;
-// The item's work ceiling: main's total for this fixture, 110,432 + 168,995
-// (main's production) + 165,143 = 444,570. The expected-reward subject
-// admission runs before the product on its own meter under the same ceiling,
-// so the ceiling is not the shared scope's total.
+const SUBSYSTEM_REPLAY_WORK: u64 = 102_059;
+// The item's work ceiling: the prefix 78,890 (above) + 168,995 (main's
+// production) + 102,059 (above) = 349,944, main's 444,570 less the same
+// 6 * 15,771 = 94,626.
+// The expected-reward subject admission runs before the product on its own
+// meter under the same ceiling, so the ceiling is not the shared scope's
+// total.
 #[cfg(feature = "test-support")]
-const SUBSYSTEM_ITEM_WORK: u64 = 110_432 + 168_995 + 165_143;
+const SUBSYSTEM_ITEM_WORK: u64 = 78_890 + 168_995 + 102_059;
 
 // Charge totals of the package-supported event-avoidance fixture, counted on
 // main from its product and replay charge paths (main's

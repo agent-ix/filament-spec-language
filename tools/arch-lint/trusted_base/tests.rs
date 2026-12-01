@@ -1308,7 +1308,7 @@ fn a_changed_table_is_named() {
     let changed = read(REQUIREMENT)
         .replace("`timed/explore.rs`", "`timed/search.rs`")
         .replace("| module, except S-9 |", "| module |")
-        .replace("| S-2 | Shared semantics |", "| S-2 | Producer object |")
+        .replace("| S-3 | Shared semantics |", "| S-3 | Producer object |")
         .replace("| R-62 |", "| R-63 |")
         .replace("`FiniteTracePopulation`", "`FiniteTrace`")
         .replace(
@@ -1329,7 +1329,7 @@ fn a_changed_table_is_named() {
         "class \"Checker code\": FR-1051 has timed/search.rs, the data does not",
         "class \"Checker code\": the data has timed/explore.rs, FR-1051 does not",
         "base row B-7 exceptions: the data has S-9, FR-1051 does not",
-        "exception row S-2: rule \"Producer object\" is not the data's \"Shared semantics\"",
+        "exception row S-3: rule \"Producer object\" is not the data's \"Shared semantics\"",
         "routes: FR-1051 has R-63, the data does not",
         "routes: the data has R-62, FR-1051 does not",
         "producer-built types: FR-1051 has FiniteTrace, the data does not",
@@ -1381,4 +1381,92 @@ fn ce_7_must_say_the_checker_shares_the_concrete_run_alone() {
     assert_eq!(spec::ce_7_difference(narrowed), None);
     let adr = read("spec/decisions/ADR-028-exact-probabilistic-engine.md");
     assert_eq!(spec::ce_7_difference(&adr), None);
+}
+
+/// `Box<dyn Tr<inner>>`, built from a parsed template so that `inner` is
+/// never printed or parsed.
+fn boxed_trait_object(inner: syn::Type) -> syn::Type {
+    let mut outer: syn::Type = syn::parse_quote!(Box<dyn Tr<X>>);
+    if let syn::Type::Path(boxed) = &mut outer {
+        if let syn::PathArguments::AngleBracketed(arguments) = &mut boxed.path.segments[0].arguments
+        {
+            if let Some(syn::GenericArgument::Type(syn::Type::TraitObject(object))) =
+                arguments.args.first_mut()
+            {
+                if let Some(syn::TypeParamBound::Trait(bound)) = object.bounds.first_mut() {
+                    if let syn::PathArguments::AngleBracketed(arguments) =
+                        &mut bound.path.segments[0].arguments
+                    {
+                        arguments.args[0] = syn::GenericArgument::Type(inner);
+                    }
+                }
+            }
+        }
+    }
+    outer
+}
+
+/// FR-356-AC-10: a parameter type 100,000 `Box<dyn Tr<…>>` levels deep
+/// around a closure, built directly, is walked on a 512 KiB stack and the
+/// closure found once, through the parameter.
+#[trace("TC-3246", "FR-356-AC-10")]
+#[test]
+fn a_closure_under_100000_trait_objects_is_found_on_a_small_stack() {
+    let found = std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(|| {
+            let mut ty: syn::Type = syn::parse_quote!(Box<dyn Fn()>);
+            for _ in 0..100_000 {
+                ty = boxed_trait_object(ty);
+            }
+            // Leaked: syn's own `Drop` is recursive.
+            let ty: &'static syn::Type = Box::leak(Box::new(ty));
+            let checker = super::Check {
+                policy: &data::FSL,
+                index: super::index::one_target(&[]),
+                items: std::collections::HashMap::new(),
+                entries: std::collections::BTreeSet::new(),
+                codec: std::collections::BTreeSet::new(),
+            };
+            let mut walk = super::Taken {
+                generics: std::collections::HashMap::new(),
+                self_type: None,
+                seen: std::collections::BTreeSet::new(),
+                expanding: std::collections::BTreeSet::new(),
+                supertraits: std::collections::BTreeSet::new(),
+                found: std::collections::BTreeMap::new(),
+            };
+            checker.taken(&mut walk, ty, 0, "parameter");
+            walk.found
+        })
+        .expect("spawn the small-stack thread")
+        .join()
+        .expect("the small-stack thread finishes");
+    assert_eq!(
+        found,
+        std::collections::BTreeMap::from([(
+            "closure".to_owned(),
+            std::collections::BTreeSet::from(["parameter".to_owned()])
+        )])
+    );
+}
+
+/// FR-356-AC-10: a `#[path]` cycle in a target's module files is refused at
+/// the declaration that closes it, naming that file, instead of being walked
+/// without end.
+#[trace("TC-3247", "FR-356-AC-10")]
+#[test]
+fn a_path_cycle_between_module_files_is_refused() {
+    let fixture = Fixture::new();
+    fixture
+        .write("fsl-replay/src/lib.rs", "#[path = \"a.rs\"]\npub mod a;\n")
+        .write("fsl-replay/src/a.rs", "#[path = \"lib.rs\"]\npub mod b;\n");
+    let error = check(fixture.0.path(), &BARE)
+        .expect_err("the cycle is refused")
+        .to_string();
+    assert!(
+        error.contains("fsl-replay/src/a.rs declares module `b` as ")
+            && error.contains("fsl-replay/src/lib.rs, which is already open on its module path"),
+        "{error}"
+    );
 }

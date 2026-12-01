@@ -726,22 +726,22 @@ impl Instance {
             ))
             .saturating_add(tree_map_retained_bytes::<
                 ThreadPath,
-                BTreeMap<fsl_semantics::check::ProtocolNodeId, Bound>,
+                BTreeMap<fsl_semantics::source::ProtocolNodeId, Bound>,
             >(self.environments.len()))
             .saturating_add(tree_map_retained_bytes::<
-                (fsl_semantics::check::ProtocolNodeId, ThreadPath),
+                (fsl_semantics::source::ProtocolNodeId, ThreadPath),
                 u64,
             >(self.counters.len()))
             .saturating_add(tree_map_retained_bytes::<
-                (fsl_semantics::check::ProtocolNodeId, ThreadPath),
+                (fsl_semantics::source::ProtocolNodeId, ThreadPath),
                 Value,
             >(self.loop_variants.len()))
             .saturating_add(tree_map_retained_bytes::<
-                (fsl_semantics::check::ProtocolNodeId, ThreadPath),
+                (fsl_semantics::source::ProtocolNodeId, ThreadPath),
                 u64,
             >(self.message_ordinals.len()))
             .saturating_add(tree_map_retained_bytes::<
-                (fsl_semantics::check::ProtocolNodeId, ThreadPath),
+                (fsl_semantics::source::ProtocolNodeId, ThreadPath),
                 u64,
             >(self.effect_ordinals.len()))
             .saturating_add(tree_map_retained_bytes::<MessageOccurrence, u64>(
@@ -751,7 +751,7 @@ impl Instance {
                 self.queues.len(),
             ))
             .saturating_add(tree_map_retained_bytes::<
-                (ThreadPath, fsl_semantics::check::ProtocolNodeId),
+                (ThreadPath, fsl_semantics::source::ProtocolNodeId),
                 PendingSend,
             >(self.pending_sends.len()))
             .saturating_add(tree_map_retained_bytes::<Registered, Registration>(
@@ -761,7 +761,7 @@ impl Instance {
                 self.compensating.len(),
             ))
             .saturating_add(tree_set_retained_bytes::<
-                fsl_semantics::check::ProtocolNodeId,
+                fsl_semantics::source::ProtocolNodeId,
             >(self.committed.len()))
             .saturating_add(std::mem::size_of_val(&self.loop_proof_violation));
 
@@ -790,7 +790,7 @@ impl Instance {
             bytes = bytes
                 .saturating_add(thread_path_retained_bytes(path))
                 .saturating_add(tree_map_retained_bytes::<
-                    fsl_semantics::check::ProtocolNodeId,
+                    fsl_semantics::source::ProtocolNodeId,
                     Bound,
                 >(environment.len()));
             for bound in environment.values() {

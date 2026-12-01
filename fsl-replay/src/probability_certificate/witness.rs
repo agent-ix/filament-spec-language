@@ -95,6 +95,18 @@ impl ProbabilitySubsystemCertificate {
                 .into_boxed_slice(),
         })
     }
+    /// Encode reset-position long-run evidence without accepting its claim.
+    #[implements("FR-920-AC-7")]
+    pub fn from_reset_long_run(
+        document: &ResetLongRunDocument,
+        limits: ProbabilityDocumentLimits,
+        cancel: &Cancel,
+    ) -> Result<Self, ProbabilityDocumentError> {
+        Ok(Self {
+            bytes: write_reset_long_run_probability_certificate(document, limits, cancel)?
+                .into_boxed_slice(),
+        })
+    }
     /// Encode a weighted long-run certificate without accepting it.
     ///
     /// # Errors
@@ -204,7 +216,10 @@ pub struct ProbabilisticCounterexample {
 impl ReproducedProbabilityWitness {
     /// The reproduction of a path-set refutation whose mass the checker
     /// recomputed itself.
-    pub(super) fn reproduced(evidence: ProbabilisticCounterexample, mass: Rational) -> Self {
+    pub(in crate::probability_certificate) fn reproduced(
+        evidence: ProbabilisticCounterexample,
+        mass: Rational,
+    ) -> Self {
         Self {
             evidence,
             mass: Some(mass),
@@ -428,6 +443,8 @@ mod randomized_entry_tests {
 /// A replay could not complete; none of these outcomes contains a token.
 #[derive(Clone, Debug)]
 pub enum ProbabilityWitnessError {
+    /// Independent original-subject admission retained its native cause.
+    Subject(Box<fsl_semantics::model::observation::AdmissionFailure>),
     /// A subject expansion stopped with its original accounting or failure cause.
     Build(Box<crate::ExactProbBuildIssue>),
     /// Model admission, graph enumeration, unsupported shape or cancellation.
@@ -451,8 +468,8 @@ impl From<ExactProbabilityGraphError> for ProbabilityWitnessError {
     }
 }
 
-impl From<fsl_eval::automaton::QualifiedBoundedError> for ProbabilityWitnessError {
-    fn from(error: fsl_eval::automaton::QualifiedBoundedError) -> Self {
+impl From<super::bounded_monitor::MonitorError> for ProbabilityWitnessError {
+    fn from(error: super::bounded_monitor::MonitorError) -> Self {
         bounded::monitor_error(error)
     }
 }
@@ -1525,8 +1542,10 @@ fn check_bits(value: &Rational, max: u64) -> Result<(), ProbabilityWitnessError>
 }
 
 impl From<ProbabilityDocumentError> for ProbabilityWitnessError {
+    #[implements("FR-921-AC-29")]
     fn from(error: ProbabilityDocumentError) -> Self {
         match error {
+            ProbabilityDocumentError::Subject(failure) => Self::Subject(failure),
             ProbabilityDocumentError::Limit { limit, bound, .. } => Self::Limit {
                 limit: limit.model_limit(),
                 value: bound,

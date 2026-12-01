@@ -4961,7 +4961,7 @@ impl<'a> Lowering<'a> {
     /// operand in its place; any other node builds its own type and member
     /// nodes, pushes its frame and descends into its first operand.
     #[deny(clippy::wildcard_enum_match_arm)]
-    #[implements("FR-093-AC-78")]
+    #[implements("FR-093-AC-78", "FR-093-AC-79")]
     fn lower_node<'n>(
         &mut self,
         node: CheckedNode<'n>,
@@ -4979,9 +4979,9 @@ impl<'a> Lowering<'a> {
                     .map(LowerStep::Lowered);
             }
             NodeKind::Local(slot) => {
-                let key = binders
+                let (key, binder_type) = binders
                     .find(*slot)
-                    .map(|binder| binder.parameter.clone())
+                    .map(|binder| (binder.parameter.clone(), binder.semantic_type.clone()))
                     .ok_or_else(|| {
                         refuse(
                             node.location(),
@@ -4993,6 +4993,26 @@ impl<'a> Lowering<'a> {
                     OccurrenceRole::Expression,
                     node.location().clone(),
                 );
+                if matches!(node.value_type(), ValueType::Reference(_)) {
+                    let target = self.type_node(node.value_type(), node.location())?;
+                    if binder_type != NodeRef::from(target.clone()) {
+                        return self
+                            .typed_application(
+                                node.location(),
+                                target.clone(),
+                                Operator::Convert,
+                                Operation {
+                                    member: Some(Member::TypeArgument {
+                                        declaration: target,
+                                        alias: None,
+                                    }),
+                                    ..plain("filament.op.reference.upcast")
+                                },
+                                vec![MemberTerm::reference_node(key)],
+                            )
+                            .map(LowerStep::Lowered);
+                    }
+                }
                 return Ok(LowerStep::Lowered(LeafTerm::reference_node(key)));
             }
             // FR-391 "Lowering": the population operand of `allInstances` or

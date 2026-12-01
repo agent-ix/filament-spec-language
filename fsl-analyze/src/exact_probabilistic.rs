@@ -33,6 +33,8 @@ mod finite_horizon;
 pub mod manifest;
 pub(crate) mod plan;
 mod region;
+pub(crate) mod reset_long_run;
+mod residual;
 mod reward_interval;
 mod route;
 mod rows;
@@ -158,6 +160,7 @@ pub use unbounded::{
     decide_until_threshold, ComponentValue, ExtRational, GainBias, LongRunResult, UnboundedError,
     UnboundedObjective, UnboundedOutcome, UnboundedResult,
 };
+pub(crate) use unbounded::{decide_delay_long_run_mdp, decide_long_run_mdp_with_meter};
 pub use witness::{
     action_steps, entry_choice, induced_chain, policy_action, produce_witness, witness_scheduler,
     EntryChoice, ProducedPath, ProducedStep, ProducedWitness, WitnessError, WitnessScope,
@@ -182,6 +185,31 @@ pub(crate) fn timed_certificate_scale(
     region: bool,
 ) -> Result<u64, ProductRefusal> {
     digital::certificate_scale(system, timed, claim, region)
+}
+
+/// Whether the claim is read by FR-196's window monitor, so that its timed
+/// document states the `bounded-window` form (FR-920).
+pub(crate) fn timed_window_form(claim: &CheckedProbabilisticClaim) -> bool {
+    digital::bounded_window_form(claim)
+}
+
+pub(crate) use residual::ConcreteRun as WindowRun;
+
+/// The window monitor's run at the initial key `member` of a window-form
+/// claim (its model clocks of fraction classes `model_classes`); `None` for
+/// any other claim or a member out of normal form.
+pub(crate) fn window_run(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+    member: &serde_json::Value,
+    model_classes: &[u32],
+) -> Option<WindowRun> {
+    WindowRun::start(
+        digital::residual_formula(system, timed, claim)?,
+        member,
+        model_classes,
+    )
 }
 
 use filament_exact::{CancelCause, Rational, Value};
@@ -359,25 +387,6 @@ fn encode_cycle_monitor(identity: &mut String, monitor: Option<MonitorState>) {
                 DeadlinePhase::Accept => "accept;",
                 DeadlinePhase::Reject => "reject;",
             });
-        }
-        Some(MonitorState::TimedFormula { root, nested }) => {
-            identity.push_str("monitor=timed-formula;");
-            for operator in [Some(root), nested].into_iter().flatten() {
-                cycle_identity_number(identity, operator.occurrence);
-                identity.push_str(match operator.kind {
-                    DeadlineKind::Eventually => "eventually;",
-                    DeadlineKind::Always => "always;",
-                    DeadlineKind::Until => "until;",
-                });
-                cycle_identity_number(identity, operator.lower);
-                cycle_identity_number(identity, operator.upper);
-                cycle_identity_number(identity, operator.elapsed);
-                identity.push_str(match operator.phase {
-                    DeadlinePhase::Pending => "pending;",
-                    DeadlinePhase::Accept => "accept;",
-                    DeadlinePhase::Reject => "reject;",
-                });
-            }
         }
     }
 }
@@ -807,11 +816,6 @@ pub enum ProductRefusal {
     /// SD-1 and SD-3 give different verdicts (FR-204 "remaining scope").
     #[error("workload free delay race: {0:?}")]
     WorkloadFreeDelays(fsl_replay::WorkloadFreeDelayRefusal),
-    /// A nested dual timed window: the grid walk reads its monitor inside
-    /// delays, which are no predicate position (FR-196), so no product is
-    /// built until the window monitor is (QSL-3324, QSL-3820).
-    #[error("the window monitor of a nested timed window is not built")]
-    NestedWindowNotBuilt,
     /// A budget or a cancellation ended the build.
     #[error("the build stopped: {0:?}")]
     Stopped(ProductStop),

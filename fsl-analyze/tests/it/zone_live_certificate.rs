@@ -261,7 +261,7 @@ fn a_tampered_component_part_is_rejected() {
 /// `Lock` with a `back` step from `B` to `A` guarded `x < 1 ms`: at `B`
 /// every valuation but `x = 1` may step back and let time diverge at `A`,
 /// while at `x = 1` only `ping`, which resets nothing, stays enabled.
-fn lock_with_back() -> World {
+pub(crate) fn lock_with_back() -> World {
     world(
         &document(
             &["x"],

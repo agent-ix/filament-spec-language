@@ -139,7 +139,7 @@ pub mod union_fixture;
 pub mod imports;
 #[cfg(not(any(test, feature = "test-support")))]
 pub(crate) mod imports;
-mod ir;
+pub(crate) mod ir;
 mod key_order;
 pub use key_order::node_keys_within;
 mod layer;
@@ -575,10 +575,10 @@ pub use family::fixtures::{
     root_location, scope_with, SCALAR_LIMITS_UNLIMITED,
 };
 pub use ir::{
-    CheckedBody, CheckedNode, EqualityConversionEdgeIdentity, EqualityDimensionIdentity,
-    EqualityDimensionRole, EqualityDimensionTermIdentity, EqualityOperandTypeFact,
-    EqualityOperandTypeIdentity, EqualityProducerData, EqualityProducerIdentity,
-    EqualityUnitIdentityFact, EqualityUnitOperandRole, EqualityUnitTypeFact, Node, NodeId, Slot,
+    CheckedNode, EqualityConversionEdgeIdentity, EqualityDimensionIdentity, EqualityDimensionRole,
+    EqualityDimensionTermIdentity, EqualityOperandTypeFact, EqualityOperandTypeIdentity,
+    EqualityProducerData, EqualityProducerIdentity, EqualityUnitIdentityFact,
+    EqualityUnitOperandRole, EqualityUnitTypeFact, Node, NodeId, Slot,
 };
 
 pub(crate) use assemble::dense_model_data_environment;
@@ -663,7 +663,7 @@ pub use ir::{
 };
 pub use model_conformance::ModelConformanceFailure;
 pub use navigation::{EndDeclaration, RelationshipDeclaration, Relationships};
-pub use profile::TemporalProfile;
+pub use profile::{AssuranceProfile, TemporalProfile};
 pub use protocol_clause::{
     CausalEdge, CheckedAttempt, CheckedAwait, CheckedControl, CheckedControlTree,
     CheckedJoinPolicy, CheckedOperationNodes, CheckedOutstanding, CheckedOwner, CheckedParallel,
@@ -739,7 +739,7 @@ struct CheckedFunction {
     /// (`lowering`), independent of this function's position in the
     /// package's function list.
     identity: filament_exact::NodeKey,
-    body: CheckedBody,
+    body: ir::CheckedBody,
     slots: usize,
     /// Compound units the body's checked typing formed; evaluation needs
     /// these identities to read compound conversion sources and targets.
@@ -1171,6 +1171,8 @@ pub struct FslCheckedGraph {
     /// FR-110: the header-selectable layers the unit's header profiles
     /// resolve to, ascending.
     header_layers: Vec<crate::value::layer::HeaderLayer>,
+    /// Whether the checked source selected FR-1052's certified assurance profile.
+    assurance_profile_selected: bool,
     /// The synthetic domain packages the unit's `object` declarations build
     /// (FR-569), which view admission normalizes in place of a document.
     source_packages: Vec<crate::model::domain_package::DomainPackage>,
@@ -1414,6 +1416,7 @@ impl DebugWith for FslCheckedGraph {
             model_roots,
             model_root_locations,
             header_layers,
+            assurance_profile_selected,
             source_packages,
             source_object_identity_fields,
             extension_selections,
@@ -1553,6 +1556,7 @@ impl DebugWith for FslCheckedGraph {
             .field("model_roots", &NodeList(model_roots.iter(), table))
             .field("model_root_locations", model_root_locations)
             .field("header_layers", &header_layers)
+            .field("assurance_profile_selected", &assurance_profile_selected)
             .field("source_packages", &source_packages)
             .field(
                 "source_object_identity_fields",
@@ -1664,23 +1668,23 @@ pub struct TemporalClauseNode {
     formula_nodes: Vec<filament_exact::NodeKey>,
     /// Each `holds` atom's checked condition and its slot count, by the
     /// atom's formula node index.
-    conditions: BTreeMap<usize, (CheckedBody, usize)>,
+    conditions: BTreeMap<usize, (ir::CheckedBody, usize)>,
     /// Each aggregate atom's checked expressions and slot counts.
     aggregates: BTreeMap<usize, CheckedAggregateConditions>,
     /// An `on each ... when (g)` activation's checked guard and its slot
     /// count.
-    guard: Option<(CheckedBody, usize)>,
+    guard: Option<(ir::CheckedBody, usize)>,
     /// Each capture's checked initializer and its slot count, in source
     /// order.
-    captures: Vec<(CheckedBody, usize)>,
+    captures: Vec<(ir::CheckedBody, usize)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 struct CheckedAggregateConditions {
-    value: Option<(CheckedBody, usize)>,
-    filter: Option<(CheckedBody, usize)>,
-    predicate: Option<(CheckedBody, usize)>,
-    threshold: (CheckedBody, usize),
+    value: Option<(ir::CheckedBody, usize)>,
+    filter: Option<(ir::CheckedBody, usize)>,
+    predicate: Option<(ir::CheckedBody, usize)>,
+    threshold: (ir::CheckedBody, usize),
 }
 
 /// Borrowed checked expressions of one temporal aggregate.
@@ -1899,7 +1903,7 @@ pub struct CheckedExpression {
     /// The exact checked graph that established this expression's typing.
     graph_identity: CheckedGraphIdentity,
     parameters: Vec<(String, ValueType)>,
-    root: CheckedBody,
+    root: ir::CheckedBody,
     slots: usize,
     /// Compound units the expression's checked typing formed.
     formed_units: FormedUnits,
@@ -1946,7 +1950,7 @@ impl CheckedExpression {
     }
 
     /// The checked expression's whole node arena.
-    pub fn body(&self) -> &CheckedBody {
+    pub fn body(&self) -> &ir::CheckedBody {
         &self.root
     }
 
@@ -4339,7 +4343,7 @@ impl PackageDeclarations {
         // declaration, claim or requirement record; its body is kept for
         // evaluation per value.
         let mut type_invariants = Vec::with_capacity(self.type_invariants.len());
-        let function_bodies: Vec<&CheckedBody> =
+        let function_bodies: Vec<&ir::CheckedBody> =
             drafts.iter().map(|(_, body, _)| &body.body).collect();
         for invariant in &self.type_invariants {
             let location = invariant.location();
@@ -5931,7 +5935,7 @@ impl PackageDeclarations {
             .map(|(signature, body, _)| termination::TerminationSubject {
                 name: &signature.name,
                 parameters: &signature.parameters,
-                measure: body.measure.as_ref().map(CheckedBody::root),
+                measure: body.measure.as_ref().map(ir::CheckedBody::root),
                 calls: &body.calls,
             })
             .collect();
@@ -6215,7 +6219,7 @@ impl PackageDeclarations {
                         result: &signature.result,
                         body: body.body.root(),
                         body_slots: &body.slot_names,
-                        measure: body.measure.as_ref().map(CheckedBody::root),
+                        measure: body.measure.as_ref().map(ir::CheckedBody::root),
                         measure_slots: &body.measure_slot_names,
                         population_targets: population_targets
                             .get(index)
@@ -8964,6 +8968,9 @@ impl PackageDeclarations {
         let evaluator_dispatch_tables = evaluator_dispatch_tables(&dispatch_tables);
         let evaluator_task_sets = crate::evaluator::task_sets(&checked_task_sets);
         let evaluator_probabilistic = crate::evaluator::probabilistic_model(&probabilistic_model);
+        let assurance_profile_selected = self.profile_selections.iter().any(|profile| {
+            profile::AssuranceProfile::from_identity(&profile.selection.identity).is_some()
+        });
         let mut graph = FslCheckedGraph {
             graph_identity: CheckedGraphIdentity::fresh(),
             source,
@@ -9012,6 +9019,7 @@ impl PackageDeclarations {
             model_roots,
             model_root_locations,
             header_layers,
+            assurance_profile_selected,
             source_packages,
             source_object_identity_fields,
             extension_selections,
@@ -10333,6 +10341,12 @@ impl FslCheckedGraph {
         &self.header_layers
     }
 
+    /// Whether the source selected `filament.assurance.certified/v1`.
+    #[implements("FR-1052-AC-17")]
+    pub fn assurance_profile_selected(&self) -> bool {
+        self.assurance_profile_selected
+    }
+
     /// FR-110 "Extension selection": the extension definitions the unit
     /// selects, ascending by `(authority, identity)`. The lock's
     /// `definition_selections` end with these rows.
@@ -10371,6 +10385,14 @@ impl FslCheckedGraph {
     /// the `package` of every structural node id of the graph.
     pub fn package_name(&self) -> &str {
         &self.package_name
+    }
+
+    /// The actual checked graphs of this package's admitted direct imports.
+    #[implements("FR-109-AC-16")]
+    pub fn imported_graphs(&self) -> impl Iterator<Item = &Self> {
+        self.scope()
+            .imported_packages()
+            .map(|import| import.graph.as_ref())
     }
 
     /// FR-753: the source-ordered verification plans that passed this

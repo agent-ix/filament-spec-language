@@ -415,17 +415,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         ],
     ),
     row(
-        "S-2",
-        Rule::SharedSemantics,
-        &[
-            ("fsl_eval::probabilistic", &[]),
-            (
-                "advance_nested_timed_deadline",
-                &["fsl_eval::probabilistic::advance_nested_timed_deadline"],
-            ),
-        ],
-    ),
-    row(
         "S-3",
         Rule::SharedSemantics,
         &[
@@ -798,23 +787,6 @@ pub(crate) const FSL: Policy = Policy {
     named_from: &[NamedFrom {
         row: "S-1",
         files: &["probability_certificate.rs", "probability_certificate/**"],
-        allowed: &[
-            (
-                "fsl_eval::automaton::key::ContextBinding::instance",
-                "QSL-3654",
-            ),
-            (
-                "fsl_eval::automaton::qualified_bounded::QualifiedBoundedMonitor::for_observations",
-                "QSL-3654",
-            ),
-            (
-                "fsl_eval::automaton::qualified_bounded::QualifiedBoundedMonitor::new",
-                "QSL-3654",
-            ),
-            (
-                "fsl_eval::automaton::qualified_bounded::QualifiedBoundedMonitor::supports",
-                "QSL-3654",
-            ),
-        ],
+        allowed: &[],
     }],
 };

@@ -11,9 +11,8 @@ use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::statistical::{OnEachRead, SubjectLimits};
 use fsl_replay::{
-    on_each_outcome_with_work_scope, ExactProbBuildIssue, ExactProbabilityCertificate,
-    OnEachOutcome, ProbabilisticCounterexample, ProbabilityCheckSubject, ProbabilityDocumentLimits,
-    ProbabilityUndefinedWitness,
+    ExactProbBuildIssue, ExactProbabilityCertificate, OnEachOutcome, ProbabilisticCounterexample,
+    ProbabilityDocumentLimits, ProbabilityUndefinedWitness,
 };
 
 use ix_trace_rs::implements;
@@ -31,6 +30,7 @@ use super::{
     "FR-875-AC-9",
     "FR-875-AC-10"
 )]
+#[implements("FR-204-AC-46")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -60,6 +60,26 @@ pub(super) fn run(
         Ok(system) => system,
         Err(failure) => return build_refusal(ProductRefusal::Admission(failure), subject),
     };
+    if matches!(
+        &claim.form,
+        fsl_semantics::check::ProbForm::LongRunFraction {
+            weight: Some(fsl_semantics::check::Weighting::Delay),
+            ..
+        }
+    ) {
+        return match super::on_each_instancing::on_each_has_instance(&system, claim, cancel) {
+            Ok(super::on_each_instancing::OnEachInstances::NoInitialState) => {
+                EngineReport::Exact(Box::new(ExactReport::NoInitialState))
+            }
+            Ok(super::on_each_instancing::OnEachInstances::NoInstance) => {
+                EngineReport::Exact(Box::new(ExactReport::NoInstance))
+            }
+            Ok(super::on_each_instancing::OnEachInstances::Some) => {
+                super::reset_long_run::unavailable(subject)
+            }
+            Err(error) => failure(error, &limits, subject),
+        };
+    }
     let checker = match checker {
         Some(Ok(checker)) => checker,
         Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
@@ -69,8 +89,7 @@ pub(super) fn run(
         return broken();
     };
     let claims = source_probabilistic.claims();
-    let outcome = match on_each_outcome_with_work_scope(
-        &system,
+    let outcome = match checker.on_each_outcome_with_work_scope(
         claims,
         &item,
         document_limits,
@@ -130,30 +149,28 @@ pub(super) fn run(
                 subject,
             )
         }
-        OnEachOutcome::Undefined { evidence } => finish_undefined(
-            &checker, &system, claim, &evidence, &limits, cancel, subject, &work,
-        ),
+        OnEachOutcome::Undefined { evidence } => {
+            let replayed = checker.replay_undefined_with_work_scope(
+                &evidence.path.item,
+                &evidence,
+                &limits,
+                cancel,
+                Some(&work),
+            );
+            finish_undefined(replayed, &system, claim, &evidence, &limits, subject)
+        }
     }
 }
 
 #[implements("FR-875-AC-9", "FR-875-AC-10")]
 fn finish_undefined(
-    checker: &ProbabilityCheckSubject<'_>,
+    replayed: Result<fsl_replay::ProbabilityWitnessReplay, fsl_replay::ProbabilityWitnessError>,
     system: &ModelSystem<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     witness: &ProbabilityUndefinedWitness,
     limits: &crate::exact_probabilistic::ExactProbLimits,
-    cancel: &Cancel,
     subject: SubjectLimits<'_>,
-    work: &filament_exact::WorkScope,
 ) -> EngineReport {
-    let replayed = checker.replay_undefined_with_work_scope(
-        &witness.path.item,
-        witness,
-        limits,
-        cancel,
-        Some(work),
-    );
     match replayed {
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(token)) => {
             let Some(bound) = fsl_replay::shared_wire::ProbabilisticBound::of_claim(&claim.form)
@@ -199,7 +216,7 @@ fn finish_undefined(
         Ok(fsl_replay::ProbabilityWitnessReplay::Parity) => {
             EngineReport::Exact(Box::new(ExactReport::ReplayParity))
         }
-        Err(error) => super::undefined::failure(error, subject, limits),
+        Err(error) => super::undefined::failure(error, subject, limits, None),
     }
 }
 

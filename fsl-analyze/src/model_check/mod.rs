@@ -38,6 +38,7 @@ mod scc;
 pub(crate) mod scripted;
 pub mod smt;
 mod state_graph;
+mod state_key_index;
 
 pub use ample::{Atoms, Por};
 #[cfg(feature = "engine-probe")]
@@ -65,7 +66,8 @@ pub use liveness::LivenessRefusal;
 #[cfg(feature = "engine-probe")]
 pub use probe::{ModelCheckProbe, ModelCheckProbeSnapshot};
 pub use product::{
-    Product, ProductFinding, ProductKey, ProductState, ProductTransition, PropertyComponent,
+    Product, ProductFinding, ProductKey, ProductReconstruction, ProductState, ProductTransition,
+    PropertyComponent,
 };
 pub(crate) use reduce::closure_under_limit;
 pub use reduce::{

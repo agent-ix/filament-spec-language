@@ -11,7 +11,14 @@ use fsl_replay::ProbabilityUndefinedWitness;
 use ix_trace_rs::implements;
 
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-203-AC-33")]
+#[implements(
+    "FR-203-AC-33",
+    "FR-203-AC-18",
+    "FR-203-AC-19",
+    "FR-203-AC-21",
+    "FR-203-AC-22"
+)]
+#[implements("FR-921-AC-29")]
 #[implements("FR-1042-AC-11")]
 pub(super) fn run(
     simulation: ModelSimulationRequest<'_>,
@@ -38,10 +45,14 @@ pub(super) fn run(
     ) {
         return not_yet();
     }
+    let refusal_claim = match &claim.activation {
+        fsl_semantics::check::ClaimActivation::Origin => Some(claim),
+        fsl_semantics::check::ClaimActivation::Each { .. } => None,
+    };
     let checker = check_subject(&simulation, cancel);
-    let system = match ModelSystem::new_with_cancel(simulation, cancel) {
+    let system = match admit_in_scope(simulation, work.clone(), cancel) {
         Ok(system) => system,
-        Err(error) => return build_refusal(ProductRefusal::Admission(error), subject),
+        Err(error) => return build_refusal(error, subject),
     };
     let checker = match checker {
         Some(Ok(checker)) => checker,
@@ -58,7 +69,9 @@ pub(super) fn run(
     let (mut witness, scheduler) = match built {
         Ok(built) => built,
         Err(ProducerFailure::Invariant) => return broken(),
-        Err(ProducerFailure::Stopped(error)) => return failure(error, subject, limits),
+        Err(ProducerFailure::Stopped(error)) => {
+            return failure(error, subject, limits, refusal_claim)
+        }
     };
     if let Some(tamper) = tamper {
         tamper(&mut witness.path);
@@ -122,16 +135,22 @@ pub(super) fn run(
         Ok(ProbabilityWitnessReplay::Parity) => {
             EngineReport::Exact(Box::new(ExactReport::ReplayParity))
         }
-        Err(error) => failure(error, subject, limits),
+        Err(error) => failure(error, subject, limits, refusal_claim),
     }
 }
 
+#[implements("FR-203-AC-33", "FR-921-AC-29")]
+#[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
 pub(super) fn failure(
     error: ProbabilityWitnessError,
     subject: SubjectLimits<'_>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
+    claim: Option<&fsl_semantics::check::CheckedProbabilisticClaim>,
 ) -> EngineReport {
     match error {
+        ProbabilityWitnessError::Subject(error) => {
+            build_refusal(ProductRefusal::Admission(*error), subject)
+        }
         ProbabilityWitnessError::Build(issue) => settled(&issue, subject),
         ProbabilityWitnessError::Limit { limit, value } => {
             settled(&ExactProbBuildIssue::Limit { limit, value }, subject)
@@ -146,7 +165,10 @@ pub(super) fn failure(
         ProbabilityWitnessError::Refused => {
             EngineReport::Exact(Box::new(ExactReport::ReplayRefused))
         }
-        ProbabilityWitnessError::Graph(error) => graph_failure(error, limits, subject),
+        ProbabilityWitnessError::Graph(error) => match claim {
+            Some(claim) => graph_failure_at_claim(error, limits, subject, Some(claim)),
+            None => graph_failure(error, limits, subject),
+        },
     }
 }
 

@@ -521,16 +521,15 @@ pub use probability_certificate::{
     assemble_measure_probability_document, assemble_probability_proof_document,
     check_probability_certificate_package, check_probability_certificate_source,
     conditional_measure_probability_certificate, digital_key_clocks,
-    digital_probability_product_key, on_each_has_instance, on_each_outcome,
-    on_each_outcome_with_work_scope, probabilistic_claim_identity,
-    read_long_run_probability_certificate, read_measure_probability_certificate,
-    read_probability_certificate, read_probability_proof_document,
+    digital_probability_product_key, read_long_run_probability_certificate,
+    read_measure_probability_certificate, read_probability_certificate,
+    read_probability_proof_document, read_reset_long_run_probability_certificate,
     read_value_bounds_measure_certificate, read_value_bounds_probability_certificate,
     read_value_bounds_probability_proof_document, read_weighted_long_run_probability_certificate,
-    replay_on_each_undefined_witness_with_work_scope, write_elapsed_quantile_subsystem,
-    write_fair_probability_certificate, write_long_run_probability_certificate,
-    write_measure_probability_certificate, write_probability_certificate,
-    write_probability_proof_document, write_probability_proof_document_with_work_scope,
+    write_elapsed_quantile_subsystem, write_fair_probability_certificate,
+    write_long_run_probability_certificate, write_measure_probability_certificate,
+    write_probability_certificate, write_probability_proof_document,
+    write_probability_proof_document_with_work_scope, write_reset_long_run_probability_certificate,
     write_value_bounds_certificate, write_value_bounds_measure_certificate,
     write_value_bounds_proof_document, write_weighted_long_run_probability_certificate,
     ActivationPhase, BoundMembers, CertificateRole, ChainRefusal, ClaimBinding, ClaimClock,
@@ -550,11 +549,12 @@ pub use probability_certificate::{
     ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness, ProbabilityValueFreeAcceptance,
     ProbabilityWitnessError, ProbabilityWitnessPath, ProbabilityWitnessReplay,
     ProbabilityWitnessStep, ProofProfile, RegionClock, RegionKey, ReproducedProbabilityWitness,
-    ReproducedTimedChain, SubsystemBoundKind, TimedChain, TimedChainBranch, TimedChainState,
-    TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
-    ValueBoundsMeasureCertificate, ValueBoundsPolicyHint, ValueBoundsProbabilityCertificate,
-    ValueBoundsProbabilityProofDocument, WeightedLongRunProbabilityDocument,
-    WorkloadFreeDelayRefusal,
+    ReproducedTimedChain, ResetLongRunAnchor, ResetLongRunControl, ResetLongRunDocument,
+    ResetLongRunInterval, ResetLongRunRealization, ResetLongRunScope, ResetLongRunSide,
+    SubsystemBoundKind, TimedChain, TimedChainBranch, TimedChainState, TimedProbabilityForm,
+    TimedProbabilityObjective, TimedProbabilityRoute, ValueBoundsMeasureCertificate,
+    ValueBoundsPolicyHint, ValueBoundsProbabilityCertificate, ValueBoundsProbabilityProofDocument,
+    WeightedLongRunProbabilityDocument, WorkloadFreeDelayRefusal,
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{
@@ -628,7 +628,7 @@ pub use fsl_semantics::library::LibraryName;
 pub use fsl_semantics::model::object_environment::ObjectEnvironment;
 pub use spine::{
     Call, CallArgument, CallIncomplete, CallLocus, CallOutcome, CallRefusal, CallValue,
-    ClauseRunStage, CompileRefusal, RunRefusal, SpineLimits,
+    ClauseRunStage, CompileRefusal, NestedRefusal, RunRefusal, SpineLimits,
 };
 // FR-535: the bounded `native-run-result/2` consumer boundary, so CG reads and
 // writes the exact result bytes without naming `spine` (ADR-011 FB-05).

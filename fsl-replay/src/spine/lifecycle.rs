@@ -115,8 +115,8 @@ use ix_trace_rs::implements;
 
 use super::subject::StaticSubjectInput;
 use super::{
-    region, CompileRefusal, DependencyInput, ImportRefusal, SpineLimits, SuppliedLibrary,
-    UnitListRefusal,
+    region, CompileRefusal, DependencyInput, ImportRefusal, NestedRefusal, SpineLimits,
+    SuppliedLibrary, UnitListRefusal,
 };
 use super::{BuildProvenance, StaticSubject, SubjectUnavailable};
 
@@ -365,6 +365,17 @@ fn limit_of(
     refusal: &CompileRefusal,
     source_len: &dyn Fn(&SourceIdentity) -> Option<usize>,
 ) -> Option<LimitExceeded> {
+    let mut refusal = refusal;
+    while let CompileRefusal::Dependency { refusal: inner, .. } = refusal {
+        refusal = inner.as_ref();
+    }
+    limit_of_leaf(refusal, source_len)
+}
+
+fn limit_of_leaf(
+    refusal: &CompileRefusal,
+    source_len: &dyn Fn(&SourceIdentity) -> Option<usize>,
+) -> Option<LimitExceeded> {
     let at = |limit: LimitExceeded, region: Option<&SourceRegion>| {
         limit.at(region.cloned().map(Locus::Region))
     };
@@ -465,7 +476,8 @@ fn limit_of(
             refusal: ImportRefusal::Limit(limit),
             region,
         } => Some(at(limit.clone(), region.as_ref())),
-        CompileRefusal::Dependency { refusal, .. } => limit_of(refusal, source_len),
+        // `limit_of` unwraps dependencies before it calls this.
+        CompileRefusal::Dependency { .. } => None,
         CompileRefusal::Import {
             refusal: ImportRefusal::View { refusal, .. },
             ..
@@ -495,6 +507,14 @@ fn limit_of(
 /// The internal fault `refusal` reports (FR-275), or `None` for a refusal of
 /// the input.
 fn fault_of(refusal: &CompileRefusal) -> Option<InternalFault> {
+    let mut refusal = refusal;
+    while let CompileRefusal::Dependency { refusal: inner, .. } = refusal {
+        refusal = inner.as_ref();
+    }
+    fault_of_leaf(refusal)
+}
+
+fn fault_of_leaf(refusal: &CompileRefusal) -> Option<InternalFault> {
     match refusal {
         CompileRefusal::Check { refusals, .. }
         | CompileRefusal::CheckDiagnostics { refusals, .. } => {
@@ -538,7 +558,7 @@ fn fault_of(refusal: &CompileRefusal) -> Option<InternalFault> {
                 "record-reader-refused-with-no-refusal",
             ))
         }
-        CompileRefusal::Dependency { refusal, .. } => fault_of(refusal),
+        CompileRefusal::Dependency { .. } => None,
         _ => None,
     }
 }
@@ -4878,7 +4898,47 @@ fn wrap(identity: &LibraryName, refusal: Box<CompileRefusal>) -> Box<CompileRefu
         }
         refusal => Box::new(CompileRefusal::Dependency {
             path: vec![identity.clone()],
-            refusal: Box::new(refusal),
+            refusal: NestedRefusal::new(refusal),
         }),
+    }
+}
+
+#[cfg(test)]
+mod deep_dependency_tests {
+    use super::{fault_of, limit_of, CompileRefusal, NestedRefusal};
+    use fsl_foundation::diagnostic::LimitExceeded;
+    use fsl_foundation::setting::Setting;
+    use ix_trace_rs::trace;
+
+    /// A `Dependency` chain `levels` deep around a `replay.input_bytes` limit.
+    fn deep_dependency_chain(levels: usize) -> CompileRefusal {
+        let mut refusal =
+            CompileRefusal::Limit(LimitExceeded::new(Setting::ReplayInputBytes, 1, 2));
+        for _ in 0..levels {
+            refusal = CompileRefusal::Dependency {
+                path: Vec::new(),
+                refusal: NestedRefusal::new(refusal),
+            };
+        }
+        refusal
+    }
+
+    /// FR-356-AC-5: `limit_of` and `fault_of` see through a 100,000-deep
+    /// dependency chain on a 512 KiB stack, and dropping the chain is
+    /// iterative too (FR-356-AC-8).
+    #[trace("FR-356-AC-5", "FR-356-AC-8")]
+    #[test]
+    fn limit_and_fault_walk_a_deep_dependency_chain_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let chain = deep_dependency_chain(100_000);
+                let limit = limit_of(&chain, &|_| None).expect("the leaf limit is reported");
+                assert_eq!(limit.setting(), Setting::ReplayInputBytes);
+                assert!(fault_of(&chain).is_none());
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the walks do not overflow the stack");
     }
 }

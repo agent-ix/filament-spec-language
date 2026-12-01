@@ -14,6 +14,26 @@ use crate::proof_result::{
 };
 use crate::statistical::SubjectLimits;
 
+/// Preserve the producer's error boundary without calling checker-monitor code.
+impl From<fsl_eval::automaton::QualifiedBoundedError> for crate::ProbabilityWitnessError {
+    #[implements("FR-203-AC-33", "FR-202-AC-16")]
+    fn from(error: fsl_eval::automaton::QualifiedBoundedError) -> Self {
+        use fsl_eval::automaton::{AutomatonError, QualifiedBoundedError};
+        match error {
+            QualifiedBoundedError::Translation(_) => {
+                crate::ExactProbabilityGraphError::UnsupportedClaimForm.into()
+            }
+            QualifiedBoundedError::Automaton(AutomatonError::StateLimit { limit }) => Self::Limit {
+                limit: ModelCheckLimit::ExactProbMaxAutomatonStates,
+                value: limit,
+            },
+            QualifiedBoundedError::Automaton(_) | QualifiedBoundedError::Key(_) => {
+                crate::ExactProbabilityGraphError::ExpansionRefused.into()
+            }
+        }
+    }
+}
+
 /// The build result's settlement-relevant cause.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ExactProbBuildIssue {

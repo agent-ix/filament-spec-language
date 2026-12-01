@@ -157,7 +157,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     let binding = selection.binding(&packages, &snapshots);
     let input = PackageModelInput::of(&bare, &packages, ModelNormalizationLimits::default())
         .expect("package input");
-    let (package_source_clause, clause, _) = input
+    let (package_source_clause, clause, package_metadata) = input
         .hyper_clause_with_source(&occurrence, 10_000)
         .expect("checked package form");
     let simulation = ModelSimulationRequest {
@@ -181,8 +181,15 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         .aliases()
         .iter()
         .map(|alias| {
-            ModelSystem::for_hyper_alias(simulation.clone(), &clause, alias.as_str())
-                .expect("package scoped model")
+            ModelSystem::for_hyper_alias_with_package_models(
+                simulation.clone(),
+                &clause,
+                alias.as_str(),
+                package_metadata
+                    .subject_models()
+                    .expect("package hyper clause has authenticated subject models"),
+            )
+            .expect("package scoped model")
         })
         .collect();
     let source_systems: Vec<_> = source_clause
@@ -380,14 +387,21 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     "FR-940-AC-18",
     "FR-176-AC-1",
     "FR-163-AC-1",
-    "FR-172-AC-10"
+    "FR-172-AC-10",
+    "FR-173-AC-6"
 )]
 #[test]
 fn two_model_package_hyper_proof_matches_source_without_source() {
     two_model_parity(true);
 }
 
-#[trace("FR-940-AC-17", "FR-940-AC-18", "FR-176-AC-2", "FR-183-AC-1")]
+#[trace(
+    "FR-940-AC-17",
+    "FR-940-AC-18",
+    "FR-176-AC-2",
+    "FR-183-AC-1",
+    "FR-173-AC-6"
+)]
 #[test]
 fn two_model_package_hyper_refutation_replays_without_source() {
     two_model_parity(false);
