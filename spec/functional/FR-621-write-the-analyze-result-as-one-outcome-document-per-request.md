@@ -201,6 +201,15 @@ document-held selections SHALL use the graph of the exact package that
 supplied their indices. A graph with removed declarations SHALL NOT be used
 as though it were the original package graph.
 
+Source analysis and executed verification steps SHALL collect the available
+clock selections without refusing an absent configured selection before item
+settlement. Present configurations retain FR-640's validation, including wrong
+kinds and unused members. A run carrying `call.requirements` follows the same
+rule: its checked-source call may run when only an unrelated temporal clock
+selection prevents package emission. A call-time admission that needs the
+emitted artifact, including relationship package-digest admission, SHALL retain
+the original emission refusal. No unavailable artifact SHALL be synthesized.
+
 ### Item notes
 
 Some facts about an item are worth reporting and are not failures: an
