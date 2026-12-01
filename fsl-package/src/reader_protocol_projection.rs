@@ -3427,6 +3427,9 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             Some("filament.op.record.project") => {
                 self.projection(id, operation, arguments, context, locals)
             }
+            Some("filament.op.tuple.project") => {
+                self.tuple_projection(id, operation, arguments, context, locals)
+            }
             Some(name) if is_equality_identity(name) => {
                 self.equality(id, identity, arguments, context, locals)
             }
@@ -3715,6 +3718,46 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             (binder, None) => Ok(binder),
             _ => Err(fault("reader-expression-binder-is-admitted").into()),
         }
+    }
+
+    /// Project the reader-admitted tuple position with its original declaration.
+    fn tuple_projection(
+        &mut self,
+        id: &CheckedNodeId,
+        operation: &filament_contract_model::CheckedApplicationOperation,
+        arguments: &[CheckedTerm],
+        context: Context,
+        locals: &BTreeMap<CheckedNodeId, usize>,
+    ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
+        let admitted = operation
+            .read()
+            .map_err(|_| fault("reader-tuple-projection-is-admitted"))?;
+        let Some(filament_contract_model::CheckedOperationMember::Position {
+            declaration,
+            position,
+        }) = admitted.member
+        else {
+            return Err(fault("reader-tuple-projection-has-admitted-position").into());
+        };
+        let ValueType::Composite(declaration) = self.value_type(&declaration)? else {
+            return Err(fault("reader-tuple-projection-has-declared-type").into());
+        };
+        let position = position
+            .to_u64()
+            .and_then(|position| usize::try_from(position).ok())
+            .ok_or_else(|| fault("reader-tuple-position-fits"))?;
+        let [argument] = arguments else {
+            return Err(fault("reader-tuple-projection-has-one-operand").into());
+        };
+        let operand = self.project_argument(id, argument, context, locals)?;
+        Ok((
+            NodeKind::TupleProject {
+                operand,
+                declaration,
+                position,
+            },
+            vec![operand],
+        ))
     }
 
     /// `record.project`: a field of a record value, or an attribute of a
