@@ -1818,7 +1818,7 @@ fn assert_wrong_invocation(
 /// selected one is refused `wrong_snapshot`/`wrong-invocation`, located at
 /// that snapshot, whichever of `pre` and `post` names it, for a
 /// postcondition and for a precondition over the same invocation.
-#[trace("FSpec-FR-012-AC-1", "FSpec-V1-EXPR-020")]
+#[trace("FR-106-AC-3", "FSpec-FR-012-AC-1", "FSpec-V1-EXPR-020")]
 #[test]
 fn a_snapshot_naming_another_invocation_refuses_wrong_invocation() {
     let post = run_bound_frame_clause(
@@ -1843,6 +1843,7 @@ fn a_snapshot_naming_another_invocation_refuses_wrong_invocation() {
 
 /// Snapshots that name the selected invocation, and snapshots that name no
 /// invocation, admit.
+#[trace("FR-106-AC-3")]
 #[test]
 fn snapshots_naming_the_selected_invocation_or_none_admit() {
     for clause in ["AttemptUpdatePost", "AttemptUpdatePre"] {
