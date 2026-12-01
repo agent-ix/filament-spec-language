@@ -133,6 +133,7 @@ fn package_union_function_call_has_source_charge_logs() {
 fn source_and_package_enum_members_preserve_order_and_exact_charge_edges() {
     use filament_eval::FamilyOutcome;
     use filament_exact::Outcome;
+    use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
     use fsl_eval::value::QualifiedName;
 
     const DECLARATIONS: &str = "ordered enum First { ZED, ALPHA, SHARED }\n\
@@ -212,7 +213,16 @@ fn source_and_package_enum_members_preserve_order_and_exact_charge_edges() {
             format!("{:?}", source_result.outcome),
             format!("{:?}", package_result.outcome)
         );
-        assert_eq!(source_result.location, package_result.location);
+        assert_eq!(
+            source_result.location,
+            (work_units < constructor_work).then(|| {
+                ExpressionLocation::root(ExpressionOwner::Body {
+                    function: "pickFirst".to_owned(),
+                    index: 1,
+                })
+            })
+        );
+        assert_eq!(package_result.location, None, "the atomic body has no location row");
         assert_eq!(
             source_meter.admitted_charges(),
             package_meter.admitted_charges()
