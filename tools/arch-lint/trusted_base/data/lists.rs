@@ -291,6 +291,8 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
 
 pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::outcome::read_outcome_document", "C-1"),
+    ("fsl_replay::probability_certificate::digital_probability_product_key", "C-1"),
+    ("fsl_replay::probability_certificate::document::timed::digital_key_clocks", "C-1"),
     ("fsl_replay::probability_certificate::ProbabilityProductKey::from_canonical_bytes", "C-1"),
     ("fsl_replay::probability_certificate::document::read_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::value_bounds::read_value_bounds_probability_certificate", "C-1"),
