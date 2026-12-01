@@ -1067,6 +1067,21 @@ pub enum ModelBasedTestError {
     NotSimulated(#[from] crate::simulation::NotSimulated),
 }
 
+impl ModelBasedTestError {
+    /// The FR-331 tool-failure defect this stop settles as, when it is one:
+    /// FR-190 "Refusals" writes a run stopped by it as `failed`, never as a
+    /// refusal of the request. State-model and value-clause runs share it.
+    fn tool_failure_defect(&self) -> Option<ModelBasedTestDefect> {
+        match self {
+            Self::Shrink(ModelShrinkError::NotCounterexample) => {
+                Some(ModelBasedTestDefect::InvalidShrink)
+            }
+            Self::OracleDisagreement { .. } => Some(ModelBasedTestDefect::OracleDisagreement),
+            _ => None,
+        }
+    }
+}
+
 /// Run seeded model-based cases for the invariant named by clause.
 ///
 /// The model expansion evaluates invariant bodies through FR-181. A failing
@@ -1285,14 +1300,12 @@ fn run_model_based_test_with_system_and_admission(
             ));
         }
     }
-    let defect = match &outcome {
-        Err(ModelBasedTestError::Shrink(ModelShrinkError::NotCounterexample)) => {
-            ModelBasedTestDefect::InvalidShrink
-        }
-        Err(ModelBasedTestError::OracleDisagreement { .. }) => {
-            ModelBasedTestDefect::OracleDisagreement
-        }
-        _ => return outcome,
+    let Some(defect) = outcome
+        .as_ref()
+        .err()
+        .and_then(ModelBasedTestError::tool_failure_defect)
+    else {
+        return outcome;
     };
     let Some(name) = clause_name(system, identity) else {
         return outcome;
@@ -1750,6 +1763,38 @@ fn caseless_record(
     }
 }
 
+/// The record of a value-clause run a tool defect stopped: `failed` with the
+/// `tool-failure` cause, and no case.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the tool-failure record preserves the exact request limits"
+)]
+#[implements("FSpec-FR-190-AC-35")]
+fn value_tool_failure_record(
+    limits: ModelBasedRunLimits,
+    clause: String,
+    sampler: &DefinitionRef,
+    seed: u64,
+    max_cases: u64,
+    max_trace_length: usize,
+    max_value_bits: Option<u64>,
+    defect: ModelBasedTestDefect,
+) -> ModelBasedTestResult {
+    let mut record = caseless_record(
+        limits,
+        clause,
+        sampler,
+        seed,
+        max_cases,
+        max_trace_length,
+        max_value_bits,
+        ModelBasedTestEvidence::Failed,
+        ModelBasedTestCause::ToolFailure { defect },
+    );
+    record.state_model = false;
+    record
+}
+
 fn model_size_bounded_roots(
     system: &ModelSystem<'_>,
     max_value_bits: Option<u64>,
@@ -1879,6 +1924,19 @@ fn run_model_based_value_function_entry(
             ExpansionLimit::EvaluationMeter(incomplete.limit_kind),
             incomplete.limit,
         )),
+        Err(error) => match error.tool_failure_defect() {
+            Some(defect) => Ok(value_tool_failure_record(
+                limits,
+                name,
+                sampler,
+                seed,
+                max_cases,
+                trace_length,
+                max_value_bits,
+                defect,
+            )),
+            None => Err(error),
+        },
         result => result,
     }
 }
