@@ -61,8 +61,8 @@ exactly two types: `AdmittedPackageRead`, the strict reader's admitted
 read-back of an in-process `CheckedPackage`'s own S4 emission, and the
 `BarePackage` (FR-531) over a `CheckedPackageV2` the strict reader admitted
 from bytes. Both hold an admitted `CheckedPackageV2`; a `CheckedPackage`
-holds none (its emission is an optional `OnceLock<Emission>` of bytes), so it
-reaches analysis only through its admitted read-back. An analyze request that selects a `package` (FR-850)
+holds none (its emission is an optional `OnceLock<Emission>` of bytes), so its
+byte-table facts reach analysis only through its admitted read-back. An analyze request that selects a `package` (FR-850)
 analyzes its `BarePackage` through this view. A request that selects a
 `program` analyzes the compiled `CheckedPackage`: each fact of FR-531's table
 that an engine reads is read from the `AdmittedPackageRead` of its own S4
@@ -71,6 +71,10 @@ evaluator that FR-531's capability inventory lists as taking a
 source-checked clause, node or state clause reads that value from the
 compiled package's `CheckedGraph`. No value read from bytes becomes a
 `CheckedPackage`.
+FR-621's complete retained emission graph is the scoped source exception for
+identity conversion, exact declaration identity lookup and automatic untimed
+source witness replay. It supplies no `AnalysisView` or other byte-table
+facts; an item requiring an unavailable fact retains its typed cause.
 
 ### Decision: the selected package governs the package route, source analysis keeps its checked graph
 
@@ -158,6 +162,19 @@ view. The engines take `&dyn AnalysisView` or a type parameter bounded by it,
 and `FR-621`'s outcome document is unchanged.
 
 ## Behavior
+
+A selected payload-bearing model variant SHALL use its authenticated joined
+`model_unions` row as its package model-input form, as the tuple-payload case
+of AC-30 requires. A complete joined union row SHALL satisfy the variant
+form gate alongside the existing payload-free model-enumeration shape. A
+missing, foreign or inconsistent row SHALL retain native admission's refusal;
+no unjoined variant or source fallback is admitted by this reading.
+
+Source enum evaluation SHALL retain its declaration and member identities,
+authored ordered ranks and the primitive `enum_member` charges on both
+routes. Two declarations that use the same case spelling SHALL remain
+distinct. A one-short evaluation budget SHALL stop at the same first unpaid
+charge and source location on both routes, with the same admitted prefix.
 
 - While a `package` is selected, every analysis engine, the default-item
   rule, the claim-name lookup, the subject binding and counterexample replay SHALL read
@@ -991,6 +1008,8 @@ step.
 | FR-940-AC-55 | Selecting `operation-contract` on a refinement with a hidden field, history field or `any` row resolves one item at that refinement's declaration occurrence. Source and package routes settle the item `unsupported` with reason `no-contract-level-reading`, run no check and record no counterexample, with equal results. The package retains only the declaration occurrence and emits no generated occurrence or FR-146 `StepSimulationRecord` for that refinement (FSpec FR-485-AC-14, FR-146-AC-2). | Test |
 | FR-940-AC-56 | After the source file and package handoff `sources/` are removed, relation and refinement generated operation-contract package requests still settle with their source-route outcomes and process exits. Removing a required owner fact or presenting a malformed owner form yields a typed package refusal before the checker, never a source fallback or runtime-invariant fault. | Test |
 | FR-940-AC-57 | For each ineligible refinement form in FR-940-AC-55 (hidden field, history field and `any` row), source and package selections resolve the same declaration occurrence and settle the same typed not-step-simulatable result, `unsupported` with reason `no-contract-level-reading`, without running a check or recording a counterexample; the package node has only its declaration occurrence and no StepSimulationRecord. | Test |
+| FR-940-AC-58 | A checked unit declares ordered enums `First { ZED, ALPHA, SHARED }` and `Second { SHARED, ALPHA }`. Source and admitted-package calls return `First::SHARED` and `Second::SHARED` with distinct member identities and ranks 2 and 0, respectively, and both routes decide `First::ZED < First::ALPHA` and `Second::SHARED < Second::ALPHA` true. Each constructor and ordering call returns equal values and semantic charge logs. For the constructor with source work consumption `U > 0`, both routes succeed at `U` and return the same incomplete outcome, location and admitted charge prefix at `U - 1`; the completed constructor includes the primitive enum identity-read and result-retain charges. | Test (TC-2958) |
+| FR-940-AC-59 | A Counter unit declares an ordered enum and an invariant that reads `1 div self.value`, compiled through `native-compile/1` with `check_mode: kernel`. At the initial counter value 0, a package-only EN-1 invariant item is `refuted` with cause `undefined-evaluation`, reason division-by-zero and reproduced replay, while an independent enum-valued Boolean function validity item is `proved`. The request exits 10 after the source file and handoff sources are removed; neither item becomes `unsupported` or an internal failure, and the Kernel artifact is not rechecked under Linked mode. | Test (TC-2958) |
 
 ## Dependencies
 
