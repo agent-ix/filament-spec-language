@@ -1613,8 +1613,18 @@ mod tp4 {
                         verdict,
                     }))
                     .unwrap_or_else(|e| panic!("{name} beside Z3 {verdict:?}: {:?}", e.refusal));
-                assert_eq!(settled.value(), record.value(), "{name} beside {verdict:?}");
-                assert!(settled.cross_check().is_none(), "{name} beside {verdict:?}");
+                assert_eq!(settled, record, "{name} beside {verdict:?}");
+                // FR-286 round trip: the serialized item is the record's own
+                // and carries no `cross_check` member.
+                let item = serde_json::to_value(OutcomeItem::from_terminal(&settled))
+                    .expect("the item serializes");
+                assert_eq!(
+                    item,
+                    serde_json::to_value(OutcomeItem::from_terminal(&record))
+                        .expect("the item serializes"),
+                    "{name} beside {verdict:?}"
+                );
+                assert!(item.get("cross_check").is_none(), "{name} beside {verdict:?}");
             }
         }
     }

@@ -262,21 +262,6 @@ impl TerminalRecord {
             }
             return Ok(self);
         }
-        // FSpec FR-349-AC-8: any other cvc5 result keeps its settlement
-        // beside each Z3 verdict, with no `cross_check` and no refusal; a
-        // `replay-parity` the core settled keeps its own cause whatever Z3
-        // says.
-        if matches!(
-            &self.value,
-            TerminalValue::Declined { .. }
-                | TerminalValue::Unsupported(_)
-                | TerminalValue::Incomplete(_)
-                | TerminalValue::Failed
-                | TerminalValue::ToolFailed(_)
-                | TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
-        ) {
-            return Ok(self);
-        }
         let primary = match &self.value {
             TerminalValue::Proved {
                 basis: ProofBasis::BoundedComplete { .. } | ProofBasis::Inductive { .. },
@@ -284,14 +269,20 @@ impl TerminalRecord {
             } => CrossCheckVerdict::Proved,
             TerminalValue::Proved { .. } => return Err(CrossCheckRefusal::NotAnSmtProof),
             TerminalValue::Refuted => CrossCheckVerdict::Refuted,
-            TerminalValue::Inconclusive(_) => CrossCheckVerdict::Inconclusive,
-            TerminalValue::Tested
-            | TerminalValue::Measured(_)
+            // FSpec FR-349-AC-8: any other cvc5 result keeps its settlement
+            // beside each Z3 verdict, with no `cross_check` and no refusal; a
+            // `replay-parity` the core settled keeps its own cause whatever
+            // Z3 says.
+            TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
             | TerminalValue::Declined { .. }
             | TerminalValue::Unsupported(_)
             | TerminalValue::Incomplete(_)
             | TerminalValue::Failed
-            | TerminalValue::ToolFailed(_) => return Err(CrossCheckRefusal::NoTableRow),
+            | TerminalValue::ToolFailed(_) => return Ok(self),
+            TerminalValue::Inconclusive(_) => CrossCheckVerdict::Inconclusive,
+            TerminalValue::Tested | TerminalValue::Measured(_) => {
+                return Err(CrossCheckRefusal::NoTableRow)
+            }
         };
         let certified = matches!(
             self.value,
