@@ -790,6 +790,29 @@ mod tests {
                 key.push(Token::Text(name.as_ref().into()));
                 recursive_term(graph, value, key)?;
             }
+            CheckedTerm::Application {
+                operation,
+                arguments,
+                ..
+            } => {
+                let identity = serde_json::to_value(operation)
+                    .ok()
+                    .and_then(|record| record["identity"].as_str().map(Box::from))
+                    .unwrap_or_default();
+                key.push(Token::Text(identity));
+                key.push(Token::Open);
+                for argument in arguments {
+                    recursive_term(graph, argument, key)?;
+                }
+                key.push(Token::Close);
+            }
+            CheckedTerm::OperationAnchorBody(body) => {
+                key.push(Token::Open);
+                for member in &body.members {
+                    recursive_term(graph, member, key)?;
+                }
+                key.push(Token::Close);
+            }
             _ => return Err(OrderFault::Malformed),
         }
         Ok(())
@@ -834,11 +857,83 @@ mod tests {
                 members: Vec::new(),
             },
         ]);
-        for term in [ordinary, dangling, refused] {
+        let application = application(
+            "add",
+            vec![
+                CheckedTerm::literal_text(crate::term_scan::deep::id(51), "x"),
+                CheckedTerm::reference(crate::term_scan::deep::id(1)),
+            ],
+        );
+        let anchor = CheckedTerm::OperationAnchorBody(Box::new(
+            filament_contract_model::CheckedOperationAnchorBody {
+                members: [
+                    CheckedTerm::reference(crate::term_scan::deep::id(1)),
+                    application.clone(),
+                    CheckedTerm::binding(
+                        "f",
+                        CheckedTerm::literal_text(crate::term_scan::deep::id(51), "y"),
+                    ),
+                ],
+                execution_point: None,
+            },
+        ));
+        for term in [ordinary, dangling, refused, application, anchor] {
             let (mut expected, mut actual) = (Vec::new(), Vec::new());
             let want = recursive_term(&graph, &term, &mut expected);
             let got = graph.term(&term, &mut actual);
             assert_eq!(got, want);
+            assert_eq!(actual, expected);
+        }
+    }
+
+    /// An application of the operation `identity` to `arguments`.
+    fn application(identity: &str, arguments: Vec<CheckedTerm>) -> CheckedTerm {
+        let operation = filament_contract_model::CheckedApplicationOperation::from_test_fixture(
+            filament_contract_model::CheckedApplicationOperationFixture {
+                identity: Some(identity.into()),
+                ..Default::default()
+            },
+        )
+        .expect("a valid test operation");
+        CheckedTerm::Application {
+            operator: filament_contract_model::ApplicationOperator::Call,
+            operation,
+            result_type: crate::term_scan::deep::id(60),
+            arguments,
+        }
+    }
+
+    /// A node reached twice is not a cycle: leaving a node frees it, so a
+    /// term that references one finished node twice, and a diamond
+    /// (A to B and C, both to D), key as the recursive form does.
+    #[trace("FSpec-FR-322-AC-265")]
+    #[test]
+    fn term_key_accepts_a_shared_node_and_a_diamond() {
+        use crate::term_scan::deep::id;
+        let nodes = [
+            node_with(
+                1,
+                "a",
+                CheckedTerm::aggregate(vec![
+                    CheckedTerm::reference(id(2)),
+                    CheckedTerm::reference(id(3)),
+                ]),
+            ),
+            node_with(2, "b", CheckedTerm::reference(id(4))),
+            node_with(3, "c", CheckedTerm::reference(id(4))),
+            node_with(4, "d", CheckedTerm::literal_text(id(50), "end")),
+        ];
+        let source_map: [CheckedSourceMapEntry; 0] = [];
+        let graph = Graph::new(&nodes, &source_map);
+        let twice = CheckedTerm::aggregate(vec![
+            CheckedTerm::reference(id(4)),
+            CheckedTerm::reference(id(4)),
+        ]);
+        let diamond = CheckedTerm::reference(id(1));
+        for term in [twice, diamond] {
+            let (mut expected, mut actual) = (Vec::new(), Vec::new());
+            assert_eq!(recursive_term(&graph, &term, &mut expected), Ok(()));
+            assert_eq!(graph.term(&term, &mut actual), Ok(()));
             assert_eq!(actual, expected);
         }
     }
