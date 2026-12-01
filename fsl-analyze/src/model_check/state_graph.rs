@@ -784,6 +784,7 @@ pub fn check_state_graph(
         symmetry: &symmetry_group,
         retained: &retained,
         workers: request.workers,
+        fingerprint: request.fingerprint,
     }
     .run(initial)?;
     let items = views
@@ -840,6 +841,11 @@ pub fn check_state_graph(
                     } else {
                         outcome
                     };
+                    let outcome = fingerprint_clean_outcome(
+                        outcome,
+                        request.fingerprint,
+                        explored.fingerprint_key_inputs,
+                    );
                     Ok(StateGraphInstanceOutcome {
                         over: view.over.clone(),
                         outcome,
@@ -854,7 +860,13 @@ pub fn check_state_graph(
     Ok(StateGraphRun {
         graph: explored.graph,
         items,
-        deadlock: explored.deadlock,
+        deadlock: explored.deadlock.map(|outcome| {
+            fingerprint_clean_model_outcome(
+                outcome,
+                request.fingerprint,
+                explored.fingerprint_key_inputs,
+            )
+        }),
         seed,
     })
 }
@@ -1037,6 +1049,87 @@ fn check_and_settle_state_graph_until(
         records.push(settled);
     }
     Ok(SettledStateGraphRun { run, records })
+}
+
+/// A clean proof from fingerprint coalescing is only a collision-risk bound,
+/// not an exhaustive exact-key proof (FR-126-AC-33).
+#[implements("FR-126-AC-33")]
+fn fingerprint_clean_outcome(
+    outcome: StateGraphOutcome,
+    options: Option<super::FingerprintOptions>,
+    fingerprint_key_inputs: u64,
+) -> StateGraphOutcome {
+    let Some(options) = options else {
+        return outcome;
+    };
+    match outcome {
+        StateGraphOutcome::Holds { .. } | StateGraphOutcome::HoldsReduced { .. } => {
+            StateGraphOutcome::FingerprintComplete {
+                fingerprint_bits: options.bits.get(),
+                fingerprint_seed: options.seed.bytes(),
+                fingerprint_key_inputs,
+            }
+        }
+        outcome => outcome,
+    }
+}
+
+/// A clean deadlock-freedom proof from fingerprint coalescing is likewise
+/// inconclusive (FR-126-AC-33).
+#[implements("FR-126-AC-33")]
+fn fingerprint_clean_model_outcome(
+    outcome: ModelCheckOutcome,
+    options: Option<super::FingerprintOptions>,
+    fingerprint_key_inputs: u64,
+) -> ModelCheckOutcome {
+    let Some(options) = options else {
+        return outcome;
+    };
+    let stats = outcome.stats();
+    match outcome {
+        ModelCheckOutcome::Holds { .. } | ModelCheckOutcome::HoldsReduced { .. } => {
+            ModelCheckOutcome::FingerprintComplete {
+                fingerprint_bits: options.bits.get(),
+                fingerprint_seed: options.seed.bytes(),
+                fingerprint_key_inputs,
+                stats,
+            }
+        }
+        outcome => outcome,
+    }
+}
+
+#[cfg(test)]
+mod fingerprint_tests {
+    use fsl_replay::StateGraphCertificate;
+    use ix_trace_rs::trace;
+
+    use super::{fingerprint_clean_outcome, StateGraphOutcome};
+    use crate::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
+
+    #[test]
+    #[trace("FR-126-AC-33", "TC-3244")]
+    fn fingerprinted_clean_state_graph_is_inconclusive() {
+        let options = FingerprintOptions {
+            bits: FingerprintBits::Bits64,
+            seed: FingerprintSeed::from_hex(&"ab".repeat(32)).expect("valid fixed seed"),
+        };
+        let outcome = fingerprint_clean_outcome(
+            StateGraphOutcome::Holds {
+                certificate: StateGraphCertificate::default(),
+            },
+            Some(options),
+            17,
+        );
+        assert_eq!(
+            outcome,
+            StateGraphOutcome::FingerprintComplete {
+                fingerprint_bits: 64,
+                fingerprint_seed: [0xab; 32],
+                fingerprint_key_inputs: 17,
+            }
+        );
+    }
 }
 
 /// The run phase 0 stopped before any exploration: every instance and the

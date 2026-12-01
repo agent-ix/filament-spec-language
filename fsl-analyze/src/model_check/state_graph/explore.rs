@@ -59,7 +59,9 @@ use super::{
     GraphStats, Halt, InstanceView, NodeIndex, ParentLink, PredicateLabel,
 };
 use crate::model_check::check::{fault, widen, EN1_STATE_OVERHEAD_BYTES};
+use crate::model_check::fingerprint::fingerprint;
 use crate::model_check::initial::{admit_initial, Refused};
+use crate::model_check::FingerprintOptions;
 use crate::model_check::ModelCheckRefusal;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
@@ -170,6 +172,7 @@ pub(super) struct Explored {
     pub(super) deadlock: Option<ModelCheckOutcome>,
     pub(super) reduced: bool,
     pub(super) partial_order_reduced: bool,
+    pub(super) fingerprint_key_inputs: u64,
 }
 
 /// Phase 1 of one run.
@@ -189,6 +192,8 @@ pub(super) struct Exploration<'r, 'a, 'v> {
     /// The run's `analysis.retained_bytes` allowance (FR-255).
     pub(super) retained: &'r Budget,
     pub(super) workers: usize,
+    /// Inexact identity for subject-state coalescing (FR-126-AC-33).
+    pub(super) fingerprint: Option<FingerprintOptions>,
 }
 
 /// The run's working state.
@@ -197,6 +202,10 @@ struct Walk {
     /// Packed payloads exist only until their node is expanded. The graph
     /// keeps canonical keys and parent metadata for later counterexample replay.
     states: Vec<Option<RetainedModelState>>,
+    /// Fixed-size coalescing identity for each node in fingerprint mode.
+    identities: Vec<Option<Vec<u8>>>,
+    /// Number of state-key inputs hashed during this exploration.
+    fingerprint_key_inputs: u64,
     /// Path-only deadlock checks keep one count per source instead of an edge
     /// adjacency list.
     path_only: bool,
@@ -246,6 +255,13 @@ impl RetainedModelState {
 }
 
 impl Walk {
+    /// The stored fingerprint identity, or the graph key in exact mode.
+    fn identity_at(&self, at: usize) -> &[u8] {
+        self.identities[at]
+            .as_deref()
+            .unwrap_or_else(|| self.graph.nodes[at].key.as_bytes())
+    }
+
     /// Mark `at` and every queued node `NotExpanded`.
     fn halt(&mut self, at: usize) {
         for node in std::iter::once(at).chain(self.queue.iter().copied()) {
@@ -311,6 +327,7 @@ impl Walk {
         &mut self,
         state: RetainedModelState,
         key: fsl_eval::simulation::StateKey,
+        identity: Option<Vec<u8>>,
         depth: usize,
         parent: Option<ParentLink>,
         root: usize,
@@ -325,6 +342,7 @@ impl Walk {
         self.graph.parent.push(parent);
         self.graph.root.push(root);
         self.states.push(Some(state));
+        self.identities.push(identity);
         self.queue.push_back(node);
         node
     }
@@ -337,6 +355,8 @@ impl Exploration<'_, '_, '_> {
         let mut walk = Walk {
             graph: empty(RunEnd::Completed),
             states: Vec::new(),
+            identities: Vec::new(),
+            fingerprint_key_inputs: 0,
             path_only: self.deadlock_freedom && self.views.iter().all(Vec::is_empty),
             transitions: 0,
             transition_ids: BTreeMap::new(),
@@ -353,22 +373,26 @@ impl Exploration<'_, '_, '_> {
         } = initial;
         let mut known = super::super::state_key_index::StateKeyIndex::new();
         for (key, index, state) in nodes {
+            let identity = self.record_identity(key.as_bytes(), &mut walk);
+            if known.contains_key(&identity, |at| walk.identity_at(at)) {
+                continue;
+            }
             let node = walk.insert(
                 RetainedModelState::retain(self.system, state),
                 key.clone(),
+                self.fingerprint.map(|_| identity.clone()),
                 0,
                 None,
                 index,
             );
-            known.insert(key.as_bytes(), node, |at| {
-                walk.graph.nodes[at].key.as_bytes()
-            });
+            known.insert(&identity, node, |at| walk.identity_at(at));
         }
         let of_initial = keys
             .iter()
             .map(|key| {
+                let identity = self.identity(key.as_bytes());
                 known
-                    .get(key.as_bytes(), |at| walk.graph.nodes[at].key.as_bytes())
+                    .get(&identity, |at| walk.identity_at(at))
                     .map(NodeIndex)
                     .ok_or_else(|| fault("every-initial-state-has-a-node"))
             })
@@ -564,7 +588,10 @@ impl Exploration<'_, '_, '_> {
         let mut successors = Vec::with_capacity(keyed.len());
         for result in keyed {
             match result? {
-                Ok(successor) => successors.push(successor),
+                Ok((order, key, transition, state, permutation)) => {
+                    let identity = self.record_identity(key.as_bytes(), walk);
+                    successors.push((order, key, identity, transition, state, permutation));
+                }
                 Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
             }
         }
@@ -573,16 +600,15 @@ impl Exploration<'_, '_, '_> {
         let selected = if let Some(por) = self.por {
             let mut enabled: Vec<_> = successors
                 .iter()
-                .map(|(_, _, transition, _, _)| (*transition).clone())
+                .map(|(_, _, _, transition, _, _)| (*transition).clone())
                 .collect();
             enabled.sort();
             let fresh = |transition: &ModelTransition| {
                 successors
                     .iter()
-                    .find(|(_, _, candidate, _, _)| candidate == transition)
-                    .is_some_and(|(_, key, _, _, _)| {
-                        !known
-                            .contains_key(key.as_bytes(), |at| walk.graph.nodes[at].key.as_bytes())
+                    .find(|(_, _, _, candidate, _, _)| candidate == transition)
+                    .is_some_and(|(_, _, identity, _, _, _)| {
+                        !known.contains_key(identity, |at| walk.identity_at(at))
                     })
             };
             match por.ample(&state, &enabled, &fresh) {
@@ -599,7 +625,7 @@ impl Exploration<'_, '_, '_> {
             walk.reduced = true;
             walk.partial_order_reduced = true;
         }
-        for (order, key, transition, state, permutation) in successors {
+        for (order, key, identity, transition, state, permutation) in successors {
             if selected
                 .as_ref()
                 .is_some_and(|chosen| !chosen.contains(&transition))
@@ -613,8 +639,7 @@ impl Exploration<'_, '_, '_> {
                 )));
             }
             let edge = walk.transitions;
-            let existing_target =
-                known.get(key.as_bytes(), |at| walk.graph.nodes[at].key.as_bytes());
+            let existing_target = known.get(&identity, |at| walk.identity_at(at));
             // Path-only deadlock runs need a transition only for a state's
             // first-discovery parent link. Do not retain distinct identities
             // for back, self, or other non-tree edges.
@@ -646,13 +671,12 @@ impl Exploration<'_, '_, '_> {
                     let node = walk.insert(
                         RetainedModelState::retain(self.system, state),
                         key.clone(),
+                        self.fingerprint.map(|_| identity.clone()),
                         depth.saturating_add(1),
                         Some(parent),
                         root,
                     );
-                    known.insert(key.as_bytes(), node, |at| {
-                        walk.graph.nodes[at].key.as_bytes()
-                    });
+                    known.insert(&identity, node, |at| walk.identity_at(at));
                     node
                 }
             };
@@ -724,7 +748,22 @@ impl Exploration<'_, '_, '_> {
             deadlock,
             reduced: walk.reduced,
             partial_order_reduced: walk.partial_order_reduced,
+            fingerprint_key_inputs: walk.fingerprint_key_inputs,
         })
+    }
+
+    #[implements("FR-126-AC-33")]
+    fn identity(&self, key: &[u8]) -> Vec<u8> {
+        self.fingerprint
+            .map_or_else(|| key.to_vec(), |options| fingerprint(options, key))
+    }
+
+    #[implements("FR-126-AC-33")]
+    fn record_identity(&self, key: &[u8], walk: &mut Walk) -> Vec<u8> {
+        if self.fingerprint.is_some() {
+            walk.fingerprint_key_inputs = walk.fingerprint_key_inputs.saturating_add(1);
+        }
+        self.identity(key)
     }
 
     /// The deadlock-freedom item's outcome, as FR-126 decides it.
