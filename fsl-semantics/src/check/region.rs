@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use fsl_forms::{DeclarationSpans, ExpressionSpans};
-use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
+use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion, SourceRegionRef};
 use fsl_foundation::source_map::SourceMap;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
@@ -87,15 +87,15 @@ fn at(binder: Option<usize>, spans: &ExpressionSpans, location: &Location) -> Op
 /// The region `location` names, given each function's and each state
 /// clause's form spans by declaration index.
 #[implements("FR-096-AC-1", "FR-495-AC-6", "FR-495-AC-9")]
-fn resolve<'s>(
-    span_at: impl Fn(&ExpressionSpans, &Location) -> Option<Span>,
-    document: Document<'_>,
+fn resolve<'s, 'd>(
+    mut span_at: impl FnMut(&ExpressionSpans, &Location) -> Option<Span>,
+    document: Document<'d>,
     spans: impl Fn(usize) -> Option<&'s DeclarationSpans>,
     clause_spans: impl Fn(usize) -> Option<&'s DeclarationSpans>,
     declared: DeclaredSpans<'_>,
     attempt_span: impl Fn(usize, usize) -> Option<Span>,
     location: &Location,
-) -> Option<SourceRegion> {
+) -> Option<SourceRegionRef<'d>> {
     let DeclaredSpans {
         types,
         sites,
@@ -135,9 +135,9 @@ fn resolve<'s>(
         Origin::Body { index, .. } | Origin::Measure { index, .. } => {
             function_sources.get(*index).unwrap_or(document.source)
         }
-        Origin::StateClause { index, .. } => source_owners
-            .get(&format!("state_clause:{index}"))
-            .unwrap_or(document.source),
+        Origin::StateClause { index, .. } => {
+            state_clause_source(source_owners, *index).unwrap_or(document.source)
+        }
         Origin::TypeDeclaration { name } => source_owners
             .get(name)
             .or_else(|| {
@@ -150,7 +150,21 @@ fn resolve<'s>(
     let embedding = (source == document.source)
         .then_some(document.embedding)
         .flatten();
-    region(source, embedding, span)
+    region_ref(source, embedding, span)
+}
+
+#[implements("FR-107-AC-23")]
+fn state_clause_source(
+    owners: &BTreeMap<String, RawSourceRef>,
+    index: usize,
+) -> Option<&RawSourceRef> {
+    use std::io::Write;
+    // A decimal digit never needs more space than one binary digit.
+    let mut key = [0; b"state_clause:".len() + usize::BITS as usize];
+    let mut output = std::io::Cursor::new(key.as_mut_slice());
+    write!(output, "state_clause:{index}").ok()?;
+    let length = usize::try_from(output.position()).ok()?;
+    owners.get(std::str::from_utf8(&key[..length]).ok()?)
 }
 
 /// `span` as a region of `source`. For a body embedded in a document
@@ -166,12 +180,21 @@ pub(super) fn region(
     embedding: Option<&SourceMap>,
     span: Span,
 ) -> Option<SourceRegion> {
+    region_ref(source, embedding, span).map(SourceRegionRef::to_owned_region)
+}
+
+#[implements("FR-107-AC-23", "FR-096-AC-1")]
+fn region_ref<'a>(
+    source: &'a RawSourceRef,
+    embedding: Option<&'a SourceMap>,
+    span: Span,
+) -> Option<SourceRegionRef<'a>> {
     if let Some(map) = embedding.filter(|map| map.body().reference() == source) {
-        return map.map_region(map.body(), span);
+        return map.map_region_ref(map.body(), span);
     }
     let start = u64::try_from(span.start).ok()?;
     let end = u64::try_from(span.end).ok()?;
-    SourceRegion::new(source.clone(), start, end).ok()
+    SourceRegionRef::new(source, start, end)
 }
 
 impl PackageDeclarations {
@@ -197,6 +220,7 @@ impl PackageDeclarations {
             |protocol, attempt| self.attempt_span(protocol, attempt),
             location,
         )
+        .map(SourceRegionRef::to_owned_region)
     }
 
     /// The declared name span of protocol `protocol`'s attempt `attempt`:
@@ -305,6 +329,7 @@ impl DeclarationRegions {
             |protocol, attempt| *self.attempt_spans.get(protocol)?.get(attempt)?,
             location,
         )
+        .map(SourceRegionRef::to_owned_region)
     }
 
     /// FR-096: the region of function `index`'s whole declaration form, or
@@ -553,12 +578,20 @@ impl FslCheckedGraph {
 
     /// The own declaration span of a function parameter occurrence. Reads
     /// of the same keyed parameter in a body have their expression locations.
+    #[implements("FR-107-AC-23", "FR-093-AC-9")]
     pub fn parameter_span(
         &self,
         node: filament_exact::NodeKey,
         origin: &filament_exact::Origin,
     ) -> Option<Span> {
-        self.parameter_spans.get(&(node, origin.clone())).copied()
+        let first = (
+            node.clone(),
+            filament_exact::Origin::new(filament_exact::Role::new(String::new()), 0),
+        );
+        self.parameter_spans
+            .range(first..)
+            .take_while(|((key, _), _)| key == &node)
+            .find_map(|((_, candidate), span)| (candidate == origin).then_some(*span))
     }
 
     /// FR-569: the region of `node`'s `declaration` occurrence when `node` is
@@ -573,6 +606,17 @@ impl FslCheckedGraph {
         node: &filament_exact::NodeKey,
         origin: &filament_exact::Origin,
     ) -> Option<SourceRegion> {
+        self.clause_declaration_region_ref(node, origin)
+            .map(SourceRegionRef::to_owned_region)
+    }
+
+    #[ix_trace_rs::string_edge]
+    #[implements("FR-107-AC-23", "FR-569-AC-6")]
+    fn clause_declaration_region_ref<'a>(
+        &'a self,
+        node: &filament_exact::NodeKey,
+        origin: &filament_exact::Origin,
+    ) -> Option<SourceRegionRef<'a>> {
         if origin.role().as_str() != "declaration" {
             return None;
         }
@@ -582,40 +626,75 @@ impl FslCheckedGraph {
         if self.function_identity_at(index).as_ref() != Some(node) {
             return None;
         }
-        self.function_region(index, *self.clause_declaration_spans.get(&index)?)
+        self.function_region_ref(index, *self.clause_declaration_spans.get(&index)?)
     }
 
     /// `span` as a region of the source function `index` was read from.
     fn function_region(&self, index: usize, span: Span) -> Option<SourceRegion> {
+        self.function_region_ref(index, span)
+            .map(SourceRegionRef::to_owned_region)
+    }
+
+    #[implements("FR-107-AC-23", "FR-096-AC-1")]
+    fn function_region_ref(&self, index: usize, span: Span) -> Option<SourceRegionRef<'_>> {
         let source = self.function_sources.get(index).unwrap_or(&self.source);
         let embedding = (source == &self.source)
             .then_some(self.embedding.as_deref())
             .flatten();
-        region(source, embedding, span)
+        region_ref(source, embedding, span)
     }
 
     /// The original source region of one recorded occurrence, including a
     /// function parameter's own declaration rather than its enclosing body.
+    #[implements("FR-093-AC-9", "FR-096-AC-1")]
     pub fn occurrence_region(
         &self,
         node: filament_exact::NodeKey,
         origin: &filament_exact::Origin,
     ) -> Option<SourceRegion> {
+        self.occurrence_region_ref(&node, origin)
+            .map(SourceRegionRef::to_owned_region)
+    }
+
+    /// Resolve one exact occurrence while borrowing source labels. Span lookup
+    /// uses the ordinary reach cache; bounded callers use
+    /// [`Self::occurrence_region_ref_with`] instead.
+    #[implements("FR-093-AC-9", "FR-096-AC-1")]
+    pub fn occurrence_region_ref(
+        &self,
+        node: &filament_exact::NodeKey,
+        origin: &filament_exact::Origin,
+    ) -> Option<SourceRegionRef<'_>> {
+        self.occurrence_region_ref_with(node, origin, &mut |spans, location| {
+            at(None, spans, location)
+        })
+    }
+
+    /// Resolve the same occurrence with the caller's span lookup, allowing an
+    /// admitted path without reach-cache entries. Document ownership and
+    /// embedding still use this resolver.
+    #[implements("FR-107-AC-23", "FR-109-AC-17")]
+    pub fn occurrence_region_ref_with(
+        &self,
+        node: &filament_exact::NodeKey,
+        origin: &filament_exact::Origin,
+        span_at: &mut impl FnMut(&ExpressionSpans, &Location) -> Option<Span>,
+    ) -> Option<SourceRegionRef<'_>> {
         if let Some(span) = self.parameter_span(node.clone(), origin) {
             let function_index = (0..self.function_sources.len())
-                .find(|index| self.function_identity_at(*index).as_ref() == Some(&node));
+                .find(|index| self.function_identity_at(*index).as_ref() == Some(node));
             let source = function_index
                 .and_then(|index| self.function_sources.get(index))
                 .unwrap_or(&self.source);
             let embedding = (source == &self.source)
                 .then_some(self.embedding.as_deref())
                 .flatten();
-            return region(source, embedding, span);
+            return region_ref(source, embedding, span);
         }
-        if let Some(region) = self.clause_declaration_region(&node, origin) {
+        if let Some(region) = self.clause_declaration_region_ref(node, origin) {
             return Some(region);
         }
-        self.region(self.occurrence(node, origin)?)
+        self.region_ref_with(self.occurrence(node.clone(), origin)?, span_at)
     }
 
     /// FR-096: the region of the checked unit that `location` names, by the
@@ -623,8 +702,23 @@ impl FslCheckedGraph {
     /// only the checked package resolves an `Evaluation.location`.
     #[implements("FR-096-AC-1")]
     pub fn region(&self, location: &Location) -> Option<SourceRegion> {
+        self.region_ref(location)
+            .map(SourceRegionRef::to_owned_region)
+    }
+
+    #[implements("FR-096-AC-1")]
+    fn region_ref(&self, location: &Location) -> Option<SourceRegionRef<'_>> {
+        self.region_ref_with(location, |spans, location| at(None, spans, location))
+    }
+
+    #[implements("FR-107-AC-23", "FR-096-AC-1")]
+    fn region_ref_with(
+        &self,
+        location: &Location,
+        span_at: impl FnMut(&ExpressionSpans, &Location) -> Option<Span>,
+    ) -> Option<SourceRegionRef<'_>> {
         resolve(
-            |spans, location| at(None, spans, location),
+            span_at,
             Document {
                 source: &self.source,
                 embedding: self.embedding.as_deref(),
