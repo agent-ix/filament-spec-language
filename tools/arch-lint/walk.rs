@@ -234,22 +234,51 @@ pub fn token_levels<V: TokenLevels>(
 /// `name(…)` keeps its parenthesised tokens unparsed, so that a nesting such
 /// as `cfg_attr(a, cfg_attr(a, …))` is read one level at a time: syn's own
 /// parser builds its token buffer recursively over every nested group.
+///
+/// The members are split at each comma outside a group. A comma between
+/// generic arguments (`a = f::<A, B>`) is not inside a group, so when a split
+/// member fails to parse and the list holds a `<`, the list is read by
+/// `parse_terminated` itself.
 #[implements("FR-356-AC-10")]
 #[must_use]
 pub fn meta_members(tokens: &TokenStream) -> Option<Vec<syn::Meta>> {
     let mut members = Vec::new();
     let mut run = Vec::new();
+    let mut angle = false;
     for tree in tokens.clone() {
-        if matches!(&tree, TokenTree::Punct(punct) if punct.as_char() == ',') {
-            members.push(meta_member(std::mem::take(&mut run))?);
-        } else {
-            run.push(tree);
+        match &tree {
+            TokenTree::Punct(punct) if punct.as_char() == ',' => {
+                match meta_member(std::mem::take(&mut run)) {
+                    Some(member) => members.push(member),
+                    None => return terminated(tokens, angle),
+                }
+                continue;
+            }
+            TokenTree::Punct(punct) if punct.as_char() == '<' => angle = true,
+            _ => {}
         }
+        run.push(tree);
     }
     if !run.is_empty() {
-        members.push(meta_member(run)?);
+        let Some(member) = meta_member(run) else {
+            return terminated(tokens, angle);
+        };
+        members.push(member);
     }
     Some(members)
+}
+
+/// [`meta_members`] when a split member did not parse: `parse_terminated`
+/// over the whole list where it holds a `<`, else the same failure.
+fn terminated(tokens: &TokenStream, angle: bool) -> Option<Vec<syn::Meta>> {
+    use syn::parse::Parser as _;
+    if !angle {
+        return None;
+    }
+    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated
+        .parse2(tokens.clone())
+        .ok()
+        .map(|members| members.into_iter().collect())
 }
 
 /// One member of [`meta_members`].
@@ -710,7 +739,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-3246", "FR-356-AC-10")]
+    #[trace("TC-3247", "FR-356-AC-10")]
     fn rs_files_lists_in_path_order_and_names_an_unreadable_root() {
         let temp = tempfile::tempdir().expect("a temporary directory");
         let root = temp.path();
@@ -846,5 +875,90 @@ mod tests {
         // The innermost module closes first, the root last, with the one
         // function counted up through every level.
         assert_eq!(found, [(DEEP, 1), (0, 1)]);
+    }
+
+    /// A tree with `real/x.rs`, a link `linked` to `real` and a link
+    /// `link.rs` to `real/x.rs`.
+    #[cfg(unix)]
+    fn linked_tree() -> tempfile::TempDir {
+        let temp = tempfile::tempdir().expect("a temporary directory");
+        let root = temp.path();
+        fs::create_dir(root.join("real")).expect("create a directory");
+        fs::write(root.join("real/x.rs"), "").expect("write a file");
+        std::os::unix::fs::symlink(root.join("real"), root.join("linked"))
+            .expect("link the directory");
+        std::os::unix::fs::symlink(root.join("real/x.rs"), root.join("link.rs"))
+            .expect("link the file");
+        temp
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[trace("TC-3247", "FR-356-AC-10")]
+    fn rs_files_lists_a_link_without_following_a_linked_directory() {
+        let temp = linked_tree();
+        let root = temp.path();
+        let mut kinds = Vec::new();
+        let found = rs_files(root, |path, kind| {
+            kinds.push((
+                path.strip_prefix(root).expect("below root").to_path_buf(),
+                kind,
+            ));
+            kind == Kind::Dir || is_rs(path)
+        })
+        .expect("walk the tree");
+        assert_eq!(found, [root.join("link.rs"), root.join("real/x.rs")]);
+        assert_eq!(
+            kinds,
+            [
+                (PathBuf::from("link.rs"), Kind::Symlink),
+                (PathBuf::from("linked"), Kind::Symlink),
+                (PathBuf::from("real"), Kind::Dir),
+                (PathBuf::from("real/x.rs"), Kind::File),
+            ]
+        );
+    }
+
+    /// Every member `meta_members` reads, printed, or `None` where it fails;
+    /// the same for syn's `parse_terminated`.
+    fn both(source: &str) -> (Option<Vec<String>>, Option<Vec<String>>) {
+        use quote::ToTokens as _;
+        use syn::parse::Parser as _;
+        let tokens = TokenStream::from_str(source).expect("the list lexes");
+        let print = |members: Vec<syn::Meta>| {
+            members
+                .iter()
+                .map(|member| member.to_token_stream().to_string())
+                .collect::<Vec<_>>()
+        };
+        let split = meta_members(&tokens).map(print);
+        let syn = syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated
+            .parse2(tokens)
+            .ok()
+            .map(|members| print(members.into_iter().collect()));
+        (split, syn)
+    }
+
+    #[test]
+    #[trace("TC-3247", "FR-356-AC-10")]
+    fn meta_members_reads_what_parse_terminated_reads() {
+        for source in [
+            "a = f::<A, B>",
+            "a = f::<A, B>, serde(with = \"m\")",
+            "a, cfg_attr(b, c(d, e)), f = 1",
+            "a, b,",
+            "",
+            "a, , b",
+            "a = 1 2",
+            "a = x < y, b",
+        ] {
+            let (split, syn) = both(source);
+            assert_eq!(split, syn, "{source}");
+        }
+        assert_eq!(
+            both("a = f::<A, B>").0.map(|members| members.len()),
+            Some(1)
+        );
+        assert_eq!(both("a, , b").0, None);
     }
 }

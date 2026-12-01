@@ -399,6 +399,7 @@ impl Index {
         };
         let module = scope.module;
         let mut loader = Loader {
+            open: BTreeSet::from([scope.source.clone()]),
             index: self,
             root,
             impls,
@@ -444,6 +445,8 @@ impl Index {
                 file_directory: directory.to_path_buf(),
                 child_directory: children,
                 name: None,
+                source: file.to_path_buf(),
+                opened: true,
             },
             items,
         )))
@@ -719,7 +722,8 @@ impl Index {
 
     /// How the module tree continues at `declaration`, a module item of
     /// `parent`: a test-only module, and a module file in a test directory,
-    /// are not indexed.
+    /// are not indexed. A module file already `open` on the module path is
+    /// refused: the declaration closes a `#[path]` cycle.
     #[implements("FR-356-AC-10")]
     fn add_mod(
         &mut self,
@@ -727,6 +731,7 @@ impl Index {
         parent: &ModuleScope,
         declaration: &syn::ItemMod,
         inline: bool,
+        open: &BTreeSet<PathBuf>,
     ) -> Result<Entry<ModuleScope>> {
         if is_test_only(&declaration.attrs) {
             return Ok(Entry::Skip);
@@ -744,6 +749,8 @@ impl Index {
                 file_directory: nested.clone(),
                 child_directory: nested,
                 name: Some(name),
+                source: parent.source.clone(),
+                opened: false,
             }));
         }
         let attribute = declaration.attrs.iter().find_map(|attribute| {
@@ -780,6 +787,17 @@ impl Index {
             .is_some_and(|first| matches!(first, "tests" | "benches" | "examples"));
         if in_test_directory {
             return Ok(Entry::Skip);
+        }
+        if open.contains(&file) {
+            return Err(Error::new(
+                Code::SourceParse,
+                format!(
+                    "{} declares module `{name}` as {}, which is already open on its \
+                     module path: a `#[path]` cycle",
+                    parent.source.display(),
+                    file.display()
+                ),
+            ));
         }
         Ok(
             match self.open_file(root, target, &file, path, Some(module), is_mod_root)? {
@@ -1474,6 +1492,11 @@ struct ModuleScope {
     /// The module's name in its parent, which defines it once it is indexed;
     /// `None` for a target's root.
     name: Option<String>,
+    /// The file the module is written in: its own, or for an inline module
+    /// its parent's.
+    source: PathBuf,
+    /// Whether the module opened `source`, which closes with it.
+    opened: bool,
 }
 
 /// [`Index::load_file`]'s walk of one target's module tree.
@@ -1481,6 +1504,8 @@ struct Loader<'i, 'r> {
     index: &'i mut Index,
     root: &'r Path,
     impls: &'i mut Vec<PendingImpl>,
+    /// The module files open on the walk's module path.
+    open: BTreeSet<PathBuf>,
 }
 
 impl ModuleVisitor for Loader<'_, '_> {
@@ -1493,8 +1518,16 @@ impl ModuleVisitor for Loader<'_, '_> {
         inline: bool,
         parent: &mut ModuleScope,
     ) -> ControlFlow<Error, Entry<ModuleScope>> {
-        match self.index.add_mod(self.root, parent, module, inline) {
-            Ok(entry) => ControlFlow::Continue(entry),
+        match self
+            .index
+            .add_mod(self.root, parent, module, inline, &self.open)
+        {
+            Ok(entry) => {
+                if let Entry::File(scope, _) = &entry {
+                    self.open.insert(scope.source.clone());
+                }
+                ControlFlow::Continue(entry)
+            }
             Err(error) => ControlFlow::Break(error),
         }
     }
@@ -1509,6 +1542,9 @@ impl ModuleVisitor for Loader<'_, '_> {
         scope: ModuleScope,
         parent: Option<&mut ModuleScope>,
     ) -> ControlFlow<Error> {
+        if scope.opened {
+            self.open.remove(&scope.source);
+        }
         if let (Some(parent), Some(name)) = (parent, scope.name) {
             self.index
                 .define(parent.module, name, Def::Module(scope.module));

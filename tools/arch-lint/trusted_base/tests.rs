@@ -1450,3 +1450,23 @@ fn a_closure_under_100000_trait_objects_is_found_on_a_small_stack() {
         )])
     );
 }
+
+/// FR-356-AC-10: a `#[path]` cycle in a target's module files is refused at
+/// the declaration that closes it, naming that file, instead of being walked
+/// without end.
+#[trace("TC-3247", "FR-356-AC-10")]
+#[test]
+fn a_path_cycle_between_module_files_is_refused() {
+    let fixture = Fixture::new();
+    fixture
+        .write("fsl-replay/src/lib.rs", "#[path = \"a.rs\"]\npub mod a;\n")
+        .write("fsl-replay/src/a.rs", "#[path = \"lib.rs\"]\npub mod b;\n");
+    let error = check(fixture.0.path(), &BARE)
+        .expect_err("the cycle is refused")
+        .to_string();
+    assert!(
+        error.contains("fsl-replay/src/a.rs declares module `b` as ")
+            && error.contains("fsl-replay/src/lib.rs, which is already open on its module path"),
+        "{error}"
+    );
+}

@@ -1240,6 +1240,20 @@ pub(crate) fn fsl_scan_src_roots(role: Role, scan_root: &Path) -> Vec<PathBuf> {
     }
 }
 
+/// Append every regular `.rs` file under `directory` to `files`, in path
+/// order; a symbolic link, even to a `.rs` file, is not a spine file.
+#[implements("FR-356-AC-10")]
+fn collect_spine_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+    let found = walk::rs_files(directory, |path, kind| match kind {
+        Kind::Dir => true,
+        Kind::File => walk::is_rs(path),
+        Kind::Symlink => false,
+    })
+    .map_err(|error| Error::io(&error.path, error.source))?;
+    files.extend(found);
+    Ok(())
+}
+
 /// FR-100-AC-8 (TC-452 step 3): no public item of `fsl_replay::spine`, and
 /// no `fsl_replay` re-export, names a `fsl_eval` path. Unlike the `RULES`
 /// above (each a named constructor's disallowed *caller*), this check scans
@@ -1340,19 +1354,6 @@ pub(crate) fn spine_surface_fsl_eval_findings(fsl_replay_src: &Path) -> Result<V
             }
         }
         aliases
-    }
-
-    #[implements("FR-356-AC-10")]
-    fn collect_spine_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
-        // A symbolic link, even to a `.rs` file, is not a spine file.
-        let found = walk::rs_files(directory, |path, kind| match kind {
-            Kind::Dir => true,
-            Kind::File => walk::is_rs(path),
-            Kind::Symlink => false,
-        })
-        .map_err(|error| Error::io(&error.path, error.source))?;
-        files.extend(found);
-        Ok(())
     }
 
     let mut files = vec![fsl_replay_src.join("spine.rs")];
@@ -2376,5 +2377,24 @@ mod tests {
         ]);
         expected.extend(vec![Token::Other; DEEP]);
         assert_eq!(tokens, expected);
+    }
+
+    /// FR-356-AC-10: the spine file list takes regular `.rs` files only: a
+    /// link to a `.rs` file and a linked directory are left out.
+    #[cfg(unix)]
+    #[test]
+    #[trace("TC-3247", "FR-356-AC-10")]
+    fn spine_files_leave_out_linked_files_and_directories() {
+        let temp = tempfile::tempdir().expect("a temporary directory");
+        let root = temp.path();
+        fs::create_dir(root.join("real")).expect("create a directory");
+        fs::write(root.join("real/x.rs"), "").expect("write a file");
+        std::os::unix::fs::symlink(root.join("real"), root.join("linked"))
+            .expect("link the directory");
+        std::os::unix::fs::symlink(root.join("real/x.rs"), root.join("link.rs"))
+            .expect("link the file");
+        let mut files = Vec::new();
+        collect_spine_files(root, &mut files).expect("walk the tree");
+        assert_eq!(files, [root.join("real/x.rs")]);
     }
 }

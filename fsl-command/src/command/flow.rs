@@ -3,6 +3,7 @@
 //! compile generated source through `native-analyze/1`, and return its normal
 //! `filament-outcome/1` result.
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -957,7 +958,7 @@ fn path_targets(
 /// The first `limit` tuples of the product of `choices`, in lexicographic
 /// order of choice positions, counted as an odometer whose last dimension
 /// turns fastest.
-#[ix_trace_rs::implements("FR-356-AC-10")]
+#[implements("FR-356-AC-10")]
 fn product_limited(
     choices: &[Vec<Option<ClaimWitness>>],
     limit: usize,

@@ -2710,6 +2710,9 @@ struct WalkModule {
     /// The module's own file and what it references, for an out-of-line
     /// module.
     file: Option<(PathBuf, References)>,
+    /// The file the module is written in: its own file, or for an inline
+    /// module its parent's; `None` in the root file.
+    source: Option<PathBuf>,
 }
 
 impl ModuleWalk {
@@ -2727,6 +2730,7 @@ impl ModuleWalk {
             child_base: child_base.to_path_buf(),
             tests: Vec::new(),
             file: None,
+            source: None,
         };
         let mut tests = Vec::new();
         let mut visitor = ModuleWalkVisitor {
@@ -2739,13 +2743,16 @@ impl ModuleWalk {
         }
     }
 
-    /// Reads the file of the out-of-line `module` and returns it as an open
-    /// module with its items.
+    /// Reads the file of the out-of-line `module`, declared in `declaring`
+    /// (`None` for the root file), and returns it as an open module with its
+    /// items. A file already open on the walk's path is refused: the
+    /// declaration closes a `#[path]` cycle.
     #[implements("FR-356-AC-10")]
     fn file(
         &mut self,
         module: &syn::ItemMod,
         name: &str,
+        declaring: Option<&Path>,
         path_base: &Path,
         child_base: &Path,
     ) -> Result<(WalkModule, Vec<syn::Item>)> {
@@ -2765,8 +2772,13 @@ impl ModuleWalk {
         };
         let file = normalize_components(&file);
         if self.open.contains(&file) {
+            let declaring = declaring.map_or_else(
+                || "the root file".to_owned(),
+                |declaring| declaring.display().to_string(),
+            );
             return Err(Error::MergeGateRecipe(format!(
-                "integration test module file {} declares itself as a module",
+                "{declaring} declares module `{name}` as {}, which is already open on \
+                 its module path: a `#[path]` cycle",
                 file.display()
             )));
         }
@@ -2783,6 +2795,7 @@ impl ModuleWalk {
                 path_base: directory,
                 child_base: children,
                 tests: Vec::new(),
+                source: Some(file.clone()),
                 file: Some((file, references)),
             },
             syntax.items,
@@ -2815,12 +2828,16 @@ impl arch_lint::walk::ModuleVisitor for ModuleWalkVisitor<'_, '_> {
                 child_base: directory,
                 tests: Vec::new(),
                 file: None,
+                source: parent.source.clone(),
             }));
         }
-        match self
-            .walk
-            .file(module, &name, &parent.path_base, &parent.child_base)
-        {
+        match self.walk.file(
+            module,
+            &name,
+            parent.source.as_deref(),
+            &parent.path_base,
+            &parent.child_base,
+        ) {
             Ok((child, items)) => ControlFlow::Continue(arch_lint::walk::Entry::File(child, items)),
             Err(error) => ControlFlow::Break(error),
         }
@@ -6932,6 +6949,35 @@ mod tests {
             error.starts_with("merge-gate-recipe: cannot read integration test file ")
                 && error.contains(&directory.join("a").join("mod.rs").display().to_string()),
             "{error}"
+        );
+    }
+
+    /// A `#[path]` cycle across two files is refused, naming the file whose
+    /// declaration closes it, instead of being walked without end.
+    #[test]
+    #[trace("TC-3247", "FR-356-AC-10")]
+    fn a_two_file_path_cycle_is_refused_at_the_declaration_that_closes_it() {
+        let temp = tempfile::tempdir().expect("a temporary directory");
+        let base = temp.path().to_path_buf();
+        fs::write(base.join("a.rs"), "#[path = \"b.rs\"]\nmod b;\n").expect("write a.rs");
+        fs::write(base.join("b.rs"), "#[path = \"a.rs\"]\nmod a;\n").expect("write b.rs");
+        let root: syn::ItemMod = syn::parse_str(&format!(
+            "#[path = {:?}] mod a;",
+            base.join("a.rs").display().to_string()
+        ))
+        .expect("the root declaration parses");
+        let error = ModuleWalk::default()
+            .items(vec![syn::Item::Mod(root)], &base, &base)
+            .expect_err("the cycle is refused")
+            .to_string();
+        assert_eq!(
+            error,
+            format!(
+                "merge-gate-recipe: {} declares module `a` as {}, which is already open on \
+                 its module path: a `#[path]` cycle",
+                base.join("b.rs").display(),
+                base.join("a.rs").display()
+            )
         );
     }
 }

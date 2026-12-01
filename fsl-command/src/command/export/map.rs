@@ -16,6 +16,7 @@ use filament_contract_model::{
 };
 use filament_exact::NodeKey;
 use fsl_semantics::check::wire_id::WireGraph;
+use ix_trace_rs::implements;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -172,7 +173,7 @@ fn parameter_object_type(graph: &Graph<'_>, position: usize) -> Option<(String, 
 
 /// The first reference in `term`, in pre-order, whose target `object_type`
 /// holds: a model object type for [`parameter_object_type`].
-#[ix_trace_rs::implements("FR-356-AC-10")]
+#[implements("FR-356-AC-10")]
 fn object_reference(
     term: &CheckedTerm,
     object_type: impl Fn(&CheckedNodeId) -> bool,

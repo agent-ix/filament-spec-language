@@ -54,6 +54,7 @@
 //! S7 location FSL's own code adds, and reports that scope honestly rather
 //! than as "AC-6 satisfied."
 
+use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1050,7 +1051,7 @@ mod state_model_tests {
 impl ModelArms<'_> {
     /// Record the variant of `prefix` each case of `pattern` names, at any
     /// nesting of `|`.
-    #[ix_trace_rs::implements("FR-356-AC-10")]
+    #[implements("FR-356-AC-10")]
     fn pattern(&mut self, pattern: &syn::Pat) {
         struct Cases<'m, 'p>(&'m mut ModelArms<'p>);
         impl<'a> filament_walk::Walk for Cases<'a, '_> {

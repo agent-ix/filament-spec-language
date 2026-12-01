@@ -29,6 +29,7 @@
 //! `#[cfg(test)]` spelled inside `cfg_attr` or `any(...)` is not recognized,
 //! so such code is scanned, which errs toward reporting it.
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
@@ -498,7 +499,7 @@ fn path_attribute(attrs: &[syn::Attribute]) -> Option<String> {
 /// Every file (and directory prefix) a `#[cfg(test)] mod x;` in `items`
 /// declares, resolved from `file`'s location; `dir` is the directory the
 /// current module's children live in.
-#[ix_trace_rs::implements("FR-356-AC-10")]
+#[implements("FR-356-AC-10")]
 fn test_modules(file: &Path, dir: &Path, items: &[syn::Item], out: &mut BTreeSet<PathBuf>) {
     /// The children directories of the open inline modules, innermost last.
     struct TestModules<'p, 'o> {
