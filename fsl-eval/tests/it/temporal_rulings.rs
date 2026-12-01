@@ -1275,6 +1275,16 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
     // binding rows, `operand` indexes in the graph), so the twin clause is
     // found by its identity path, never by comparing raw JSON spellings.
     let is_clause = |id: &serde_json::Value| id["path"][1] == "temporal_clause";
+    assert_eq!(
+        wire["semantic_graph"]["nodes"]
+            .as_array()
+            .expect("semantic nodes")
+            .iter()
+            .filter(|node| node["semantic_form"] == "temporal_clause" && is_clause(&node["node_id"]))
+            .count(),
+        1,
+        "the twin clauses share exactly one clause node, the only node renumbered"
+    );
     let renumber = |ordinal: &serde_json::Value| match ordinal.as_u64() {
         Some(0) => serde_json::Value::from(7),
         Some(1) => serde_json::Value::from(3),
@@ -1379,9 +1389,11 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
     let base = env("on origin", "eventually[0, 2] holds(p)");
     // Package atom indices number the package graph's atoms, not the source
     // clause's formula nodes, so the request's atom is the subject's own.
-    let p = (0..16_u64)
-        .find(|atom| subject.facts.formula().has_atom(*atom))
-        .expect("the package clause has one atom");
+    let formula = subject.facts.formula();
+    assert_eq!(formula.atom_count(), 1, "the package clause has one atom");
+    let p = (0..u64::try_from(formula.atom_count() + 16).expect("a small count"))
+        .find(|atom| formula.has_atom(*atom))
+        .expect("the one atom has an index");
     let binding = |unit: &str| fsl_eval::temporal::evidence::TraceBinding {
         profile: base.binding.profile.clone(),
         clock_name: base.binding.clock_name.clone(),

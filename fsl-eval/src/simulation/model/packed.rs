@@ -243,15 +243,12 @@ impl PackedLayout {
                 }
                 writer.write_zeroes(object.payload_bits.checked_sub(writer.bit_len - start)?);
             }
-            if members
-                .keys()
-                .any(|key| {
-                    !population
-                        .objects
-                        .iter()
-                        .any(|object| object.key.as_str() == key.as_ref())
-                })
-            {
+            if members.keys().any(|key| {
+                !population
+                    .objects
+                    .iter()
+                    .any(|object| object.key.as_str() == key.as_ref())
+            }) {
                 return None;
             }
         }
