@@ -125,7 +125,7 @@ fn scope_and_until_lifetimes_execute_from_the_handoff() {
             "",
             run,
         );
-        let path = request(&ws, &body, "R", &["w", "r"]);
+        let path = request(&ws, &body, "R", &["w"]);
         assert_parity(&ws, &path, "proved");
     }
 }
