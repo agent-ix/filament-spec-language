@@ -31,12 +31,13 @@ fn an_undefined_draw_with_multiple_post_states_refutes_the_item() {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let initial = system.initial().remove(0);
     let actions = system.actions(&initial).unwrap().unwrap();
+    let paint = actions
+        .iter()
+        .find(|action| action.identity.operation.contains("paint"))
+        .expect("the Lamp::paint action is enabled");
     assert!(
-        actions
-            .iter()
-            .flat_map(|action| action.draws.iter())
-            .any(|draw| draw.successors.len() >= 2),
-        "the regression needs one draw with at least two post-states"
+        paint.draws.iter().any(|draw| draw.successors.len() >= 2),
+        "one Lamp::paint draw must have at least two post-states"
     );
 
     let record = analyze_items(
