@@ -8,6 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use filament_semantic_value::catalog::Category;
 use fsl_command::unique_json::{self, Deep};
 use fsl_foundation::diagnostic::StageFailure;
+use fsl_foundation::wire_format::WireFormat;
 use fsl_foundation::{AccountingSetting, SettingLimits};
 use fsl_replay::spine;
 use fsl_replay::{Cancel, OutcomeDocument};
@@ -209,7 +210,7 @@ impl<'a> Inputs<'a> {
             let Ok(document) = unique_json::read(bytes) else {
                 continue;
             };
-            if document.get("format").and_then(Value::as_str) != Some("native-compile/1") {
+            if document.get("format").and_then(Value::as_str) != Some(WireFormat::CompileRequest.as_str()) {
                 continue;
             }
             if request.is_some() {
