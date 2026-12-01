@@ -1201,7 +1201,15 @@ pub(crate) fn run_compiled(
     cancel: &Cancel,
 ) -> Result<CallOutcome, Box<RunRefusal>> {
     run_compiled_with_emission(
-        checked, models, sources, call, Ok(emitted), objects, backends, prepare, cancel,
+        checked,
+        models,
+        sources,
+        call,
+        Ok(emitted),
+        objects,
+        backends,
+        prepare,
+        cancel,
     )
 }
 
