@@ -128,7 +128,7 @@ fn package_union_function_call_has_source_charge_logs() {
 
 /// Same-spelled cases remain distinct; ordered ranks and enum primitive
 /// admissions are identical at the exact and first unpaid work boundaries.
-#[trace("TC-2958", "FR-940-AC-58")]
+#[trace("TC-2958", "FR-940-AC-63")]
 #[test]
 fn source_and_package_enum_members_preserve_order_and_exact_charge_edges() {
     use filament_eval::FamilyOutcome;
