@@ -1111,10 +1111,10 @@ pub(super) fn raw_field<'a>(
 fn same_raw_object(left: &RawObject, right: &RawObject) -> bool {
     left.type_identity == right.type_identity
         && left.fields.len() == right.fields.len()
-        && left
-            .fields
-            .iter()
-            .all(|(name, value)| raw_field(&right.fields, name) == Some(value))
+        && left.fields.iter().all(|(name, value)| {
+            raw_field(&right.fields, name)
+                .is_some_and(|other| value.equals_by(other, None, &|_, _| None))
+        })
 }
 
 fn field_kind_matches(raw: &SnapshotValue, value_type: &filament_exact::ValueType) -> bool {

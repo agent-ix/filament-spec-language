@@ -4102,6 +4102,27 @@ fn a_second_record_under_one_key_and_a_member_of_an_undeclared_type_each_refuse(
         Some("root")
     );
 
+    // A reference value nests an object with both `population` and `key`;
+    // reordering those members must not make an identical record conflict.
+    let reordered_nested = run_tc465_current(&document, |value| {
+        let objects = value["populations"][0]["objects"].as_array_mut().unwrap();
+        objects[0]["fields"]["parent"] = json!({
+            "present": {"reference": {
+                "population": "ix://example/config-version/config_history",
+                "key": "child"
+            }}
+        });
+        let mut duplicate = objects[0].clone();
+        duplicate["fields"]["parent"] = json!({
+            "present": {"reference": {
+                "key": "child",
+                "population": "ix://example/config-version/config_history"
+            }}
+        });
+        objects.push(duplicate);
+    });
+    assert_tc465_refused(reordered_nested, "duplicate_object", "duplicate-identity");
+
     let foreign = run_tc465_current(&document, |value| {
         value["populations"][0]["objects"][0]["type"] = json!("ix://example/config-version/Absent");
     });

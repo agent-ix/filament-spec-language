@@ -1839,11 +1839,12 @@ fn structure_identity<'t>(
                     );
                 }
                 RawForm::Record(record) => {
+                    let mut fields: Vec<_> = record.fields().collect();
+                    fields.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
                     let names: Vec<String> = std::iter::once(record.type_identity().to_owned())
                         .chain(std::iter::once(record.has_extra_member().to_string()))
-                        .chain(record.fields().map(|(name, _)| name.to_owned()))
+                        .chain(fields.iter().map(|(name, _)| (*name).to_owned()))
                         .collect();
-                    let fields: Vec<_> = record.fields().collect();
                     work.push(Task::Combine {
                         tag: b'R',
                         names,
