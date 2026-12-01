@@ -588,6 +588,7 @@ impl RegionKey {
             order: &order,
             control: None,
             pending: None,
+            metadata: None,
             bytes: u64::MAX,
         };
         let key = ProbabilityProductKey(
@@ -613,7 +614,12 @@ impl RegionKey {
         budget: &mut dyn ModelKeyBudget,
         cancel: &Cancel,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
-        self.encode_in_scope(None, None, &ModelKeyScope::new(identity, budget, cancel))
+        self.encode_in_scope(
+            None,
+            None,
+            None,
+            &ModelKeyScope::new(identity, budget, cancel),
+        )
     }
 
     /// Emit typed General control and existing canonical pending octets directly,
@@ -639,6 +645,62 @@ impl RegionKey {
         self.encode_in_scope(
             Some(control),
             pending.as_ref().map(|doc| doc.root()),
+            None,
+            &scope,
+        )
+    }
+
+    /// Emit the same General key from original canonical model/clock bytes and
+    /// borrowed native binding/unit identities, without constructing JSON values.
+    /// The metadata Value fields in this RegionKey must be null or absent; its
+    /// clock caps/places, scale, tail and corner remain the existing geometry.
+    ///
+    /// # Errors
+    /// Original caller admission, byte/cancellation and canonical-key refusals.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "One native key combines its existing geometry, original metadata and caller admission."
+    )]
+    pub fn encode_general_from_canonical_with_budget(
+        &self,
+        control: &GeneralLongRunControl,
+        pending: Option<&[u8]>,
+        model_bytes: &[u8],
+        clock_identities: &[Vec<u8>],
+        binding: Option<&filament_exact::ObjectReference>,
+        unit: &filament_exact::NodeKey,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &Cancel,
+    ) -> Result<ProbabilityProductKey, ModelKeyError> {
+        if self.binding.is_some()
+            || !self.discrete.is_null()
+            || !self.unit.is_null()
+            || self.monitor.is_some()
+            || self.pending.is_some()
+            || self.accumulator.is_some()
+            || self.clocks.iter().any(|clock| !clock.identity.is_null())
+            || self.clocks.len() != clock_identities.len()
+        {
+            return Err(bad_region());
+        }
+        let scope = ModelKeyScope::new(identity, budget, cancel);
+        let model = scope.read(model_bytes)?;
+        let mut clocks = scope.vector(clock_identities.len())?;
+        for bytes in clock_identities {
+            clocks.push(scope.read(bytes)?);
+        }
+        let metadata = RegionMetadata {
+            binding,
+            discrete: model.root(),
+            unit,
+            clocks: &clocks,
+        };
+        let pending = pending.map(|bytes| scope.read(bytes)).transpose()?;
+        self.encode_in_scope(
+            Some(control),
+            pending.as_ref().map(|doc| doc.root()),
+            Some(&metadata),
             &scope,
         )
     }
@@ -648,6 +710,7 @@ impl RegionKey {
         &self,
         control: Option<&GeneralLongRunControl>,
         pending: Option<NodeRef<'_>>,
+        metadata: Option<&RegionMetadata<'_>>,
         scope: &ModelKeyScope<'_>,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
         scope.poll()?;
@@ -663,7 +726,12 @@ impl RegionKey {
         let mut order: Vec<(Vec<u8>, usize)> = scope.vector(self.clocks.len())?;
         for (index, clock) in self.clocks.iter().enumerate() {
             scope.work(1)?;
-            let bytes = scope.encode(&clock.identity)?;
+            let bytes = match metadata {
+                Some(source) => {
+                    scope.encode(&source.clocks.get(index).ok_or_else(bad_region)?.root())?
+                }
+                None => scope.encode(&clock.identity)?,
+            };
             order.push((bytes, index));
             let mut position = order.len() - 1;
             while position > 0 {
@@ -684,6 +752,7 @@ impl RegionKey {
             order: &order,
             control,
             pending,
+            metadata,
             bytes: scope.identity.input_bytes,
         };
         let bytes = scope.encode(&events)?;
@@ -716,7 +785,16 @@ struct RegionEvents<'a> {
     order: &'a [(Vec<u8>, usize)],
     control: Option<&'a GeneralLongRunControl>,
     pending: Option<NodeRef<'a>>,
+    metadata: Option<&'a RegionMetadata<'a>>,
     bytes: u64,
+}
+
+/// Borrowed inputs to the existing event owner, never a transported key type.
+struct RegionMetadata<'a> {
+    binding: Option<&'a filament_exact::ObjectReference>,
+    discrete: NodeRef<'a>,
+    unit: &'a filament_exact::NodeKey,
+    clocks: &'a [quire_canonical::Document],
 }
 
 impl Encode for RegionEvents<'_> {
@@ -733,9 +811,17 @@ impl Encode for RegionEvents<'_> {
         }
         writer.begin_array()?;
         writer.string("filament.probability-product-key/v1")?;
-        match key.binding.as_ref() {
-            Some(value) => value.encode_into(writer)?,
-            None => writer.null()?,
+        match self.metadata {
+            Some(source) => match source.binding {
+                Some(reference) => {
+                    fsl_eval::simulation::model::encode_reference(reference, writer)?
+                }
+                None => writer.null()?,
+            },
+            None => match key.binding.as_ref() {
+                Some(value) => value.encode_into(writer)?,
+                None => writer.null()?,
+            },
         }
         writer.null()?;
         writer.null()?;
@@ -747,14 +833,33 @@ impl Encode for RegionEvents<'_> {
         } else {
             "region"
         })?;
-        key.discrete.encode_into(writer)?;
-        key.unit.encode_into(writer)?;
+        match self.metadata {
+            Some(source) => {
+                source.discrete.encode_into(writer)?;
+                writer.begin_array()?;
+                writer.string("declared")?;
+                fsl_foundation::node_wire::encode_node_key(source.unit, writer)?;
+                writer.end_array()?;
+            }
+            None => {
+                key.discrete.encode_into(writer)?;
+                key.unit.encode_into(writer)?;
+            }
+        }
         decimal(key.scale, writer)?;
         writer.begin_array()?;
         for (_, index) in self.order {
             let clock = key.clocks.get(*index).ok_or_else(malformed)?;
             writer.begin_array()?;
-            clock.identity.encode_into(writer)?;
+            match self.metadata {
+                Some(source) => source
+                    .clocks
+                    .get(*index)
+                    .ok_or_else(malformed)?
+                    .root()
+                    .encode_into(writer)?,
+                None => clock.identity.encode_into(writer)?,
+            }
             place_events(clock.place, clock.cap, writer)?;
             writer.end_array()?;
         }
@@ -889,6 +994,109 @@ mod tests {
             }),
             ..base()
         }
+    }
+
+    #[trace("FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    #[test]
+    fn admitted_canonical_metadata_uses_the_same_key_bytes_without_value_staging() {
+        let unit = crate::fixture_node(2);
+        let binding = ObjectReference::new(
+            crate::fixture_universe(1),
+            crate::fixture_effective(2),
+            ObjectId::new("receiver").unwrap(),
+        );
+        let object: Value = serde_json::from_str(
+            &fsl_eval::simulation::model::reference_canonical_text(&binding).unwrap(),
+        )
+        .unwrap();
+        let mut original = native_general();
+        original.binding = Some(object.clone());
+        original.clocks = vec![
+            RegionClock {
+                identity: json!({"type":"clock_place","object":object,"field":{"package":"fixture","node":"z"},"path":[]}),
+                cap: 3,
+                place: ClockPlace::Integer(1),
+            },
+            RegionClock {
+                identity: json!({"type":"clock_place","object":object,"field":{"package":"fixture","node":"a"},"path":[]}),
+                cap: 2,
+                place: ClockPlace::Integer(0),
+            },
+        ];
+        original.corner.as_mut().unwrap().coordinates = vec![1, 0];
+        let model = canonical_json(&original.discrete).unwrap();
+        let clocks = original
+            .clocks
+            .iter()
+            .map(|clock| canonical_json(&clock.identity).unwrap())
+            .collect::<Vec<_>>();
+        let control = GeneralLongRunControl::Ready { held: false };
+        let cancel = Cancel::new();
+        let identity = IdentityLimits::default();
+        let accounting = crate::AccountingLimits::default().0;
+        let (expected, _) = funded(u64::MAX, accounting, &cancel, |budget| {
+            original.encode_general_with_budget(&control, None, identity, budget, &cancel)
+        });
+        let expected = expected.unwrap();
+        let mut geometry = original;
+        geometry.binding = None;
+        geometry.discrete = Value::Null;
+        geometry.unit = Value::Null;
+        for clock in &mut geometry.clocks {
+            clock.identity = Value::Null;
+        }
+        let (actual, used) = funded(u64::MAX, accounting, &cancel, |budget| {
+            geometry.encode_general_from_canonical_with_budget(
+                &control,
+                None,
+                &model,
+                &clocks,
+                Some(&binding),
+                &unit,
+                identity,
+                budget,
+                &cancel,
+            )
+        });
+        assert_eq!(actual.unwrap(), expected);
+        assert!(used > u64::try_from(expected.as_bytes().len()).unwrap());
+        let (denied, _) = funded(used - 1, accounting, &cancel, |budget| {
+            geometry.encode_general_from_canonical_with_budget(
+                &control,
+                None,
+                &model,
+                &clocks,
+                Some(&binding),
+                &unit,
+                identity,
+                budget,
+                &cancel,
+            )
+        });
+        assert!(matches!(
+            denied,
+            Err(ProbabilityDocumentError::Limit {
+                limit: crate::ProbabilityDocumentLimit::StorageBytes,
+                ..
+            })
+        ));
+        let (missing, _) = funded(u64::MAX, accounting, &cancel, |budget| {
+            geometry.encode_general_from_canonical_with_budget(
+                &control,
+                None,
+                &model,
+                &clocks[..1],
+                Some(&binding),
+                &unit,
+                identity,
+                budget,
+                &cancel,
+            )
+        });
+        assert!(
+            missing.is_err(),
+            "canonical clock coverage is complete at the shared encoder boundary"
+        );
     }
 
     #[trace("FR-196-AC-28", "FR-920-AC-2", "FR-920-AC-11", "FSpec-FR-725-AC-14")]

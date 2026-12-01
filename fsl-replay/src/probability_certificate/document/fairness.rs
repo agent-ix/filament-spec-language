@@ -494,22 +494,22 @@ pub(super) fn records(
 }
 
 #[derive(Clone)]
-pub(super) struct FairGraphAction {
-    pub(super) identity: Option<fsl_eval::simulation::model::ScheduledIdentity>,
+pub(super) struct FairGraphAction<I = fsl_eval::simulation::model::ScheduledIdentity> {
+    pub(super) identity: Option<I>,
     pub(super) successors: Vec<usize>,
 }
 
-pub(super) struct FairGraphState {
-    pub(super) actions: Vec<FairGraphAction>,
-    pub(super) enabled: Vec<fsl_eval::simulation::model::ScheduledIdentity>,
+pub(super) struct FairGraphState<I = fsl_eval::simulation::model::ScheduledIdentity> {
+    pub(super) actions: Vec<FairGraphAction<I>>,
+    pub(super) enabled: Vec<I>,
 }
 
 #[derive(Clone)]
-pub(super) struct FairObligation {
+pub(super) struct FairObligation<I = fsl_eval::simulation::model::ScheduledIdentity> {
     pub(super) operation: String,
     pub(super) kind: FairnessKind,
     pub(super) whole: bool,
-    pub(super) identity: Option<fsl_eval::simulation::model::ScheduledIdentity>,
+    pub(super) identity: Option<I>,
 }
 
 /// Independently expand a fair eventuality's concrete model graph and return
@@ -792,6 +792,32 @@ pub(super) fn reconstructed_components(
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
 ) -> Result<Vec<std::collections::BTreeSet<usize>>, ProbabilityDocumentError> {
+    reconstructed_components_by(
+        nodes,
+        obligations,
+        universe,
+        |identity, operation| identity.operation == operation,
+        limits,
+        cancel,
+        meter,
+        storage,
+    )
+}
+
+/// The existing original fairness refinement with an authenticated identity
+/// adapter. Timed source graphs retain complete Schedule selectors; legacy
+/// graphs keep their original ScheduledIdentity wrapper and behavior.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn reconstructed_components_by<I: PartialEq>(
+    nodes: &[FairGraphState<I>],
+    obligations: &[FairObligation<I>],
+    universe: std::collections::BTreeSet<usize>,
+    matches_operation: impl Fn(&I, &str) -> bool,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<Vec<std::collections::BTreeSet<usize>>, ProbabilityDocumentError> {
     use filament_semantic_value::fairness::FairnessKind;
     use std::collections::VecDeque;
     let mut refinement = Admission {
@@ -833,7 +859,7 @@ pub(super) fn reconstructed_components(
                 let mut enabled_at_state = false;
                 for identity in &nodes[*state].enabled {
                     refinement.work(1)?;
-                    enabled_at_state |= identity.operation == obligation.operation
+                    enabled_at_state |= matches_operation(identity, &obligation.operation)
                         && (obligation.whole || obligation.identity.as_ref() == Some(identity));
                 }
                 any_enabled |= enabled_at_state;
@@ -846,7 +872,7 @@ pub(super) fn reconstructed_components(
                 for action in &nodes[*state].actions {
                     refinement.work(1)?;
                     let matches_obligation = action.identity.as_ref().is_some_and(|identity| {
-                        identity.operation == obligation.operation
+                        matches_operation(identity, &obligation.operation)
                             && (obligation.whole || obligation.identity.as_ref() == Some(identity))
                     });
                     if matches_obligation {
@@ -913,8 +939,8 @@ fn retain_disabled_states(
 }
 
 #[implements("FR-1041-AC-6")]
-fn maximal_mecs(
-    nodes: &[FairGraphState],
+fn maximal_mecs<I>(
+    nodes: &[FairGraphState<I>],
     initial: std::collections::BTreeSet<usize>,
     refinement: &mut Admission<'_>,
 ) -> Result<Vec<std::collections::BTreeSet<usize>>, ProbabilityDocumentError> {

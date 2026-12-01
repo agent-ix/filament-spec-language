@@ -1563,6 +1563,82 @@ impl<W: Exact> Walker<'_, W> {
 #[cfg(any(test, kani))]
 mod reference;
 
+// Append to the EXISTING independent Replay Zone owner, not a separate DBM.
+impl Zone<Integer> {
+    /// Produce an exact rational point in a nonempty integer DBM, retaining
+    /// every strict edge. Reducing each strict edge by 1/(dim+1) preserves
+    /// feasibility: a simple cycle has at most dim edges, and a positive
+    /// integral cycle has slack at least one. Existing closure computes the
+    /// resulting potentials; no second shortest-path kernel is introduced.
+    pub(crate) fn strict_witness<E>(
+        &self,
+        mut charge: impl FnMut(u64) -> Result<(), E>,
+        mut scalar: impl FnMut(&Integer) -> Result<(), E>,
+    ) -> Result<Option<Vec<filament_exact::Rational>>, E> {
+        charge(1)?;
+        if self.is_empty() {
+            return Ok(None);
+        }
+        let Some(divisor) = self
+            .dim
+            .checked_add(1)
+            .and_then(|value| u64::try_from(value).ok())
+        else {
+            return Ok(None);
+        };
+        let divisor = Integer::from(divisor);
+        scalar(&divisor)?;
+        let dim = u64::try_from(self.dim).unwrap_or(u64::MAX);
+        charge(
+            dim.saturating_mul(dim)
+                .saturating_mul(dim)
+                .saturating_add(dim.saturating_mul(dim)),
+        )?;
+        let mut cells = Vec::with_capacity(self.cells.len());
+        for cell in &self.cells {
+            cells.push(match cell {
+                None => None,
+                Some(encoded) => {
+                    let is_strict = encoded.even();
+                    let bound = if is_strict {
+                        encoded.halved()
+                    } else {
+                        encoded.minus(&Integer::from(1_u64)).halved()
+                    };
+                    let value = bound
+                        .mul(&divisor)
+                        .sub(&Integer::from(u64::from(is_strict)));
+                    scalar(&value)?;
+                    Some(non_strict(&value))
+                }
+            });
+        }
+        let mut interior = Self {
+            dim: self.dim,
+            cells,
+        };
+        interior.close();
+        if interior.is_empty() {
+            return Ok(None);
+        }
+        let mut values = Vec::with_capacity(self.dim);
+        for index in 0..self.dim {
+            // The canonical nonnegative zone always has a finite 0-index
+            // lower-bound row. Missing it cannot produce a witness.
+            let Some(Some(encoded)) = interior.cells.get(index) else {
+                return Ok(None);
+            };
+            let lower = encoded.minus(&Integer::from(1_u64)).halved().neg();
+            scalar(&lower)?;
+            let Ok(value) = filament_exact::Rational::new(lower, divisor.clone()) else {
+                return Ok(None);
+            };
+            values.push(value);
+        }
+        Ok(Some(values))
+    }
+}
+
 #[cfg(test)]
 mod tests;
 

@@ -2,6 +2,8 @@
 //! Independent original-clock law cells for the General elapsed graph.
 //! Strict feasibility precedes closure; the original minimum label survives it.
 
+mod causal_assignment;
+
 use std::collections::BTreeSet;
 
 use filament_checked::model::task::ClockOp;
@@ -622,6 +624,106 @@ impl LawCell {
             original_tie: self.original_tie.clone(),
         }))
     }
+    // Insert in the existing LawCell impl. Source law/strictness is already checked.
+    pub(super) fn closed_corners(
+        &self,
+        ages: &[Age],
+        live_slots: &[usize],
+        before: &[u64],
+        after: &[u64],
+        budget: &mut Budget<'_>,
+    ) -> Result<bool, Error> {
+        if before.len() != live_slots.len() || after.len() != live_slots.len().saturating_add(1) {
+            return Err(unavailable());
+        }
+        let Some(mut closed) = self.close_lawful(budget)? else {
+            return Ok(false);
+        };
+        for (slot, coordinate) in live_slots.iter().zip(before) {
+            budget.work(1)?;
+            match ages.get(*slot).ok_or_else(unavailable)? {
+                Age::Origin(origin) => {
+                    let value = Integer::from(self.shift).sub(&Integer::from(*coordinate));
+                    budget.integer(&value)?;
+                    budget.matrix(closed.relation.dim())?;
+                    closed
+                        .relation
+                        .constrain(*origin, 0, &value, false)
+                        .map_err(zone_error)?;
+                    budget.matrix(closed.relation.dim())?;
+                    closed
+                        .relation
+                        .constrain(0, *origin, &value.neg(), false)
+                        .map_err(zone_error)?;
+                }
+                Age::Above(_) => {}
+                Age::Fixed(_) | Age::Inactive => return Err(unavailable()),
+            }
+        }
+        let elapsed = *after.last().ok_or_else(unavailable)?;
+        let value = Integer::from(self.shift).add(&Integer::from(elapsed));
+        budget.integer(&value)?;
+        budget.matrix(closed.relation.dim())?;
+        closed
+            .relation
+            .constrain(self.winner, 0, &value, false)
+            .map_err(zone_error)?;
+        budget.matrix(closed.relation.dim())?;
+        closed
+            .relation
+            .constrain(0, self.winner, &value.neg(), false)
+            .map_err(zone_error)?;
+        Ok(!closed.relation.is_empty())
+    }
+
+    // Insert in the existing LawCell impl.
+    /// Check whole-source-region feasibility by exact DBM projection, rather
+    /// than treating one concrete representative as an availability witness.
+    pub(super) fn covers_ready(
+        &self,
+        region: &CheckerRegion,
+        live_slots: &[usize],
+        live_caps: &[u64],
+        slot_count: usize,
+        budget: &mut Budget<'_>,
+    ) -> Result<bool, Error> {
+        if self.relation.is_empty() {
+            return Ok(false);
+        }
+        let (source, _) = Self::new(
+            region,
+            live_slots,
+            live_caps,
+            slot_count,
+            self.proposals.len(),
+            budget,
+        )?;
+        let dim = self.proposals.first().copied().unwrap_or(self.winner);
+        let source_dim = source.proposals.first().copied().unwrap_or(source.winner);
+        if self.shift != source.shift || dim != source_dim {
+            return Err(unavailable());
+        }
+        budget.retain(dim.saturating_mul(std::mem::size_of::<usize>()))?;
+        let origins = (0..dim).collect::<Vec<_>>();
+        budget.matrix(dim)?;
+        let actual = self.relation.reindex(&origins).map_err(zone_error)?;
+        budget.matrix(dim)?;
+        let whole = source.relation.reindex(&origins).map_err(zone_error)?;
+        budget.work(dim.saturating_mul(dim))?;
+        actual.includes(&whole).map_err(zone_error)
+    }
+
+    // Insert inside LawCell impl; add `mod causal_assignment;` to law_cell.rs.
+    pub(super) fn realize_assignment(
+        &self,
+        endpoint: &[Rational],
+        known: &[Rational],
+        old_error: &Rational,
+        eta: &Rational,
+        budget: &mut Budget<'_>,
+    ) -> Result<Option<Vec<Rational>>, Error> {
+        causal_assignment::assignment(self, endpoint, known, old_error, eta, budget)
+    }
 }
 
 pub(super) struct ClosedCell {
@@ -860,6 +962,65 @@ mod tests {
                 usize::from(ticks < 4),
                 "original strict minimum at tick {ticks}"
             );
+        }
+    }
+    #[trace("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+    #[test]
+    fn general_causal_assignment_preserves_the_original_law_on_both_sides_of_one_rounded_endpoint()
+    {
+        let cancel = Cancel::new();
+        let limits = crate::probability_certificate::document::tests::limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let source = CheckerRegion::from_places(&[], &[]).unwrap();
+        let zero = Rational::from_integer(Integer::from(0_u64));
+        let one = Rational::from_integer(Integer::from(1_u64));
+        let two = Rational::from_integer(Integer::from(2_u64));
+        let eta = Rational::new(Integer::from(1_u64), Integer::from(16_u64)).unwrap();
+        // No model ages: [0, absolute plan anchor, Given1, free proposal, winner].
+        let endpoint = vec![
+            zero.clone(),
+            one.clone(),
+            two.clone(),
+            two.clone(),
+            two.clone(),
+        ];
+        for (original, free_wins) in [(vec![1_usize], true), (vec![0_usize], false)] {
+            let (mut cell, _) = LawCell::new(&source, &[], &[], 0, 2, &mut budget).unwrap();
+            cell.given(0, 1, &mut budget).unwrap();
+            cell.minimum(&original, &mut budget).unwrap();
+            assert!(cell
+                .covers_ready(&source, &[], &[], 0, &mut budget)
+                .unwrap());
+            let result = cell
+                .realize_assignment(&endpoint, &[one.clone()], &zero, &eta, &mut budget)
+                .unwrap()
+                .unwrap();
+            assert_eq!(result[1], one);
+            assert_eq!(
+                result[2], two,
+                "current Given draw is fixed, never perturbed or redrawn"
+            );
+            if free_wins {
+                assert!(result[3] < result[2]);
+                assert_eq!(result[4], result[3]);
+            } else {
+                assert!(result[3] > result[2]);
+                assert_eq!(result[4], result[2]);
+            }
+            assert_eq!(
+                cell.original_tie, original,
+                "equal rounded endpoints never manufacture a tie"
+            );
+            for (value, rounded) in result.iter().zip(&endpoint) {
+                assert!(value.sub(rounded) <= eta && rounded.sub(value) <= eta);
+            }
         }
     }
 }

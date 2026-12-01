@@ -2663,23 +2663,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     fn place_enc(&self, place: usize) -> Option<super::encode::Enc> {
         let place = self.places.get(place)?;
         let field = self.model?.clock(place.clock)?;
-        let mut slots = place.slots.iter();
-        Some(super::encode::Enc::tagged(
-            "clock_place",
-            vec![
-                ("object", super::encode::reference_enc(&place.object)),
-                ("field", super::encode::declaration_enc(field.field())),
-                (
-                    "path",
-                    super::encode::Enc::Array(
-                        field
-                            .path()
-                            .iter()
-                            .map(|step| place_step_enc(step, &mut slots))
-                            .collect(),
-                    ),
-                ),
-            ],
+        Some(super::encode::clock_place_enc(
+            &place.object,
+            field.field(),
+            field.path(),
+            &place.slots,
         ))
     }
 
@@ -2692,6 +2680,45 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 super::identity_limits().input_bytes,
             ))
             .ok()
+    }
+
+    /// Original clock-place identity bytes under the actual caller's key
+    /// admission. The field and resolved path are the same projection used by
+    /// bound Clock arguments and the legacy identity accessor.
+    ///
+    /// # Errors
+    /// Unknown original places and the caller's cancellation, storage, work,
+    /// integer-representation, byte-limit or allocator refusal remain typed.
+    pub fn clock_place_identity_bytes_with_budget(
+        &self,
+        place: usize,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Vec<u8>, super::ModelKeyError> {
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(super::ModelKeyError::Cancelled(cause));
+        }
+        let place = self
+            .places
+            .get(place)
+            .ok_or(super::ModelKeyError::Unsupported("original clock place"))?;
+        let field = self
+            .model
+            .and_then(|model| model.clock(place.clock))
+            .ok_or(super::ModelKeyError::Unsupported(
+                "original clock place field",
+            ))?;
+        super::encode::bounded::clock_place_bytes(
+            &place.object,
+            field.field(),
+            field.path(),
+            &place.slots,
+            identity,
+            budget,
+            cancel,
+        )
     }
 
     /// [`Self::placed`] for an instance: a constraint reading a `Clock`
@@ -3820,25 +3847,12 @@ fn place_step_enc<'s>(
     step: &PlaceStep,
     slots: &mut impl Iterator<Item = &'s usize>,
 ) -> super::encode::Enc {
-    match step {
-        PlaceStep::Field(name) => super::encode::Enc::tagged(
-            "field",
-            vec![("name", super::encode::Enc::text(name.as_str()))],
-        ),
-        PlaceStep::Union(case) => super::encode::Enc::tagged(
-            "union",
-            vec![("case", super::encode::Enc::text(case.as_str()))],
-        ),
-        PlaceStep::Slot(_) => super::encode::Enc::tagged(
-            "slot",
-            vec![(
-                "index",
-                super::encode::Enc::text(
-                    slots.next().map_or_else(String::new, ToString::to_string),
-                ),
-            )],
-        ),
-    }
+    let slot = if matches!(step, PlaceStep::Slot(_)) {
+        slots.next().copied()
+    } else {
+        None
+    };
+    super::encode::clock_place_step_enc(step, slot)
 }
 
 /// Every vector of slot indices below `maxima`, one index per collection,

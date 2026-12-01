@@ -1075,6 +1075,31 @@ pub(crate) fn node_bytes(
     scope.canonical(|writer| node.encode_into(writer))
 }
 
+/// Emit the same original clock-place projection through this existing scope;
+/// no retained Enc tree or default String is constructed first.
+pub(crate) fn clock_place_bytes(
+    object: &filament_exact::ObjectReference,
+    field: &DeclarationKey,
+    path: &[fsl_semantics::source::PlaceStep],
+    slots: &[usize],
+    identity: IdentityLimits,
+    budget: &mut dyn ModelKeyBudget,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, ModelKeyError> {
+    let scope = Scope {
+        budget: RefCell::new(AdmittedBudget::Existing(budget)),
+        cancel,
+        identity,
+        refused: RefCell::new(None),
+    };
+    scope.poll()?;
+    let mut sink = Bounded::new(&scope);
+    let result = projection::project_clock_place(&mut sink, object, field, path, slots);
+    scope.poll()?;
+    result?;
+    sink.finish_bytes()
+}
+
 #[implements("FR-120-AC-16")]
 pub(crate) fn value_bytes(
     value: &Value,
@@ -1376,6 +1401,214 @@ mod tests {
             work_limit: u64::MAX,
             ..Admission::default()
         }
+    }
+
+    fn clock_place_fixture() -> (
+        filament_exact::ObjectReference,
+        DeclarationKey,
+        Vec<fsl_semantics::source::PlaceStep>,
+        Vec<usize>,
+    ) {
+        use fsl_semantics::source::PlaceStep;
+        let shape = fsl_semantics::check::CollectionShape {
+            ordered: true,
+            unique: false,
+            min: 0,
+            max: Some(10),
+            map: false,
+        };
+        (
+            scheduled_fixture().0.receiver,
+            DeclarationKey {
+                package: "fixture".into(),
+                node: "Cell/timers".into(),
+            },
+            vec![
+                PlaceStep::Field("timers".into()),
+                PlaceStep::Slot(shape),
+                PlaceStep::Union("active".into()),
+                PlaceStep::Field("nested".into()),
+                PlaceStep::Slot(shape),
+            ],
+            vec![2, 7],
+        )
+    }
+
+    #[trace("FR-120-AC-4", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
+    #[test]
+    fn admitted_clock_place_projection_preserves_original_field_and_resolved_slots() {
+        let (object, field, path, slots) = clock_place_fixture();
+        let cancel = Cancel::new();
+        let mut budget = admitted();
+        let actual = clock_place_bytes(
+            &object,
+            &field,
+            &path,
+            &slots,
+            IdentityLimits::default(),
+            &mut budget,
+            &cancel,
+        )
+        .unwrap();
+        let legacy = super::super::clock_place_enc(&object, &field, &path, &slots)
+            .canonical_text(Limits::new(u64::MAX))
+            .unwrap();
+        assert_eq!(actual, legacy.as_bytes());
+        let value: serde_json::Value = serde_json::from_slice(&actual).unwrap();
+        let original_object: serde_json::Value = serde_json::from_str(
+            &super::super::reference_enc(&object)
+                .canonical_text(Limits::new(u64::MAX))
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({"type":"clock_place","object":original_object,
+            "field":{"package":"fixture","node":"Cell/timers"},
+            "path":[{"type":"field","name":"timers"},{"type":"slot","index":"2"},
+                    {"type":"union","case":"active"},{"type":"field","name":"nested"},{"type":"slot","index":"7"}]})
+        );
+        let first = budget.storage;
+        assert!(first > actual.len());
+        let again = clock_place_bytes(
+            &object,
+            &field,
+            &path,
+            &slots,
+            IdentityLimits::default(),
+            &mut budget,
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(again, actual);
+        assert_eq!(
+            budget.storage,
+            first * 2,
+            "the same cumulative caller funds both identities"
+        );
+        let changed = clock_place_bytes(
+            &object,
+            &field,
+            &path,
+            &[2, 8],
+            IdentityLimits::default(),
+            &mut admitted(),
+            &cancel,
+        )
+        .unwrap();
+        assert_ne!(
+            changed, actual,
+            "resolved slots are part of the original source identity"
+        );
+    }
+
+    #[trace("FR-120-AC-4", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
+    #[test]
+    fn admitted_clock_place_projection_retains_denial_byte_and_original_cancel_causes() {
+        let (object, field, path, slots) = clock_place_fixture();
+        let cancel = Cancel::new();
+        let mut storage = Admission {
+            work_limit: u64::MAX,
+            ..Admission::default()
+        };
+        assert_eq!(
+            clock_place_bytes(
+                &object,
+                &field,
+                &path,
+                &slots,
+                IdentityLimits::default(),
+                &mut storage,
+                &cancel
+            ),
+            Err(ModelKeyError::Denied)
+        );
+        assert_eq!(storage.storage, 0);
+        let mut work = Admission {
+            storage_limit: usize::MAX,
+            ..Admission::default()
+        };
+        assert_eq!(
+            clock_place_bytes(
+                &object,
+                &field,
+                &path,
+                &slots,
+                IdentityLimits::default(),
+                &mut work,
+                &cancel
+            ),
+            Err(ModelKeyError::Denied)
+        );
+        assert_eq!(
+            work.storage, 0,
+            "unpaid source projection work precedes arena allocation"
+        );
+        let mut integer = Admission {
+            deny_integer: true,
+            ..admitted()
+        };
+        assert_eq!(
+            clock_place_bytes(
+                &object,
+                &field,
+                &path,
+                &slots,
+                IdentityLimits::default(),
+                &mut integer,
+                &cancel
+            ),
+            Err(ModelKeyError::Denied)
+        );
+        assert!(matches!(
+            clock_place_bytes(
+                &object,
+                &field,
+                &path,
+                &slots,
+                IdentityLimits::default().with_input_bytes(8),
+                &mut admitted(),
+                &cancel
+            ),
+            Err(ModelKeyError::Encoding(EncodingRefusal::Limit(_)))
+        ));
+        let cancelled = Cancel::new();
+        cancelled.cancel(filament_exact::CancelCause::Deadline);
+        let mut budget = admitted();
+        assert_eq!(
+            clock_place_bytes(
+                &object,
+                &field,
+                &path,
+                &slots,
+                IdentityLimits::default(),
+                &mut budget,
+                &cancelled
+            ),
+            Err(ModelKeyError::Cancelled(
+                filament_exact::CancelCause::Deadline
+            ))
+        );
+        assert_eq!(budget.storage, 0);
+        let cancelled = Cancel::new();
+        let mut budget = Admission {
+            cancel_after_storage: Some(cancelled.clone()),
+            ..admitted()
+        };
+        assert_eq!(
+            clock_place_bytes(
+                &object,
+                &field,
+                &path,
+                &slots,
+                IdentityLimits::default(),
+                &mut budget,
+                &cancelled
+            ),
+            Err(ModelKeyError::Cancelled(
+                filament_exact::CancelCause::Requested
+            ))
+        );
     }
 
     fn scheduled_fixture() -> (

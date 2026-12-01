@@ -895,3 +895,157 @@ fn timer_return_general_certifies_unit_initial_envelope_through_observing_cover(
         "the gain core cannot erase an original return-operation law row"
     );
 }
+
+fn given_minimum_physical_fairness() -> World {
+    let package = timed_world::document(&["x"], &[("A", &["x"]), ("B", &[])]);
+    let body = format!(
+        "{}\
+         pre AEnabled using v on M::Call::A {{ true }}\n\
+         post AReset using v on M::Call::A {{ self.x = 0 ms }}\n\
+         pre BEnabled using v on M::Call::B {{ true }}\n\
+         post BQueried using v on M::Call::B {{ true }}\n\
+         delay M::Call::A ~ discrete {{ 1 ms: 1 }};\n\
+         delay M::Call::B ~ discrete {{ 2 ms: 1 }};\n\
+         probabilistic Fair using inf on M over (c: M::Call) \
+         under every scheduler fair strong Call::B on origin {{ \
+         long_run_fraction holds(c.phase = 0) weighted by delay >= rational(1, 2) }}\n",
+        timed_world::DENSE,
+    );
+    timed_world::world(&package, PROFILES, &body)
+}
+
+/// Authenticate the candidate's source law and the physical fairness
+/// reader only. A finite prefix and its physical A-loop reading do not
+/// establish an EN-5 fair-domain verdict or an empty-domain payoff.
+#[trace("FSpec-FR-725-AC-16")]
+#[test]
+fn given_minimum_source_repeats_a_while_physical_b_remains_enabled() {
+    use filament_checked::model::probabilistic::DelayDistribution;
+    use filament_semantic_value::fairness::FairnessGranularity;
+    use fsl_eval::simulation::model::TimedBehaviour;
+
+    let world = given_minimum_physical_fairness();
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("the Every/Given source admits");
+    world.checker();
+    let origin = initial(&timed);
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("Fair")
+        .expect("the original strong-fair claim checks");
+    assert!(matches!(
+        &claim.scheduler,
+        fsl_semantics::check::ProbScheduler::Every
+    ));
+    assert_eq!(claim.fairness.len(), 1);
+    assert_eq!(claim.fairness[0].kind(), FairnessKind::Strong);
+    assert_eq!(claim.fairness[0].granularity(), FairnessGranularity::Whole);
+    assert_eq!(claim.fairness[0].operation().name(), "B");
+    assert!(timed
+        .invariants(origin.discrete())
+        .expect("no invariant")
+        .is_empty());
+    assert!(!timed.is_urgent(origin.discrete()).expect("no urgency"));
+
+    let mut behaviour = TimedBehaviour::new(origin.clone());
+    for cycle in 1..=3 {
+        let state = behaviour.last().state();
+        let mut given = std::collections::BTreeMap::new();
+        let mut a_transition = None;
+        let mut seen_b = false;
+        for window in timed
+            .scheduled_windows(state)
+            .expect("all original Given windows")
+        {
+            assert!(window.transition.transition().arguments().is_empty());
+            let (name, expected) = if window.transition.operation().contains("Call/A\"") {
+                let transition = window.transition.transition().clone();
+                if let Some(previous) = &a_transition {
+                    assert_eq!(
+                        previous, &transition,
+                        "duplicate rows retain the same A identity"
+                    );
+                }
+                a_transition = Some(transition);
+                ("A", ratio(1, 1))
+            } else {
+                assert!(
+                    window.transition.operation().contains("Call/B\""),
+                    "no foreign racer"
+                );
+                seen_b = true;
+                let enabled = timed
+                    .enabled_delays(state, &window.transition)
+                    .expect("B's original physical enabledness");
+                assert_eq!(enabled.len(), 1);
+                assert_eq!(enabled[0].lower(), (&ratio(0, 1), true));
+                assert_eq!(enabled[0].upper(), None, "B's physical guard never closes");
+                ("B", ratio(2, 1))
+            };
+            let Some(DelayDistribution::Discrete(support)) = &window.distribution else {
+                panic!("both original identities have a Given law");
+            };
+            assert_eq!(support, &vec![(expected.clone(), ratio(1, 1))]);
+            assert!(window
+                .intervals
+                .iter()
+                .any(|interval| interval.contains(&expected)));
+            if let Some(previous) = given.insert(name, expected.clone()) {
+                assert_eq!(
+                    previous, expected,
+                    "duplicate rows preserve the original law"
+                );
+            }
+        }
+        assert!(seen_b, "the current source still retains B");
+        assert_eq!(given.len(), 2);
+        assert!(
+            given["A"] < given["B"],
+            "the exact singleton Given vector has unique minimum A"
+        );
+        let b_target = take(&timed, state, "B");
+        assert_same_discrete(&system, &b_target, state);
+        assert_eq!(
+            b_target.clocks(),
+            state.clocks(),
+            "every B query post is unchanged"
+        );
+
+        let delayed = wait(&timed, state, &ratio(1, 1));
+        let expected_post = take(&timed, &delayed, "A");
+        assert_same_discrete(&system, &expected_post, &origin);
+        assert_eq!(
+            expected_post.clocks(),
+            origin.clocks(),
+            "A resets the sole source age"
+        );
+        behaviour
+            .advance(
+                &timed,
+                &ratio(1, 1),
+                &a_transition.expect("the original A identity is present"),
+            )
+            .expect("the exact one-millisecond A source step");
+        assert_same_discrete(&system, behaviour.last().state(), &expected_post);
+        assert_eq!(behaviour.last().state().clocks(), expected_post.clocks());
+        assert_eq!(behaviour.last().stamp(), &ratio(cycle, 1));
+    }
+    assert_eq!(behaviour.positions().len(), 4);
+    let enabled = timed
+        .loop_enabled(&behaviour, 0, &ratio(0, 1))
+        .expect("the native physical loop-enabled reader");
+    assert_eq!(enabled.len(), 3);
+    assert!(enabled.iter().all(|window| window
+        .iter()
+        .any(|step| step.operation().contains("Call/B\""))));
+    assert!(
+        !timed
+            .strongly_fair(&behaviour, 0, &ratio(0, 1), |step| step
+                .operation()
+                .contains("Call/B\""))
+            .expect("the original strong physical-fairness reader"),
+        "the physical A-only loop does not take its repeatedly enabled B"
+    );
+}

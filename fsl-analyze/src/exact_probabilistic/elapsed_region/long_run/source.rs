@@ -33,6 +33,9 @@ use super::super::super::super::{
 };
 use super::Geometry;
 
+#[path = "source/key.rs"]
+mod key;
+
 /// A physical source frame and its complete declared General stage.
 pub(super) struct Position {
     pub(super) model: Rc<ModelSimState>,
@@ -104,7 +107,7 @@ struct Builder<'b, 's, 'm, 'a, K> {
     system: &'s ModelSystem<'m>,
     timed: &'b TimedSystem<'s, 'm>,
     predicate: &'b CheckedPredicate,
-    binding: Option<ObjectReference>,
+    binding: Option<&'b ObjectReference>,
     instance: Option<ModelInstance>,
     caps: &'b [u64],
     scale: u64,
@@ -247,9 +250,11 @@ where
     #[implements("FR-196-AC-30", "FSpec-FR-725-AC-16")]
     fn read(&mut self, state: &TimedState) -> Result<bool, Error> {
         self.work(1)?;
-        let readings = self
-            .timed
-            .claim_readings(state, &[(self.predicate, self.binding.as_ref())])?;
+        let readings = self.timed.claim_readings_bound_with_cancel(
+            state,
+            &[(self.predicate, self.binding, Vec::new())],
+            self.cancel,
+        )?;
         match readings.first() {
             Some(reading) => match reading.at(state.clocks()) {
                 PredicateReading::True => Ok(true),
@@ -956,7 +961,7 @@ pub(super) fn every_free<'b, 's, 'm, 'a, K>(
     timed: &'b TimedSystem<'s, 'm>,
     claim: &'b CheckedProbabilisticClaim,
     instance: Option<ModelInstance>,
-    binding: Option<ObjectReference>,
+    binding: Option<&'b ObjectReference>,
     caps: &'b [u64],
     scale: u64,
     limits: ProbabilityDocumentLimits,
@@ -1115,17 +1120,50 @@ where
     Ok(builder.source)
 }
 
+/// Construct keys from the original source owners without JSON staging.
+pub(super) fn every_free_native<'b, 's, 'm, 'a>(
+    system: &'s ModelSystem<'m>,
+    timed: &'b TimedSystem<'s, 'm>,
+    claim: &'b CheckedProbabilisticClaim,
+    instance: Option<ModelInstance>,
+    binding: Option<&'b ObjectReference>,
+    caps: &'b [u64],
+    scale: u64,
+    limits: ProbabilityDocumentLimits,
+    cancel: &'b Cancel,
+    mut admission: ProbabilityKeyAdmission<'a>,
+) -> Result<Source, Error> {
+    let keys = key::NativeKeys::new(
+        timed,
+        caps,
+        scale,
+        binding,
+        IdentityLimits::default(),
+        &mut admission,
+        cancel,
+    )?;
+    every_free(
+        system,
+        timed,
+        claim,
+        instance,
+        binding,
+        caps,
+        scale,
+        limits,
+        cancel,
+        admission,
+        |position, budget| keys.key(timed, position, budget, cancel),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fsl_replay::{ClaimClock, ClockPlace, Corner, RegionClock, RegionKey};
     use ix_trace_rs::trace;
-    use serde_json::{json, Value as JsonValue};
 
-    /// The source has one physical data state. The fixture codec keeps that
-    /// admitted input metadata and uses the real shared key owner for stages.
-    /// This tests source semantics; arbitrary metadata admission is tested in
-    /// the shared key owner, not inferred from these small fixture inputs.
+    /// Both source states and metadata use their original native owners;
+    /// a clock-reading no-op and idle observation update the held letter.
     #[trace("FR-196-AC-30", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
     #[test]
     fn general_producer_source_observes_noop_clock_changes_and_qualified_idle() {
@@ -1168,133 +1206,43 @@ mod tests {
             .state_key(initial.discrete(), IdentityLimits::default())
             .unwrap()
             .0;
-        let discrete: JsonValue = serde_json::from_slice(&original_raw).unwrap();
         let reference = world.reference("c");
-        let binding: JsonValue = serde_json::from_str(
-            &fsl_eval::simulation::model::reference_canonical_text(&reference).unwrap(),
-        )
-        .unwrap();
-        let clocks = timed
-            .places()
-            .iter()
-            .enumerate()
-            .map(|(at, _)| RegionClock {
-                identity: serde_json::from_str(&timed.clock_place_identity(at).unwrap()).unwrap(),
-                cap: 3,
-                place: ClockPlace::Integer(0),
-            })
-            .collect::<Vec<_>>();
-        let mut key = RegionKey {
-            binding: Some(binding),
-            discrete,
-            unit: json!([
-                "declared",
-                fsl_foundation::node_wire::node_key_to_json(&timed.source().unit_node).unwrap()
-            ]),
-            scale: 1,
-            clocks,
-            claim_clocks: Vec::with_capacity(1),
-            tail: DigitalTail::Running,
-            monitor: None,
-            accumulator: None,
-            pending: None,
-            corner: Some(Corner {
-                coordinates: Vec::with_capacity(timed.places().len() + 1),
-                ticks_per_unit: 1,
-            }),
-        };
         let cancel = Cancel::new();
-        // Use the timed fixture's declared accounting for this complete source
-        // scan, rather than a separate standalone numeric-profile default.
-        let accounting = system.meter_limits();
         let limits = ProbabilityDocumentLimits {
             bytes: 1 << 24,
             storage_bytes: 1 << 30,
             states: 4096,
             edges: 65_536,
             scalar_bits: 4096,
-            accounting,
+            accounting: system.meter_limits(),
         };
-        let mut meter = filament_exact::Meter::new(accounting).with_cancel(cancel.clone());
+        let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
         let mut storage = 0;
         let admission =
             ProbabilityKeyAdmission::new(&mut meter, &mut storage, limits.storage_bytes, &cancel);
-        let mut key_calls = 0_usize;
-        let mut largest_key = 0_usize;
-        let mut emitted_keys = BTreeSet::new();
-        let source = every_free(
+        let source = every_free_native(
             &system,
             &timed,
             claim,
             Some(instance),
-            Some(reference),
+            Some(&reference),
             &[3],
             1,
             limits,
             &cancel,
             admission,
-            |position, budget| {
-                key_calls += 1;
-                let raw = system
-                    .state_key_bytes_with_budget(
-                        &position.model,
-                        IdentityLimits::default(),
-                        budget,
-                        &cancel,
-                    )
-                    .map_err(|error| budget.refusal(error))?;
-                assert_eq!(
-                    raw, original_raw,
-                    "the original empty frame preserves every data field"
-                );
-                budget
-                    .reserve(
-                        (position.geometry.corner.len() + timed.places().len())
-                            * std::mem::size_of::<ClockPlace>(),
-                    )
-                    .map_err(|_| budget.refusal(ModelKeyError::Denied))?;
-                let places = position.geometry.region.places();
-                let coordinates = &mut key.corner.as_mut().unwrap().coordinates;
-                coordinates.clear();
-                for (global, clock) in key.clocks.iter_mut().enumerate() {
-                    match position.geometry.live.iter().position(|at| *at == global) {
-                        Some(local) => {
-                            clock.place = places[local];
-                            coordinates.push(position.geometry.corner[local]);
-                        }
-                        None => {
-                            clock.place = ClockPlace::Integer(0);
-                            coordinates.push(0);
-                        }
-                    }
-                }
-                key.claim_clocks.clear();
-                if places.len() > position.geometry.live.len() {
-                    key.claim_clocks.push(ClaimClock::Commit {
-                        bound: 0,
-                        place: *places.last().unwrap(),
-                    });
-                    coordinates.push(*position.geometry.corner.last().unwrap());
-                }
-                key.tail = position.tail;
-                let encoded = key.encode_general_with_budget(
-                    &position.control,
-                    position.pending.as_ref().map(|(_, bytes)| bytes.as_slice()),
-                    IdentityLimits::default(),
-                    budget,
-                    &cancel,
-                )
-                .map_err(|error| budget.refusal(error));
-                if let Ok(key) = &encoded {
-                    largest_key = largest_key.max(key.as_bytes().len());
-                    emitted_keys.insert(key.as_bytes().to_vec());
-                }
-                encoded
-            },
         )
-        .unwrap_or_else(|error| {
-            panic!("the complete free-source relation: {error:?}; key attempts {key_calls}, distinct emitted keys {}, largest key {largest_key} bytes", emitted_keys.len())
-        });
+        .expect("the complete original source relation through native metadata owners");
+        for position in &source.positions {
+            assert_eq!(
+                system
+                    .state_key(&position.model, IdentityLimits::default())
+                    .unwrap()
+                    .0,
+                original_raw,
+                "the original empty frame preserves every data field"
+            );
+        }
         assert!(!source.product.states.is_empty());
         assert!(source
             .product
