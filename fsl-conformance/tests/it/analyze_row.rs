@@ -178,7 +178,13 @@ fn analyze_source_wire_with_model(
             "document": "Package", "formal_revision": 1
         }}),
     ];
-    let snapshot = if source.contains("protocol SB") {
+    let package: serde_json::Value = serde_json::from_slice(model).expect("the package is JSON");
+    let has_core_model = package["types"]
+        .as_array()
+        .expect("types")
+        .iter()
+        .any(|ty| ty["identity"] == "ix://test/counter-step/Core");
+    let snapshot = if has_core_model {
         serde_json::json!({"format": "filament.state.snapshot/v1",
         "identity": {"authority": "test", "identity": "v0"},
         "observation": "current", "model": {"identity": "test/counter-step"},
