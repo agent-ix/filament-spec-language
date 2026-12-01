@@ -679,7 +679,7 @@ fn snapshot_admission_refusal_witnesses_name_object_member_and_path() {
         },
     );
     assert_snapshot_refusal(
-        "conflicting-identity",
+        "duplicate-identity",
         "root",
         "key",
         "/populations/0/objects/2/key",
