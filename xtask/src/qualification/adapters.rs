@@ -1076,18 +1076,19 @@ mod native_compile_request_tests {
             "expected":{"disposition":"refusal","code":"invalid_package","cause":"missing-member","details":{"locus":{"kind":"input","operand":"inputs/src-016-refusal-compile.json","member":"retention-definition-missing-member.json","pointer":"/typed_node_schema"}}}
         }))
         .expect("decode SRC-016 corpus vector");
-        let inputs = Inputs::read(&vector, corpus.path()).expect("read listed corpus inputs");
+        let inputs = Inputs::read(&vector, corpus.path())
+            .unwrap_or_else(|_| panic!("read listed corpus inputs"));
         let (request_file, request_bytes) = inputs
             .native_compile_request()
-            .expect("recognize request input")
-            .expect("native-compile request is present");
+            .unwrap_or_else(|_| panic!("recognize request input"))
+            .unwrap_or_else(|| panic!("native-compile request is present"));
         let execution = compile_native_request(&inputs, request_file, request_bytes)
-            .expect("run the public native-compile entry point");
+            .unwrap_or_else(|_| panic!("run the public native-compile entry point"));
         let actual = &execution.actual;
 
-        assert_eq!(actual["code"], "invalid_package", "{actual}");
-        assert_eq!(actual["cause"], "missing-member", "{actual}");
-        assert_eq!(actual["stage"], "assembly", "{actual}");
+        assert_eq!(actual["code"], "invalid_package", "{actual:?}");
+        assert_eq!(actual["cause"], "missing-member", "{actual:?}");
+        assert_eq!(actual["stage"], "assembly", "{actual:?}");
         assert_eq!(
             actual["details"]["locus"],
             json!({
@@ -1096,7 +1097,7 @@ mod native_compile_request_tests {
                 "member":"retention-definition-missing-member.json",
                 "pointer":"/typed_node_schema"
             }),
-            "{actual}"
+            "{actual:?}"
         );
     }
 }
