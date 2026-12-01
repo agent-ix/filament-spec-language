@@ -496,6 +496,7 @@ pub fn settle_package_call(
 #[implements("FR-940-AC-53")]
 #[implements("FR-940-AC-54")]
 #[implements("FR-940-AC-57")]
+#[implements("FR-620-AC-5", "FR-620-AC-10")]
 fn settle_package_run_inner(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
@@ -515,7 +516,10 @@ fn settle_package_run_inner(
         certification,
     } = run;
     let explicit_items = items.is_some();
-    let defaults = items.is_none().then(|| default_selections(package));
+    let defaults = items
+        .is_none()
+        .then(|| default_selections(package, &binding))
+        .transpose()?;
     let items: &[ItemSelection] = items.or(defaults.as_deref()).unwrap_or_default();
     let source_object_probability =
         source_object_probability_route(package, binding.packages, limits.normalization, items)?;
@@ -3488,6 +3492,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     /// whose identity `name` is, as the source route's `resolve_derived`
     /// resolves it: at the selection's `model_root` anchor with the
     /// `generated` occurrence 0.
+    #[implements("FR-124-AC-12", "FSpec-FR-368-AC-22")]
     fn deadlock(
         &self,
         index: RequestIndex,
@@ -3515,24 +3520,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         // no anchor, so its item settles `unsupported` with no request item,
         // and a subject that reads one selection has the item of that
         // selection only.
-        let all: Vec<String> = AnalysisView::model_selections(self.package)
-            .into_iter()
-            .map(|selection| selection.identity)
-            .collect();
-        let read: Vec<&String> = all
-            .iter()
-            .filter(|identity| {
-                self.binding
-                    .universes
-                    .iter()
-                    .any(|universe| universe.population.package == **identity)
-            })
-            .collect();
-        let read = if read.is_empty() {
-            all.iter().collect()
-        } else {
-            read
-        };
+        let read = model_read_identities(self.package, self.binding);
         match read.as_slice() {
             // The package route's subject is untimed (a timed model is refused
             // with the model input), so it derives no time-lock or race item.
@@ -3543,11 +3531,11 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                     "inapplicable-kind",
                 )));
             }
-            [only] if *only == name => {
+            [only] if only == name => {
                 // FR-124: an opted-out subject has no item, so the source route
                 // writes none and settles `inapplicable-kind`
                 // (`SubjectReading::opted_out`).
-                if self.opts_out(name)? {
+                if model_opts_out(self.package, name)? {
                     return Ok(Resolution::Settled(invalid_kind(
                         index,
                         Some(name),
@@ -3576,27 +3564,11 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         self.deadlock_item(index, name, claim, selection)
     }
 
-    /// FR-124: whether the model `identity` declares `terminal any`, which
-    /// opts its subject out of the deadlock-freedom item.
-    fn opts_out(&self, identity: &str) -> Result<bool, PackageRunError> {
-        Ok(self
-            .package
-            .terminal_declarations()
-            .map_err(|_| AnalyzeDocumentError::Fault)?
-            .iter()
-            .any(|terminal| {
-                terminal.model == identity
-                    && matches!(
-                        terminal.declaration,
-                        fsl_package::BareTerminalDeclaration::Any
-                    )
-            }))
-    }
-
     /// FR-173's derived item of the model subject `identity` that a hyper item
     /// names, as the source route's `append_hyper_subject_items` writes it:
     /// none when `resolved` already holds the model's item or the model opts
     /// out, and named by no claim.
+    #[implements("FR-173-AC-4")]
     fn hyper_subject_deadlock(
         &self,
         index: RequestIndex,
@@ -3607,7 +3579,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let written = resolved.iter().any(
             |item| matches!(item, ResolvedItem::Claim(written) if written.item.claim == claim),
         );
-        if written || self.opts_out(identity)? {
+        if written || model_opts_out(self.package, identity)? {
             return Ok(None);
         }
         let selection = deadlock_selection(identity.to_owned());
@@ -4530,10 +4502,15 @@ fn admitted_composition(view: &dyn AnalysisView) -> Option<CheckedNodeId> {
 /// admits and each component composition not under `assume-guarantee`
 /// (FR-1044), in source order (a unit's position in the package's source
 /// list, then the start byte of the declaration span), then each task-set
-/// schedulability claim, then the derived deadlock-freedom item of each model
-/// selection. Each item carries the published default of every setting.
+/// schedulability claim, then the derived deadlock-freedom item when the
+/// subject reads exactly one model that does not opt out. Each item carries
+/// the published default of every setting.
 #[implements("FR-620-AC-5", "FR-620-AC-10", "FR-1044-AC-10")]
-fn default_selections(view: &dyn AnalysisView) -> Vec<ItemSelection> {
+#[implements("FR-124-AC-12", "FSpec-FR-368-AC-22")]
+fn default_selections(
+    view: &BarePackage<'_>,
+    binding: &SubjectBinding<'_>,
+) -> Result<Vec<ItemSelection>, PackageRunError> {
     use filament_contract_model::CheckedSourceRegion;
 
     let units = &view.package().lock().sources;
@@ -4617,12 +4594,56 @@ fn default_selections(view: &dyn AnalysisView) -> Vec<ItemSelection> {
             .into_iter()
             .map(|(_, name)| item(name, Some(Capability::Schedulability))),
     );
-    items.extend(
-        view.model_selections()
-            .into_iter()
-            .map(|selection| deadlock_selection(selection.identity)),
-    );
-    items
+    let read = model_read_identities(view, binding);
+    if let [identity] = read.as_slice() {
+        if !model_opts_out(view, identity)? {
+            items.push(deadlock_selection(identity.clone()));
+        }
+    }
+    Ok(items)
+}
+
+/// Whether the model `identity` declares `terminal any`, which opts its
+/// subject out of the deadlock-freedom item (FR-124).
+#[implements("FR-124-AC-12")]
+fn model_opts_out(view: &BarePackage<'_>, identity: &str) -> Result<bool, PackageRunError> {
+    Ok(view
+        .terminal_declarations()
+        .map_err(|_| AnalyzeDocumentError::Fault)?
+        .iter()
+        .any(|terminal| {
+            terminal.model == identity
+                && matches!(
+                    terminal.declaration,
+                    fsl_package::BareTerminalDeclaration::Any
+                )
+        }))
+}
+
+/// The selected model identities whose populations the subject's universes
+/// cover. As on the source route, a subject covering none reads them all.
+#[implements("FR-124-AC-12", "FSpec-FR-368-AC-22")]
+fn model_read_identities(view: &dyn AnalysisView, binding: &SubjectBinding<'_>) -> Vec<String> {
+    let all: Vec<String> = view
+        .model_selections()
+        .into_iter()
+        .map(|selection| selection.identity)
+        .collect();
+    let read: Vec<String> = all
+        .iter()
+        .filter(|identity| {
+            binding
+                .universes
+                .iter()
+                .any(|universe| universe.population.package == **identity)
+        })
+        .cloned()
+        .collect();
+    if read.is_empty() {
+        all
+    } else {
+        read
+    }
 }
 
 /// The deadlock-freedom selection of the model `identity` with the published
