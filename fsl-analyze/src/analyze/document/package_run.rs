@@ -497,6 +497,7 @@ pub fn settle_package_call(
 #[implements("FR-940-AC-54")]
 #[implements("FR-940-AC-57")]
 #[implements("FR-620-AC-5", "FR-620-AC-10")]
+#[implements("FR-1048-AC-4")]
 fn settle_package_run_inner(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
@@ -1341,6 +1342,7 @@ fn unresolved_reason(refusal: &PendingPackageForm) -> Option<String> {
 #[ix_trace_rs::string_edge]
 #[implements("FR-940-AC-54")]
 #[implements("FR-940-AC-57")]
+#[implements("FR-1048-AC-4")]
 fn resolve_names<'s>(
     view: &BarePackage<'_>,
     selections: &'s [ItemSelection],
@@ -1736,6 +1738,7 @@ fn protocol_member<'a>(
 }
 
 /// Resolve an admitted repeat with checker premises, independently of their value form.
+#[implements("FR-1048-AC-4")]
 fn protocol_proof_repeat_name(view: &dyn AnalysisView, name: &str) -> Option<String> {
     let (protocol, path) = name.split_once("::")?;
     let form = view.protocol_execution_named(protocol).ok().flatten()?;
@@ -2821,6 +2824,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
 
     /// A protocol's deadlock-freedom item or a parallel's race-freedom item,
     /// anchored at that protocol's declaration occurrence.
+    #[implements("FR-1048-AC-4")]
     fn protocol_freedom(
         &self,
         index: RequestIndex,
@@ -4519,6 +4523,7 @@ fn admitted_composition(view: &dyn AnalysisView) -> Option<CheckedNodeId> {
 /// the published default of every setting.
 #[implements("FR-620-AC-5", "FR-620-AC-10", "FR-1044-AC-10")]
 #[implements("FR-124-AC-12", "FSpec-FR-368-AC-22")]
+#[implements("FR-1048-AC-4")]
 fn default_selections(
     view: &BarePackage<'_>,
     binding: &SubjectBinding<'_>,
@@ -4629,6 +4634,7 @@ fn default_selections(
 }
 
 /// Derive protocol obligations from the admitted tree, after authored items.
+#[implements("FR-1048-AC-4")]
 fn append_protocol_defaults(
     view: &BarePackage<'_>,
     binding: &SubjectBinding<'_>,
