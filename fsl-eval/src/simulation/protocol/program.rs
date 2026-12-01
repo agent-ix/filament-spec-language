@@ -231,6 +231,8 @@ pub(super) struct Finish<'a> {
 /// captures, activation captures, over]`.
 #[derive(Clone)]
 pub(super) struct Template<'a> {
+    /// The admitted template root for package-side bounds and diagnostics.
+    pub(super) identity: Option<NodeKey>,
     /// `<protocol>::<template>`, as a channel is named (PS-7).
     pub(super) name: String,
     pub(super) effect: ProtocolNodeId,
@@ -500,6 +502,7 @@ fn templates<'p>(
         let relation = &template.retry.relation;
         let name = format!("{}::{}", protocol.name, template.name);
         templates.push(Template {
+            identity: None,
             name,
             effect: template.effect,
             declaring: template.operation.declaring.clone(),
@@ -704,6 +707,7 @@ pub(super) fn package_templates<'a>(
             .and_then(|declaration| declaration.qualified_name.last())
             .ok_or_else(absent)?;
         templates.push(Template {
+            identity: Some(package.evaluator.package_node_key(id).ok_or_else(absent)?),
             name: format!("{}::{name}", package.name),
             effect,
             declaring,

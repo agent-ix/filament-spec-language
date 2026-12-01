@@ -1301,7 +1301,7 @@ impl<'a> PackageProtocolProgram<'a> {
                             })
                     })
                     .transpose()?;
-                Ok(PackageActivation {
+                Ok::<_, PackageProgramRefusal>(PackageActivation {
                     binder,
                     record_type,
                     guard,

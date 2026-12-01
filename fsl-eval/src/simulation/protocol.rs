@@ -1150,16 +1150,31 @@ fn check_attempt_types(
     protocol: &CheckedProtocol,
     evaluator: &dyn ModelEvaluator,
 ) -> Result<(), NotSimulated> {
-    let mut domains = BTreeMap::new();
     let keys = evaluator.protocol_node_keys(&protocol.name);
-    for (index, template) in protocol.obligations.compensations.iter().enumerate() {
-        let Some(node) = keys.and_then(|keys| keys.compensations.get(&index)) else {
-            continue;
-        };
-        if model.enumerates(&template.attempt_type) {
+    check_attempt_domains(
+        model,
+        protocol
+            .obligations
+            .compensations
+            .iter()
+            .enumerate()
+            .filter_map(|(index, template)| {
+                keys.and_then(|keys| keys.compensations.get(&index))
+                    .map(|key| (key, &template.attempt_type))
+            }),
+    )
+}
+
+fn check_attempt_domains<'a>(
+    model: &ModelSystem<'_>,
+    attempts: impl IntoIterator<Item = (&'a NodeKey, &'a ValueType)>,
+) -> Result<(), NotSimulated> {
+    let mut domains = BTreeMap::new();
+    for (node, value_type) in attempts {
+        if model.enumerates(value_type) {
             continue;
         }
-        for path in model.unenumerable_paths(&template.attempt_type) {
+        for path in model.unenumerable_paths(value_type) {
             domains.insert(
                 DomainKey::Node {
                     node: node.clone(),
@@ -1220,7 +1235,11 @@ pub fn check_package_protocol_bounds(
     for control in program.controls.values().filter(|control| {
         matches!(
             control.operation,
-            ControlOperation::Event | ControlOperation::Send | ControlOperation::Receive
+            ControlOperation::Event
+                | ControlOperation::Effect
+                | ControlOperation::Commit
+                | ControlOperation::Send
+                | ControlOperation::Receive
         )
     }) {
         if let Some((key, value_type)) = control
@@ -1240,7 +1259,26 @@ pub fn check_package_protocol_bounds(
         Vec::new(),
         super::model::root_classification_type(&program.finish_binder_type),
     ));
+    domains.extend(program.templates.iter().filter_map(|template| {
+        template.identity.as_ref().map(|key| {
+            (
+                key.clone(),
+                Vec::new(),
+                super::model::root_classification_type(&template.attempt_type),
+            )
+        })
+    }));
     check_protocol_root_bounds(model, &domains, capacities, position_limit)?;
+    check_attempt_domains(
+        model,
+        program.templates.iter().filter_map(|template| {
+            template
+                .identity
+                .as_ref()
+                .map(|key| (key, &template.attempt_type))
+        }),
+    )
+    .map_err(|refusal| with_unbound_capacities(refusal, capacities))?;
     check_capacity_bounds(capacities)
 }
 

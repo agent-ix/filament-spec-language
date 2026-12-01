@@ -44,6 +44,86 @@ fn source_text() -> String {
         )
 }
 
+/// Checker premises retain admitted binder types and application locations,
+/// while the public FR-390 member table continues to exclude proof slots.
+#[trace("FR-1048-AC-4", "TC-3215", "FR-390-AC-74")]
+#[test]
+fn package_protocol_forms_checker_proofs_keep_binders_and_application_provenance() {
+    let text = source_text().replace(
+        "max 3 while { westRes.ok }",
+        "max 3 invariant { not not westRes.ok } variant { if westRes.ok then 1 else 0 } while { westRes.ok }",
+    );
+    assert!(
+        text.contains("invariant { not not westRes.ok }"),
+        "the fixture includes both checker premises"
+    );
+    let fixture = fixture_over(&text);
+    let bare = crate::BarePackage::new(&fixture.fsl_read)
+        .with_supply(
+            crate::BareSupply {
+                identities: &fixture.identity_rows,
+                equality: None,
+            },
+            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("the authentic identity witness is admitted");
+    let form = crate::AnalysisView::protocol_execution_named(&bare, "OrderFlow")
+        .expect("the protocol projection")
+        .expect("OrderFlow is declared");
+    let repeat = form
+        .controls
+        .iter()
+        .find(|control| control.path.last().is_some_and(|name| name == "Poll"))
+        .expect("the Poll repeat");
+    let key = bare
+        .node_key(&repeat.node.node_id)
+        .expect("the admitted repeat identity");
+    for member in ["proof.invariant", "proof.variant"] {
+        assert!(
+            matches!(
+                bare.select_protocol_slot(&crate::ProtocolSlotDescriptor::new(
+                    key.clone(),
+                    member,
+                    None
+                )),
+                Err(crate::BareSelectionFailure::Slot(_))
+            ),
+            "checker premises are not ProtocolSlots"
+        );
+    }
+    let invariant = bare
+        .select_protocol_proof(&key, crate::ProtocolProofKind::Invariant)
+        .expect("the typed checker invariant");
+    assert_eq!(invariant.value_type(), &filament_exact::ValueType::Boolean);
+    assert!(
+        invariant
+            .sources()
+            .iter()
+            .any(|source| source.name() == "westRes"),
+        "the proof retains its admitted body binder"
+    );
+    let projection = bare
+        .project_protocol_proof(&invariant)
+        .expect("the invariant projection retains its origin rows");
+    assert!(
+        projection.location(projection.root()).is_some(),
+        "the invariant's application has producer provenance"
+    );
+    let variant = bare
+        .select_protocol_proof(&key, crate::ProtocolProofKind::Variant)
+        .expect("the typed checker variant");
+    assert!(matches!(
+        variant.value_type(),
+        filament_exact::ValueType::Int(_)
+    ));
+    assert!(variant
+        .sources()
+        .iter()
+        .any(|source| source.name() == "westRes"));
+    bare.project_protocol_proof(&variant)
+        .expect("the nonliteral variant projects with its original application locations");
+}
+
 struct Fixture {
     wire: Value,
     /// IR's own read of the emitted bytes.

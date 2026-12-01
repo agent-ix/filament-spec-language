@@ -1552,6 +1552,23 @@ impl ProtocolTransition {
         self
     }
 
+    /// Replace only a recorded recommendation's argument vector with that
+    /// of another genuine recommendation, for replay tampering tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_recommendation_arguments_from(mut self, other: &Self) -> Self {
+        if let (
+            Members::Recommendation { arguments, .. },
+            Members::Recommendation {
+                arguments: replacement,
+                ..
+            },
+        ) = (&mut self.members, &other.members)
+        {
+            *arguments = replacement.clone();
+        }
+        self
+    }
+
     /// A `send` step's send record (ADR-027 ST-3, PX-1); `None` for every
     /// other step.
     pub fn send_record(&self) -> Option<&SendRecord> {
