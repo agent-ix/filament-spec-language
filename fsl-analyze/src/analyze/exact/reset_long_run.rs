@@ -293,6 +293,7 @@ pub(super) fn run(
             &[],
             &limits,
             subject,
+            cancel,
         );
     }
     let mut certificate = ExactProbabilityCertificate {

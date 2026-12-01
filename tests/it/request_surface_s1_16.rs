@@ -3782,15 +3782,21 @@ fn a_model_counterexample_keeps_a_non_conforming_admitted_binding() {
 #[test]
 #[trace("TC-840", "FR-330-AC-12", "FR-531-AC-71", "FR-265-AC-3")]
 fn package_remainder_decisive_walk_reaches_the_quantifier_through_branches() {
-    let unit = format!("{}\nfunction ints using v(xs: Sequence<Integer>[0, 3]): Sequence<Integer>[0, 3] pure {{ xs }}\n",
-        bump_low().replace(LOW_BODY,
-        "holds(if c.versionNumber >= 0 then (true and forall(n in ints(sequence[3, c.versionNumber, 5]): n > 0)) else true)"));
-    package_clause_selection_outcomes(
-        &unit,
-        &[(json!({"finite": ["s0", "s1"]}), 10)],
-        false,
-        SelectionObjects::Present,
-    );
+    for body in [
+        "holds(if c.versionNumber >= 0 then (true and forall(n in ints(sequence[3, c.versionNumber, 5]): n > 0)) else true)",
+        "holds(let k = c.versionNumber in if k >= 0 then (true and forall(n in ints(sequence[3, k, 5]): n > 0)) else true)",
+    ] {
+        let unit = format!(
+            "{}\nfunction ints using v(xs: Sequence<Integer>[0, 3]): Sequence<Integer>[0, 3] pure {{ xs }}\n",
+            bump_low().replace(LOW_BODY, body),
+        );
+        package_clause_selection_outcomes(
+            &unit,
+            &[(json!({"finite": ["s0", "s1"]}), 10)],
+            false,
+            SelectionObjects::Present,
+        );
+    }
 }
 
 /// FR-931 keeps canonical text and first-formula-use numbering even when

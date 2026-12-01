@@ -158,7 +158,7 @@ pub(super) fn run(
                 cancel,
                 Some(&work),
             );
-            finish_undefined(replayed, &system, claim, &evidence, &limits, subject)
+            finish_undefined(replayed, &system, claim, &evidence, &limits, subject, cancel)
         }
     }
 }
@@ -171,6 +171,7 @@ fn finish_undefined(
     witness: &ProbabilityUndefinedWitness,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     subject: SubjectLimits<'_>,
+    cancel: &Cancel,
 ) -> EngineReport {
     match replayed {
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(token)) => {
@@ -208,7 +209,7 @@ fn finish_undefined(
                 &[],
             );
             match wire {
-                Ok(wire) => super::refuted_output(token, Ok(wire), &system, cancel),
+                Ok(wire) => super::refuted_output(token, Ok(wire), system, cancel),
                 Err(_) => broken(),
             }
         }

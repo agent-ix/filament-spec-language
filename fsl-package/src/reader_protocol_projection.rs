@@ -83,6 +83,7 @@ impl ReaderProtocolProjection {
                 additional: self.nodes.len() as u128,
                 source,
             })?;
+        crate::native_row::work(budget, locus, self.nodes.len() as u128)?;
         crate::native_row::items(budget, locus, self.nodes.len())?;
         self.runtime_positions
             .try_reserve_exact(self.nodes.len())
