@@ -2588,27 +2588,26 @@ fn projected_bounded_claim(
         .occurrence()
         .unwrap()
         .clone();
-    let mut emission = emit_checked(&package).unwrap();
+    let emission = emit_checked(&package).unwrap();
+    let mut document = wire(&emission);
     if let Some(profiles) = profiles {
-        emission
-            .temporal_rows
-            .profile_selections
-            .retain(|row| row.role != CheckedSelectionRole::TemporalProfile);
-        emission
-            .temporal_rows
-            .profile_selections
-            .extend(profiles.iter().map(|profile| CheckedSelection {
-                role: CheckedSelectionRole::TemporalProfile,
-                definition: profile_definition(*profile),
-            }));
+        let mut selections: Vec<CheckedSelection> =
+            serde_json::from_value(document["lock"]["profile_selections"].take()).unwrap();
+        selections.retain(|row| row.role != CheckedSelectionRole::TemporalProfile);
+        selections.extend(profiles.iter().map(|profile| CheckedSelection {
+            role: CheckedSelectionRole::TemporalProfile,
+            definition: profile_definition(*profile),
+        }));
+        document["lock"]["profile_selections"] = serde_json::to_value(selections).unwrap();
     }
+    let bytes = wire_bytes(&document).unwrap();
     let mut evidence = read_evidence(&emission);
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
     evidence
         .insert_domain_package_document(package_identity(document), document)
         .unwrap();
-    let (admitted, _) = admitted_of(read_with(&emission, &evidence));
     let limits = V2ReadLimits::fixture();
+    let (admitted, _) = admitted_of(read_v2(&bytes, library(), limits, &evidence));
     let mut budget = limits.native_join_budget();
     let identities = emission.identity_rows(&admitted, &mut budget).unwrap();
     let bare = crate::BarePackage::new(&admitted)
@@ -2647,15 +2646,16 @@ fn bounded_probability_projection_uses_its_profile_and_leaves_other_forms_pendin
             &[InfiniteTrace][..],
             &[EventPositionFalseExtension, InfiniteTrace][..],
         ] {
+            let projected = projected_bounded_claim(&body, Some(profiles));
             assert!(
                 matches!(
-                    projected_bounded_claim(&body, Some(profiles)),
+                    projected,
                     Err(crate::BareClauseRefusal::Pending {
                         fact: "probabilistic-bounded-profile",
                         ..
                     })
                 ),
-                "profile selections {profiles:?}"
+                "profile selections {profiles:?}: {projected:?}"
             );
         }
     }
