@@ -1211,7 +1211,7 @@ mod tests {
             Vec::new(),
             Vec::new(),
             None,
-            ClockOp::GreaterOrEqual,
+            fsl_semantics::source::ClockOp::GreaterOrEqual,
             exact(bound),
             fsl_foundation::Span { start: 0, end: 0 },
             None,
