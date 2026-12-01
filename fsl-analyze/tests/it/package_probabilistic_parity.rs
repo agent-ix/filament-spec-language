@@ -29,10 +29,10 @@ const EVENTUALLY: &str =
 
 /// A finite-window probability formula retains its exact source outcome
 /// after the source files have been removed.
-#[trace("FR-940-AC-6", "FR-741-AC-2", "FR-940-AC-58")]
+#[trace("FR-940-AC-58")]
 #[test]
 fn a_bounded_probability_package_form_settles_without_sources() {
-    let ws = Workspace::new("probabilistic-package-bounded-refusal");
+    let ws = Workspace::new("probabilistic-package-bounded");
     let unit = LINK_UNIT.replace(
         "profile inf = \"filament.temporal.infinite-trace/v1\";",
         "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
@@ -41,7 +41,7 @@ fn a_bounded_probability_package_form_settles_without_sources() {
     let path = request_over(
         &ws,
         &format!(
-            "{unit}\nprobabilistic Bounded using ev on M over (m: M::Msg) under Even on origin \
+            "{unit}\nprobabilistic Bounded using ev on M over (m: M::Msg) under every scheduler on origin \
             {{ probability >= rational(9, 10) [ eventually[0,2] holds(m.delivered) ] }}\n"
         ),
         LINK_MODEL,
