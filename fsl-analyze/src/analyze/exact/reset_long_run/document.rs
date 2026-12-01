@@ -3,7 +3,7 @@
 
 use super::super::candidate::ranks;
 use super::*;
-use crate::exact_probabilistic::{action_steps, policy_action, ProbProduct, ProbStateId};
+use crate::exact_probabilistic::{policy_action, ProbStateId};
 use ix_trace_rs::implements;
 
 #[allow(clippy::too_many_arguments)]

@@ -4,7 +4,7 @@
 use crate::analyze::exact::candidate::CandidateBudget;
 use crate::analyze::exact::*;
 use crate::exact_probabilistic::elapsed_region::long_run as kernel;
-use crate::exact_probabilistic::unbounded::{
+use crate::exact_probabilistic::{
     decide_general_delay_long_run_mdp, ExtRational, Graph, LongRunResult, UnboundedObjective,
 };
 use crate::exact_probabilistic::{ProbProduct, ProductAction};
@@ -163,10 +163,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
             Err(error) => return unbounded_failure(error, &limits, subject),
         };
         let domain = graph.almost_sure_reach_with_work(&target, &mut || {
-            crate::exact_probabilistic::unbounded::charge_refinement_work(
-                &mut candidate.meter,
-                cancel,
-            )
+            crate::exact_probabilistic::charge_refinement_work(&mut candidate.meter, cancel)
         });
         match domain {
             Ok(domain) if domain.iter().all(|covered| *covered) => {}
@@ -247,7 +244,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
                 else {
                     return None;
                 };
-                (!holds(bound, value)).then_some((part, *state))
+                (!holds(bound, &value)).then_some((part, *state))
             })
     });
     let checker = match check_subject(&simulation, cancel) {

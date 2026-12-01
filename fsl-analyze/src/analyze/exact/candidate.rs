@@ -2,7 +2,7 @@
 //! Cumulative candidate identity admission shared by quantitative proof profiles.
 
 use super::*;
-use crate::exact_probabilistic::{action_steps, policy_action, ProbStateId};
+use crate::exact_probabilistic::{action_steps, policy_action};
 use fsl_replay::ProbabilityKeyAdmission;
 use ix_trace_rs::implements;
 use std::collections::VecDeque;
@@ -251,7 +251,7 @@ pub(super) fn ranks(
             action_steps(product, state, &choice).ok_or(ProbabilityDocumentError::Malformed)?
         {
             tick(candidate)?;
-            if step.probability > zero() {
+            if step.probability > Rational::from_integer(filament_exact::Integer::from(0_u64)) {
                 reverse[step.to.index()].push(state.index());
             }
         }

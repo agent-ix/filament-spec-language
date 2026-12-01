@@ -23,7 +23,7 @@ mod source;
 #[path = "long_run/grid.rs"]
 mod grid;
 
-pub(crate) use grid::{derive as derive_grid, Grid};
+pub(crate) use grid::derive as derive_grid;
 pub(crate) use source::{every_free_native, Error as SourceError, Source};
 
 /// The current live source coordinates, followed by COMMIT while a plan is
