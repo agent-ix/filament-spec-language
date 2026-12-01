@@ -32,17 +32,19 @@ because syn's own `Drop` recursion is out of scope.
 4. `rs_files` on a 2,000-level directory chain `a/…/a/leaf.rs`; the
    `fsl-string-edge` source walk on the same chain plus one symbolic link.
 5. `module_items` on 100,000 nested inline modules with `fn t()` innermost.
-6. `walk_modules` through xtask's `ModuleWalk` on 100,000 nested inline
-   modules plus a 2,000-file `mod a;` chain, then the same chain with its last
-   file missing.
+6. `walk_modules` on 100,000 nested inline modules; then xtask's
+   `ModuleWalk` on 2,000 nested inline modules whose innermost declares a
+   `#[path]` file that starts a chain of `mod a;` files, 2,000 files in all,
+   then the same chain with its last file declaring a missing module.
 7. arch-lint's trusted-base type check on a 100,000-deep
    `Box<dyn Tr<Box<dyn Tr<… dyn Fn()>>>>`, and its serde attribute scan on
    100,000 nested `cfg_attr(a, …)` around `serde(with = "m")`.
 8. arch-lint's `Index::lookup` on a 100,000-long chain of `pub use`
    re-exports across modules.
 9. 100,000-long acyclic chains for `namesake_in`, `mutable_type` (ending in
-   `Cell`), `representations`, `value_paths` and `resolve_internal_path`, and
-   a 100,000-segment path for `resolve_public_path`.
+   `Cell`), `representations`, `value_paths` and `resolve_internal_path`
+   (100,000 nested parent resolutions), and a two-segment public path whose
+   re-export `resolve_public_path` follows through that same chain.
 10. `fsl-command`: 100,000-deep JSON holding one `each`; a 100,000-deep
     checked term; 100,000 one-choice dimensions with limit 1; a
     100,000-link `Dependency` refusal chain; a 100,000-deep `Not` chain
@@ -60,12 +62,15 @@ because syn's own `Drop` recursion is out of scope.
 - Step 4: `[root/a/…/a/leaf.rs]`; the string-edge walk gives
   `["a/…/leaf.rs"]`.
 - Step 5: one item with 100,000 ancestor modules.
-- Step 6: `files.len() == 2,000`, children before parents; with the last file
-  missing, the first error names the declaring site.
+- Step 6: the 100,000 inline modules close innermost first, the root last;
+  `ModuleWalk` records 2,000 files, children before parents and the root
+  file last; with the missing module, the walk fails naming the module file
+  the last file declares.
 - Step 7: exactly one `closure` hit at the given location; the scan records
   exactly `m::serialize` and `m::deserialize`.
 - Step 8: the last name resolves to the defining `Resolved::Type`.
-- Step 9: each walk returns the chain's named terminal.
+- Step 9: each walk returns the chain's named terminal; the public path
+  resolves to it too.
 - Step 10: `each_count == 1` and `contains_each == true`, and `replace_id`
   rewrites the single leaf id; the checked term's target id; one tuple of
   length 100,000; the innermost clock refusal; the formula text is `!`
