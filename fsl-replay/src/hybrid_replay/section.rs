@@ -644,6 +644,8 @@ mod deep_tests {
     /// TC-902: the two roots `0` and `2^-600` of `x (x - 2^-600)` in the
     /// section at `u = 0`, a few hundred bisections apart, are isolated on a
     /// TIGHT_STACK (a recursive bisection overflows it) stack, ascending.
+    /// Cost, not method, caps the depth: the exact rational endpoints grow by
+    /// a bit per bisection, so the work is quadratic in the depth.
     #[trace("TC-902", "FR-356-AC-5")]
     #[test]
     fn two_close_roots_of_a_section_are_isolated_on_a_small_stack() {

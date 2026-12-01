@@ -37,7 +37,9 @@ fn one() -> Rc<Term> {
 
 /// `(not (not ... leaf))`, `depth` applications deep.
 fn nots(depth: usize, leaf: Rc<Term>) -> Rc<Term> {
-    (0..depth).fold(leaf, |inner, _| Rc::new(Term::App("not".into(), vec![inner])))
+    (0..depth).fold(leaf, |inner, _| {
+        Rc::new(Term::App("not".into(), vec![inner]))
+    })
 }
 
 /// `(+ 1 (+ 1 ... 1))`, `depth` sums deep.

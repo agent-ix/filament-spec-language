@@ -603,7 +603,10 @@ mod deep_tests {
 
     /// TC-902: the roots `2^-1000` and `2^-999` of `(x - 2^-1000)(x - 2^-999)`, a thousand
     /// halvings from the interval's ends, are isolated on a stack a recursive
-    /// bisection overflows (`TIGHT_STACK`), ascending.
+    /// bisection overflows (`TIGHT_STACK`), ascending. Cost, not method, caps
+    /// the depth: each halving adds a bit to the exact rational
+    /// endpoints, so 100,000 halvings would hold numbers of 100,000 bits at
+    /// every one of 100,000 steps (quadratic bit work).
     #[trace("TC-902", "FR-356-AC-5")]
     #[test]
     fn two_roots_a_thousand_halvings_apart_are_isolated_on_a_small_stack() {

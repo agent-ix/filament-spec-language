@@ -1426,7 +1426,9 @@ fn components_of<A: Refined>(
         };
         let witness = match analysis.outcome() {
             Shape::Trivial => ComponentWitness::Trivial,
-            Shape::MissingAcceptance(set) => ComponentWitness::MissingAcceptance { set: index(set)? },
+            Shape::MissingAcceptance(set) => {
+                ComponentWitness::MissingAcceptance { set: index(set)? }
+            }
             Shape::UnfairWeak(constraint) => ComponentWitness::UnfairWeak {
                 constraint: index(constraint)?,
             },

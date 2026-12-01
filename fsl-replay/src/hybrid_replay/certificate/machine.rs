@@ -785,9 +785,7 @@ pub(super) fn advance(bx: &Bx, h: &Rational, rates: &[Interval]) -> Bx {
 mod deep_tests {
     use ix_trace_rs::trace;
 
-    use super::super::super::deep::{
-        and_chain, negate_chain, on_small_stack, sum_chain, DEPTH,
-    };
+    use super::super::super::deep::{and_chain, negate_chain, on_small_stack, sum_chain, DEPTH};
     use super::*;
 
     /// TC-902: the conjuncts and the definedness of 100,000-deep terms are

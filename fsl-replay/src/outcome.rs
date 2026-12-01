@@ -4620,14 +4620,13 @@ mod tests {
     #[trace("TC-720", "FR-255-AC-2")]
     #[test]
     fn a_library_limit_names_stage_limits_in_replay_output_only() {
-        let library = || CompileRefusal::Dependency {
-            path: vec![fsl_semantics::library::LibraryName::new("lib/a".to_owned()).unwrap()],
-            refusal: crate::spine::NestedRefusal::new(CompileRefusal::Limit(LimitExceeded::new(
-                Setting::S1Tokens,
-                3,
-                4,
-            ))),
-        };
+        let library =
+            || CompileRefusal::Dependency {
+                path: vec![fsl_semantics::library::LibraryName::new("lib/a".to_owned()).unwrap()],
+                refusal: crate::spine::NestedRefusal::new(CompileRefusal::Limit(
+                    LimitExceeded::new(Setting::S1Tokens, 3, 4),
+                )),
+            };
         let replay = OutcomeDocument::from_replay(&Err(ReplayRefusal::Recompile {
             refusal: Box::new(library()),
             pointer: None,

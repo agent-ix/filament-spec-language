@@ -560,8 +560,7 @@ mod deep_tests {
             };
             let at = ExactReal::Rational(Rational::from_integer(0_i64.into()));
             let mut decisions = Vec::new();
-            let Ok(Ev::Number(value)) =
-                eval(&negate_chain(DEPTH), &env, &at, &mut decisions)
+            let Ok(Ev::Number(value)) = eval(&negate_chain(DEPTH), &env, &at, &mut decisions)
             else {
                 panic!("a number")
             };
@@ -570,8 +569,7 @@ mod deep_tests {
                 value,
                 RatFunc::constant(Rational::from_integer(1_i64.into()))
             );
-            let Ok(Ev::Number(sum)) = eval(&sum_chain(DEPTH), &env, &at, &mut decisions)
-            else {
+            let Ok(Ev::Number(sum)) = eval(&sum_chain(DEPTH), &env, &at, &mut decisions) else {
                 panic!("a number")
             };
             let expected = i64::try_from(DEPTH + 1).expect("the sum fits");

@@ -131,7 +131,9 @@ impl Ord for Term {
                             },
                         ) => {
                             stack.push(Job::Pair(body, other_body));
-                            quantifier.cmp(other_quantifier).then_with(|| vars.cmp(other_vars))
+                            quantifier
+                                .cmp(other_quantifier)
+                                .then_with(|| vars.cmp(other_vars))
                         }
                         _ => rank(left).cmp(&rank(right)),
                     }

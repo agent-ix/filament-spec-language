@@ -56,10 +56,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::Cancel;
-use ix_trace_rs::implements;
 use fsl_eval::fairness::{
     is_live, Constraint, EdgeLabel, FairnessError, Graph, Identity, Obligation, Strength, Vertex,
 };
+use ix_trace_rs::implements;
 
 use crate::certificate::closure::{
     CertificateRejection, ClosureCertificate, ProductStateRef, TemporalCertificateCheck,
@@ -146,8 +146,8 @@ pub enum ComponentWitness<K = ProductStateRef> {
 
 /// Move the nested components of `witness` onto `out`.
 fn take_nested<K>(witness: &mut ComponentWitness<K>, out: &mut Vec<Component<K>>) {
-    if let ComponentWitness::UnfairVisibility { sub, .. } | ComponentWitness::UnfairStrong { sub, .. } =
-        witness
+    if let ComponentWitness::UnfairVisibility { sub, .. }
+    | ComponentWitness::UnfairStrong { sub, .. } = witness
     {
         out.append(sub);
     }

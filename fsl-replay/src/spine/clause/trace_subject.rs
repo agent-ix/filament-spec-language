@@ -1937,10 +1937,11 @@ mod tests {
 #[cfg(test)]
 mod deep_formula_tests {
     use super::*;
+    use ix_trace_rs::trace;
 
     /// FR-356-AC-5: `descend_false_formula` decides a 100,000-deep `and`
     /// chain on a 512 KiB stack, and short-circuits an `or` chain.
-    #[ix_trace_rs::trace("FR-356-AC-5")]
+    #[trace("FR-356-AC-5")]
     #[test]
     fn descend_false_formula_walks_a_deep_formula_on_a_small_stack() {
         const LEVELS: usize = 100_000;

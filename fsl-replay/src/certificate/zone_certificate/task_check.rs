@@ -37,7 +37,6 @@ use std::rc::Rc;
 
 use filament_exact::{Cancel, Integer, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
-use ix_trace_rs::implements;
 use fsl_eval::fairness::{components, EdgeLabel, FairnessError, Graph, Identity};
 use fsl_eval::simulation::model::{
     AllowancePhase, CertificationRefusal, ClockAtom, ClockRole, EdgeKind, JobPhase, LocationInfo,
@@ -46,6 +45,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::StateKey;
 use fsl_semantics::check::CheckedScheduleClaim;
+use ix_trace_rs::implements;
 
 use super::super::task_product::{
     same_source_transition, TaskArrivalPhase, TaskClockCeiling, TaskClosureEvidence,
@@ -1704,6 +1704,7 @@ pub(super) fn route<O>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ix_trace_rs::trace;
 
     /// A one-clock zone `low <= x <= high`.
     fn between(low: i64, high: i64) -> Zone {
@@ -1720,7 +1721,7 @@ mod tests {
     /// settles `Uncertified` instead of clipping the valuation away.
     /// A cycle of 100,000 edges walks on a 512 KiB stack, where the walk once
     /// recursed once per edge.
-    #[ix_trace_rs::trace("FR-356-AC-5", "TC-902")]
+    #[trace("FR-356-AC-5", "TC-902")]
     #[test]
     fn a_long_cycle_walks_on_a_small_stack() {
         /// A chain: each step moves to the next vertex.

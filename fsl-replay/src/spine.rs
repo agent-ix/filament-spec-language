@@ -544,7 +544,7 @@ impl std::ops::Deref for NestedRefusal {
 impl Drop for NestedRefusal {
     /// Each held refusal is emptied of its own nested refusal before it is
     /// dropped, so the drop that follows finds nothing to descend into.
-    #[ix_trace_rs::implements("FR-356-AC-8")]
+    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         let mut next =
             std::mem::replace(&mut self.0, Box::new(CompileRefusal::Omitted(Vec::new())));

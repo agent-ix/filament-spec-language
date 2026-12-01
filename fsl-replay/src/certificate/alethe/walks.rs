@@ -10,10 +10,10 @@ use std::slice;
 use filament_exact::{Integer, Rational};
 use ix_trace_rs::implements;
 
-use super::fold::{Advance, Entered, Fold, run};
+use super::fold::{run, Advance, Entered, Fold};
 use super::{
-    Check, Linear, Names, Op, Operator, Polynomial, Query, Sexpr, Sort, Term, Unsorted,
-    application_sort, atom, boolean_literal, op, sorted_vars,
+    application_sort, atom, boolean_literal, op, sorted_vars, Check, Linear, Names, Op, Operator,
+    Polynomial, Query, Sexpr, Sort, Term, Unsorted,
 };
 
 /// The nodes directly below `term`, in order.
@@ -113,7 +113,11 @@ impl<'t> Fold<'t> for Nodes {
         }
     }
 
-    fn advance(&mut self, frame: &mut NodesFrame<'t>, child: Option<u64>) -> Advance<&'t Term, u64> {
+    fn advance(
+        &mut self,
+        frame: &mut NodesFrame<'t>,
+        child: Option<u64>,
+    ) -> Advance<&'t Term, u64> {
         if let Some(count) = child {
             frame.sum = frame.sum.saturating_add(count);
         }
@@ -170,9 +174,12 @@ impl<'t> Fold<'t> for Substitute<'_> {
             return Entered::Leaf(term.clone());
         }
         match &**term {
-            Term::Symbol(name) => {
-                Entered::Leaf(self.map().get(name).cloned().unwrap_or_else(|| term.clone()))
-            }
+            Term::Symbol(name) => Entered::Leaf(
+                self.map()
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_else(|| term.clone()),
+            ),
             Term::App(head, args) => Entered::Node(SubstituteFrame {
                 shape: Shape::App(head),
                 rest: args.iter(),
@@ -284,12 +291,12 @@ impl<'t> Fold<'t> for Alpha {
 
     fn enter(&mut self, (left, right): (&'t Term, &'t Term)) -> Entered<AlphaFrame<'t>, bool> {
         match (left, right) {
-            (Term::Symbol(x), Term::Symbol(y)) => {
-                Entered::Leaf(match self.pairs.iter().rev().find(|(a, b)| a == x || b == y) {
+            (Term::Symbol(x), Term::Symbol(y)) => Entered::Leaf(
+                match self.pairs.iter().rev().find(|(a, b)| a == x || b == y) {
                     Some((a, b)) => a == x && b == y,
                     None => x == y,
-                })
-            }
+                },
+            ),
             (Term::App(f, xs), Term::App(g, ys)) => {
                 if f != g || xs.len() != ys.len() {
                     return Entered::Leaf(false);
@@ -526,7 +533,6 @@ impl<'t> Fold<'t> for Reader<'_> {
     type Out = Option<Rc<Term>>;
 
     fn enter(&mut self, sexpr: &'t Sexpr) -> Entered<ReadFrame<'t>, Option<Rc<Term>>> {
-        
         let items = match sexpr {
             Sexpr::Atom(atom) => return Entered::Leaf(Some(self.names.atom(atom))),
             Sexpr::List(items) => items,
@@ -539,7 +545,9 @@ impl<'t> Fold<'t> for Reader<'_> {
         };
         match &**head {
             "!" => match rest.split_first() {
-                Some((body, attributes)) => Entered::Node(ReadFrame::Annotated { body, attributes }),
+                Some((body, attributes)) => {
+                    Entered::Node(ReadFrame::Annotated { body, attributes })
+                }
                 None => Entered::Leaf(None),
             },
             "forall" | "exists" | "lambda" | "choice" => {
@@ -1110,12 +1118,9 @@ impl<'t, C: FnMut(u64) -> bool> Fold<'t> for Normalizing<'_, C> {
                 Ok(Some(part)) => part,
             };
             let combined = match (frame.combine, frame.index) {
-                (Combine::Add, _) => add_into(
-                    &mut frame.result,
-                    part,
-                    &Integer::one(),
-                    &mut *self.charge,
-                ),
+                (Combine::Add, _) => {
+                    add_into(&mut frame.result, part, &Integer::one(), &mut *self.charge)
+                }
                 (Combine::Sub, 1) => {
                     frame.result = part;
                     Ok(())
@@ -1243,8 +1248,7 @@ impl<'t> Fold<'t> for Linearize {
                     if !part.is_constant() {
                         return Advance::Return(None);
                     }
-                    let Some(inverse) =
-                        Rational::from_integer(Integer::one()).div(&part.constant)
+                    let Some(inverse) = Rational::from_integer(Integer::one()).div(&part.constant)
                     else {
                         return Advance::Return(None);
                     };

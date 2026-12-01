@@ -390,7 +390,9 @@ mod deep_tests {
 
     /// TC-902: the simplest rational between two ratios of neighbouring
     /// Fibonacci numbers, whose continued fractions agree for 5,000 terms,
-    /// is found on a stack a recursive search overflows (`TIGHT_STACK`).
+    /// is found on a stack a recursive search overflows (`TIGHT_STACK`). Cost,
+    /// not method, caps the depth: the Fibonacci numbers grow by a bit per
+    /// term, so 100,000 terms would be quadratic bit work.
     #[trace("TC-902", "FR-356-AC-5")]
     #[test]
     fn the_simplest_rational_between_close_ratios_is_found_on_a_small_stack() {

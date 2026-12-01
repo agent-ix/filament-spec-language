@@ -231,9 +231,9 @@ impl<'v> Pending<'v> {
     fn next_child(&mut self) -> Result<Option<(&'v Value, String)>, TaskProductShapeRefusal> {
         match self {
             Self::One(inner) => Ok(inner.take()),
-            Self::Elements { items, base } => {
-                Ok(items.next().map(|(index, element)| (element, child(base, index))))
-            }
+            Self::Elements { items, base } => Ok(items
+                .next()
+                .map(|(index, element)| (element, child(base, index)))),
             Self::Fields { items, base } => {
                 for (index, field) in items.by_ref() {
                     let at = child(base, index);
@@ -276,10 +276,15 @@ fn typed_shallow<'v>(
             refuse(&at(name), TaskProductShapeReason::NotCanonical)
         }
     };
-    let list = |map: &'v Map<String, Value>, name: &str| -> Result<Option<Pending<'v>>, TaskProductShapeRefusal> {
+    let list = |map: &'v Map<String, Value>,
+                name: &str|
+     -> Result<Option<Pending<'v>>, TaskProductShapeRefusal> {
         let base = at(name);
         let items = array(member(map, name), &base)?;
-        Ok(Some(Pending::Elements { items: items.iter().enumerate(), base }))
+        Ok(Some(Pending::Elements {
+            items: items.iter().enumerate(),
+            base,
+        }))
     };
     let checked: Result<(), TaskProductShapeRefusal> = match kind {
         "null" => object(value, pointer, &["type"], &[]).map(drop),
