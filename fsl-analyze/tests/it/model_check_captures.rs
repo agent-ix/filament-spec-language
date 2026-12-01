@@ -553,7 +553,13 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
 
 /// Package activation captures retain the source route's reads, observations,
 /// failures and semantic charges, including compacted trigger/capture slots.
-#[trace("FR-337-AC-11", "FR-337-AC-12", "FR-337-AC-14", "FR-940-AC-6", "FR-531-AC-69")]
+#[trace(
+    "FR-337-AC-11",
+    "FR-337-AC-12",
+    "FR-337-AC-14",
+    "FR-940-AC-6",
+    "FR-531-AC-69"
+)]
 #[test]
 fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
     use fsl_eval::simulation::model::PackageModelInput;
