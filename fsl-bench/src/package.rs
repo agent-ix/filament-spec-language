@@ -612,7 +612,7 @@ mod tests {
     }
 
     #[cfg(feature = "counters")]
-    #[trace("NFR-141-AC-5", "NFR-141-AC-28")]
+    #[trace("NFR-141-AC-5", "NFR-141-AC-30")]
     #[test]
     fn replay_package_counter_counts_each_supplied_document_once() {
         let fixture = super::fixture(10).expect("timed replay fixture compiles");

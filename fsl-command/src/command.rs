@@ -4098,7 +4098,7 @@ fn malformed_model_unit_format(source: &Source) -> RunCause {
 }
 
 #[implements("NFR-141-AC-5")]
-#[implements("NFR-141-AC-28")]
+#[implements("NFR-141-AC-30")]
 fn package_input_from_formal_sources(
     selections: &[(String, PathBuf)],
     sources: &[FormalSource],
@@ -6225,7 +6225,7 @@ mod tests {
     use filament_semantic_value::catalog::InternalFault;
     use ix_trace_rs::trace;
 
-    #[trace("NFR-141-AC-5", "NFR-141-AC-28")]
+    #[trace("NFR-141-AC-5", "NFR-141-AC-30")]
     #[test]
     fn command_package_inputs_parse_each_formal_document_once() {
         let bytes = include_bytes!("../../tests/fixtures/spine-model.semantic-ir.json");

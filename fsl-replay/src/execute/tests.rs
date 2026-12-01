@@ -664,7 +664,10 @@ fn tc_444_a_non_function_target_refuses_before_the_recompile() {
         let broken = b"this is not an FSL unit\n";
         let mut uncompilable = request(
             broken,
-            &spine(&proved(), &fsl_semantics::model::intake::PackageInput::new()),
+            &spine(
+                &proved(),
+                &fsl_semantics::model::intake::PackageInput::new(),
+            ),
             name(&["small"]),
             ReplaySource::Input(Vec::new()),
         );
@@ -1684,7 +1687,10 @@ fn call_site_refusal_codes_are_the_replay_refusal_codes() {
     // AC-2's `UnknownFunction`: `missing_declaration`, as `replay` gives
     // a selection naming no function of the same package.
     let proved_source = proved();
-    let compiled = spine(&proved_source, &fsl_semantics::model::intake::PackageInput::new());
+    let compiled = spine(
+        &proved_source,
+        &fsl_semantics::model::intake::PackageInput::new(),
+    );
     let refusal = crate::call_site(
         &fsl_cst::ParserContext::new(),
         unit_source.clone(),
@@ -2916,7 +2922,10 @@ mod operator_arm {
 
     /// The node of `parity_unit` whose operation identity is `identity`.
     fn node_of(identity: &str) -> NodeKey {
-        let compiled = spine(&parity_unit(), &fsl_semantics::model::intake::PackageInput::new());
+        let compiled = spine(
+            &parity_unit(),
+            &fsl_semantics::model::intake::PackageInput::new(),
+        );
         let node = compiled
             .package
             .graph()
@@ -2944,7 +2953,10 @@ mod operator_arm {
     /// The graph node each of `node`'s application arguments references, in
     /// order, `None` for an inline literal term.
     fn children_of(node: NodeKey) -> Vec<Option<NodeKey>> {
-        let compiled = spine(&parity_unit(), &fsl_semantics::model::intake::PackageInput::new());
+        let compiled = spine(
+            &parity_unit(),
+            &fsl_semantics::model::intake::PackageInput::new(),
+        );
         let graph = compiled.package.graph().semantic_graph();
         graph
             .node(node)
@@ -3734,7 +3746,10 @@ mod operator_arm {
 
         let child = crate::fixture_node(0x22);
         let application = crate::fixture_node(0xaa);
-        let compiled = spine(&parity_unit(), &fsl_semantics::model::intake::PackageInput::new());
+        let compiled = spine(
+            &parity_unit(),
+            &fsl_semantics::model::intake::PackageInput::new(),
+        );
         let graph = compiled.package.graph().semantic_graph();
         let mut term = graph
             .node(node_of("filament.op.integer.add"))
