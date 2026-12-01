@@ -1017,6 +1017,13 @@ fn run_timed(
     let Some(holds) = holds_at(start) else {
         return broken();
     };
+    // A holding `on each` timed Steps claim would need a Proved certificate
+    // the checker rebuilds per activation; only refutations (replayable
+    // Paths) are supported (QSL-3838 stage 3a), so a holding claim is not yet
+    // decided. A `tamper` hook keeps the build for the checker tests.
+    if timed_steps_each && holds && tamper.is_none() {
+        return not_yet();
+    }
     let values = values
         .into_iter()
         .map(ExtRational::Finite)

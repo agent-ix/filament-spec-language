@@ -185,6 +185,9 @@ fn steps_late_activation() -> World {
            holds(c.phase = 1) until holds(c.phase = 3) within 5 ms <= 1 ] }}\n\
          probabilistic LateActivationFits using ev on M over (c: M::Call) under every scheduler \
            on each (q: M::Call) when (q.phase = 1) {{ probability <= 0.5 [ steps from \
+           holds(c.phase = 1) until holds(c.phase = 3) within 5 ms <= 2 ] }}\n\
+         probabilistic LateActivationHolds using ev on M over (c: M::Call) under every scheduler \
+           on each (q: M::Call) when (q.phase = 1) {{ probability >= 0.5 [ steps from \
            holds(c.phase = 1) until holds(c.phase = 3) within 5 ms <= 2 ] }}\n",
         timed_world::DENSE,
     );
@@ -896,4 +899,24 @@ fn clocked_random_replay_rejects_a_draw_from_another_transition() {
     });
     assert!(!is_refuted(&record), "{record:#?}");
     assert!(record.probabilistic_counterexample.is_none(), "{record:#?}");
+}
+
+/// QSL-3838 stage 3a: a holding `on each` timed Steps claim would need a
+/// Proved certificate, which is outside the supported subset (only replayable
+/// Paths, that is refutations, are). It settles as the typed not-yet stop, not
+/// as a failed run. Hand value: `arm` is uncounted, so `send` and `reply`
+/// make 2 steps with probability 1 and `probability >= 0.5 [steps <= 2]` holds.
+#[trace("FR-204-AC-41", "FR-875-AC-11")]
+#[test]
+fn timed_steps_on_each_holding_claim_stops_as_not_yet() {
+    let record = settle(&steps_late_activation(), "LateActivationHolds");
+    let fsl_analyze::analyze::Settlement::Disposed(disposed) = &record.settlement else {
+        panic!("a typed stop, not a terminal record: {record:#?}");
+    };
+    let cause = disposed
+        .diagnostic
+        .as_ref()
+        .map(|diagnostic| diagnostic.code.cause().to_owned())
+        .unwrap_or_default();
+    assert_eq!(cause, "not-yet-implemented", "{record:#?}");
 }
