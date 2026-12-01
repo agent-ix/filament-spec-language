@@ -311,7 +311,10 @@ impl WindowMeasure {
                     total,
                 },
             ) => {
-                if current_in_window && *weight == FractionWeight::Reward {
+                // An elapsed window weighs the step leaving its last position even
+                // when the delay already took the clock past `H`; a position-count
+                // window weighs only the positions inside it.
+                if (!state.positions || current_in_window) && *weight == FractionWeight::Reward {
                     *total = total.add(reward);
                     if *here {
                         *weighted = weighted.add(reward);
