@@ -15,6 +15,8 @@
 //! (another role, another ordinal) is [`ClauseRootUnresolved`], a lookup
 //! result and not a package refusal.
 
+use ix_trace_rs::implements;
+
 use filament_contract_model::{
     CheckedNodeKind, CheckedNodeTag, CheckedOccurrenceRole, CheckedPackageV2,
     CheckedSemanticNodeV2, CheckedTerm, ClaimForm,
@@ -139,6 +141,7 @@ fn kind_of(node: &CheckedSemanticNodeV2) -> Option<StateGraphKind> {
     }
 }
 
+#[implements("FR-621-AC-31")]
 fn reference(
     node: &CheckedSemanticNodeV2,
     name: &str,
@@ -152,6 +155,7 @@ fn reference(
 }
 
 /// The claim declared by `node`'s `claim` occurrence `ordinal`.
+#[implements("FR-621-AC-31")]
 fn root(
     graph: &WireGraph,
     node: &CheckedSemanticNodeV2,
@@ -161,6 +165,7 @@ fn root(
     root_reading(node, id, ordinal, &|id| graph.key(id))
 }
 
+#[implements("FR-621-AC-31")]
 fn root_reading(
     node: &CheckedSemanticNodeV2,
     id: &NodeKey,
@@ -182,6 +187,7 @@ fn root_reading(
     })
 }
 
+#[implements("FR-621-AC-31")]
 pub(crate) fn emitted_identity(
     graph: &WireGraph,
     holder: usize,

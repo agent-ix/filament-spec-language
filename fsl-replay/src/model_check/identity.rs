@@ -169,6 +169,7 @@ impl ClauseIdentity {
         })
     }
 
+    #[implements("FR-621-AC-31")]
     fn resolve_reading<'a>(
         package: &CheckedPackage,
         clause: &CheckedTemporalClause,
@@ -225,6 +226,7 @@ enum RootLookup<'a> {
 }
 
 impl IdentityRead<'_> {
+    #[implements("FR-621-AC-31")]
     fn lookup(
         &self,
         kind: EmissionIdentityKind,
@@ -248,6 +250,7 @@ impl IdentityRead<'_> {
 /// The read of a run over `simulation`: the run's held read where it stands
 /// for this one, else a read-back of `package`. A cancelled handle stops
 /// either, as the emission's first poll does.
+#[implements("FR-621-AC-31")]
 fn read_for_run<'a>(
     simulation: &ModelSimulationRequest<'a>,
     package: &CheckedPackage,
@@ -278,6 +281,7 @@ fn read_for_run<'a>(
 }
 
 /// `package` emitted under `cancel` and read back through the I2 reader.
+#[implements("FR-621-AC-31")]
 fn read_back<'a>(
     package: &CheckedPackage,
     domain_packages: &fsl_semantics::model::intake::PackageInput,
@@ -409,6 +413,7 @@ impl StateGraphIdentity {
         })
     }
 
+    #[implements("FR-621-AC-31")]
     fn resolve_reading<'a>(
         claim: &CheckedStateGraphClaim,
         read: impl FnOnce() -> Result<IdentityRead<'a>, ClauseRootRefusal>,
@@ -489,6 +494,7 @@ impl HyperIdentity {
         Self::resolve_reading(package, clause, || Ok(IdentityRead::Held(read)))
     }
 
+    #[implements("FR-621-AC-31")]
     fn resolve_reading<'a>(
         package: &CheckedPackage,
         clause: &CheckedHyperClause,

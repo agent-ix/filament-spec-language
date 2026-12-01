@@ -15,6 +15,8 @@
 //! lookup result, not an FR-370 package refusal, since the package itself
 //! is well formed. The caller decides what it means (FR-338).
 
+use ix_trace_rs::implements;
+
 use filament_contract_model::{
     CheckedNodeKind, CheckedNodeTag, CheckedOccurrence, CheckedOccurrenceRole, CheckedPackageV2,
     CheckedSemanticNodeV2, CheckedTerm, TemporalForm,
@@ -76,6 +78,7 @@ fn is_clause(node: &CheckedSemanticNodeV2) -> bool {
 /// application's first argument, which IR's reader admitted as a reference
 /// to a `value`/`parameter` node (FSpec FR-370 reader order). `None` when
 /// that argument names no target.
+#[implements("FR-621-AC-31")]
 fn over_of(
     graph: &WireGraph,
     node: &CheckedSemanticNodeV2,
@@ -85,6 +88,7 @@ fn over_of(
         .transpose()
 }
 
+#[implements("FR-621-AC-31")]
 fn over_target(node: &CheckedSemanticNodeV2) -> Option<&filament_contract_model::CheckedNodeId> {
     let CheckedTerm::Application { arguments, .. } = &node.body else {
         return None;
@@ -95,6 +99,7 @@ fn over_target(node: &CheckedSemanticNodeV2) -> Option<&filament_contract_model:
     Some(target)
 }
 
+#[implements("FR-621-AC-31")]
 pub(crate) fn emitted_identity(
     graph: &WireGraph,
     holder: usize,

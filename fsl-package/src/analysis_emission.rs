@@ -63,17 +63,20 @@ pub struct EmissionIdentity {
 }
 
 impl EmissionIdentity {
+    #[implements("FR-621-AC-31")]
     pub(crate) fn new(kind: EmissionIdentityKind, over: Option<NodeKey>) -> Self {
         Self { kind, over }
     }
 
     /// The declaration's actual emitted `over` parameter identity, if any.
+    #[implements("FR-621-AC-31")]
     pub fn over(&self) -> Option<&NodeKey> {
         self.over.as_ref()
     }
 }
 
 impl EmissionGraph {
+    #[implements("FR-621-AC-31")]
     pub(crate) fn from_emitted_nodes(
         graph: WireGraph,
         unavailable: BTreeMap<NodeKey, EmitRefusal>,
@@ -123,6 +126,7 @@ impl EmissionGraph {
     ///
     /// # Errors
     /// The original emission refusal when that declared root is unavailable.
+    #[implements("FR-621-AC-31")]
     pub fn identity(
         &self,
         kind: EmissionIdentityKind,

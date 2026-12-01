@@ -9,6 +9,8 @@
 //! The emitter preserves graph order, occurrences, source regions, lock
 //! selections and omission causes. The IR encoder writes the envelope.
 
+use ix_trace_rs::implements;
+
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     sync::Arc,
@@ -6058,6 +6060,7 @@ pub fn emit_checked_for_analysis(
 }
 
 /// The analysis emission under the caller's cancellation handle.
+#[implements("FR-621-AC-31")]
 pub fn emit_checked_for_analysis_with_cancel(
     package: &CheckedPackage,
     selections: &[TemporalClockSelection],

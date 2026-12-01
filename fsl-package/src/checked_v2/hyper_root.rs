@@ -13,6 +13,8 @@
 //! `claim`/`hyperproperty` node, or an occurrence the node does not carry
 //! is [`HyperRootUnresolved`]: a lookup result, not an FR-370 refusal.
 
+use ix_trace_rs::implements;
+
 use std::collections::BTreeSet;
 
 use filament_contract_model::{
@@ -90,6 +92,7 @@ fn body_id(node: &CheckedSemanticNodeV2) -> Option<&CheckedNodeId> {
     })
 }
 
+#[implements("FR-621-AC-31")]
 pub(crate) fn emitted_wrapper(
     graph: &WireGraph,
     holder: usize,
@@ -101,6 +104,7 @@ pub(crate) fn emitted_wrapper(
     body_id(node).map(|body| graph.key_in_row(holder, body).map_err(|_| NODE_ID_FAULT)).transpose()
 }
 
+#[implements("FR-621-AC-31")]
 pub(crate) fn emitted_identity(node: &CheckedSemanticNodeV2) -> Option<crate::EmissionIdentity> {
     is_hyper(node).then(|| crate::EmissionIdentity::new(crate::EmissionIdentityKind::Hyper, None))
 }
