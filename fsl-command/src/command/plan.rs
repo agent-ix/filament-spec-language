@@ -528,6 +528,11 @@ fn non_plan_declaration_form(
             .hyper_clauses()
             .iter()
             .any(|claim| claim.name() == name)
+        || graph
+            .task_sets()
+            .claims()
+            .iter()
+            .any(|claim| claim.name == name)
         || graph.refinements().iter().any(|claim| claim.name() == name)
         || graph.probabilistic_model().claim(name).is_some();
     if is_claim {

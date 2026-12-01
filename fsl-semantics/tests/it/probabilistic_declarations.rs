@@ -4656,6 +4656,114 @@ fn an_enum_valued_package_rebuilds_the_s3_records() {
     assert_rebuilds_s3(&service_document(), &service(None, ""));
 }
 
+/// The same alias can select two packages whose enum members have different
+/// ranks. Rebuilding S3's random-parameter records must type each literal in
+/// the package selected by the declaration's source unit.
+#[trace("FR-740-AC-1")]
+#[test]
+fn enum_literals_rebuild_against_their_package_under_a_shared_alias() {
+    use fsl_semantics::check::{PackageProbabilistic, PackageRandomParameter, PackageSupport};
+    use fsl_semantics::model::key::object_type_node_key;
+    use fsl_semantics::model::state::StateModel;
+
+    let primary = service_document();
+    let mut alternate: Value = serde_json::from_slice(&other_document()).expect("JSON document");
+    let outcome = alternate["types"]
+        .as_array_mut()
+        .expect("types")
+        .iter_mut()
+        .find(|ty| ty["displayName"] == "Outcome")
+        .expect("Outcome declaration");
+    outcome["variants"]
+        .as_array_mut()
+        .expect("enum variants")
+        .reverse();
+    let alternate = serde_json::to_vec(&alternate).expect("serializes the alternate package");
+
+    let unit = |package: &str| {
+        format!(
+            "profile v = \"filament.model.complete/v1\";\n\
+             model Service = {package:?};\n{}",
+            OUTCOME.replace("random Server::", "random Service::Server::")
+        )
+    };
+    let first = unit(P);
+    let second = unit(OTHER);
+    let graph = crate::model_operations::assemble_units(
+        &[("a", first.as_str()), ("b", second.as_str())],
+        &[primary.as_slice(), alternate.as_slice()],
+    )
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &crate::reward_evaluator::ZeroRewardEvaluator,
+    )
+    .unwrap_or_else(|refusals| panic!("both units check: {refusals:?}"));
+
+    let expected = graph.probabilistic_model();
+    let package = PackageProbabilistic {
+        random_parameters: expected
+            .random_parameters()
+            .iter()
+            .map(|random| PackageRandomParameter {
+                declaring: object_type_node_key(random.operation().declaring_key().unwrap())
+                    .unwrap(),
+                operation: random.operation().name().to_owned(),
+                parameter: random.parameter().to_owned(),
+                support: random
+                    .support()
+                    .iter()
+                    .map(|support| PackageSupport {
+                        value: spelled(&support.value.0),
+                        weight: support.weight.clone(),
+                    })
+                    .collect(),
+            })
+            .collect(),
+        workloads: Vec::new(),
+        delays: Vec::new(),
+        rewards: Vec::new(),
+    };
+    let packages = package_input([primary.as_slice(), alternate.as_slice()]).expect("packages");
+    let model = StateModel::new(
+        graph.model_selections(),
+        graph.scope().types(),
+        &packages,
+        ModelNormalizationLimits::default(),
+    )
+    .expect("both selected package models");
+    let rebuilt = model
+        .probabilistic_model(graph.scope().operations(), &package)
+        .expect("random parameters rebuild against their selected packages");
+
+    let actual: Vec<_> = rebuilt
+        .random_parameters()
+        .iter()
+        .map(|random| {
+            (
+                random.operation().key().package.as_str(),
+                random.support().to_vec(),
+            )
+        })
+        .collect();
+    let checked: Vec<_> = expected
+        .random_parameters()
+        .iter()
+        .map(|random| {
+            (
+                random.operation().key().package.as_str(),
+                random.support().to_vec(),
+            )
+        })
+        .collect();
+    assert_eq!(actual, checked);
+    let mut packages: Vec<&str> = actual.iter().map(|(package, _)| *package).collect();
+    packages.sort_unstable();
+    let mut expected_packages = [P, OTHER];
+    expected_packages.sort_unstable();
+    assert_eq!(packages, expected_packages);
+}
+
 /// FSL FR-740 (TC-2062): a quantity-valued random parameter rebuilds as the
 /// S3 record, each value in the unit its parameter's type names.
 #[trace("TC-2062", "FR-740-AC-1")]

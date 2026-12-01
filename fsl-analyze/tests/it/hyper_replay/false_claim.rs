@@ -4,8 +4,15 @@
 
 use ix_trace_rs::trace;
 
+use filament_exact::Cancel;
+use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::TransitionSystem;
+use fsl_replay::{
+    DisagreementCause, HyperOutcome, HyperStep, ModelCheckLimits, ModelTraceSettlement,
+};
+
 use super::{
-    checked_witness, non_interference, witness_refusal, witness_trace, MatchWitness,
+    checked_witness, non_interference, refuted, take, witness_refusal, witness_trace, MatchWitness,
     MatchWitnessCheck, ModelTraceRefusal, Vault, World, EQUAL_INPUTS, STARTS,
 };
 
@@ -46,5 +53,58 @@ fn r41_a_match_witness_forged_for_unequal_inputs_is_refused_hyper_unmatched() {
     assert!(
         matches!(refused, ModelTraceRefusal::HyperUnmatched { joint: 1 }),
         "{refused:?}"
+    );
+}
+
+/// R-55 (hyper trace tuple): over the secure vault, `NonInterference` at `v`
+/// holds, and analysis proves it.
+///
+/// Hand derivation: the secure vault's output `l` does not depend on the
+/// secret (R-41's matched pair, equal inputs at every joint step, is accepted
+/// as matched), so two traces that take the same inputs keep equal `l` at
+/// every position: the body is true at every joint position. The leaky vault's honest counterexample (lockstep
+/// pair, loop entry 1) is the refutation of the false neighbour. Forged for
+/// the secure vault, its two traces are replaced by the genuine secure traces
+/// from `(0, 0)` taking `step(0)` then `step(0)` for both variables, in the
+/// same lasso shape: every step re-executes and the loop closes, but the body
+/// reads true, so replay does not reproduce a violation and settles
+/// `Inconclusive` with the disagreement `Verdicts`, never `Reproduced`.
+#[trace("FR-1051-AC-16")]
+#[test]
+fn r55_a_lockstep_tuple_forged_for_a_secure_vault_is_not_reproduced_verdicts() {
+    let secure = World::new(
+        Vault::Secure,
+        false,
+        &STARTS,
+        &non_interference(EQUAL_INPUTS),
+    );
+    assert!(
+        matches!(
+            secure
+                .run(ModelCheckLimits::default(), &Cancel::new())
+                .expect("the run is not refused"),
+            HyperOutcome::Holds { .. } | HyperOutcome::HoldsReduced { .. }
+        ),
+        "analysis proves the secure vault"
+    );
+    let mut forged = refuted(&super::leaky());
+    let system = ModelSystem::new(secure.subject().simulation).expect("the subject admits");
+    let start = system.initial()[0].clone();
+    let (first, middle) = take(&secure, &start, 0);
+    let (second, _) = take(&secure, &middle, 0);
+    for trace in &mut forged.traces {
+        trace.initial = 0;
+        trace.steps = vec![
+            HyperStep::Model(first.clone()),
+            HyperStep::Model(second.clone()),
+        ];
+    }
+    let settled = secure.replay(&forged).expect("the replay settles");
+    assert!(
+        matches!(
+            settled,
+            ModelTraceSettlement::Inconclusive(DisagreementCause::Verdicts { .. })
+        ),
+        "{settled:?}"
     );
 }

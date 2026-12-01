@@ -3,6 +3,8 @@
 //! replays by re-executing its prefix and rerunning the step check, and the
 //! safety half settles as a terminal record from the outcome and the replay.
 
+mod false_claim;
+
 use filament_exact::{Cancel, FieldValue, UnionMember, UnionValue, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::checking::CheckMode;

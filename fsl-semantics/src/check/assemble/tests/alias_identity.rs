@@ -355,3 +355,63 @@ fn source_objects_of_several_units_resolve_their_operations() {
         }
     }
 }
+
+/// FR-135-AC-12: a refinement's abstract and concrete aliases resolve in
+/// the source unit that declares it, even when another unit binds the same
+/// spelling to a different package.
+#[trace("FR-135-AC-12")]
+#[test]
+fn refinement_rows_keep_the_declaring_units_model_package_identities() {
+    let profiles = format!("{PROFILES}profile inf = \"filament.temporal.infinite-trace/v1\";\n");
+    let refinement = |package: &str, name: &str| {
+        format!(
+            "model N = {package:?};\n\
+             refinement {name} using inf abstract N concrete N {{\n\
+               population N::config_history from N::config_history;\n\
+               object N::ConfigVersion from N::ConfigVersion {{\n\
+                 versionNumber = self.versionNumber;\n\
+                 parent = self.parent;\n\
+               }}\n\
+               step N::ConfigVersion::attemptUpdate -> stutter;\n\
+             }}"
+        )
+    };
+    let first = refinement(ORIGINAL, "RefA");
+    let second = refinement(ALTERNATE, "RefB");
+    let graph = assemble_model_units_with(&profiles, &[("a", &first), ("b", &second)])
+        .unwrap_or_else(|refusal| panic!("both refinement units assemble: {refusal:?}"))
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &crate::check::test_support::ZeroRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("both refinement units check: {refusals:?}"));
+
+    for (name, package) in [("RefA", ORIGINAL), ("RefB", ALTERNATE)] {
+        let refinement = graph
+            .refinements()
+            .iter()
+            .find(|refinement| refinement.name() == name)
+            .expect("the unit's checked refinement");
+        assert_eq!(
+            refinement.abstract_model_selection().identity,
+            package,
+            "{name}: abstract model selection"
+        );
+        assert_eq!(
+            refinement.concrete_model_selection().identity,
+            package,
+            "{name}: concrete model selection"
+        );
+        let [population] = refinement.populations() else {
+            panic!("{name}: one population row: {:?}", refinement.populations());
+        };
+        assert_eq!(population.abstract_population.package, package, "{name}");
+        assert_eq!(population.concrete_population.package, package, "{name}");
+        let [object] = refinement.objects() else {
+            panic!("{name}: one object row: {:?}", refinement.objects());
+        };
+        assert_eq!(object.abstract_type.package, package, "{name}");
+        assert_eq!(object.concrete_type.package, package, "{name}");
+    }
+}

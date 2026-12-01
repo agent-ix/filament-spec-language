@@ -371,6 +371,44 @@ fn selecting_a_non_plan_declaration_refuses_with_its_form() {
     }
 }
 
+/// FSpec FR-824-AC-2: a named schedulability claim is a non-plan declaration.
+#[test]
+#[trace("FSpec-TC-1601", "FSpec-FR-824-AC-2", "FR-1038-AC-2")]
+fn selecting_a_schedulability_claim_refuses_with_its_form() {
+    let (case, mut job, _) = reference_call_world();
+    case.write(
+        "world.native",
+        format!(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile complete = \"filament.temporal.complete/v1\";\n\
+             model Config = {:?};\n\
+             dimension Time;\n\
+             unit s : Time = rational(1, 1);\n\
+             unit ms : Time = rational(1, 1000) * s;\n\
+             taskset Ctl {{ task a periodic 4 ms deadline 4 ms wcet 1 ms priority 1 lo; }}\n\
+             schedulable Safe on Ctl under fixed_priority;\n",
+            config_domain::PACKAGE_IDENTITY
+        )
+        .as_bytes(),
+    );
+    job["request"].as_object_mut().unwrap().remove("call");
+    job["request"]["verification_plan"] = json!({"plan":"Safe"});
+
+    let outcome = plain(&case.json("schedulable-claim-as-plan.json", &job));
+    let diagnostic = outcome.refused("execute", 20, "missing_declaration");
+    assert_eq!(diagnostic["cause"], "missing-name", "{diagnostic}");
+    assert_eq!(
+        diagnostic["details"]["path"],
+        "/request/verification_plan/plan"
+    );
+    assert!(
+        diagnostic["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("Safe") && message.contains("claim")),
+        "{diagnostic}"
+    );
+}
+
 /// Caller settings reach the existing plan compiler and initial-state reader.
 #[test]
 #[trace("FR-640-AC-14", "FR-001-AC-4", "FR-753-AC-1")]

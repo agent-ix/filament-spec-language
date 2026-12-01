@@ -386,8 +386,6 @@ mod deep_tests {
                 atom_at(&formula, DEPTH, &mut 0),
                 Some(HybridTerm::Boolean(false))
             ));
-            // The semantic crate's formula drops recursively: leak it.
-            std::mem::forget(formula);
         });
     }
 }

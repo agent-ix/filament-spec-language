@@ -1229,6 +1229,9 @@ impl EngineBounds {
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AnalyzeLimits {
+    /// Explicit request-wide diagnostic policy, separate from semantic budgets.
+    /// Absence supplies no diagnostic allowance and establishes no completion.
+    pub diagnostics: Option<fsl_foundation::budget::DiagnosticGrant>,
     /// The scalar evaluation budget.
     pub accounting: ScalarLimits,
     /// The snapshot observation budgets.
@@ -1261,13 +1264,16 @@ pub struct AnalyzeLimits {
 }
 
 impl AnalyzeLimits {
-    /// Every budget at its published default, with the caller's `deadline`.
+    /// Semantic budgets at their published defaults and the caller's deadline.
+    /// Diagnostic work has no default grant.
     #[implements("FR-281-AC-26")]
+    #[implements("FR-226-AC-13")]
     #[must_use]
     pub fn published(deadline: DeadlineSupply) -> Self {
         let read =
             fsl_package::V2ReadLimits::bounded(fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT);
         Self {
+            diagnostics: None,
             accounting: fsl_replay::spine::default_accounting(
                 fsl_replay::spine::DEFAULT_WORK_UNITS,
             ),
@@ -3644,6 +3650,7 @@ fn into_terminal(record: AnalyzeRecord) -> TerminalRecord {
 }
 
 #[implements("FR-281-AC-1")]
+#[implements("FR-226-AC-13", "FR-276-AC-4")]
 fn run(
     engines: &Engines,
     item: AnalyzeItem<'_>,
@@ -3761,11 +3768,17 @@ fn run(
         }),
         (report, _, _) => report,
     };
-    // An item whose charge saw the cancel was still open when the handle was
-    // cancelled and settles `incomplete` with its cause (FR-276); a handle
-    // cancelled after the item's last charge is not tripped and the verdict
-    // stands.
-    if let Some(source) = cancel.tripped() {
+    // Protocol settlement captures genuine request cancellation before its
+    // diagnostic phase. Later diagnostic work cannot acquire authority over
+    // that settled verdict (FR-226). Other engines keep FR-276's request-trip
+    // rule; a genuine verdict-phase cancellation remains authoritative.
+    let verdict_cancel = match &report {
+        EngineReport::Protocol(record, _) => record
+            .verdict_cancellation()
+            .map_or_else(|| cancel.tripped(), |settled| settled.cause()),
+        _ => cancel.tripped(),
+    };
+    if let Some(source) = verdict_cancel {
         return record(terminal(TerminalRecord::incomplete(
             index,
             backend,

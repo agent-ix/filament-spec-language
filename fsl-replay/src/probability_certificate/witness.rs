@@ -468,8 +468,8 @@ impl From<ExactProbabilityGraphError> for ProbabilityWitnessError {
     }
 }
 
-impl From<fsl_eval::automaton::QualifiedBoundedError> for ProbabilityWitnessError {
-    fn from(error: fsl_eval::automaton::QualifiedBoundedError) -> Self {
+impl From<super::bounded_monitor::MonitorError> for ProbabilityWitnessError {
+    fn from(error: super::bounded_monitor::MonitorError) -> Self {
         bounded::monitor_error(error)
     }
 }

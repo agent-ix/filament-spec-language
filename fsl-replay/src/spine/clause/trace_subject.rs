@@ -1962,7 +1962,6 @@ mod deep_formula_tests {
                 let root = SourceFormulaNodeId::from_arena_index(LEVELS);
                 let decision = descend_false_formula(&nodes, root, 0, &BTreeMap::new());
                 assert_eq!(decision, FormulaDecision::Unknown);
-                std::mem::forget(nodes);
             })
             .expect("the thread starts")
             .join()

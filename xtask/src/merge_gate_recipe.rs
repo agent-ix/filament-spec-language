@@ -7139,27 +7139,29 @@ mod tests {
     }
 
     /// FR-356-AC-10: 2,000 nested inline modules whose innermost declares a
-    /// `#[path]` file that starts a chain of `mod a;` files, 2,000 files in
+    /// `#[path]` file that starts a chain of module files, 2,000 files in
     /// all, are walked on a 512 KiB stack: every file is recorded, children
-    /// before parents. With the chain's last file missing, the walk fails
-    /// at the file its last module declares.
+    /// before parents. With the chain's last file declaring a missing file,
+    /// the walk fails at the file it declares.
+    ///
+    /// The chain is flat: every file sits in one directory and declares the
+    /// next by `#[path]`, so the module depth does not lengthen any path
+    /// and the test runs under a temporary directory of any length.
     #[test]
     #[trace("TC-3246", "FR-356-AC-10")]
     fn a_2000_file_module_chain_walks_on_a_small_stack() {
         const FILES: usize = 2_000;
         let temp = tempfile::tempdir().expect("a temporary directory");
         let base = temp.path().to_path_buf();
-        fs::write(base.join("root.rs"), "mod a;\n").expect("write the root file");
-        let mut directory = base.clone();
+        let link = |next: usize| format!("#[path = \"{next}.rs\"]\nmod m;\n");
+        fs::write(base.join("root.rs"), link(1)).expect("write the root file");
         for index in 1..FILES {
             let body = if index + 1 < FILES {
-                "mod a;\n"
+                link(index + 1)
             } else {
-                "#[test]\nfn innermost() {}\n"
+                "#[test]\nfn innermost() {}\n".to_owned()
             };
-            fs::write(directory.join("a.rs"), body).expect("write a chain file");
-            directory.push("a");
-            fs::create_dir_all(&directory).expect("create a chain directory");
+            fs::write(base.join(format!("{index}.rs")), body).expect("write a chain file");
         }
         let walk_from = move |base: PathBuf| {
             std::thread::Builder::new()
@@ -7181,20 +7183,9 @@ mod tests {
                     let mut walk = ModuleWalk::default();
                     walk.items(items, &base, &base)
                         .map(|tests| {
-                            let depths: Vec<usize> = walk
-                                .files
-                                .iter()
-                                .map(|file| file.path.components().count())
-                                .collect();
-                            let chain = &depths[..depths.len().saturating_sub(1)];
-                            (
-                                walk.files.len(),
-                                chain.windows(2).all(|pair| pair[0] > pair[1]),
-                                walk.files
-                                    .last()
-                                    .is_some_and(|file| file.path.ends_with("root.rs")),
-                                tests.len(),
-                            )
+                            let files: Vec<PathBuf> =
+                                walk.files.iter().map(|file| file.path.clone()).collect();
+                            (files, tests.len())
                         })
                         .map_err(|error| error.to_string())
                 })
@@ -7202,16 +7193,20 @@ mod tests {
                 .join()
                 .expect("the small-stack thread finishes")
         };
-        assert_eq!(walk_from(base.clone()), Ok((FILES, true, true, 1)));
-        let last = directory
-            .parent()
-            .expect("the last file's directory")
-            .join("a.rs");
-        fs::write(&last, "mod a;\n").expect("declare a missing module");
-        let error = walk_from(base).expect_err("the missing file fails the walk");
+        // Children before parents: the innermost file first, the root last.
+        let expected: Vec<PathBuf> = (1..FILES)
+            .rev()
+            .map(|index| base.join(format!("{index}.rs")))
+            .chain(std::iter::once(base.join("root.rs")))
+            .collect();
+        assert_eq!(expected.len(), FILES);
+        assert_eq!(walk_from(base.clone()), Ok((expected, 1)));
+        fs::write(base.join(format!("{}.rs", FILES - 1)), link(FILES))
+            .expect("declare a missing module file");
+        let error = walk_from(base.clone()).expect_err("the missing file fails the walk");
         assert!(
             error.starts_with("merge-gate-recipe: cannot read integration test file ")
-                && error.contains(&directory.join("a").join("mod.rs").display().to_string()),
+                && error.contains(&base.join(format!("{FILES}.rs")).display().to_string()),
             "{error}"
         );
     }

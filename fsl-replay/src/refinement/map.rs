@@ -1619,13 +1619,11 @@ mod deep_tests {
                     declared = ValueType::option(declared);
                 }
                 let mut lift = |id: &EffectiveId| Ok(id.clone());
-                let lifted_type = lift_type(&mut lift, &declared).expect("the type lifts");
+                let _lifted_type = lift_type(&mut lift, &declared).expect("the type lifts");
                 let mut reference =
                     |found: &ObjectReference, _: Option<&EffectiveId>| Ok(found.clone());
-                let lifted =
+                let _lifted =
                     lift_nested(&mut reference, &declared, value).expect("the value lifts");
-                // Dropping a deep type is a derived recursion of its own.
-                std::mem::forget((declared, lifted_type, lifted));
             })
             .expect("the thread starts")
             .join()

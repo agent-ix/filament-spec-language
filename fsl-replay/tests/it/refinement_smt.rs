@@ -5,6 +5,8 @@
 //! hand-written Alethe refutations of its queries; and FR-146's settlement of
 //! the per-step simulation records and the safety half from them (TC-551).
 
+mod false_claim;
+
 use filament_exact::Cancel;
 use fsl_eval::smt::{
     RefinementCertificateRequest, RefinementQueryKind, Refusal, SmtEncodingRefusal,

@@ -19,13 +19,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use filament_checked::model::protocol::AccessClass;
-use filament_exact::{Meter, Value};
+use filament_exact::Value;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::protocol::AccessOrdering;
 use fsl_semantics::source::{
     CheckedBody, CheckedJoinPolicy, CheckedOutstanding, ControlStep, ProtocolNodeId,
 };
+use ix_trace_rs::implements;
 
 use super::access::{
     EnabledApplication, EnabledReader, InstanceAccess, StateWeakAccesses, ThreadAttempt,
@@ -1486,6 +1487,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// ST-7's enabledness: the join policy holds over the dispositions of
     /// the labels it awaits, a branch counting once `completed`.
+    #[implements("FR-226-AC-13")]
     fn join_enabled(
         &self,
         instance: &Instance,
@@ -1513,7 +1515,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 .collect();
             let evaluation = self
                 .evaluator
-                .evaluate_join_predicate(function, arguments, &mut Meter::new(self.model.meter()))
+                .evaluate_join_predicate(function, arguments, &mut self.model.fresh_meter())
                 .map_err(|_| ProtocolRefusal::fault("a-join-predicate-evaluates"))?;
             return match verdict(&evaluation.outcome) {
                 Verdict::True => Ok(true),

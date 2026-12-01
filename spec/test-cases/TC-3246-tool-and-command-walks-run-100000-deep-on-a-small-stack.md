@@ -18,8 +18,9 @@ Scope: FR-356-AC-10.
 
 ## Test Procedure
 
-Run each step on a thread spawned with a 512 KiB stack, or 64 KiB for the
-directory steps. Syntax trees built directly are leaked rather than dropped,
+Run each step on a thread spawned with a 512 KiB stack, or, for the
+directory steps, 42 bytes per directory level rounded up to 16 KiB and at
+most 64 KiB. Syntax trees built directly are leaked rather than dropped,
 because syn's own `Drop` recursion is out of scope.
 
 1. `arch_lint::walk::use_leaves` on `a::a::…::{b, c as d, *}` with a
@@ -29,13 +30,18 @@ because syn's own `Drop` recursion is out of scope.
    `include!("x.rs")`, lexed by `TokenStream::from_str`.
 3. xtask's `WireVisit` on 100,000 nested groups around
    `json!({"type": "transition"})`.
-4. `rs_files` on a 2,000-level directory chain `a/…/a/leaf.rs`; the
+4. `rs_files` on the deepest directory chain `a/…/a/leaf.rs` whose path
+   stays 64 bytes under the host's `PATH_MAX` (1,024 bytes on macOS, iOS and
+   the BSDs, 4,096 elsewhere) below the temporary directory, its level count
+   derived from that limit and the directory's measured length; the step
+   fails, naming the directory, when that leaves fewer than 300 levels; the
    `fsl-string-edge` source walk on the same chain plus one symbolic link.
 5. `module_items` on 100,000 nested inline modules with `fn t()` innermost.
 6. `walk_modules` on 100,000 nested inline modules; then xtask's
    `ModuleWalk` on 2,000 nested inline modules whose innermost declares a
-   `#[path]` file that starts a chain of `mod a;` files, 2,000 files in all,
-   then the same chain with its last file declaring a missing module.
+   `#[path]` file that starts a chain of files in one directory, each
+   declaring the next by `#[path]`, 2,000 files in all, then the same chain
+   with its last file declaring a missing module file.
 7. arch-lint's trusted-base type check on a 100,000-deep
    `Box<dyn Tr<Box<dyn Tr<… dyn Fn()>>>>`, and its serde attribute scan on
    100,000 nested `cfg_attr(a, …)` around `serde(with = "m")`.

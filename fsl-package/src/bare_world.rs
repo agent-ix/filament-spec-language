@@ -595,14 +595,11 @@ mod stack_safety {
     }
 
     /// A 100,000-deep option and collection nest is read on a 512 KiB stack.
-    /// `ValueType` belongs to `filament-exact`, whose own drop recurses, so
-    /// the test leaks the value instead of dropping it.
     #[test]
     fn holds_reference_walks_a_deep_type_on_a_small_stack() {
         on_small_stack(|| {
             let value = wrapped(DEPTH, ValueType::Boolean);
             assert!(!holds_reference(&value));
-            std::mem::forget(value);
         });
     }
 }

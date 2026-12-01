@@ -7115,20 +7115,20 @@ fn settle_clock_predicates(
     for (at, parts) in settled {
         let node = nodes.get_mut(at).ok_or(EmitRefusal::SourceMapInvariant)?;
         node.dependencies = body_reference_targets(&node.body);
-        let mut operands = vec![PathSegment::Text("parts".to_owned())];
-        for (index, part) in parts.iter().enumerate() {
-            if index > 0 {
-                operands.push(PathSegment::Text("next_part".to_owned()));
-            }
-            for (member, reference) in part.iter().enumerate() {
-                match member {
-                    0 => operands.push(PathSegment::Text("predicate".to_owned())),
-                    1 => operands.push(PathSegment::Text("constraints".to_owned())),
-                    _ => {}
-                }
-                operands.push(PathSegment::Node(admitted_key(&mut keys, reference)?));
-            }
+        let mut keyed = Vec::with_capacity(parts.len());
+        for part in &parts {
+            let members = part
+                .iter()
+                .map(|reference| admitted_key(&mut keys, reference))
+                .collect::<Result<Vec<_>, _>>()?;
+            keyed.push(members);
         }
+        let operands = fsl_semantics::check::clock_predicate_operands(
+            keyed
+                .iter()
+                .filter_map(|members| members.split_first())
+                .map(|(predicate, constraints)| (predicate, constraints.iter().collect())),
+        );
         let key = fsl_semantics::check::derived_node_key(
             node.node_id.package.as_ref(),
             NodeTag::Expression,
@@ -7250,11 +7250,8 @@ fn timed_model_node_id(
     // A claim's `clock_constraint` is emitted under the key S3 gave it, whose
     // ordinal follows lowering order. A constraint is its content (FSpec
     // FR-322 "Clause nodes"), so it takes no ordinal.
-    let ordinal = if node.semantic_form.as_ref() == "clock_constraint" {
-        0
-    } else {
-        node.node_id.ordinal
-    };
+    let ordinal =
+        fsl_semantics::check::timed_node_ordinal(node.semantic_form.as_ref(), node.node_id.ordinal);
     let key = if let Some(declaration) = &node.declaration {
         let path = declaration
             .qualified_name
@@ -7290,20 +7287,20 @@ fn timed_body_operands(
         match term {
             CheckedTerm::Aggregate { members, .. } => pending.extend(members.iter().rev()),
             CheckedTerm::Binding { name, value, .. } => {
-                operands.push(PathSegment::Text(name.as_ref().to_owned()));
+                fsl_semantics::check::push_timed_binding(operands, name.as_ref());
                 pending.push(value);
             }
             CheckedTerm::Reference { target } => {
-                operands.push(PathSegment::Node(admitted_key(keys, target)?));
+                fsl_semantics::check::push_timed_reference(operands, &admitted_key(keys, target)?);
             }
             CheckedTerm::Literal { type_id, value, .. } => {
-                operands.push(PathSegment::Node(admitted_key(keys, type_id)?));
+                let type_node = admitted_key(keys, type_id)?;
                 let text = value
                     .as_str()
                     .map(str::to_owned)
                     .or_else(|| value.number_text().map(str::to_owned))
                     .ok_or(EmitRefusal::LiteralEncoding)?;
-                operands.push(PathSegment::Text(text));
+                fsl_semantics::check::push_timed_literal(operands, &type_node, &text);
             }
             _ => {
                 return Err(EmitRefusal::TimedModelWriterInvariant(
@@ -8099,6 +8096,42 @@ fn clock_control_profile(
         .map(|(_, profile)| profile)
 }
 
+/// Keep the temporal semantics of emitted probability formulas in the
+/// existing lock selection rows; an unused profile alias selects nothing.
+#[implements("FR-940-AC-39", "FR-940-AC-58")]
+fn select_probability_formula_profiles(
+    graph: &CheckedGraph,
+    profiles: &mut Vec<filament_contract_model::CheckedSelection>,
+) {
+    let definitions = graph
+        .probabilistic_model()
+        .claims()
+        .iter()
+        .filter_map(|claim| {
+            matches!(
+                &claim.form,
+                fsl_semantics::check::ProbForm::Probability {
+                    event: fsl_semantics::check::Event::Formula { .. },
+                    ..
+                }
+            )
+            .then_some((claim.profile.authority(), claim.profile.identity()))
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    for (authority, identity) in definitions {
+        let selection = filament_contract_model::CheckedSelection {
+            role: filament_contract_model::CheckedSelectionRole::TemporalProfile,
+            definition: filament_contract_model::CheckedArtifactRef {
+                authority: authority.into(),
+                identity: identity.into(),
+            },
+        };
+        if !profiles.contains(&selection) {
+            profiles.push(selection);
+        }
+    }
+}
+
 /// Whether a written node is a protocol `control`, decoded through IR's closed
 /// vocabulary rather than compared by spelling.
 fn is_control_node(node: &CheckedSemanticNodeV2) -> bool {
@@ -8206,6 +8239,7 @@ pub(crate) fn emitted_document_nodes(
 #[string_edge]
 #[implements("FSpec-FR-322-AC-137", "FSpec-FR-322-AC-553")]
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-940-AC-58")]
 fn emit_package_nodes(
     package: &CheckedPackage,
     regions: impl Fn(&Location) -> Option<SourceRegion>,
@@ -8833,6 +8867,7 @@ fn emit_package_nodes(
             profile_selections.push(selection);
         }
     }
+    select_probability_formula_profiles(graph, &mut profile_selections);
     // A finite trace-set clause names its profile in its body aggregate, so the
     // lock selects that same profile here for the member to resolve against.
     for hyper in graph.finite_hyper_clauses() {
