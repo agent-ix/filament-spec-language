@@ -32,6 +32,40 @@ pub fn run_at(repo: &std::ffi::OsStr, rev: &str, include_examples: bool) -> Outc
     run_at_in(repo, rev, include_examples, &tmp_root)
 }
 
+#[cfg(test)]
+pub(crate) fn test_tempdir() -> tempfile::TempDir {
+    fn has_ancestor_cargo_config(path: &Path) -> bool {
+        let mut dir = Some(path);
+        while let Some(path) = dir {
+            if ["config.toml", "config"]
+                .into_iter()
+                .any(|name| path.join(".cargo").join(name).exists())
+            {
+                return true;
+            }
+            dir = path.parent();
+        }
+        false
+    }
+
+    for base in [Path::new("/tmp"), Path::new("/var/tmp")] {
+        if !base.is_dir() {
+            continue;
+        }
+        let Ok(root) = tempfile::tempdir_in(base) else {
+            continue;
+        };
+        let Ok(path) = root.path().canonicalize() else {
+            continue;
+        };
+        if !has_ancestor_cargo_config(&path) {
+            return root;
+        }
+    }
+
+    panic!("no system temporary directory without an ancestor Cargo config")
+}
+
 #[implements("NFR-017-AC-1", "NFR-017-AC-3", "NFR-017-AC-4")]
 fn run_at_in(
     repo: &std::ffi::OsStr,
@@ -626,7 +660,7 @@ mod tests {
     #[test]
     #[trace("TC-1397", "NFR-017-AC-3")]
     fn clone_under_cargo_config_is_refused() {
-        let root = tempfile::tempdir().expect("temp root");
+        let root = test_tempdir();
         let clone = root.path().join("scratch/clone");
         std::fs::create_dir_all(&clone).expect("clone directory");
         let config = root.path().join(".cargo");
@@ -639,7 +673,7 @@ mod tests {
     #[test]
     #[trace("TC-1397", "NFR-017-AC-1")]
     fn repository_xtask_alias_does_not_change_the_clean_build() {
-        let root = tempfile::tempdir().expect("temp root");
+        let root = test_tempdir();
         let clone = root.path().join("clone");
         let config = clone.join(".cargo/config.toml");
         std::fs::create_dir_all(config.parent().expect("config parent")).expect("config dir");
@@ -654,7 +688,7 @@ mod tests {
     #[test]
     #[trace("TC-1397", "NFR-017-AC-3")]
     fn metadata_rejects_path_dependency_outside_clone() {
-        let root = tempfile::tempdir().expect("temp root");
+        let root = test_tempdir();
         let clone = root.path().join("clone");
         let outside = root.path().join("outside/Cargo.toml");
         std::fs::create_dir_all(clone.join("src")).expect("clone");
@@ -676,7 +710,7 @@ mod tests {
     #[test]
     #[trace("TC-1397", "NFR-017-AC-3")]
     fn metadata_rejects_crates_io_registry_prefix_lookalike() {
-        let root = tempfile::tempdir().expect("temp root");
+        let root = test_tempdir();
         let clone = root.path().join("clone");
         std::fs::create_dir_all(&clone).expect("clone directory");
         let manifest = clone.join("Cargo.toml");
@@ -706,7 +740,7 @@ mod tests {
     #[test]
     #[trace("TC-1397", "NFR-017-AC-3", "NFR-017-AC-4")]
     fn missing_locked_dependency_fails_at_step_three_and_cleans_tmpdir() {
-        let root = tempfile::tempdir().expect("fixture root");
+        let root = test_tempdir();
         let tmpdir = root.path().join("tmpdir");
         std::fs::create_dir(&tmpdir).expect("gate temp root");
         let dependency = root.path().join("dependency");
@@ -743,7 +777,7 @@ mod tests {
     #[test]
     #[trace("TC-1397", "NFR-017-AC-3", "NFR-017-AC-4")]
     fn outside_path_dependency_fails_at_step_four_and_cleans_tmpdir() {
-        let root = tempfile::tempdir().expect("fixture root");
+        let root = test_tempdir();
         let tmpdir = root.path().join("tmpdir");
         std::fs::create_dir(&tmpdir).expect("gate temp root");
         let outside = root.path().join("outside");
@@ -786,7 +820,7 @@ mod tests {
     #[test]
     #[trace("TC-1397", "NFR-017-AC-3", "NFR-017-AC-4")]
     fn missing_requests_script_fails_at_step_five_and_cleans_tmpdir() {
-        let root = tempfile::tempdir().expect("fixture root");
+        let root = test_tempdir();
         let tmpdir = root.path().join("tmpdir");
         std::fs::create_dir(&tmpdir).expect("gate temp root");
         let repo = scratch_repo(root.path(), base_manifest(), base_lock());
@@ -814,7 +848,7 @@ mod tests {
     #[test]
     #[trace("TC-1397", "NFR-017-AC-3", "NFR-017-AC-4")]
     fn ancestor_cargo_config_fails_at_step_one_and_cleans_tmpdir() {
-        let root = tempfile::tempdir().expect("fixture root");
+        let root = test_tempdir();
         let tmpdir = root.path().join("tmpdir");
         std::fs::create_dir(&tmpdir).expect("gate temp root");
         let config = root.path().join(".cargo");
@@ -844,7 +878,7 @@ mod tests {
     #[test]
     #[trace("TC-1397", "NFR-017-AC-4")]
     fn passing_clean_clone_run_cleans_tmpdir() {
-        let root = tempfile::tempdir().expect("fixture root");
+        let root = test_tempdir();
         let tmpdir = root.path().join("tmpdir");
         std::fs::create_dir(&tmpdir).expect("gate temp root");
         let repo = scratch_repo(root.path(), base_manifest(), base_lock());
@@ -872,7 +906,7 @@ mod tests {
     #[test]
     #[trace("TC-1398", "NFR-017-AC-2", "NFR-017-AC-4")]
     fn gate_invokes_step_five_and_cleans_tmpdir() {
-        let root = tempfile::tempdir().expect("fixture root");
+        let root = test_tempdir();
         let tmpdir = root.path().join("tmpdir");
         std::fs::create_dir(&tmpdir).expect("gate temp root");
         let repo = scratch_repo(root.path(), base_manifest(), base_lock());
@@ -922,7 +956,7 @@ mod tests {
     #[test]
     #[trace("TC-1398", "NFR-017-AC-2")]
     fn run_examples_checks_documented_commands_and_artifacts() {
-        let root = tempfile::tempdir().expect("fixture root");
+        let root = test_tempdir();
         let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .expect("workspace root");
