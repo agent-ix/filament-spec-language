@@ -575,33 +575,37 @@ fn the_retired_state_module_and_its_exports_do_not_exist() {
         "StateView"
     ));
     assert!(!names_identifier("PopulationStateView<'a>", "StateView"));
-    let mut stack = vec![root.clone()];
+    let git_files = std::process::Command::new("git")
+        .args(["ls-files", "-z", "--", "*.rs"])
+        .current_dir(&root)
+        .output()
+        .expect("git ls-files runs");
+    assert!(
+        git_files.status.success(),
+        "{}",
+        String::from_utf8_lossy(&git_files.stderr)
+    );
+    let files = String::from_utf8(git_files.stdout).expect("tracked paths are utf-8");
     let mut scanned = 0_usize;
-    while let Some(dir) = stack.pop() {
-        for entry in std::fs::read_dir(&dir).expect("directory reads") {
-            let path = entry.expect("entry reads").path();
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if path.is_dir() {
-                if !matches!(name, "target" | ".git" | "fuzz") {
-                    stack.push(path);
-                }
-            } else if is_workspace_source_file(&path, &root) && name != "state_compensation.rs" {
-                let text = std::fs::read_to_string(&path).expect("source reads");
-                scanned += 1;
-                for retired in ["StateView", "EvaluationReport"] {
-                    assert!(
-                        !names_identifier(&text, retired),
-                        "{} names {retired}",
-                        path.display()
-                    );
-                }
-                for path_form in ["state::evaluate_v2", "state::ACCOUNTING_VERSION"] {
-                    assert!(
-                        !text.contains(path_form),
-                        "{} names {path_form}",
-                        path.display()
-                    );
-                }
+    for relative in files.split('\0').filter(|path| !path.is_empty()) {
+        let path = root.join(relative);
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if is_workspace_source_file(&path, &root) && name != "state_compensation.rs" {
+            let text = std::fs::read_to_string(&path).expect("source reads");
+            scanned += 1;
+            for retired in ["StateView", "EvaluationReport"] {
+                assert!(
+                    !names_identifier(&text, retired),
+                    "{} names {retired}",
+                    path.display()
+                );
+            }
+            for path_form in ["state::evaluate_v2", "state::ACCOUNTING_VERSION"] {
+                assert!(
+                    !text.contains(path_form),
+                    "{} names {path_form}",
+                    path.display()
+                );
             }
         }
     }

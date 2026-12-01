@@ -20,7 +20,8 @@ use super::test_support::{fixture_key, view};
 use super::*;
 use crate::check::depth_forms::{binary, boolean, function, int_form, integer_expr, name_expr};
 use crate::check::family::fixtures::{admitted_source, empty_scope, fixture_source, scope_with};
-use crate::check::{CheckedBody, FslCheckedGraph, PackageDeclarations};
+use crate::check::ir::CheckedBody;
+use crate::check::{FslCheckedGraph, PackageDeclarations};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
     CompositeDeclaration, FieldDeclaration, TypeEnvironment,
@@ -2294,4 +2295,41 @@ fn map_literal_refusal_names_the_unbuilt_map_form() {
         refusal.cause.as_ref(),
         super::CheckCause::PopulationFormNotChecked { what: "map" }
     ));
+}
+
+/// A protocol clause's declaration key is its declaration's segments and,
+/// with an owner, one final node segment: the producer's own output against
+/// a hand-written key.
+#[trace("FR-383-AC-26")]
+#[test]
+fn a_clause_declaration_key_ends_in_its_owner() {
+    use filament_exact::PathSegment;
+
+    let names = [Identifier::new("a").unwrap(), Identifier::new("c").unwrap()];
+    let owner = NodeKey::new("p", vec![PathSegment::Text("O".to_owned())], 0).unwrap();
+    assert_eq!(
+        declaration_key("p", &names, Some(&owner), 0).unwrap(),
+        NodeKey::new(
+            "p",
+            vec![
+                PathSegment::Text("a".to_owned()),
+                PathSegment::Text("c".to_owned()),
+                PathSegment::Node(owner.clone()),
+            ],
+            0
+        )
+        .unwrap()
+    );
+    assert_eq!(
+        declaration_key("p", &names, None, 3).unwrap(),
+        NodeKey::new(
+            "p",
+            vec![
+                PathSegment::Text("a".to_owned()),
+                PathSegment::Text("c".to_owned())
+            ],
+            3
+        )
+        .unwrap()
+    );
 }

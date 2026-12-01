@@ -26,6 +26,7 @@ use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::mem::size_of;
+use std::rc::Rc;
 
 use filament_exact::Rational;
 use fsl_eval::simulation::model::{
@@ -380,6 +381,416 @@ fn fingerprint(zone: &Dbm) -> Fingerprint {
     cells
 }
 
+/// The refinement of one zone into regions ([`Explorer::regions`]): the
+/// budget each narrowing charges, and the clock ceilings and diagonals it
+/// cuts by.
+struct RegionWalk<'w> {
+    budget: &'w Budget,
+    dim: usize,
+    ceilings: &'w [BigInt],
+    diagonals: &'w [Diagonal],
+}
+
+/// A region, or its part of the zone, held by an open level of the walk: the
+/// zone itself, or a matrix shared with the levels whose cuts left it
+/// unchanged, so an unchanged parent is never copied.
+#[derive(Clone)]
+enum View<'z> {
+    Zone(&'z Dbm),
+    Shared(Rc<Dbm>),
+}
+
+impl std::ops::Deref for View<'_> {
+    type Target = Dbm;
+
+    fn deref(&self) -> &Dbm {
+        match self {
+            Self::Zone(matrix) => matrix,
+            Self::Shared(matrix) => matrix,
+        }
+    }
+}
+
+impl View<'_> {
+    /// The view of `parent` after a narrowing: `parent`'s own matrix when the
+    /// cuts left it unchanged.
+    fn narrowed(&self, narrowed: Cow<'_, Dbm>) -> Self {
+        match narrowed {
+            Cow::Borrowed(_) => self.clone(),
+            Cow::Owned(matrix) => Self::Shared(Rc::new(matrix)),
+        }
+    }
+
+    fn into_owned(self) -> Dbm {
+        match self {
+            Self::Zone(matrix) => matrix.clone(),
+            Self::Shared(matrix) => {
+                Rc::try_unwrap(matrix).unwrap_or_else(|shared| (*shared).clone())
+            }
+        }
+    }
+}
+
+/// A level of the region walk not yet entered: a clock to class, a
+/// fractional order to decide, or a diagonal whose truth to decide.
+enum Node<'z> {
+    Clock {
+        clock: usize,
+        region: View<'z>,
+        meet: View<'z>,
+    },
+    Pairs {
+        pairs: Rc<[(usize, usize, BigInt)]>,
+        at: usize,
+        region: View<'z>,
+        meet: View<'z>,
+    },
+    Diagonals {
+        index: usize,
+        region: View<'z>,
+        meet: View<'z>,
+    },
+}
+
+/// The next cut a clock level tries at its current class `k`.
+#[derive(Clone, Copy)]
+enum ClockCut {
+    /// The clock is exactly `k`.
+    Whole,
+    /// Above the ceiling, once `k` reached it.
+    Above,
+    /// Strictly between `k` and `k + 1`.
+    Open,
+    /// Move to `k + 1`, or stop at the zone's highest value.
+    Next,
+    Done,
+}
+
+/// An open level of the region walk, with where it resumes once its current
+/// child is finished. A level holds one class of one clock, one pair of open
+/// clocks or one diagonal, so the heap stack holds one entry per clock, pair
+/// and diagonal on the current path.
+enum Level<'z> {
+    Clock {
+        clock: usize,
+        region: View<'z>,
+        meet: View<'z>,
+        ceiling: BigInt,
+        highest: Option<BigInt>,
+        k: BigInt,
+        next: ClockCut,
+        /// Whether this level pushed a place for its current child.
+        placed: bool,
+    },
+    Pairs {
+        pairs: Rc<[(usize, usize, BigInt)]>,
+        at: usize,
+        region: View<'z>,
+        meet: View<'z>,
+        /// The next of the pair's three fractional orders to try.
+        next: usize,
+    },
+    Diagonals {
+        index: usize,
+        region: View<'z>,
+        meet: View<'z>,
+        /// The next of the diagonal's two truths to try.
+        next: usize,
+    },
+}
+
+impl RegionWalk<'_> {
+    /// The refined regions `zone` meets, in the order the classes, orders
+    /// and truths are tried. Each level is a frame on an explicit heap stack,
+    /// so the walk's native stack use does not grow with the clock, pair or
+    /// diagonal count.
+    #[implements("FR-249-AC-8")]
+    fn regions(&self, zone: &Dbm) -> Done<Vec<Dbm>> {
+        let mut out = Vec::new();
+        if zone.is_empty() {
+            return Ok(out);
+        }
+        let mut places = Vec::new();
+        let root = Node::Clock {
+            clock: 1,
+            region: View::Shared(Rc::new(Dbm::universe(self.dim))),
+            meet: View::Zone(zone),
+        };
+        let mut stack: Vec<Level<'_>> = self.enter(root, &places, &mut out)?.into_iter().collect();
+        while let Some(level) = stack.last_mut() {
+            match self.resume(level, &mut places)? {
+                Some(child) => stack.extend(self.enter(child, &places, &mut out)?),
+                None => {
+                    stack.pop();
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Narrows a region and its part of the zone by `cuts`; `None` when the
+    /// part is empty. One unit of work per call.
+    #[implements("FR-239-AC-9", "FR-249-AC-8")]
+    fn narrow<'r, 'm>(
+        &self,
+        region: &'r Dbm,
+        meet: &'m Dbm,
+        cuts: &[Cut],
+    ) -> Done<Option<RegionViews<'r, 'm>>> {
+        self.budget
+            .charge(Setting::ZoneCheckMaxCheckWork, 1)
+            .map_err(|stop| Failure::Stop(SymbolicStop::Budget(stop)))?;
+        narrowed_views(region, meet, cuts).map_err(Failure::from)
+    }
+
+    /// Enter `node`: the open level it starts, or `None` when it is a leaf,
+    /// whose region is pushed onto `out`. A clock past the last starts the
+    /// fractional orders of the open clocks in `places`, and the orders past
+    /// the last pair start the diagonals.
+    #[implements("FR-249-AC-8")]
+    fn enter<'z>(
+        &self,
+        mut node: Node<'z>,
+        places: &[Place],
+        out: &mut Vec<Dbm>,
+    ) -> Done<Option<Level<'z>>> {
+        loop {
+            node = match node {
+                Node::Clock {
+                    clock,
+                    region,
+                    meet,
+                } if clock == self.dim => {
+                    let open: Vec<(usize, &BigInt)> = places
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(k, place)| match place {
+                            Place::Open(base) => Some((k + 1, base)),
+                            _ => None,
+                        })
+                        .collect();
+                    let mut pairs = Vec::new();
+                    for (position, &(a, base_a)) in open.iter().enumerate() {
+                        for &(b, base_b) in &open[position + 1..] {
+                            pairs.push((a, b, base_a - base_b));
+                        }
+                    }
+                    Node::Pairs {
+                        pairs: pairs.into(),
+                        at: 0,
+                        region,
+                        meet,
+                    }
+                }
+                Node::Clock {
+                    clock,
+                    region,
+                    meet,
+                } => {
+                    let ceiling = self.ceilings[clock - 1].clone();
+                    let lowest = match meet.bound(0, clock)? {
+                        Bound::Finite { value, .. } if -value > BigInt::zero() => -value,
+                        _ => BigInt::zero(),
+                    };
+                    let highest = match meet.bound(clock, 0)? {
+                        Bound::Finite { value, .. } => Some(value.clone()),
+                        Bound::Infinite => None,
+                    };
+                    let k = if lowest < ceiling {
+                        lowest
+                    } else {
+                        ceiling.clone()
+                    };
+                    return Ok(Some(Level::Clock {
+                        clock,
+                        region,
+                        meet,
+                        ceiling,
+                        highest,
+                        k,
+                        next: ClockCut::Whole,
+                        placed: false,
+                    }));
+                }
+                Node::Pairs {
+                    pairs,
+                    at,
+                    region,
+                    meet,
+                } if at == pairs.len() => Node::Diagonals {
+                    index: 0,
+                    region,
+                    meet,
+                },
+                Node::Pairs {
+                    pairs,
+                    at,
+                    region,
+                    meet,
+                } => {
+                    return Ok(Some(Level::Pairs {
+                        pairs,
+                        at,
+                        region,
+                        meet,
+                        next: 0,
+                    }))
+                }
+                Node::Diagonals { index, region, .. } if index == self.diagonals.len() => {
+                    out.push(region.into_owned());
+                    return Ok(None);
+                }
+                Node::Diagonals {
+                    index,
+                    region,
+                    meet,
+                } => {
+                    return Ok(Some(Level::Diagonals {
+                        index,
+                        region,
+                        meet,
+                        next: 0,
+                    }))
+                }
+            };
+        }
+    }
+
+    /// Resume `level` after its last child finished: the next child to
+    /// enter, or `None` when the level is done. Each narrowing is charged
+    /// here, after the previous child's whole subtree, as the recursive
+    /// walk charged it.
+    #[implements("FR-249-AC-8")]
+    fn resume<'z>(&self, level: &mut Level<'z>, places: &mut Vec<Place>) -> Done<Option<Node<'z>>> {
+        match level {
+            Level::Clock {
+                clock,
+                region,
+                meet,
+                ceiling,
+                highest,
+                k,
+                next,
+                placed,
+            } => {
+                if *placed {
+                    places.pop();
+                    *placed = false;
+                }
+                let clock = *clock;
+                loop {
+                    let (cuts, place): (Vec<Cut>, Place) = match *next {
+                        ClockCut::Whole => {
+                            *next = ClockCut::Above;
+                            (
+                                vec![(clock, 0, k.clone(), false), (0, clock, -k.clone(), false)],
+                                Place::Whole,
+                            )
+                        }
+                        ClockCut::Above if *k >= *ceiling => {
+                            *next = ClockCut::Done;
+                            (vec![(0, clock, -ceiling.clone(), true)], Place::Saturated)
+                        }
+                        ClockCut::Above => {
+                            *next = ClockCut::Open;
+                            continue;
+                        }
+                        ClockCut::Open => {
+                            *next = ClockCut::Next;
+                            let upper = &*k + BigInt::one();
+                            (
+                                vec![(0, clock, -k.clone(), true), (clock, 0, upper, true)],
+                                Place::Open(k.clone()),
+                            )
+                        }
+                        ClockCut::Next => {
+                            if highest.as_ref().is_some_and(|top| *k >= *top) {
+                                *next = ClockCut::Done;
+                            } else {
+                                *k += BigInt::one();
+                                *next = ClockCut::Whole;
+                            }
+                            continue;
+                        }
+                        ClockCut::Done => return Ok(None),
+                    };
+                    if let Some((r, m)) = self.narrow(region, meet, &cuts)? {
+                        let child = Node::Clock {
+                            clock: clock + 1,
+                            region: region.narrowed(r),
+                            meet: meet.narrowed(m),
+                        };
+                        places.push(place);
+                        *placed = true;
+                        return Ok(Some(child));
+                    }
+                }
+            }
+            Level::Pairs {
+                pairs,
+                at,
+                region,
+                meet,
+                next,
+            } => {
+                let (a, b, gap) = &pairs[*at];
+                while *next < 3 {
+                    let minus = -gap.clone();
+                    let cuts: Vec<Cut> = match *next {
+                        0 => vec![(*a, *b, gap.clone(), true)],
+                        1 => vec![(*a, *b, gap.clone(), false), (*b, *a, minus, false)],
+                        _ => vec![(*b, *a, minus, true)],
+                    };
+                    *next += 1;
+                    if let Some((r, m)) = self.narrow(region, meet, &cuts)? {
+                        return Ok(Some(Node::Pairs {
+                            pairs: Rc::clone(pairs),
+                            at: *at + 1,
+                            region: region.narrowed(r),
+                            meet: meet.narrowed(m),
+                        }));
+                    }
+                }
+                Ok(None)
+            }
+            Level::Diagonals {
+                index,
+                region,
+                meet,
+                next,
+            } => {
+                let diagonal = &self.diagonals[*index];
+                while *next < 2 {
+                    let cuts: Vec<Cut> = if *next == 0 {
+                        vec![(
+                            diagonal.left,
+                            diagonal.right,
+                            diagonal.value.clone(),
+                            diagonal.strict,
+                        )]
+                    } else {
+                        vec![(
+                            diagonal.right,
+                            diagonal.left,
+                            -diagonal.value.clone(),
+                            !diagonal.strict,
+                        )]
+                    };
+                    *next += 1;
+                    if let Some((r, m)) = self.narrow(region, meet, &cuts)? {
+                        return Ok(Some(Node::Diagonals {
+                            index: *index + 1,
+                            region: region.narrowed(r),
+                            meet: meet.narrowed(m),
+                        }));
+                    }
+                }
+                Ok(None)
+            }
+        }
+    }
+}
+
 impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
     fn run(
         automaton: &'t TaskAutomaton<'t, 's, 'a>,
@@ -474,174 +885,13 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
     /// the truth of every declared diagonal.
     #[implements("FR-249-AC-8")]
     fn regions(&self, zone: &Dbm) -> Done<Vec<Dbm>> {
-        let mut out = Vec::new();
-        if zone.is_empty() {
-            return Ok(out);
+        RegionWalk {
+            budget: self.budget,
+            dim: self.dim,
+            ceilings: &self.ceilings,
+            diagonals: &self.diagonals,
         }
-        self.walk_clock(
-            1,
-            Cow::Owned(Dbm::universe(self.dim)),
-            Cow::Borrowed(zone),
-            &mut Vec::new(),
-            &mut out,
-        )?;
-        Ok(out)
-    }
-
-    /// Narrows a region and its part of the zone by `cuts`; `None` when the
-    /// part is empty. One unit of work per call.
-    #[implements("FR-239-AC-9", "FR-249-AC-8")]
-    fn narrow<'r, 'm>(
-        &self,
-        region: &'r Dbm,
-        meet: &'m Dbm,
-        cuts: &[Cut],
-    ) -> Done<Option<RegionViews<'r, 'm>>> {
-        self.spend()?;
-        narrowed_views(region, meet, cuts).map_err(Failure::from)
-    }
-
-    #[implements("FR-249-AC-8")]
-    fn walk_clock(
-        &self,
-        clock: usize,
-        region: Cow<'_, Dbm>,
-        meet: Cow<'_, Dbm>,
-        places: &mut Vec<Place>,
-        out: &mut Vec<Dbm>,
-    ) -> Done<()> {
-        if clock == self.dim {
-            return self.walk_fractions(places, region, meet, out);
-        }
-        let ceiling = self.ceilings[clock - 1].clone();
-        let lowest = match meet.bound(0, clock)? {
-            Bound::Finite { value, .. } if -value > BigInt::zero() => -value,
-            _ => BigInt::zero(),
-        };
-        let highest = match meet.bound(clock, 0)? {
-            Bound::Finite { value, .. } => Some(value.clone()),
-            Bound::Infinite => None,
-        };
-        let mut k = if lowest < ceiling {
-            lowest
-        } else {
-            ceiling.clone()
-        };
-        loop {
-            let whole = [(clock, 0, k.clone(), false), (0, clock, -k.clone(), false)];
-            if let Some((r, m)) = self.narrow(&region, &meet, &whole)? {
-                places.push(Place::Whole);
-                self.walk_clock(clock + 1, r, m, places, out)?;
-                places.pop();
-            }
-            if k >= ceiling {
-                let above = [(0, clock, -ceiling.clone(), true)];
-                if let Some((r, m)) = self.narrow(&region, &meet, &above)? {
-                    places.push(Place::Saturated);
-                    self.walk_clock(clock + 1, r, m, places, out)?;
-                    places.pop();
-                }
-                return Ok(());
-            }
-            let upper = &k + BigInt::one();
-            let open = [
-                (0, clock, -k.clone(), true),
-                (clock, 0, upper.clone(), true),
-            ];
-            if let Some((r, m)) = self.narrow(&region, &meet, &open)? {
-                places.push(Place::Open(k.clone()));
-                self.walk_clock(clock + 1, r, m, places, out)?;
-                places.pop();
-            }
-            if highest.as_ref().is_some_and(|top| k >= *top) {
-                return Ok(());
-            }
-            k = upper;
-        }
-    }
-
-    #[implements("FR-249-AC-8")]
-    fn walk_fractions(
-        &self,
-        places: &[Place],
-        region: Cow<'_, Dbm>,
-        meet: Cow<'_, Dbm>,
-        out: &mut Vec<Dbm>,
-    ) -> Done<()> {
-        let open: Vec<(usize, &BigInt)> = places
-            .iter()
-            .enumerate()
-            .filter_map(|(k, place)| match place {
-                Place::Open(base) => Some((k + 1, base)),
-                _ => None,
-            })
-            .collect();
-        let mut pairs = Vec::new();
-        for (position, &(a, base_a)) in open.iter().enumerate() {
-            for &(b, base_b) in &open[position + 1..] {
-                pairs.push((a, b, base_a - base_b));
-            }
-        }
-        self.walk_pairs(&pairs, region, meet, out)
-    }
-
-    #[implements("FR-249-AC-8")]
-    fn walk_pairs(
-        &self,
-        pairs: &[(usize, usize, BigInt)],
-        region: Cow<'_, Dbm>,
-        meet: Cow<'_, Dbm>,
-        out: &mut Vec<Dbm>,
-    ) -> Done<()> {
-        let Some(((a, b, gap), rest)) = pairs.split_first() else {
-            return self.walk_diagonals(0, region, meet, out);
-        };
-        let minus = -gap.clone();
-        let orders: [Vec<Cut>; 3] = [
-            vec![(*a, *b, gap.clone(), true)],
-            vec![(*a, *b, gap.clone(), false), (*b, *a, minus.clone(), false)],
-            vec![(*b, *a, minus, true)],
-        ];
-        for cuts in orders {
-            if let Some((r, m)) = self.narrow(&region, &meet, &cuts)? {
-                self.walk_pairs(rest, r, m, out)?;
-            }
-        }
-        Ok(())
-    }
-
-    #[implements("FR-249-AC-8")]
-    fn walk_diagonals(
-        &self,
-        index: usize,
-        region: Cow<'_, Dbm>,
-        meet: Cow<'_, Dbm>,
-        out: &mut Vec<Dbm>,
-    ) -> Done<()> {
-        let Some(diagonal) = self.diagonals.get(index) else {
-            out.push(region.into_owned());
-            return Ok(());
-        };
-        let truths: [Vec<Cut>; 2] = [
-            vec![(
-                diagonal.left,
-                diagonal.right,
-                diagonal.value.clone(),
-                diagonal.strict,
-            )],
-            vec![(
-                diagonal.right,
-                diagonal.left,
-                -diagonal.value.clone(),
-                !diagonal.strict,
-            )],
-        ];
-        for cuts in truths {
-            if let Some((r, m)) = self.narrow(&region, &meet, &cuts)? {
-                self.walk_diagonals(index + 1, r, m, out)?;
-            }
-        }
-        Ok(())
+        .regions(zone)
     }
 
     /// The data of the discrete location `location`, one automaton state of

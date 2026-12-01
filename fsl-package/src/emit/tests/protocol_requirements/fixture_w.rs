@@ -1665,11 +1665,11 @@ fn tc134_template_without_a_written_node_writes_no_row() {
     let selections = tc134_selections(&graph);
     assert_eq!(selections.len(), 2, "one selection per refund window");
     let none = std::collections::HashMap::new();
-    let rows = crate::emit::temporal_binding_rows(&graph, &none, &none, &[], &[], &[])
+    let rows = crate::emit::temporal_binding_rows(&graph, &none, &none, &[], &[], &[], None)
         .expect("no written node needs no selection");
     assert!(rows.bindings.is_empty() && rows.names.is_empty());
     assert!(matches!(
-        crate::emit::temporal_binding_rows(&graph, &none, &none, &[], &[], &selections),
+        crate::emit::temporal_binding_rows(&graph, &none, &none, &[], &[], &selections, None),
         Err(R::SurplusTemporalClockSelection { span, .. }) if selections.iter().any(|s| s.declaration_span == span)
     ));
 }

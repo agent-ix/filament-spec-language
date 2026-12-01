@@ -205,6 +205,34 @@ weighted run's step weights and the subsystem witness base.
   configured bound and `exact_prob.` setting in incomplete settlement;
   it SHALL NOT produce a truth value or broaden engine admission.
 
+### Bounded-always early refutation
+
+- For an origin-activated, finite-horizon `always[0,h] holds(P)` claim with an
+  `AtLeast(theta)` bound in FR-202's bounded checked-subject path-set subset,
+  EN-5 MAY settle `refuted` before completing the product only when it has a
+  candidate path set that FR-202 independently replays and accepts for the
+  same package, claim, binding and bound workload or deterministic witness
+  scheduler. This does not admit claim forms, schedulers, fairness, initial
+  states or bindings outside FR-202's subset.
+- Every candidate path SHALL decide rejection at or before `h`; its exact
+  probability SHALL be positive and independently derived. The paths SHALL be
+  pairwise disjoint and prefix-free under FR-202. Their aggregate probability
+  `R` SHALL be strictly greater than `1 - theta`. An observed false path alone
+  SHALL NOT refute the probability bound: it establishes only its own path
+  mass, not that the unrepresented mass also rejects. EN-5 SHALL NOT count
+  unresolved, unexpanded or unrepresented mass as rejection.
+- EN-5 SHALL settle `refuted` and retain the counterexample only after FR-202
+  returns its reproduced-witness token for that path set. A path set whose
+  aggregate mass is at most `1 - theta`, whose paths do not all reject, or
+  which FR-202 does not accept SHALL NOT settle `refuted`.
+- Early search, path production and independent replay SHALL debit the same
+  cumulative `accounting.work_units` allowance as product construction and
+  other exact work. If a work or product limit is reached before sufficient
+  rejecting mass and accepted replay evidence have both been established, the
+  item SHALL settle `incomplete` with its existing typed limit cause, no truth
+  value and no accepted counterexample. The allowance SHALL NOT be replenished
+  for this route.
+
 ### Settlement
 
 - This conditional-vacuity settlement SHALL apply to every conditional
@@ -375,6 +403,7 @@ weighted run's step weights and the subsystem witness base.
 | FR-203-AC-37 | An exact item whose claim form EN-5 does not admit, over a subject with an empty `initial` list, settles `inconclusive`, `no-initial-state`, never `unsupported`. | Test (TC-3241) |
 | FR-203-AC-38 | Each certificate-production pass of "Certificate-production charges" debits one `work_units` unit for each state, work-queue entry or row it takes up, each stored edge it follows and each fair-minimum candidate and (obligation, state) pair it checks, and none for entering the pass. Over a hand-written graph whose count `N` is derived from that rule, the pass completes with `accounting.work_units = N` and stops with the work refusal with `N - 1`. | Test |
 | FR-203-AC-39 | Each such pass charges `certificate_check.max_working_bytes` for each key copy and document row it retains in its result and nothing for a value it does not retain. Over a hand-written graph whose byte total `S` is derived from that rule, the pass completes under a bound of `S` and stops with `Incomplete(LimitReached{CertificateMaxWorkingBytes, S - 1, certificate_check.max_working_bytes})` under `S - 1`. | Test |
+| FR-203-AC-40 | For an origin-activated bounded `always[0,h] holds(P)` claim with `probability >= theta` in FR-202's bounded path-set subset, a replayed path set with pairwise disjoint rejecting-path masses `3/50` and `141/2500` refutes `theta = 9/10` even when `exact_prob.max_states = 8` prevents completion of a horizon-1,000 product; the replayed aggregate is at least `291/2500 > 1/10`, while neither path alone exceeds `1/10`. A one-step case with only one rejecting path of mass `1/20` and total satisfaction probability `19/20` settles proved, never refuted. If `accounting.work_units = 0` prevents establishing and replaying the sufficient path set, the long-horizon case settles incomplete with `LimitReached{work_units, 0, accounting.work_units}`, no truth value and no counterexample. | Test |
 
 ## Dependencies
 

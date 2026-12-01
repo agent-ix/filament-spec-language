@@ -78,6 +78,7 @@ mod capability;
 mod check;
 mod checked_dispatch;
 mod claims;
+mod clock_order;
 mod composition;
 mod dispatch_link;
 pub mod evaluator;
@@ -92,6 +93,7 @@ pub use abstraction::{
     OperationKey, PopulationBinding, RustField, RustParameter, RustPath, RustReceiver,
 };
 pub use abstraction::{AbstractionNodeRefusal, AbstractionNodes};
+pub use clock_order::{clock_part_order, ClockConstraintOrder, ClockStepOrder, SlotMaximum};
 pub use composition::{
     composition_components, CheckedComponent, CheckedComposition, ClauseRef, ComponentGuaranteeKey,
     ComponentPackages, ComponentSubject, CompositionClauseFacts, CompositionCycle,
@@ -137,7 +139,7 @@ pub mod union_fixture;
 pub mod imports;
 #[cfg(not(any(test, feature = "test-support")))]
 pub(crate) mod imports;
-mod ir;
+pub(crate) mod ir;
 mod key_order;
 pub use key_order::node_keys_within;
 mod layer;
@@ -150,6 +152,7 @@ mod hybrid;
 mod hybrid_locus;
 mod hyper_clause;
 mod node_key;
+pub mod node_path;
 mod observation;
 mod operation_body;
 mod operation_clause;
@@ -195,8 +198,8 @@ pub mod test_support {
 mod settings;
 mod source_model;
 pub use source_model::{
-    object_types_of_source_rows, package_of_source_rows, source_identity, source_type_node_key,
-    SourceRowField, SourceRowObject, SourceRowOperation, SourceRowParameter,
+    package_of_source_rows, source_identity, source_type_node_key, SourceRowField, SourceRowObject,
+    SourceRowOperation, SourceRowParameter,
 };
 mod finite_domain;
 mod plan_value;
@@ -288,6 +291,11 @@ use fsl_foundation::source::node_table::{
     NodeValueMap, Seq, ValueMap, With,
 };
 use fsl_foundation::source::provenance::SourceRegion;
+
+pub use lowering::use_capture::{
+    SourceUseBudget, SourceUseLocation, SourceUseLocations, SourceUseLocus, SourceUseRefusal,
+    SourceUseRefusalCode, SourceUseRoot, SourceUseRoots,
+};
 use std::fmt;
 
 pub use check::Scope;
@@ -324,6 +332,7 @@ pub use node_key::{
 pub use node_key::{
     EnvironmentEntry, ImplementationGuaranteeTerm, MeasureEntry, ProgressEntry, SuppliesEntry,
 };
+pub use node_path::BuiltinScalar;
 
 /// Carry a declared node identity from an admitted package name and its
 /// explicit, ordered path segments. An opaque IR declaration string is one
@@ -333,18 +342,7 @@ pub(crate) fn declared_node_key(
     declared_path: Vec<String>,
     ordinal: u64,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    let requested = declared_path
-        .len()
-        .saturating_mul(std::mem::size_of::<filament_exact::PathSegment>());
-    let mut path = Vec::new();
-    path.try_reserve_exact(declared_path.len())
-        .map_err(|_| filament_exact::InvalidNodeKey::Allocation { requested })?;
-    path.extend(
-        declared_path
-            .into_iter()
-            .map(filament_exact::PathSegment::Text),
-    );
-    filament_exact::NodeKey::new(package, path, ordinal)
+    node_path::node_key(&package, node_path::declared_path(declared_path)?, ordinal)
 }
 
 /// Mint a producer-selected structural identity under FSpec FR-322's
@@ -355,7 +353,7 @@ pub fn structural_node_key(
     path: Vec<filament_exact::PathSegment>,
     ordinal: u64,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    filament_exact::NodeKey::new(package_name.to_owned(), path, ordinal)
+    node_path::node_key(package_name, path, ordinal)
 }
 
 /// The structural identity S3 assigns to the `ordinal`th clock-place
@@ -364,14 +362,7 @@ pub(crate) fn clock_place_node_key(
     package_name: &str,
     ordinal: u64,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    filament_exact::NodeKey::new(
-        package_name.to_owned(),
-        vec![
-            filament_exact::PathSegment::Text("timed_model".to_owned()),
-            filament_exact::PathSegment::Text("clock_place".to_owned()),
-        ],
-        ordinal,
-    )
+    node_path::node_key(package_name, node_path::clock_place_path()?, ordinal)
 }
 
 /// The kernel type of `Reference<Clock>` (FR-230-AC-71): filament-exact's
@@ -402,59 +393,117 @@ pub fn derived_node_key(
     operands: Vec<filament_exact::PathSegment>,
     ordinal: u64,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    let requested = operands
-        .len()
-        .checked_add(2)
-        .and_then(|len| len.checked_mul(std::mem::size_of::<filament_exact::PathSegment>()))
-        .unwrap_or(usize::MAX);
-    let mut path = Vec::new();
-    path.try_reserve_exact(operands.len().saturating_add(2))
-        .map_err(|_| filament_exact::InvalidNodeKey::Allocation { requested })?;
-    path.push(filament_exact::PathSegment::Text(
-        node_tag.as_str().to_owned(),
-    ));
-    path.push(filament_exact::PathSegment::Text(semantic_form.to_owned()));
-    path.extend(operands);
-    structural_node_key(package_name, path, ordinal)
+    node_path::node_key(
+        package_name,
+        node_path::derived_path(node_tag, semantic_form, operands)?,
+        ordinal,
+    )
 }
 
-/// The structural key of FSpec's built-in Rational scalar type (FR-092).
+/// The structural key of the built-in `scalar` type (FSpec FR-322), ordinal 0.
+pub fn builtin_scalar_type_key(
+    package_name: &str,
+    scalar: BuiltinScalar,
+) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
+    node_path::node_key(package_name, node_path::builtin_scalar_path(scalar)?, 0)
+}
+
+/// The operands of a `clock_predicate` expression's structural path
+/// (FSpec FR-322 "Clock-reading predicate expression"), given each part's
+/// data predicate and its constraints in their declared order. The checker
+/// and the package writer both key the node with these operands, so a claim
+/// that names the node holds one key in both.
+#[implements("FR-254-AC-14")]
+pub fn clock_predicate_operands<'k>(
+    parts: impl IntoIterator<
+        Item = (
+            &'k filament_exact::NodeKey,
+            Vec<&'k filament_exact::NodeKey>,
+        ),
+    >,
+) -> Vec<filament_exact::PathSegment> {
+    use filament_exact::PathSegment;
+    let mut operands = vec![PathSegment::Text("parts".to_owned())];
+    for (index, (predicate, constraints)) in parts.into_iter().enumerate() {
+        if index > 0 {
+            operands.push(PathSegment::Text("next_part".to_owned()));
+        }
+        operands.push(PathSegment::Text("predicate".to_owned()));
+        operands.push(PathSegment::Node(predicate.clone()));
+        if !constraints.is_empty() {
+            operands.push(PathSegment::Text("constraints".to_owned()));
+            operands.extend(constraints.into_iter().cloned().map(PathSegment::Node));
+        }
+    }
+    operands
+}
+
+/// Append a binding's name to the key operands of a closed timed body
+/// (FSpec FR-322 "Timed-model nodes"). The checker and the package writer
+/// build a timed node's key through these three functions, so a node holds
+/// one layout in both; each supplies the literal text its own term spells.
+pub fn push_timed_binding(operands: &mut Vec<filament_exact::PathSegment>, name: &str) {
+    operands.push(filament_exact::PathSegment::Text(name.to_owned()));
+}
+
+/// The ordinal of a timed node's key: a `clock_constraint` is its content, so it
+/// takes none (FSpec FR-322 "Clause nodes"); any other timed node keeps the
+/// ordinal the checker minted. The checker predicts, and the package writer
+/// writes, a timed node's key with this one rule.
+#[implements("FR-254-AC-14")]
+#[must_use]
+pub fn timed_node_ordinal(semantic_form: &str, minted: u64) -> u64 {
+    if semantic_form == "clock_constraint" {
+        0
+    } else {
+        minted
+    }
+}
+
+/// Append the node a timed body's reference names to its key operands.
+pub fn push_timed_reference(
+    operands: &mut Vec<filament_exact::PathSegment>,
+    target: &filament_exact::NodeKey,
+) {
+    operands.push(filament_exact::PathSegment::Node(target.clone()));
+}
+
+/// Append a timed body's literal to its key operands: the node of its type,
+/// then its text.
+pub fn push_timed_literal(
+    operands: &mut Vec<filament_exact::PathSegment>,
+    type_node: &filament_exact::NodeKey,
+    text: &str,
+) {
+    operands.push(filament_exact::PathSegment::Node(type_node.clone()));
+    operands.push(filament_exact::PathSegment::Text(text.to_owned()));
+}
+
+/// The structural key of FSpec's built-in Rational scalar type (FSpec FR-322).
 /// Timed tick sources use this primitive literal type even when the checked
 /// unit contains no other rational expression from which S4 could discover it.
 pub fn builtin_rational_type_key(
     package_name: &str,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    declared_node_key(
-        package_name.to_owned(),
-        vec!["scalar_type".to_owned(), "rational".to_owned()],
-        0,
-    )
+    builtin_scalar_type_key(package_name, BuiltinScalar::Rational)
 }
 
-/// The structural key of FSpec's built-in Integer scalar type (FR-092): the
+/// The structural key of FSpec's built-in Integer scalar type (FSpec FR-322): the
 /// symbolic element selector of a `clock_place` slot step (FSpec FR-322
 /// "Timed-model nodes") references it.
 pub fn builtin_integer_type_key(
     package_name: &str,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    declared_node_key(
-        package_name.to_owned(),
-        vec!["scalar_type".to_owned(), "integer".to_owned()],
-        0,
-    )
+    builtin_scalar_type_key(package_name, BuiltinScalar::Integer)
 }
 
-/// The structural key of FSpec's built-in Boolean scalar type (FR-092): the
+/// The structural key of FSpec's built-in Boolean scalar type (FSpec FR-322): the
 /// result bound of a task-set claim's requirement record (FSL FR-246-AC-4),
 /// whose claim node sits beside the semantic graph.
 pub fn builtin_boolean_type_key(
     package_name: &str,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    declared_node_key(
-        package_name.to_owned(),
-        vec!["scalar_type".to_owned(), "boolean".to_owned()],
-        0,
-    )
+    builtin_scalar_type_key(package_name, BuiltinScalar::Boolean)
 }
 
 /// The structural key of the built-in String scalar type. A requirement
@@ -462,24 +511,16 @@ pub fn builtin_boolean_type_key(
 pub fn builtin_string_type_key(
     package_name: &str,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    declared_node_key(
-        package_name.to_owned(),
-        vec!["scalar_type".to_owned(), "string".to_owned()],
-        0,
-    )
+    builtin_scalar_type_key(package_name, BuiltinScalar::String)
 }
 
-/// The structural key of FSpec's built-in Text scalar type (FR-092).
+/// The structural key of FSpec's built-in Text scalar type (FSpec FR-322).
 /// Timed source metadata uses this primitive even when no source expression
 /// already caused its scalar node to enter the checked graph.
 pub fn builtin_text_type_key(
     package_name: &str,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    declared_node_key(
-        package_name.to_owned(),
-        vec!["scalar_type".to_owned(), "text".to_owned()],
-        0,
-    )
+    builtin_scalar_type_key(package_name, BuiltinScalar::Text)
 }
 // PR #303 review, finding N7b: `empty_scope`/`root_location` used to be
 // defined twice -- once here (`check::family`'s own `checking_tests`
@@ -502,10 +543,10 @@ pub use family::fixtures::{
     root_location, scope_with, SCALAR_LIMITS_UNLIMITED,
 };
 pub use ir::{
-    CheckedBody, CheckedNode, EqualityConversionEdgeIdentity, EqualityDimensionIdentity,
-    EqualityDimensionRole, EqualityDimensionTermIdentity, EqualityOperandTypeFact,
-    EqualityOperandTypeIdentity, EqualityProducerData, EqualityProducerIdentity,
-    EqualityUnitIdentityFact, EqualityUnitOperandRole, EqualityUnitTypeFact, Node, NodeId, Slot,
+    CheckedNode, EqualityConversionEdgeIdentity, EqualityDimensionIdentity, EqualityDimensionRole,
+    EqualityDimensionTermIdentity, EqualityOperandTypeFact, EqualityOperandTypeIdentity,
+    EqualityProducerData, EqualityProducerIdentity, EqualityUnitIdentityFact,
+    EqualityUnitOperandRole, EqualityUnitTypeFact, Node, NodeId, Slot,
 };
 
 pub(crate) use assemble::dense_model_data_environment;
@@ -590,7 +631,7 @@ pub use ir::{
 };
 pub use model_conformance::ModelConformanceFailure;
 pub use navigation::{EndDeclaration, RelationshipDeclaration, Relationships};
-pub use profile::TemporalProfile;
+pub use profile::{AssuranceProfile, TemporalProfile};
 pub use protocol_clause::{
     CausalEdge, CheckedAttempt, CheckedAwait, CheckedControl, CheckedControlTree,
     CheckedJoinPolicy, CheckedOperationNodes, CheckedOutstanding, CheckedOwner, CheckedParallel,
@@ -666,7 +707,7 @@ struct CheckedFunction {
     /// (`lowering`), independent of this function's position in the
     /// package's function list.
     identity: filament_exact::NodeKey,
-    body: CheckedBody,
+    body: ir::CheckedBody,
     slots: usize,
     /// Compound units the body's checked typing formed; evaluation needs
     /// these identities to read compound conversion sources and targets.
@@ -950,6 +991,7 @@ fn occurrences_by_location(occurrences: &family::OccurrenceMap<Location>) -> Occ
 /// filament:canonical
 #[derive(Clone)]
 pub struct FslCheckedGraph {
+    use_captures: std::sync::Arc<lowering::use_capture::Captures>,
     /// Process-local identity shared with standalone expressions checked
     /// against this graph. It is never serialized or used as package identity.
     graph_identity: CheckedGraphIdentity,
@@ -1098,6 +1140,8 @@ pub struct FslCheckedGraph {
     /// FR-110: the header-selectable layers the unit's header profiles
     /// resolve to, ascending.
     header_layers: Vec<crate::value::layer::HeaderLayer>,
+    /// Whether the checked source selected FR-1052's certified assurance profile.
+    assurance_profile_selected: bool,
     /// The synthetic domain packages the unit's `object` declarations build
     /// (FR-569), which view admission normalizes in place of a document.
     source_packages: Vec<crate::model::domain_package::DomainPackage>,
@@ -1298,6 +1342,7 @@ impl CheckedGraphIdentity {
 impl DebugWith for FslCheckedGraph {
     fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
         let FslCheckedGraph {
+            use_captures: _,
             graph_identity: _,
             source,
             sources,
@@ -1341,6 +1386,7 @@ impl DebugWith for FslCheckedGraph {
             model_roots,
             model_root_locations,
             header_layers,
+            assurance_profile_selected,
             source_packages,
             source_object_identity_fields,
             extension_selections,
@@ -1480,6 +1526,7 @@ impl DebugWith for FslCheckedGraph {
             .field("model_roots", &NodeList(model_roots.iter(), table))
             .field("model_root_locations", model_root_locations)
             .field("header_layers", &header_layers)
+            .field("assurance_profile_selected", &assurance_profile_selected)
             .field("source_packages", &source_packages)
             .field(
                 "source_object_identity_fields",
@@ -1591,23 +1638,23 @@ pub struct TemporalClauseNode {
     formula_nodes: Vec<filament_exact::NodeKey>,
     /// Each `holds` atom's checked condition and its slot count, by the
     /// atom's formula node index.
-    conditions: BTreeMap<usize, (CheckedBody, usize)>,
+    conditions: BTreeMap<usize, (ir::CheckedBody, usize)>,
     /// Each aggregate atom's checked expressions and slot counts.
     aggregates: BTreeMap<usize, CheckedAggregateConditions>,
     /// An `on each ... when (g)` activation's checked guard and its slot
     /// count.
-    guard: Option<(CheckedBody, usize)>,
+    guard: Option<(ir::CheckedBody, usize)>,
     /// Each capture's checked initializer and its slot count, in source
     /// order.
-    captures: Vec<(CheckedBody, usize)>,
+    captures: Vec<(ir::CheckedBody, usize)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 struct CheckedAggregateConditions {
-    value: Option<(CheckedBody, usize)>,
-    filter: Option<(CheckedBody, usize)>,
-    predicate: Option<(CheckedBody, usize)>,
-    threshold: (CheckedBody, usize),
+    value: Option<(ir::CheckedBody, usize)>,
+    filter: Option<(ir::CheckedBody, usize)>,
+    predicate: Option<(ir::CheckedBody, usize)>,
+    threshold: (ir::CheckedBody, usize),
 }
 
 /// Borrowed checked expressions of one temporal aggregate.
@@ -1826,7 +1873,7 @@ pub struct CheckedExpression {
     /// The exact checked graph that established this expression's typing.
     graph_identity: CheckedGraphIdentity,
     parameters: Vec<(String, ValueType)>,
-    root: CheckedBody,
+    root: ir::CheckedBody,
     slots: usize,
     /// Compound units the expression's checked typing formed.
     formed_units: FormedUnits,
@@ -1873,7 +1920,7 @@ impl CheckedExpression {
     }
 
     /// The checked expression's whole node arena.
-    pub fn body(&self) -> &CheckedBody {
+    pub fn body(&self) -> &ir::CheckedBody {
         &self.root
     }
 
@@ -2569,7 +2616,7 @@ impl PackageDeclarations {
         clippy::too_many_arguments,
         reason = "one internal pipeline entry whose callers pass the stage flags; a parameter struct is a separate refactor"
     )]
-    #[implements("FR-503-AC-5", "FR-503-AC-6")]
+    #[implements("FR-503-AC-5", "FR-503-AC-6", "FR-531-AC-65")]
     fn check_retaining_protocols(
         mut self,
         mode: CheckMode,
@@ -4266,7 +4313,7 @@ impl PackageDeclarations {
         // declaration, claim or requirement record; its body is kept for
         // evaluation per value.
         let mut type_invariants = Vec::with_capacity(self.type_invariants.len());
-        let function_bodies: Vec<&CheckedBody> =
+        let function_bodies: Vec<&ir::CheckedBody> =
             drafts.iter().map(|(_, body, _)| &body.body).collect();
         for invariant in &self.type_invariants {
             let location = invariant.location();
@@ -5858,7 +5905,7 @@ impl PackageDeclarations {
             .map(|(signature, body, _)| termination::TerminationSubject {
                 name: &signature.name,
                 parameters: &signature.parameters,
-                measure: body.measure.as_ref().map(CheckedBody::root),
+                measure: body.measure.as_ref().map(ir::CheckedBody::root),
                 calls: &body.calls,
             })
             .collect();
@@ -6142,7 +6189,7 @@ impl PackageDeclarations {
                         result: &signature.result,
                         body: body.body.root(),
                         body_slots: &body.slot_names,
-                        measure: body.measure.as_ref().map(CheckedBody::root),
+                        measure: body.measure.as_ref().map(ir::CheckedBody::root),
                         measure_slots: &body.measure_slot_names,
                         population_targets: population_targets
                             .get(index)
@@ -7472,6 +7519,7 @@ impl PackageDeclarations {
         let parameter_spans = lowered.parameter_spans;
         let source_parameter_nodes = lowered.source_parameter_nodes;
         let checked_node_keys = lowered.checked_node_keys;
+        let use_captures = lowered.use_captures;
         // Every clause and attempt lowered above (a failed one refused, and
         // `refusals` is empty here); a slot left empty is an internal fault,
         // never a silent omission.
@@ -8891,6 +8939,9 @@ impl PackageDeclarations {
         let evaluator_dispatch_tables = evaluator_dispatch_tables(&dispatch_tables);
         let evaluator_task_sets = crate::evaluator::task_sets(&checked_task_sets);
         let evaluator_probabilistic = crate::evaluator::probabilistic_model(&probabilistic_model);
+        let assurance_profile_selected = self.profile_selections.iter().any(|profile| {
+            profile::AssuranceProfile::from_identity(&profile.selection.identity).is_some()
+        });
         let mut graph = FslCheckedGraph {
             graph_identity: CheckedGraphIdentity::fresh(),
             source,
@@ -8918,6 +8969,7 @@ impl PackageDeclarations {
             function_check_modes,
             semantic_graph,
             checked_node_keys: std::sync::Arc::new(checked_node_keys),
+            use_captures: std::sync::Arc::new(use_captures),
             dependency_references,
             equality_producer_data,
             equality_producer_identities,
@@ -8939,6 +8991,7 @@ impl PackageDeclarations {
             model_roots,
             model_root_locations,
             header_layers,
+            assurance_profile_selected,
             source_packages,
             source_object_identity_fields,
             extension_selections,
@@ -10260,6 +10313,12 @@ impl FslCheckedGraph {
         &self.header_layers
     }
 
+    /// Whether the source selected `filament.assurance.certified/v1`.
+    #[implements("FR-1052-AC-17")]
+    pub fn assurance_profile_selected(&self) -> bool {
+        self.assurance_profile_selected
+    }
+
     /// FR-110 "Extension selection": the extension definitions the unit
     /// selects, ascending by `(authority, identity)`. The lock's
     /// `definition_selections` end with these rows.
@@ -10300,6 +10359,14 @@ impl FslCheckedGraph {
         &self.package_name
     }
 
+    /// The actual checked graphs of this package's admitted direct imports.
+    #[implements("FR-109-AC-16")]
+    pub fn imported_graphs(&self) -> impl Iterator<Item = &Self> {
+        self.scope()
+            .imported_packages()
+            .map(|import| import.graph.as_ref())
+    }
+
     /// FR-753: the source-ordered verification plans that passed this
     /// package's S3 name, applicability, bound and cycle checks.
     pub fn verification_plans(&self) -> &[fsl_forms::VerificationPlanForm] {
@@ -10316,6 +10383,27 @@ impl FslCheckedGraph {
     /// FR-092/FR-093: every lowered, keyed node of this package's functions.
     pub fn semantic_graph(&self) -> &SemanticGraph {
         &self.semantic_graph
+    }
+
+    /// Original consuming roots, preserving claim occurrences and raw formula
+    /// preorder repeats. Advancing the cursor requires the caller's allowance.
+    #[implements("FR-531-AC-65")]
+    pub fn use_location_roots(&self) -> SourceUseRoots<'_> {
+        self.use_captures.roots(&self.occurrences)
+    }
+
+    /// Borrow selected original application occurrences for one exact root.
+    /// Setup and every subsequent advance use the same caller-owned budget.
+    #[implements("FR-531-AC-65", "FR-531-AC-67")]
+    pub fn use_locations<B: SourceUseBudget>(
+        &self,
+        declaration: &filament_exact::NodeKey,
+        occurrence: &filament_exact::Origin,
+        slot: filament_contract_model::CheckedUseLocationSlot,
+        budget: &mut B,
+    ) -> Result<SourceUseLocations<'_>, SourceUseRefusal<B::Error>> {
+        self.use_captures
+            .locations(&self.occurrences, declaration, occurrence, slot, budget)
     }
 
     /// FR-952: the mode the function at declaration `index` was checked under.

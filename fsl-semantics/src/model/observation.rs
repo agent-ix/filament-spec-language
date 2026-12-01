@@ -40,7 +40,7 @@ use ix_trace_rs::implements;
 
 use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::{DomainPackage, OperationEffect};
-use crate::model::intake::{admit_selections, read_records, PackageInput};
+use crate::model::intake::{admit_selections, read_domain_package, PackageInput};
 use crate::model::intake::{
     normalize_model_with_provenance, NormalizedModel, NormalizedModelProvenance, UnitIntakeCause,
 };
@@ -1839,11 +1839,12 @@ fn structure_identity<'t>(
                     );
                 }
                 RawForm::Record(record) => {
+                    let mut fields: Vec<_> = record.fields().collect();
+                    fields.sort_unstable_by_key(|(left, _)| *left);
                     let names: Vec<String> = std::iter::once(record.type_identity().to_owned())
                         .chain(std::iter::once(record.has_extra_member().to_string()))
-                        .chain(record.fields().map(|(name, _)| name.to_owned()))
+                        .chain(fields.iter().map(|(name, _)| (*name).to_owned()))
                         .collect();
-                    let fields: Vec<_> = record.fields().collect();
                     work.push(Task::Combine {
                         tag: b'R',
                         names,
@@ -2185,6 +2186,45 @@ pub(crate) fn model_views<'a>(
     model_views_retaining(model_selections, packages, limits, SnapshotProvenance::Omit)
 }
 
+/// Retain the owners produced by ordinary model preparation, without
+/// manufacturing an observation document or normalizing a second time.
+#[implements("FR-940-AC-61")]
+pub(crate) fn normalized_model_owners<'a>(
+    model_selections: impl Into<ModelSelections<'a>>,
+    packages: &PackageInput,
+    limits: ModelNormalizationLimits,
+) -> Result<Vec<NormalizedModel>, AdmissionFailure> {
+    owners_from_views(model_views_retaining(
+        model_selections,
+        packages,
+        limits,
+        SnapshotProvenance::Retain,
+    )?)
+}
+
+#[implements("FR-940-AC-61")]
+fn owners_from_views(views: Vec<ModelView>) -> Result<Vec<NormalizedModel>, AdmissionFailure> {
+    let mut models = Vec::new();
+    models
+        .try_reserve_exact(views.len())
+        .map_err(|_| allocation_failed(views.len().saturating_mul(size_of::<NormalizedModel>())))?;
+    for view in views {
+        let provenance = view
+            .provenance
+            .ok_or_else(|| fault("missing-normalization-provenance"))?;
+        let ModelViewStorage::Owned(data) = view.storage else {
+            return Err(fault("snapshot-owns-normalized-view"));
+        };
+        models.push(NormalizedModel::from_parts(
+            *data,
+            provenance,
+            view.clock_places,
+            view.source,
+        ));
+    }
+    Ok(models)
+}
+
 /// The unit bounds on the slots of the composites the selected models
 /// declare (FSpec FR-154 "Unit bounds"), for a caller that holds the domain
 /// packages and has admitted no observation over them.
@@ -2206,6 +2246,7 @@ enum SnapshotProvenance {
     Retain,
 }
 
+#[implements("FR-940-AC-61")]
 fn model_views_retaining<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
     packages: &PackageInput,
@@ -2226,9 +2267,8 @@ fn model_views_retaining<'a>(
                 let Some((package_ref, document)) = admitted.into_iter().next() else {
                     return Err(fault("model-reconsistent-admission"));
                 };
-                let records = read_records(&package_ref.identity, &document)
-                    .map_err(|_| fault("model-reconsistent-records"))?;
-                DomainPackage::new(package_ref, records)
+                read_domain_package(package_ref, &document)
+                    .map_err(|_| fault("model-reconsistent-records"))?
             }
         };
         if source.is_some() {
@@ -2661,6 +2701,7 @@ pub fn admit_current_snapshot_with_views<'a>(
 /// provenance is produced during that same admission, without aliases or a
 /// second normalization. Identity inspection consumes the existing model's
 /// normalization work budget in addition to ordinary snapshot admission.
+#[implements("FR-940-AC-61")]
 pub fn admit_current_snapshot_with_provenance<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
     types: &TypeEnvironment,
@@ -2679,23 +2720,7 @@ pub fn admit_current_snapshot_with_provenance<'a>(
         &[],
         SnapshotProvenance::Retain,
     )?;
-    let models = views
-        .into_iter()
-        .map(|view| {
-            let provenance = view
-                .provenance
-                .ok_or_else(|| fault("missing-normalization-provenance"))?;
-            let ModelViewStorage::Owned(data) = view.storage else {
-                return Err(fault("snapshot-owns-normalized-view"));
-            };
-            Ok(NormalizedModel::from_parts(
-                *data,
-                provenance,
-                view.clock_places,
-                view.source,
-            ))
-        })
-        .collect::<Result<Vec<_>, AdmissionFailure>>()?;
+    let models = owners_from_views(views)?;
     Ok((environment, usage, models))
 }
 

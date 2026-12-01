@@ -23,10 +23,11 @@ use filament_checked::node::NodeKind;
 
 use filament_semantic_value::bound::TemporalUpper;
 use fsl_semantics::check::{
-    CheckedBody, CheckedInterval, CheckedOperator, CheckedTemporalClause, TemporalProfile,
+    CheckedInterval, CheckedOperator, CheckedTemporalClause, TemporalProfile,
 };
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::{CheckedBody, CheckedGraph};
+use ix_trace_rs::implements;
 
 /// The FR-251 default event rate, `one event / microsecond`, expressed per
 /// target unit whose exact duration is `unit_seconds`.
@@ -353,6 +354,7 @@ pub fn produce(
 /// one a receiver selects at run time; an imported call reaches the callee's
 /// body in the admitted dependency's own graph, whose calls and dispatch
 /// tables are then read from that graph (FR-251 "Build inputs and identity").
+#[implements("FR-251-AC-38")]
 fn call_closure<'b>(
     package: &CheckedPackage,
     roots: impl Iterator<Item = &'b CheckedBody>,

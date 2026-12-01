@@ -817,7 +817,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// As [`Self::new`].
     pub fn for_subject(
         system: &'s ModelSystem<'a>,
-        subject: &fsl_semantics::check::ModelSubjectRef,
+        subject: &fsl_semantics::source::ModelSubjectRef,
     ) -> Result<Self, TimedSubjectRefusal> {
         Self::in_package(system, &subject.alias, &subject.package.identity)
     }
@@ -2061,6 +2061,63 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         }
     }
 
+    /// Concrete data actions evaluated with this timed subject's authenticated
+    /// post-place presence and clock-selector frame context. This entry does
+    /// not apply physical clock guards; combine it with guarded_expansion to
+    /// derive the feasible timed instances of each data action.
+    ///
+    /// # Errors
+    /// Returns the same expansion and evaluation stops as ModelSystem actions.
+    #[implements("FR-187-AC-1", "FR-187-AC-2", "FR-204-AC-43")]
+    pub fn actions_with_cancel(
+        &self,
+        state: &ModelSimState,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<
+        Result<Vec<super::probabilistic::Action>, super::probabilistic::UndecidedSuccessor>,
+        ExpansionStop,
+    > {
+        let post_presence = |candidate: &ModelState| self.place_presences(candidate);
+        self.system.actions_with_timed_context(
+            state,
+            &post_presence,
+            &self.clock_selectors,
+            cancel,
+            None,
+        )
+    }
+
+    /// Timed concrete actions with cumulative admission for raw state keys.
+    ///
+    /// # Errors
+    /// Identity admission and ordinary expansion stops remain distinct.
+    #[implements("FR-187-AC-1", "FR-187-AC-2", "FR-204-AC-43", "FR-203-AC-29")]
+    pub fn actions_with_budget(
+        &self,
+        state: &ModelSimState,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<
+        Result<Vec<super::probabilistic::Action>, super::probabilistic::UndecidedSuccessor>,
+        super::ModelKeyExpansionError,
+    > {
+        let scope = super::key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let post_presence = |candidate: &ModelState| self.place_presences(candidate);
+        scope.finish(self.system.actions_with_timed_context(
+            state,
+            &post_presence,
+            &self.clock_selectors,
+            cancel,
+            Some(&scope),
+        ))
+    }
+
     /// The steps [`Self::guarded_steps`] returns, with the first contract
     /// conjunction or protocol expression the expansion of `state`
     /// evaluated undefined (ADR-018 UE-6). An undefined conjunct is read as
@@ -2635,6 +2692,81 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 super::identity_limits().input_bytes,
             ))
             .ok()
+    }
+
+    /// Write the source clock identity through the caller's admitted canonical
+    /// writer, borrowing its original object, declaration and resolved path.
+    ///
+    /// # Errors
+    /// The writer's resource/encoding refusal, or an absent source clock place.
+    pub fn encode_clock_place<S: quire_canonical::Sink + ?Sized>(
+        &self,
+        place: usize,
+        writer: &mut quire_canonical::Writer<'_, S>,
+    ) -> Result<(), quire_canonical::Error> {
+        let place = self
+            .places
+            .get(place)
+            .ok_or_else(|| quire_canonical::Error::Serialize("source clock place".into()))?;
+        let field = self
+            .model
+            .and_then(|model| model.clock(place.clock))
+            .ok_or_else(|| quire_canonical::Error::Serialize("source clock declaration".into()))?;
+        writer.begin_object()?;
+        writer.name("type")?;
+        writer.string("clock_place")?;
+        writer.name("object")?;
+        super::encode::encode_reference(&place.object, writer)?;
+        writer.name("field")?;
+        super::encode::encode_declaration(field.field(), writer)?;
+        writer.name("path")?;
+        writer.begin_array()?;
+        let mut slots = place.slots.iter();
+        for step in field.path() {
+            writer.begin_object()?;
+            writer.name("type")?;
+            match step {
+                PlaceStep::Field(name) => {
+                    writer.string("field")?;
+                    writer.name("name")?;
+                    writer.string(name.as_str())?;
+                }
+                PlaceStep::Union(case) => {
+                    writer.string("union")?;
+                    writer.name("case")?;
+                    writer.string(case.as_str())?;
+                }
+                PlaceStep::Slot(_) => {
+                    writer.string("slot")?;
+                    writer.name("index")?;
+                    if let Some(slot) = slots.next() {
+                        // A usize has at most 20 decimal digits on supported
+                        // targets; formatting into stack storage cannot allocate.
+                        let mut digits = [0_u8; 20];
+                        let mut position = digits.len();
+                        let mut value = *slot;
+                        loop {
+                            position -= 1;
+                            digits[position] =
+                                b'0' + u8::try_from(value % 10).expect("a decimal digit fits u8");
+                            value /= 10;
+                            if value == 0 {
+                                break;
+                            }
+                        }
+                        writer.string(
+                            std::str::from_utf8(&digits[position..])
+                                .expect("decimal digits are ASCII"),
+                        )?;
+                    } else {
+                        writer.string("")?;
+                    }
+                }
+            }
+            writer.end_object()?;
+        }
+        writer.end_array()?;
+        writer.end_object()
     }
 
     /// [`Self::placed`] for an instance: a constraint reading a `Clock`
@@ -3816,20 +3948,98 @@ fn at_slot(binding: &ElementBinding, slot: u64) -> ElementBinding {
 
 /// Every way to distribute `total` over `parts` counts, in lexicographic
 /// order.
+///
+/// An odometer: each distribution is the next one in lexicographic order,
+/// found from the right, so no native stack is used per part.
 fn distributions(total: u64, parts: usize) -> Vec<Vec<u64>> {
-    let Some(rest) = parts.checked_sub(1) else {
+    let Some(last) = parts.checked_sub(1) else {
         return if total == 0 {
             vec![Vec::new()]
         } else {
             Vec::new()
         };
     };
+    // The least distribution: everything in the last count.
+    let mut current = vec![0_u64; parts];
+    current[last] = total;
     let mut all = Vec::new();
-    for first in 0..=total {
-        for mut tail in distributions(total - first, rest) {
-            tail.insert(0, first);
-            all.push(tail);
+    loop {
+        all.push(current.clone());
+        // The rightmost count before the last that can grow is the first
+        // whose later counts hold something; it takes one from them, and the
+        // rest goes to the last count, the least suffix.
+        let mut later = current[last];
+        let mut grows = None;
+        for at in (0..last).rev() {
+            if later > 0 {
+                grows = Some(at);
+                break;
+            }
+            later += current[at];
+        }
+        let Some(at) = grows else {
+            return all;
+        };
+        current[at] += 1;
+        current[at + 1..last].fill(0);
+        current[last] = later - 1;
+    }
+}
+
+#[cfg(test)]
+mod distribution_tests {
+    use super::distributions;
+    use ix_trace_rs::trace;
+
+    /// The recursive body [`distributions`] replaced.
+    fn recursive(total: u64, parts: usize) -> Vec<Vec<u64>> {
+        let Some(rest) = parts.checked_sub(1) else {
+            return if total == 0 {
+                vec![Vec::new()]
+            } else {
+                Vec::new()
+            };
+        };
+        let mut all = Vec::new();
+        for first in 0..=total {
+            for mut tail in recursive(total - first, rest) {
+                tail.insert(0, first);
+                all.push(tail);
+            }
+        }
+        all
+    }
+
+    /// Every distribution, in lexicographic order, equals the recursive
+    /// body's for every total up to 6 over up to 6 parts.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn distributions_match_the_recursive_body() {
+        for total in 0..=6 {
+            for parts in 0..=6 {
+                assert_eq!(
+                    distributions(total, parts),
+                    recursive(total, parts),
+                    "{total} over {parts}"
+                );
+            }
         }
     }
-    all
+
+    /// Nothing over 100,000 parts is one distribution, all zero, on a
+    /// 512 KiB stack.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn distributions_take_100000_parts_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let none = distributions(0, 100_000);
+                assert_eq!(none.len(), 1);
+                assert!(none[0].len() == 100_000 && none[0].iter().all(|count| *count == 0));
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("no stack overflow on a 512 KiB stack");
+    }
 }

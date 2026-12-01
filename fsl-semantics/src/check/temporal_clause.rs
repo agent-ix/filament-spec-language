@@ -1389,13 +1389,11 @@ fn clock_binding(
     form: &str,
     unit: Option<&str>,
 ) -> Result<NodeKey, filament_exact::InvalidNodeKey> {
-    let mut path = vec![
-        filament_exact::PathSegment::Text("clock-binding".to_owned()),
-        filament_exact::PathSegment::Text(form.to_owned()),
-        filament_exact::PathSegment::Text(clock.to_owned()),
-    ];
-    path.extend(unit.map(|unit| filament_exact::PathSegment::Text(unit.to_owned())));
-    NodeKey::new(package, path, 0)
+    super::node_path::node_key(
+        package,
+        super::node_path::clock_binding_path(form, clock, unit)?,
+        0,
+    )
 }
 
 /// A temporal operator's interval built from its form: the validated
@@ -3323,7 +3321,8 @@ impl CheckedFormula {
 /// A bounded package formula's horizon, as [`horizon`] reads it from the
 /// source form. Each operator precedes its operands in the arena; a sum past
 /// `u64` is the work-budget stage limit the source form raises.
-fn package_horizon(nodes: &[FormulaNode]) -> Result<u64, PackageClauseRefusal> {
+#[implements("FR-940-AC-39", "FR-940-AC-58")]
+pub(crate) fn package_horizon(nodes: &[FormulaNode]) -> Result<u64, PackageClauseRefusal> {
     let rows = nodes.iter().enumerate().filter_map(|(index, node)| {
         let (operands, interval) = match node {
             FormulaNode::Constant(_)

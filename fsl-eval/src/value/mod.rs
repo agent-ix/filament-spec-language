@@ -101,9 +101,9 @@ pub use expression::{
     HoldsBinders, InvalidQualifiedName, InvocationBinding, ObservationIdentity, OperationCharge,
     OperationLedger, PackageClosure, PackageTask, ProtocolReferenceOccurrence, ProtocolSlot,
     ProtocolSlotEvaluation, ProtocolSuppliedValue, ProtocolSupply, QualifiedName, RuntimeValuePath,
-    Separation, SeparationStep, StopReport, SuppliedValue, TruncatedOperationLedger,
-    ValueInvariantEvaluation, ValueInvariantOutcome, ValueInvariantResult, ValuePathStep,
-    ValuePathSubject, WitnessClaim, BINDER_ACCOUNTING_VERSION,
+    Separation, SeparationStep, StopReport, SuppliedValue, TemporalUseFailure,
+    TruncatedOperationLedger, ValueInvariantEvaluation, ValueInvariantOutcome,
+    ValueInvariantResult, ValuePathStep, ValuePathSubject, WitnessClaim, BINDER_ACCOUNTING_VERSION,
 };
 pub use expression::{bare_evaluate_frame, PackageOperations, ProjectedReward};
 pub use expression::{
@@ -115,6 +115,10 @@ pub(crate) use expression::{
     evaluate_bare_terminal_predicate, package_constraint_reads, package_guard_reads,
     package_node_reads, package_operation_footprint, package_term_reads, source_post_targets,
     ProjectedClause, StateGraphOver,
+};
+pub use expression::{
+    ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentObservation,
+    ConsequentObservationLimits, ConsequentObservationRefusal, ConsequentState, ObservedConsequent,
 };
 
 #[cfg(test)]
@@ -167,3 +171,7 @@ mod map_order_tests {
         assert!(map_entry(&held, &integer(11)).is_none());
     }
 }
+
+pub(crate) use expression::{evaluate_guard_at_claim, evaluate_holds_at_claim};
+
+pub use expression::evaluate_holds_traced_at_claim;

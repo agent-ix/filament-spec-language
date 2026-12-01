@@ -14,6 +14,19 @@ use fsl_replay::{ClaimBinding, ExactProbabilityGraphError};
 use fsl_semantics::check::CheckedProbabilisticClaim;
 use ix_trace_rs::implements;
 
+/// Preserve the active source or package value owners when writing evidence.
+#[implements("FR-940-AC-39")]
+pub(super) fn value_schema<'a>(
+    input: &fsl_eval::simulation::model::ModelCheckInput<'a>,
+) -> fsl_replay::ProbabilisticValueSchema<'a> {
+    let schema =
+        fsl_replay::ProbabilisticValueSchema::new(input.types, input.variant_types, input.enums);
+    match input.enum_members {
+        Some(members) => schema.with_enum_members(members),
+        None => schema,
+    }
+}
+
 /// The claim's request-item identity: its occurrence node, no model, and its
 /// occurrence ordinal, which must fit a `u32`.
 ///
@@ -163,6 +176,7 @@ pub fn monitor_context(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ix_trace_rs::trace;
     /// The checked `Link` package with one claim `over (m: M::Msg)`, written
     /// as the first probabilistic claim of its source.
     fn link() -> fsl_replay::spine::CheckedUnit {
@@ -262,5 +276,87 @@ mod tests {
             monitor_context(claim, None),
             Err(ExactProbabilityGraphError::UnsupportedBinding)
         ));
+    }
+
+    #[trace("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
+    #[test]
+    fn unsupported_graph_refusals_name_the_claim_form_and_occurrence() {
+        let checked = link();
+        let [claim] = checked.package().graph().probabilistic_model().claims() else {
+            panic!("one probabilistic claim");
+        };
+        let occurrence = claim.occurrence().expect("an assembled claim");
+        let locus = fsl_replay::claim_locus_wire(occurrence).expect("a wire locus");
+        let limits = crate::exact_probabilistic::ExactProbLimits::default();
+        let errors = [
+            (ExactProbabilityGraphError::Cycle, "cycle-product"),
+            (
+                ExactProbabilityGraphError::UnsupportedDraw,
+                "multi-state-draw",
+            ),
+            (
+                ExactProbabilityGraphError::UnsupportedBinding,
+                "over-binding",
+            ),
+            (
+                ExactProbabilityGraphError::UnsupportedClaimForm,
+                "probability",
+            ),
+        ];
+        for (error, form) in errors {
+            let meter = fsl_replay::AccountingLimits::default().0;
+            let subject = super::super::SubjectLimits {
+                expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
+                meter: &meter,
+            };
+            let report = super::super::graph_failure_at_claim(error, &limits, subject, Some(claim));
+            let super::super::EngineReport::Refused(super::super::Refusal::UnsupportedWithDetail(
+                code,
+                detail,
+            )) = report
+            else {
+                panic!("expected a typed unsupported refusal");
+            };
+            assert_eq!(code, super::super::NOT_YET);
+            assert_eq!(detail["claim"], claim.name);
+            assert_eq!(detail["form"], form);
+            assert_eq!(detail["locus"], locus);
+        }
+    }
+
+    #[trace("FR-203-AC-22")]
+    #[test]
+    fn bounded_monitor_translation_refusal_names_the_claim_form_and_occurrence() {
+        let checked = link();
+        let [claim] = checked.package().graph().probabilistic_model().claims() else {
+            panic!("one probabilistic claim");
+        };
+        let occurrence = claim.occurrence().expect("an assembled claim");
+        let locus = fsl_replay::claim_locus_wire(occurrence).expect("a wire locus");
+        let meter = fsl_replay::AccountingLimits::default().0;
+        let subject = super::super::SubjectLimits {
+            expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
+            meter: &meter,
+        };
+        let report = super::super::bounded_monitor_failure(
+            fsl_eval::automaton::QualifiedBoundedError::Translation(
+                fsl_eval::automaton::TranslationRefusal::NotTranslated(
+                    fsl_eval::automaton::NotTranslated,
+                ),
+            ),
+            subject,
+            claim,
+        );
+        let super::super::EngineReport::Refused(super::super::Refusal::UnsupportedWithDetail(
+            code,
+            detail,
+        )) = report
+        else {
+            panic!("expected an unsupported translation refusal");
+        };
+        assert_eq!(code, super::super::NOT_YET);
+        assert_eq!(detail["claim"], claim.name);
+        assert_eq!(detail["form"], "probability");
+        assert_eq!(detail["locus"], locus);
     }
 }

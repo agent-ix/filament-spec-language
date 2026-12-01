@@ -32,6 +32,7 @@ struct Evidence {
 
 #[implements("FR-203-AC-31")]
 #[implements("FR-203-AC-32")]
+#[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn refute(
     system: &ModelSystem<'_>,
@@ -318,7 +319,7 @@ pub(super) fn refute(
     }
     let item = match claim_subject::claim_identity(claim) {
         Ok(item) => item,
-        Err(error) => return graph_failure(error, limits, subject),
+        Err(error) => return graph_failure_at_claim(error, limits, subject, Some(claim)),
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
     let base = match subsystem_base(
@@ -381,10 +382,13 @@ pub(super) fn refute(
         checker.replay_witness_with_work_scope(&item, &witness, limits, cancel, Some(&work)),
         claim,
         system,
-        &witness,
-        &spelled,
+        ReplayWitness {
+            witness: &witness,
+            scheduler: &spelled,
+        },
         limits,
         subject,
+        cancel,
     );
     record_work_checkpoint(
         ExactWorkPhase::WitnessReplay,
@@ -433,6 +437,7 @@ fn claim_objective(scheduler: &ProbScheduler, bound: &Bound) -> ProbabilityObjec
 /// checker derives the same base from its own graph and compares them.
 #[implements("FR-203-AC-31", "FR-203-AC-38")]
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-940-AC-39")]
 fn subsystem_base(
     system: &ModelSystem<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
@@ -496,7 +501,7 @@ fn subsystem_base(
     let reward = match &claim.form {
         ProbForm::ExpectedReward { reward, .. } => {
             let mut storage = 0;
-            let unit = super::reward_admission::reward_unit(
+            let objective = super::reward_admission::reward_objective(
                 system,
                 claim,
                 reward,
@@ -504,19 +509,7 @@ fn subsystem_base(
                 budget.cancel,
                 &mut storage,
             )?;
-            let model = system
-                .source_package()
-                .ok_or(ProbabilityDocumentError::Unsupported)?
-                .graph()
-                .model_roots()
-                .find(|(selection, _)| **selection == claim.subject.package)
-                .map(|(_, node)| node)
-                .ok_or(ProbabilityDocumentError::Unsupported)?;
-            Some(fsl_replay::ProbabilityRewardObjective {
-                model,
-                name: reward.clone(),
-                unit,
-            })
+            Some(objective)
         }
         _ => None,
     };

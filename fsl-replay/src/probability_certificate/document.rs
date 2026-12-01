@@ -45,6 +45,12 @@ pub(crate) use mdp::{
     check_cyclic_mdp_probability_certificate_with_identity,
 };
 pub(super) mod long_run;
+pub(super) mod reset_long_run;
+pub use reset_long_run::{
+    read_reset_long_run_probability_certificate, write_reset_long_run_probability_certificate,
+    ResetLongRunAnchor, ResetLongRunControl, ResetLongRunDocument, ResetLongRunInterval,
+    ResetLongRunRealization, ResetLongRunScope, ResetLongRunSide,
+};
 mod partial;
 pub(super) mod refutation;
 #[cfg(feature = "test-support")]
@@ -404,6 +410,9 @@ pub struct ProbabilityDocumentWireLocus {
 /// A document never becomes accepted evidence when one of these occurs.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ProbabilityDocumentError {
+    /// Independent original-subject admission retained its native cause.
+    #[error("probability certificate subject admission stopped: {0:?}")]
+    Subject(Box<fsl_semantics::model::observation::AdmissionFailure>),
     /// At least one covered state has infinite selected expected reward.
     #[error("finite evidence cannot cover an infinite expected-reward state")]
     MixedInfiniteCoverage,
@@ -502,6 +511,43 @@ pub enum ProbabilityDocumentError {
     /// Subject expansion or predicate admission retained its actual stop cause.
     #[error("probability certificate subject stopped: {0:?}")]
     Build(Box<crate::ExactProbBuildIssue>),
+    /// The original build issue with spelling retained at its actual runtime.
+    #[error("probability product build refused: {issue:?}")]
+    BuildOutput {
+        /// The unmodified native build issue.
+        issue: Box<crate::ExactProbBuildIssue>,
+        /// Its complete backend transition carrier.
+        transition: crate::ReferenceOutput,
+    },
+    /// Reference conversion retained the original typed catalog/resource cause.
+    #[error(transparent)]
+    ReferenceOutput(Box<crate::ReferenceOutputError>),
+}
+
+impl ProbabilityDocumentError {
+    /// Retain a native NotMarkov error's reference spelling before its actual
+    /// runtime ends. Native callers without backend policy keep the original
+    /// error. Every other error passes through unchanged.
+    #[must_use]
+    #[implements("FR-940-AC-61", "FR-277-AC-14")]
+    pub fn retain_reference_output(self, system: &ModelSystem<'_>, cancel: &Cancel) -> Self {
+        let Self::Build(issue) = self else {
+            return self;
+        };
+        let crate::ExactProbBuildIssue::NotMarkov(cause) = issue.as_ref() else {
+            return Self::Build(issue);
+        };
+        match crate::with_model_output_context(system, cancel, |scope| {
+            scope.retain_transition(&cause.drawn_transition)
+        }) {
+            Ok(Some(Ok(transition))) => Self::BuildOutput { issue, transition },
+            Ok(None) => Self::Build(issue),
+            Ok(Some(Err(cause))) => {
+                Self::ReferenceOutput(Box::new(crate::ReferenceOutputError::Codec(cause)))
+            }
+            Err(cause) => Self::ReferenceOutput(Box::new(cause)),
+        }
+    }
 }
 
 impl From<ChainRefusal> for ProbabilityDocumentError {
@@ -672,7 +718,18 @@ fn read_timed_objective(
         "time-window-measure" => TimedProbabilityForm::TimeWindowMeasure,
         _ => return Err(ProbabilityDocumentError::MalformedMember("objective")),
     };
-    let unit: Value = serde_json::from_str(wire.unit.get())
+    let unit = read_timed_unit(wire.unit.get())?;
+    Ok(TimedProbabilityObjective {
+        route,
+        unit,
+        scale,
+        form,
+        chain,
+    })
+}
+
+fn read_timed_unit(bytes: &str) -> Result<filament_exact::NodeKey, ProbabilityDocumentError> {
+    let unit: Value = serde_json::from_str(bytes)
         .map_err(|_| ProbabilityDocumentError::MalformedMember("objective"))?;
     let Some(parts) = unit.as_array().filter(|parts| parts.len() == 2) else {
         return Err(ProbabilityDocumentError::MalformedMember("objective"));
@@ -682,13 +739,7 @@ fn read_timed_objective(
     }
     let unit = fsl_foundation::node_wire::node_key_from_json(&parts[1])
         .map_err(|_| ProbabilityDocumentError::MalformedMember("objective"))?;
-    Ok(TimedProbabilityObjective {
-        route,
-        unit,
-        scale,
-        form,
-        chain,
-    })
+    Ok(unit)
 }
 
 fn present_unit<'de, D: serde::Deserializer<'de>>(
@@ -866,6 +917,7 @@ enum ProfileDispatch {
     Measure,
     Exact,
     Timed,
+    ResetLongRun,
     LongRun,
     CyclicMdp,
     CyclicMdpReward,
@@ -909,7 +961,24 @@ fn profile_dispatch(
                 ProfileDispatch::LongRun
             }
             Some(quire_canonical::Node::String(measure::PROFILE)) => ProfileDispatch::Measure,
-            Some(quire_canonical::Node::String(TIMED_PROFILE)) => ProfileDispatch::Timed,
+            Some(quire_canonical::Node::String(TIMED_PROFILE)) => {
+                if matches!(
+                    parsed.root().get("kind").map(|node| node.node()),
+                    Some(quire_canonical::Node::String("long-run"))
+                ) && matches!(
+                    parsed
+                        .root()
+                        .get("objective")
+                        .and_then(|node| node.get("timed"))
+                        .and_then(|node| node.get("form"))
+                        .map(|node| node.node()),
+                    Some(quire_canonical::Node::String("delay-weighted-long-run"))
+                ) {
+                    ProfileDispatch::ResetLongRun
+                } else {
+                    ProfileDispatch::Timed
+                }
+            }
             Some(quire_canonical::Node::String(instances::PROFILE)) => ProfileDispatch::OnEach,
             Some(quire_canonical::Node::String(instances::WINDOW_PROFILE)) => {
                 ProfileDispatch::OnEachWindow
@@ -1011,6 +1080,14 @@ fn decode_key_with(
     limits: ProbabilityDocumentLimits,
     on_each: bool,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
+    decode_key_admitting(text, limits, |parts| key::admit_parts(parts, on_each))
+}
+
+fn decode_key_admitting(
+    text: &str,
+    limits: ProbabilityDocumentLimits,
+    admit: impl FnOnce(&[quire_canonical::NodeRef<'_>]) -> Result<(), ProbabilityDocumentError>,
+) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     let bytes = URL_SAFE_NO_PAD
         .decode(text)
         .map_err(|_| ProbabilityDocumentError::Malformed)?;
@@ -1050,7 +1127,7 @@ fn decode_key_with(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    key::admit_parts(&parts, on_each)?;
+    admit(&parts)?;
     Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
 }
 
@@ -1970,7 +2047,9 @@ fn subject_graph_with_identity(
         _ => return Err(ProbabilityDocumentError::Unsupported),
     };
     let (graph, bounded_ranks) = enumerated.map_err(|error| match issue {
-        Some(issue) => ProbabilityDocumentError::Build(Box::new(issue)),
+        Some(issue) => {
+            ProbabilityDocumentError::Build(Box::new(issue)).retain_reference_output(system, cancel)
+        }
         None => match error {
             ProbabilityDocumentError::Graph(ExactProbabilityGraphError::LimitReached) => {
                 let bound = u64::try_from(limits.states).unwrap_or(u64::MAX);
@@ -2358,6 +2437,9 @@ fn check_document_bytes(
                 cancel,
                 work,
             );
+        }
+        ProfileDispatch::ResetLongRun => {
+            return reset_long_run::check(system, claims, item, bytes, limits, cancel, work);
         }
         ProfileDispatch::OnEach => {
             return instances::check(system, claims, item, bytes, limits, cancel, work)
@@ -2998,6 +3080,13 @@ pub(super) fn certificate_identity(
     }
     if profile_dispatch(bytes, limits, cancel)? == ProfileDispatch::LongRun {
         return long_run::certificate_identity(bytes, limits, cancel);
+    }
+    if profile_dispatch(bytes, limits, cancel)? == ProfileDispatch::ResetLongRun {
+        return Ok(reset_long_run::read_reset_long_run_probability_certificate(
+            bytes, limits, cancel,
+        )?
+        .certificate
+        .identity);
     }
     Ok(read_probability_proof_document(bytes, limits, cancel)?
         .document()

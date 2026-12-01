@@ -85,7 +85,8 @@ fn refuse(code: Code, pointer: &str, cause: &'static str, reason: impl Into<Stri
 /// # Errors
 ///
 /// A refusal at the member's pointer, or the compile's refusal.
-#[implements("FR-480-AC-2", "FR-1038-AC-2")]
+#[implements("FR-480-AC-2", "FR-1038-AC-2", "FR-1052-AC-17", "FSpec-FR-824-AC-2")]
+#[implements("FR-621-AC-31")]
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],
@@ -126,7 +127,8 @@ pub(super) fn run_bytes(
         });
     }
     let integer_division = request_integer_division(request.integer_division.take())?;
-    let certification = super::analyze::read_certification(request.require_certified.take())?;
+    let certification =
+        super::analyze::read_certification_override(request.require_certified.take())?;
     let program = super::required_program(&request)?;
     let mut intake = intake_with_bytes(
         directory,
@@ -178,19 +180,26 @@ pub(super) fn run_bytes(
     let sources = std::slice::from_ref(&source);
     let result = check_sources(
         &compile,
+        None,
         &mut intake,
         sources,
         false,
         overrides.spine_limits(),
         integer_division,
         None,
-        |intake, checked, _, _, packages, units, _, _, _, _, _| {
+        super::SourceClockSelections::Available,
+        |intake, checked, selections, _, packages, units, _, _, _, _, _| {
             let package = checked.package();
             let plans = emit_verification_plans(package).map_err(|refusal| {
                 RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(Box::new(refusal)))
             })?;
-            let plan = select(&plans, plan_request.plan.as_deref())?;
-            let mut provision = SourceProvision::default();
+            let non_plan_form = plan_request
+                .plan
+                .as_deref()
+                .and_then(|name| non_plan_declaration_form(package.graph(), name));
+            let plan = select(&plans, plan_request.plan.as_deref(), non_plan_form)?;
+            let mut provision =
+                SourceProvision::default().with_temporal_selections(selections.to_vec());
             for unit in std::iter::once(&source).chain(units) {
                 provision.insert(
                     unit.source().reference(),
@@ -205,7 +214,10 @@ pub(super) fn run_bytes(
                 seed: plan_request.seed,
                 max_trace_length: plan_request.max_trace_length,
                 max_value_bits: plan_request.max_value_bits,
-                certification,
+                certification: super::analyze::certification_for_profile(
+                    certification,
+                    package.graph().assurance_profile_selected(),
+                ),
             };
             // The native-run request carries no analysis limits or deadline member
             // (FSpec FR-824 "no member sets a step's limits"), so the limits are
@@ -419,7 +431,12 @@ fn first(steps: &[String]) -> Option<&str> {
 /// FSpec FR-824 "Selection": the plan `name` selects among `plans` by the
 /// last segment of a plan's `qualified_name` (a bare name) or its whole path
 /// (a qualified name); an absent name selects the only plan.
-fn select<'p>(plans: &'p [VerificationPlan], name: Option<&str>) -> Result<&'p VerificationPlan> {
+#[implements("FSpec-FR-824-AC-2")]
+fn select<'p>(
+    plans: &'p [VerificationPlan],
+    name: Option<&str>,
+    non_plan_form: Option<&str>,
+) -> Result<&'p VerificationPlan> {
     let names = || {
         plans
             .iter()
@@ -465,7 +482,10 @@ fn select<'p>(plans: &'p [VerificationPlan], name: Option<&str>) -> Result<&'p V
             Code::MissingDeclaration,
             "/plan",
             "missing-name",
-            format!("`{name}` names no verification plan"),
+            non_plan_form.map_or_else(
+                || format!("`{name}` names no verification plan"),
+                |form| format!("`{name}` names a {form}, not a verification plan"),
+            ),
         )),
         _ => Err(refuse(
             Code::AmbiguousDeclaration,
@@ -481,6 +501,52 @@ fn select<'p>(plans: &'p [VerificationPlan], name: Option<&str>) -> Result<&'p V
             ),
         )),
     }
+}
+
+/// The non-plan declaration form named by an FR-824 plan selection.
+///
+/// FR-824 requires missing-name refusals to identify the form when the name
+/// resolves to a declaration that is not a verification plan.
+#[implements("FSpec-FR-824-AC-2")]
+fn non_plan_declaration_form(
+    graph: &fsl_semantics::CheckedGraph,
+    name: &str,
+) -> Option<&'static str> {
+    let is_claim = graph
+        .state_clauses()
+        .iter()
+        .any(|claim| claim.name() == name)
+        || graph
+            .temporal_clauses()
+            .iter()
+            .any(|claim| claim.clause().name() == name)
+        || graph
+            .state_graph_claims()
+            .iter()
+            .any(|claim| claim.name() == name)
+        || graph
+            .hybrid_claim_sites()
+            .iter()
+            .any(|claim| claim.name == name)
+        || graph
+            .hyper_clauses()
+            .iter()
+            .any(|claim| claim.name() == name)
+        || graph
+            .task_sets()
+            .claims()
+            .iter()
+            .any(|claim| claim.name == name)
+        || graph.refinements().iter().any(|claim| claim.name() == name)
+        || graph.probabilistic_model().claim(name).is_some();
+    if is_claim {
+        return Some("claim");
+    }
+    graph
+        .synthesis_claims()
+        .iter()
+        .any(|declaration| declaration.name() == name)
+        .then_some("synthesis")
 }
 
 /// A coordinator refusal at its request pointer (FSpec FR-824): a missing
@@ -557,7 +623,7 @@ mod tests {
     #[trace("FSpec-TC-2039", "FSpec-FR-824-AC-2")]
     fn a_bare_name_matching_two_plans_refuses_ambiguous_naming_both() {
         let plans = [release_in("A"), release_in("B")];
-        let refusal = select(&plans, Some("Release")).expect_err("two plans match");
+        let refusal = select(&plans, Some("Release"), None).expect_err("two plans match");
         assert_eq!(refusal.category().exit_code(), 20, "{refusal}");
         let RunCause::PlanRequest {
             code,
@@ -575,5 +641,32 @@ mod tests {
             reason,
             "`Release` names several plans: A::Release, B::Release"
         );
+    }
+
+    #[test]
+    #[trace("FSpec-FR-824-AC-2")]
+    fn a_missing_plan_name_refusal_identifies_non_plan_declaration_form() {
+        let plans = [];
+        for form in ["claim", "synthesis"] {
+            let refusal = select(&plans, Some("Safe"), Some(form))
+                .expect_err("a non-plan declaration is not a plan");
+            assert_eq!(refusal.category().exit_code(), 20, "{refusal}");
+            let RunCause::PlanRequest {
+                code,
+                path,
+                cause,
+                reason,
+            } = refusal
+            else {
+                panic!("a plan request refusal: {refusal}");
+            };
+            assert_eq!(code, Code::MissingDeclaration);
+            assert_eq!(cause, "missing-name");
+            assert_eq!(path, "/request/verification_plan/plan");
+            assert_eq!(
+                reason,
+                format!("`Safe` names a {form}, not a verification plan")
+            );
+        }
     }
 }

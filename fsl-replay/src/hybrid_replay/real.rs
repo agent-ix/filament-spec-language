@@ -10,6 +10,7 @@ use std::convert::Infallible;
 use std::fmt;
 
 use filament_exact::{NonZeroInteger, Rational};
+use ix_trace_rs::implements;
 
 use super::poly::{midpoint, Poly};
 
@@ -87,27 +88,46 @@ fn floor(q: &Rational) -> Rational {
 
 /// The rational of least denominator strictly between `a` and `b`,
 /// `a < b` (the first of a continued fraction that lands between them).
+#[implements("FR-356-AC-5")]
 fn simplest_between(a: &Rational, b: &Rational) -> Rational {
+    /// What the result of the narrowed problem is turned into.
+    enum Wrap {
+        Negate,
+        Whole(Rational),
+    }
     let zero = Rational::from_integer(0_i64.into());
     let unit = Rational::from_integer(1_i64.into());
-    if *a < zero && *b > zero {
-        return zero;
-    }
-    if *b <= zero {
-        return simplest_between(&b.neg(), &a.neg()).neg();
-    }
-    let whole = floor(a);
-    let next = whole.add(&unit);
-    if next < *b {
-        return next;
-    }
     let inverse = |x: &Rational| unit.div(x).unwrap_or_else(|| unreachable!("above whole"));
-    let fraction = if *a == whole {
-        floor(&inverse(&b.sub(&whole))).add(&unit)
-    } else {
-        simplest_between(&inverse(&b.sub(&whole)), &inverse(&a.sub(&whole)))
+    let mut wraps = Vec::new();
+    let (mut a, mut b) = (a.clone(), b.clone());
+    let mut result = loop {
+        if a < zero && b > zero {
+            break zero;
+        }
+        if b <= zero {
+            wraps.push(Wrap::Negate);
+            (a, b) = (b.neg(), a.neg());
+            continue;
+        }
+        let whole = floor(&a);
+        let next = whole.add(&unit);
+        if next < b {
+            break next;
+        }
+        if a == whole {
+            let fraction = floor(&inverse(&b.sub(&whole))).add(&unit);
+            break whole.add(&inverse(&fraction));
+        }
+        (a, b) = (inverse(&b.sub(&whole)), inverse(&a.sub(&whole)));
+        wraps.push(Wrap::Whole(whole));
     };
-    whole.add(&inverse(&fraction))
+    while let Some(wrap) = wraps.pop() {
+        result = match wrap {
+            Wrap::Negate => result.neg(),
+            Wrap::Whole(whole) => whole.add(&inverse(&result)),
+        };
+    }
+    result
 }
 
 impl ExactReal {
@@ -358,5 +378,41 @@ impl fmt::Display for ExactReal {
                 root.upper
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod deep_tests {
+    use ix_trace_rs::trace;
+
+    use super::super::deep::{on_stack, TIGHT_STACK};
+    use super::*;
+
+    /// TC-902: the simplest rational between two ratios of neighbouring
+    /// Fibonacci numbers, whose continued fractions agree for 5,000 terms,
+    /// is found on a stack a recursive search overflows (`TIGHT_STACK`). Cost,
+    /// not method, caps the depth: the Fibonacci numbers grow by a bit per
+    /// term, so 100,000 terms would be quadratic bit work.
+    #[trace("TC-902", "FR-356-AC-5")]
+    #[test]
+    fn the_simplest_rational_between_close_ratios_is_found_on_a_small_stack() {
+        on_stack(TIGHT_STACK, || {
+            let mut fib = vec![
+                Rational::from_integer(1_i64.into()),
+                Rational::from_integer(1_i64.into()),
+            ];
+            for i in 2..5_004 {
+                let next = fib[i - 1].add(&fib[i - 2]);
+                fib.push(next);
+            }
+            let a = fib[5_000].div(&fib[5_001]).expect("a nonzero divisor");
+            let b = fib[5_002].div(&fib[5_003]).expect("a nonzero divisor");
+            let (low, high) = if a < b { (a, b) } else { (b, a) };
+            let simplest = simplest_between(&low, &high);
+            assert!(low < simplest && simplest < high);
+            // The negated interval has the negated answer.
+            let mirrored = simplest_between(&high.neg(), &low.neg());
+            assert_eq!(mirrored, simplest.neg());
+        });
     }
 }

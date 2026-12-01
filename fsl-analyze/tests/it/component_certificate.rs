@@ -38,7 +38,7 @@ use serde_json::json;
 
 use crate::certificate_rejection_support::written_cause;
 use crate::counter::{UNLIMITED, ZERO};
-use crate::example_units::{config, decide, reaches_two, EACH};
+use crate::example_units::{config, decide, reaches_two, violated, EACH, WHOLE};
 use crate::hyper_world::{self, non_interference, Vault, EQUAL_INPUTS, STARTS};
 use crate::liveness_support::{self, counter, is_three};
 use crate::por_world::{
@@ -216,6 +216,41 @@ fn an_altered_certificate_is_rejected_at_the_rule_the_alteration_breaks() {
         rejected(
             CertificateRule::WitnessFails,
             &terminal.components[last].states[0]
+        )
+    );
+}
+
+/// FR-1051-AC-16, route R-34 (SCC components): the claim
+/// `always eventually holds(c.versionNumber = 2)` over the two ConfigVersion
+/// objects is true under `fair weak each attemptUpdate` and false under
+/// `fair weak whole attemptUpdate`.
+///
+/// Hand derivation: `attemptUpdate` advances an object's version modulo 3,
+/// so a run that updates only `b` keeps `a` at version 0 forever. Under
+/// `weak whole` that run is fair (some update is taken again and again) and
+/// `a` never reaches 2, so the claim is violated. Under `weak each` every
+/// object's update is taken infinitely often unless disabled, which it never
+/// is, so every object reaches 2 again and again: the claim holds. The two claims have the same product
+/// (30 states), so the true claim's certificate has the same states. Its
+/// components that hold the waiting loops (3 states each) carry
+/// `UnfairWeak { constraint 0 }`; under the whole constraint 0 the loop that
+/// updates `b` takes it, so that loop of the violated claim is fair and
+/// accepting and the check denies the witness at the first such
+/// component's first state. Analysis of the claim under `weak whole` never
+/// settles it `proved`.
+#[trace("FR-1051-AC-16")]
+#[test]
+fn r34_a_weak_fairness_certificate_retargeted_to_the_unfair_claim_is_rejected() {
+    let (_, certificate, _) = weak_each_proof();
+    let unfair = config(false, WHOLE);
+    // The analysis refutes the claim: it never settles it proved.
+    violated(&decide(&unfair));
+    let checked = accepts(&unfair, &certificate);
+    assert_eq!(
+        checked,
+        rejected(
+            CertificateRule::WitnessFails,
+            &certificate.components[1].states[0]
         )
     );
 }
@@ -409,7 +444,8 @@ fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
     let request = ProductClosureRequest {
         package: &world.package,
         clause: ProductClosureClause::Hyper(&world.clause),
-        subjects: &subjects,
+        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
         meter: UNLIMITED,
     };
     let record = settle_hyper_check(&forged, &limits, &[], Some(&request), &cancel, |_| {

@@ -23,10 +23,9 @@
 pub mod check;
 pub use check::evaluator;
 pub use check::{clock_reference_target, PackageDeclarations};
-pub use check::{
-    CheckedBody, CheckedExpression, CheckedNode, FormedUnits, FslCheckedGraph as CheckedGraph,
-};
+pub use check::{CheckedExpression, CheckedNode, FormedUnits, FslCheckedGraph as CheckedGraph};
 pub use check::{RewardEvaluationFailure, RewardEvaluator};
+pub use source::CheckedBody;
 pub mod family;
 pub mod library;
 pub mod model;

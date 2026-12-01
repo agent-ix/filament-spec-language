@@ -32,14 +32,23 @@ use std::fmt::Write as _;
 use filament_checked::model::temporal::{Activation, FormulaNode, FormulaNodeId};
 use filament_exact::{Integer as ExactInteger, Rational};
 use fsl_eval::temporal::{operator_parts, temporal_leaves, TickBound, TickShape};
+use fsl_foundation::walk::{
+    debug_tree, drop_children, fold, DebugField, DebugNode, Entered, Fold, Kids,
+};
 use fsl_replay::{MonitorPlanRefusal, TimedMonitorPlan};
+use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 use num_traits::ToPrimitive;
 
 /// A Boolean expression over `holds` atoms and the temporal operators below
 /// an operator, as the operand of that operator (or the clause root).
-#[derive(Clone, Debug, Eq, PartialEq)]
+///
+/// Its nesting is the formula's, so it is as deep as the clause author
+/// wrote it. `Clone`, `PartialEq`, `Debug` and `Drop` walk it on a heap
+/// stack, so an expression of any depth uses a small fixed native stack;
+/// `Debug` writes the text the derived form would.
+#[derive(Eq)]
 pub enum Expr {
     /// `true` or `false`.
     Const(bool),
@@ -58,6 +67,169 @@ pub enum Expr {
     Or(Box<Expr>, Box<Expr>),
     /// `implies`.
     Implies(Box<Expr>, Box<Expr>),
+}
+
+/// The operator of a compound [`Expr`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Op {
+    Not,
+    And,
+    Or,
+    Implies,
+}
+
+impl Op {
+    /// The compound expression of this operator over `operands` (one for
+    /// `not`, two otherwise), moving them out.
+    fn build(self, operands: &mut [Expr]) -> Expr {
+        let mut take = |at: usize| Box::new(std::mem::replace(&mut operands[at], Expr::Unknown));
+        match self {
+            Self::Not => Expr::Not(take(0)),
+            Self::And => Expr::And(take(0), take(1)),
+            Self::Or => Expr::Or(take(0), take(1)),
+            Self::Implies => Expr::Implies(take(0), take(1)),
+        }
+    }
+}
+
+impl Expr {
+    /// The operator and operands of a compound expression; `None` for a
+    /// leaf.
+    fn compound(&self) -> Option<(Op, &Expr, Option<&Expr>)> {
+        match self {
+            Self::Not(a) => Some((Op::Not, a, None)),
+            Self::And(a, b) => Some((Op::And, a, Some(b))),
+            Self::Or(a, b) => Some((Op::Or, a, Some(b))),
+            Self::Implies(a, b) => Some((Op::Implies, a, Some(b))),
+            Self::Const(_) | Self::Unknown | Self::Atom(_) | Self::Leaf(_) => None,
+        }
+    }
+
+    /// A copy of a leaf; `None` for a compound expression.
+    fn leaf(&self) -> Option<Self> {
+        match self {
+            Self::Const(value) => Some(Self::Const(*value)),
+            Self::Unknown => Some(Self::Unknown),
+            Self::Atom(index) => Some(Self::Atom(*index)),
+            Self::Leaf(index) => Some(Self::Leaf(*index)),
+            Self::Not(_) | Self::And(..) | Self::Or(..) | Self::Implies(..) => None,
+        }
+    }
+
+    /// Push the temporal operators this expression reads onto `out`, left
+    /// operand first, in the order they occur.
+    fn leaves(&self, out: &mut Vec<usize>) {
+        let mut pending = vec![self];
+        while let Some(expr) = pending.pop() {
+            if let Self::Leaf(node) = expr {
+                out.push(*node);
+            } else if let Some((_, a, b)) = expr.compound() {
+                pending.extend(b);
+                pending.push(a);
+            }
+        }
+    }
+}
+
+/// The copy [`Expr::clone`] builds, bottom-up.
+struct Copying<'e>(std::marker::PhantomData<&'e Expr>);
+
+impl<'e> Fold for Copying<'e> {
+    type Node = &'e Expr;
+    type Frame = Op;
+    type Out = Expr;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        expr: &'e Expr,
+        kids: &mut Kids<'_, '_, &'e Expr>,
+    ) -> Result<Entered<Op, Expr>, Self::Err> {
+        Ok(match expr.compound() {
+            Some((op, a, b)) => {
+                kids.push(a);
+                kids.extend(b);
+                Entered::Open(op)
+            }
+            None => Entered::Done(expr.leaf().unwrap_or(Expr::Unknown)),
+        })
+    }
+
+    fn exit(&mut self, op: Op, kids: &mut [Expr]) -> Result<Expr, Self::Err> {
+        Ok(op.build(kids))
+    }
+}
+
+impl Clone for Expr {
+    fn clone(&self) -> Self {
+        let Ok(copy) = fold(&mut Copying(std::marker::PhantomData), self);
+        copy
+    }
+}
+
+impl PartialEq for Expr {
+    fn eq(&self, other: &Self) -> bool {
+        let mut pairs = vec![(self, other)];
+        while let Some((left, right)) = pairs.pop() {
+            match (left.compound(), right.compound()) {
+                (None, None) => {
+                    let same = match (left, right) {
+                        (Self::Const(a), Self::Const(b)) => a == b,
+                        (Self::Unknown, Self::Unknown) => true,
+                        (Self::Atom(a), Self::Atom(b)) | (Self::Leaf(a), Self::Leaf(b)) => a == b,
+                        _ => false,
+                    };
+                    if !same {
+                        return false;
+                    }
+                }
+                (Some((left_op, la, lb)), Some((right_op, ra, rb))) if left_op == right_op => {
+                    pairs.push((la, ra));
+                    if let (Some(lb), Some(rb)) = (lb, rb) {
+                        pairs.push((lb, rb));
+                    }
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+}
+
+impl std::fmt::Debug for Expr {
+    /// The derived form, written from a heap stack.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        debug_tree(f, self, |expr| match expr {
+            Self::Unknown => DebugNode::unit("Unknown"),
+            Self::Const(value) => DebugNode::tuple("Const", [DebugField::Value(value)]),
+            Self::Atom(index) => DebugNode::tuple("Atom", [DebugField::Value(index)]),
+            Self::Leaf(index) => DebugNode::tuple("Leaf", [DebugField::Value(index)]),
+            Self::Not(a) => DebugNode::tuple("Not", [DebugField::Node(&**a)]),
+            Self::And(a, b) => {
+                DebugNode::tuple("And", [DebugField::Node(&**a), DebugField::Node(&**b)])
+            }
+            Self::Or(a, b) => {
+                DebugNode::tuple("Or", [DebugField::Node(&**a), DebugField::Node(&**b)])
+            }
+            Self::Implies(a, b) => {
+                DebugNode::tuple("Implies", [DebugField::Node(&**a), DebugField::Node(&**b)])
+            }
+        })
+    }
+}
+
+impl Drop for Expr {
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        drop_children(self, |expr, out| match expr {
+            Self::Not(a) => out.push(std::mem::replace(&mut **a, Self::Unknown)),
+            Self::And(a, b) | Self::Or(a, b) | Self::Implies(a, b) => {
+                out.push(std::mem::replace(&mut **a, Self::Unknown));
+                out.push(std::mem::replace(&mut **b, Self::Unknown));
+            }
+            Self::Const(_) | Self::Unknown | Self::Atom(_) | Self::Leaf(_) => {}
+        });
+    }
 }
 
 /// The integer thresholds that decide a pair of ticks against an interval
@@ -313,17 +485,47 @@ impl Thresholds {
     }
 }
 
+/// The expression of the formula node at `index`: its Boolean structure
+/// down to atoms and temporal operators, built bottom-up on a heap stack.
 fn expr_of(nodes: &[FormulaNode], index: usize) -> Expr {
-    let child = |id: FormulaNodeId| Box::new(expr_of(nodes, id.index()));
-    match &nodes[index] {
-        FormulaNode::Constant(value) => Expr::Const(*value),
-        FormulaNode::Holds => Expr::Atom(index),
-        FormulaNode::Aggregate => Expr::Unknown,
-        FormulaNode::Not(a) => Expr::Not(child(*a)),
-        FormulaNode::And(a, b) => Expr::And(child(*a), child(*b)),
-        FormulaNode::Or(a, b) => Expr::Or(child(*a), child(*b)),
-        FormulaNode::Implies(a, b) => Expr::Implies(child(*a), child(*b)),
-        FormulaNode::Unary { .. } | FormulaNode::Binary { .. } => Expr::Leaf(index),
+    let Ok(expr) = fold(&mut Lowering(nodes), index);
+    expr
+}
+
+/// The walk of [`expr_of`] over the formula arena.
+struct Lowering<'n>(&'n [FormulaNode]);
+
+impl Fold for Lowering<'_> {
+    type Node = usize;
+    type Frame = Op;
+    type Out = Expr;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        index: usize,
+        kids: &mut Kids<'_, '_, usize>,
+    ) -> Result<Entered<Op, Expr>, Self::Err> {
+        let mut open = |op: Op, operands: &[FormulaNodeId]| -> Entered<Op, Expr> {
+            kids.extend(operands.iter().map(|id| id.index()));
+            Entered::Open(op)
+        };
+        Ok(match &self.0[index] {
+            FormulaNode::Constant(value) => Entered::Done(Expr::Const(*value)),
+            FormulaNode::Holds => Entered::Done(Expr::Atom(index)),
+            FormulaNode::Aggregate => Entered::Done(Expr::Unknown),
+            FormulaNode::Not(a) => open(Op::Not, &[*a]),
+            FormulaNode::And(a, b) => open(Op::And, &[*a, *b]),
+            FormulaNode::Or(a, b) => open(Op::Or, &[*a, *b]),
+            FormulaNode::Implies(a, b) => open(Op::Implies, &[*a, *b]),
+            FormulaNode::Unary { .. } | FormulaNode::Binary { .. } => {
+                Entered::Done(Expr::Leaf(index))
+            }
+        })
+    }
+
+    fn exit(&mut self, op: Op, kids: &mut [Expr]) -> Result<Expr, Self::Err> {
+        Ok(op.build(kids))
     }
 }
 
@@ -558,6 +760,42 @@ impl std::fmt::Display for StateField {
     }
 }
 
+/// The walk of [`Gen::render`]: an operator's text is built from its
+/// operands' texts after they are finished.
+struct Rendering<'g, 'a, 'e>(&'g Gen<'a>, std::marker::PhantomData<&'e Expr>);
+
+impl<'e> Fold for Rendering<'_, '_, 'e> {
+    type Node = &'e Expr;
+    type Frame = Op;
+    type Out = String;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        expr: &'e Expr,
+        kids: &mut Kids<'_, '_, &'e Expr>,
+    ) -> Result<Entered<Op, String>, Self::Err> {
+        Ok(match expr.compound() {
+            Some((op, a, b)) => {
+                kids.push(a);
+                kids.extend(b);
+                Entered::Open(op)
+            }
+            None => Entered::Done(self.0.render_leaf(expr).unwrap_or_default()),
+        })
+    }
+
+    fn exit(&mut self, op: Op, kids: &mut [String]) -> Result<String, Self::Err> {
+        Ok(match (op, &*kids) {
+            (Op::Not, [a]) => format!("vNot({a})"),
+            (Op::And, [a, b]) => format!("vAnd({a}, {b})"),
+            (Op::Or, [a, b]) => format!("vOr({a}, {b})"),
+            (Op::Implies, [a, b]) => format!("vOr(vNot({a}), {b})"),
+            _ => unreachable!("an operator has its operands' texts"),
+        })
+    }
+}
+
 struct Gen<'a> {
     spec: &'a EntrySpec,
     /// The interval operators, ascending: the buffer table.
@@ -611,7 +849,13 @@ impl<'a> Gen<'a> {
     /// the state, the atoms, the position, the finished unbounded values and
     /// the horizon of the frame it is read in.
     fn render(&self, expr: &Expr) -> String {
-        match expr {
+        let Ok(text) = fold(&mut Rendering(self, std::marker::PhantomData), expr);
+        text
+    }
+
+    /// The text of a leaf expression; `None` for a compound one.
+    fn render_leaf(&self, expr: &Expr) -> Option<String> {
+        Some(match expr {
             Expr::Unknown => "vUnknown()".to_owned(),
             Expr::Const(true) => "vTrue()".to_owned(),
             Expr::Const(false) => "vFalse()".to_owned(),
@@ -623,13 +867,8 @@ impl<'a> Gen<'a> {
                 Some(spec) if spec.interval.is_some() => format!("val_{node}(s, p, hz)"),
                 _ => format!("uleaf_{node}(s, uv, p, hz)"),
             },
-            Expr::Not(a) => format!("vNot({})", self.render(a)),
-            Expr::And(a, b) => format!("vAnd({}, {})", self.render(a), self.render(b)),
-            Expr::Or(a, b) => format!("vOr({}, {})", self.render(a), self.render(b)),
-            Expr::Implies(a, b) => {
-                format!("vOr(vNot({}), {})", self.render(a), self.render(b))
-            }
-        }
+            Expr::Not(_) | Expr::And(..) | Expr::Or(..) | Expr::Implies(..) => return None,
+        })
     }
 
     fn state_fields(&self) -> Vec<StateField> {
@@ -898,9 +1137,9 @@ impl<'a> Gen<'a> {
         let retain = node.interval.map_or(0, |interval| interval.retention);
         let mut leaves = Vec::new();
         if let Some(phi) = &node.phi {
-            Self::collect_leaves(phi, &mut leaves);
+            phi.leaves(&mut leaves);
         }
-        Self::collect_leaves(&node.psi, &mut leaves);
+        node.psi.leaves(&mut leaves);
         leaves.sort_unstable();
         leaves.dedup();
         let settled: Vec<String> = leaves
@@ -945,18 +1184,6 @@ impl<'a> Gen<'a> {
              flatten(pairCells(oneCell(r.sm), r.kept))"
         );
         (gone, kept, extra)
-    }
-
-    fn collect_leaves(expr: &Expr, out: &mut Vec<usize>) {
-        match expr {
-            Expr::Leaf(node) => out.push(*node),
-            Expr::Not(a) => Self::collect_leaves(a, out),
-            Expr::And(a, b) | Expr::Or(a, b) | Expr::Implies(a, b) => {
-                Self::collect_leaves(a, out);
-                Self::collect_leaves(b, out);
-            }
-            Expr::Const(_) | Expr::Unknown | Expr::Atom(_) => {}
-        }
     }
 
     fn unbounded_functions(&self, node: &NodeSpec, binary: bool) -> String {
@@ -1074,18 +1301,7 @@ impl<'a> Gen<'a> {
             return "false".to_owned();
         };
         let mut leaves = Vec::new();
-        fn collect(expr: &Expr, out: &mut Vec<usize>) {
-            match expr {
-                Expr::Leaf(node) => out.push(*node),
-                Expr::Not(a) => collect(a, out),
-                Expr::And(a, b) | Expr::Or(a, b) | Expr::Implies(a, b) => {
-                    collect(a, out);
-                    collect(b, out);
-                }
-                Expr::Const(_) | Expr::Unknown | Expr::Atom(_) => {}
-            }
-        }
-        collect(expr, &mut leaves);
+        expr.leaves(&mut leaves);
         leaves.sort_unstable();
         leaves.dedup();
         let parts: Vec<String> = leaves
@@ -1728,4 +1944,352 @@ pub fn render(spec: &EntrySpec) -> String {
     }
     let _ = writeln!(w, "{}", gen.entries());
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_checked::model::temporal::UnaryTemporal;
+    use ix_trace_rs::trace;
+
+    const DEPTH: usize = 100_000;
+    const DROP_DEPTH: usize = 1_000_000;
+
+    fn on_small_stack<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> T {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(run)
+            .expect("spawns")
+            .join()
+            .expect("no overflow or panic on a 512 KiB stack")
+    }
+
+    /// The derived form of [`Expr`], kept to compare the hand impls with.
+    #[derive(Clone, Debug, PartialEq)]
+    enum Derived {
+        Const(bool),
+        Unknown,
+        Atom(usize),
+        Leaf(usize),
+        Not(Box<Derived>),
+        And(Box<Derived>, Box<Derived>),
+        Or(Box<Derived>, Box<Derived>),
+        Implies(Box<Derived>, Box<Derived>),
+    }
+
+    fn derived(expr: &Expr) -> Derived {
+        let pair = |a: &Expr, b: &Expr| (Box::new(derived(a)), Box::new(derived(b)));
+        match expr {
+            Expr::Const(value) => Derived::Const(*value),
+            Expr::Unknown => Derived::Unknown,
+            Expr::Atom(index) => Derived::Atom(*index),
+            Expr::Leaf(index) => Derived::Leaf(*index),
+            Expr::Not(a) => Derived::Not(Box::new(derived(a))),
+            Expr::And(a, b) => {
+                let (a, b) = pair(a, b);
+                Derived::And(a, b)
+            }
+            Expr::Or(a, b) => {
+                let (a, b) = pair(a, b);
+                Derived::Or(a, b)
+            }
+            Expr::Implies(a, b) => {
+                let (a, b) = pair(a, b);
+                Derived::Implies(a, b)
+            }
+        }
+    }
+
+    /// The recursive body [`expr_of`] replaces.
+    fn expr_of_recursive(nodes: &[FormulaNode], index: usize) -> Derived {
+        let child = |id: FormulaNodeId| Box::new(expr_of_recursive(nodes, id.index()));
+        match &nodes[index] {
+            FormulaNode::Constant(value) => Derived::Const(*value),
+            FormulaNode::Holds => Derived::Atom(index),
+            FormulaNode::Aggregate => Derived::Unknown,
+            FormulaNode::Not(a) => Derived::Not(child(*a)),
+            FormulaNode::And(a, b) => Derived::And(child(*a), child(*b)),
+            FormulaNode::Or(a, b) => Derived::Or(child(*a), child(*b)),
+            FormulaNode::Implies(a, b) => Derived::Implies(child(*a), child(*b)),
+            FormulaNode::Unary { .. } | FormulaNode::Binary { .. } => Derived::Leaf(index),
+        }
+    }
+
+    /// The recursive body [`Gen::render`] replaces.
+    fn render_recursive(gen: &Gen<'_>, expr: &Expr) -> String {
+        match expr {
+            Expr::Unknown => "vUnknown()".to_owned(),
+            Expr::Const(true) => "vTrue()".to_owned(),
+            Expr::Const(false) => "vFalse()".to_owned(),
+            Expr::Atom(index) if gen.spec.unprojectable.contains(index) => {
+                format!("vAtomLost({})", index + 1)
+            }
+            Expr::Atom(index) => format!("vOf(a.a{index})"),
+            Expr::Leaf(node) => match gen.node(*node) {
+                Some(spec) if spec.interval.is_some() => format!("val_{node}(s, p, hz)"),
+                _ => format!("uleaf_{node}(s, uv, p, hz)"),
+            },
+            Expr::Not(a) => format!("vNot({})", render_recursive(gen, a)),
+            Expr::And(a, b) => format!(
+                "vAnd({}, {})",
+                render_recursive(gen, a),
+                render_recursive(gen, b)
+            ),
+            Expr::Or(a, b) => format!(
+                "vOr({}, {})",
+                render_recursive(gen, a),
+                render_recursive(gen, b)
+            ),
+            Expr::Implies(a, b) => format!(
+                "vOr(vNot({}), {})",
+                render_recursive(gen, a),
+                render_recursive(gen, b)
+            ),
+        }
+    }
+
+    /// The recursive leaf collection the two `collect` bodies did.
+    fn leaves_recursive(expr: &Expr, out: &mut Vec<usize>) {
+        match expr {
+            Expr::Leaf(node) => out.push(*node),
+            Expr::Not(a) => leaves_recursive(a, out),
+            Expr::And(a, b) | Expr::Or(a, b) | Expr::Implies(a, b) => {
+                leaves_recursive(a, out);
+                leaves_recursive(b, out);
+            }
+            Expr::Const(_) | Expr::Unknown | Expr::Atom(_) => {}
+        }
+    }
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, bound: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            usize::try_from(self.0 % u64::try_from(bound).expect("bound fits")).expect("fits")
+        }
+    }
+
+    fn id(index: usize) -> FormulaNodeId {
+        FormulaNodeId::from_arena_index(index)
+    }
+
+    /// A random formula arena node of at most `depth` Boolean levels; an
+    /// operand is sometimes an earlier node, so the arena is a DAG.
+    fn random(rng: &mut Rng, nodes: &mut Vec<FormulaNode>, depth: usize) -> usize {
+        let operand = |rng: &mut Rng, nodes: &mut Vec<FormulaNode>| {
+            if !nodes.is_empty() && rng.below(5) == 0 {
+                id(rng.below(nodes.len()))
+            } else {
+                id(random(rng, nodes, depth - 1))
+            }
+        };
+        let choice = if depth == 0 {
+            rng.below(4)
+        } else {
+            rng.below(8)
+        };
+        let node = match choice {
+            0 => FormulaNode::Constant(rng.below(2) == 0),
+            1 => FormulaNode::Holds,
+            2 => FormulaNode::Aggregate,
+            3 => FormulaNode::Unary {
+                operator: UnaryTemporal::Eventually,
+                interval: None,
+                operand: id(0),
+            },
+            4 => FormulaNode::Not(operand(rng, nodes)),
+            5 => FormulaNode::And(operand(rng, nodes), operand(rng, nodes)),
+            6 => FormulaNode::Or(operand(rng, nodes), operand(rng, nodes)),
+            _ => FormulaNode::Implies(operand(rng, nodes), operand(rng, nodes)),
+        };
+        nodes.push(node);
+        nodes.len() - 1
+    }
+
+    fn thresholds() -> Thresholds {
+        Thresholds {
+            all_lo: 0,
+            all_hi: 1,
+            none_lo: -1,
+            none_hi: 2,
+            zero_in: true,
+            guard_lo: 0,
+            guard_none: -1,
+            guarded: false,
+        }
+    }
+
+    /// A spec whose even formula indices below 64 are interval operators
+    /// and whose atoms divisible by 3 are unprojectable, so every leaf form
+    /// of the rendering is reached.
+    fn spec() -> EntrySpec {
+        EntrySpec {
+            atoms: Vec::new(),
+            nodes: (0..64)
+                .step_by(2)
+                .map(|id| NodeSpec {
+                    id,
+                    future: true,
+                    dual: false,
+                    phi: None,
+                    psi: Expr::Unknown,
+                    interval: Some(IntervalSpec {
+                        thresholds: thresholds(),
+                        capacity: 1,
+                        retention: 1,
+                        lookahead: None,
+                    }),
+                    carrier: None,
+                    summary: false,
+                    start: None,
+                })
+                .collect(),
+            root: 0,
+            root_expr: None,
+            activation: ActivationKind::Origin,
+            subject: String::new(),
+            max_reading_gap: 1,
+            activation_capacity: 1,
+            clause: None,
+            unprojectable: (0..64).step_by(3).collect(),
+            tick_unit: None,
+        }
+    }
+
+    #[derive(Debug)]
+    #[allow(
+        dead_code,
+        reason = "the fields are read only through the derived Debug"
+    )]
+    struct Holder<T> {
+        expr: T,
+        after: usize,
+    }
+
+    /// TC-902: on random formula arenas up to 40 levels deep, the heap-stack
+    /// lowering, rendering and leaf collection equal the recursive bodies,
+    /// and `Clone`, `PartialEq` and both `Debug` forms (also nested in a
+    /// derived struct) equal the derived ones.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn walks_and_traits_match_the_recursive_and_derived_forms() {
+        let spec = spec();
+        let gen = Gen::new(&spec);
+        let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+        let mut compounds = 0;
+        for _ in 0..2000 {
+            let mut nodes = Vec::new();
+            let depth = 1 + rng.below(40);
+            let root = random(&mut rng, &mut nodes, depth);
+            let expr = expr_of(&nodes, root);
+            let expected = expr_of_recursive(&nodes, root);
+            assert_eq!(derived(&expr), expected);
+            compounds += usize::from(expr.compound().is_some());
+
+            assert_eq!(gen.render(&expr), render_recursive(&gen, &expr));
+            let (mut leaves, mut expected_leaves) = (Vec::new(), Vec::new());
+            expr.leaves(&mut leaves);
+            leaves_recursive(&expr, &mut expected_leaves);
+            assert_eq!(leaves, expected_leaves);
+
+            let copy = expr.clone();
+            assert_eq!(derived(&copy), expected);
+            assert!(copy == expr);
+            assert_eq!(format!("{expr:?}"), format!("{expected:?}"));
+            assert_eq!(format!("{expr:#?}"), format!("{expected:#?}"));
+            assert_eq!(format!("{expr:x?}"), format!("{expected:x?}"));
+            let held = Holder {
+                expr: expr.clone(),
+                after: 1,
+            };
+            let derived_held = Holder {
+                expr: expected.clone(),
+                after: 1,
+            };
+            assert_eq!(format!("{held:#?}"), format!("{derived_held:#?}"));
+
+            let mut other_nodes = Vec::new();
+            let other_depth = 1 + rng.below(4);
+            let other_root = random(&mut rng, &mut other_nodes, other_depth);
+            let other = expr_of(&other_nodes, other_root);
+            assert_eq!(
+                other == expr,
+                expr_of_recursive(&other_nodes, other_root) == expected
+            );
+        }
+        assert!(
+            compounds > 1000,
+            "the generator builds compounds: {compounds}"
+        );
+    }
+
+    /// `not` and `and` alternating `depth` levels over an atom, with a
+    /// temporal operator as the other operand of each `and`.
+    fn chain(depth: usize) -> Expr {
+        let mut expr = Expr::Atom(1);
+        for level in 0..depth {
+            expr = if level % 2 == 0 {
+                Expr::Not(Box::new(expr))
+            } else {
+                Expr::And(Box::new(expr), Box::new(Expr::Leaf(2)))
+            };
+        }
+        expr
+    }
+
+    /// FR-356-AC-8 (TC-902): a 1,000,000-deep expression drops on a 512 KiB
+    /// stack.
+    #[trace("FR-356-AC-8", "TC-902")]
+    #[test]
+    fn a_deep_expression_drops_on_a_small_stack() {
+        let expr = chain(DROP_DEPTH);
+        on_small_stack(move || drop(expr));
+    }
+
+    /// TC-902: a 100,000-deep expression is lowered from its arena,
+    /// rendered, cloned, compared, printed and its leaves collected on a
+    /// 512 KiB stack.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn a_deep_expression_walks_on_a_small_stack() {
+        on_small_stack(|| {
+            let mut nodes: Vec<FormulaNode> = (0..DEPTH)
+                .map(|level| {
+                    if level % 2 == 0 {
+                        FormulaNode::Not(id(level + 1))
+                    } else {
+                        FormulaNode::And(id(level + 1), id(DEPTH + 1))
+                    }
+                })
+                .collect();
+            nodes.push(FormulaNode::Holds);
+            nodes.push(FormulaNode::Unary {
+                operator: UnaryTemporal::Eventually,
+                interval: None,
+                operand: id(DEPTH),
+            });
+            let expr = expr_of(&nodes, 0);
+            let copy = expr.clone();
+            assert!(copy == expr);
+            let mut changed = nodes.clone();
+            changed[DEPTH] = FormulaNode::Constant(true);
+            assert!(expr_of(&changed, 0) != expr);
+
+            let spec = spec();
+            let text = Gen::new(&spec).render(&expr);
+            assert!(text.starts_with("vNot(vAnd(vNot(vAnd("));
+            assert_eq!(text.matches("uleaf_").count(), DEPTH / 2);
+
+            let printed = format!("{expr:?}");
+            assert!(printed.starts_with("Not(And(Not(And("));
+            assert_eq!(printed.matches("Leaf(").count(), DEPTH / 2);
+
+            let mut leaves = Vec::new();
+            expr.leaves(&mut leaves);
+            assert_eq!(leaves.len(), DEPTH / 2);
+        });
+    }
 }

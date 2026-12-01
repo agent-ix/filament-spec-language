@@ -175,6 +175,8 @@ pub enum PlanResult {
     Analysis(Box<TerminalRecord>),
     /// The simulation item's FR-181 runs.
     Simulation(serde_json::Value),
+    /// The original runtime output conversion failed; no partial runs are published.
+    ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
     /// The FR-752 entry's FR-190 record, whose `result` and `cause` carry
     /// the step's FR-331 settlement.
     ModelBasedTest(Box<fsl_eval::simulation::model::ModelBasedTestRecord>),
@@ -916,6 +918,7 @@ fn probabilistic(
     })
 }
 
+#[implements("FR-940-AC-61", "FR-277-AC-14")]
 fn simulate(
     package: &CheckedPackage,
     node: &VerificationPlanNode,
@@ -939,7 +942,13 @@ fn simulate(
     };
     use crate::analyze::simulation_item::SimulationFault;
     use filament_semantic_value::catalog::Category;
-    let input = fsl_eval::simulation::model::ModelCheckInput::source(package);
+    // This step is the invocation boundary for the simulation adapter. It
+    // creates the one finite caller ledger before constructing any runtime.
+    let input = fsl_eval::simulation::model::ModelCheckInput::source(package)
+        .with_reference_budget(
+            std::sync::Arc::new(std::sync::Mutex::new(limits.read.native_join_budget())),
+            crate::analyze::reference_output::identity_limits(limits),
+        );
     let (runs, category) =
         match crate::analyze::simulation_item::simulate(&input, binding, limits, &item, cancel) {
             Ok(done) => done,
@@ -957,6 +966,23 @@ fn simulate(
                         member: "initial",
                         details: None,
                     }),
+                });
+            }
+            Err(SimulationFault::ReferenceOutput(error)) => {
+                let code = error.catalog_code();
+                let category = fsl_foundation::Code::from_code(code.code())
+                    .map_or(Category::InternalFailure, |code| code.category());
+                return Ok(PlanDisposition {
+                    status: match category {
+                        Category::Incomplete => PlanStatus::Incomplete,
+                        Category::Unsupported => PlanStatus::Unsupported,
+                        Category::InternalFailure => PlanStatus::Failed,
+                        _ => PlanStatus::Declined,
+                    },
+                    method: node.method.name.clone(),
+                    evidence: None,
+                    blocked_by: None,
+                    result: Some(PlanResult::ReferenceOutput(error)),
                 });
             }
             Err(SimulationFault::Fault) => return Err(fault("simulation-adapter")),

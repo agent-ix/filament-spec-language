@@ -129,7 +129,7 @@ use crate::model_check::limits::ModelCheckLimit;
 use crate::proof_result::IncompleteCause;
 use crate::refinement::{
     check_initial, check_step, open_systems, CandidateStep, ConcreteStep, RefinementPosition,
-    StepVerdict, SubjectRefusal, Taken,
+    RefinementRead, StepVerdict, SubjectRefusal, Taken,
 };
 use crate::timed::{clock_constraints, follow_carries};
 
@@ -1224,19 +1224,19 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq>(
         }
     }
     let auxiliary_timed = match refined.as_ref() {
-        Some(refined)
-            if refined
-                .abstract_system
-                .input()
-                .timed_model(refined.refinement.abstract_model())
-                .is_some() =>
-        {
-            Some(
-                TimedSystem::new(refined.abstract_system, refined.refinement.abstract_model())
-                    .map_err(|refusal| ZoneCertificateRefusal::TimedSubject(Box::new(refusal)))?,
-            )
-        }
-        _ => None,
+        Some(refined) => refined
+            .refinement
+            .abstract_timed_model(refined.abstract_system.input())
+            .map(|model| {
+                TimedSystem::in_package(
+                    refined.abstract_system,
+                    model.model(),
+                    model.model_node().package(),
+                )
+                .map_err(|refusal| ZoneCertificateRefusal::TimedSubject(Box::new(refusal)))
+            })
+            .transpose()?,
+        None => None,
     };
     let mut live = None;
     let (claim, window) = match request.item {

@@ -532,7 +532,7 @@ fn rise_and_fall(rise_ms: u64, fall_ms: u64, invariants: &str, claims: &str) -> 
 
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3845: an until window over two given (drawn) delays still settles incomplete (route-unavailable, region-mdp) after the given-delay race; remaining work on QSL-3845"]
+#[ignore = "QSL-3608 Block C: an until window over two given (drawn) delays settles Incomplete(RouteUnavailableRegionMdp); un-ignore as part of QSL-3608 acceptance"]
 fn until_preserves_a_false_left_observation_before_same_time_right_target() {
     let claims = "\
         probabilistic OrderedUntil using ev on M over (c: M::Call) under every scheduler on origin { probability <= 0.01 [ holds(c.late) until[1 ms, 4 ms] holds(c.inflight) ] }\n";
@@ -828,7 +828,7 @@ fn a_window_claim_over_more_clocks_than_the_walk_holds_settles_without_a_verdict
 /// scheduler and under a workload.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3845: a window over a given (drawn) delay under every scheduler still settles incomplete (route-unavailable, region-mdp), and under a workload it is QSL-3495 6.4; remaining work on QSL-3845"]
+#[ignore = "QSL-3608 Block C: a window over a given (drawn) delay under every scheduler settles Incomplete(RouteUnavailableRegionMdp); under a workload this is QSL-3495 6.4"]
 fn a_drawn_delay_instant_is_not_a_predicate_position() {
     let delay = "delay M::Call::step ~ discrete { 3 ms: 1 };\n";
     for scheduler in ["under every scheduler", "under One"] {
@@ -843,6 +843,35 @@ fn a_region_delay_instant_is_not_a_predicate_position() {
     let world = empty_window_world("under every scheduler", " and self.x > 2 ms", "");
     assert_window_proofs(&world);
     assert_window_refutations(&world);
+}
+
+/// The original free-delay characterization now has a checked exact ratio.
+#[trace("FR-204-AC-41", "FR-921-AC-24")]
+#[test]
+fn a_free_delay_weighted_long_run_fraction_has_a_replayed_exact_refutation() {
+    let claims = "\
+        probabilistic DelayLongRun using inf on M over (c: M::Call) under every scheduler on origin { long_run_fraction holds(c.phase = 0) weighted by delay <= rational(3, 5) }\n";
+    let package_document = timed_world::document(
+        &["x"],
+        &[("up", &["phase", "x"]), ("down", &["phase", "x"])],
+    );
+    let body = format!(
+        "{}\
+         pre Up using v on M::Call::up {{ self.phase = 0 and self.x > 1 ms }}\n\
+         post Upped using v on M::Call::up {{ self.phase = 1 and self.x = 0 ms }}\n\
+         pre Down using v on M::Call::down {{ self.phase = 1 and self.x >= 1 ms }}\n\
+         post Downed using v on M::Call::down {{ self.phase = 0 and self.x = 0 ms }}\n\
+         time invariant UpTime when {{ self.phase = 0 }} {{ self.x <= 3 ms }}\n\
+         time invariant DownTime when {{ self.phase = 1 }} {{ self.x <= 1 ms }}\n\
+         {claims}",
+        timed_world::DENSE,
+    );
+    let world = timed_world::world(&package_document, PROFILES, &body);
+    let record = settle(&world, "DelayLongRun");
+
+    assert!(is_refuted(&record), "{record:#?}");
+    assert!(record.region_cause.is_none());
+    assert_eq!(refuted_ratio_value(&record), ratio(3, 4));
 }
 
 /// QSL-3324: a strict guard `x > 2 ms` puts `step` at some `t` in (2, 3] ms,

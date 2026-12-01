@@ -99,6 +99,13 @@ reader returns.
 
 ## Behavior
 
+For FR-621's source-analysis exception, the clause's identity triple and
+`over` reference MAY be resolved from its typed identity row retained by the
+canonical emitter when an unrelated temporal declaration lacks a clock
+selection. This is an identity lookup, not an admitted clause view. Unknown
+or unavailable roots retain FR-621's refusal rules; every byte-package I2
+lookup and evaluation view below retains strict admission.
+
 - The emitter SHALL write the body as one `filament.op.temporal.clause`
   application with one `temporal_profile` law, equal to the package's
   `profile_selections` row of that role, and the six arguments over, clock,

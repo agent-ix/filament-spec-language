@@ -598,12 +598,14 @@ fn compile_and_map(
     let effective = request.limits.effective();
     let mapped = check_sources(
         compile,
+        None,
         &mut intake,
         std::slice::from_ref(&source),
         false,
         spine_limits,
         None,
         None,
+        super::SourceClockSelections::Complete,
         |_intake,
          checked,
          selections,

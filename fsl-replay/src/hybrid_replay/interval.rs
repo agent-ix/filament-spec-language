@@ -352,6 +352,11 @@ enum Binary {
     Logic(LogicOp),
 }
 
+/// Move a nested expression out of a node that has a `Drop`, leaving a leaf.
+fn take(child: &mut Box<Exp>) -> Box<Exp> {
+    std::mem::replace(child, Box::new(Exp::Boolean(false)))
+}
+
 fn number(value: IValue) -> Interval {
     match value {
         IValue::Number(interval) => interval,
@@ -442,17 +447,17 @@ impl<'e, 'g, 'b> IntervalEvaluator<'e, 'g, 'b> {
         while let Some(step) = work.pop() {
             match step {
                 Work::Eval {
-                    exp,
+                    mut exp,
                     parameters,
                     in_recursive_body,
                 } => {
                     self.meter.charge()?;
-                    match *exp {
+                    match &mut *exp {
                         Exp::Variable(i) => {
                             let interval = if in_recursive_body {
                                 None
                             } else {
-                                variables.get(i)
+                                variables.get(*i)
                             };
                             values.push(Ok(IValue::Number(
                                 interval.cloned().unwrap_or_else(Interval::whole),
@@ -463,19 +468,19 @@ impl<'e, 'g, 'b> IntervalEvaluator<'e, 'g, 'b> {
                             values.push(Ok(IValue::Number(Interval::whole())));
                         }
                         Exp::Parameter(i) => values.push(Ok(parameters
-                            .get(i)
+                            .get(*i)
                             .cloned()
                             .unwrap_or(IValue::Number(Interval::whole())))),
                         Exp::Number(value) => {
-                            values.push(Ok(IValue::Number(Interval::point(value))));
+                            values.push(Ok(IValue::Number(Interval::point(value.clone()))));
                         }
                         Exp::Boolean(value) => {
-                            values.push(Ok(IValue::Boolean(Tri::from_bool(value))));
+                            values.push(Ok(IValue::Boolean(Tri::from_bool(*value))));
                         }
                         Exp::Negate(a) => {
                             work.push(Work::Negate);
                             work.push(Work::Eval {
-                                exp: a,
+                                exp: take(a),
                                 parameters,
                                 in_recursive_body,
                             });
@@ -483,76 +488,76 @@ impl<'e, 'g, 'b> IntervalEvaluator<'e, 'g, 'b> {
                         Exp::Not(a) => {
                             work.push(Work::Not);
                             work.push(Work::Eval {
-                                exp: a,
+                                exp: take(a),
                                 parameters,
                                 in_recursive_body,
                             });
                         }
                         Exp::Ranged { value, range, .. } => {
-                            work.push(Work::Ranged(range));
+                            work.push(Work::Ranged(range.clone()));
                             work.push(Work::Eval {
-                                exp: value,
+                                exp: take(value),
                                 parameters,
                                 in_recursive_body,
                             });
                         }
                         Exp::Arithmetic(op, a, b, _) => {
                             work.push(Work::BinaryLeft {
-                                op: Binary::Arithmetic(op),
-                                right: b,
+                                op: Binary::Arithmetic(*op),
+                                right: take(b),
                                 parameters: parameters.clone(),
                                 in_recursive_body,
                             });
                             work.push(Work::Eval {
-                                exp: a,
+                                exp: take(a),
                                 parameters,
                                 in_recursive_body,
                             });
                         }
                         Exp::Compare(op, a, b) => {
                             work.push(Work::BinaryLeft {
-                                op: Binary::Compare(op),
-                                right: b,
+                                op: Binary::Compare(*op),
+                                right: take(b),
                                 parameters: parameters.clone(),
                                 in_recursive_body,
                             });
                             work.push(Work::Eval {
-                                exp: a,
+                                exp: take(a),
                                 parameters,
                                 in_recursive_body,
                             });
                         }
                         Exp::Logic(op, a, b) => {
                             work.push(Work::BinaryLeft {
-                                op: Binary::Logic(op),
-                                right: b,
+                                op: Binary::Logic(*op),
+                                right: take(b),
                                 parameters: parameters.clone(),
                                 in_recursive_body,
                             });
                             work.push(Work::Eval {
-                                exp: a,
+                                exp: take(a),
                                 parameters,
                                 in_recursive_body,
                             });
                         }
                         Exp::Conditional(c, a, b, _) => {
                             work.push(Work::Conditional {
-                                yes: a,
-                                no: b,
+                                yes: take(a),
+                                no: take(b),
                                 parameters: parameters.clone(),
                                 in_recursive_body,
                             });
                             work.push(Work::Eval {
-                                exp: c,
+                                exp: take(c),
                                 parameters,
                                 in_recursive_body,
                             });
                         }
-                        Exp::Recursive(mut call) => {
+                        Exp::Recursive(call) => {
                             let arguments = std::mem::take(&mut call.arguments);
                             let count = arguments.len();
                             work.push(Work::RecursiveArguments {
-                                call: Box::new(call),
+                                call: Box::new(call.clone()),
                                 count,
                             });
                             for argument in arguments.into_iter().rev() {

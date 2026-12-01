@@ -97,7 +97,14 @@ fn refute_symbolic(
     }
     let identity = match claim_subject::claim_identity(request.claim) {
         Ok(identity) => identity,
-        Err(error) => return graph_failure(error, request.limits, request.subject),
+        Err(error) => {
+            return graph_failure_at_claim(
+                error,
+                request.limits,
+                request.subject,
+                Some(request.claim),
+            )
+        }
     };
     let key_of = |state: &crate::exact_probabilistic::ProbKey| {
         state
@@ -228,14 +235,18 @@ fn refute_symbolic(
         ),
         request.claim,
         request.system,
-        &witness,
-        &[],
+        ReplayWitness {
+            witness: &witness,
+            scheduler: &[],
+        },
         request.limits,
         request.subject,
+        request.cancel,
     )
 }
 
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
+#[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
 #[implements("FR-877-AC-6", "FR-940-AC-39")]
 #[implements(
     "FR-877-AC-1",
@@ -420,11 +431,11 @@ pub(super) fn run(
     if !activated {
         let identity = match claim_subject::claim_identity(claim) {
             Ok(identity) => identity,
-            Err(error) => return graph_failure(error, &limits, subject),
+            Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
         };
         let binding = match claim_binding(&system, claim) {
             Ok(binding) => binding,
-            Err(error) => return graph_failure(error, &limits, subject),
+            Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
         };
         let certificate = ExactProbabilityCertificate { values: Vec::new() };
         let document = ProbabilityCertificateDocument {
@@ -462,7 +473,15 @@ pub(super) fn run(
                 &work,
             )
         })();
-        return checked_report(checked, certificate, binding, None, subject);
+        return checked_report_in(
+            checked,
+            certificate,
+            binding,
+            None,
+            subject,
+            &system,
+            cancel,
+        );
     }
     if let Some(crate::exact_probabilistic::TimedRoute::RegionNotBuilt(cause)) = route {
         return settled(&ExactProbBuildIssue::RegionNotBuilt(cause), subject);
@@ -495,10 +514,13 @@ pub(super) fn run(
     let misses_bound = (at_least && *value > zero)
         || (at_least && *value == zero && solved.tight_activates)
         || (!at_least && *value < zero);
-    if misses_bound {
+    // A set `tamper` (test support) builds the certificate of the claim's own
+    // graph even where the bound fails, so a test can forge it and show the
+    // checker rejecting it (FR-1051-AC-17); unset, a missed bound is refuted.
+    if misses_bound && tamper.is_none() {
         let binding = match claim_binding(&system, claim) {
             Ok(binding) => binding,
-            Err(error) => return graph_failure(error, &limits, subject),
+            Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
         };
         let refutation = Refutation {
             system: &system,
@@ -523,11 +545,11 @@ pub(super) fn run(
         .collect::<Vec<_>>();
     let identity = match claim_subject::claim_identity(claim) {
         Ok(identity) => identity,
-        Err(error) => return graph_failure(error, &limits, subject),
+        Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
     };
     let binding = match claim_binding(&system, claim) {
         Ok(binding) => binding,
-        Err(error) => return graph_failure(error, &limits, subject),
+        Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
     };
     let mut certificate = match certificate_of(
         &product,
@@ -593,5 +615,13 @@ pub(super) fn run(
     } else {
         Extremum::Min
     };
-    checked_report(checked, certificate, binding, Some(extremum), subject)
+    checked_report_in(
+        checked,
+        certificate,
+        binding,
+        Some(extremum),
+        subject,
+        &system,
+        cancel,
+    )
 }

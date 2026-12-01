@@ -308,6 +308,78 @@ impl ClaimSampler for Service {
     }
 }
 
+/// A bounded batch seam that returns the highest trace index first. The
+/// completion order is intentionally different from the logical merge order.
+struct WorkerSampler {
+    service: Service,
+    workers: usize,
+    balanced_p95: bool,
+    completion_batches: Vec<Vec<u64>>,
+}
+
+impl WorkerSampler {
+    fn service(workers: usize, threshold: i64) -> Self {
+        Self {
+            service: Service::new(threshold),
+            workers,
+            balanced_p95: false,
+            completion_batches: Vec::new(),
+        }
+    }
+
+    fn balanced_p95(workers: usize) -> Self {
+        Self {
+            service: Service::new(5),
+            workers,
+            balanced_p95: true,
+            completion_batches: Vec::new(),
+        }
+    }
+}
+
+impl BehaviourSampler for WorkerSampler {
+    type Walk = NoWalk;
+
+    fn sample_batch_width(&self) -> usize {
+        self.workers
+    }
+
+    fn sample(&mut self, test: &TestSubject, seed: u64, trace: u64) -> Result<Drawn, SampleHalt> {
+        let sample = if self.balanced_p95 {
+            let holds = trace % 20 != 19;
+            Sample::Measured {
+                holds,
+                value: MeasureValue::Value(int(if holds { 5 } else { 12 })),
+            }
+        } else {
+            self.service.read(test, seed, trace)?
+        };
+        Ok(Drawn {
+            sample,
+            steps: Vec::new(),
+            end: None,
+        })
+    }
+
+    fn sample_batch(
+        &mut self,
+        test: &TestSubject,
+        seed: u64,
+        traces: &[u64],
+    ) -> Vec<(u64, Result<Drawn, SampleHalt>)> {
+        let completion_order: Vec<_> = traces.iter().rev().copied().collect();
+        self.completion_batches.push(completion_order.clone());
+        completion_order
+            .into_iter()
+            .map(|trace| (trace, self.sample(test, seed, trace)))
+            .collect()
+    }
+
+    fn walk(&mut self, _test: &TestSubject, _seed: u64, _trace: u64) -> NoWalk {
+        NoWalk
+    }
+}
+
 /// FR-189-AC-1: `P95` with Okamoto accepts at 5 ms over `N = 23,026`
 /// samples with an interval of half-width 1/100 whose lower end is at least
 /// 19/20, and rejects at 2 ms with an upper end below 19/20; SPRT accepts
@@ -1184,7 +1256,6 @@ fn max_samples_stops_a_run_before_its_method_completes() {
 
 /// FR-191-AC-1: a `max_draws` equal to `N` admits the run, which draws `N`
 /// samples and settles; one below `N` stops before any draw.
-// FR-191-AC-6 (workers) is tracked by QSL-2943 and left untagged here.
 #[trace("TC-624", "FR-191-AC-1")]
 #[test]
 fn a_max_draws_equal_to_the_sample_count_admits_the_run() {
@@ -1216,6 +1287,132 @@ fn a_max_draws_equal_to_the_sample_count_admits_the_run() {
         }
     );
     assert_eq!((partial.samples, partial.draws, probe.calls), (0, 0, 0));
+}
+
+/// FR-191-AC-6: fixed-N results are byte-identical across worker counts,
+/// batches merge in trace order, and speculative samples stay out of a
+/// max-samples result.
+#[trace("FR-191-AC-6")]
+#[test]
+fn fixed_n_workers_preserve_results_and_merge_in_trace_order() {
+    let tests = one_test();
+    let sampler = sampler_ref();
+    let p95 = p95();
+
+    let mut serial_request = request(&p95, &tests, StatisticalMethod::Sprt, &sampler);
+    serial_request.workers = 1;
+    let serial = run(serial_request, &mut WorkerSampler::service(1, 5));
+    assert_eq!(
+        completed(serial.clone()).decision,
+        Decision::Accepted,
+        "P95 with SPRT should settle on the known service distribution"
+    );
+    let serial_bytes = serde_json::to_vec(&item(&serial, 0)).expect("serial outcome bytes");
+
+    for workers in [2, 4, 64] {
+        let mut parallel_request = request(&p95, &tests, StatisticalMethod::Sprt, &sampler);
+        parallel_request.workers = workers;
+        let mut parallel_sampler = WorkerSampler::service(workers, 5);
+        let parallel = run(parallel_request, &mut parallel_sampler);
+        let parallel_bytes =
+            serde_json::to_vec(&item(&parallel, 0)).expect("parallel outcome bytes");
+        assert_eq!(parallel_bytes, serial_bytes, "workers={workers}");
+        assert!(
+            parallel_sampler
+                .completion_batches
+                .iter()
+                .any(|batch| batch.len() > 1 && batch[0] > batch[batch.len() - 1]),
+            "workers={workers} must exercise a higher trace finishing first"
+        );
+    }
+
+    let no_fault = no_fault();
+    let mut serial_limit = request(&no_fault, &tests, StatisticalMethod::Okamoto, &sampler);
+    serial_limit.workers = 1;
+    serial_limit.limits.max_samples = 1_000;
+    let serial_limited = run(serial_limit, &mut WorkerSampler::service(1, 5));
+    let serial_limit_bytes =
+        serde_json::to_vec(&item(&serial_limited, 0)).expect("serial preflight bytes");
+    let StatisticalOutcome::Stopped {
+        stop:
+            StatisticalStop::PreflightLimit {
+                limit: StatisticalLimit::MaxSamples,
+                value: 1_000,
+                required,
+            },
+        partial,
+        ..
+    } = &serial_limited
+    else {
+        panic!("expected the serial Okamoto preflight limit, got {serial_limited:?}");
+    };
+    assert_eq!(*required, Integer::from(9_210_341_u64));
+    assert_eq!((partial.samples, partial.draws), (0, 0));
+
+    for workers in [2, 4, 64] {
+        let mut limited_request = request(&no_fault, &tests, StatisticalMethod::Okamoto, &sampler);
+        limited_request.workers = workers;
+        limited_request.limits.max_samples = 1_000;
+        let mut limited_sampler = WorkerSampler::service(workers, 5);
+        let limited = run(limited_request, &mut limited_sampler);
+        let limited_bytes = serde_json::to_vec(&item(&limited, 0)).expect("preflight bytes");
+        assert_eq!(limited_bytes, serial_limit_bytes, "workers={workers}");
+        assert!(limited_sampler.completion_batches.is_empty());
+    }
+
+    let mut serial_limit_request = request(&p95, &tests, StatisticalMethod::Sprt, &sampler);
+    serial_limit_request.workers = 1;
+    serial_limit_request.limits.max_samples = 100;
+    let serial_limited = run(serial_limit_request, &mut WorkerSampler::balanced_p95(1));
+    let serial_limit_bytes =
+        serde_json::to_vec(&item(&serial_limited, 0)).expect("serial stopped bytes");
+    let StatisticalOutcome::Stopped {
+        stop:
+            StatisticalStop::Limit {
+                limit: StatisticalLimit::MaxSamples,
+                value: 100,
+            },
+        partial: serial_partial,
+        ..
+    } = &serial_limited
+    else {
+        panic!("expected the serial max-samples stop, got {serial_limited:?}");
+    };
+    assert_eq!((serial_partial.samples, serial_partial.draws), (100, 100));
+
+    let mut parallel_limit_request = request(&p95, &tests, StatisticalMethod::Sprt, &sampler);
+    parallel_limit_request.workers = 4;
+    parallel_limit_request.limits.max_samples = 100;
+    let mut parallel_sampler = WorkerSampler::balanced_p95(4);
+    let parallel_limited = run(parallel_limit_request, &mut parallel_sampler);
+    let parallel_limit_bytes =
+        serde_json::to_vec(&item(&parallel_limited, 0)).expect("parallel stopped bytes");
+    assert_eq!(parallel_limit_bytes, serial_limit_bytes);
+    let StatisticalOutcome::Stopped {
+        stop:
+            StatisticalStop::Limit {
+                limit: StatisticalLimit::MaxSamples,
+                value: 100,
+            },
+        partial: parallel_partial,
+        ..
+    } = &parallel_limited
+    else {
+        panic!("expected the parallel max-samples stop, got {parallel_limited:?}");
+    };
+    assert_eq!(
+        (parallel_partial.samples, parallel_partial.draws),
+        (100, 100)
+    );
+    let mut physical_traces: Vec<_> = parallel_sampler
+        .completion_batches
+        .iter()
+        .flatten()
+        .copied()
+        .collect();
+    physical_traces.sort_unstable();
+    assert_eq!(physical_traces, (0..100).collect::<Vec<_>>());
+    assert!(physical_traces.len() <= 103);
 }
 
 /// FR-191-AC-2: the activation variant with SPRT and `max_draws` 1,000 stops

@@ -5993,6 +5993,129 @@ mod time_window_exact {
         );
     }
 
+    /// QSL-3842's unchanged model and default limits must stop the positive-
+    /// reward `finish` loop at the default product byte budget before the
+    /// process cap is exhausted.
+    #[trace("TC-3248", "FR-1053-AC-2")]
+    #[test]
+    #[ignore = "QSL-3842: digital product byte-meter implementation is pending"]
+    fn default_limits_stop_the_positive_reward_timed_loop_before_memory_exhaustion() {
+        let world = timed_world_with(
+            &[
+                ("send", &["phase"]),
+                ("reply", &["phase"]),
+                ("finish", &["phase"]),
+            ],
+            &format!(
+                "pre Send using v on M::Call::send {{ self.phase = 0 }}\n\
+                 post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
+                 delay M::Call::send ~ discrete {{ 2 ms: 1 }};\n\
+                 pre Reply using v on M::Call::reply {{ self.phase = 1 }}\n\
+                 post Replied using v on M::Call::reply {{ self.phase = 2 }}\n\
+                 delay M::Call::reply ~ discrete {{ 0 ms: 1 }};\n\
+                 pre Finish using v on M::Call::finish {{ self.phase >= 1 }}\n\
+                 post Finished using v on M::Call::finish {{ self.phase = 2 }}\n\
+                 delay M::Call::finish ~ discrete {{ 0 ms: 1 }};\n\
+                 {COSTS}reward cost on M::Call::finish = 1;\n\
+                 workload Even on M {{ weight Call::send = 1; weight Call::reply = 1; \
+                 weight Call::finish = 1; }}\n\
+                 probabilistic Probe using ev on M over (c: M::Call) \\
+                 under every scheduler on origin with alpha 0.4, beta 0.4, \\
+                 indifference 0.05 {{ mean of (fraction holds(c.phase = 1) \\
+                 over [0, 5 ms] weighted by cost) <= 0.58 }}\n"
+            ),
+        );
+
+        let record = settle(&world);
+        assert!(
+            matches!(
+                record.terminal().map(|terminal| terminal.value()),
+                Some(&TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::ExactProbMaxStates,
+                    value: 1_073_741_824,
+                    required: None,
+                }))
+            ),
+            "the product stops with the default byte ceiling instead of OOM/no record: {record:#?}"
+        );
+        let item = record
+            .outcome_item(&world.package)
+            .expect("a terminal outcome item")
+            .expect("the outcome item spells");
+        let wire = serde_json::to_value(item).expect("the outcome serializes");
+        assert_eq!(wire["cause"]["limit"], "max_states", "{wire:#?}");
+        assert_eq!(wire["cause"]["value"], 1_073_741_824, "{wire:#?}");
+        assert_eq!(
+            wire["cause"]["setting"], "exact_prob.max_product_working_bytes",
+            "{wire:#?}"
+        );
+    }
+
+    /// FR-1053-AC-1: state-count exhaustion keeps the existing typed
+    /// `ExactProbMaxStates` cause and reports the configured state count as
+    /// `value` with its corresponding setting. The request override case is
+    /// specified in TC-3248 for the implementation change that adds the new
+    /// request field.
+    #[trace("TC-3248", "FR-1053-AC-1")]
+    #[test]
+    #[ignore = "QSL-3842: byte-meter request setting and cause detail await implementation"]
+    fn state_count_exhaustion_reports_its_configured_limit() {
+        let world = timed_world_with(
+            &[
+                ("send", &["phase"]),
+                ("reply", &["phase"]),
+                ("finish", &["phase"]),
+            ],
+            &format!(
+                "pre Send using v on M::Call::send {{ self.phase = 0 }}\n\
+                 post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
+                 delay M::Call::send ~ discrete {{ 2 ms: 1 }};\n\
+                 pre Reply using v on M::Call::reply {{ self.phase = 1 }}\n\
+                 post Replied using v on M::Call::reply {{ self.phase = 2 }}\n\
+                 delay M::Call::reply ~ discrete {{ 0 ms: 1 }};\n\
+                 pre Finish using v on M::Call::finish {{ self.phase >= 1 }}\n\
+                 post Finished using v on M::Call::finish {{ self.phase = 2 }}\n\
+                 delay M::Call::finish ~ discrete {{ 0 ms: 1 }};\n\
+                 {COSTS}reward cost on M::Call::finish = 1;\n\
+                 workload Even on M {{ weight Call::send = 1; weight Call::reply = 1; \\
+                 weight Call::finish = 1; }}\n\
+                 probabilistic Probe using ev on M over (c: M::Call) \\
+                 under every scheduler on origin with alpha 0.4, beta 0.4, \\
+                 indifference 0.05 {{ mean of (fraction holds(c.phase = 1) \\
+                 over [0, 5 ms] weighted by cost) <= 0.58 }}\n"
+            ),
+        );
+
+        let mut limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
+        limits.model.limits.max_states = 64;
+        let record = analyze(fsl_analyze::analyze::exact_probabilistic_item(
+            fsl_foundation::RequestIndex::new(0),
+            request_with(&world, limits),
+        ));
+        assert!(
+            matches!(
+                record.terminal().map(|terminal| terminal.value()),
+                Some(&TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::ExactProbMaxStates,
+                    value: 64,
+                    required: None,
+                }))
+            ),
+            "the product stops at the configured state count: {record:#?}"
+        );
+        let item = record
+            .outcome_item(&world.package)
+            .expect("a terminal outcome item")
+            .expect("the outcome item spells");
+        let wire = serde_json::to_value(item).expect("the outcome serializes");
+        assert_eq!(wire["cause"]["limit"], "max_states", "{wire:#?}");
+        assert_eq!(wire["cause"]["value"], 64, "{wire:#?}");
+        assert_eq!(
+            wire["cause"]["setting"], "exact_prob.max_states",
+            "{wire:#?}"
+        );
+    }
+
     /// TC-709 step 9: each FR-204-AC-27 claim's sampled estimate (step 5's
     /// method and seed) equals its exact value; every run is deterministic.
     #[trace("TC-709", "FR-204-AC-27")]

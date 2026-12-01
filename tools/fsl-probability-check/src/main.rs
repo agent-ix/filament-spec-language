@@ -24,7 +24,7 @@ use fsl_replay::{
 };
 use fsl_semantics::check::{Bound, ProbForm};
 use fsl_semantics::model::intake::package_input;
-use fsl_semantics::model::observation::DocumentRef;
+use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -577,22 +577,44 @@ struct SourceFailure {
 }
 
 #[implements("FR-201-AC-86")]
+#[implements("FR-201-AC-90")]
 fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
     use fsl_replay::ExactProbabilityGraphError as Graph;
     use ProbabilityDocumentError as Document;
     let status = match &error {
+        ProbabilitySourceError::Document(Document::Subject(failure)) => match failure.as_ref() {
+            AdmissionFailure::Refused(_) => "refused",
+            AdmissionFailure::Incomplete(_) | AdmissionFailure::Fault(_) => "stopped",
+        },
         // FR-201 "Instancing outcomes": refusals of the entry, not stops.
         ProbabilitySourceError::Document(Document::Graph(
             Graph::RequiresBound | Graph::ConflictingIdentity,
         )) => "refused",
-        ProbabilitySourceError::Document(Document::Build(issue))
-            if matches!(
-                issue.as_ref(),
-                fsl_replay::ExactProbBuildIssue::NotMarkov(_)
-                    | fsl_replay::ExactProbBuildIssue::Unsupported(_)
-            ) =>
+        ProbabilitySourceError::Document(
+            Document::Build(issue) | Document::BuildOutput { issue, .. },
+        ) if matches!(
+            issue.as_ref(),
+            fsl_replay::ExactProbBuildIssue::NotMarkov(_)
+                | fsl_replay::ExactProbBuildIssue::Unsupported(_)
+        ) =>
         {
             "unsupported"
+        }
+        ProbabilitySourceError::Document(Document::ReferenceOutput(error)) => {
+            match fsl_foundation::Code::from_code(error.catalog_code().code()) {
+                Some(code) if code.is_unsupported() => "unsupported",
+                Some(code)
+                    if !code.is_incomplete()
+                        && !matches!(
+                            code,
+                            fsl_foundation::Code::RuntimeInvariant
+                                | fsl_foundation::Code::OutputFailure
+                        ) =>
+                {
+                    "refused"
+                }
+                _ => "stopped",
+            }
         }
         ProbabilitySourceError::Compile(compile)
             if matches!(
@@ -643,7 +665,8 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
             | Document::Accounting(_)
             | Document::IntegerText { .. }
             | Document::Graph(_)
-            | Document::Build(_),
+            | Document::Build(_)
+            | Document::BuildOutput { .. },
         )
         | ProbabilitySourceError::ProvisionLimit { .. }
         | ProbabilitySourceError::Compile(_)
@@ -778,6 +801,100 @@ mod tests {
     use filament_exact::Integer;
     use fsl_replay::{ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus};
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-201-AC-86")]
+    fn reference_output_failures_keep_the_original_boundary_classification() {
+        use fsl_replay::{
+            ReferenceCodecError, ReferenceFailure, ReferenceHelper, ReferenceOutputError,
+        };
+        for (error, status, reason) in [
+            (
+                ReferenceOutputError::Codec(ReferenceCodecError::HelperUnavailable {
+                    helper: ReferenceHelper::RationalConstruction,
+                    tracking: "QSL-3916",
+                    pointer: "/certificate/rate".to_owned(),
+                }),
+                "unsupported",
+                "QSL-3916",
+            ),
+            (
+                ReferenceOutputError::Codec(ReferenceCodecError::Refused {
+                    reason: ReferenceFailure::MalformedWire,
+                    pointer: "/certificate/receiver".to_owned(),
+                }),
+                "refused",
+                "/certificate/receiver",
+            ),
+            (
+                ReferenceOutputError::BudgetUnavailable,
+                "stopped",
+                "invocation native-join ledger",
+            ),
+        ] {
+            let value = source_failure(ProbabilitySourceError::Document(
+                ProbabilityDocumentError::ReferenceOutput(Box::new(error)),
+            ))
+            .unwrap();
+            assert_eq!(value["status"], status, "{value}");
+            assert!(
+                value["reason"].as_str().unwrap().contains(reason),
+                "{value}"
+            );
+            assert!(value["limit"].is_null());
+            assert!(value.get("at").is_none());
+        }
+    }
+
+    #[trace("FR-201-AC-90")]
+    #[test]
+    fn original_subject_admission_preserves_native_outcomes() {
+        use filament_semantic_value::catalog::{CatalogCode, InternalFault};
+        use fsl_semantics::model::observation::{AdmissionRecord, PathStep};
+
+        let record = |code, cause| AdmissionRecord {
+            catalog: CatalogCode::new(code, cause),
+            fields: BTreeMap::from([("document", "snapshot.native".to_owned())]),
+            path: vec![PathStep::Field("samples".to_owned()), PathStep::Index(2)],
+            kernel: None,
+        };
+        for (failure, status) in [
+            (
+                AdmissionFailure::Refused(Box::new(record(
+                    "invalid_runtime_input",
+                    "invalid-value",
+                ))),
+                "refused",
+            ),
+            (
+                AdmissionFailure::Incomplete(Box::new(record(
+                    "incomplete_population",
+                    "incomplete-scope",
+                ))),
+                "stopped",
+            ),
+            (
+                AdmissionFailure::Fault(InternalFault::new(
+                    "observation-admission",
+                    "missing-authority",
+                )),
+                "stopped",
+            ),
+        ] {
+            let error = ProbabilitySourceError::Document(ProbabilityDocumentError::Subject(
+                Box::new(failure),
+            ));
+            let reason = error.to_string();
+            let output = source_failure(error).expect("native admission diagnostics serialize");
+            assert_eq!(output["status"], status, "{output}");
+            assert_eq!(
+                output["reason"], reason,
+                "the original diagnostic is retained"
+            );
+            assert!(output["limit"].is_null(), "{output}");
+            assert!(output.get("at").is_none(), "{output}");
+        }
+    }
 
     fn locus(member: &str) -> ProbabilityDocumentWireLocus {
         ProbabilityDocumentWireLocus {

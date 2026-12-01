@@ -196,6 +196,179 @@ pub enum ProofBasis {
     },
 }
 
+impl ProofBasis {
+    /// Construct the exact basis from the checker's accepted native values and
+    /// original covered binding/instance rows. Rejected checks yield no basis.
+    #[implements("FR-203-AC-8", "FR-125-AC-9")]
+    pub fn from_exact_probability(
+        check: &crate::ExactProbabilityCertificateCheck,
+        extremum: Option<Extremum>,
+        binding: Option<ObjectReference>,
+    ) -> Option<Self> {
+        if matches!(
+            check,
+            crate::ExactProbabilityCertificateCheck::AcceptedVacuous(_)
+                | crate::ExactProbabilityCertificateCheck::AcceptedInfinite(_)
+        ) {
+            return Some(Self::Exhaustive);
+        }
+        let crate::ExactProbabilityCertificateCheck::Accepted(accepted) = check else {
+            return None;
+        };
+        let value = ExactRational::new(accepted.value().clone());
+        let entries = match accepted.initial_values() {
+            Some(coverage) => {
+                if coverage.is_empty()
+                    || coverage.first().map(|(initial, _)| *initial) != Some(0)
+                    || coverage
+                        .windows(2)
+                        .any(|pair| pair[1].0 != pair[0].0 && pair[1].0 != pair[0].0 + 1)
+                {
+                    return None;
+                }
+                let entries = coverage
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(position, (initial, value))| {
+                        value.as_ref().map(|value| ExactEntry {
+                            initial: *initial,
+                            binding: accepted
+                                .initial_bindings()
+                                .and_then(|bindings| bindings.get(position))
+                                .cloned()
+                                .flatten(),
+                            instance: accepted
+                                .initial_instances()
+                                .and_then(|instances| instances.get(position))
+                                .cloned()
+                                .flatten(),
+                            value: ExactOrBounds::Exact {
+                                value: ExactRational::new(value.clone()),
+                            },
+                            extremum,
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                if entries.is_empty() {
+                    return None;
+                }
+                entries
+            }
+            None => vec![ExactEntry {
+                initial: 0,
+                binding,
+                instance: None,
+                value: ExactOrBounds::Exact {
+                    value: value.clone(),
+                },
+                extremum,
+            }],
+        };
+        if !accepted.initial_entries_match(&entries) {
+            return None;
+        }
+        Some(Self::ExactValue {
+            value,
+            entries,
+            reductions: Vec::new(),
+        })
+    }
+
+    /// Construct a complete interval from accepted opposite-side documents.
+    #[implements("FR-1042-AC-11", "FR-125-AC-9")]
+    pub fn from_probability_bounds(
+        claim: &crate::ExactProbabilityCertificateCheck,
+        counterpart: &crate::ExactProbabilityCertificateCheck,
+        method: BoundsMethod,
+        extremum: Option<Extremum>,
+        binding: Option<ObjectReference>,
+    ) -> Option<Self> {
+        use crate::{ExactProbabilityCertificateCheck::Accepted, SubsystemBoundKind};
+        let (Accepted(claim), Accepted(counterpart)) = (claim, counterpart) else {
+            return None;
+        };
+        if claim.initial_values().is_some() || counterpart.initial_values().is_some() {
+            return None;
+        }
+        let (lower, upper) = match (claim.bound()?, counterpart.bound()?) {
+            (SubsystemBoundKind::Lower, SubsystemBoundKind::Upper) => (claim, counterpart),
+            (SubsystemBoundKind::Upper, SubsystemBoundKind::Lower) => (counterpart, claim),
+            _ => return None,
+        };
+        let side_kind = match claim.side() {
+            crate::ProbabilityBoundSide::AtLeast => SubsystemBoundKind::Lower,
+            crate::ProbabilityBoundSide::AtMost => SubsystemBoundKind::Upper,
+        };
+        if claim.bound()? != side_kind || lower.value() > upper.value() {
+            return None;
+        }
+        let (lower_value, upper_value) = (
+            ExactRational::new(lower.value().clone()),
+            ExactBound::Finite(ExactRational::new(upper.value().clone())),
+        );
+        Some(Self::ValueBounds {
+            lower: lower_value.clone(),
+            upper: upper_value.clone(),
+            method,
+            exploration: BoundsExploration::Complete,
+            entries: vec![ExactEntry {
+                initial: 0,
+                binding,
+                instance: None,
+                value: ExactOrBounds::Bounds {
+                    lower: lower_value,
+                    upper: upper_value,
+                },
+                extremum,
+            }],
+            reductions: Vec::new(),
+        })
+    }
+
+    /// Construct a partial interval from an accepted lower document and the
+    /// objective's original least upper bound.
+    #[implements("FR-1042-AC-11", "FR-125-AC-9")]
+    pub fn from_partial_probability_bounds(
+        claim: &crate::ExactProbabilityCertificateCheck,
+        upper: ExactBound,
+        method: BoundsMethod,
+        extremum: Option<Extremum>,
+        binding: Option<ObjectReference>,
+    ) -> Option<Self> {
+        use crate::{ExactProbabilityCertificateCheck::Accepted, SubsystemBoundKind};
+        let Accepted(claim) = claim else {
+            return None;
+        };
+        if claim.bound()? != SubsystemBoundKind::Lower {
+            return None;
+        }
+        if let ExactBound::Finite(upper) = &upper {
+            if claim.value() > upper.value() {
+                return None;
+            }
+        }
+        let lower = ExactRational::new(claim.value().clone());
+        let entry_upper = upper.clone();
+        Some(Self::ValueBounds {
+            lower: lower.clone(),
+            upper,
+            method,
+            exploration: BoundsExploration::Partial,
+            entries: vec![ExactEntry {
+                initial: 0,
+                binding,
+                instance: None,
+                value: ExactOrBounds::Bounds {
+                    lower,
+                    upper: entry_upper,
+                },
+                extremum,
+            }],
+            reductions: Vec::new(),
+        })
+    }
+}
+
 /// The extremum an exact probabilistic item computes over scheduler choices.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -773,6 +946,14 @@ pub enum UnavailabilityCause {
         /// The reason.
         reason: crate::contract_check::ContractCheckUnsupported,
     },
+    /// FSpec FR-485-AC-20: an operation-contract item reads the populations
+    /// of a second model, which the state record does not carry.
+    ContractCrossModelState {
+        /// The claim form.
+        form: crate::contract_check::ContractForm,
+        /// The context model's name, then every other model's.
+        models: Vec<String>,
+    },
     /// ADR-036 PA-21 (FSL FR-575): a protocol analysis met a construct
     /// outside the `bounded-static` profile, spelled by its slug.
     ProtocolAnalysis(crate::protocol_analysis::UnsupportedCause),
@@ -869,7 +1050,9 @@ impl UnavailabilityCause {
             Self::ZeroDelayCycle { .. } => "zero-delay-cycle",
             Self::TimedFormShape { .. } => "timed-form-shape",
             Self::PunctualInterval { .. } => "punctual-interval",
-            Self::ValueCheck { .. } | Self::ContractCheck { .. } => {
+            Self::ValueCheck { .. }
+            | Self::ContractCheck { .. }
+            | Self::ContractCrossModelState { .. } => {
                 NegotiationOutcome::UnsupportedRequestedCapability
                     .code()
                     .cause()
@@ -905,6 +1088,7 @@ impl UnavailabilityCause {
             | Self::StatisticalRequest(_)
             | Self::ValueCheck { .. }
             | Self::ContractCheck { .. }
+            | Self::ContractCrossModelState { .. }
             | Self::ProtocolAnalysis(_) => Some("unsupported_projection"),
         }
     }
@@ -1671,7 +1855,7 @@ impl TerminalValue {
 /// (ADR-013 O-24), and a consumer joins on the index, never on text.
 ///
 /// filament:canonical
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct TerminalRecord {
     request_index: RequestIndex,
     /// The producing backend, present when this record was settled from a
@@ -1706,9 +1890,85 @@ pub struct TerminalRecord {
     /// The `detail` of `diagnostic` for a record an engine settled, naming
     /// what the refusal concerns (a replayed trace step's position).
     diagnostic_detail: Option<serde_json::Map<String, serde_json::Value>>,
+    /// Backend spelling retained while the actual reference runtime was live.
+    /// The original native cause remains in `value` for settlement and replay.
+    backend_transition: Option<crate::ReferenceOutput>,
+    backend_verdict: Option<crate::ReferenceOutput>,
+    backend_basis: Option<crate::ReferenceOutput>,
 }
 
+impl PartialEq for TerminalRecord {
+    fn eq(&self, other: &Self) -> bool {
+        self.request_index == other.request_index
+            && self.backend == other.backend
+            && self.value == other.value
+            && self.cross_check == other.cross_check
+            && self.replay == other.replay
+            && self.protocol_analysis_key == other.protocol_analysis_key
+            && self.protocol_analysis_root == other.protocol_analysis_root
+            && self.diagnostic == other.diagnostic
+            && self.exact_certificate == other.exact_certificate
+            && self.exact_certificate_document == other.exact_certificate_document
+            && self.exact_counterpart_document == other.exact_counterpart_document
+            && self.disposition_detail == other.disposition_detail
+            && self.disposed == other.disposed
+            && self.diagnostic_detail == other.diagnostic_detail
+    }
+}
+
+impl Eq for TerminalRecord {}
+
 impl TerminalRecord {
+    /// Retain the backend transition spelling of the original native cause.
+    #[must_use]
+    #[implements("FR-940-AC-61")]
+    pub fn with_backend_transition(mut self, transition: crate::ReferenceOutput) -> Self {
+        self.backend_transition = Some(transition);
+        self
+    }
+
+    /// The backend spelling prepared against the cause's actual runtime.
+    pub fn backend_transition(&self) -> Option<&crate::ReferenceOutput> {
+        self.backend_transition.as_ref()
+    }
+
+    /// Retain the complete backend verdict prepared by the original runtime.
+    #[must_use]
+    pub fn with_backend_verdict(mut self, verdict: crate::ReferenceOutput) -> Self {
+        self.backend_verdict = Some(verdict);
+        self
+    }
+
+    /// Borrow the complete backend verdict without rebuilding its references.
+    pub fn backend_verdict(&self) -> Option<&crate::ReferenceOutput> {
+        self.backend_verdict.as_ref()
+    }
+
+    /// Retain the complete basis spelling prepared against its actual runtime.
+    #[must_use]
+    #[implements("FR-940-AC-61", "FR-277-AC-14")]
+    pub fn with_backend_basis(mut self, basis: crate::ReferenceOutput) -> Self {
+        self.backend_basis = Some(basis);
+        self
+    }
+
+    /// Borrow the backend basis without changing the native proof value.
+    pub fn backend_basis(&self) -> Option<&crate::ReferenceOutput> {
+        self.backend_basis.as_ref()
+    }
+
+    /// Preserve a backend output refusal's existing catalog diagnostic and
+    /// member pointer beside the settlement that classified its typed cause.
+    #[must_use]
+    pub fn with_reference_output_error(mut self, error: &crate::ReferenceOutputError) -> Self {
+        self.diagnostic = Some(error.catalog_code());
+        self.diagnostic_detail = Some(serde_json::Map::from_iter([(
+            "pointer".to_owned(),
+            serde_json::Value::String(error.pointer().to_owned()),
+        )]));
+        self
+    }
+
     /// Build a refuted terminal record from a replay result that reproduced
     /// a violation.  The backend identity is required evidence for the
     /// producing provider; a replay that did not settle `violation` is
@@ -1791,6 +2051,9 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: false,
             cross_check: None,
             warnings: Vec::new(),
@@ -1883,67 +2146,12 @@ impl TerminalRecord {
         else {
             return None;
         };
-        let value = ExactRational::new(accepted.value().clone());
-        let entries = match accepted.initial_values() {
-            Some(coverage) => {
-                if coverage.is_empty()
-                    || coverage.first().map(|(initial, _)| *initial) != Some(0)
-                    || coverage
-                        .windows(2)
-                        .any(|pair| pair[1].0 != pair[0].0 && pair[1].0 != pair[0].0 + 1)
-                {
-                    return None;
-                }
-                let entries = coverage
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(position, (initial, value))| {
-                        value.as_ref().map(|value| ExactEntry {
-                            initial: *initial,
-                            binding: accepted
-                                .initial_bindings()
-                                .and_then(|bindings| bindings.get(position))
-                                .cloned()
-                                .flatten(),
-                            instance: accepted
-                                .initial_instances()
-                                .and_then(|instances| instances.get(position))
-                                .cloned()
-                                .flatten(),
-                            value: ExactOrBounds::Exact {
-                                value: ExactRational::new(value.clone()),
-                            },
-                            extremum,
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                if entries.is_empty() {
-                    return None;
-                }
-                entries
-            }
-            None => vec![ExactEntry {
-                initial: 0,
-                binding,
-                instance: None,
-                value: ExactOrBounds::Exact {
-                    value: value.clone(),
-                },
-                extremum,
-            }],
-        };
-        if !accepted.initial_entries_match(&entries) {
-            return None;
-        }
+        let basis = ProofBasis::from_exact_probability(check, extremum, binding)?;
         let mut record = Self::with_backend(
             request_index,
             backend,
             TerminalValue::Proved {
-                basis: ProofBasis::ExactValue {
-                    value: value.clone(),
-                    entries,
-                    reductions: Vec::new(),
-                },
+                basis,
                 certification: Certification::Certified,
             },
         );
@@ -1968,50 +2176,20 @@ impl TerminalRecord {
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
     ) -> Option<Self> {
-        use crate::{ExactProbabilityCertificateCheck::Accepted, SubsystemBoundKind};
-        let (Accepted(claim), Accepted(counterpart)) = (claim, counterpart) else {
+        let basis =
+            ProofBasis::from_probability_bounds(claim, counterpart, method, extremum, binding)?;
+        let (
+            crate::ExactProbabilityCertificateCheck::Accepted(claim),
+            crate::ExactProbabilityCertificateCheck::Accepted(counterpart),
+        ) = (claim, counterpart)
+        else {
             return None;
         };
-        if claim.initial_values().is_some() || counterpart.initial_values().is_some() {
-            return None;
-        }
-        let (lower, upper) = match (claim.bound()?, counterpart.bound()?) {
-            (SubsystemBoundKind::Lower, SubsystemBoundKind::Upper) => (claim, counterpart),
-            (SubsystemBoundKind::Upper, SubsystemBoundKind::Lower) => (counterpart, claim),
-            _ => return None,
-        };
-        let side_kind = match claim.side() {
-            crate::ProbabilityBoundSide::AtLeast => SubsystemBoundKind::Lower,
-            crate::ProbabilityBoundSide::AtMost => SubsystemBoundKind::Upper,
-        };
-        if claim.bound()? != side_kind || lower.value() > upper.value() {
-            return None;
-        }
-        let (lower_value, upper_value) = (
-            ExactRational::new(lower.value().clone()),
-            ExactBound::Finite(ExactRational::new(upper.value().clone())),
-        );
         let mut record = Self::with_backend(
             request_index,
             backend,
             TerminalValue::Proved {
-                basis: ProofBasis::ValueBounds {
-                    lower: lower_value.clone(),
-                    upper: upper_value.clone(),
-                    method,
-                    exploration: BoundsExploration::Complete,
-                    entries: vec![ExactEntry {
-                        initial: 0,
-                        binding,
-                        instance: None,
-                        value: ExactOrBounds::Bounds {
-                            lower: lower_value,
-                            upper: upper_value,
-                        },
-                        extremum,
-                    }],
-                    reductions: Vec::new(),
-                },
+                basis,
                 certification: Certification::Certified,
             },
         );
@@ -2031,41 +2209,16 @@ impl TerminalRecord {
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
     ) -> Option<Self> {
-        use crate::{ExactProbabilityCertificateCheck::Accepted, SubsystemBoundKind};
-        let Accepted(claim) = claim else {
+        let basis =
+            ProofBasis::from_partial_probability_bounds(claim, upper, method, extremum, binding)?;
+        let crate::ExactProbabilityCertificateCheck::Accepted(claim) = claim else {
             return None;
         };
-        if claim.bound()? != SubsystemBoundKind::Lower {
-            return None;
-        }
-        if let ExactBound::Finite(upper) = &upper {
-            if claim.value() > upper.value() {
-                return None;
-            }
-        }
-        let lower = ExactRational::new(claim.value().clone());
-        let entry_upper = upper.clone();
         let mut record = Self::with_backend(
             request_index,
             backend,
             TerminalValue::Proved {
-                basis: ProofBasis::ValueBounds {
-                    lower: lower.clone(),
-                    upper,
-                    method,
-                    exploration: BoundsExploration::Partial,
-                    entries: vec![ExactEntry {
-                        initial: 0,
-                        binding,
-                        instance: None,
-                        value: ExactOrBounds::Bounds {
-                            lower,
-                            upper: entry_upper,
-                        },
-                        extremum,
-                    }],
-                    reductions: Vec::new(),
-                },
+                basis,
                 certification: Certification::Certified,
             },
         );
@@ -2268,6 +2421,9 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: true,
             cross_check: None,
             warnings: Vec::new(),
@@ -2318,6 +2474,9 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: Some(detail),
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: true,
             cross_check: None,
             warnings: Vec::new(),
@@ -2349,10 +2508,36 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: Some(detail),
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: true,
             cross_check: None,
             warnings: Vec::new(),
         }
+    }
+
+    /// Settle an item whose output needs an unavailable package graph.
+    /// The original stop code determines its category; the diagnostic keeps
+    /// the stop's typed cause and detail without retaining unavailable ids.
+    #[implements("FR-621-AC-30")]
+    pub fn disposition_unavailable_graph(
+        request_index: RequestIndex,
+        code: Code,
+        diagnostic: CatalogCode,
+        detail: serde_json::Map<String, serde_json::Value>,
+    ) -> Self {
+        let mut record = Self::disposition_invalid_request(request_index, diagnostic, detail);
+        record.value = match code.category() {
+            Category::Incomplete => TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
+            Category::Unsupported => TerminalValue::Unsupported(UnavailabilityCause::Disposition),
+            Category::InternalFailure => TerminalValue::Failed,
+            _ => TerminalValue::Declined {
+                cause: ProofRefusalCause::InvalidInput,
+                code: DeclineCode::Fsl(code),
+            },
+        };
+        record
     }
 
     /// Build a failed record settled before an engine ran, with no producing
@@ -2371,6 +2556,9 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: true,
             cross_check: None,
             warnings: Vec::new(),
@@ -2550,6 +2738,9 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: Some(detail),
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: false,
             cross_check: None,
             warnings: Vec::new(),
@@ -2581,6 +2772,9 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: Some(detail),
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: false,
             cross_check: None,
             warnings: Vec::new(),
@@ -2610,6 +2804,9 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: Some(detail),
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: true,
             cross_check: None,
             warnings: Vec::new(),
@@ -2652,6 +2849,9 @@ impl TerminalRecord {
             },
             disposition_detail: disposed.then(serde_json::Map::new),
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed,
             cross_check: None,
             warnings: Vec::new(),
@@ -2688,6 +2888,9 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: false,
             cross_check: None,
             warnings: Vec::new(),
@@ -3130,6 +3333,41 @@ mod tests {
     use filament_contract_model::std001_code;
     use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
     use ix_trace_rs::trace;
+
+    #[trace("FR-621-AC-30")]
+    #[test]
+    fn an_unavailable_graph_disposition_retains_the_stop_category_and_cause() {
+        for (code, cause, expected) in [
+            (
+                Code::MissingDeclaration,
+                "missing-selection",
+                Category::Refusal,
+            ),
+            (
+                Code::StageLimitExceeded,
+                "output-bytes-exceeded",
+                Category::Incomplete,
+            ),
+            (
+                Code::UnsupportedConstruct,
+                "not-yet-implemented",
+                Category::Unsupported,
+            ),
+        ] {
+            let diagnostic = CatalogCode::new(code.as_str(), cause);
+            let record = TerminalRecord::disposition_unavailable_graph(
+                RequestIndex::new(3),
+                code,
+                diagnostic,
+                serde_json::Map::new(),
+            );
+            assert_eq!(record.value().category(), expected);
+            assert_eq!(record.request_index(), RequestIndex::new(3));
+            assert_eq!(record.diagnostic(), Some(diagnostic));
+            assert!(record.settled_by_disposition());
+            assert!(record.backend().is_none());
+        }
+    }
 
     fn source(items: Vec<TerminalRecord>) -> BackendProviderSource {
         BackendProviderSource {

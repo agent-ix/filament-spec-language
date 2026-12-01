@@ -95,6 +95,7 @@
 //! read and never trusts a certificate's automaton (ADR-018 LA-5).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::{
@@ -103,6 +104,10 @@ use filament_checked::model::temporal::{
 };
 use filament_exact::{Integer, NonZeroInteger, Rational};
 use filament_semantic_value::bound::TimedInterval;
+use fsl_foundation::walk::{
+    debug_tree, drop_children, fold, DebugField, DebugNode, Entered, Flow, Fold, Kids,
+};
+use ix_trace_rs::implements;
 
 use crate::automaton::error::AutomatonError;
 use crate::automaton::letter::{Atom, Letter};
@@ -141,7 +146,9 @@ enum Node {
 }
 
 /// A past-only formula, read deterministically from the history.
-#[derive(Clone, Debug)]
+///
+/// Its nesting follows the source formula's, so `Drop` and `Debug` walk it
+/// from a heap stack.
 enum PastExpr {
     Const(bool),
     Lit(usize),
@@ -149,6 +156,48 @@ enum PastExpr {
     Not(Box<PastExpr>),
     And(Box<PastExpr>, Box<PastExpr>),
     Or(Box<PastExpr>, Box<PastExpr>),
+}
+
+impl PastExpr {
+    /// Move the expression out of `slot`, leaving a constant behind.
+    fn take(slot: &mut Self) -> Self {
+        std::mem::replace(slot, Self::Const(false))
+    }
+}
+
+impl Drop for PastExpr {
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        drop_children(self, |expr, out| match expr {
+            Self::Const(_) | Self::Lit(_) | Self::Tracker(_) => {}
+            Self::Not(inner) => out.push(Self::take(inner)),
+            Self::And(left, right) | Self::Or(left, right) => {
+                out.push(Self::take(left));
+                out.push(Self::take(right));
+            }
+        });
+    }
+}
+
+/// The derived form, `Not(And(Lit(0), Const(true)))`, written from a heap
+/// stack.
+impl fmt::Debug for PastExpr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        debug_tree(f, self, |expr| match expr {
+            Self::Const(value) => DebugNode::tuple("Const", [DebugField::Value(value)]),
+            Self::Lit(atom) => DebugNode::tuple("Lit", [DebugField::Value(atom)]),
+            Self::Tracker(at) => DebugNode::tuple("Tracker", [DebugField::Value(at)]),
+            Self::Not(inner) => DebugNode::tuple("Not", [DebugField::Node(&**inner)]),
+            Self::And(left, right) => DebugNode::tuple(
+                "And",
+                [DebugField::Node(&**left), DebugField::Node(&**right)],
+            ),
+            Self::Or(left, right) => DebugNode::tuple(
+                "Or",
+                [DebugField::Node(&**left), DebugField::Node(&**right)],
+            ),
+        })
+    }
 }
 
 /// How an operator's pending instances, or a tracker's witnesses, are kept.
@@ -162,7 +211,7 @@ enum Shape {
 }
 
 /// `guard since_I witness`.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct Tracker {
     guard: PastExpr,
     witness: PastExpr,
@@ -289,247 +338,27 @@ impl Lowering<'_> {
         many: bool,
         deep: bool,
     ) -> Result<usize, AutomatonError> {
-        let form = self.form(id)?.clone();
-        Ok(match form {
-            FormulaNode::Constant(value) => self.add(Node::Const(value == positive)),
-            FormulaNode::Holds => {
-                let atom = self.atom(id)?;
-                self.add(Node::Lit { atom, positive })
-            }
-            FormulaNode::Aggregate => {
-                return Err(AutomatonError::Invariant {
-                    invariant: "timed-claim-no-aggregate",
-                })
-            }
-            FormulaNode::Not(inner) => self.lower(inner, !positive, many, deep)?,
-            FormulaNode::And(left, right) => {
-                let (left, right) = (
-                    self.lower(left, positive, many, deep)?,
-                    self.lower(right, positive, many, deep)?,
-                );
-                self.add(if positive {
-                    Node::And(left, right)
-                } else {
-                    Node::Or(left, right)
-                })
-            }
-            FormulaNode::Or(left, right) => {
-                let (left, right) = (
-                    self.lower(left, positive, many, deep)?,
-                    self.lower(right, positive, many, deep)?,
-                );
-                self.add(if positive {
-                    Node::Or(left, right)
-                } else {
-                    Node::And(left, right)
-                })
-            }
-            FormulaNode::Implies(left, right) => {
-                let (left, right) = (
-                    self.lower(left, !positive, many, deep)?,
-                    self.lower(right, positive, many, deep)?,
-                );
-                self.add(if positive {
-                    Node::Or(left, right)
-                } else {
-                    Node::And(left, right)
-                })
-            }
-            FormulaNode::Unary {
-                operator,
-                interval,
-                operand,
-            } => {
-                let window = window(interval.as_ref())?;
-                match operator {
-                    UnaryTemporal::Eventually | UnaryTemporal::Always => {
-                        // `eventually` is `true until`; `always` is
-                        // `false release`; negation swaps them.
-                        let eventually = (operator == UnaryTemporal::Eventually) == positive;
-                        let shape = future_shape(window.as_ref(), many, eventually)?;
-                        // An `until`'s right operand is read once per
-                        // instance; a `release`'s at many positions.
-                        let operand = self.lower(operand, positive, many || !eventually, true)?;
-                        let left = self.add(Node::Const(eventually));
-                        self.add_temporal(
-                            if eventually {
-                                Node::Until {
-                                    left,
-                                    right: operand,
-                                    window,
-                                }
-                            } else {
-                                Node::Release {
-                                    left,
-                                    right: operand,
-                                    window,
-                                }
-                            },
-                            shape,
-                        )
-                    }
-                    UnaryTemporal::Once | UnaryTemporal::Historically => {
-                        let witness = self.past(operand, deep)?;
-                        // `once φ` is `true since φ`; `historically φ` is
-                        // `not (true since not φ)`.
-                        let tracker = if operator == UnaryTemporal::Once {
-                            self.tracker(PastExpr::Const(true), witness, window, deep)?
-                        } else {
-                            self.tracker(
-                                PastExpr::Const(true),
-                                PastExpr::Not(Box::new(witness)),
-                                window,
-                                deep,
-                            )?
-                        };
-                        let value = (operator == UnaryTemporal::Once) == positive;
-                        self.add(Node::Past {
-                            tracker,
-                            positive: value,
-                        })
-                    }
-                }
-            }
-            FormulaNode::Binary {
-                operator,
-                interval,
-                left,
-                right,
-            } => {
-                let window = window(interval.as_ref())?;
-                match operator {
-                    BinaryTemporal::Until | BinaryTemporal::Release => {
-                        let until = (operator == BinaryTemporal::Until) == positive;
-                        let shape = future_shape(window.as_ref(), many, until)?;
-                        // An `until` reads its left operand at many
-                        // positions, a `release` its right.
-                        let (left, right) = (
-                            self.lower(left, positive, many || until, true)?,
-                            self.lower(right, positive, many || !until, true)?,
-                        );
-                        self.add_temporal(
-                            if until {
-                                Node::Until {
-                                    left,
-                                    right,
-                                    window,
-                                }
-                            } else {
-                                Node::Release {
-                                    left,
-                                    right,
-                                    window,
-                                }
-                            },
-                            shape,
-                        )
-                    }
-                    BinaryTemporal::Since | BinaryTemporal::Triggered => {
-                        let (guard, witness) = (self.past(left, deep)?, self.past(right, deep)?);
-                        // `triggered` is `not (not left since not right)`.
-                        let tracker = if operator == BinaryTemporal::Since {
-                            self.tracker(guard, witness, window, deep)?
-                        } else {
-                            self.tracker(
-                                PastExpr::Not(Box::new(guard)),
-                                PastExpr::Not(Box::new(witness)),
-                                window,
-                                deep,
-                            )?
-                        };
-                        let value = (operator == BinaryTemporal::Since) == positive;
-                        self.add(Node::Past {
-                            tracker,
-                            positive: value,
-                        })
-                    }
-                }
-            }
-        })
+        fold(
+            &mut Lower(self),
+            LowerNode {
+                id,
+                positive,
+                many,
+                deep,
+            },
+        )
     }
 
     /// A past-only formula, its inner past operators tracked first;
     /// `deep` when a future operator lies above it.
     fn past(&mut self, id: FormulaNodeId, deep: bool) -> Result<PastExpr, AutomatonError> {
-        let form = self.form(id)?.clone();
-        Ok(match form {
-            FormulaNode::Constant(value) => PastExpr::Const(value),
-            FormulaNode::Holds => PastExpr::Lit(self.atom(id)?),
-            FormulaNode::Aggregate => {
-                return Err(AutomatonError::Invariant {
-                    invariant: "timed-claim-no-aggregate",
-                })
-            }
-            FormulaNode::Not(inner) => PastExpr::Not(Box::new(self.past(inner, deep)?)),
-            FormulaNode::And(left, right) => PastExpr::And(
-                Box::new(self.past(left, deep)?),
-                Box::new(self.past(right, deep)?),
-            ),
-            FormulaNode::Or(left, right) => PastExpr::Or(
-                Box::new(self.past(left, deep)?),
-                Box::new(self.past(right, deep)?),
-            ),
-            FormulaNode::Implies(left, right) => PastExpr::Or(
-                Box::new(PastExpr::Not(Box::new(self.past(left, deep)?))),
-                Box::new(self.past(right, deep)?),
-            ),
-            FormulaNode::Unary {
-                operator,
-                interval,
-                operand,
-            } => {
-                let window = window(interval.as_ref())?;
-                match operator {
-                    UnaryTemporal::Once | UnaryTemporal::Historically => {
-                        let witness = self.past(operand, deep)?;
-                        if operator == UnaryTemporal::Once {
-                            PastExpr::Tracker(self.tracker(
-                                PastExpr::Const(true),
-                                witness,
-                                window,
-                                deep,
-                            )?)
-                        } else {
-                            PastExpr::Not(Box::new(PastExpr::Tracker(self.tracker(
-                                PastExpr::Const(true),
-                                PastExpr::Not(Box::new(witness)),
-                                window,
-                                deep,
-                            )?)))
-                        }
-                    }
-                    UnaryTemporal::Eventually | UnaryTemporal::Always => {
-                        return Err(AutomatonError::PastOverFuture)
-                    }
-                }
-            }
-            FormulaNode::Binary {
-                operator,
-                interval,
-                left,
-                right,
-            } => {
-                let window = window(interval.as_ref())?;
-                match operator {
-                    BinaryTemporal::Since | BinaryTemporal::Triggered => {
-                        let (guard, witness) = (self.past(left, deep)?, self.past(right, deep)?);
-                        if operator == BinaryTemporal::Since {
-                            PastExpr::Tracker(self.tracker(guard, witness, window, deep)?)
-                        } else {
-                            PastExpr::Not(Box::new(PastExpr::Tracker(self.tracker(
-                                PastExpr::Not(Box::new(guard)),
-                                PastExpr::Not(Box::new(witness)),
-                                window,
-                                deep,
-                            )?)))
-                        }
-                    }
-                    BinaryTemporal::Until | BinaryTemporal::Release => {
-                        return Err(AutomatonError::PastOverFuture)
-                    }
-                }
-            }
-        })
+        fold(
+            &mut Past {
+                lowering: self,
+                deep,
+            },
+            id,
+        )
     }
 
     /// A tracker of `guard since_I witness`; `deep` when a future operator
@@ -559,6 +388,402 @@ impl Lowering<'_> {
             clock: None,
         });
         Ok(self.trackers.len() - 1)
+    }
+}
+
+/// A formula node to lower, with the attributes its parent gives it.
+#[derive(Clone, Copy)]
+struct LowerNode {
+    id: FormulaNodeId,
+    positive: bool,
+    many: bool,
+    deep: bool,
+}
+
+/// What a lowered node does once its operands are lowered.
+enum LowerFrame {
+    /// `not` lowers to its operand.
+    Operand,
+    /// A conjunction (`and`) or a disjunction of the two operands.
+    Join { and: bool },
+    /// An `until` (`until`) or a `release`; a unary operator's left operand
+    /// is the constant `until`.
+    Temporal {
+        until: bool,
+        unary: bool,
+        window: Option<Box<TimedInterval>>,
+        shape: Shape,
+    },
+}
+
+/// [`Lowering::lower`] on a heap stack: each node's nodes are added after
+/// its operands', in the order the operands are lowered.
+struct Lower<'l, 'f>(&'l mut Lowering<'f>);
+
+impl Fold for Lower<'_, '_> {
+    type Node = LowerNode;
+    type Frame = LowerFrame;
+    type Out = usize;
+    type Err = AutomatonError;
+
+    fn enter(
+        &mut self,
+        node: LowerNode,
+        kids: &mut Kids<'_, '_, LowerNode>,
+    ) -> Result<Entered<LowerFrame, usize>, AutomatonError> {
+        let LowerNode {
+            id,
+            positive,
+            many,
+            deep,
+        } = node;
+        let lowering = &mut *self.0;
+        let operand = |id, positive, many, deep| LowerNode {
+            id,
+            positive,
+            many,
+            deep,
+        };
+        let form = lowering.form(id)?.clone();
+        Ok(match form {
+            FormulaNode::Constant(value) => {
+                Entered::Done(lowering.add(Node::Const(value == positive)))
+            }
+            FormulaNode::Holds => {
+                let atom = lowering.atom(id)?;
+                Entered::Done(lowering.add(Node::Lit { atom, positive }))
+            }
+            FormulaNode::Aggregate => {
+                return Err(AutomatonError::Invariant {
+                    invariant: "timed-claim-no-aggregate",
+                })
+            }
+            FormulaNode::Not(inner) => {
+                kids.push(operand(inner, !positive, many, deep));
+                Entered::Open(LowerFrame::Operand)
+            }
+            FormulaNode::And(left, right) => {
+                kids.extend([
+                    operand(left, positive, many, deep),
+                    operand(right, positive, many, deep),
+                ]);
+                Entered::Open(LowerFrame::Join { and: positive })
+            }
+            FormulaNode::Or(left, right) => {
+                kids.extend([
+                    operand(left, positive, many, deep),
+                    operand(right, positive, many, deep),
+                ]);
+                Entered::Open(LowerFrame::Join { and: !positive })
+            }
+            FormulaNode::Implies(left, right) => {
+                kids.extend([
+                    operand(left, !positive, many, deep),
+                    operand(right, positive, many, deep),
+                ]);
+                Entered::Open(LowerFrame::Join { and: !positive })
+            }
+            FormulaNode::Unary {
+                operator,
+                interval,
+                operand: inner,
+            } => {
+                let window = window(interval.as_ref())?;
+                match operator {
+                    UnaryTemporal::Eventually | UnaryTemporal::Always => {
+                        // `eventually` is `true until`; `always` is
+                        // `false release`; negation swaps them.
+                        let eventually = (operator == UnaryTemporal::Eventually) == positive;
+                        let shape = future_shape(window.as_ref(), many, eventually)?;
+                        // An `until`'s right operand is read once per
+                        // instance; a `release`'s at many positions.
+                        kids.push(operand(inner, positive, many || !eventually, true));
+                        Entered::Open(LowerFrame::Temporal {
+                            until: eventually,
+                            unary: true,
+                            window: window.map(Box::new),
+                            shape,
+                        })
+                    }
+                    UnaryTemporal::Once | UnaryTemporal::Historically => {
+                        let witness = lowering.past(inner, deep)?;
+                        // `once φ` is `true since φ`; `historically φ` is
+                        // `not (true since not φ)`.
+                        let tracker = if operator == UnaryTemporal::Once {
+                            lowering.tracker(PastExpr::Const(true), witness, window, deep)?
+                        } else {
+                            lowering.tracker(
+                                PastExpr::Const(true),
+                                PastExpr::Not(Box::new(witness)),
+                                window,
+                                deep,
+                            )?
+                        };
+                        let value = (operator == UnaryTemporal::Once) == positive;
+                        Entered::Done(lowering.add(Node::Past {
+                            tracker,
+                            positive: value,
+                        }))
+                    }
+                }
+            }
+            FormulaNode::Binary {
+                operator,
+                interval,
+                left,
+                right,
+            } => {
+                let window = window(interval.as_ref())?;
+                match operator {
+                    BinaryTemporal::Until | BinaryTemporal::Release => {
+                        let until = (operator == BinaryTemporal::Until) == positive;
+                        let shape = future_shape(window.as_ref(), many, until)?;
+                        // An `until` reads its left operand at many
+                        // positions, a `release` its right.
+                        kids.extend([
+                            operand(left, positive, many || until, true),
+                            operand(right, positive, many || !until, true),
+                        ]);
+                        Entered::Open(LowerFrame::Temporal {
+                            until,
+                            unary: false,
+                            window: window.map(Box::new),
+                            shape,
+                        })
+                    }
+                    BinaryTemporal::Since | BinaryTemporal::Triggered => {
+                        let (guard, witness) =
+                            (lowering.past(left, deep)?, lowering.past(right, deep)?);
+                        // `triggered` is `not (not left since not right)`.
+                        let tracker = if operator == BinaryTemporal::Since {
+                            lowering.tracker(guard, witness, window, deep)?
+                        } else {
+                            lowering.tracker(
+                                PastExpr::Not(Box::new(guard)),
+                                PastExpr::Not(Box::new(witness)),
+                                window,
+                                deep,
+                            )?
+                        };
+                        let value = (operator == BinaryTemporal::Since) == positive;
+                        Entered::Done(lowering.add(Node::Past {
+                            tracker,
+                            positive: value,
+                        }))
+                    }
+                }
+            }
+        })
+    }
+
+    fn exit(&mut self, frame: LowerFrame, kids: &mut [usize]) -> Result<usize, AutomatonError> {
+        let lowering = &mut *self.0;
+        let operand = |at: usize| {
+            kids.get(at).copied().ok_or(AutomatonError::Invariant {
+                invariant: "timed-claim-operand-lowered",
+            })
+        };
+        Ok(match frame {
+            LowerFrame::Operand => operand(0)?,
+            LowerFrame::Join { and } => {
+                let (left, right) = (operand(0)?, operand(1)?);
+                lowering.add(if and {
+                    Node::And(left, right)
+                } else {
+                    Node::Or(left, right)
+                })
+            }
+            LowerFrame::Temporal {
+                until,
+                unary,
+                window,
+                shape,
+            } => {
+                let window = window.map(|window| *window);
+                let (left, right) = if unary {
+                    (lowering.add(Node::Const(until)), operand(0)?)
+                } else {
+                    (operand(0)?, operand(1)?)
+                };
+                lowering.add_temporal(
+                    if until {
+                        Node::Until {
+                            left,
+                            right,
+                            window,
+                        }
+                    } else {
+                        Node::Release {
+                            left,
+                            right,
+                            window,
+                        }
+                    },
+                    shape,
+                )
+            }
+        })
+    }
+}
+
+/// What a past node builds once its operands are built.
+enum PastFrame {
+    Not,
+    And,
+    Or,
+    /// `left implies right`, read as `not left or right`.
+    Implies,
+    /// `once` (`once`) or `historically` of the operand.
+    Unary {
+        once: bool,
+        window: Option<TimedInterval>,
+    },
+    /// `since` (`since`) or `triggered` of the operands.
+    Binary {
+        since: bool,
+        window: Option<TimedInterval>,
+    },
+}
+
+/// [`Lowering::past`] on a heap stack: an inner past operator's tracker is
+/// added once its operands are built, before any tracker of an operator
+/// over it.
+struct Past<'l, 'f> {
+    lowering: &'l mut Lowering<'f>,
+    deep: bool,
+}
+
+impl Fold for Past<'_, '_> {
+    type Node = FormulaNodeId;
+    type Frame = PastFrame;
+    type Out = PastExpr;
+    type Err = AutomatonError;
+
+    fn enter(
+        &mut self,
+        id: FormulaNodeId,
+        kids: &mut Kids<'_, '_, FormulaNodeId>,
+    ) -> Result<Entered<PastFrame, PastExpr>, AutomatonError> {
+        let form = self.lowering.form(id)?.clone();
+        Ok(match form {
+            FormulaNode::Constant(value) => Entered::Done(PastExpr::Const(value)),
+            FormulaNode::Holds => Entered::Done(PastExpr::Lit(self.lowering.atom(id)?)),
+            FormulaNode::Aggregate => {
+                return Err(AutomatonError::Invariant {
+                    invariant: "timed-claim-no-aggregate",
+                })
+            }
+            FormulaNode::Not(inner) => {
+                kids.push(inner);
+                Entered::Open(PastFrame::Not)
+            }
+            FormulaNode::And(left, right) => {
+                kids.extend([left, right]);
+                Entered::Open(PastFrame::And)
+            }
+            FormulaNode::Or(left, right) => {
+                kids.extend([left, right]);
+                Entered::Open(PastFrame::Or)
+            }
+            FormulaNode::Implies(left, right) => {
+                kids.extend([left, right]);
+                Entered::Open(PastFrame::Implies)
+            }
+            FormulaNode::Unary {
+                operator,
+                interval,
+                operand,
+            } => {
+                let window = window(interval.as_ref())?;
+                match operator {
+                    UnaryTemporal::Once | UnaryTemporal::Historically => {
+                        kids.push(operand);
+                        Entered::Open(PastFrame::Unary {
+                            once: operator == UnaryTemporal::Once,
+                            window,
+                        })
+                    }
+                    UnaryTemporal::Eventually | UnaryTemporal::Always => {
+                        return Err(AutomatonError::PastOverFuture)
+                    }
+                }
+            }
+            FormulaNode::Binary {
+                operator,
+                interval,
+                left,
+                right,
+            } => {
+                let window = window(interval.as_ref())?;
+                match operator {
+                    BinaryTemporal::Since | BinaryTemporal::Triggered => {
+                        kids.extend([left, right]);
+                        Entered::Open(PastFrame::Binary {
+                            since: operator == BinaryTemporal::Since,
+                            window,
+                        })
+                    }
+                    BinaryTemporal::Until | BinaryTemporal::Release => {
+                        return Err(AutomatonError::PastOverFuture)
+                    }
+                }
+            }
+        })
+    }
+
+    fn exit(
+        &mut self,
+        frame: PastFrame,
+        kids: &mut [PastExpr],
+    ) -> Result<PastExpr, AutomatonError> {
+        let mut operand = |at: usize| {
+            kids.get_mut(at)
+                .map(PastExpr::take)
+                .ok_or(AutomatonError::Invariant {
+                    invariant: "timed-claim-operand-lowered",
+                })
+        };
+        let deep = self.deep;
+        Ok(match frame {
+            PastFrame::Not => PastExpr::Not(Box::new(operand(0)?)),
+            PastFrame::And => PastExpr::And(Box::new(operand(0)?), Box::new(operand(1)?)),
+            PastFrame::Or => PastExpr::Or(Box::new(operand(0)?), Box::new(operand(1)?)),
+            PastFrame::Implies => PastExpr::Or(
+                Box::new(PastExpr::Not(Box::new(operand(0)?))),
+                Box::new(operand(1)?),
+            ),
+            PastFrame::Unary { once, window } => {
+                let witness = operand(0)?;
+                if once {
+                    PastExpr::Tracker(self.lowering.tracker(
+                        PastExpr::Const(true),
+                        witness,
+                        window,
+                        deep,
+                    )?)
+                } else {
+                    PastExpr::Not(Box::new(PastExpr::Tracker(self.lowering.tracker(
+                        PastExpr::Const(true),
+                        PastExpr::Not(Box::new(witness)),
+                        window,
+                        deep,
+                    )?)))
+                }
+            }
+            PastFrame::Binary { since, window } => {
+                let (guard, witness) = (operand(0)?, operand(1)?);
+                if since {
+                    PastExpr::Tracker(self.lowering.tracker(guard, witness, window, deep)?)
+                } else {
+                    PastExpr::Not(Box::new(PastExpr::Tracker(self.lowering.tracker(
+                        PastExpr::Not(Box::new(guard)),
+                        PastExpr::Not(Box::new(witness)),
+                        window,
+                        deep,
+                    )?)))
+                }
+            }
+        })
     }
 }
 
@@ -1837,21 +2062,79 @@ fn satisfiable(guard: &[PlaceConstraint]) -> bool {
 }
 
 /// A past formula's value at the position, the trackers before it valued.
+///
+/// `and` and `or` short-circuit: an operand the left one decides is not
+/// read, so a fault in it is not raised.
 fn past_value(expr: &PastExpr, letter: Letter, values: &[bool]) -> Result<bool, AutomatonError> {
-    Ok(match expr {
-        PastExpr::Const(value) => *value,
-        PastExpr::Lit(atom) => letter.holds(Atom::new(*atom)?),
-        PastExpr::Tracker(at) => *values.get(*at).ok_or(AutomatonError::Invariant {
-            invariant: "timed-claim-inner-tracker-first",
-        })?,
-        PastExpr::Not(inner) => !past_value(inner, letter, values)?,
-        PastExpr::And(left, right) => {
-            past_value(left, letter, values)? && past_value(right, letter, values)?
-        }
-        PastExpr::Or(left, right) => {
-            past_value(left, letter, values)? || past_value(right, letter, values)?
-        }
-    })
+    fold(&mut PastValue { letter, values }, expr)
+}
+
+/// The connective of an open [`PastValue`] node.
+#[derive(Clone, Copy)]
+enum Connective {
+    Not,
+    And,
+    Or,
+}
+
+/// [`past_value`] on a heap stack.
+struct PastValue<'v> {
+    letter: Letter,
+    values: &'v [bool],
+}
+
+impl<'e> Fold for PastValue<'e> {
+    type Node = &'e PastExpr;
+    type Frame = Connective;
+    type Out = bool;
+    type Err = AutomatonError;
+
+    fn enter(
+        &mut self,
+        expr: &'e PastExpr,
+        kids: &mut Kids<'_, '_, &'e PastExpr>,
+    ) -> Result<Entered<Connective, bool>, AutomatonError> {
+        Ok(match expr {
+            PastExpr::Const(value) => Entered::Done(*value),
+            PastExpr::Lit(atom) => Entered::Done(self.letter.holds(Atom::new(*atom)?)),
+            PastExpr::Tracker(at) => {
+                Entered::Done(*self.values.get(*at).ok_or(AutomatonError::Invariant {
+                    invariant: "timed-claim-inner-tracker-first",
+                })?)
+            }
+            PastExpr::Not(inner) => {
+                kids.push(inner);
+                Entered::Open(Connective::Not)
+            }
+            PastExpr::And(left, right) => {
+                kids.extend([&**left, &**right]);
+                Entered::Open(Connective::And)
+            }
+            PastExpr::Or(left, right) => {
+                kids.extend([&**left, &**right]);
+                Entered::Open(Connective::Or)
+            }
+        })
+    }
+
+    fn after_child(
+        &mut self,
+        connective: &mut Connective,
+        child: &bool,
+    ) -> Result<Flow, AutomatonError> {
+        Ok(match (*connective, *child) {
+            (Connective::And, false) | (Connective::Or, true) => Flow::Skip,
+            _ => Flow::Continue,
+        })
+    }
+
+    fn exit(&mut self, connective: Connective, kids: &mut [bool]) -> Result<bool, AutomatonError> {
+        Ok(match connective {
+            Connective::Not => kids.first().is_some_and(|value| !value),
+            Connective::And => kids.iter().all(|value| *value),
+            Connective::Or => kids.iter().any(|value| *value),
+        })
+    }
 }
 
 /// Whether `clause` has a timed interval, which [`TimedClaim`] reads.
@@ -2001,5 +2284,615 @@ impl PositionAutomaton {
             Self::Untimed(_) => Vec::new(),
             Self::Timed(claim) => claim.all_constants(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_checked::construct::checked_formula;
+    use ix_trace_rs::trace;
+
+    const DEPTH: usize = 100_000;
+    const DROP_DEPTH: usize = 1_000_000;
+    const SMALL_STACK: usize = 512 * 1024;
+
+    fn on_small_stack(run: impl FnOnce() + Send + 'static) {
+        std::thread::Builder::new()
+            .stack_size(SMALL_STACK)
+            .spawn(run)
+            .expect("the thread starts")
+            .join()
+            .expect("no overflow on a 512 KiB stack");
+    }
+
+    /// The recursive lowering the walks replaced, kept as their oracle.
+    impl Lowering<'_> {
+        /// `id` (negated when `!positive`) in negation normal form; `many`
+        /// when the negation starts it at many positions, `deep` when a future
+        /// operator lies above it.
+        fn lower_recursive(
+            &mut self,
+            id: FormulaNodeId,
+            positive: bool,
+            many: bool,
+            deep: bool,
+        ) -> Result<usize, AutomatonError> {
+            let form = self.form(id)?.clone();
+            Ok(match form {
+                FormulaNode::Constant(value) => self.add(Node::Const(value == positive)),
+                FormulaNode::Holds => {
+                    let atom = self.atom(id)?;
+                    self.add(Node::Lit { atom, positive })
+                }
+                FormulaNode::Aggregate => {
+                    return Err(AutomatonError::Invariant {
+                        invariant: "timed-claim-no-aggregate",
+                    })
+                }
+                FormulaNode::Not(inner) => self.lower_recursive(inner, !positive, many, deep)?,
+                FormulaNode::And(left, right) => {
+                    let (left, right) = (
+                        self.lower_recursive(left, positive, many, deep)?,
+                        self.lower_recursive(right, positive, many, deep)?,
+                    );
+                    self.add(if positive {
+                        Node::And(left, right)
+                    } else {
+                        Node::Or(left, right)
+                    })
+                }
+                FormulaNode::Or(left, right) => {
+                    let (left, right) = (
+                        self.lower_recursive(left, positive, many, deep)?,
+                        self.lower_recursive(right, positive, many, deep)?,
+                    );
+                    self.add(if positive {
+                        Node::Or(left, right)
+                    } else {
+                        Node::And(left, right)
+                    })
+                }
+                FormulaNode::Implies(left, right) => {
+                    let (left, right) = (
+                        self.lower_recursive(left, !positive, many, deep)?,
+                        self.lower_recursive(right, positive, many, deep)?,
+                    );
+                    self.add(if positive {
+                        Node::Or(left, right)
+                    } else {
+                        Node::And(left, right)
+                    })
+                }
+                FormulaNode::Unary {
+                    operator,
+                    interval,
+                    operand,
+                } => {
+                    let window = window(interval.as_ref())?;
+                    match operator {
+                        UnaryTemporal::Eventually | UnaryTemporal::Always => {
+                            // `eventually` is `true until`; `always` is
+                            // `false release`; negation swaps them.
+                            let eventually = (operator == UnaryTemporal::Eventually) == positive;
+                            let shape = future_shape(window.as_ref(), many, eventually)?;
+                            // An `until`'s right operand is read once per
+                            // instance; a `release`'s at many positions.
+                            let operand =
+                                self.lower_recursive(operand, positive, many || !eventually, true)?;
+                            let left = self.add(Node::Const(eventually));
+                            self.add_temporal(
+                                if eventually {
+                                    Node::Until {
+                                        left,
+                                        right: operand,
+                                        window,
+                                    }
+                                } else {
+                                    Node::Release {
+                                        left,
+                                        right: operand,
+                                        window,
+                                    }
+                                },
+                                shape,
+                            )
+                        }
+                        UnaryTemporal::Once | UnaryTemporal::Historically => {
+                            let witness = self.past_recursive(operand, deep)?;
+                            // `once φ` is `true since φ`; `historically φ` is
+                            // `not (true since not φ)`.
+                            let tracker = if operator == UnaryTemporal::Once {
+                                self.tracker(PastExpr::Const(true), witness, window, deep)?
+                            } else {
+                                self.tracker(
+                                    PastExpr::Const(true),
+                                    PastExpr::Not(Box::new(witness)),
+                                    window,
+                                    deep,
+                                )?
+                            };
+                            let value = (operator == UnaryTemporal::Once) == positive;
+                            self.add(Node::Past {
+                                tracker,
+                                positive: value,
+                            })
+                        }
+                    }
+                }
+                FormulaNode::Binary {
+                    operator,
+                    interval,
+                    left,
+                    right,
+                } => {
+                    let window = window(interval.as_ref())?;
+                    match operator {
+                        BinaryTemporal::Until | BinaryTemporal::Release => {
+                            let until = (operator == BinaryTemporal::Until) == positive;
+                            let shape = future_shape(window.as_ref(), many, until)?;
+                            // An `until` reads its left operand at many
+                            // positions, a `release` its right.
+                            let (left, right) = (
+                                self.lower_recursive(left, positive, many || until, true)?,
+                                self.lower_recursive(right, positive, many || !until, true)?,
+                            );
+                            self.add_temporal(
+                                if until {
+                                    Node::Until {
+                                        left,
+                                        right,
+                                        window,
+                                    }
+                                } else {
+                                    Node::Release {
+                                        left,
+                                        right,
+                                        window,
+                                    }
+                                },
+                                shape,
+                            )
+                        }
+                        BinaryTemporal::Since | BinaryTemporal::Triggered => {
+                            let (guard, witness) = (
+                                self.past_recursive(left, deep)?,
+                                self.past_recursive(right, deep)?,
+                            );
+                            // `triggered` is `not (not left since not right)`.
+                            let tracker = if operator == BinaryTemporal::Since {
+                                self.tracker(guard, witness, window, deep)?
+                            } else {
+                                self.tracker(
+                                    PastExpr::Not(Box::new(guard)),
+                                    PastExpr::Not(Box::new(witness)),
+                                    window,
+                                    deep,
+                                )?
+                            };
+                            let value = (operator == BinaryTemporal::Since) == positive;
+                            self.add(Node::Past {
+                                tracker,
+                                positive: value,
+                            })
+                        }
+                    }
+                }
+            })
+        }
+
+        /// A past-only formula, its inner past operators tracked first;
+        /// `deep` when a future operator lies above it.
+        fn past_recursive(
+            &mut self,
+            id: FormulaNodeId,
+            deep: bool,
+        ) -> Result<PastExpr, AutomatonError> {
+            let form = self.form(id)?.clone();
+            Ok(match form {
+                FormulaNode::Constant(value) => PastExpr::Const(value),
+                FormulaNode::Holds => PastExpr::Lit(self.atom(id)?),
+                FormulaNode::Aggregate => {
+                    return Err(AutomatonError::Invariant {
+                        invariant: "timed-claim-no-aggregate",
+                    })
+                }
+                FormulaNode::Not(inner) => {
+                    PastExpr::Not(Box::new(self.past_recursive(inner, deep)?))
+                }
+                FormulaNode::And(left, right) => PastExpr::And(
+                    Box::new(self.past_recursive(left, deep)?),
+                    Box::new(self.past_recursive(right, deep)?),
+                ),
+                FormulaNode::Or(left, right) => PastExpr::Or(
+                    Box::new(self.past_recursive(left, deep)?),
+                    Box::new(self.past_recursive(right, deep)?),
+                ),
+                FormulaNode::Implies(left, right) => PastExpr::Or(
+                    Box::new(PastExpr::Not(Box::new(self.past_recursive(left, deep)?))),
+                    Box::new(self.past_recursive(right, deep)?),
+                ),
+                FormulaNode::Unary {
+                    operator,
+                    interval,
+                    operand,
+                } => {
+                    let window = window(interval.as_ref())?;
+                    match operator {
+                        UnaryTemporal::Once | UnaryTemporal::Historically => {
+                            let witness = self.past_recursive(operand, deep)?;
+                            if operator == UnaryTemporal::Once {
+                                PastExpr::Tracker(self.tracker(
+                                    PastExpr::Const(true),
+                                    witness,
+                                    window,
+                                    deep,
+                                )?)
+                            } else {
+                                PastExpr::Not(Box::new(PastExpr::Tracker(self.tracker(
+                                    PastExpr::Const(true),
+                                    PastExpr::Not(Box::new(witness)),
+                                    window,
+                                    deep,
+                                )?)))
+                            }
+                        }
+                        UnaryTemporal::Eventually | UnaryTemporal::Always => {
+                            return Err(AutomatonError::PastOverFuture)
+                        }
+                    }
+                }
+                FormulaNode::Binary {
+                    operator,
+                    interval,
+                    left,
+                    right,
+                } => {
+                    let window = window(interval.as_ref())?;
+                    match operator {
+                        BinaryTemporal::Since | BinaryTemporal::Triggered => {
+                            let (guard, witness) = (
+                                self.past_recursive(left, deep)?,
+                                self.past_recursive(right, deep)?,
+                            );
+                            if operator == BinaryTemporal::Since {
+                                PastExpr::Tracker(self.tracker(guard, witness, window, deep)?)
+                            } else {
+                                PastExpr::Not(Box::new(PastExpr::Tracker(self.tracker(
+                                    PastExpr::Not(Box::new(guard)),
+                                    PastExpr::Not(Box::new(witness)),
+                                    window,
+                                    deep,
+                                )?)))
+                            }
+                        }
+                        BinaryTemporal::Until | BinaryTemporal::Release => {
+                            return Err(AutomatonError::PastOverFuture)
+                        }
+                    }
+                }
+            })
+        }
+    }
+
+    /// The recursive [`past_value`] the walk replaced, kept as its oracle.
+    fn past_value_recursive(
+        expr: &PastExpr,
+        letter: Letter,
+        values: &[bool],
+    ) -> Result<bool, AutomatonError> {
+        Ok(match expr {
+            PastExpr::Const(value) => *value,
+            PastExpr::Lit(atom) => letter.holds(Atom::new(*atom)?),
+            PastExpr::Tracker(at) => *values.get(*at).ok_or(AutomatonError::Invariant {
+                invariant: "timed-claim-inner-tracker-first",
+            })?,
+            PastExpr::Not(inner) => !past_value_recursive(inner, letter, values)?,
+            PastExpr::And(left, right) => {
+                past_value_recursive(left, letter, values)?
+                    && past_value_recursive(right, letter, values)?
+            }
+            PastExpr::Or(left, right) => {
+                past_value_recursive(left, letter, values)?
+                    || past_value_recursive(right, letter, values)?
+            }
+        })
+    }
+
+    /// The derived `Debug` of a past expression, to compare the hand one
+    /// with.
+    #[derive(Debug)]
+    #[expect(
+        dead_code,
+        reason = "the fields are read through the derived Debug only"
+    )]
+    enum Mirror {
+        Const(bool),
+        Lit(usize),
+        Tracker(usize),
+        Not(Box<Mirror>),
+        And(Box<Mirror>, Box<Mirror>),
+        Or(Box<Mirror>, Box<Mirror>),
+    }
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, bound: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            usize::try_from(self.0 % u64::try_from(bound).expect("fits")).expect("fits")
+        }
+
+        fn flip(&mut self) -> bool {
+            self.below(2) == 0
+        }
+    }
+
+    fn rational(value: i64) -> Rational {
+        Rational::from_integer(Integer::from(value))
+    }
+
+    /// An interval of each kind the lowering tells apart: none, from zero,
+    /// bounded away from zero, punctual, open-ended, and a step interval.
+    fn interval(rng: &mut Rng) -> Option<CheckedInterval> {
+        let timed = |interval| Some(CheckedInterval::Timed(interval));
+        match rng.below(7) {
+            0 | 1 => None,
+            2 => timed(TimedInterval::new(rational(0), true, rational(2), true).expect("valid")),
+            3 => timed(TimedInterval::new(rational(1), true, rational(3), false).expect("valid")),
+            4 => timed(TimedInterval::new(rational(2), true, rational(2), true).expect("valid")),
+            5 => timed(TimedInterval::unbounded(rational(1), false).expect("valid")),
+            _ => Some(CheckedInterval::Steps(
+                filament_semantic_value::bound::TemporalInterval::new(
+                    0,
+                    filament_semantic_value::bound::TemporalUpper::Finite(2),
+                )
+                .expect("valid"),
+            )),
+        }
+    }
+
+    /// A random formula of at most `depth` levels in `nodes`, operands
+    /// first; rarely an aggregate or a node outside the arena.
+    fn random_formula(rng: &mut Rng, nodes: &mut Vec<FormulaNode>, depth: usize) -> FormulaNodeId {
+        let id = FormulaNodeId::from_arena_index;
+        let choice = if depth == 0 {
+            rng.below(3)
+        } else {
+            rng.below(12)
+        };
+        let node = match choice {
+            0 => FormulaNode::Constant(rng.flip()),
+            1 => FormulaNode::Holds,
+            2 => match rng.below(30) {
+                0 => FormulaNode::Aggregate,
+                1 => FormulaNode::Not(id(usize::MAX)),
+                _ => FormulaNode::Holds,
+            },
+            3 => FormulaNode::Not(random_formula(rng, nodes, depth - 1)),
+            4 => {
+                let left = random_formula(rng, nodes, depth - 1);
+                FormulaNode::And(left, random_formula(rng, nodes, depth - 1))
+            }
+            5 => {
+                let left = random_formula(rng, nodes, depth - 1);
+                FormulaNode::Or(left, random_formula(rng, nodes, depth - 1))
+            }
+            6 => {
+                let left = random_formula(rng, nodes, depth - 1);
+                FormulaNode::Implies(left, random_formula(rng, nodes, depth - 1))
+            }
+            7 | 8 => FormulaNode::Unary {
+                operator: [
+                    UnaryTemporal::Eventually,
+                    UnaryTemporal::Always,
+                    UnaryTemporal::Once,
+                    UnaryTemporal::Historically,
+                ][rng.below(4)],
+                interval: interval(rng),
+                operand: random_formula(rng, nodes, depth - 1),
+            },
+            _ => {
+                let operator = [
+                    BinaryTemporal::Until,
+                    BinaryTemporal::Release,
+                    BinaryTemporal::Since,
+                    BinaryTemporal::Triggered,
+                ][rng.below(4)];
+                let interval = interval(rng);
+                let left = random_formula(rng, nodes, depth - 1);
+                FormulaNode::Binary {
+                    operator,
+                    interval,
+                    left,
+                    right: random_formula(rng, nodes, depth - 1),
+                }
+            }
+        };
+        nodes.push(node);
+        id(nodes.len() - 1)
+    }
+
+    fn lowering(formula: &CheckedFormula) -> Lowering<'_> {
+        Lowering {
+            formula,
+            atoms: formula
+                .nodes()
+                .iter()
+                .enumerate()
+                .filter(|(_, node)| matches!(node, FormulaNode::Holds))
+                .filter_map(|(index, _)| formula.node_id(index))
+                .collect(),
+            nodes: Vec::new(),
+            index: BTreeMap::new(),
+            trackers: Vec::new(),
+            shapes: BTreeMap::new(),
+        }
+    }
+
+    /// Everything a lowering built, in order.
+    fn built(lowering: &Lowering<'_>) -> String {
+        format!(
+            "{:?} {:?} {:?} {:?}",
+            lowering.nodes, lowering.index, lowering.trackers, lowering.shapes
+        )
+    }
+
+    /// The lowering walks build the same nodes, node ids, trackers and
+    /// shapes in the same order, and raise the same refusal, as the
+    /// recursive bodies on random formulas over every operator and
+    /// interval kind.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn lowering_walks_match_the_recursive_bodies() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let (mut lowered, mut refused) = (0, 0);
+        for _ in 0..4000 {
+            let mut nodes = Vec::new();
+            let depth = 1 + rng.below(6);
+            let root = random_formula(&mut rng, &mut nodes, depth);
+            let formula = checked_formula(nodes, root);
+            let (positive, many, deep) = (rng.flip(), rng.flip(), rng.flip());
+
+            let mut walk = lowering(&formula);
+            let mut oracle = lowering(&formula);
+            let got = walk.lower(root, positive, many, deep);
+            let expected = oracle.lower_recursive(root, positive, many, deep);
+            assert_eq!(got, expected);
+            assert_eq!(built(&walk), built(&oracle));
+            lowered += usize::from(expected.is_ok());
+            refused += usize::from(expected.is_err());
+
+            let mut walk = lowering(&formula);
+            let mut oracle = lowering(&formula);
+            let got = walk.past(root, deep);
+            let expected = oracle.past_recursive(root, deep);
+            assert_eq!(format!("{got:?}"), format!("{expected:?}"));
+            assert_eq!(built(&walk), built(&oracle));
+        }
+        assert!(
+            lowered > 500 && refused > 500,
+            "{lowered} lowered, {refused} refused"
+        );
+    }
+
+    /// A random past expression and its derived-`Debug` mirror.
+    fn random_past(rng: &mut Rng, depth: usize) -> (PastExpr, Mirror) {
+        let choice = if depth == 0 {
+            rng.below(3)
+        } else {
+            rng.below(6)
+        };
+        match choice {
+            0 => {
+                let value = rng.flip();
+                (PastExpr::Const(value), Mirror::Const(value))
+            }
+            // Atoms past `MAX_ATOMS` and trackers past the values read
+            // refuse, when read.
+            1 => {
+                let atom = if rng.below(8) == 0 { 70 } else { rng.below(3) };
+                (PastExpr::Lit(atom), Mirror::Lit(atom))
+            }
+            2 => {
+                let at = rng.below(4);
+                (PastExpr::Tracker(at), Mirror::Tracker(at))
+            }
+            3 => {
+                let (inner, mirror) = random_past(rng, depth - 1);
+                (
+                    PastExpr::Not(Box::new(inner)),
+                    Mirror::Not(Box::new(mirror)),
+                )
+            }
+            choice => {
+                let (left, left_mirror) = random_past(rng, depth - 1);
+                let (right, right_mirror) = random_past(rng, depth - 1);
+                if choice == 4 {
+                    (
+                        PastExpr::And(Box::new(left), Box::new(right)),
+                        Mirror::And(Box::new(left_mirror), Box::new(right_mirror)),
+                    )
+                } else {
+                    (
+                        PastExpr::Or(Box::new(left), Box::new(right)),
+                        Mirror::Or(Box::new(left_mirror), Box::new(right_mirror)),
+                    )
+                }
+            }
+        }
+    }
+
+    /// `past_value` gives the recursive body's value or refusal on random
+    /// expressions: `and`/`or` leave a decided right operand unread, so a
+    /// refusal there is not raised. The hand `Debug` writes the derived
+    /// form.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn past_value_and_debug_match_the_recursive_and_derived_forms() {
+        let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+        let (mut valued, mut refused) = (0, 0);
+        for _ in 0..4000 {
+            let depth = 1 + rng.below(7);
+            let (expr, mirror) = random_past(&mut rng, depth);
+            assert_eq!(format!("{expr:?}"), format!("{mirror:?}"));
+            assert_eq!(format!("{expr:#?}"), format!("{mirror:#?}"));
+            assert_eq!(format!("{expr:x?}"), format!("{mirror:x?}"));
+            let letter = Letter::from_bits(u64::try_from(rng.below(8)).expect("fits"));
+            let values: Vec<bool> = (0..rng.below(4)).map(|_| rng.flip()).collect();
+            let expected = past_value_recursive(&expr, letter, &values);
+            assert_eq!(past_value(&expr, letter, &values), expected);
+            valued += usize::from(expected.is_ok());
+            refused += usize::from(expected.is_err());
+        }
+        assert!(
+            valued > 500 && refused > 500,
+            "{valued} valued, {refused} refused"
+        );
+    }
+
+    /// A 1,000,000-deep past expression, through every connective, drops on
+    /// a 512 KiB stack.
+    #[trace("FR-356-AC-8", "TC-902")]
+    #[test]
+    fn a_deep_past_expression_drops_on_a_small_stack() {
+        on_small_stack(|| {
+            let mut expr = PastExpr::Lit(0);
+            for level in 0..DROP_DEPTH {
+                expr = match level % 3 {
+                    0 => PastExpr::Not(Box::new(expr)),
+                    1 => PastExpr::And(Box::new(PastExpr::Tracker(0)), Box::new(expr)),
+                    _ => PastExpr::Or(Box::new(expr), Box::new(PastExpr::Const(true))),
+                };
+            }
+            drop(expr);
+        });
+    }
+
+    /// A 100,000-deep past expression is valued and written on a 512 KiB
+    /// stack; every `and` level reads its right operand, every `or` level
+    /// skips it.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn a_deep_past_expression_is_valued_and_written_on_a_small_stack() {
+        on_small_stack(|| {
+            let mut expr = PastExpr::Lit(0);
+            for level in 0..DEPTH {
+                expr = if level % 2 == 0 {
+                    PastExpr::And(Box::new(PastExpr::Const(true)), Box::new(expr))
+                } else {
+                    // `Tracker(9)` refuses if read; the true left operand
+                    // decides the `or` first.
+                    PastExpr::Or(Box::new(expr), Box::new(PastExpr::Tracker(9)))
+                };
+            }
+            let letter = Letter::from_bits(1);
+            assert_eq!(past_value(&expr, letter, &[]), Ok(true));
+            let written = format!("{expr:?}");
+            assert!(written.starts_with("Or(And(Const(true), Or(And(Const(true), "));
+            assert!(written.contains("And(Const(true), Lit(0)), Tracker(9))"));
+        });
     }
 }

@@ -89,6 +89,11 @@ pub use observed::{
     ObservedPositions, ObservedRun, ObservedValuation, ObservedWindowRun, PackagePositions,
     SampleStop, ValuationStop, WindowValuations,
 };
+pub use observed::{
+    evaluate_package_finite_window_for_use, evaluate_package_positions_decisive_for_use,
+    evaluate_package_positions_for_use, evaluate_package_timed_for_use,
+    package_observed_valuation_for_use,
+};
 pub use observed_window::{ObservedWindowExpressions, ObservedWindowSource};
 pub use outcome::{
     InsufficientDataEvaluation, TemporalOutcome, TemporalRefusal, UndefinedEvaluation,

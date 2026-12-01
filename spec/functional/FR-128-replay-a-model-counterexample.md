@@ -63,6 +63,19 @@ instead of a package: FR-193's `replay_sampled_witness` applies these same
 re-execution, fairness and evaluation steps to that subject, recompiles
 nothing.
 
+For FR-621's automatic replay inside source analysis, an untimed EN-1
+counterexample whose declaration is available in the complete retained
+emission graph MAY instead take the already checked source subject. The
+entry SHALL validate the exact temporal declaration and claim occurrence
+against that retained identity, reconstruct the same bounded witness
+envelope, and re-admit a fresh model system from the same immutable checked
+source and subject inputs. It SHALL apply the ordinary identity, fairness,
+step re-execution and formula checks with the same evaluation limits and
+selected stutter-closure policy. This reading is available only when the
+emitter retained its full graph because another configured temporal
+selection is absent; it SHALL supply no fictitious package request or bytes.
+Ordinary external replay and actual byte-package admission remain strict.
+
 For a timed task automaton (FR-249), the same `ReplaySource::ModelTrace`
 entry SHALL rebuild the FSL task-derived timed subject, then replay source
 operations and FSpec FR-364's derived scheduler steps through the timed
@@ -395,6 +408,7 @@ member of its own.
 | FR-128-AC-15 | Positive closure replay on both routes of a bounded ordinary untimed model clause, over the Counter world of `fsl-analyze/tests/it/clause_item.rs` and the lasso of AC-10's empty-stem case, with an item whose `temporal.stutter_closure` is true: the source route (`ClauseSubject`, replay through `ReplayInputs`) and the package route (`PackageClauseSubject::new` over `over_package_route`'s emitted package, as the existing both-routes parity test does) each settle `reproduced-with-evaluated-witness` with `Truth(false)` and `trace_position` 0, and equal results. For the same item without the flag, both routes refuse the closure step at `/loop/0/transition/type`. The package case is a required positive case and is not satisfied by a refusal. | Test (TC-523) |
 | FR-128-AC-16 | Over FR-205-AC-10's `Echo` with `scheduling adversarial`, the clause `on each (q: M::Cell)` with `holds(k.v = 0) implies eventually[1,2] holds(k.v = 0)` is false only from the activation after the counted `send`, since the `send` discharges the origin's debt. The engine's lasso, prefix `send` and loop `duplicate`, `lose`, replays to `reproduced-with-evaluated-witness` with `Truth(false)` and `trace_position` 1, not 0. The counterexample record of that lasso keeps `trace_position` 0. | Test (TC-523) |
 | FR-128-AC-17 | Over FR-125-AC-14's subject, a lasso envelope for `always holds(x.value = 0)` whose `over_binding` names `z`, a universe key no initial state admits, refuses `invalid_runtime_input`/`invalid-value` before any step is re-executed; the same envelope naming `c` is not refused for its binding. | Test (TC-3219) |
+| FR-128-AC-18 | A verification plan selects EN-1 for two untimed temporal clauses over a closed initial-state ConfigVersion subject: `Never` is `always holds(false)` and `Ready` is `always holds(true)`. Its `safe` step is `refuted` with reproduced witness, its independent `ready` step is `proved`, and `timely`, which requires `safe`, is `blocked`. An unused event-position clause over a separate record lacks its configured clock selection. The plan with that selection absent has exactly the same step dispositions and process exit as with the explicit selection; no step becomes an internal failure or loses its proof or replay. | Test |
 
 ## Dependencies
 

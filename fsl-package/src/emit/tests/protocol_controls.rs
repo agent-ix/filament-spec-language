@@ -752,12 +752,11 @@ fn correlation_group<'a>(
         panic!("Source published complete correlation provenance");
     };
     let occurrence = admitted
-        .resolved_graph()
-        .nodes
-        .iter()
-        .find(|node| node.node_id == *control)
+        .graph()
+        .nodes()
+        .find(|node| node.node_id().as_ref() == control)
         .expect("the admitted control")
-        .occurrences
+        .occurrences()
         .iter()
         .find(|occurrence| occurrence.role == CheckedOccurrenceRole::Declaration)
         .expect("the recorded declaration occurrence");
@@ -781,10 +780,16 @@ fn assert_correlation_reencodes(lowered: &Lowered, base: &CheckedPackageV2) {
         base,
         &retained,
         &[],
-        base.resolved_graph().nodes.clone(),
-        base.source_map().to_vec(),
-        (*retained.source_map).clone(),
+        super::super::monitor_plan::PlanGraph {
+            nodes: base.resolved_graph().nodes.clone(),
+            source_map: base.source_map().to_vec(),
+            inspection_source_map: (*retained.source_map).clone(),
+        },
         limits,
+        &mut super::super::use_budget::UseEmissionBudget::new(
+            limits,
+            &filament_exact::Cancel::new(),
+        ),
     )
     .expect("the monitor's final writer re-encodes the package");
     let timed = super::super::emit_timed_models(base, &[], limits)

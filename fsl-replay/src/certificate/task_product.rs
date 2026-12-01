@@ -12,8 +12,8 @@ pub use key::{
     TaskProductKeyRefusal, TaskSchedulerControl,
 };
 pub(crate) use wire::{
-    action_name, array, child, count, integer, member, object, rational, refuse, shared_defect,
-    source_transition, source_transition_wire, ACTIONS,
+    action_name, child, member, refuse, source_transition, source_transition_wire, WireResources,
+    ACTIONS,
 };
 pub use wire::{
     same_source_transition, TaskProductReferenceError, TaskProductShapeReason,

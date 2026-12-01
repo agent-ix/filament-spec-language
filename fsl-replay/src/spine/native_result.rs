@@ -16,6 +16,8 @@ use serde_json::value::RawValue;
 
 use super::call::{CallOutcome, CallRefusal, CallValue};
 use super::{ClauseDisposition, ClauseRunReport};
+use crate::limits::AccountingLimits;
+use crate::model_check::limits::ModelCheckLimit;
 use crate::proof_result::SettlementBasis;
 use crate::result::RecordWire;
 use fsl_semantics::model::observation::FrameWitness;
@@ -45,12 +47,13 @@ pub use protocol::{
     UnsupportedDiagnostic,
 };
 mod temporal;
+pub(crate) use temporal::undefined_cause;
 pub(crate) use temporal::{replay_locus_wire, replay_outcome_wire};
 pub use temporal::{
     ClosureRead, CounterexampleRead, DimensionRead, EffectiveIdRead, FairnessGranularityRead,
     FairnessKindRead, FairnessOperationRead, FairnessRead, GuardRead, IndeterminateReasonRead,
-    ModelBindingRead, ModelStepRead, ModelTransitionRead, ProgressValueRead, TemporalRecord,
-    UndefinedLocusRead,
+    ModelBindingRead, ModelStepRead, ModelTransitionRead, ProgressValueRead, StepTag,
+    TemporalRecord, UndefinedLocusRead,
 };
 
 /// Why a clause-run report could not be written as a canonical document.
@@ -483,7 +486,15 @@ impl ClauseRunRecord {
                     location: location.as_deref(),
                 },
                 Outcome::Undefined { reason } => NativeRunOutcome::Undefined(reason),
-                Outcome::Incomplete { limit } => NativeRunOutcome::Incomplete(limit),
+                Outcome::Incomplete {
+                    limit,
+                    value,
+                    setting,
+                } => NativeRunOutcome::Incomplete {
+                    limit,
+                    value: value.as_deref(),
+                    setting: setting.as_deref(),
+                },
             })
     }
 
@@ -530,8 +541,15 @@ pub enum NativeRunOutcome<'a> {
     },
     /// The claim was undefined for this reason.
     Undefined(&'a str),
-    /// Evaluation exhausted this counter.
-    Incomplete(&'a str),
+    /// Evaluation stopped at a limit.
+    Incomplete {
+        /// The limit's name.
+        limit: &'a str,
+        /// Its configured bound, for a limit a setting raises.
+        value: Option<&'a str>,
+        /// The setting that raises it, when one does.
+        setting: Option<&'a str>,
+    },
 }
 
 /// The typed command-error document returned by the strict reader.
@@ -765,6 +783,54 @@ fn catalog_category(code: &str) -> Option<&'static str> {
             )
             .as_str(),
     )
+}
+
+/// The setting that raises the limit an `incomplete` outcome names (FSpec
+/// FR-352 "Members"), or `None` for a limit no setting raises.
+fn raising_setting(limit: &str) -> Option<&'static str> {
+    let expansion = ModelCheckLimit::MaxCandidates;
+    if limit == expansion.as_str() {
+        return Some(expansion.setting());
+    }
+    filament_exact::LimitKind::ALL
+        .into_iter()
+        .chain([filament_exact::LimitKind::LiveOccurrences])
+        .find(|counter| AccountingLimits::limit_field(*counter) == limit)
+        .map(AccountingLimits::setting_name)
+}
+
+/// An `incomplete` outcome carries `value` and `setting` exactly when its
+/// limit is one a setting raises.
+#[implements("FR-267-AC-43", "FSpec-FR-352-AC-30")]
+fn validate_limit_outcome(outcome: Option<&Outcome>) -> Result<(), NativeRunReadError> {
+    let Some(Outcome::Incomplete {
+        limit,
+        value,
+        setting,
+    }) = outcome
+    else {
+        return Ok(());
+    };
+    let invalid = |member, reason| Err(NativeRunReadError::Invalid { member, reason });
+    let expected = raising_setting(limit);
+    if setting.as_deref() != expected {
+        return invalid(
+            "disposition.outcome.setting",
+            "setting is the one that raises the limit, absent when none does",
+        );
+    }
+    let canonical = value.as_ref().is_some_and(|value| {
+        value
+            .parse::<u64>()
+            .is_ok_and(|bound| bound.to_string() == *value)
+    });
+    if value.is_some() != expected.is_some() || (value.is_some() && !canonical) {
+        return invalid(
+            "disposition.outcome.value",
+            "value is the bound as a decimal string, present with setting",
+        );
+    }
+    Ok(())
 }
 
 #[ix_trace_rs::string_edge]
@@ -2225,6 +2291,7 @@ pub fn read_native_run_result_bounded(
                 &document.basis,
                 document.witness.is_some(),
             )?;
+            validate_limit_outcome(document.disposition.outcome.as_ref())?;
             let claim = validate_run_identity(&document)?;
             return Ok(NativeRunResult::Clause(Box::new(ClauseRunRecord(
                 document,
@@ -2244,6 +2311,7 @@ pub fn read_native_run_result_bounded(
             witness.validate_state()?;
         }
         validate_disposition(&document.disposition)?;
+        validate_limit_outcome(document.disposition.outcome.as_ref())?;
         let frame_witness = document
             .disposition
             .refusal
@@ -2329,14 +2397,24 @@ pub fn read_native_run_result_bounded(
 }
 
 impl Disposition {
+    #[implements("FR-531-AC-69")]
+    #[implements("FR-267-AC-14")]
     fn of(
         value: &ClauseDisposition,
         counterexample: Option<&crate::ClauseRunCounterexample>,
         selection: Option<&super::ClauseRunSelection>,
+        refused_at: Option<u64>,
     ) -> Result<Self, NativeRunResultError> {
         let mut result = Self::new(value.stage(), Category::of(value.category()));
         result.truth = value.truth();
-        match value {
+        match value.semantic() {
+            ClauseDisposition::ConsumingSlot { .. } => {
+                unreachable!("semantic strips slot wrappers")
+            }
+            ClauseDisposition::UseSource { failure, .. } => {
+                let catalog = failure.catalog_code();
+                result.refusal = Some(RefusalRecord::new(catalog.code(), Some(catalog.cause())));
+            }
             ClauseDisposition::Compile(refusal) => {
                 let mut record = RefusalRecord::new(refusal.code().as_str(), refusal.cause());
                 record.locus = refusal.region().map(|region| {
@@ -2555,7 +2633,10 @@ impl Disposition {
                                     BTreeMap::new()
                                 }
                             },
-                            crate::reference_codec::ReferenceCodecError::IdentityCopy {
+                            crate::reference_codec::ReferenceCodecError::HelperUnavailable {
+                                ..
+                            }
+                            | crate::reference_codec::ReferenceCodecError::IdentityCopy {
                                 ..
                             }
                             | crate::reference_codec::ReferenceCodecError::Universe { .. }
@@ -2566,6 +2647,12 @@ impl Disposition {
                             }
                         };
                         let mut fields = fields;
+                        if let Some((helper, tracking)) =
+                            super::run_value::reference_helper_details(error)
+                        {
+                            fields.insert("helper", helper.to_owned());
+                            fields.insert("tracking", tracking.to_owned());
+                        }
                         fields.insert(
                             "path",
                             super::run_value::reference_error_pointer(error).to_owned(),
@@ -2742,7 +2829,7 @@ impl Disposition {
                     result.outcome = Some(Outcome::undefined(reason));
                 }
                 CallOutcome::Incomplete(incomplete) => {
-                    result.outcome = Some(Outcome::incomplete(incomplete.limits_field()));
+                    result.outcome = Some(Outcome::metered(&incomplete.record));
                 }
                 CallOutcome::RelationshipIncomplete(_) => {
                     result.outcome = Some(Outcome::incomplete("relationship-correlation"));
@@ -2847,6 +2934,15 @@ impl Disposition {
                 result.temporal = Some(serde_json::to_value(wire)?);
                 result.outcome = Some(outcome);
             }
+        }
+        // FR-267-AC-14: a refused `holds` condition is a temporal row with
+        // its position; the same refusal record remains in `outcome`.
+        if let (Some(position), ClauseDisposition::Evaluate(CallOutcome::Refused(_))) =
+            (refused_at, value)
+        {
+            result.temporal = Some(serde_json::to_value(
+                temporal::TemporalWire::ConditionRefused { position },
+            )?);
         }
         Ok(result)
     }
@@ -3310,6 +3406,7 @@ fn write_document(
             &report.disposition,
             report.counterexample.as_ref(),
             selection,
+            report.refused_at,
         )?,
         usage: Usage {
             admission: AdmissionUsage {

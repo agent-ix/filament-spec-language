@@ -22,6 +22,7 @@ const CLASSES: Classes = Classes {
         "model_check/race_replay.rs",
         "timed/explore.rs",
         "model_check/graph_replay.rs",
+        "model_check/graph_evidence_read.rs",
         "model_check/graph_hyper.rs",
         "model_check/hyper_replay.rs",
         "model_check/finite_hyper_replay.rs",
@@ -29,6 +30,7 @@ const CLASSES: Classes = Classes {
         "refinement/**",
         "model_check/refinement_replay.rs",
         "contract_check.rs",
+        "contract_check/**",
     ],
     checker_items: &[
         (
@@ -145,6 +147,7 @@ const CLASSES: Classes = Classes {
         "shared_wire.rs",
         "shared_wire/bound.rs",
         "shared_wire/dbm.rs",
+        "shared_wire/graph_evidence.rs",
         "shared_wire/rational.rs",
         "shared_wire/state.rs",
         "shared_wire/transition.rs",
@@ -346,6 +349,7 @@ const BASE: &[BaseRow] = &[
             "application",
             "model_check::identity",
             "model_check::limits",
+            "outcome",
             "spine_eval_api",
         ],
         prefix: "fsl_replay::",
@@ -381,6 +385,7 @@ const BASE: &[BaseRow] = &[
             "shared_wire",
             "shared_wire::bound",
             "shared_wire::dbm",
+            "shared_wire::graph_evidence",
             "shared_wire::rational",
             "shared_wire::state",
             "shared_wire::transition",
@@ -704,19 +709,7 @@ const EXCEPTIONS: &[ExceptionRow] = &[
                 "certificate/closure.rs",
                 &["fsl-replay/src/certificate/closure.rs"],
             ),
-            (
-                "certificate/product.rs",
-                &["fsl-replay/src/certificate/product.rs"],
-            ),
-            (
-                "certificate/simulation.rs",
-                &["fsl-replay/src/certificate/simulation.rs"],
-            ),
             ("certificate/smt.rs", &["fsl-replay/src/certificate/smt.rs"]),
-            (
-                "certificate/state_graph.rs",
-                &["fsl-replay/src/certificate/state_graph.rs"],
-            ),
             (
                 "certificate/zone_certificate.rs",
                 &["fsl-replay/src/certificate/zone_certificate.rs"],
@@ -787,23 +780,6 @@ pub(crate) const FSL: Policy = Policy {
     named_from: &[NamedFrom {
         row: "S-1",
         files: &["probability_certificate.rs", "probability_certificate/**"],
-        allowed: &[
-            (
-                "fsl_eval::automaton::key::ContextBinding::instance",
-                "QSL-3654",
-            ),
-            (
-                "fsl_eval::automaton::qualified_bounded::QualifiedBoundedMonitor::for_observations",
-                "QSL-3654",
-            ),
-            (
-                "fsl_eval::automaton::qualified_bounded::QualifiedBoundedMonitor::new",
-                "QSL-3654",
-            ),
-            (
-                "fsl_eval::automaton::qualified_bounded::QualifiedBoundedMonitor::supports",
-                "QSL-3654",
-            ),
-        ],
+        allowed: &[],
     }],
 };

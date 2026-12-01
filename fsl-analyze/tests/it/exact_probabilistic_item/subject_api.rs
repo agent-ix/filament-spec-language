@@ -12,7 +12,7 @@ use fsl_replay::{
 };
 use ix_trace_rs::trace;
 
-#[trace("FR-1051-AC-24", "FR-203-AC-32")]
+#[trace("FR-1051-AC-24", "FR-203-AC-32", "FR-940-AC-58")]
 #[test]
 fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
     let claims = "probabilistic True using ev on M over (c: M::Coin) under Even on origin { probability >= 0.5 [ always[0,0] holds(c.v = 0) ] }\n\
@@ -73,6 +73,10 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
         if crate::probability_subject_api::package_route_lacks(route, claims, "False") {
             return;
         }
+        assert!(
+            claims.iter().any(|claim| claim.name == "False"),
+            "{route}: the horizon-zero claim is projected"
+        );
         let item = crate::probability_subject_api::route_item(world.claim("False"));
         let mut routed = witness.clone();
         routed.item = item.clone();
@@ -151,7 +155,7 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
     });
 }
 
-#[trace("FR-1051-AC-24", "FR-203-AC-33")]
+#[trace("FR-1051-AC-24", "FR-203-AC-33", "FR-940-AC-58")]
 #[test]
 fn an_undefined_path_replays_through_the_subject_on_both_routes() {
     let claims = "probabilistic Open using ev on M over (c: M::Coin) under Even on origin \
@@ -165,6 +169,10 @@ fn an_undefined_path_replays_through_the_subject_on_both_routes() {
         if crate::probability_subject_api::package_route_lacks(route, claims, "Open") {
             return;
         }
+        assert!(
+            claims.iter().any(|claim| claim.name == "Open"),
+            "{route}: the bounded claim is projected"
+        );
         let mut routed = witness.clone();
         routed.path.item = crate::probability_subject_api::route_item(world.claim("Open"));
         let witness = routed;

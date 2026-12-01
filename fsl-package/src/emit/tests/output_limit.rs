@@ -183,11 +183,24 @@ fn a_link_refuses_a_dependency_whose_emission_exceeds_the_ceiling() {
 
 /// FR-255-AC-20: the setting names exactly the output-byte field, accepts
 /// zero and `u64::MAX`, and no other setting changes it.
-#[trace("TC-721", "FR-255-AC-20")]
+#[trace("TC-721", "FR-255-AC-20", "FR-255-AC-50")]
 #[test]
 fn emit_output_bytes_sets_only_the_output_byte_bound() {
     let mut limits = EmitLimits::new(7);
-    assert_eq!(limits.bounds(), vec![(Setting::EmitOutputBytes, 7)]);
+    assert_eq!(
+        limits.bounds(),
+        vec![
+            (Setting::EmitOutputBytes, 7),
+            (
+                Setting::EmitUseLocationWorkUnits,
+                fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_WORK_UNITS
+            ),
+            (
+                Setting::EmitUseLocationStorage,
+                fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_STORAGE
+            ),
+        ]
+    );
     for bound in [0, u64::MAX] {
         assert!(limits.set_bound(Setting::EmitOutputBytes, bound));
         assert_eq!(limits.output_bytes, bound);
@@ -197,6 +210,24 @@ fn emit_output_bytes_sets_only_the_output_byte_bound() {
     assert_eq!(Setting::EmitOutputBytes.name(), "emit.output_bytes");
     assert_eq!(Setting::EmitOutputBytes.kind(), LimitKind::InputBytes);
     assert_eq!(EmitLimits::new(1).with_output_bytes(9).output_bytes, 9);
+    for setting in [
+        Setting::EmitUseLocationWorkUnits,
+        Setting::EmitUseLocationStorage,
+    ] {
+        let before = limits;
+        assert!(limits.set_bound(setting, 0));
+        assert_eq!(limits.output_bytes, before.output_bytes);
+        if setting == Setting::EmitUseLocationWorkUnits {
+            assert_eq!(limits.use_location_work_units, 0);
+            assert_eq!(limits.use_location_storage, before.use_location_storage);
+        } else {
+            assert_eq!(limits.use_location_storage, 0);
+            assert_eq!(
+                limits.use_location_work_units,
+                before.use_location_work_units
+            );
+        }
+    }
 }
 
 /// QSL-1985: canonical emission cost for a body that holds no term row scales

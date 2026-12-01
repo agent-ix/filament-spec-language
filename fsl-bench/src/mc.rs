@@ -298,6 +298,7 @@ fn run_state_graph_subject(
             deadlock_freedom: false,
             max_depth: None,
             limits,
+            workers: 1,
             seed: None,
             retained: None,
         },

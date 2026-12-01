@@ -4,7 +4,7 @@
 //! reference evaluator (ADR-038 RL-1).
 
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
-use filament_exact::{Integer, Meter, ObjectReference, Rational};
+use filament_exact::{Cancel, Integer, Meter, ObjectReference, Rational};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::{
     sample_timed_from, ClockValuation, ModelSystem, PredicateReading, TimedRaceStop, TimedReading,
@@ -20,6 +20,7 @@ use fsl_eval::temporal::{
     AtomReading, LetterStop, MeasureReading, TemporalLetters, TemporalOutcome, TemporalPosition,
     TimedTrace, UndefinedCause,
 };
+use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 use fsl_replay::statistical::{IdleTailReason, IdleTailUndecided, MeasureValue};
 use fsl_replay::{ClaimPredicate, UndefinedEvaluation, UndefinedLocus, UndefinedSite};
 use fsl_semantics::check::{
@@ -950,154 +951,47 @@ impl Shared<'_, '_, '_> {
         binding: usize,
         formula: &CheckedTemporalFormula,
     ) -> Result<Option<bool>, SampleHalt> {
-        fn state_value(
-            shared: &Shared<'_, '_, '_>,
-            run: &TimedSample,
-            over: Option<&ObjectReference>,
-            formula: &CheckedTemporalFormula,
-            id: FormulaNodeId,
-        ) -> Result<Option<bool>, SampleHalt> {
-            if let Some(cause) = shared.cancel.cause() {
-                return Err(SampleHalt::Cancelled(cause));
-            }
-            let Some(node) = formula.formula().nodes().get(id.index()) else {
-                return Err(broken());
-            };
-            let value = match node {
-                FormulaNode::Constant(value) => *value,
-                FormulaNode::Holds { .. } => {
-                    let Some(predicate) = formula.condition(id.index()) else {
-                        return Err(broken());
-                    };
-                    let readings = match shared.system.state_predicates_with_cancel(
-                        run.run.last().state().discrete(),
-                        &[(predicate, over)],
-                        shared.cancel,
-                    ) {
-                        Ok(readings) => readings,
-                        Err(stop) => {
-                            return Err(shared
-                                .cancel
-                                .cause()
-                                .map_or(SampleHalt::Expansion(stop), SampleHalt::Cancelled));
-                        }
-                    };
-                    match readings.first() {
-                        Some(PredicateReading::True) => true,
-                        Some(PredicateReading::False) => false,
-                        Some(PredicateReading::Undefined { .. } | PredicateReading::Refused(_))
-                        | None => return Ok(None),
-                    }
-                }
-                FormulaNode::Not(operand) => {
-                    let Some(value) = state_value(shared, run, over, formula, *operand)? else {
-                        return Ok(None);
-                    };
-                    !value
-                }
-                FormulaNode::And(left, right) => {
-                    let Some(left) = state_value(shared, run, over, formula, *left)? else {
-                        return Ok(None);
-                    };
-                    let Some(right) = state_value(shared, run, over, formula, *right)? else {
-                        return Ok(None);
-                    };
-                    left && right
-                }
-                FormulaNode::Or(left, right) => {
-                    let Some(left) = state_value(shared, run, over, formula, *left)? else {
-                        return Ok(None);
-                    };
-                    let Some(right) = state_value(shared, run, over, formula, *right)? else {
-                        return Ok(None);
-                    };
-                    left || right
-                }
-                FormulaNode::Implies(left, right) => {
-                    let Some(left) = state_value(shared, run, over, formula, *left)? else {
-                        return Ok(None);
-                    };
-                    let Some(right) = state_value(shared, run, over, formula, *right)? else {
-                        return Ok(None);
-                    };
-                    !left || right
-                }
-                FormulaNode::Aggregate { .. }
-                | FormulaNode::Unary { .. }
-                | FormulaNode::Binary { .. } => return Ok(None),
-            };
-            Ok(Some(value))
-        }
-
-        fn formula_value(
-            shared: &Shared<'_, '_, '_>,
-            run: &TimedSample,
-            over: Option<&ObjectReference>,
-            formula: &CheckedTemporalFormula,
-            id: FormulaNodeId,
-            saw_temporal: &mut bool,
-        ) -> Result<bool, SampleHalt> {
-            if let Some(cause) = shared.cancel.cause() {
-                return Err(SampleHalt::Cancelled(cause));
-            }
-            let Some(node) = formula.formula().nodes().get(id.index()) else {
-                return Err(broken());
-            };
-            match node {
-                FormulaNode::Constant(_) | FormulaNode::Holds { .. } => Ok(true),
-                FormulaNode::Not(operand) => {
-                    formula_value(shared, run, over, formula, *operand, saw_temporal)
-                }
-                FormulaNode::And(left, right)
-                | FormulaNode::Or(left, right)
-                | FormulaNode::Implies(left, right) => {
-                    Ok(
-                        formula_value(shared, run, over, formula, *left, saw_temporal)?
-                            && formula_value(shared, run, over, formula, *right, saw_temporal)?,
-                    )
-                }
-                FormulaNode::Unary {
-                    operator: UnaryTemporal::Always | UnaryTemporal::Eventually,
-                    interval: Some(CheckedInterval::Timed(_)),
-                    operand,
-                } => {
-                    let Some(tail) = state_value(shared, run, over, formula, *operand)? else {
-                        return Ok(false);
-                    };
-                    *saw_temporal = true;
-                    let invariant = match node {
-                        FormulaNode::Unary {
-                            operator: UnaryTemporal::Always,
-                            ..
-                        } => tail,
-                        FormulaNode::Unary {
-                            operator: UnaryTemporal::Eventually,
-                            ..
-                        } => !tail,
-                        _ => unreachable!(),
-                    };
-                    Ok(invariant)
-                }
-                FormulaNode::Aggregate { .. }
-                | FormulaNode::Unary { .. }
-                | FormulaNode::Binary { .. } => Ok(false),
-            }
-        }
-
         let over = self
             .bindings
             .get(binding)
             .and_then(|(_, over)| over.as_ref());
-        let mut saw_temporal = false;
-        let invariant = formula_value(
-            self,
-            run,
-            over,
-            formula,
-            formula.formula().root(),
-            &mut saw_temporal,
-        )?;
-        Ok((invariant && saw_temporal).then_some(true))
+        // A `holds` atom's reading in the idle state; `None` where it is
+        // undefined or refused.
+        let holds = |id: FormulaNodeId| {
+            let Some(predicate) = formula.condition(id.index()) else {
+                return Err(broken());
+            };
+            let readings = match self.system.state_predicates_with_cancel(
+                run.run.last().state().discrete(),
+                &[(predicate, over)],
+                self.cancel,
+            ) {
+                Ok(readings) => readings,
+                Err(stop) => {
+                    return Err(self
+                        .cancel
+                        .cause()
+                        .map_or(SampleHalt::Expansion(stop), SampleHalt::Cancelled));
+                }
+            };
+            Ok(match readings.first() {
+                Some(PredicateReading::True) => Some(true),
+                Some(PredicateReading::False) => Some(false),
+                Some(PredicateReading::Undefined { .. } | PredicateReading::Refused(_)) | None => {
+                    None
+                }
+            })
+        };
+        let mut tail = TailInvariant {
+            idle: IdleState {
+                nodes: formula.formula().nodes(),
+                cancel: self.cancel,
+                holds: &holds,
+            },
+            saw_temporal: false,
+        };
+        let invariant = fold(&mut tail, formula.formula().root())?;
+        Ok((invariant && tail.saw_temporal).then_some(true))
     }
 
     /// `formula` over `run`'s positions followed by stutter positions at
@@ -1198,5 +1092,505 @@ impl Shared<'_, '_, '_> {
             | TemporalOutcome::Incomplete(_)
             | TemporalOutcome::WindowLimitReached(_) => return Err(broken()),
         })
+    }
+}
+
+/// A flat formula read in the idle state of a dense tail: its arena, the
+/// cancel polled before each node, and the reading of each `holds` atom
+/// (`None` where it is undefined or refused).
+struct IdleState<'f> {
+    nodes: &'f [FormulaNode],
+    cancel: &'f Cancel,
+    holds: &'f dyn Fn(FormulaNodeId) -> Result<Option<bool>, SampleHalt>,
+}
+
+impl IdleState<'_> {
+    /// The node `id`, after polling for a cancel.
+    fn node(&self, id: FormulaNodeId) -> Result<&FormulaNode, SampleHalt> {
+        if let Some(cause) = self.cancel.cause() {
+            return Err(SampleHalt::Cancelled(cause));
+        }
+        self.nodes.get(id.index()).ok_or_else(broken)
+    }
+
+    /// The truth of the state formula at `id` in the idle state: `None` when
+    /// an atom below it is undefined or refused, or it holds a temporal or
+    /// aggregate operator. Every operand is read, left before right, and the
+    /// first `None` ends the read.
+    fn value(&self, id: FormulaNodeId) -> Result<Option<bool>, SampleHalt> {
+        match fold(&mut IdleValue(self), id) {
+            Ok(value) => Ok(Some(value)),
+            Err(IdleStop::Undecided) => Ok(None),
+            Err(IdleStop::Halt(halt)) => Err(halt),
+        }
+    }
+}
+
+/// Why [`IdleValue`] stopped before a value.
+enum IdleStop {
+    /// An atom is undefined or refused, or an operator is not a state one.
+    Undecided,
+    Halt(SampleHalt),
+}
+
+/// A Boolean operator of a state formula.
+#[derive(Clone, Copy)]
+enum Connective {
+    Not,
+    And,
+    Or,
+    Implies,
+}
+
+/// [`IdleState::value`] on an explicit heap stack, so a state formula of
+/// any depth is read on a small fixed native stack.
+struct IdleValue<'s, 'f>(&'s IdleState<'f>);
+
+impl Fold for IdleValue<'_, '_> {
+    type Node = FormulaNodeId;
+    type Frame = Connective;
+    type Out = bool;
+    type Err = IdleStop;
+
+    fn enter(
+        &mut self,
+        id: FormulaNodeId,
+        kids: &mut Kids<'_, '_, FormulaNodeId>,
+    ) -> Result<Entered<Connective, bool>, IdleStop> {
+        let node = self.0.node(id).map_err(IdleStop::Halt)?;
+        let (connective, operands) = match node {
+            FormulaNode::Constant(value) => return Ok(Entered::Done(*value)),
+            FormulaNode::Holds { .. } => {
+                return match (self.0.holds)(id) {
+                    Ok(Some(value)) => Ok(Entered::Done(value)),
+                    Ok(None) => Err(IdleStop::Undecided),
+                    Err(halt) => Err(IdleStop::Halt(halt)),
+                }
+            }
+            FormulaNode::Not(operand) => (Connective::Not, [Some(*operand), None]),
+            FormulaNode::And(left, right) => (Connective::And, [Some(*left), Some(*right)]),
+            FormulaNode::Or(left, right) => (Connective::Or, [Some(*left), Some(*right)]),
+            FormulaNode::Implies(left, right) => (Connective::Implies, [Some(*left), Some(*right)]),
+            FormulaNode::Aggregate { .. }
+            | FormulaNode::Unary { .. }
+            | FormulaNode::Binary { .. } => return Err(IdleStop::Undecided),
+        };
+        kids.extend(operands.into_iter().flatten());
+        Ok(Entered::Open(connective))
+    }
+
+    fn exit(&mut self, connective: Connective, kids: &mut [bool]) -> Result<bool, IdleStop> {
+        match (connective, kids) {
+            (Connective::Not, [operand]) => Ok(!*operand),
+            (Connective::And, [left, right]) => Ok(*left && *right),
+            (Connective::Or, [left, right]) => Ok(*left || *right),
+            (Connective::Implies, [left, right]) => Ok(!*left || *right),
+            _ => Err(IdleStop::Halt(broken())),
+        }
+    }
+}
+
+/// Whether a flat bounded formula is invariant under dense-tail stutters:
+/// each timed `always` operand true in the idle state, each timed
+/// `eventually` operand false, and every connective an `and` of its operands
+/// (a `not` passes its operand's answer on). `saw_temporal` records whether
+/// any timed operator was proven. An operand is not read once a left one
+/// answers `false`; the formula is walked on an explicit heap stack, so a
+/// formula of any depth is read on a small fixed native stack.
+struct TailInvariant<'f> {
+    idle: IdleState<'f>,
+    saw_temporal: bool,
+}
+
+/// How [`TailInvariant`] combines a node's operands.
+#[derive(Clone, Copy)]
+enum Passes {
+    /// A `not`: its operand's answer.
+    Through,
+    /// `and`, `or` and `implies`: both operands, the right one only when the
+    /// left answered `true`.
+    Both,
+}
+
+impl Fold for TailInvariant<'_> {
+    type Node = FormulaNodeId;
+    type Frame = Passes;
+    type Out = bool;
+    type Err = SampleHalt;
+
+    fn enter(
+        &mut self,
+        id: FormulaNodeId,
+        kids: &mut Kids<'_, '_, FormulaNodeId>,
+    ) -> Result<Entered<Passes, bool>, SampleHalt> {
+        let node = self.idle.node(id)?;
+        Ok(match node {
+            FormulaNode::Constant(_) | FormulaNode::Holds { .. } => Entered::Done(true),
+            FormulaNode::Not(operand) => {
+                kids.push(*operand);
+                Entered::Open(Passes::Through)
+            }
+            FormulaNode::And(left, right)
+            | FormulaNode::Or(left, right)
+            | FormulaNode::Implies(left, right) => {
+                kids.extend([*left, *right]);
+                Entered::Open(Passes::Both)
+            }
+            FormulaNode::Unary {
+                operator: operator @ (UnaryTemporal::Always | UnaryTemporal::Eventually),
+                interval: Some(CheckedInterval::Timed(_)),
+                operand,
+            } => {
+                let operator = *operator;
+                let Some(tail) = self.idle.value(*operand)? else {
+                    return Ok(Entered::Done(false));
+                };
+                self.saw_temporal = true;
+                Entered::Done(match operator {
+                    UnaryTemporal::Always => tail,
+                    _ => !tail,
+                })
+            }
+            FormulaNode::Aggregate { .. }
+            | FormulaNode::Unary { .. }
+            | FormulaNode::Binary { .. } => Entered::Done(false),
+        })
+    }
+
+    fn after_child(&mut self, _: &mut Passes, answer: &bool) -> Result<Flow, SampleHalt> {
+        Ok(if *answer { Flow::Continue } else { Flow::Skip })
+    }
+
+    fn exit(&mut self, _: Passes, kids: &mut [bool]) -> Result<bool, SampleHalt> {
+        Ok(kids.iter().all(|answer| *answer))
+    }
+}
+
+#[cfg(test)]
+mod idle_tail_tests {
+    use std::cell::RefCell;
+
+    use filament_exact::CancelCause;
+    use filament_semantic_value::bound::TimedInterval;
+    use fsl_foundation::source::Span;
+    use ix_trace_rs::trace;
+
+    use super::*;
+
+    const SPAN: Span = Span { start: 0, end: 0 };
+
+    /// The recursive state read [`IdleState::value`] replaces, kept as its
+    /// oracle.
+    fn value_recursive(
+        idle: &IdleState<'_>,
+        id: FormulaNodeId,
+    ) -> Result<Option<bool>, SampleHalt> {
+        if let Some(cause) = idle.cancel.cause() {
+            return Err(SampleHalt::Cancelled(cause));
+        }
+        let Some(node) = idle.nodes.get(id.index()) else {
+            return Err(broken());
+        };
+        let value = match node {
+            FormulaNode::Constant(value) => *value,
+            FormulaNode::Holds { .. } => match (idle.holds)(id)? {
+                Some(value) => value,
+                None => return Ok(None),
+            },
+            FormulaNode::Not(operand) => {
+                let Some(value) = value_recursive(idle, *operand)? else {
+                    return Ok(None);
+                };
+                !value
+            }
+            FormulaNode::And(left, right) => {
+                let Some(left) = value_recursive(idle, *left)? else {
+                    return Ok(None);
+                };
+                let Some(right) = value_recursive(idle, *right)? else {
+                    return Ok(None);
+                };
+                left && right
+            }
+            FormulaNode::Or(left, right) => {
+                let Some(left) = value_recursive(idle, *left)? else {
+                    return Ok(None);
+                };
+                let Some(right) = value_recursive(idle, *right)? else {
+                    return Ok(None);
+                };
+                left || right
+            }
+            FormulaNode::Implies(left, right) => {
+                let Some(left) = value_recursive(idle, *left)? else {
+                    return Ok(None);
+                };
+                let Some(right) = value_recursive(idle, *right)? else {
+                    return Ok(None);
+                };
+                !left || right
+            }
+            FormulaNode::Aggregate { .. }
+            | FormulaNode::Unary { .. }
+            | FormulaNode::Binary { .. } => return Ok(None),
+        };
+        Ok(Some(value))
+    }
+
+    /// The recursive invariance read [`TailInvariant`] replaces, kept as its
+    /// oracle.
+    fn invariant_recursive(
+        idle: &IdleState<'_>,
+        id: FormulaNodeId,
+        saw_temporal: &mut bool,
+    ) -> Result<bool, SampleHalt> {
+        if let Some(cause) = idle.cancel.cause() {
+            return Err(SampleHalt::Cancelled(cause));
+        }
+        let Some(node) = idle.nodes.get(id.index()) else {
+            return Err(broken());
+        };
+        match node {
+            FormulaNode::Constant(_) | FormulaNode::Holds { .. } => Ok(true),
+            FormulaNode::Not(operand) => invariant_recursive(idle, *operand, saw_temporal),
+            FormulaNode::And(left, right)
+            | FormulaNode::Or(left, right)
+            | FormulaNode::Implies(left, right) => {
+                Ok(invariant_recursive(idle, *left, saw_temporal)?
+                    && invariant_recursive(idle, *right, saw_temporal)?)
+            }
+            FormulaNode::Unary {
+                operator: UnaryTemporal::Always | UnaryTemporal::Eventually,
+                interval: Some(CheckedInterval::Timed(_)),
+                operand,
+            } => {
+                let Some(tail) = value_recursive(idle, *operand)? else {
+                    return Ok(false);
+                };
+                *saw_temporal = true;
+                Ok(match node {
+                    FormulaNode::Unary {
+                        operator: UnaryTemporal::Always,
+                        ..
+                    } => tail,
+                    _ => !tail,
+                })
+            }
+            FormulaNode::Aggregate { .. }
+            | FormulaNode::Unary { .. }
+            | FormulaNode::Binary { .. } => Ok(false),
+        }
+    }
+
+    fn id(index: usize) -> FormulaNodeId {
+        FormulaNodeId::from_arena_index(index)
+    }
+
+    fn timed(operator: UnaryTemporal, operand: usize) -> FormulaNode {
+        FormulaNode::Unary {
+            operator,
+            interval: Some(CheckedInterval::Timed(
+                TimedInterval::unbounded(Rational::from_integer(Integer::zero()), true)
+                    .expect("a zero lower bound is admitted"),
+            )),
+            operand: id(operand),
+        }
+    }
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, bound: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            usize::try_from(self.0 % u64::try_from(bound).expect("bound fits")).expect("fits")
+        }
+    }
+
+    /// A random formula of at most `depth` levels, children before their
+    /// parent; one reference in about fifty names no node.
+    fn random(rng: &mut Rng, nodes: &mut Vec<FormulaNode>, depth: usize) -> usize {
+        let child = |rng: &mut Rng, nodes: &mut Vec<FormulaNode>| {
+            if rng.below(50) == 0 {
+                usize::MAX
+            } else {
+                random(rng, nodes, depth - 1)
+            }
+        };
+        let choice = if depth == 0 {
+            rng.below(4)
+        } else {
+            rng.below(13)
+        };
+        let node = match choice {
+            0 => FormulaNode::Constant(rng.below(2) == 0),
+            1 | 2 => FormulaNode::Holds { span: SPAN },
+            3 => FormulaNode::Aggregate { span: SPAN },
+            4 => FormulaNode::Not(id(child(rng, nodes))),
+            5 => FormulaNode::Implies(id(child(rng, nodes)), id(child(rng, nodes))),
+            6 | 7 => FormulaNode::And(id(child(rng, nodes)), id(child(rng, nodes))),
+            8 => FormulaNode::Or(id(child(rng, nodes)), id(child(rng, nodes))),
+            9 | 10 => {
+                let operator = [UnaryTemporal::Always, UnaryTemporal::Eventually][rng.below(2)];
+                timed(operator, child(rng, nodes))
+            }
+            11 => FormulaNode::Unary {
+                operator: UnaryTemporal::Once,
+                interval: None,
+                operand: id(child(rng, nodes)),
+            },
+            _ => timed(UnaryTemporal::Historically, child(rng, nodes)),
+        };
+        nodes.push(node);
+        nodes.len() - 1
+    }
+
+    /// What reading an atom gives in a random case.
+    #[derive(Clone)]
+    enum Atom {
+        Reads(Option<bool>),
+        Halts,
+        /// Reads `true` and cancels the run.
+        Cancels,
+    }
+
+    /// One read of `formula` from `root` by `read`, with the atoms it read in
+    /// order: the result, `saw_temporal` and the read order.
+    fn read<T>(
+        nodes: &[FormulaNode],
+        atoms: &[Atom],
+        read: impl FnOnce(&IdleState<'_>) -> T,
+    ) -> (T, Vec<usize>) {
+        let cancel = Cancel::new();
+        let order = RefCell::new(Vec::new());
+        let holds = |at: FormulaNodeId| {
+            order.borrow_mut().push(at.index());
+            match &atoms[at.index() % atoms.len()] {
+                Atom::Reads(reading) => Ok(*reading),
+                Atom::Halts => Err(SampleHalt::Cancelled(CancelCause::Deadline)),
+                Atom::Cancels => {
+                    cancel.cancel(CancelCause::Requested);
+                    Ok(Some(true))
+                }
+            }
+        };
+        let idle = IdleState {
+            nodes,
+            cancel: &cancel,
+            holds: &holds,
+        };
+        let result = read(&idle);
+        (result, order.into_inner())
+    }
+
+    /// The heap-stack reads equal the recursive ones on random formulas and
+    /// atom readings: the same value, `saw_temporal`, halt or cancel, and
+    /// the same atoms read in the same order, so a short-circuited operand
+    /// stays unread and an undecided atom ends the state read where it did.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn idle_tail_reads_match_the_recursive_reads() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let (mut undecided, mut halted, mut proven) = (0, 0, 0);
+        for _ in 0..4000 {
+            let mut nodes = Vec::new();
+            let depth = 1 + rng.below(6);
+            let root = random(&mut rng, &mut nodes, depth);
+            let atoms: Vec<Atom> = (0..1 + rng.below(5))
+                .map(|_| match rng.below(12) {
+                    0 => Atom::Halts,
+                    1 => Atom::Cancels,
+                    2 | 3 => Atom::Reads(None),
+                    4..=7 => Atom::Reads(Some(true)),
+                    _ => Atom::Reads(Some(false)),
+                })
+                .collect();
+            let expected_value = read(&nodes, &atoms, |idle| value_recursive(idle, id(root)));
+            let actual_value = read(&nodes, &atoms, |idle| idle.value(id(root)));
+            assert_eq!(actual_value, expected_value);
+            undecided += usize::from(matches!(expected_value.0, Ok(None)));
+            halted += usize::from(expected_value.0.is_err());
+            let expected = read(&nodes, &atoms, |idle| {
+                let mut saw = false;
+                invariant_recursive(idle, id(root), &mut saw).map(|value| (value, saw))
+            });
+            let actual = read(&nodes, &atoms, |idle| {
+                let mut tail = TailInvariant {
+                    idle: IdleState {
+                        nodes: idle.nodes,
+                        cancel: idle.cancel,
+                        holds: idle.holds,
+                    },
+                    saw_temporal: false,
+                };
+                fold(&mut tail, id(root)).map(|value| (value, tail.saw_temporal))
+            });
+            assert_eq!(actual, expected);
+            proven += usize::from(matches!(expected.0, Ok((true, true))));
+        }
+        assert!(undecided > 100, "undecided state reads: {undecided}");
+        assert!(halted > 100, "halted reads: {halted}");
+        assert!(proven > 100, "proven invariants: {proven}");
+    }
+
+    /// A state formula and an invariance formula nested 100,000 deep are
+    /// read on a 512 KiB stack: `not`/`and`/`or`/`implies` over one `holds`
+    /// atom, under a timed `always`, and an `and` chain over that `always`
+    /// and an `always` of the atom.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn deep_idle_tail_formulas_are_read_on_a_small_stack() {
+        const DEPTH: usize = 100_000;
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                // Node 0 reads `true`; each level wraps the previous one so
+                // the value stays `true`: `not not`, `and true`, `or`,
+                // `implies`.
+                let mut nodes = vec![FormulaNode::Holds { span: SPAN }];
+                for level in 0..DEPTH {
+                    let previous = nodes.len() - 1;
+                    match level % 4 {
+                        0 => {
+                            nodes.push(FormulaNode::Not(id(previous)));
+                            nodes.push(FormulaNode::Not(id(previous + 1)));
+                        }
+                        1 => nodes.push(FormulaNode::And(id(0), id(previous))),
+                        2 => nodes.push(FormulaNode::Or(id(previous), id(0))),
+                        _ => nodes.push(FormulaNode::Implies(id(0), id(previous))),
+                    }
+                }
+                let state = nodes.len() - 1;
+                nodes.push(timed(UnaryTemporal::Always, state));
+                // An `and` chain DEPTH deep over that deep `always` and an
+                // `always` over the atom: each `and` reads its right operand
+                // afresh, so a deep right operand would make the read quadratic.
+                nodes.push(timed(UnaryTemporal::Always, 0));
+                let shallow = nodes.len() - 1;
+                nodes.push(FormulaNode::And(id(shallow - 1), id(shallow)));
+                for _ in 1..DEPTH {
+                    let previous = nodes.len() - 1;
+                    nodes.push(FormulaNode::And(id(previous), id(shallow)));
+                }
+                let root = nodes.len() - 1;
+                let cancel = Cancel::new();
+                let holds = |_: FormulaNodeId| Ok(Some(true));
+                let idle = IdleState {
+                    nodes: &nodes,
+                    cancel: &cancel,
+                    holds: &holds,
+                };
+                assert_eq!(idle.value(id(state)), Ok(Some(true)));
+                let mut tail = TailInvariant {
+                    idle,
+                    saw_temporal: false,
+                };
+                assert_eq!(fold(&mut tail, id(root)), Ok(true));
+                assert!(tail.saw_temporal);
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("no overflow or panic on a 512 KiB stack");
     }
 }

@@ -12,7 +12,7 @@ use fsl_replay::{
     read_probability_proof_document, ExactProbabilityCertificateCheck, ProbabilityDocumentError,
 };
 use ix_trace_rs::trace;
-fn model(initial: i64, target: &str, bound: &str, trap: bool) -> Model {
+pub(crate) fn model(initial: i64, target: &str, bound: &str, trap: bool) -> Model {
     let package = "test/mdp-reward";
     let bpost = if trap {
         "self.phase = 2"

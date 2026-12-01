@@ -10,6 +10,7 @@
 
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
+use ix_trace_rs::implements;
 use quire_canonical::Limits;
 use serde_json::{json, Map, Value};
 
@@ -22,6 +23,9 @@ use crate::certificate::closure::CertificateRejection;
 use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::shared_wire::{RationalObject, TransitionIdentity, WireDefect, WireDefectKind};
 use crate::TaskTransitionAction;
+
+mod resources;
+pub(crate) use resources::WireResources;
 
 /// The largest index or count the wire carries (RFC 8785 exact integers).
 const MAX_COUNT: u64 = 9_007_199_254_740_991;
@@ -170,13 +174,6 @@ pub(crate) fn count(value: &Value, pointer: &str) -> Result<u64, TaskProductShap
     }
 }
 
-fn positive_count(value: &Value, pointer: &str) -> Result<u64, TaskProductShapeRefusal> {
-    match count(value, pointer)? {
-        0 => refuse(pointer, TaskProductShapeReason::NotCanonical),
-        count => Ok(count),
-    }
-}
-
 pub(crate) fn integer(value: &Value, pointer: &str) -> Result<Integer, TaskProductShapeRefusal> {
     let Some(spelling) = value.as_str() else {
         return refuse(pointer, TaskProductShapeReason::WrongKind);
@@ -194,16 +191,67 @@ fn positive_integer(value: &Value, pointer: &str) -> Result<Integer, TaskProduct
     Ok(value)
 }
 
-/// The deepest `TypedValue` nesting the reader admits.
-const MAX_TYPED_DEPTH: usize = 64;
-
 /// Checks `value` against the schema's `TypedValue` definition (FSpec
 /// FR-181): a closed object per `type`.
 #[ix_trace_rs::string_edge]
-fn typed_value(value: &Value, pointer: &str, depth: usize) -> Result<(), TaskProductShapeRefusal> {
-    if depth > MAX_TYPED_DEPTH {
-        return refuse(pointer, TaskProductShapeReason::NotCanonical);
+#[implements("FR-356-AC-5")]
+fn typed_value(value: &Value, pointer: &str) -> Result<(), TaskProductShapeRefusal> {
+    let mut stack: Vec<Pending<'_>> = Vec::new();
+    stack.extend(typed_shallow(value, pointer)?);
+    while let Some(top) = stack.last_mut() {
+        match top.next_child()? {
+            Some((inner, at)) => stack.extend(typed_shallow(inner, &at)?),
+            None => {
+                stack.pop();
+            }
+        }
     }
+    Ok(())
+}
+
+/// The nested `TypedValue`s of a value, still to check in order.
+enum Pending<'v> {
+    One(Option<(&'v Value, String)>),
+    Elements {
+        items: std::iter::Enumerate<std::slice::Iter<'v, Value>>,
+        base: String,
+    },
+    Fields {
+        items: std::iter::Enumerate<std::slice::Iter<'v, Value>>,
+        base: String,
+    },
+}
+
+impl<'v> Pending<'v> {
+    /// The next nested value and its pointer, after the checks its row needs.
+    fn next_child(&mut self) -> Result<Option<(&'v Value, String)>, TaskProductShapeRefusal> {
+        match self {
+            Self::One(inner) => Ok(inner.take()),
+            Self::Elements { items, base } => Ok(items
+                .next()
+                .map(|(index, element)| (element, child(base, index)))),
+            Self::Fields { items, base } => {
+                for (index, field) in items.by_ref() {
+                    let at = child(base, index);
+                    let row = object(field, &at, &["name", "value"], &[])?;
+                    text(member(row, "name"), &child(&at, "name"))?;
+                    match member(row, "value") {
+                        Value::Null => {}
+                        inner => return Ok(Some((inner, child(&at, "value")))),
+                    }
+                }
+                Ok(None)
+            }
+        }
+    }
+}
+
+/// Checks `value` itself against the schema's `TypedValue` definition (FSpec
+/// FR-181), and returns the nested values it holds, to check in order.
+fn typed_shallow<'v>(
+    value: &'v Value,
+    pointer: &str,
+) -> Result<Option<Pending<'v>>, TaskProductShapeRefusal> {
     let Some(kind) = value.get("type").and_then(Value::as_str) else {
         return refuse(pointer, TaskProductShapeReason::WrongKind);
     };
@@ -224,14 +272,17 @@ fn typed_value(value: &Value, pointer: &str, depth: usize) -> Result<(), TaskPro
             refuse(&at(name), TaskProductShapeReason::NotCanonical)
         }
     };
-    let nested = |value: &Value, name: String| typed_value(value, &name, depth + 1);
-    let list = |map: &Map<String, Value>, name: &str| -> Result<(), TaskProductShapeRefusal> {
-        for (index, element) in array(member(map, name), &at(name))?.iter().enumerate() {
-            nested(element, child(&at(name), index))?;
-        }
-        Ok(())
+    let list = |map: &'v Map<String, Value>,
+                name: &str|
+     -> Result<Option<Pending<'v>>, TaskProductShapeRefusal> {
+        let base = at(name);
+        let items = array(member(map, name), &base)?;
+        Ok(Some(Pending::Elements {
+            items: items.iter().enumerate(),
+            base,
+        }))
     };
-    match kind {
+    let checked: Result<(), TaskProductShapeRefusal> = match kind {
         "null" => object(value, pointer, &["type"], &[]).map(drop),
         "integer" => {
             let map = object(value, pointer, &["type", "value"], &[])?;
@@ -288,34 +339,27 @@ fn typed_value(value: &Value, pointer: &str, depth: usize) -> Result<(), TaskPro
             let map = object(value, pointer, &["type", "value"], &[])?;
             match member(map, "value") {
                 Value::Null => Ok(()),
-                inner => nested(inner, at("value")),
+                inner => return Ok(Some(Pending::One(Some((inner, at("value")))))),
             }
         }
         "set" | "bag" | "sequence" | "ordered-set" => {
             let map = object(value, pointer, &["type", "elements"], &[])?;
-            list(map, "elements")
+            return list(map, "elements");
         }
         "record" => {
             let map = object(value, pointer, &["type", "name", "fields"], &[])?;
             text(member(map, "name"), &at("name"))?;
-            for (index, field) in array(member(map, "fields"), &at("fields"))?
-                .iter()
-                .enumerate()
-            {
-                let base = child(&at("fields"), index);
-                let row = object(field, &base, &["name", "value"], &[])?;
-                text(member(row, "name"), &child(&base, "name"))?;
-                match member(row, "value") {
-                    Value::Null => {}
-                    inner => nested(inner, child(&base, "value"))?,
-                }
-            }
-            Ok(())
+            let base = at("fields");
+            let items = array(member(map, "fields"), &base)?;
+            return Ok(Some(Pending::Fields {
+                items: items.iter().enumerate(),
+                base,
+            }));
         }
         "tuple" => {
             let map = object(value, pointer, &["type", "name", "components"], &[])?;
             text(member(map, "name"), &at("name"))?;
-            list(map, "components")
+            return list(map, "components");
         }
         "enum" => {
             let map = object(value, pointer, &["type", "name", "member"], &[])?;
@@ -331,7 +375,7 @@ fn typed_value(value: &Value, pointer: &str, depth: usize) -> Result<(), TaskPro
             )?;
             text(member(map, "name"), &at("name"))?;
             text(member(map, "member"), &at("member"))?;
-            list(map, "components")
+            return list(map, "components");
         }
         "reference" => {
             let map = object(
@@ -345,7 +389,8 @@ fn typed_value(value: &Value, pointer: &str, depth: usize) -> Result<(), TaskPro
             text(member(map, "identity"), &at("identity")).map(drop)
         }
         _ => refuse(&at("type"), TaskProductShapeReason::UnknownVariant),
-    }
+    };
+    checked.map(|()| None)
 }
 
 fn member_str<'v>(value: &'v Value, name: &str) -> Option<&'v str> {
@@ -446,7 +491,7 @@ pub(crate) fn source_transition(
     let identity = TransitionIdentity::read_within(value, IDENTITY_LIMITS)
         .map_err(|defect| shared_defect(pointer, defect))?;
     if let Some(receiver) = value.get("receiver").filter(|receiver| !receiver.is_null()) {
-        typed_value(receiver, &child(pointer, "receiver"), 0)?;
+        typed_value(receiver, &child(pointer, "receiver"))?;
     }
     let arguments_at = child(pointer, "arguments");
     for (index, argument) in value
@@ -456,7 +501,7 @@ pub(crate) fn source_transition(
         .flatten()
         .enumerate()
     {
-        typed_value(argument, &child(&arguments_at, index), 0)?;
+        typed_value(argument, &child(&arguments_at, index))?;
     }
     Ok(identity.into_model())
 }
@@ -472,6 +517,7 @@ impl TaskTransitionTemplate {
     ///
     /// # Errors
     /// Preserves typed reference, resource and cancellation failures.
+    #[implements("FR-277-AC-14")]
     pub fn to_wire_with_references(
         &self,
         references: &mut crate::ReferenceScope<'_, '_, '_, '_>,
@@ -630,11 +676,23 @@ impl TaskProductCertificate {
     ///
     /// # Errors
     /// Retains typed conversion, resource and cancellation failures.
+    #[implements("FR-277-AC-14")]
     pub fn to_wire_with_references(
         &self,
         references: &mut crate::ReferenceScope<'_, '_, '_, '_>,
     ) -> Result<Value, TaskProductReferenceError> {
-        self.write_with(|template| Ok(references.encode_task_template(template)?))
+        references.carrier(|references| {
+            self.write_with(
+                &mut WireResources::new(references, Into::into, Into::into),
+                |resources, template, pointer| {
+                    Ok(resources
+                        .references
+                        .as_deref_mut()
+                        .expect("reference context")
+                        .resource_suffix(pointer, |r| r.encode_task_template(template))?)
+                },
+            )
+        })
     }
 
     /// Restore subtraction templates using the original package context.
@@ -645,11 +703,19 @@ impl TaskProductCertificate {
         value: &Value,
         references: &mut crate::ReferenceScope<'_, '_, '_, '_>,
     ) -> Result<Self, TaskProductReferenceError> {
-        Self::read_with(value, |value, pointer| {
-            Ok(references.at_pointer(pointer, |references| {
-                references.restore_task_template(value)
-            })?)
-        })
+        Self::read_with(
+            value,
+            &mut WireResources::new(references, Into::into, Into::into),
+            |resources, value, pointer| {
+                Ok(resources
+                    .references
+                    .as_deref_mut()
+                    .expect("reference context")
+                    .resource_suffix(pointer, |references| {
+                        references.restore_task_template(value)
+                    })?)
+            },
+        )
     }
 
     /// Reads a `task_product` member (FR-418-AC-11, AC-14): the
@@ -665,14 +731,23 @@ impl TaskProductCertificate {
     ///
     /// [`TaskProductShapeRefusal`] naming the first offence.
     pub fn from_wire(value: &Value) -> Result<Self, TaskProductShapeRefusal> {
-        Self::read_with(value, TaskTransitionTemplate::read)
+        Self::read_with(
+            value,
+            &mut WireResources::legacy(Into::into),
+            |_, value, pointer| TaskTransitionTemplate::read(value, pointer),
+        )
     }
 
     fn read_with<E: From<TaskProductShapeRefusal>>(
         value: &Value,
-        mut transition: impl FnMut(&Value, &str) -> Result<TaskTransitionTemplate, E>,
+        resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
+        mut transition: impl FnMut(
+            &mut WireResources<'_, '_, '_, '_, '_, E>,
+            &Value,
+            &str,
+        ) -> Result<TaskTransitionTemplate, E>,
     ) -> Result<Self, E> {
-        let map = object(
+        let map = resources.object(
             value,
             "",
             &[
@@ -685,26 +760,27 @@ impl TaskProductCertificate {
             ],
             &[],
         )?;
+        resources.work("/abstraction", Self::ABSTRACTION.len())?;
         if member(map, "abstraction").as_str() != Some(Self::ABSTRACTION) {
             return refuse("/abstraction", TaskProductShapeReason::UnknownVariant)
                 .map_err(Into::into);
         }
-        let progress = object(
+        let progress = resources.object(
             member(map, "time_progress"),
             "/time_progress",
             &["method", "live_job_cap", "closure"],
             &[],
         )?;
-        let method = enumerated(
+        let method = resources.enumerated(
             member(progress, "method"),
             "/time_progress/method",
             &METHODS,
         )?;
-        let live_job_cap = count(
+        let live_job_cap = resources.count(
             member(progress, "live_job_cap"),
             "/time_progress/live_job_cap",
         )?;
-        let closure = enumerated(
+        let closure = resources.enumerated(
             member(progress, "closure"),
             "/time_progress/closure",
             &CLOSURES,
@@ -734,34 +810,34 @@ impl TaskProductCertificate {
             .map_err(Into::into);
         }
 
-        let rows = array(member(map, "queue_bounds"), "/queue_bounds")?;
+        let rows = resources.array(member(map, "queue_bounds"), "/queue_bounds")?;
         if rows.is_empty() {
             return refuse("/queue_bounds", TaskProductShapeReason::Inconsistent)
                 .map_err(Into::into);
         }
-        let queue_bounds = rows
-            .iter()
-            .enumerate()
-            .map(|(index, row)| read_queue_bound(row, &format!("/queue_bounds/{index}")))
-            .collect::<Result<Vec<_>, _>>()?;
-        let clock_ceilings = array(member(map, "clock_ceilings"), "/clock_ceilings")?
-            .iter()
-            .enumerate()
-            .map(|(index, row)| read_ceiling(row, &format!("/clock_ceilings/{index}")))
-            .collect::<Result<Vec<_>, _>>()?;
-        let diagonal_constraints =
-            array(member(map, "diagonal_constraints"), "/diagonal_constraints")?
-                .iter()
-                .enumerate()
-                .map(|(index, row)| read_diagonal(row, &format!("/diagonal_constraints/{index}")))
-                .collect::<Result<Vec<_>, _>>()?;
-        let subtractions = array(member(map, "subtractions"), "/subtractions")?
-            .iter()
-            .enumerate()
-            .map(|(index, row)| {
-                read_subtraction(row, &format!("/subtractions/{index}"), &mut transition)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut queue_bounds = resources.vec(rows.len(), "/queue_bounds")?;
+        for (index, row) in rows.iter().enumerate() {
+            let at = resources.child("/queue_bounds", index)?;
+            queue_bounds.push(read_queue_bound(row, &at, resources)?);
+        }
+        let rows = resources.array(member(map, "clock_ceilings"), "/clock_ceilings")?;
+        let mut clock_ceilings = resources.vec(rows.len(), "/clock_ceilings")?;
+        for (index, row) in rows.iter().enumerate() {
+            let at = resources.child("/clock_ceilings", index)?;
+            clock_ceilings.push(read_ceiling(row, &at, resources)?);
+        }
+        let rows = resources.array(member(map, "diagonal_constraints"), "/diagonal_constraints")?;
+        let mut diagonal_constraints = resources.vec(rows.len(), "/diagonal_constraints")?;
+        for (index, row) in rows.iter().enumerate() {
+            let at = resources.child("/diagonal_constraints", index)?;
+            diagonal_constraints.push(read_diagonal(row, &at, resources)?);
+        }
+        let rows = resources.array(member(map, "subtractions"), "/subtractions")?;
+        let mut subtractions = resources.vec(rows.len(), "/subtractions")?;
+        for (index, row) in rows.iter().enumerate() {
+            let at = resources.child("/subtractions", index)?;
+            subtractions.push(read_subtraction(row, &at, resources, &mut transition)?);
+        }
         if method == TaskClosureMethod::ClosedNoReleaseProduct {
             for (name, empty) in [
                 ("clock_ceilings", clock_ceilings.is_empty()),
@@ -796,78 +872,115 @@ impl TaskProductCertificate {
     ///
     /// [`TaskProductWireError`] when a source transition has no spelling.
     pub fn to_wire(&self) -> Result<Value, TaskProductWireError> {
-        self.write_with(TaskTransitionTemplate::to_wire)
+        self.write_with(
+            &mut WireResources::legacy(|_| TaskProductWireError),
+            |_, template, _| template.to_wire(),
+        )
     }
 
     fn write_with<E>(
         &self,
-        mut transition: impl FnMut(&TaskTransitionTemplate) -> Result<Value, E>,
+        resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
+        mut transition: impl FnMut(
+            &mut WireResources<'_, '_, '_, '_, '_, E>,
+            &TaskTransitionTemplate,
+            &str,
+        ) -> Result<Value, E>,
     ) -> Result<Value, E> {
-        let queue_bounds: Vec<Value> = self
-            .queue_bounds
-            .iter()
-            .map(|row| {
-                json!({
-                    "arrival": row.arrival.as_str(),
-                    "interarrival": RationalObject::value(&row.interarrival),
-                    "max_jitter": RationalObject::value(&row.max_jitter),
-                    "max_jobs": row.max_jobs,
-                    "relative_deadline": RationalObject::value(&row.relative_deadline),
-                    "task": row.task,
-                    "taskset": row.task_set,
-                    "work_lower": RationalObject::value(&row.work_lower),
-                    "work_upper": RationalObject::value(&row.work_upper),
-                })
-            })
-            .collect();
-        let clock_ceilings: Vec<Value> = self
-            .clock_ceilings
-            .iter()
-            .map(|row| json!({"clock": row.clock, "maximum": row.maximum.to_string()}))
-            .collect();
-        let diagonal_constraints: Vec<Value> = self
-            .diagonal_constraints
-            .iter()
-            .map(|row| {
-                json!({
-                    "constant": row.constant.to_string(),
-                    "left": row.left,
-                    "operator": row.operator.as_str(),
-                    "right": row.right,
-                })
-            })
-            .collect();
-        let subtractions = self
-            .subtractions
-            .iter()
-            .map(|row| {
-                Ok(json!({
-                    "clock": row.clock,
-                    "constant": row.constant.to_string(),
-                    "transition": transition(&row.transition)?,
-                }))
-            })
-            .collect::<Result<Vec<Value>, E>>()?;
-        Ok(json!({
-            "abstraction": self.abstraction,
-            "clock_ceilings": clock_ceilings,
-            "diagonal_constraints": diagonal_constraints,
-            "queue_bounds": queue_bounds,
-            "subtractions": subtractions,
-            "time_progress": {
-                "closure": self.time_progress.closure.as_str(),
-                "live_job_cap": self.time_progress.live_job_cap,
-                "method": self.time_progress.method.as_str(),
-            },
-        }))
+        let mut queue_bounds = resources.vec(self.queue_bounds.len(), "/queue_bounds")?;
+        for (index, row) in self.queue_bounds.iter().enumerate() {
+            let at = resources.child("/queue_bounds", index)?;
+            resources.work(&at, 1)?;
+            let mut map = Map::new();
+            resources.put_text(&mut map, "arrival", row.arrival.as_str(), &at)?;
+            for (name, value) in [
+                ("interarrival", &row.interarrival),
+                ("max_jitter", &row.max_jitter),
+                ("relative_deadline", &row.relative_deadline),
+                ("work_lower", &row.work_lower),
+                ("work_upper", &row.work_upper),
+            ] {
+                resources.put_rational(&mut map, name, value, &at)?;
+            }
+            resources.put_count(&mut map, "max_jobs", row.max_jobs, &at)?;
+            resources.put_text(&mut map, "task", &row.task, &at)?;
+            resources.put_text(&mut map, "taskset", &row.task_set, &at)?;
+            queue_bounds.push(Value::Object(map));
+        }
+        let mut clock_ceilings = resources.vec(self.clock_ceilings.len(), "/clock_ceilings")?;
+        for (index, row) in self.clock_ceilings.iter().enumerate() {
+            let at = resources.child("/clock_ceilings", index)?;
+            resources.work(&at, 1)?;
+            let mut map = Map::new();
+            resources.put_text(&mut map, "clock", &row.clock, &at)?;
+            resources.put_integer(&mut map, "maximum", &row.maximum, &at)?;
+            clock_ceilings.push(Value::Object(map));
+        }
+        let mut diagonal_constraints =
+            resources.vec(self.diagonal_constraints.len(), "/diagonal_constraints")?;
+        for (index, row) in self.diagonal_constraints.iter().enumerate() {
+            let at = resources.child("/diagonal_constraints", index)?;
+            resources.work(&at, 1)?;
+            let mut map = Map::new();
+            resources.put_integer(&mut map, "constant", &row.constant, &at)?;
+            resources.put_text(&mut map, "left", &row.left, &at)?;
+            resources.put_text(&mut map, "operator", row.operator.as_str(), &at)?;
+            resources.put_text(&mut map, "right", &row.right, &at)?;
+            diagonal_constraints.push(Value::Object(map));
+        }
+        let mut subtractions = resources.vec(self.subtractions.len(), "/subtractions")?;
+        for (index, row) in self.subtractions.iter().enumerate() {
+            let at = resources.child("/subtractions", index)?;
+            resources.work(&at, 1)?;
+            let mut map = Map::new();
+            resources.put_text(&mut map, "clock", &row.clock, &at)?;
+            resources.put_integer(&mut map, "constant", &row.constant, &at)?;
+            let pointer = resources.child(&at, "transition")?;
+            let value = transition(resources, &row.transition, &pointer)?;
+            resources.put(&mut map, "transition", value, &at)?;
+            subtractions.push(Value::Object(map));
+        }
+        let mut progress = Map::new();
+        resources.put_text(
+            &mut progress,
+            "closure",
+            self.time_progress.closure.as_str(),
+            "/time_progress",
+        )?;
+        resources.put_count(
+            &mut progress,
+            "live_job_cap",
+            self.time_progress.live_job_cap,
+            "/time_progress",
+        )?;
+        resources.put_text(
+            &mut progress,
+            "method",
+            self.time_progress.method.as_str(),
+            "/time_progress",
+        )?;
+        let mut map = Map::new();
+        resources.put_text(&mut map, "abstraction", self.abstraction, "")?;
+        for (name, value) in [
+            ("clock_ceilings", Value::Array(clock_ceilings)),
+            ("diagonal_constraints", Value::Array(diagonal_constraints)),
+            ("queue_bounds", Value::Array(queue_bounds)),
+            ("subtractions", Value::Array(subtractions)),
+            ("time_progress", Value::Object(progress)),
+        ] {
+            resources.put(&mut map, name, value, "")?;
+        }
+        Ok(Value::Object(map))
     }
 }
 
-fn read_queue_bound(
+#[implements("FR-277-AC-13")]
+fn read_queue_bound<E: From<TaskProductShapeRefusal>>(
     value: &Value,
     pointer: &str,
-) -> Result<TaskQueueBound, TaskProductShapeRefusal> {
-    let map = object(
+    resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
+) -> Result<TaskQueueBound, E> {
+    let map = resources.object(
         value,
         pointer,
         &[
@@ -883,61 +996,123 @@ fn read_queue_bound(
         ],
         &[],
     )?;
-    let at = |name: &str| child(pointer, name);
+    let names = [
+        "taskset",
+        "task",
+        "arrival",
+        "interarrival",
+        "relative_deadline",
+        "max_jitter",
+        "work_lower",
+        "work_upper",
+        "max_jobs",
+    ];
+    let mut paths: [String; 9] = std::array::from_fn(|_| String::new());
+    for (path, name) in paths.iter_mut().zip(names) {
+        *path = resources.child(pointer, name)?;
+    }
+    let at = |name: &str| {
+        paths[names
+            .iter()
+            .position(|candidate| *candidate == name)
+            .expect("declared field")]
+        .as_str()
+    };
     Ok(TaskQueueBound {
-        task_set: text(member(map, "taskset"), &at("taskset"))?,
-        task: text(member(map, "task"), &at("task"))?,
-        arrival: enumerated(member(map, "arrival"), &at("arrival"), &ARRIVALS)?,
-        interarrival: rational(member(map, "interarrival"), &at("interarrival"))?,
-        relative_deadline: rational(member(map, "relative_deadline"), &at("relative_deadline"))?,
-        max_jitter: rational(member(map, "max_jitter"), &at("max_jitter"))?,
-        work_lower: rational(member(map, "work_lower"), &at("work_lower"))?,
-        work_upper: rational(member(map, "work_upper"), &at("work_upper"))?,
-        max_jobs: positive_count(member(map, "max_jobs"), &at("max_jobs"))?,
+        task_set: resources.read_text(member(map, "taskset"), at("taskset"))?,
+        task: resources.read_text(member(map, "task"), at("task"))?,
+        arrival: resources.enumerated(member(map, "arrival"), at("arrival"), &ARRIVALS)?,
+        interarrival: resources.rational(member(map, "interarrival"), at("interarrival"))?,
+        relative_deadline: resources
+            .rational(member(map, "relative_deadline"), at("relative_deadline"))?,
+        max_jitter: resources.rational(member(map, "max_jitter"), at("max_jitter"))?,
+        work_lower: resources.rational(member(map, "work_lower"), at("work_lower"))?,
+        work_upper: resources.rational(member(map, "work_upper"), at("work_upper"))?,
+        max_jobs: read_positive_count(member(map, "max_jobs"), at("max_jobs"), resources)?,
     })
 }
 
-fn read_ceiling(value: &Value, pointer: &str) -> Result<TaskClockCeiling, TaskProductShapeRefusal> {
-    let map = object(value, pointer, &["clock", "maximum"], &[])?;
-    Ok(TaskClockCeiling {
-        clock: text(member(map, "clock"), &child(pointer, "clock"))?,
-        maximum: positive_integer(member(map, "maximum"), &child(pointer, "maximum"))?,
-    })
-}
-
-fn read_diagonal(
+fn read_ceiling<E: From<TaskProductShapeRefusal>>(
     value: &Value,
     pointer: &str,
-) -> Result<TaskDiagonalConstraint, TaskProductShapeRefusal> {
-    let map = object(
+    resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
+) -> Result<TaskClockCeiling, E> {
+    let map = resources.object(value, pointer, &["clock", "maximum"], &[])?;
+    let clock = resources.child(pointer, "clock")?;
+    let maximum = resources.child(pointer, "maximum")?;
+    Ok(TaskClockCeiling {
+        clock: resources.read_text(member(map, "clock"), &clock)?,
+        maximum: read_positive_integer(member(map, "maximum"), &maximum, resources)?,
+    })
+}
+
+fn read_diagonal<E: From<TaskProductShapeRefusal>>(
+    value: &Value,
+    pointer: &str,
+    resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
+) -> Result<TaskDiagonalConstraint, E> {
+    let map = resources.object(
         value,
         pointer,
         &["left", "operator", "right", "constant"],
         &[],
     )?;
+    let left = resources.child(pointer, "left")?;
+    let operator = resources.child(pointer, "operator")?;
+    let right = resources.child(pointer, "right")?;
+    let constant = resources.child(pointer, "constant")?;
     Ok(TaskDiagonalConstraint {
-        left: text(member(map, "left"), &child(pointer, "left"))?,
-        operator: enumerated(
-            member(map, "operator"),
-            &child(pointer, "operator"),
-            &OPERATORS,
-        )?,
-        right: text(member(map, "right"), &child(pointer, "right"))?,
-        constant: integer(member(map, "constant"), &child(pointer, "constant"))?,
+        left: resources.read_text(member(map, "left"), &left)?,
+        operator: resources.enumerated(member(map, "operator"), &operator, &OPERATORS)?,
+        right: resources.read_text(member(map, "right"), &right)?,
+        constant: resources.integer(member(map, "constant"), &constant)?,
     })
 }
 
 fn read_subtraction<E: From<TaskProductShapeRefusal>>(
     value: &Value,
     pointer: &str,
-    transition: &mut impl FnMut(&Value, &str) -> Result<TaskTransitionTemplate, E>,
+    resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
+    transition: &mut impl FnMut(
+        &mut WireResources<'_, '_, '_, '_, '_, E>,
+        &Value,
+        &str,
+    ) -> Result<TaskTransitionTemplate, E>,
 ) -> Result<TaskSubtraction, E> {
-    let map = object(value, pointer, &["transition", "clock", "constant"], &[])?;
+    let map = resources.object(value, pointer, &["transition", "clock", "constant"], &[])?;
+    let at_transition = resources.child(pointer, "transition")?;
+    let clock = resources.child(pointer, "clock")?;
+    let constant = resources.child(pointer, "constant")?;
     Ok(TaskSubtraction {
-        transition: transition(member(map, "transition"), &child(pointer, "transition"))?,
-        clock: text(member(map, "clock"), &child(pointer, "clock"))?,
-        constant: positive_integer(member(map, "constant"), &child(pointer, "constant"))?,
+        transition: transition(resources, member(map, "transition"), &at_transition)?,
+        clock: resources.read_text(member(map, "clock"), &clock)?,
+        constant: read_positive_integer(member(map, "constant"), &constant, resources)?,
     })
+}
+
+fn read_positive_count<E: From<TaskProductShapeRefusal>>(
+    value: &Value,
+    pointer: &str,
+    resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
+) -> Result<u64, E> {
+    let value = resources.count(value, pointer)?;
+    if value == 0 {
+        return refuse(pointer, TaskProductShapeReason::NotCanonical).map_err(Into::into);
+    }
+    Ok(value)
+}
+
+fn read_positive_integer<E: From<TaskProductShapeRefusal>>(
+    value: &Value,
+    pointer: &str,
+    resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
+) -> Result<Integer, E> {
+    let value = resources.integer(value, pointer)?;
+    resources.work(pointer, 1)?;
+    if value.is_zero() || value.is_negative() {
+        return refuse(pointer, TaskProductShapeReason::NotCanonical).map_err(Into::into);
+    }
+    Ok(value)
 }
 
 #[cfg(test)]
@@ -1260,10 +1435,10 @@ mod tests {
         template
     }
 
-    /// FR-120-AC-40 (TC-471): the certificate source-transition reader reads
+    /// FR-120-AC-39 and AC-40 (TC-471): the certificate source-transition reader reads
     /// an identity text as itself and any other string as a name, and refuses
     /// a member that is not a string.
-    #[trace("TC-471", "FR-120-AC-40")]
+    #[trace("TC-471", "FR-120-AC-39", "FR-120-AC-40")]
     #[test]
     fn the_source_transition_reader_reads_an_operation_string_by_fr_120() {
         let read = |operation: Value| {
@@ -1274,10 +1449,6 @@ mod tests {
             )
         };
         for (written, identity) in [
-            (
-                r#"{"node":"ix://test/counters/Counter/increment","package":"test/counters"}"#,
-                r#"{"node":"ix://test/counters/Counter/increment","package":"test/counters"}"#,
-            ),
             (r#""{}""#, r#""{}""#),
             ("tick", r#""tick""#),
             ("Cell::set", r#""Cell::set""#),
@@ -1297,11 +1468,50 @@ mod tests {
             let rewritten = source_transition_wire(&transition).expect("writes");
             assert_eq!(rewritten["operation"], written, "{written}");
         }
+        // A declaration identity text still reads as itself; it is written back
+        // as its `node` URI, the one spelling of FSpec FR-181.
+        let object = r#"{"node":"ix://test/counters/Counter/increment","package":"test/counters"}"#;
+        let transition = read(json!(object)).expect("an identity text");
+        assert_eq!(transition.operation(), object);
+        let rewritten = source_transition_wire(&transition).expect("writes");
+        assert_eq!(
+            rewritten["operation"],
+            "ix://test/counters/Counter/increment"
+        );
         for other in [json!({"name": "tick"}), json!(true), json!(1), json!([1])] {
             let refused = read(other.clone()).expect_err("not a string");
             assert_eq!(refused.reason, TaskProductShapeReason::WrongKind, "{other}");
             assert_eq!(refused.pointer, "/operation", "{other}");
         }
+    }
+
+    /// A `TypedValue` nested 100,000 deep checks on a 512 KiB stack, where it
+    /// once met a depth cap, and a defect at the bottom is still refused.
+    #[trace("FR-356-AC-5", "TC-902")]
+    #[test]
+    fn a_deeply_nested_typed_value_checks_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                for (leaf, accepted) in [
+                    (json!({"type": "integer", "value": "1"}), true),
+                    (json!({"type": "integer", "value": "01"}), false),
+                ] {
+                    let mut value = leaf;
+                    for _ in 0..100_000 {
+                        let mut wrapper = Map::new();
+                        wrapper.insert("type".to_owned(), json!("option"));
+                        wrapper.insert("value".to_owned(), value);
+                        value = Value::Object(wrapper);
+                    }
+                    assert_eq!(typed_value(&value, "/v").is_ok(), accepted);
+                    // Dropping the nested value is serde_json's own recursion.
+                    std::mem::forget(value);
+                }
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the check does not overflow the stack");
     }
 
     /// Receivers and arguments are `TypedValue`s.
@@ -1359,9 +1569,13 @@ mod tests {
         let named = transition(r#"{"name":"Task::release"}"#);
         let plain = transition(r#""Task::release""#);
         let wire = crate::task_source_transition_wire(&node).expect("wire");
-        assert_eq!(wire["operation"], r#"{"node":"n1","package":"p"}"#);
+        assert_eq!(wire["operation"], "n1");
         let read = source_transition(&wire, "").expect("reads");
-        assert_eq!(read, node);
+        assert_eq!(
+            read.operation(),
+            r#""n1""#,
+            "the context-free reader reads a name"
+        );
         assert!(same_source_transition(&read, &node));
         assert!(!same_source_transition(&named, &plain));
         assert!(!same_source_transition(&node, &plain));

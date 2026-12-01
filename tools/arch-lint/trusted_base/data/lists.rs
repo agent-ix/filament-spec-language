@@ -4,6 +4,15 @@
 
 pub(super) const B9: &[&str] = &[
     "fsl_eval::automaton::error::AutomatonError",
+    "fsl_eval::automaton::key::AutomatonStateKey",
+    "fsl_eval::automaton::key::AutomatonStateKey::as_bytes",
+    "fsl_eval::automaton::key::AutomatonStateKey::imported",
+    "fsl_eval::automaton::key::ContextActivation",
+    "fsl_eval::automaton::key::ContextBinding",
+    "fsl_eval::automaton::key::ContextBindingValue",
+    "fsl_eval::automaton::key::ContextRoot",
+    "fsl_eval::automaton::key::StateContext",
+    "fsl_eval::automaton::key::StateContext::canonical_bytes",
     "fsl_eval::automaton::letter::Atom",
     "fsl_eval::automaton::letter::Atom::new",
     "fsl_eval::automaton::letter::Letter",
@@ -29,12 +38,14 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay::limits::CallerLimits::from_operands",
     "fsl_replay::model_check::limits::DEFAULT_MAX_AUTOMATON_STATES",
     "fsl_replay::model_check::limits::meter_bound",
+    "fsl_replay::outcome::WireLocus::of",
     "fsl_replay::model_check::limits::ExactProbLimits::default",
     "fsl_replay::request::ByteProvision::admit",
     "fsl_replay::request::package::ReplayPackage::read",
     "fsl_replay::request::ReplayRequest::decode",
     "fsl_replay::request::ReplayRequest::decode_package_route",
     "fsl_replay::spine::call::default_accounting",
+    "fsl_replay::spine::native_result::temporal::undefined_cause",
     "fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT",
     "fsl_replay::spine::identity_form::is_effective_form",
     "fsl_replay::spine::lifecycle::check",
@@ -75,6 +86,7 @@ pub(super) const B12: &[&str] = &[
     "fsl_replay::shared_wire::transition::TransitionIdentity::owned",
     "fsl_replay::shared_wire::transition::TransitionIdentity::read_within",
     "fsl_replay::written_operation::WrittenOperation::from_wire",
+    "fsl_replay::written_operation::OperationIdentities::from_identity_texts",
 ];
 
 /// The loop-proof types of `fsl_eval::simulation::protocol` (row S-9).
@@ -302,6 +314,7 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
 
 pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::outcome::read_outcome_document", "C-1"),
+    ("fsl_replay::model_check::graph_evidence_read::read_item_evidence", "C-1"),
     ("fsl_replay::outcome::counterexample::probabilistic_undefined_wire", "C-1"),
     ("fsl_replay::shared_wire::bound::ProbabilisticBound::read", "C-1"),
     ("fsl_replay::probability_certificate::ProbabilityProductKey::from_canonical_bytes", "C-1"),
@@ -316,6 +329,8 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::probability_certificate::document::long_run::read_weighted_long_run_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::long_run::write_long_run_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::long_run::write_weighted_long_run_probability_certificate", "C-1"),
+    ("fsl_replay::probability_certificate::document::reset_long_run::read_reset_long_run_probability_certificate", "C-1"),
+    ("fsl_replay::probability_certificate::document::reset_long_run::write_reset_long_run_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::mdp::read_probability_proof_document", "C-1"),
     ("fsl_replay::probability_certificate::document::value_bounds::read_value_bounds_probability_proof_document", "C-1"),
     ("fsl_replay::probability_certificate::document::mdp::write_probability_proof_document", "C-1"),
@@ -330,6 +345,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::probability_certificate::witness::ProbabilitySubsystemCertificate::from_bytes", "C-1"),
     ("fsl_replay::probability_certificate::witness::ProbabilitySubsystemCertificate::from_long_run", "C-1"),
     ("fsl_replay::probability_certificate::witness::ProbabilitySubsystemCertificate::from_weighted_long_run", "C-1"),
+    ("fsl_replay::probability_certificate::witness::ProbabilitySubsystemCertificate::from_reset_long_run", "C-1"),
     ("fsl_replay::probability_certificate::witness::ProbabilitySubsystemCertificate::from_value_bound", "C-2"),
     ("fsl_replay::probability_certificate::document::measure::conditional_measure_probability_certificate", "C-2"),
     ("fsl_replay::probability_certificate::document::measure::assemble_measure_probability_document", "C-2"),

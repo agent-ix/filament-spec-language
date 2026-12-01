@@ -311,7 +311,8 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
         &outcome.safety,
         &ModelCheckLimits::default(),
         &SimulationCertificateRequest {
-            concrete: concrete.clone(),
+            concrete: fsl_analyze::analyze::checked_subject(&concrete, Vec::new())
+                .expect("the concrete input names its package"),
             refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
             abstract_initial: vec![initial.clone()].into(),
         },

@@ -3,6 +3,8 @@
 //! replays by re-executing its prefix and rerunning the step check, and the
 //! safety half settles as a terminal record from the outcome and the replay.
 
+mod false_claim;
+
 use filament_exact::{Cancel, FieldValue, UnionMember, UnionValue, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::checking::CheckMode;
@@ -140,7 +142,8 @@ fn settle(subject: &Subject<'_>, outcome: &SafetyOutcome) -> ModelCheckRecord {
 
 fn certified<'w>(subject: &Subject<'w>) -> SimulationCertificateRequest<'w> {
     SimulationCertificateRequest {
-        concrete: subject.concrete.clone(),
+        concrete: fsl_analyze::analyze::checked_subject(&subject.concrete, Vec::new())
+            .expect("the concrete input names its package"),
         refinement: fsl_replay::RefinementRead::name(subject.refinement).to_owned(),
         abstract_initial: subject.abstract_initials.clone().into(),
     }

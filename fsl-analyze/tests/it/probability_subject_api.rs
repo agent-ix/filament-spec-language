@@ -29,11 +29,8 @@ fn accepted(check: &Result<ExactProbabilityCertificateCheck, ProbabilityDocument
     matches!(check, Ok(ExactProbabilityCertificateCheck::Accepted(_)))
 }
 
-/// The identity the checker derives from `name`'s claim among the claims the
-/// route's subject binds: each route names its claims by its own node.
-/// The package route reads only exact eventuality claims (the other forms are
-/// pending package forms), so it holds no claim of any other form: assert that
-/// and tell the caller to skip the route.
+/// For forms outside the package projection, assert that the package route
+/// omits the claim and let the caller skip that route.
 pub(crate) fn package_route_lacks(
     route: &str,
     claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
@@ -57,6 +54,183 @@ pub(crate) fn route_item(
 
 fn wrong_ordinal(item: &ObligationIdentity) -> ObligationIdentity {
     ObligationIdentity::new(item.node().clone(), None, item.ordinal() + 1)
+}
+
+/// The minimum is 1-(1/5)^2 = 24/25. Both routes must rebuild the
+/// horizon-bearing monitor; consistently changing every occurrence of a
+/// pending horizon still describes a different product, not a new proof.
+#[trace("FR-1051-AC-25", "FR-201-AC-13", "FR-201-AC-14", "FR-940-AC-58")]
+#[test]
+fn bounded_monitor_keys_are_rederived_on_source_and_package_routes() {
+    use crate::probability_forgery_support::{change_every_key, proof, rational};
+    use serde_json::{json, Value};
+
+    fn change_distance(value: &mut Value, changed: &std::cell::Cell<usize>) {
+        match value {
+            Value::Array(items) if items.first() == Some(&json!("bounded")) => {
+                let remaining = items[1][1].as_str().unwrap().parse::<u64>().unwrap();
+                items[1][1] = json!((remaining + 1).to_string());
+                items[2][0][2][0][3] = json!((remaining + 1).to_string());
+                changed.set(changed.get() + 1);
+            }
+            Value::Array(items) => items
+                .iter_mut()
+                .for_each(|item| change_distance(item, changed)),
+            _ => {}
+        }
+    }
+
+    let world = World::new(&prob_world::link(
+        "probabilistic Bounded using ev on M over (m: M::Msg) under every scheduler on origin { probability >= 0.95 [ eventually[0,2] holds(m.delivered) ] }\n",
+    ));
+    let document = proof(&world, "Bounded");
+    assert!(document["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["value"] == rational(24, 25)));
+    let mut changed = document.clone();
+    let changed_keys = std::cell::Cell::new(0);
+    change_every_key(&mut changed, &|key| {
+        change_distance(&mut key[5], &changed_keys)
+    });
+    for row in changed["ranking"].as_array_mut().unwrap() {
+        let rank = row["rank"].as_u64().unwrap();
+        if rank > 0 {
+            row["rank"] = json!(rank + 1);
+        }
+    }
+    assert!(
+        changed_keys.get() > 0,
+        "the test changes real pending monitor keys"
+    );
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let changed = serde_json::to_vec(&changed).unwrap();
+    let mut routes = Vec::new();
+    world.on_both_routes(|route, subject, claims| {
+        routes.push(route.to_owned());
+        let claim = claims
+            .iter()
+            .find(|claim| claim.name == "Bounded")
+            .expect("both routes carry the bounded claim");
+        let item = route_item(claim);
+        let checked = subject.check_document(claims, &item, &bytes, limits(), &Cancel::new());
+        assert!(accepted(&checked), "{route}: {checked:?}");
+        let ExactProbabilityCertificateCheck::Accepted(accepted) = checked.unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(
+            accepted.value(),
+            &filament_exact::Rational::new(24_i64.into(), 25_i64.into()).unwrap(),
+            "{route}"
+        );
+        assert_eq!(
+            subject.check_document(claims, &item, &changed, limits(), &Cancel::new()),
+            Ok(ExactProbabilityCertificateCheck::Rejected(
+                fsl_replay::ProbabilityCertificateRejection {
+                    rule: fsl_replay::ProbabilityCertificateRule::Malformed,
+                    at: fsl_replay::ProbabilityCertificateLocus::Member("values"),
+                },
+            )),
+            "{route}: changing every key cannot change the checked horizon",
+        );
+    });
+    assert_eq!(routes, ["source", "package"]);
+}
+
+/// A named population in the atom needs the same admitted catalog as the
+/// operation postcondition used by the deletion witness below.
+#[trace("FR-391-AC-7", "FR-940-AC-39", "FR-940-AC-58")]
+#[test]
+fn bounded_population_predicate_reads_the_admitted_catalog_on_both_routes() {
+    let world = World::new(&prob_world::coin(
+        "probabilistic Present using ev on M over (c: M::Coin) under Even on origin { probability >= 0.5 [ eventually[0,0] holds(count(o in M::coins where true) = 1 and c.v = 0) ] }",
+    ));
+    let document = crate::probability_forgery_support::proof(&world, "Present");
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let mut routes = Vec::new();
+    world.on_both_routes(|route, subject, claims| {
+        routes.push(route.to_owned());
+        let claim = claims
+            .iter()
+            .find(|claim| claim.name == "Present")
+            .expect("both routes project the population predicate");
+        let checked =
+            subject.check_document(claims, &route_item(claim), &bytes, limits(), &Cancel::new());
+        let Ok(ExactProbabilityCertificateCheck::Accepted(token)) = checked else {
+            panic!("{route}: the one initial coin satisfies the atom: {checked:?}");
+        };
+        assert_eq!(
+            token.value(),
+            &filament_exact::Rational::from_integer(1_i64.into()),
+            "{route}"
+        );
+    });
+    assert_eq!(routes, ["source", "package"]);
+}
+
+#[trace("TC-641", "FR-196-AC-5", "FR-202-AC-5", "FR-940-AC-39", "FR-940-AC-58")]
+#[test]
+fn bounded_undefined_observation_replays_on_source_and_package_routes() {
+    use fsl_replay::ProbabilityWitnessReplay;
+    let world = World::new(&prob_world::coin(
+        "probabilistic Undefined using ev on M over (c: M::Coin) under Even on origin { probability >= 0.5 [ always[0,3] holds(c.v = 0) ] }",
+    ));
+    let witness = crate::exact_probabilistic_item::undefined_evidence(&world, "Undefined");
+    assert_eq!(witness.evaluation.site.position, 1);
+    assert_eq!(witness.path.paths[0].steps.len(), 1);
+    let limits = world
+        .request("Undefined", fsl_replay::ModelCheckLimits::default())
+        .limits;
+    let mut routes = Vec::new();
+    world.on_both_routes(|route, subject, claims| {
+        routes.push(route.to_owned());
+        let claim = claims
+            .iter()
+            .find(|claim| claim.name == "Undefined")
+            .expect("the package projection retains the bounded G claim");
+        let item = route_item(claim);
+        assert_eq!(
+            item, witness.path.item,
+            "{route}: occurrence identity survives projection"
+        );
+        let replay = subject.replay_undefined(&item, &witness, &limits, &Cancel::new());
+        let Ok(ProbabilityWitnessReplay::Reproduced(token)) = replay else {
+            panic!("{route}: the hand-derived deletion path must replay: {replay:?}");
+        };
+        assert_eq!(
+            token.mass(),
+            Some(&filament_exact::Rational::new(1_i64.into(), 2_i64.into()).unwrap()),
+            "{route}"
+        );
+        assert_eq!(
+            token.undefined().unwrap().product_state,
+            witness.product_state,
+            "{route}: first undefined read does not advance the monitor"
+        );
+        let mut stopped = limits;
+        stopped.model.max_automaton_states = 0;
+        assert!(
+            matches!(
+                subject.replay_undefined(&item, &witness, &stopped, &Cancel::new()),
+                Err(fsl_replay::ProbabilityWitnessError::Limit {
+                    limit: fsl_replay::ModelCheckLimit::ExactProbMaxAutomatonStates,
+                    value: 0,
+                })
+            ),
+            "{route}: the monitor's reserved initial state needs admission"
+        );
+        let mut changed = witness.clone();
+        changed.evaluation.site.position = 0;
+        assert!(
+            matches!(
+                subject.replay_undefined(&item, &changed, &limits, &Cancel::new()),
+                Ok(ProbabilityWitnessReplay::Parity)
+            ),
+            "{route}"
+        );
+    });
+    assert_eq!(routes, ["source", "package"]);
 }
 
 #[trace("FR-1051-AC-24")]
@@ -203,9 +377,6 @@ fn the_long_run_entries_observe_every_phase_and_keep_the_identity_limit() {
             Err(ProbabilityDocumentError::IdentityMismatch),
             "{route}: the identity-limited long-run entry refuses another list"
         );
-        if package_route_lacks(route, claims, name) {
-            return;
-        }
         for phase in [
             LongRunProbabilityPhase::Admission,
             LongRunProbabilityPhase::Key,
@@ -264,7 +435,7 @@ fn the_long_run_entries_observe_every_phase_and_keep_the_identity_limit() {
     });
 }
 
-#[trace("FR-1051-AC-24", "FR-201-AC-47")]
+#[trace("FR-1051-AC-24", "FR-201-AC-47", "FR-940-AC-58")]
 #[test]
 fn the_bounded_fair_entry_observes_each_stage_and_stops_at_it() {
     let world = World::new(&prob_world::link(FAIR));
@@ -287,9 +458,10 @@ fn the_bounded_fair_entry_observes_each_stage_and_stops_at_it() {
             Err(ProbabilityDocumentError::IdentityMismatch),
             "{route}: the bounded-fair entry refuses another list"
         );
-        if package_route_lacks(route, claims, name) {
-            return;
-        }
+        assert!(
+            claims.iter().any(|claim| claim.name == name),
+            "{route}: the bounded-fair claim is projected"
+        );
         for phase in [
             BoundedFairProbabilityPhase::Intake,
             BoundedFairProbabilityPhase::Declaration,
@@ -449,9 +621,6 @@ fn the_cyclic_reward_entry_observes_passes_and_stops_at_them() {
             Err(ProbabilityDocumentError::IdentityMismatch),
             "{route}: the cyclic reward entry refuses another list"
         );
-        if package_route_lacks(route, claims, name) {
-            return;
-        }
         for phase in [
             RewardProbabilityPhase::Unit,
             RewardProbabilityPhase::Original,

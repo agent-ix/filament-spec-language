@@ -29,6 +29,8 @@ use crate::zone_search::{
     check, claim, deadlock, lock, proved, quiet, rpc, Certificate, Outcome, INFINITE, SUBJECT,
 };
 
+mod forged_obligation;
+
 /// `NoLateReply` over `Rpc` with `T = 4 ms`, proved, with its certificate.
 fn no_late_reply() -> (crate::timed_world::World, Certificate) {
     let world = rpc(4);
@@ -52,7 +54,10 @@ fn a_safety_certificate_rejects_an_unexpected_non_zeno_member() {
     );
 }
 
-fn verdict(world: &crate::timed_world::World, certificate: &Certificate) -> ZoneCertificateVerdict {
+pub(crate) fn verdict(
+    world: &crate::timed_world::World,
+    certificate: &Certificate,
+) -> ZoneCertificateVerdict {
     check(world, certificate, CertificateCheckLimits::default()).expect("the check runs")
 }
 
@@ -60,7 +65,7 @@ pub(crate) fn rejected(rule: CertificateRule, at: CertificateLocus) -> ZoneCerti
     ZoneCertificateVerdict::Rejected(CertificateRejection { rule, at })
 }
 
-fn node(index: usize) -> CertificateLocus {
+pub(crate) fn node(index: usize) -> CertificateLocus {
     CertificateLocus::ZoneNode {
         node: u64::try_from(index).expect("a small index"),
     }
@@ -549,7 +554,7 @@ fn a_settles_proof_settles_through_the_core_checker() {
 
 /// `certificate` with its obligation renamed to `world`'s first clause, so
 /// it is checked as a proof of that clause.
-fn retarget(mut certificate: Certificate, world: &World) -> Certificate {
+pub(crate) fn retarget(mut certificate: Certificate, world: &World) -> Certificate {
     certificate.obligation = ItemObligation {
         subject: SUBJECT,
         kind: ObligationKind::Authored(fsl_replay::node_occurrence(
@@ -574,7 +579,7 @@ pub(crate) fn summary(outcome: &Outcome) -> &'static str {
 /// `flip` moves phase 0 to 1, or with `nondet` to 1 or 2, under one
 /// transition identity; `back` returns from 1. The claim is `always
 /// holds(not (c.phase = 2))`.
-fn flip(nondet: bool) -> World {
+pub(crate) fn flip(nondet: bool) -> World {
     let post = if nondet {
         "self.phase = 1 or self.phase = 2"
     } else {
@@ -652,7 +657,7 @@ fn a_deadlock_is_not_hidden_by_coverage() {
 
 /// `go` needs `x >= 2 ms` to leave phase 0, where with `invariant` time is
 /// held to `x <= 1 ms`, so every behaviour is time-locked.
-fn stuck(invariant: bool) -> World {
+pub(crate) fn stuck(invariant: bool) -> World {
     let held = if invariant {
         "time invariant Stuck when { self.phase = 0 } { self.x <= 1 ms }\n"
     } else {
@@ -1085,15 +1090,17 @@ fn the_certificate_members_are_the_reconciled_schema_set() {
         }
     }
     let mut owned = std::collections::BTreeSet::new();
+    // Only certificate-owned definitions contribute member loci. References
+    // into identities and domain values retain their own closed vocabularies.
     for definition in [
         "ProbabilityCertificate",
+        "LegacyProbabilityCertificate",
         "ZoneCertificate",
         "CertificateIdentity",
         "DbmBound",
         "ComponentReason",
         "RefinementPart",
         "ProbabilityProductKey",
-        "LegacyProbabilityCertificate",
         "DelayLongRunCertificate",
         "DelayLongRunObjective",
         "DelayLongRunRealization",

@@ -941,8 +941,8 @@ fn tc_1042_row_25_a_duplicate_key_precedes_a_dangling_argument() {
     let record = admission(
         &failure,
         false,
-        Code::InvalidRuntimeInput,
-        "conflicting-identity",
+        Code::DuplicateObject,
+        "duplicate-identity",
     );
     assert_eq!(record.fields.get("object").map(String::as_str), Some("a"));
 }

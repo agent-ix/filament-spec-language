@@ -82,7 +82,7 @@ impl<'a> PackageHyperSubject<'a> {
         }
     }
 
-    #[implements("FR-940-AC-17")]
+    #[implements("FR-940-AC-17", "FR-173-AC-6")]
     fn run(&self, cancel: &Cancel) -> EngineReport {
         let form = &self.form;
         let limits = self.limits;
@@ -127,12 +127,16 @@ impl<'a> PackageHyperSubject<'a> {
         };
         let source_clause = certificate.clause();
         let evaluator_clause = self.evaluator_clause.clone();
+        let Some(package_models) = self.source.subject_models() else {
+            return EngineReport::Refused(Refusal::Failed(BROKEN));
+        };
         let mut owned = Vec::with_capacity(evaluator_clause.identity().aliases().len());
         for alias in evaluator_clause.identity().aliases() {
-            match ModelSystem::for_hyper_alias(
+            match ModelSystem::for_hyper_alias_with_package_models(
                 simulation.clone(),
                 &evaluator_clause,
                 alias.as_str(),
+                package_models,
             ) {
                 Ok(system) => owned.push(system),
                 Err(failure) => return EngineReport::Refused(admission(&failure)),
@@ -244,7 +248,16 @@ impl<'a> PackageHyperSubject<'a> {
             },
         );
         match settled {
-            Ok(record) => EngineReport::Hyper(Box::new(record)),
+            Ok(record) => match super::reference_output::hyper(
+                &record,
+                Some(occurrence),
+                &owned,
+                |_, alias| slot_of(alias),
+                cancel,
+            ) {
+                Ok(wire) => EngineReport::Hyper(Box::new(record), wire),
+                Err(cause) => EngineReport::Refused(cause),
+            },
             Err(_) => EngineReport::Refused(Refusal::Failed(BROKEN)),
         }
     }
@@ -348,7 +361,6 @@ impl<'a> PackageHyperSubject<'a> {
                         .first()
                         .map(|parameter| parameter.name.as_str()),
                     reference.as_ref(),
-                    &[],
                     source_clause.assembled_occurrence(),
                 ) {
                     Ok(wire) => Some(wire),
@@ -360,6 +372,9 @@ impl<'a> PackageHyperSubject<'a> {
             let refuted = matches!(settled.record.value, TerminalValue::Refuted);
             let proved = matches!(settled.record.value, TerminalValue::Proved { .. });
             reports.push(super::GraphReport {
+                backend_instance: None,
+                backend_counterexample: None,
+                backend_evidence: None,
                 record: settled.record,
                 instance: None,
                 exploration: instance.stats,
@@ -380,6 +395,10 @@ impl<'a> PackageHyperSubject<'a> {
             };
             return super::instance_records::undecided(cause, &method, budgets.witness_samples);
         }
-        super::instance_records::single_existential_item(reports)
+        super::reference_output::graph(
+            system,
+            super::instance_records::single_existential_item(reports),
+            cancel,
+        )
     }
 }

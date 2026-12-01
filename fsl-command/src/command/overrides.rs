@@ -125,7 +125,9 @@ enum Family {
 /// holds: every route refuses it.
 fn family(setting: Setting) -> Option<Family> {
     match setting {
-        Setting::EmitOutputBytes => return Some(Family::Emit),
+        Setting::EmitOutputBytes
+        | Setting::EmitUseLocationWorkUnits
+        | Setting::EmitUseLocationStorage => return Some(Family::Emit),
         Setting::ExpansionMaxCandidates => return Some(Family::Expansion),
         _ => {}
     }
@@ -366,7 +368,11 @@ pub(super) fn analyze_limits(
         base.observation.set_bound(*setting, *bound);
         base.normalization.set_bound(*setting, *bound);
         match setting {
-            Setting::EmitOutputBytes => base.emit = base.emit.with_output_bytes(*bound),
+            Setting::EmitOutputBytes
+            | Setting::EmitUseLocationWorkUnits
+            | Setting::EmitUseLocationStorage => {
+                base.emit.set_bound(*setting, *bound);
+            }
             Setting::ExpansionMaxCandidates => base.expansion.max_candidates = *bound,
             _ => {}
         }

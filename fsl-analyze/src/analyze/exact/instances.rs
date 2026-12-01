@@ -13,16 +13,16 @@ use fsl_replay::statistical::{OnEachRead, SubjectLimits};
 use fsl_replay::{
     ExactProbBuildIssue, ExactProbabilityCertificate, ExactProbabilityValue, OnEachOutcome,
     OnEachWindowActivation, OnEachWindowDocument, OnEachWindowReset, OnEachWindowResetPolicy,
-    OnEachWindowRoot, ProbabilisticCounterexample, ProbabilityCheckSubject,
-    ProbabilityDocumentLimits, ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness,
-    ProbabilityWitnessReplay,
+    OnEachWindowRoot, ProbabilisticCounterexample, ProbabilityDocumentLimits,
+    ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness, ProbabilityWitnessReplay,
 };
 
 use ix_trace_rs::implements;
 
 use super::{
-    broken, build_refusal, check_subject, checked_report, document_failure, finish_replay,
+    broken, build_refusal, check_subject, checked_report_in, document_failure, finish_replay,
     graph_failure, settled, EngineReport, ExactReport, ProductRefusal, ProductRequest, Refusal,
+    ReplayWitness,
 };
 
 #[implements(
@@ -33,6 +33,7 @@ use super::{
     "FR-875-AC-9",
     "FR-875-AC-10"
 )]
+#[implements("FR-204-AC-46", "FSpec-FR-411-AC-12")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -62,6 +63,26 @@ pub(super) fn run(
         Ok(system) => system,
         Err(failure) => return build_refusal(ProductRefusal::Admission(failure), subject),
     };
+    if matches!(
+        &claim.form,
+        fsl_semantics::check::ProbForm::LongRunFraction {
+            weight: Some(fsl_semantics::check::Weighting::Delay),
+            ..
+        }
+    ) {
+        return match super::on_each_instancing::on_each_has_instance(&system, claim, cancel) {
+            Ok(super::on_each_instancing::OnEachInstances::NoInitialState) => {
+                EngineReport::Exact(Box::new(ExactReport::NoInitialState))
+            }
+            Ok(super::on_each_instancing::OnEachInstances::NoInstance) => {
+                EngineReport::Exact(Box::new(ExactReport::NoInstance))
+            }
+            Ok(super::on_each_instancing::OnEachInstances::Some) => {
+                super::reset_long_run::outside_stage(request, cancel, tamper_witness, work, subject)
+            }
+            Err(error) => failure(error, &limits, subject),
+        };
+    }
     let checker = match checker {
         Some(Ok(checker)) => checker,
         Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
@@ -193,7 +214,7 @@ pub(super) fn run(
                 }
                 _ => ExactProbabilityCertificate { values: Vec::new() },
             };
-            checked_report(checked, certificate, None, None, subject)
+            checked_report_in(checked, certificate, None, None, subject, &system, cancel)
         }
         OnEachOutcome::Fails { evidence } => {
             let mut witness = *evidence;
@@ -217,36 +238,40 @@ pub(super) fn run(
                 Ok(replayed),
                 claim,
                 &system,
-                &witness,
-                &[],
+                ReplayWitness {
+                    witness: &witness,
+                    scheduler: &[],
+                },
                 &limits,
                 subject,
+                cancel,
             )
         }
-        OnEachOutcome::Undefined { evidence } => finish_undefined(
-            &checker, &system, claim, &evidence, &limits, cancel, subject, &work,
-        ),
+        OnEachOutcome::Undefined { evidence } => {
+            let replayed = checker.replay_undefined_with_work_scope(
+                &evidence.path.item,
+                &evidence,
+                &limits,
+                cancel,
+                Some(&work),
+            );
+            finish_undefined(
+                replayed, &system, claim, &evidence, &limits, subject, cancel,
+            )
+        }
     }
 }
 
-#[implements("FR-875-AC-9", "FR-875-AC-10")]
+#[implements("FR-875-AC-9", "FR-875-AC-10", "FR-940-AC-61")]
 fn finish_undefined(
-    checker: &ProbabilityCheckSubject<'_>,
+    replayed: Result<fsl_replay::ProbabilityWitnessReplay, fsl_replay::ProbabilityWitnessError>,
     system: &ModelSystem<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     witness: &ProbabilityUndefinedWitness,
     limits: &crate::exact_probabilistic::ExactProbLimits,
-    cancel: &Cancel,
     subject: SubjectLimits<'_>,
-    work: &filament_exact::WorkScope,
+    cancel: &Cancel,
 ) -> EngineReport {
-    let replayed = checker.replay_undefined_with_work_scope(
-        &witness.path.item,
-        witness,
-        limits,
-        cancel,
-        Some(work),
-    );
     match replayed {
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(token)) => {
             let Some(bound) = fsl_replay::shared_wire::ProbabilisticBound::of_claim(&claim.form)
@@ -283,16 +308,14 @@ fn finish_undefined(
                 &[],
             );
             match wire {
-                Ok(wire) => {
-                    EngineReport::Exact(Box::new(ExactReport::Refuted(token, Box::new(Ok(wire)))))
-                }
+                Ok(wire) => super::refuted_output(token, Ok(wire), system, cancel),
                 Err(_) => broken(),
             }
         }
         Ok(fsl_replay::ProbabilityWitnessReplay::Parity) => {
             EngineReport::Exact(Box::new(ExactReport::ReplayParity))
         }
-        Err(error) => super::undefined::failure(error, subject, limits),
+        Err(error) => super::undefined::failure(error, subject, limits, None),
     }
 }
 

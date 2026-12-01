@@ -62,7 +62,8 @@ fn settle_under(
     let certificate = fsl_replay::ProductClosureRequest {
         package: &world.package,
         clause: fsl_replay::ProductClosureClause::Hyper(&world.clause),
-        subjects: &subjects,
+        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
         meter: crate::counter::UNLIMITED,
     };
     settle_hyper_check(

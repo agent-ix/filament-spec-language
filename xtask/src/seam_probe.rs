@@ -54,6 +54,7 @@
 //! S7 location FSL's own code adds, and reports that scope honestly rather
 //! than as "AC-6 satisfied."
 
+use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1048,24 +1049,44 @@ mod state_model_tests {
 }
 
 impl ModelArms<'_> {
+    /// Record the variant of `prefix` each case of `pattern` names, at any
+    /// nesting of `|`.
+    #[implements("FR-356-AC-10")]
     fn pattern(&mut self, pattern: &syn::Pat) {
-        let path = match pattern {
-            syn::Pat::Path(pattern) => Some(&pattern.path),
-            syn::Pat::Struct(pattern) => Some(&pattern.path),
-            syn::Pat::TupleStruct(pattern) => Some(&pattern.path),
-            syn::Pat::Or(pattern) => {
-                for case in &pattern.cases {
-                    self.pattern(case);
+        struct Cases<'m, 'p>(&'m mut ModelArms<'p>);
+        impl<'a> filament_walk::Walk for Cases<'a, '_> {
+            type Node = &'a syn::Pat;
+            type Frame = ();
+            type Stop = std::convert::Infallible;
+
+            fn enter(
+                &mut self,
+                pattern: &'a syn::Pat,
+                children: &mut filament_walk::Children<'_, &'a syn::Pat>,
+            ) -> std::ops::ControlFlow<Self::Stop> {
+                let path = match pattern {
+                    syn::Pat::Path(pattern) => Some(&pattern.path),
+                    syn::Pat::Struct(pattern) => Some(&pattern.path),
+                    syn::Pat::TupleStruct(pattern) => Some(&pattern.path),
+                    syn::Pat::Or(pattern) => {
+                        children.extend(&pattern.cases);
+                        None
+                    }
+                    _ => None,
+                };
+                if let Some(path) = path {
+                    if path.segments.len() == 2 && path.segments[0].ident == self.0.prefix {
+                        self.0.variants.insert(path.segments[1].ident.to_string());
+                    }
                 }
-                None
+                std::ops::ControlFlow::Continue(())
             }
-            _ => None,
-        };
-        if let Some(path) = path {
-            if path.segments.len() == 2 && path.segments[0].ident == self.prefix {
-                self.variants.insert(path.segments[1].ident.to_string());
+
+            fn exit(&mut self, (): ()) -> std::ops::ControlFlow<Self::Stop> {
+                std::ops::ControlFlow::Continue(())
             }
         }
+        let std::ops::ControlFlow::Continue(()) = filament_walk::walk(&mut Cases(self), pattern);
     }
 }
 
@@ -2206,5 +2227,40 @@ mod tests {
             passing.status.success(),
             "a succeeding prerequisite must not fail the aggregate gate target"
         );
+    }
+
+    /// FR-356-AC-10: a 100,000-deep or-pattern, built directly, is walked
+    /// on a 512 KiB stack and its innermost variant recorded.
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn a_100000_deep_or_pattern_records_its_variant_on_a_small_stack() {
+        let variants = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut pattern: syn::Pat = syn::parse_quote!(Value::Innermost);
+                for _ in 0..100_000 {
+                    let mut cases = syn::punctuated::Punctuated::new();
+                    cases.push(pattern);
+                    cases.push(syn::parse_quote!(_));
+                    pattern = syn::Pat::Or(syn::PatOr {
+                        attrs: Vec::new(),
+                        leading_vert: None,
+                        cases,
+                    });
+                }
+                // Leaked: syn's own `Drop` is recursive.
+                let pattern: &'static syn::Pat = Box::leak(Box::new(pattern));
+                let mut arms = ModelArms {
+                    prefix: "Value",
+                    variants: BTreeSet::new(),
+                    wildcard: false,
+                };
+                arms.pattern(pattern);
+                arms.variants
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(variants, BTreeSet::from(["Innermost".to_owned()]));
     }
 }

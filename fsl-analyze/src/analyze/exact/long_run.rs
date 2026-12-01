@@ -16,16 +16,32 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
+#[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
 #[implements("FR-202-AC-24", "FR-202-AC-25")]
 #[implements("FR-199-AC-3")]
 #[implements("FR-199-AC-4")]
 #[implements("FR-199-AC-5")]
 #[implements("FR-199-AC-6")]
 pub(super) fn run(
+    request: ProductRequest<'_>,
+    cancel: &Cancel,
+    tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
+    tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+) -> EngineReport {
+    let work = filament_exact::WorkScope::new(request.subject.simulation.meter);
+    run_in_scope(request, cancel, tamper, tamper_witness, work)
+}
+
+/// Preserve the item's consumed work when a source scan discovers an
+/// undefined read that needs the existing concrete-path replay owner.
+#[implements("FR-203-AC-29", "FR-203-AC-33")]
+#[implements("FR-940-AC-39")]
+pub(super) fn run_in_scope(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    work: filament_exact::WorkScope,
 ) -> EngineReport {
     let claim = request.claim;
     let ProbForm::LongRunFraction { bound, weight, .. } = &claim.form else {
@@ -53,8 +69,7 @@ pub(super) fn run(
         return not_yet();
     }
     let simulation = request.subject.simulation.clone();
-    let work = filament_exact::WorkScope::new(simulation.meter);
-    let Some(package) = simulation.source_package() else {
+    let Some(probabilistic) = simulation.input.source_probabilistic else {
         return not_yet();
     };
     let limits = request.limits;
@@ -62,22 +77,17 @@ pub(super) fn run(
         expansion: simulation.expansion,
         meter: &simulation.meter,
     };
-    let system = match ModelSystem::new_with_cancel(simulation.clone(), cancel) {
+    let system = match admit_in_scope(simulation.clone(), work.clone(), cancel) {
         Ok(system) => system,
-        Err(error) => {
-            return match cancel.tripped() {
-                Some(cause) => settled(&ExactProbBuildIssue::Cancelled(cause), subject),
-                None => EngineReport::Refused(admission(&error)),
-            };
-        }
+        Err(error) => return build_refusal(error, subject),
     };
     let item = match claim_subject::claim_identity(claim) {
         Ok(item) => item,
-        Err(error) => return graph_failure(error, &limits, subject),
+        Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
     };
     let binding = match claim_binding(&system, claim) {
         Ok(binding) => binding,
-        Err(error) => return graph_failure(error, &limits, subject),
+        Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
     };
     let io = ProbabilityDocumentIoLimits {
         bytes: limits.document.bytes,
@@ -91,7 +101,7 @@ pub(super) fn run(
         scalar_bits: limits.max_rational_bits,
         accounting: simulation.meter,
     };
-    let claims = package.graph().probabilistic_model().claims();
+    let claims = probabilistic.claims();
     // The delay-weighted workload and the every-scheduler weighted form over a
     // timed subject are not decided by this long-run solver. They still share
     // its first undefined read contract, so inspect the ordinary product
@@ -387,10 +397,13 @@ pub(super) fn run(
             checker.replay_witness_with_work_scope(&item, &witness, &limits, cancel, Some(&work)),
             claim,
             &system,
-            &witness,
-            &[],
+            ReplayWitness {
+                witness: &witness,
+                scheduler: &[],
+            },
             &limits,
             subject,
+            cancel,
         );
     }
     if let Some(tamper) = tamper {
@@ -441,7 +454,15 @@ pub(super) fn run(
             &work,
         )
     });
-    checked_report(checked, certificate, binding, None, subject)
+    checked_report_in(
+        checked,
+        certificate,
+        binding,
+        None,
+        subject,
+        &system,
+        cancel,
+    )
 }
 
 /// What an every-scheduler long-run solve reads (FR-411 "Long-run fractions").
@@ -467,14 +488,15 @@ struct EveryScheduler<'a> {
 /// stationary scheduler, written with the long-run evidence of the chain it
 /// induces and settled only after FR-202 replay reproduces it (FR-412-AC-27).
 #[implements("FR-199-AC-6")]
+#[implements("FR-203-AC-29")]
 fn every_scheduler(
     request: EveryScheduler<'_>,
     candidate: &mut CandidateBudget<'_>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
 ) -> EngineReport {
     use crate::exact_probabilistic::{
-        decide_fair_long_run_mdp_with_meter, decide_long_run_mdp, deterministic_policy_is_fair,
-        induced_chain, policy_action, FairProductError, LongRunResult, ProbStateId, ProductAction,
+        decide_fair_long_run_mdp_with_meter, deterministic_policy_is_fair, induced_chain,
+        policy_action, FairProductError, LongRunResult, ProbStateId, ProductAction,
     };
     let EveryScheduler {
         system,
@@ -510,7 +532,15 @@ fn every_scheduler(
         _ => None,
     };
     let (values, policy, solution, fair_witness) = if claim.fairness.is_empty() {
-        match decide_long_run_mdp(product, predicate, weight, objective, limits, cancel) {
+        match crate::exact_probabilistic::decide_long_run_mdp_with_meter(
+            product,
+            predicate,
+            weight,
+            objective,
+            limits,
+            cancel,
+            &mut candidate.meter,
+        ) {
             Ok(solution) => (
                 solution.values.clone(),
                 solution.policy.clone(),
@@ -627,7 +657,15 @@ fn every_scheduler(
                 candidate.work_scope(),
             )
         });
-        return checked_report(checked, certificate, claim_binding, None, subject);
+        return checked_report_in(
+            checked,
+            certificate,
+            claim_binding,
+            None,
+            subject,
+            system,
+            cancel,
+        );
     }
     let Some(policy) = policy else {
         return broken();
@@ -851,7 +889,18 @@ fn every_scheduler(
         cancel,
         Some(candidate.work_scope()),
     );
-    finish_replay(replayed, claim, system, &witness, &spelled, limits, subject)
+    finish_replay(
+        replayed,
+        claim,
+        system,
+        ReplayWitness {
+            witness: &witness,
+            scheduler: &spelled,
+        },
+        limits,
+        subject,
+        cancel,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1041,10 +1090,13 @@ fn fair_randomized_refutation(
         ),
         claim,
         system,
-        &witness,
-        &spelled,
+        ReplayWitness {
+            witness: &witness,
+            scheduler: &spelled,
+        },
         limits,
         subject,
+        cancel,
     )
 }
 

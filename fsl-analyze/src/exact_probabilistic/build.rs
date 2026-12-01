@@ -1769,7 +1769,12 @@ impl Builder<'_, '_, '_, '_> {
         let steps = match result? {
             Ok(steps) => steps,
             Err(Unsteppable::NotMarkov(not_markov)) => {
-                return Err(ProductRefusal::NotMarkov(not_markov).into());
+                return Err(crate::analyze::reference_output::not_markov(
+                    self.system,
+                    not_markov,
+                    self.cancel,
+                )
+                .into());
             }
             Err(Unsteppable::UndecidedSuccessor(undecided)) => {
                 return Err(self.undecided_successor(at, undecided));
@@ -1859,14 +1864,18 @@ impl Builder<'_, '_, '_, '_> {
             match successors.len() {
                 0 => {
                     let state = self.key_bytes(model)?;
-                    return Err(ProductRefusal::NotMarkov(Box::new(NotMarkov {
-                        state: fsl_eval::simulation::StateKey::from_canonical_bytes(state),
-                        transition: action.identity,
-                        drawn_transition: draw.transition,
-                        random: draw.random,
-                        post_states: 0,
-                        post_state_examples: Vec::new(),
-                    }))
+                    return Err(crate::analyze::reference_output::not_markov(
+                        self.system,
+                        Box::new(NotMarkov {
+                            state: fsl_eval::simulation::StateKey::from_canonical_bytes(state),
+                            transition: action.identity,
+                            drawn_transition: draw.transition,
+                            random: draw.random,
+                            post_states: 0,
+                            post_state_examples: Vec::new(),
+                        }),
+                        self.cancel,
+                    )
                     .into());
                 }
                 1 => {

@@ -257,6 +257,7 @@ fn contract_counterexample_record(
         bound: false,
         executions: vec![ContractExecutionDocument {
             operation: Some(NodeId(anchor.clone())),
+            context_object: contract.context_object.clone(),
             pre_state: contract.pre_state.clone(),
             arguments: contract
                 .arguments
@@ -268,6 +269,7 @@ fn contract_counterexample_record(
                 .collect(),
             result: contract.result.clone(),
             post_state: contract.post_state.clone(),
+            abstract_arguments: None,
         }],
     }))
 }
@@ -1048,6 +1050,39 @@ mod tests {
             }],
         };
         written(&run(package, select(package), Some(subject), admission))
+    }
+
+    /// FSpec FR-190 "Refusals" and FR-190-AC-35: an admission that accepts an
+    /// out-of-bound value of a value clause settles the run `failed` with the
+    /// `tool-failure` cause, never a `runtime_invariant` refusal.
+    #[trace("FSpec-TC-1600", "FSpec-FR-190-AC-35")]
+    #[test]
+    fn an_accepting_admission_over_a_value_clause_is_written_as_a_tool_failure() {
+        let unit = checked(
+            &format!(
+                "{HEADER}profile v = \"filament.value.complete/v1\";\n\
+                 predicate Nonneg using v (q: Int[0, 3]): Boolean {{ q >= 0 }}\n"
+            ),
+            &fsl_semantics::model::intake::package_input([]).expect("no models"),
+            &DependencyInput::new([]).expect("dependency input"),
+        );
+        let package = unit.package();
+        let clause = package
+            .graph()
+            .callable("Nonneg")
+            .expect("Nonneg is declared")
+            .identity
+            .clone();
+        let result = run(package, clause, None, &AcceptAll);
+        let record = written(&result);
+        assert_eq!(record["result"], "failed", "{record}");
+        assert_eq!(
+            record["cause"],
+            json!({"type": "tool-failure", "defect": "oracle-disagreement"}),
+            "{record}"
+        );
+        assert_eq!(result.exit_code(), 30, "{record}");
+        assert_eq!(record["cases"]["passed"], 0, "{record}");
     }
 
     /// FSpec FR-190-AC-35: an admission that accepts an out-of-bound value of a

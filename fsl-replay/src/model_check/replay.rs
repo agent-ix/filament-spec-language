@@ -1568,12 +1568,14 @@ pub fn replay_model_trace_with_temporal_selections(
 }
 
 /// Replay a counterexample against an already checked source package whose
-/// temporal clause contains a pending reference literal.
+/// temporal clause contains a pending reference literal, or whose available
+/// declaration identity is retained by source analysis under FR-621.
 ///
 /// The current I2 expression vocabulary cannot serialize a pending
 /// `ReferenceLiteral` as a `value/literal` string under `Reference<T>`. This
-/// source-backed path therefore validates the checked clause identity and
-/// fairness directly, then independently re-executes the witness against a
+/// source-backed path validates the checked clause identity and fairness
+/// directly. FR-621's caller also validates the exact retained declaration
+/// before selecting this entry. It independently re-executes the witness against a
 /// fresh model system built from that same immutable checked package. Ordinary
 /// wire replay continues through [`replay_model_trace`].
 ///
@@ -1581,6 +1583,7 @@ pub fn replay_model_trace_with_temporal_selections(
 ///
 /// [`ReplayRefusal`] when the envelope names another clause, its fairness
 /// differs, or witness re-execution refuses.
+#[implements("FR-621-AC-31", "FR-128-AC-18")]
 pub fn replay_checked_source_model_trace(
     package: &CheckedPackage,
     system: &ModelSystem<'_>,
@@ -3316,6 +3319,8 @@ pub struct ModelTraceRun {
     pub terminal_state: fsl_eval::simulation::StateKey,
     /// The original package call failure, before the letter engine boundary.
     pub call_failure: Option<filament_eval::CallFailure>,
+    /// The original exact-use projection failure, retained before letters drop.
+    pub use_failure: Option<fsl_package::occurrence_source::UseSourceRefusal>,
     /// What the FR-329 (or FR-328, for a finite prefix) evaluator returned.
     pub outcome: Result<TemporalOutcome, fsl_eval::temporal::TemporalRefusal>,
     /// The decisive atom of a violation, found on the same evaluator.
@@ -3351,7 +3356,13 @@ pub enum ModelTraceEnd {
 ///
 /// [`ReplayRefusal`] as [`replay_model_trace`] refuses a model counterexample's
 /// initial state, steps, loop closure and fairness.
-#[implements("FR-125-AC-9", "FR-330-AC-21")]
+#[implements(
+    "FR-125-AC-9",
+    "FR-330-AC-21",
+    "FR-531-AC-65",
+    "FR-531-AC-66",
+    "FR-531-AC-69"
+)]
 pub fn evaluate_model_trace(
     system: &ModelSystem<'_>,
     payload: &TemporalCounterexample,
@@ -3444,6 +3455,7 @@ pub fn evaluate_model_trace(
         bound_over,
         terminal_state,
         call_failure: letters.take_call_failure(),
+        use_failure: letters.take_use_failure(),
         outcome,
         decisive,
         observation,

@@ -31,6 +31,10 @@ mod mutation_tests;
 #[path = "certificate/false_claim_tests.rs"]
 mod false_claim_tests;
 
+#[cfg(test)]
+#[path = "certificate/item_table_tests.rs"]
+mod item_table_tests;
+
 use super::divergence::{EscapeTarget, EscapeWitness, Move};
 use super::search::{Halt, Run, SymbolicEdge, TimedStateGraph};
 use super::{Bound, Dbm, ZoneCheckRefusal};

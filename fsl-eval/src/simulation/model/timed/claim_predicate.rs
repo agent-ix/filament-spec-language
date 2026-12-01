@@ -15,7 +15,7 @@
 
 use filament_checked::model::task::ClockOp;
 use filament_exact::{Integer, ObjectReference, Rational};
-use fsl_semantics::check::CheckedPredicate;
+use fsl_semantics::source::CheckedPredicate;
 
 use super::super::state_predicate::PredicateReading;
 use super::super::walk::stop;

@@ -9,24 +9,23 @@
 //! segments, so the claim's key changes with each of them. Lowering keys the
 //! claim and S4 writes each node under the same keys, so both read this module.
 
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{NodeKey, PathSegment, Rational, Value};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use ix_trace_rs::implements;
 
 use super::claim::{BoundedMeasure, Event, ProbForm, Weighting};
 use super::{
     CheckedProbabilisticClaim, CheckedProbabilisticModel, Delay, DelayDistribution, ProbScheduler,
     RandomParameter, Reward, Workload,
 };
+use crate::check::node_path;
 use crate::model::key::declaring_node_key;
 
 /// The `probabilistic` node key of `form` with `operand`.
 fn key(package: &str, form: &str, operand: Vec<PathSegment>) -> Option<NodeKey> {
-    let mut path = vec![
-        PathSegment::Text("probabilistic".into()),
-        PathSegment::Text(form.into()),
-    ];
-    path.extend(operand);
-    NodeKey::new(package, path, 0).ok()
+    let path = node_path::probabilistic_path(form, operand).ok()?;
+    node_path::node_key(package, path, 0).ok()
 }
 
 /// An exact weight in its FR-205 canonical spelling, `n` or `n/d`.
@@ -87,13 +86,39 @@ impl RandomParameter {
 }
 
 impl Workload {
+    /// The model node a workload refers to in `package`. A single object-type
+    /// lineage uses its `model` node; a selected package with unrelated
+    /// operation owners uses the package's `model_root`.
+    #[implements("FR-740-AC-9")]
+    #[must_use]
+    pub fn model_node_key(&self, package: &str) -> Option<NodeKey> {
+        if let Some(model) = self.model_key() {
+            return declaring_node_key(model, package);
+        }
+
+        let mut selected_package = None;
+        for (operation, _) in self.weights() {
+            let owner = &operation.declaring_key()?.package;
+            if selected_package.is_some_and(|selected| selected != owner) {
+                return None;
+            }
+            selected_package = Some(owner);
+        }
+        let identity = selected_package?;
+        super::super::model_root_key(&DomainPackageRef {
+            identity: identity.clone(),
+        })
+        .ok()
+    }
+
     /// The key of the workload's `workload` node in `package`, or `None` when
-    /// no model type declares its operations. Its weights are spelled in
+    /// it has no model node or root to reference. Its weights are spelled in
     /// ascending (declaring node, operation name) order, so the order they are
     /// written in changes nothing.
+    #[implements("FR-740-AC-9")]
     #[must_use]
     pub fn node_key(&self, package: &str) -> Option<NodeKey> {
-        let model = declaring_node_key(self.model_key()?, package)?;
+        let model = self.model_node_key(package)?;
         let mut weights = Vec::with_capacity(self.weights().len());
         for (operation, weight) in self.weights() {
             let declaring = declaring_node_key(operation.declaring_key()?, package)?;
@@ -490,6 +515,52 @@ impl Statement {
                     value.spell(path);
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use filament_exact::{NodeKey, PathSegment};
+
+    use super::key;
+
+    /// A `probabilistic` node is `["probabilistic", form, operand...]` at
+    /// ordinal 0: the one constructor every producer in this module calls,
+    /// compared with a hand-written key for each form it keys.
+    #[test]
+    fn a_probabilistic_key_is_the_tag_form_and_operands() {
+        let operand = NodeKey::new("p", vec![PathSegment::Text("T".to_owned())], 0).unwrap();
+        for form in [
+            "random_parameter",
+            "workload",
+            "delay_distribution",
+            "reward",
+            "weight",
+        ] {
+            let expected = NodeKey::new(
+                "p",
+                vec![
+                    PathSegment::Text("probabilistic".to_owned()),
+                    PathSegment::Text(form.to_owned()),
+                    PathSegment::Node(operand.clone()),
+                    PathSegment::Text("x".to_owned()),
+                ],
+                0,
+            )
+            .unwrap();
+            assert_eq!(
+                key(
+                    "p",
+                    form,
+                    vec![
+                        PathSegment::Node(operand.clone()),
+                        PathSegment::Text("x".to_owned())
+                    ]
+                ),
+                Some(expected),
+                "{form}"
+            );
         }
     }
 }

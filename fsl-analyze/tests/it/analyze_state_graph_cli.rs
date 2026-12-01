@@ -101,20 +101,50 @@ fn sampled_witnesses_repeat_under_one_seed() {
     let (first, second) = (analyze(&path), analyze(&path));
     let evidence = &first.item(0)["record"]["evidence"];
     assert_eq!(evidence, &second.item(0)["record"]["evidence"]);
-    let sampled = evidence["sampled"].as_array().expect("sampled witnesses");
-    assert_eq!(sampled.len(), 1, "{evidence}");
+    let source = &evidence["paths"][0]["source"];
+    assert_eq!(source["type"], "sampled", "{evidence}");
+    assert_eq!(source["seed"], "7", "{evidence}");
     assert!(
-        sampled[0]["source"]["trace_index"]
+        source["trace_index"]
             .as_str()
             .and_then(|index| index.parse::<u64>().ok())
             .is_some_and(|index| index < 3),
         "{evidence}"
     );
-    assert_eq!(evidence["sampled"][0]["source"]["type"], "sampled");
-    assert_eq!(evidence["sampled"][0]["source"]["seed"], "7");
     assert_eq!(first.item(0)["record"]["seed"], "7");
     assert_eq!(first.item(0)["record"]["witness_samples"], 3);
     assert_eq!(first.item(0)["request"]["temporal"]["witness_samples"], 3);
+}
+
+/// FSpec FR-393: the evidence of each state-graph item run under the default
+/// witness samples is a `GraphEvidence` of the published schema, a sampled
+/// witness carried as its path's `source`.
+#[trace("TC-1588", "FR-628-AC-3", "FSpec-FR-393-AC-2")]
+#[test]
+fn graph_evidence_under_the_default_witness_samples_validates() {
+    let run = run(
+        "sg-default-samples-schema",
+        json!([{"claim": "ReachThree"}, {"claim": "NeverAbove"},
+            {"claim": "BackToZero"}]),
+    );
+    let compiled = crate::provider_schema_support::provider_definition("GraphEvidence");
+    let proved = run.item(0);
+    assert_eq!(label(&proved), "proved", "{proved}");
+    let evidence = &proved["record"]["evidence"];
+    assert_eq!(
+        evidence["paths"][0]["source"]["type"], "sampled",
+        "{evidence}"
+    );
+    crate::provider_schema_support::assert_valid(&compiled, evidence, "the witness evidence");
+    for index in [1, 2] {
+        let refuted = run.item(index);
+        assert_eq!(label(&refuted), "refuted", "{refuted}");
+        crate::provider_schema_support::assert_valid(
+            &compiled,
+            &refuted["counterexample"],
+            "the counterexample",
+        );
+    }
 }
 
 /// FR-628 "Refusals": `witness_samples` on a claim that is not `possible`

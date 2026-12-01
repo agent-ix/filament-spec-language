@@ -21,6 +21,11 @@ pub use clock_domain::ClockDomainRefusal;
 mod cells;
 mod constraint;
 mod contract;
+mod contract_state;
+pub use contract_state::{
+    population_name, respell_references, ContractExecutionParts, ContractExecutionSource,
+    ContractStateError, ObjectShape, PopulationShape, StateRecordShape,
+};
 mod contracts;
 mod domain;
 pub(crate) mod encode;
@@ -93,6 +98,7 @@ mod walk;
 
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::OperationKey;
@@ -606,13 +612,24 @@ impl ModelFinding {
     /// Whether this finding is a contract conjunction or a protocol
     /// expression that was refused, so the successor relation is not
     /// exactly known (ADR-018 V-6).
+    #[implements("FR-187-AC-8")]
     pub fn is_refused_contract(&self) -> bool {
-        matches!(
-            self,
+        self.refused_evaluation().is_some()
+    }
+
+    /// The original refused contract or protocol evaluation, including its
+    /// scalar accounting or family refusal cause; undefined is separate.
+    #[implements("FR-187-AC-8", "FR-921-AC-29")]
+    pub fn refused_evaluation(&self) -> Option<&ClauseOutcome> {
+        match self {
             Self::ContractUndetermined { evaluation, .. }
-                | Self::ProtocolExpressionUndetermined { evaluation, .. }
-                if evaluation.undefined_cause().is_none()
-        )
+            | Self::ProtocolExpressionUndetermined { evaluation, .. }
+                if evaluation.undefined_cause().is_none() =>
+            {
+                Some(evaluation)
+            }
+            _ => None,
+        }
     }
 }
 
@@ -997,6 +1014,11 @@ struct TransitionKeys {
 
 /// FR-120 transition system for exploring one checked package's state family.
 pub struct ModelSystem<'a> {
+    /// Original constructor inputs for an independently scoped probability worker.
+    worker_request: ModelSimulationRequest<'a>,
+    worker_selections: Vec<filament_checked::model::domain_package::DomainPackageRef>,
+    worker_other_populations: Option<Vec<fsl_semantics::model::state::StatePopulation>>,
+    worker_initial_set: InitialSet,
     /// The identity of the one domain package this system is over, when it
     /// is over one (FR-140's `WrongSystem` check reads it).
     over: Option<String>,
@@ -1042,6 +1064,7 @@ pub struct ModelSystem<'a> {
     meter: ScalarLimits,
     probability_work: Option<filament_exact::WorkScope>,
     probability_cancel: Option<filament_exact::Cancel>,
+    diagnostic_budget: Option<DiagnosticAccounting>,
     probability_admission: std::sync::Mutex<Option<filament_exact::WorkScopeAdmission>>,
     shared_meter: std::sync::Arc<std::sync::Mutex<filament_exact::Meter>>,
     shared_accounting: std::sync::atomic::AtomicBool,
@@ -1098,14 +1121,30 @@ pub struct ModelSystem<'a> {
 
 /// An expression meter, shared across a source-plan request when enabled.
 pub enum EvaluationMeter<'a> {
+    /// An explicit diagnostic owner; ordinary caller tokens cannot replace it.
+    Diagnostic(Box<fsl_foundation::budget::DiagnosticMeter>),
     /// The existing independent evaluation contract outside source planning.
     Local(Box<filament_exact::Meter>),
     /// The request's serialized accounting session.
     Shared(std::sync::MutexGuard<'a, filament_exact::Meter>),
 }
+
+/// A diagnostic evaluator's actual owner and first original charge denial.
+struct DiagnosticAccounting {
+    budget: fsl_foundation::budget::DiagnosticBudget,
+    stopped: DiagnosticStopSlot,
+}
+
+type DiagnosticStopSlot =
+    std::sync::Arc<std::sync::Mutex<Option<fsl_foundation::budget::DiagnosticStop>>>;
 impl EvaluationMeter<'_> {
     /// Preserve consumed counters while attaching the caller's cancellation.
+    #[implements("FR-226-AC-13")]
     pub fn with_cancel(mut self, cancel: filament_exact::Cancel) -> Self {
+        if let Self::Diagnostic(meter) = &self {
+            meter.observe_cancellation(&cancel);
+            return self;
+        }
         *std::ops::DerefMut::deref_mut(&mut self) =
             std::ops::Deref::deref(&self).clone().with_cancel(cancel);
         self
@@ -1113,22 +1152,95 @@ impl EvaluationMeter<'_> {
 }
 impl std::ops::Deref for EvaluationMeter<'_> {
     type Target = filament_exact::Meter;
+    #[implements("FR-226-AC-13")]
     fn deref(&self) -> &Self::Target {
         match self {
+            Self::Diagnostic(meter) => meter,
             Self::Local(meter) => meter,
             Self::Shared(meter) => meter,
         }
     }
 }
 impl std::ops::DerefMut for EvaluationMeter<'_> {
+    #[implements("FR-226-AC-13")]
     fn deref_mut(&mut self) -> &mut Self::Target {
         match self {
+            Self::Diagnostic(meter) => meter,
             Self::Local(meter) => meter,
             Self::Shared(meter) => meter,
         }
     }
 }
 impl ModelSystem<'_> {
+    /// Use this independently owned, already admitted system for diagnostics.
+    ///
+    /// Consumes the system; it cannot change a borrowed verdict evaluator.
+    /// The caller supplies both the request-wide diagnostic grant and the
+    /// per-expansion candidate bound. This neither admits a model nor explores
+    /// states; initial-model admission and retained model storage remain the
+    /// caller's responsibility.
+    #[must_use]
+    #[implements("FR-226-AC-13")]
+    pub fn for_diagnostics(
+        mut self,
+        budget: &fsl_foundation::budget::DiagnosticBudget,
+        expansion: ExpansionLimits,
+    ) -> Self {
+        let meter = filament_exact::Meter::clone(&budget.meter());
+        self.meter = *meter.limits();
+        self.limits = expansion;
+        self.shared_meter = std::sync::Arc::new(std::sync::Mutex::new(meter));
+        self.shared_limits = std::sync::Mutex::new(self.meter);
+        self.shared_accounting = std::sync::atomic::AtomicBool::new(true);
+        self.request_cancel = std::sync::Mutex::new(Some(budget.cancellation_token()));
+        self.probability_work = None;
+        self.probability_cancel = None;
+        self.probability_admission = std::sync::Mutex::new(None);
+        // Optional key storage and its local meter belong to the old phase.
+        // Diagnostic key users recompute instead of inheriting that allowance.
+        self.transition_keys = std::sync::Mutex::new(TransitionKeys::default());
+        self.diagnostic_budget = Some(DiagnosticAccounting {
+            budget: budget.clone(),
+            stopped: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        });
+        self
+    }
+
+    /// Move the first original charge stop out after terminating a diagnostic
+    /// invocation. No denied amount is reconstructed and no cause is cloned.
+    /// Ordinary verdict evaluators and completed diagnostic calls have none.
+    ///
+    /// # Panics
+    /// A poisoned diagnostic-stop lock indicates an evaluator invariant failure.
+    #[implements("FR-226-AC-13")]
+    pub fn take_diagnostic_stop(&self) -> Option<fsl_foundation::budget::DiagnosticStop> {
+        self.diagnostic_budget.as_ref().and_then(|accounting| {
+            accounting
+                .stopped
+                .lock()
+                .expect("diagnostic stop lock")
+                .take()
+        })
+    }
+
+    /// Diagnostic work keeps its grant's token even when an ordinary native
+    /// caller supplies another signal. Reading that signal never trips it.
+    #[implements("FR-226-AC-13")]
+    fn evaluation_cancel(
+        &self,
+        signal: Option<&filament_exact::Cancel>,
+    ) -> Option<filament_exact::Cancel> {
+        match &self.diagnostic_budget {
+            Some(accounting) => {
+                if let Some(signal) = signal {
+                    accounting.budget.observe_cancellation(signal);
+                }
+                Some(accounting.budget.cancellation_token())
+            }
+            None => signal.cloned(),
+        }
+    }
+
     /// Native receiver identity text and its type-owned canonical reference.
     ///
     /// # Errors
@@ -1172,8 +1284,14 @@ impl ModelSystem<'_> {
     }
 
     /// Start the source adapter's single request evaluation session.
+    /// A diagnostic system retains its explicit grant and shared work prefix.
+    #[implements("FR-226-AC-13")]
     pub fn share_evaluation_meter(&self, limits: ScalarLimits) {
-        let meter = filament_exact::Meter::new(limits);
+        let meter = match &self.diagnostic_budget {
+            Some(accounting) => filament_exact::Meter::clone(&accounting.budget.meter()),
+            None => filament_exact::Meter::new(limits),
+        };
+        let limits = *meter.limits();
         let meter = match self
             .request_cancel
             .lock()
@@ -1190,7 +1308,13 @@ impl ModelSystem<'_> {
     }
     /// Native replay has its own evaluation allowance even after the search
     /// was cancelled. Its engine still enforces the independent replay bound.
+    /// Diagnostic systems instead retain their diagnostic grant and token.
+    #[implements("FR-226-AC-13")]
     pub fn begin_plan_replay(&self, limits: ScalarLimits) {
+        if self.diagnostic_budget.is_some() {
+            self.share_evaluation_meter(limits);
+            return;
+        }
         *self
             .request_cancel
             .lock()
@@ -1212,7 +1336,12 @@ impl ModelSystem<'_> {
     }
 
     /// Share cancellation with expansion and every evaluation charge.
+    /// Diagnostic systems observe the signal without adopting its token.
+    #[implements("FR-226-AC-13")]
     pub fn cancel_plan_with(&self, cancel: &filament_exact::Cancel) {
+        let cancel = self
+            .evaluation_cancel(Some(cancel))
+            .expect("an explicit native cancellation signal supplies a token");
         *self
             .request_cancel
             .lock()
@@ -1220,11 +1349,14 @@ impl ModelSystem<'_> {
         let mut meter = self.shared_meter.lock().expect("evaluation meter lock");
         let limits = *meter.limits();
         let owned = std::mem::replace(&mut *meter, filament_exact::Meter::new(limits));
-        *meter = owned.with_cancel(cancel.clone());
+        *meter = owned.with_cancel(cancel);
     }
     /// Acquire the evaluation meter for one non-nested expression evaluation.
+    #[implements("FR-226-AC-13")]
     pub fn evaluation_meter(&self) -> EvaluationMeter<'_> {
-        if self.shares_evaluation_meter() {
+        if let Some(accounting) = &self.diagnostic_budget {
+            EvaluationMeter::Diagnostic(Box::new(accounting.budget.meter()))
+        } else if self.shares_evaluation_meter() {
             EvaluationMeter::Shared(self.shared_meter.lock().expect("evaluation meter lock"))
         } else {
             EvaluationMeter::Local(Box::new(self.fresh_meter()))
@@ -1248,9 +1380,13 @@ impl ModelSystem<'_> {
             })
     }
 
-    /// A fresh evaluation meter, sharing only the probability item's work
-    /// allowance when this system belongs to such an item.
+    /// A fresh evaluation meter, sharing the diagnostic owner's work when
+    /// installed, otherwise the probability item's work when applicable.
+    #[implements("FR-226-AC-13")]
     pub fn fresh_meter(&self) -> filament_exact::Meter {
+        if let Some(budget) = &self.diagnostic_budget {
+            return filament_exact::Meter::clone(&budget.budget.meter());
+        }
         let meter = match &self.probability_work {
             Some(scope) => scope.meter(),
             None => filament_exact::Meter::new(self.meter),
@@ -1426,6 +1562,12 @@ impl<'a> ModelSystem<'a> {
     /// Borrowing this owner preserves the connection to native state identity.
     pub fn reference_model(&self) -> &StateModel {
         &self.model
+    }
+
+    /// The genuine normalization owners retained by this actual runtime.
+    #[implements("FR-940-AC-61")]
+    pub fn reference_normalized_models(&self) -> &[fsl_semantics::model::intake::NormalizedModel] {
+        self.model.normalized_models().unwrap_or_default()
     }
 
     /// Apply integer-range proof bounds to matching unbounded state-field
@@ -1681,22 +1823,84 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     /// Ordinary admission failures, or the original scalar stop from a
     /// reward read admitted against the probability item's work scope.
+    #[implements("FR-921-AC-29")]
     pub fn new_with_work_scope(
         request: ModelSimulationRequest<'a>,
         scope: filament_exact::WorkScope,
         cancel: &filament_exact::Cancel,
     ) -> Result<Self, ProbabilityAdmissionFailure> {
         let selections = request.input.model_inputs();
+        Self::with_work_scope_over(
+            request,
+            selections,
+            None,
+            InitialSet::Snapshots,
+            scope,
+            cancel,
+        )
+    }
+
+    #[implements("FR-921-AC-29")]
+    fn with_work_scope_over(
+        request: ModelSimulationRequest<'a>,
+        selections: fsl_semantics::model::observation::ModelSelections<'_>,
+        other_models: Option<&StateModel>,
+        initial_set: InitialSet,
+        scope: filament_exact::WorkScope,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, ProbabilityAdmissionFailure> {
         let system = Self::over_scoped(
             request,
             selections,
             Some(cancel),
-            None,
+            other_models,
             Some(scope),
-            InitialSet::Snapshots,
+            initial_set,
         )?;
         system.check_rewards_metered(Some(cancel))?;
         Ok(system)
+    }
+
+    /// Rebuild this exact original subject with an independent probability
+    /// worker sharing the caller's work entitlement and cancellation.
+    ///
+    /// Original model selections, universe handling and initial-state mode
+    /// are retained; evaluated states, graph rows and caches are reconstructed.
+    /// Reward admission uses the same scoped constructor as a fresh item.
+    ///
+    /// # Errors
+    /// The original typed structural admission or scalar-evaluation stop.
+    #[implements("FR-921-AC-29")]
+    pub fn scoped_probability_worker(
+        &self,
+        scope: filament_exact::WorkScope,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, ProbabilityAdmissionFailure> {
+        let request = self.worker_request.clone();
+        let other_models = self
+            .worker_other_populations
+            .as_ref()
+            .map(|_| {
+                StateModel::new(
+                    request.input.model_inputs(),
+                    request.input.types,
+                    request.packages,
+                    request.normalization,
+                )
+            })
+            .transpose()?;
+        let selections = fsl_semantics::model::observation::ModelSelections::new(
+            &self.worker_selections,
+            request.input.source_packages,
+        );
+        Self::with_work_scope_over(
+            request,
+            selections,
+            other_models.as_ref(),
+            self.worker_initial_set,
+            scope,
+            cancel,
+        )
     }
 
     /// Admit an independent probability worker system whose sample work
@@ -1779,18 +1983,58 @@ impl<'a> ModelSystem<'a> {
         }
     }
 
-    /// Build an alias's model system from a hyper clause's authenticated root.
-    /// Package forms carry that mapping per clause; source forms use their graph.
-    /// Snapshot admission keeps the original bytes and excludes only populations
-    /// belonging to another selected model, as in [`Self::for_model_identity`].
+    /// Build a source-form alias's model system from its checked graph.
+    /// Package-form callers use [`Self::for_hyper_alias_with_package_models`]
+    /// to supply the source metadata paired with the evaluator clause.
+    /// Snapshot admission keeps the original bytes and excludes only
+    /// populations belonging to another selected model, as in
+    /// [`Self::for_model_identity`].
     ///
     /// # Errors
     /// Refuses an unknown alias or unselected model with `wrong-role-mapping`,
     /// and preserves the native scoped model admission refusals.
+    #[implements("FR-173-AC-6")]
     pub fn for_hyper_alias(
         request: ModelSimulationRequest<'a>,
         clause: &filament_checked::model::hyper::CheckedHyperClause,
         alias: &str,
+    ) -> Result<Self, AdmissionFailure> {
+        let models = request.source_package().and_then(|package| {
+            package
+                .graph()
+                .hyper_clauses()
+                .iter()
+                .find(|source| source.name() == clause.name())
+                .and_then(|source| source.package_subject_models())
+        });
+        Self::for_hyper_alias_with_models(request, clause, alias, models)
+    }
+
+    /// Build a package-form alias's model system from its authenticated
+    /// subject mapping. The package route has no source graph to recover this
+    /// mapping from, so callers pass the metadata paired with the evaluator
+    /// clause.
+    ///
+    /// # Errors
+    ///
+    /// Refuses an unknown alias or unselected model with `wrong-role-mapping`,
+    /// and preserves the native scoped model admission refusals.
+    #[implements("FR-173-AC-6")]
+    pub fn for_hyper_alias_with_package_models(
+        request: ModelSimulationRequest<'a>,
+        clause: &filament_checked::model::hyper::CheckedHyperClause,
+        alias: &str,
+        models: &BTreeMap<String, Arc<str>>,
+    ) -> Result<Self, AdmissionFailure> {
+        Self::for_hyper_alias_with_models(request, clause, alias, Some(models))
+    }
+
+    #[implements("FR-173-AC-6")]
+    fn for_hyper_alias_with_models(
+        request: ModelSimulationRequest<'a>,
+        clause: &filament_checked::model::hyper::CheckedHyperClause,
+        alias: &str,
+        models: Option<&BTreeMap<String, Arc<str>>>,
     ) -> Result<Self, AdmissionFailure> {
         let unknown_alias = || {
             refused(
@@ -1807,14 +2051,6 @@ impl<'a> ModelSystem<'a> {
         {
             return Err(unknown_alias());
         }
-        let models = request.source_package().and_then(|package| {
-            package
-                .graph()
-                .hyper_clauses()
-                .iter()
-                .find(|source| source.name() == clause.name())
-                .and_then(|source| source.package_subject_models())
-        });
         let Some(models) = models else {
             return Self::for_alias(request, alias);
         };
@@ -1879,8 +2115,9 @@ impl<'a> ModelSystem<'a> {
     /// another selected model owns when `skip_other_models` (a hyper clause's
     /// universes name the populations of every model its aliases range over).
     /// A universe of no selected model's population is refused either way.
+    #[implements("FR-940-AC-61")]
     fn over_model_of(
-        request: ModelSimulationRequest<'a>,
+        mut request: ModelSimulationRequest<'a>,
         model: &str,
         skip_other_models: bool,
     ) -> Result<Self, AdmissionFailure> {
@@ -1899,12 +2136,17 @@ impl<'a> ModelSystem<'a> {
             ));
         }
         let sources = request.input.source_packages;
+        request
+            .input
+            .prepare_normalized_models(request.packages, request.normalization)?;
         let others = if skip_other_models {
-            Some(StateModel::new(
+            Some(StateModel::from_prepared_models(
                 request.input.model_inputs(),
                 request.input.types,
-                request.packages,
-                request.normalization,
+                request
+                    .input
+                    .normalized_models()
+                    .ok_or_else(|| fault("missing-prepared-model-owners"))?,
             )?)
         } else {
             None
@@ -1935,7 +2177,8 @@ impl<'a> ModelSystem<'a> {
         Ok(system)
     }
 
-    #[implements("FR-125-AC-9", "FR-120-AC-37", "FR-120-AC-38")]
+    #[implements("FR-125-AC-9", "FR-120-AC-37", "FR-120-AC-38", "FR-940-AC-61")]
+    #[implements("FR-921-AC-29")]
     fn over_scoped(
         request: ModelSimulationRequest<'a>,
         selections: fsl_semantics::model::observation::ModelSelections<'_>,
@@ -1944,7 +2187,12 @@ impl<'a> ModelSystem<'a> {
         probability_work: Option<filament_exact::WorkScope>,
         initial_set: InitialSet,
     ) -> Result<Self, AdmissionFailure> {
-        let input = request.input;
+        let mut worker_request = request.clone();
+        let worker_selections = selections.selections().to_vec();
+        let worker_other_populations = other_models.map(StateModel::populations);
+        let mut input = request.input;
+        input.prepare_normalized_models(request.packages, request.normalization)?;
+        worker_request.input = input.clone();
         let types = input.types;
         let only = selections.selections();
         let selections = selections.with_clock_places(input.timed_models);
@@ -1952,11 +2200,15 @@ impl<'a> ModelSystem<'a> {
             Some(table) => selections.with_clock_declaration_table(table),
             None => selections,
         };
-        let model = StateModel::new(selections, types, request.packages, request.normalization)?;
+        let model = StateModel::from_prepared_models(
+            selections,
+            types,
+            input
+                .normalized_models()
+                .ok_or_else(|| fault("missing-prepared-model-owners"))?,
+        )?;
         let populations = model.populations();
-        let other_populations = other_models
-            .map(StateModel::populations)
-            .unwrap_or_default();
+        let other_populations = worker_other_populations.as_deref().unwrap_or_default();
 
         let mut universes = BTreeMap::new();
         for universe in request.universes {
@@ -2284,6 +2536,10 @@ impl<'a> ModelSystem<'a> {
             input.read_rewards,
         )?;
         let system = Self {
+            worker_request,
+            worker_selections,
+            worker_other_populations,
+            worker_initial_set: initial_set,
             over: match only {
                 [only] => Some(only.identity.clone()),
                 _ => None,
@@ -2310,6 +2566,7 @@ impl<'a> ModelSystem<'a> {
             limits: request.expansion,
             meter: request.meter,
             probability_cancel: probability_work.as_ref().and(cancel.cloned()),
+            diagnostic_budget: None,
             probability_work,
             probability_admission: std::sync::Mutex::new(None),
             shared_meter: std::sync::Arc::new(std::sync::Mutex::new(filament_exact::Meter::new(
@@ -2432,16 +2689,9 @@ impl<'a> ModelSystem<'a> {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         #[cfg(feature = "engine-probe")]
         self.record_work(probe::ModelWorkEvent::RawStateEncode, 1);
-        let mut budget = UnmeteredModelKeyBudget;
-        let bytes = encode::bounded::model_bytes(
-            &self.model,
-            state,
-            self.typing(),
-            identity,
-            &mut budget,
-            &filament_exact::Cancel::default(),
-        )
-        .map_err(|error| match error {
+        let encoded =
+            encode::bounded::unmetered_model_bytes(&self.model, state, self.typing(), identity);
+        let bytes = encoded.map_err(|error| match error {
             ModelKeyError::Encoding(refusal) => refusal,
             ModelKeyError::Unsupported(reason) => {
                 crate::simulation::EncodingRefusal::NoEncoding(reason.to_owned())
@@ -2454,7 +2704,7 @@ impl<'a> ModelSystem<'a> {
                 ),
             ),
             ModelKeyError::Denied | ModelKeyError::Cancelled(_) => unreachable!(
-                "the unmetered state-key budget and fresh cancellation token cannot refuse"
+                "an unmetered state key has no caller admission or cancellation source"
             ),
         })?;
         Ok(crate::simulation::StateKey::from_canonical_bytes(bytes))
@@ -2622,8 +2872,12 @@ impl<'a> ModelSystem<'a> {
     }
 
     #[implements("FR-277-AC-1")]
+    #[implements("FR-226-AC-13")]
     fn retain_model_result(&self, keys: &mut TransitionKeys, units: u64) -> bool {
         use filament_exact::{Charge, ChargePoint, Meter};
+        if self.diagnostic_budget.is_some() {
+            return false;
+        }
         let retained = keys.retained.get_or_insert_with(|| {
             let mut limits = self.meter;
             limits.result_units = limits.result_units.min(identity_limits().input_bytes);
@@ -2658,10 +2912,14 @@ impl<'a> ModelSystem<'a> {
     /// Publish an optional source key only after the owning retention ledger
     /// admits its new shared storage. Encoding/refusal never escapes the memo.
     #[implements("FR-277-AC-1")]
+    #[implements("FR-226-AC-13")]
     fn optional_source_key<'s>(
         &self,
         state: &'s ModelSimState,
     ) -> Option<(&'s crate::simulation::StateKey, u64)> {
+        if self.diagnostic_budget.is_some() {
+            return None;
+        }
         let admitted = std::cell::Cell::new(0_u64);
         let key = state
             .memoized_key(|state| {
@@ -2744,6 +3002,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     /// The identity owner's original denial, cancellation or encoding failure.
+    #[implements("FR-196-AC-25")]
     pub fn pending_key_bytes_with_budget(
         &self,
         scheduled: &ScheduledIdentity,
@@ -2755,30 +3014,32 @@ impl<'a> ModelSystem<'a> {
         encode::bounded::pending_bytes(scheduled, random, self.typing(), identity, budget, cancel)
     }
 
-    /// FSpec FR-485 "Counterexample": the FR-181 typed `record` value of the
-    /// object `receiver` of `state`, named by its context's declaration
-    /// identity, its fields the object's fields. With no receiver the state
-    /// must hold exactly one object. `None` when no one object is named or it
-    /// has no canonical form.
-    pub fn contract_state_record(
+    /// Canonical drawn-state identity of a complete scheduled transition,
+    /// including its concrete nonrandom clock-selector arguments.
+    ///
+    /// `scheduled` has already had its random arguments removed through
+    /// [`Self::scheduled_transition`]. Its remaining canonical argument
+    /// documents are retained without converting clock selectors to data values.
+    ///
+    /// # Errors
+    /// The identity owner's original denial, cancellation or encoding failure.
+    #[implements("FR-196-AC-25")]
+    pub fn pending_transition_key_bytes_with_budget(
         &self,
-        state: &fsl_semantics::model::state::ModelState,
-        receiver: Option<&ObjectReference>,
-    ) -> Option<serde_json::Value> {
-        let mut objects = state.populations.values();
-        let object = match receiver {
-            Some(receiver) => objects.find_map(|keys| keys.get(receiver.object().as_str()))?,
-            None => {
-                let mut all = objects.flat_map(|keys| keys.values());
-                all.next().filter(|_| all.next().is_none())?
-            }
-        };
-        encode::canonical_json(&encode::object_enc(
-            &self.model,
-            object,
+        scheduled: &ModelTransition,
+        random: &[filament_exact::Value],
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Vec<u8>, ModelKeyError> {
+        encode::bounded::pending_transition_bytes(
+            scheduled,
+            random,
             self.typing(),
-            &|_| None,
-        ))
+            identity,
+            budget,
+            cancel,
+        )
     }
 
     /// The object a transition applies to, when it names one.
@@ -5675,20 +5936,9 @@ fn generated<'s>(
     stages: &'s [InitialStage],
     #[cfg(feature = "test-support")] generated_initial: &'s std::sync::atomic::AtomicU64,
 ) -> Box<dyn Iterator<Item = ModelSimState> + 's> {
-    fn through<'s>(
-        state: ModelSimState,
-        stages: &'s [InitialStage],
-    ) -> Box<dyn Iterator<Item = ModelSimState> + 's> {
-        match stages.split_first() {
-            None => Box::new(std::iter::once(state)),
-            Some((stage, rest)) => {
-                Box::new(ranged(state, stage).flat_map(move |next| through(next, rest)))
-            }
-        }
-    }
     let states = base
         .iter()
-        .flat_map(move |state| through(state.clone(), stages));
+        .flat_map(move |state| Staged::new(state.clone(), stages));
     #[cfg(feature = "test-support")]
     let states = states.inspect(|_| {
         let _ = generated_initial.try_update(
@@ -5698,6 +5948,60 @@ fn generated<'s>(
         );
     });
     Box::new(states)
+}
+
+/// One state under every combination of `stages`, depth first: the first
+/// stage's combinations vary slowest. One open [`ranged`] iterator per stage
+/// entered sits on a heap stack, so pulling or dropping it uses a fixed
+/// native stack however many stages there are.
+struct Staged<'s> {
+    stages: &'s [InitialStage],
+    /// `levels[i]` yields the states after stage `i` of the state it opened
+    /// from.
+    levels: Vec<Box<dyn Iterator<Item = ModelSimState> + 's>>,
+    /// The state itself, when there is no stage to range.
+    unstaged: Option<ModelSimState>,
+}
+
+impl<'s> Staged<'s> {
+    fn new(state: ModelSimState, stages: &'s [InitialStage]) -> Self {
+        match stages.first() {
+            None => Self {
+                stages,
+                levels: Vec::new(),
+                unstaged: Some(state),
+            },
+            Some(stage) => Self {
+                stages,
+                levels: vec![ranged(state, stage)],
+                unstaged: None,
+            },
+        }
+    }
+}
+
+impl Iterator for Staged<'_> {
+    type Item = ModelSimState;
+
+    fn next(&mut self) -> Option<ModelSimState> {
+        if let Some(state) = self.unstaged.take() {
+            return Some(state);
+        }
+        loop {
+            let entered = self.levels.len();
+            let state = match self.levels.last_mut()?.next() {
+                Some(state) => state,
+                None => {
+                    self.levels.pop();
+                    continue;
+                }
+            };
+            match self.stages.get(entered) {
+                Some(stage) => self.levels.push(ranged(state, stage)),
+                None => return Some(state),
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -5916,5 +6220,142 @@ mod tests {
             ]
         );
         assert_eq!(actual(filament_exact::TextProfile::Nfd, 1), ["\u{fb01}"]);
+    }
+}
+
+#[cfg(test)]
+mod staged_tests {
+    use super::*;
+    use fsl_semantics::model::state::{ModelState, StateObject};
+    use ix_trace_rs::trace;
+
+    /// The recursive nesting [`Staged`] replaced.
+    fn through<'s>(
+        state: ModelSimState,
+        stages: &'s [InitialStage],
+    ) -> Box<dyn Iterator<Item = ModelSimState> + 's> {
+        match stages.split_first() {
+            None => Box::new(std::iter::once(state)),
+            Some((stage, rest)) => {
+                Box::new(ranged(state, stage).flat_map(move |next| through(next, rest)))
+            }
+        }
+    }
+
+    fn key(node: &str) -> DeclarationKey {
+        DeclarationKey {
+            package: "fixture".to_owned(),
+            node: node.to_owned(),
+        }
+    }
+
+    /// A state with `objects` objects of the types `A` and `B`, alternately.
+    fn base(objects: usize) -> ModelSimState {
+        let objects = (0..objects)
+            .map(|index| {
+                (
+                    std::sync::Arc::<str>::from(format!("o{index}")),
+                    std::sync::Arc::new(StateObject {
+                        type_identity: key(if index % 2 == 0 { "A" } else { "B" }),
+                        fields: BTreeMap::new(),
+                    }),
+                )
+            })
+            .collect();
+        ModelSimState::anchored(
+            ModelState {
+                populations: BTreeMap::from([(key("things"), std::sync::Arc::new(objects))]),
+                extents: Vec::new(),
+            },
+            SelectedAnchor {
+                kind: AnchorKind::Initialization,
+                name: String::new(),
+            },
+        )
+    }
+
+    /// Each object's fields, in state order, to compare two sequences of
+    /// states.
+    fn shown(state: &ModelSimState) -> String {
+        format!("{:?}", state.state().populations)
+    }
+
+    /// Stages on the types `A`, `B` and an absent type `C`, over Booleans,
+    /// an integer range of 3 and an empty range.
+    fn stage(choice: usize, at: usize) -> InitialStage {
+        let (type_key, values) = match choice % 4 {
+            0 => ("A", domain::Domain::Boolean),
+            1 => (
+                "B",
+                domain::Domain::Int {
+                    lower: filament_exact::Integer::from(0_i64),
+                    len: 3,
+                },
+            ),
+            2 => ("C", domain::Domain::Boolean),
+            _ => (
+                "A",
+                domain::Domain::Int {
+                    lower: filament_exact::Integer::from(0_i64),
+                    len: 0,
+                },
+            ),
+        };
+        InitialStage {
+            type_key: key(type_key),
+            field: key(&format!("f{at}")),
+            values,
+        }
+    }
+
+    /// Every state, in order, equals the nested iterators' on stage lists
+    /// of up to 4 stages (empty ranges, absent holders and no stage
+    /// included).
+    #[trace("FR-126-AC-26", "TC-902")]
+    #[test]
+    fn staged_states_match_the_nested_iterators() {
+        let mut seen = 0;
+        for objects in 0..3 {
+            for count in 0..=4 {
+                for choices in 0..4_usize.pow(u32::try_from(count).expect("small")) {
+                    let stages: Vec<InitialStage> = (0..count)
+                        .map(|at| {
+                            stage(choices / 4_usize.pow(u32::try_from(at).expect("small")), at)
+                        })
+                        .collect();
+                    let state = base(objects);
+                    let expected: Vec<String> = through(state.clone(), &stages)
+                        .map(|state| shown(&state))
+                        .collect();
+                    let actual: Vec<String> = Staged::new(state, &stages)
+                        .map(|state| shown(&state))
+                        .collect();
+                    assert_eq!(actual, expected);
+                    seen += actual.len();
+                }
+            }
+        }
+        assert!(seen > 1000, "the stages produce states: {seen}");
+    }
+
+    /// With 100,000 stages, the first state is pulled, the iterator then
+    /// ends, and a second one is dropped after one pull, on a 512 KiB stack.
+    #[trace("FR-126-AC-26", "TC-902")]
+    #[test]
+    fn staged_states_take_100000_stages_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let stages: Vec<InitialStage> = (0..100_000).map(|at| stage(2, at)).collect();
+                let mut states = Staged::new(base(1), &stages);
+                assert!(states.next().is_some());
+                assert!(states.next().is_none());
+                let mut dropped = Staged::new(base(1), &stages);
+                assert!(dropped.next().is_some());
+                drop(dropped);
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("no stack overflow on a 512 KiB stack");
     }
 }

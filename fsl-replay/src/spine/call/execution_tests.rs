@@ -338,7 +338,12 @@ fn document_outcome(outcome: &CallOutcome) -> serde_json::Value {
             "value": {"kind": "integer", "decimal": value.to_string()},
         }),
         CallOutcome::Incomplete(incomplete) => {
-            serde_json::json!({"kind": "incomplete", "limit": incomplete.limits_field()})
+            serde_json::json!({
+                "kind": "incomplete",
+                "limit": incomplete.limits_field(),
+                "value": incomplete.record.limit.to_string(),
+                "setting": incomplete.setting_name(),
+            })
         }
         other => panic!("the AC-1, AC-4 and AC-6 requests complete or stop: {other:?}"),
     }
@@ -385,7 +390,12 @@ fn the_run_outcome_is_the_rendering_of_executes_result() {
         serde_json::json!({"kind": "completed", "value": {"kind": "boolean", "value": false}}),
         serde_json::json!({"kind": "completed", "value": {"kind": "boolean", "value": true}}),
         serde_json::json!({"kind": "completed", "value": {"kind": "integer", "decimal": "4"}}),
-        serde_json::json!({"kind": "incomplete", "limit": "work_units"}),
+        serde_json::json!({
+            "kind": "incomplete",
+            "limit": "work_units",
+            "value": "0",
+            "setting": "accounting.work_units",
+        }),
     ];
     for ((function, named, values, work_units, kind), expected) in cases.into_iter().zip(expected) {
         let call = Call::new(

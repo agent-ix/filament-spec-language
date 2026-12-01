@@ -91,12 +91,19 @@ the policy still gives the labelled proof.
 
 ### Assurance profile
 
-No assurance profile that a request can name is defined in FSL or in FSpec
-today; the quoin `AssuranceProfile` artifact selects a repository's review
-requirements and is not an input of `analyze`. Selecting one is not specified
-here. When an assurance profile is defined, it SHALL set
-`CertificationPolicy::RequireCertified`; until then the policy is off unless a
-request or caller selects it.
+FSpec FR-001 defines `filament.assurance.certified/v1` as a source profile.
+Selecting it through the ordinary source `profile` declaration SHALL be
+preserved in the checked-package lock as role `assurance_profile` (Contract IR
+FR-038). A package-backed request whose checked source graph or admitted lock
+selects this role SHALL use `CertificationPolicy::RequireCertified` when
+`require_certified` is absent. An explicit `true` has the same effect; an
+explicit `false` overrides the profile and selects `AdmitAny`. Without this
+profile, an absent or false member selects `AdmitAny`, and true selects
+`RequireCertified`. This default applies to package-backed `analyze`, `native-run`
+call, checked-package, refinement-transfer and verification-plan routes, and
+monitor requests with provider-routed `items`. Source-free APIs continue to
+use their explicit `CertificationPolicy` input. Quoin's `AssuranceProfile`
+artifact remains a review-requirements artifact and is not a runtime selector.
 
 ## Inputs
 
@@ -194,6 +201,7 @@ Each item's terminal record, changed only as "Behavior" states.
 | FR-1052-AC-14 | A monitor request's provider-routed item that settles `proved`, `uncertified` or `trusted` by default settles `inconclusive` under `require_certified` `true`; `require_certified` without `items` is refused. | Test (TC-3240) |
 | FR-1052-AC-15 | `analyze_items` over an item whose engine proves it `uncertified` settles it `proved` under `AdmitAny` and `inconclusive` with `proof-not-certified` under `RequireCertified`. | Test (TC-3240) |
 | FR-1052-AC-16 | A global-conformance claim over a protocol with an `exactly-once-premise` channel and every obligation satisfied settles `proved`, `uncertified`. | Test (TC-3240) |
+| FR-1052-AC-17 | A source selecting `filament.assurance.certified/v1` emits that exact definition in `lock.profile_selections` with role `assurance_profile`. On each package-backed `analyze`, `native-run` call, checked-package, refinement-transfer and verification-plan route, and monitor request with provider-routed `items`, an absent `require_certified` settles an uncertified proof as `inconclusive` with `proof-not-certified`; explicit `true` does the same, and explicit `false` leaves it `proved`, `uncertified`. Without the profile, absent and false leave it `proved`, `uncertified`, while true settles it `inconclusive`. Source-free APIs retain their explicit policy. | Test (TC-3240) |
 
 ## Dependencies
 

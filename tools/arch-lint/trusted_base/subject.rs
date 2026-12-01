@@ -225,7 +225,12 @@ impl Check<'_> {
                     found: BTreeMap::new(),
                 };
                 if let Some(segment) = tail {
-                    self.arguments(&mut walk, &segment.arguments, implementation.module, &label);
+                    self.taken_arguments(
+                        &mut walk,
+                        &segment.arguments,
+                        implementation.module,
+                        &label,
+                    );
                 }
                 for (name, ty) in &implementation.types {
                     walk.seen.clear();

@@ -103,6 +103,18 @@ pub(crate) struct Model {
 }
 
 impl Model {
+    fn time_profile(&self) -> &'static str {
+        if self
+            .fields
+            .iter()
+            .any(|(_, reference)| reference == "ix://filament/native/Clock")
+        {
+            "profile t = \"filament.temporal.complete/v1\";\n"
+        } else {
+            ""
+        }
+    }
+
     /// The unit that selects this model as `M` and the model's domain
     /// package document, as a compile request reads them from files.
     pub(crate) fn unit_and_document(&self) -> (String, Vec<u8>) {
@@ -120,11 +132,12 @@ impl Model {
         symmetric: bool,
         receiver_scoped: bool,
     ) -> (String, Vec<u8>) {
+        let time_profile = self.time_profile();
         let unit = format!(
             "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n\
              profile ev = \"filament.temporal.event-position.false-extension/v1\";\n\
              profile inf = \"filament.temporal.infinite-trace/v1\";\n\
-             model M = \"{}\";\n{}\n",
+             {time_profile}model M = \"{}\";\n{}\n",
             self.package, self.body
         );
         (unit, self.document_with_frames(symmetric, receiver_scoped))
@@ -175,7 +188,8 @@ impl Model {
         json!({
             "identity": identity.clone(), "name": name, "typeRef": type_ref,
             "presence": "required", "nullable": false, "defaultKind": "none",
-            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false,
+                "unique": type_ref != "ix://filament/native/Clock"},
             "origin": Self::origin(&identity),
         })
     }
@@ -296,22 +310,6 @@ pub(crate) struct World {
     source_universe: Option<PopulationUniverse>,
 }
 
-/// Require the independent workload, rather than the stochastic subject,
-/// to be the declaration that prevents whole-unit emission.
-pub(crate) fn assert_unemittable_workload(refusal: &fsl_package::EmitRefusal) {
-    assert!(
-        matches!(
-            refusal,
-            fsl_package::EmitRefusal::ProbabilisticModelNotEmitted {
-                declaration,
-                feature: fsl_semantics::check::ProbabilisticFeature::Workload,
-                ..
-            } if declaration == "Both"
-        ),
-        "the independent Both workload refuses emission: {refusal:?}"
-    );
-}
-
 /// The evaluation budget: ample for every fixture.
 pub(crate) const UNLIMITED: ScalarLimits = ScalarLimits {
     integer_bits: 1 << 20,
@@ -374,9 +372,10 @@ impl World {
         )
     }
 
-    /// `model` with an independent, S4-refused workload. The stochastic
-    /// model, its selected workload and its initial binding are unchanged.
-    pub(crate) fn with_unemittable_workload(model: &Model) -> Self {
+    /// `model` with a workload selected from an independent package. The
+    /// stochastic model, its selected workload and its initial binding are
+    /// unchanged.
+    pub(crate) fn with_mixed_workload(model: &Model) -> Self {
         Self::try_build_with_mode_and_evaluator(
             model,
             &[model.key],
@@ -543,30 +542,31 @@ impl World {
         value_profile: bool,
         mode: CheckMode,
         evaluator: &dyn RewardEvaluator,
-        unemittable_workload: bool,
+        mixed_workload: bool,
     ) -> Result<Self, Vec<SemanticCheckRefusal>> {
         let document = model.document(symmetric);
         let mut documents = vec![document.as_slice()];
-        if unemittable_workload {
+        if mixed_workload {
             documents.push(
                 include_bytes!("../../../fsl-conformance/cases/mixed-workload-package.json")
                     .as_slice(),
             );
         }
         let packages = package_input(documents).expect("the fixture model packages admit");
-        let (selection, supplement) = if unemittable_workload {
+        let (selection, supplement) = if mixed_workload {
             (
-                "model Unemittable = \"test/mixed-workload\";\n",
-                "workload Both on Unemittable { weight A::step = 1; weight B::step = 1; }\n",
+                "model Other = \"test/mixed-workload\";\n",
+                "workload Both on Other { weight A::step = 1; weight B::step = 1; }\n",
             )
         } else {
             ("", "")
         };
+        let time_profile = model.time_profile();
         let unit = format!(
             "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n\
              profile ev = \"filament.temporal.event-position.false-extension/v1\";\n\
              profile inf = \"filament.temporal.infinite-trace/v1\";\n\
-             profile d = \"filament.value.integer-division.euclidean/v1\";\n{}\
+             {time_profile}profile d = \"filament.value.integer-division.euclidean/v1\";\n{}\
              model M = \"{}\";\n{selection}{}\n{supplement}",
             if value_profile {
                 "profile vc = \"filament.value.complete/v1\";\n"

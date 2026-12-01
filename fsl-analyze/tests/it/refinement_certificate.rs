@@ -40,7 +40,11 @@ use crate::refinement_fixture::{
 
 fn request(world: &World) -> SimulationCertificateRequest<'_> {
     SimulationCertificateRequest {
-        concrete: world.concrete_request(UNLIMITED),
+        concrete: fsl_analyze::analyze::checked_subject(
+            &world.concrete_request(UNLIMITED),
+            Vec::new(),
+        )
+        .expect("the concrete input names its package"),
         refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     }
@@ -548,10 +552,32 @@ fn listed(world: &World) -> SimulationCertificate {
 /// FR-149-AC-3 (TC-556 step 3): the lost-update model's listed states are
 /// rejected `StepFails` at the `commitB` edge from `(1, 0, f, 0, t)`, with
 /// the verdict `AbstractStepRejected{inc(c), Postcondition}` in the locus.
+///
+/// FR-1051-AC-16, route R-44 (simulation relation): the lost-update model
+/// does not refine the counter, so no simulation relation exists; the
+/// certificate here is forged, listing every reachable concrete state with
+/// its mapped abstract state, each edge with the `Taken` the step check
+/// gives where the step passes and `Stutter` where it fails (so the `commitB`
+/// edge below carries `Stutter`), as if the listing were a relation.
+///
+/// Hand derivation: in `(value 1, tmpA 0, busyA f, tmpB 0, busyB t)` the
+/// writer B began when `value` was 0 (`tmpB = 0`) and A has since committed
+/// (`value = 1`). `commitB` sets `value = tmpB + 1 = 1`, an unchanged
+/// mapped value, while the abstract `inc` must set `value = pre(value) + 1 =
+/// 2`, so its postcondition is false: the edge `commitB` out of that state
+/// has no abstract step and the check rejects the listing at it with
+/// `StepFails`, never accepting a proof of the false refinement. Analysis of
+/// the false refinement is a violation, never `Holds`, so no certificate of
+/// its own exists.
 #[trace("TC-556", "FR-149-AC-3")]
+#[trace("FR-1051-AC-16")]
 #[test]
 fn a_false_relation_is_rejected_with_its_step_verdict() {
     let world = World::with(Variant::LOST_UPDATE, &lost_update_refinement());
+    assert!(
+        matches!(run(&world), SafetyOutcome::Violated { .. }),
+        "analysis violates the lost-update refinement and proves nothing"
+    );
     let certificate = listed(&world);
     let (rule, at) = rejected(check(&world, &certificate));
     assert_eq!(rule, CertificateRule::StepFails);
@@ -882,10 +908,14 @@ fn a_cancelled_check_stops() {
 
 fn request_under(world: &World, work: u64) -> SimulationCertificateRequest<'_> {
     SimulationCertificateRequest {
-        concrete: world.concrete_request(ScalarLimits {
-            work_units: work,
-            ..UNLIMITED
-        }),
+        concrete: fsl_analyze::analyze::checked_subject(
+            &world.concrete_request(ScalarLimits {
+                work_units: work,
+                ..UNLIMITED
+            }),
+            Vec::new(),
+        )
+        .expect("the concrete input names its package"),
         ..request(world)
     }
 }
@@ -972,7 +1002,11 @@ fn a_subject_with_no_initial_state_settles_no_initial_state() {
         panic!("the safety half holds");
     };
     let empty = SimulationCertificateRequest {
-        concrete: world.request(CAS, Vec::new(), UNLIMITED),
+        concrete: fsl_analyze::analyze::checked_subject(
+            &world.request(CAS, Vec::new(), UNLIMITED),
+            Vec::new(),
+        )
+        .expect("the concrete input names its package"),
         ..request(&world)
     };
     let record = settle_refinement_safety(
@@ -1040,6 +1074,8 @@ fn a_rejection_serializes_its_locus_and_verdict() {
     )
     .expect("a document");
     identity["receiver"]["identity"] = serde_json::json!("63");
+    // FSpec FR-181: the operation is written as the `node` URI.
+    identity["operation"] = serde_json::json!("ix://example/counter-spec/Counter/inc");
     assert_eq!(
         wire["verdict"],
         serde_json::json!({
@@ -1252,6 +1288,9 @@ fn an_unmatched_concrete_step_names_its_transition_in_the_checker_diagnostic() {
     )
     .expect("the concrete transition is canonical JSON");
     expected_transition_wire["receiver"]["identity"] = serde_json::json!("63");
+    // FSpec FR-181: the operation is written as the `node` URI.
+    expected_transition_wire["operation"] =
+        serde_json::json!("ix://example/counter-cas/Counter/commitB");
     let wire = serde_json::to_value(&at).expect("the checker locus serializes");
     assert_eq!(
         wire["verdict"],
@@ -1294,7 +1333,11 @@ fn a_refinement_the_checked_package_does_not_declare_is_not_accepted() {
         "the certificate is accepted against its own package"
     );
     let request = SimulationCertificateRequest {
-        concrete: package.concrete_request(UNLIMITED),
+        concrete: fsl_analyze::analyze::checked_subject(
+            &package.concrete_request(UNLIMITED),
+            Vec::new(),
+        )
+        .expect("the concrete input names its package"),
         refinement: fsl_replay::RefinementRead::name(package.refinement()).to_owned(),
         abstract_initial: vec![package.abstract_initial()].into(),
     };

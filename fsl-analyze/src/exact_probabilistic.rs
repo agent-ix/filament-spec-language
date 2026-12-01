@@ -41,6 +41,7 @@ mod finite_horizon;
 pub mod manifest;
 pub(crate) mod plan;
 mod region;
+pub(crate) mod reset_long_run;
 mod residual;
 mod reward_interval;
 mod route;
@@ -175,6 +176,20 @@ pub(crate) fn observe_path_search() {
     });
 }
 
+/// The route conditions EN-5 reads from `claim` over `timed` for ADR-038's
+/// admission table: the one reading the route choice uses, exposed so a test
+/// can tie a decline reason to its own claim. A visibility change only; no
+/// behaviour differs from the route choice's own call.
+#[cfg(feature = "test-support")]
+pub fn route_conditions(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    cancel: &filament_exact::Cancel,
+) -> Option<fsl_eval::simulation::model::RouteConditions> {
+    route::conditions(system, timed, claim, cancel)
+}
+
 pub use build::build_product;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use build::BudgetedProductError;
@@ -245,6 +260,7 @@ pub use unbounded::{
     decide_until_threshold, ComponentValue, ExtRational, GainBias, LongRunResult, UnboundedError,
     UnboundedObjective, UnboundedOutcome, UnboundedResult,
 };
+pub(crate) use unbounded::{decide_delay_long_run_mdp, decide_long_run_mdp_with_meter};
 pub use witness::{
     action_steps, entry_choice, induced_chain, policy_action, produce_witness, witness_scheduler,
     EntryChoice, ProducedPath, ProducedStep, ProducedWitness, WitnessError, WitnessScope,
@@ -860,6 +876,12 @@ pub enum ProductRefusal {
     /// (ADR-024 PM-3).
     #[error("not a Markov chain: {0:?}")]
     NotMarkov(Box<NotMarkov>),
+    /// The original NotMarkov cause with its actual runtime's backend spelling.
+    #[error("not a Markov chain: {0:?}")]
+    NotMarkovOutput(Box<NotMarkov>, fsl_replay::ReferenceOutput),
+    /// The original typed refusal while preparing backend reference evidence.
+    #[error(transparent)]
+    ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
     /// A contract conjunction was undecided at a state (FR-187). Boxed to
     /// keep `ProductRefusal`, and every `Result` carrying it, small.
     #[error("a successor is undecided: {0:?}")]

@@ -23,8 +23,9 @@ use std::convert::Infallible;
 use std::sync::Arc;
 
 use filament_contract_model::{
-    CheckedDependencyOperand, CheckedNodeId, CheckedNodePathSegment, CheckedOperandEntry,
-    NativeJoinBudget, NativeJoinChargeKind, NativeJoinDeniedCharge, NativeJoinLocus,
+    resolve_held_id, CheckedDependencyOperand, CheckedNodeId, CheckedNodePathSegment,
+    CheckedOperandEntry, HeldIdRefusal, HeldIn, NativeJoinBudget, NativeJoinChargeKind,
+    NativeJoinDeniedCharge, NativeJoinLocus,
 };
 use filament_exact::{InvalidNodeKey, NodeKey, PathSegment};
 use serde::Deserialize;
@@ -47,6 +48,15 @@ pub enum WireIdError {
         index: u64,
         /// The graph's node count.
         len: usize,
+    },
+    /// A node-held id spells a path segment its holder does not hold: an index
+    /// segment names a node of the document's graph, which only a
+    /// document-held id spells (FSpec FR-322), so a node-held id holding one is
+    /// refused, whether or not the index is in range.
+    #[error("path segment {slot} of a node-held id is not an operand of its holder")]
+    NotHeldHere {
+        /// The position of the segment in the id's path.
+        slot: usize,
     },
     /// Graph node `node` reaches itself through own-path index segments.
     #[error("graph node {node} reaches itself through its own path's index segments")]
@@ -175,7 +185,7 @@ trait Materialization {
     fn work(&mut self, amount: u128) -> Result<(), Self::Error>;
     fn storage(&mut self, amount: u128) -> Result<(), Self::Error>;
     fn room<T>(&mut self, list: &mut Vec<T>, additional: usize) -> Result<(), Self::Error>;
-    fn text(&mut self, text: &str) -> Result<Box<str>, Self::Error>;
+    fn text(&mut self, text: &str) -> Result<Arc<str>, Self::Error>;
     fn cache_room(
         &mut self,
         cache: &mut HashMap<NodeKey, Arc<CheckedNodeId>>,
@@ -191,7 +201,7 @@ trait Materialization {
             };
             self.storage(1)?;
             if let filament_exact::PathSegmentView::Text(text) = segment {
-                self.storage(1 + text.len() as u128)?;
+                self.storage(2 + text.len() as u128)?;
                 self.work(text.len() as u128)?;
             }
         }
@@ -216,8 +226,8 @@ impl Materialization for Unmetered {
         list.reserve(additional);
         Ok(())
     }
-    fn text(&mut self, text: &str) -> Result<Box<str>, Infallible> {
-        Ok(text.into())
+    fn text(&mut self, text: &str) -> Result<Arc<str>, Infallible> {
+        Ok(Arc::from(text))
     }
     fn cache_room(
         &mut self,
@@ -258,13 +268,13 @@ impl Materialization for Metered<'_> {
         }
         Ok(())
     }
-    fn text(&mut self, text: &str) -> Result<Box<str>, Self::Error> {
-        self.storage(1 + text.len() as u128)?;
+    fn text(&mut self, text: &str) -> Result<Arc<str>, Self::Error> {
+        self.storage(2 + text.len() as u128)?;
         self.work(text.len() as u128)?;
         let mut owned = String::new();
         owned.try_reserve_exact(text.len())?;
         owned.push_str(text);
-        Ok(owned.into_boxed_str())
+        Ok(Arc::from(owned.into_boxed_str()))
     }
     fn cache_room(
         &mut self,
@@ -298,7 +308,7 @@ fn materialize_id<P: Materialization>(
         });
     }
     Ok(CheckedNodeId {
-        package: provision.text(key.package())?.into(),
+        package: provision.text(key.package())?,
         path,
         ordinal: key.ordinal(),
     })
@@ -346,7 +356,7 @@ fn intern<P: Materialization>(
             });
         }
         let id = CheckedNodeId {
-            package: provision.text(node.package())?.into(),
+            package: provision.text(node.package())?,
             path: converted,
             ordinal: node.ordinal(),
         };
@@ -367,7 +377,7 @@ pub struct StructuralKeys {
 }
 
 /// Why a bounded structural-key conversion stopped.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum StructuralKeyMaterializationError {
     /// A reference is not a document-independent structural identity.
     #[error(transparent)]
@@ -632,63 +642,59 @@ pub fn declared_id(key: &NodeKey) -> Result<CheckedNodeId, WireIdError> {
 }
 
 /// The key of `id` when it holds no index segment: a structural id, or the
-/// id of a declared node.
+/// id of a declared node. This is the one conversion from a structural id to
+/// a [`NodeKey`] (FSpec FR-322 "Operand index segments"): it accepts name and
+/// node segments, and refuses an index, operand or dependency segment, which
+/// a holder resolves first ([`WireGraph`], [`resolve_held_id`]).
 ///
 /// # Errors
 ///
 /// [`WireIdError::NoGraph`] at an index segment, or [`WireIdError::Key`].
-pub fn node_key(id: &CheckedNodeId) -> Result<NodeKey, WireIdError> {
-    key_with(id, &mut |index| Err(WireIdError::NoGraph { index }))
+pub fn structural_key(id: &CheckedNodeId) -> Result<NodeKey, WireIdError> {
+    StructuralKeys::default().key(id)
 }
 
-/// The key of `id`, each index segment's key given by `index`.
-fn key_with(
+/// The refusal of [`resolve_held_id`] on `id`, as the wire error that names
+/// the segment `refusal` points at. `len` is the holding graph's node count and
+/// `row` the holding node's operand row when the id is node-held.
+fn held_error(
     id: &CheckedNodeId,
-    index: &mut dyn FnMut(u64) -> Result<NodeKey, WireIdError>,
-) -> Result<NodeKey, WireIdError> {
-    struct Frame<'a> {
-        id: &'a CheckedNodeId,
-        rest: std::slice::Iter<'a, CheckedNodePathSegment>,
-        path: Vec<PathSegment>,
-    }
-    fn frame(id: &CheckedNodeId) -> Frame<'_> {
-        Frame {
-            id,
-            rest: id.path.iter(),
-            path: Vec::with_capacity(id.path.len()),
+    refusal: HeldIdRefusal,
+    len: usize,
+    row: Option<&[CheckedOperandEntry]>,
+) -> WireIdError {
+    let at = |slot: usize| id.path.get(slot);
+    match refusal {
+        HeldIdRefusal::Foreign { package, node } => WireIdError::DependencyPosition {
+            package: package.to_string(),
+            node,
+        },
+        // A node-held id holds operand slots only: an index segment, in range
+        // or not, is the document's form and not the holder's.
+        HeldIdRefusal::NotHeldHere { slot }
+            if row.is_some() && matches!(at(slot), Some(CheckedNodePathSegment::Index(_))) =>
+        {
+            WireIdError::NotHeldHere { slot }
         }
-    }
-    let mut stack = vec![frame(id)];
-    while let Some(top) = stack.last_mut() {
-        match top.rest.next() {
-            Some(CheckedNodePathSegment::Name(name)) => {
-                top.path.push(PathSegment::Text(name.to_string()));
-            }
-            Some(CheckedNodePathSegment::Index(at)) => {
-                let key = index(*at)?;
-                top.path.push(PathSegment::Node(key));
-            }
-            Some(CheckedNodePathSegment::Operand(slot)) => {
-                return Err(WireIdError::OperandSlot { slot: *slot });
-            }
-            Some(CheckedNodePathSegment::Dependency { package, node }) => {
-                return Err(WireIdError::DependencyPosition {
-                    package: package.to_string(),
-                    node: *node,
-                });
-            }
-            Some(CheckedNodePathSegment::Node(nested)) => stack.push(frame(nested)),
-            None => {
-                let done = stack.pop().expect("the top frame exists");
-                let key = NodeKey::new(&*done.id.package, done.path, done.id.ordinal)?;
-                match stack.last_mut() {
-                    Some(parent) => parent.path.push(PathSegment::Node(key)),
-                    None => return Ok(key),
+        HeldIdRefusal::NotHeldHere { slot } | HeldIdRefusal::OutOfRange { slot } => {
+            match at(slot) {
+                Some(CheckedNodePathSegment::Index(index)) => {
+                    WireIdError::IndexOutOfRange { index: *index, len }
                 }
+                Some(CheckedNodePathSegment::Operand(operand)) => {
+                    match row
+                        .and_then(|row| usize::try_from(*operand).ok().and_then(|at| row.get(at)))
+                    {
+                        Some(CheckedOperandEntry::Node(index)) => {
+                            WireIdError::IndexOutOfRange { index: *index, len }
+                        }
+                        _ => WireIdError::OperandSlot { slot: *operand },
+                    }
+                }
+                _ => WireIdError::OperandSlot { slot: slot as u64 },
             }
         }
     }
-    unreachable!("the root frame returns its key")
 }
 
 /// The JSON node id `value` as a [`CheckedNodeId`], read from the borrowed
@@ -1263,6 +1269,8 @@ const ASSUMPTIONS: &str = "/temporal/subject/assumptions";
 #[derive(Clone, Default)]
 pub struct WireGraph {
     keys: Vec<NodeKey>,
+    /// Each node's id with its operands resolved, in graph order.
+    resolved: Vec<Arc<CheckedNodeId>>,
     index: HashMap<NodeKey, u64>,
     slots: BTreeMap<CheckedNodeId, Option<usize>>,
     rows: Vec<Vec<CheckedOperandEntry>>,
@@ -1290,6 +1298,12 @@ enum IdentityView {
     Document,
 }
 
+/// `id` with each operand slot replaced by what `row` names: an index segment
+/// or a dependency position. The document view and
+/// [`WireGraph::with_operand_rows`] keep both forms, which the contract
+/// model's `resolve_held_id` refuses or never writes, so they stay on this
+/// reader until the contract-model resolver can keep dependency positions
+/// (QSL-3921); a key goes through `resolve_held_id`.
 fn resolve_slots(id: &mut CheckedNodeId, row: &[CheckedOperandEntry]) -> Result<(), WireIdError> {
     for segment in &mut id.path {
         if let CheckedNodePathSegment::Operand(slot) = segment {
@@ -1351,6 +1365,13 @@ impl WireGraph {
                 .ok_or(WireIdError::IndexOutOfRange { index, len })
         };
         let mut keys: Vec<Option<NodeKey>> = vec![None; len];
+        let pending_id = Arc::new(CheckedNodeId {
+            package: "".into(),
+            path: Vec::new(),
+            ordinal: 0,
+        });
+        let mut resolved: Vec<Arc<CheckedNodeId>> = vec![pending_id; len];
+        let mut cache = StructuralKeys::default();
         let mut open = vec![false; len];
         for root in 0..len {
             if keys[root].is_some() {
@@ -1373,11 +1394,12 @@ impl WireGraph {
                     stack.push((at, index_segments(ids[at]), 0));
                     continue;
                 }
-                let key = key_with(ids[node], &mut |index| {
-                    Ok(keys[position(index)?]
-                        .clone()
-                        .expect("every operand is resolved before its holder"))
-                })?;
+                // Every operand is resolved before its holder, so the keys the
+                // holder names are in `resolved`.
+                let held = resolve_held_id(ids[node], HeldIn::Document { keys: &resolved })
+                    .map_err(|refusal| held_error(ids[node], refusal, len, None))?;
+                let key = cache.key(&held)?;
+                resolved[node] = Arc::new(held);
                 keys[node] = Some(key);
                 open[node] = false;
                 stack.pop();
@@ -1391,6 +1413,7 @@ impl WireGraph {
             .collect();
         Ok(Self {
             keys,
+            resolved,
             index,
             slots: BTreeMap::new(),
             rows: Vec::new(),
@@ -1440,11 +1463,28 @@ impl WireGraph {
     ///
     /// Refuses a missing holder, an invalid slot or an invalid graph index.
     pub fn key_in_row(&self, holder: usize, id: &CheckedNodeId) -> Result<NodeKey, WireIdError> {
-        self.key(&self.resolved_in_row(holder, id)?)
+        if self.rows.is_empty() {
+            return self.key(id);
+        }
+        let row = self.rows.get(holder).ok_or(WireIdError::IndexOutOfRange {
+            index: holder as u64,
+            len: self.rows.len(),
+        })?;
+        let held = resolve_held_id(
+            id,
+            HeldIn::Node {
+                row,
+                keys: &self.resolved,
+            },
+        )
+        .map_err(|refusal| held_error(id, refusal, self.keys.len(), Some(row)))?;
+        self.key_of_held(id, &held, Some(row))
     }
 
     /// `id`, held by the node at `holder`, with each operand slot replaced by
     /// what that node's row names: an index segment, or a dependency position.
+    /// The document view keeps the dependency position as written, which
+    /// `resolve_held_id` refuses (QSL-3921).
     fn resolved_in_row(
         &self,
         holder: usize,
@@ -1700,16 +1740,47 @@ impl WireGraph {
         if let Some(Some(position)) = self.slots.get(id) {
             return Ok(self.keys[*position].clone());
         }
-        key_with(id, &mut |index| {
-            usize::try_from(index)
-                .ok()
-                .and_then(|at| self.keys.get(at))
-                .cloned()
-                .ok_or(WireIdError::IndexOutOfRange {
-                    index,
-                    len: self.keys.len(),
-                })
-        })
+        let held = resolve_held_id(
+            id,
+            HeldIn::Document {
+                keys: &self.resolved,
+            },
+        )
+        .map_err(|refusal| held_error(id, refusal, self.keys.len(), None))?;
+        self.key_of_held(id, &held, None)
+    }
+
+    /// The key of `held`, `id` resolved. The operands the graph holds are
+    /// keyed already; seed them so only this id's own path is converted. `row`
+    /// is the holding node's operand row when `id` is node-held.
+    fn key_of_held(
+        &self,
+        id: &CheckedNodeId,
+        held: &CheckedNodeId,
+        row: Option<&[CheckedOperandEntry]>,
+    ) -> Result<NodeKey, WireIdError> {
+        let mut cache = StructuralKeys::default();
+        for (segment, key) in id.path.iter().zip(held.path.iter()) {
+            let at = match (segment, row) {
+                (CheckedNodePathSegment::Index(at), _) => Some(*at),
+                (CheckedNodePathSegment::Operand(slot), Some(row)) => usize::try_from(*slot)
+                    .ok()
+                    .and_then(|slot| row.get(slot))
+                    .and_then(|entry| match entry {
+                        CheckedOperandEntry::Node(index) => Some(*index),
+                        CheckedOperandEntry::Dependency(_) => None,
+                    }),
+                _ => None,
+            };
+            if let (Some(at), CheckedNodePathSegment::Node(operand)) = (at, key) {
+                if let Some(key) = usize::try_from(at).ok().and_then(|at| self.keys.get(at)) {
+                    cache
+                        .by_operand
+                        .insert(Arc::as_ptr(operand), (Arc::clone(operand), key.clone()));
+                }
+            }
+        }
+        cache.key(held)
     }
 
     /// The wire id of `key` in this document: its own path, each operand
@@ -1802,6 +1873,28 @@ mod tests {
         );
     }
 
+    /// An index segment of a node-held id is refused as not held there
+    /// (FSpec FR-322), with an in-range index too: `key_in_row` names the real
+    /// cause, not an out-of-range index.
+    #[test]
+    fn a_node_held_id_with_an_index_segment_is_not_held_here() {
+        let keys = chain(2);
+        let by_index = wire_ids(&keys);
+        let mut ids = by_index.clone();
+        ids[1].path.pop();
+        ids[1].path.push(CheckedNodePathSegment::Operand(0));
+        ids[2].path.pop();
+        ids[2].path.push(CheckedNodePathSegment::Operand(0));
+        let row = |index| vec![CheckedOperandEntry::Node(index)];
+        let graph = WireGraph::with_operand_rows(&ids, &[vec![], row(0), row(1)]).unwrap();
+        let slot = by_index[1].path.len() - 1;
+        assert_eq!(by_index[1].path[slot], CheckedNodePathSegment::Index(0));
+        assert_eq!(
+            graph.key_in_row(1, &by_index[1]).unwrap_err(),
+            WireIdError::NotHeldHere { slot }
+        );
+    }
+
     /// Current checked-package documents may already hold resolved node IDs
     /// and omit operand rows; byte and value readers interpret that form alike.
     #[ix_trace_rs::trace("FSpec-TC-233", "FSpec-FR-322-AC-280")]
@@ -1855,6 +1948,7 @@ mod tests {
     fn wire_ids(keys: &[NodeKey]) -> Vec<CheckedNodeId> {
         let graph = WireGraph {
             keys: keys.to_vec(),
+            resolved: Vec::new(),
             slots: BTreeMap::new(),
             rows: Vec::new(),
             index: keys
@@ -1960,7 +2054,7 @@ mod tests {
             panic!("two operands");
         };
         assert!(Arc::ptr_eq(left, right));
-        assert_eq!(node_key(&id).unwrap(), pair);
+        assert_eq!(structural_key(&id).unwrap(), pair);
     }
 
     /// FR-322 "Dependency references": a declared id holds only strings.
@@ -2101,6 +2195,32 @@ mod tests {
                 node: 7,
             }
         );
+    }
+
+    /// The one structural-id conversion accepts name and node segments and
+    /// refuses every segment a holder resolves first.
+    #[test]
+    fn the_structural_key_accepts_names_and_nodes_only() {
+        let keys = chain(1);
+        let ids = wire_ids(&keys);
+        let structural = structural_id(&keys[1]);
+        assert_eq!(structural_key(&structural).unwrap(), keys[1]);
+        // The document-held form of the same node holds an index segment.
+        assert_eq!(
+            structural_key(&ids[1]).unwrap_err(),
+            WireIdError::NoGraph { index: 0 }
+        );
+        let mut operand = ids[1].clone();
+        operand.path.pop();
+        operand.path.push(CheckedNodePathSegment::Operand(3));
+        assert_eq!(
+            structural_key(&operand).unwrap_err(),
+            WireIdError::OperandSlot { slot: 3 }
+        );
+        assert!(matches!(
+            structural_key(&dependency_id()),
+            Err(WireIdError::DependencyPosition { node: 7, .. })
+        ));
     }
 
     /// The document view keeps a dependency position as the wire writes it.

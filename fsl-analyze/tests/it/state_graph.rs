@@ -42,8 +42,12 @@ use crate::graph_world::{
     World, CAN_STILL_WIN, DIVIDES, REACHES_THREE, REACHES_TWO,
 };
 
+#[path = "state_graph/evidence_reader.rs"]
+mod evidence_reader;
+#[path = "state_graph/false_claim.rs"]
+mod false_claim;
 #[path = "state_graph/replay_contracts.rs"]
-mod replay_contracts;
+pub(crate) mod replay_contracts;
 #[path = "state_graph/replay_route_rules.rs"]
 pub(crate) mod replay_route_rules;
 
@@ -2955,7 +2959,6 @@ fn graph_evidence_states_match_the_provider_schema() {
         fsl_replay::StateGraphPropertyForm::Possible,
         None,
         None,
-        &[],
         claim.occurrence(),
     )
     .expect("the evidence is spelled");

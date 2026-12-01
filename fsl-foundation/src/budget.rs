@@ -17,6 +17,13 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use filament_exact::{Cancel, CancelCause, Incomplete, Meter, ScalarLimits, WorkScope};
 use ix_trace_rs::implements;
 
+mod diagnostic;
+pub use diagnostic::{
+    DiagnosticBudget, DiagnosticContextUnavailable, DiagnosticGrant, DiagnosticMeter,
+    DiagnosticStop, DiagnosticUsage, DiagnosticWarningStream, RequestDiagnostics,
+    VerdictCancellation,
+};
+
 /// Why a [`Budget`] refused a charge.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BudgetStop {
@@ -185,7 +192,7 @@ mod tests {
         }
     }
 
-    fn accounting(work_units: u64) -> ScalarLimits {
+    pub(super) fn accounting(work_units: u64) -> ScalarLimits {
         ScalarLimits {
             integer_bits: 64,
             decimal_digits: 64,

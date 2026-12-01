@@ -7,6 +7,8 @@
 //! of the declared types: `a` absent, or a `ConfigVersion` with each of the
 //! four values.
 
+mod false_claim;
+
 use std::num::NonZeroU64;
 
 use filament_exact::{Cancel, Origin, Role};
@@ -281,6 +283,132 @@ fn an_initial_state_that_breaks_an_invariant_is_refuted_with_no_operation() {
     assert!(execution.operation.is_none());
     assert!(execution.transition.is_none());
     assert_eq!(version(&execution.pre_state), 3);
+}
+
+/// The wire document of the one refuted item of `world`'s claim `name`.
+fn written(world: &World, name: &str) -> serde_json::Value {
+    let record = run(world, &clause(world, name), None);
+    let (_, counterexamples) = fsl_analyze::analyze::split_records(vec![record], &world.package);
+    let [found] = counterexamples.as_slice() else {
+        panic!("one refuted item");
+    };
+    found.wire.clone().expect("the violation is spelled")
+}
+
+const LOW: &str =
+    "invariant Low using v on Config::ConfigVersion at current { self.versionNumber <= 1 }\n";
+
+/// FSpec FR-485-AC-15, AC-16: a `preservation` state is the record named by
+/// the context's declaration-key text, the context object's fields first and
+/// the population map after, and the execution names its receiver.
+#[trace("FSpec-TC-974", "FSpec-FR-485-AC-15")]
+#[trace("FSpec-TC-974", "FSpec-FR-485-AC-16")]
+#[test]
+fn a_preservation_state_is_the_record_of_the_context_with_its_receiver_named() {
+    let world = world(LOW, 0);
+    let wire = written(&world, "Low");
+    let execution = &wire["executions"][0];
+    let reference = &execution["context_object"];
+    assert_eq!(reference["type"], "reference", "{execution}");
+    for member in ["pre_state", "post_state"] {
+        let state = &execution[member];
+        assert_eq!(state["type"], "record", "{state}");
+        let name = state["name"].as_str().expect("a name");
+        let key: serde_json::Value = serde_json::from_str(name).expect("a declaration-key text");
+        assert_eq!(key["package"], "test/config", "{name}");
+        let fields = state["fields"].as_array().expect("fields");
+        // The object's field, then the population `config_history`.
+        assert_eq!(fields.len(), 2, "{state}");
+        assert_eq!(
+            fields[0]["name"]
+                .as_str()
+                .map(|n| n.ends_with("versionNumber")),
+            Some(true)
+        );
+        assert_eq!(fields[1]["name"], "config_history", "{state}");
+        let entries = fields[1]["value"]["entries"].as_array().expect("entries");
+        assert!(
+            entries.iter().any(|entry| entry["key"] == *reference),
+            "the map holds the context object: {state}"
+        );
+    }
+    assert!(execution.get("abstract_arguments").is_none(), "{execution}");
+}
+
+/// FSpec FR-485-AC-16: an `initial-state` violation names the violating
+/// object, and the first part of the state is that object's record.
+#[trace("FSpec-TC-974", "FSpec-FR-485-AC-16")]
+#[test]
+fn an_initial_state_violation_names_its_object_as_the_context_object() {
+    let world = world(
+        "invariant Small using v on Config::ConfigVersion at current { self.versionNumber <= 2 }\n",
+        3,
+    );
+    let wire = written(&world, "Small");
+    let execution = &wire["executions"][0];
+    assert_eq!(wire["obligation"], "initial-state");
+    assert!(execution["operation"].is_null(), "{execution}");
+    assert_eq!(
+        execution["context_object"]["type"], "reference",
+        "{execution}"
+    );
+    let state = &execution["pre_state"];
+    let fields = state["fields"].as_array().expect("fields");
+    let entries = fields[1]["value"]["entries"].as_array().expect("entries");
+    let held = entries
+        .iter()
+        .find(|entry| entry["key"] == execution["context_object"])
+        .expect("the map holds the context object");
+    assert_eq!(held["value"]["fields"][0], fields[0], "{state}");
+}
+
+/// FSpec FR-485-AC-19, AC-18: the replay boundary reads the written document
+/// under the strict rules and reproduces it; a document whose context object
+/// is dropped, or whose population is not a map, does not reproduce.
+#[trace("FSpec-TC-974", "FSpec-FR-485-AC-18")]
+#[trace("FSpec-TC-974", "FSpec-FR-485-AC-19")]
+#[test]
+fn the_replay_boundary_reproduces_the_written_document_and_refuses_a_broken_one() {
+    use fsl_replay::contract_check::{ContractCounterexampleDocument, ReadDocument};
+    let world = world(LOW, 0);
+    let claim = clause(&world, "Low");
+    let selected = select_contract(&world.package, &claim).expect("selects");
+    let wire = written(&world, "Low");
+    let system = ModelSystem::new(world.subject(&["a"], UNLIMITED).simulation).expect("admits");
+    let target = ContractTarget::new(selected, &world.package, &system, None)
+        .expect("no fault")
+        .expect("decided");
+    let read = |wire: &serde_json::Value| {
+        let document: ContractCounterexampleDocument =
+            serde_json::from_value(wire.clone()).expect("a document");
+        target.read_document(&document).expect("no fault")
+    };
+    assert!(matches!(read(&wire), ReadDocument::Reproduced(_)));
+
+    let mut nulled = wire.clone();
+    nulled["executions"][0]["context_object"] = serde_json::Value::Null;
+    assert!(matches!(read(&nulled), ReadDocument::NotReproduced(_)));
+
+    let mut not_a_map = wire.clone();
+    not_a_map["executions"][0]["pre_state"]["fields"][1]["value"] =
+        serde_json::json!({"type": "set", "elements": []});
+    // The refusal is the strict reading of the context the record names.
+    assert!(matches!(
+        read(&not_a_map),
+        ReadDocument::NotReproduced(Some(
+            fsl_replay::contract_check::state_read::StateRecordRefusal::MemberForm
+        ))
+    ));
+
+    let mut no_context = wire;
+    no_context["executions"][0]
+        .as_object_mut()
+        .expect("an execution")
+        .remove("context_object");
+    assert!(
+        serde_json::from_value::<ContractCounterexampleDocument>(no_context).is_err(),
+        "context_object is required, nullable"
+    );
 }
 
 #[trace("FSpec-TC-974", "FSpec-FR-485-AC-4")]
@@ -608,12 +736,12 @@ mod simulation {
         assert!(counterexample.executions[0].operation.is_none());
     }
 
-    /// An initial state of two counters names no one context record: the
-    /// violation is still refuted, its state written as a state key
-    /// (QSL-3670).
-    #[trace("FSpec-TC-974", "FSpec-FR-485-AC-9")]
+    /// An initial state of two counters has no context object: the violation
+    /// is refuted and its state is the FR-485 record, whose first part is
+    /// empty and whose population map holds both counters (FR-485-AC-16).
+    #[trace("FSpec-TC-974", "FSpec-FR-485-AC-16")]
     #[test]
-    fn a_two_object_initial_state_that_maps_to_no_abstract_state_is_refuted_not_failed() {
+    fn a_two_object_initial_state_that_maps_to_no_abstract_state_is_refuted_with_a_state_record() {
         let world = Cas::with_keys(
             Variant {
                 concrete_value: 1,
@@ -633,9 +761,20 @@ mod simulation {
             panic!("one refuted item");
         };
         let wire = found.wire.as_ref().expect("the violation is spelled");
-        let state = &wire["executions"][0]["pre_state"];
-        assert!(state.is_object(), "{state}");
-        assert_ne!(state["type"], "record", "{state}");
+        let execution = &wire["executions"][0];
+        assert!(execution["context_object"].is_null(), "{execution}");
+        let state = &execution["pre_state"];
+        assert_eq!(state["type"], "record", "{state}");
+        let fields = state["fields"].as_array().expect("fields");
+        assert_eq!(
+            fields.len(),
+            1,
+            "an empty first part, one population: {state}"
+        );
+        let entries = fields[0]["value"]["entries"]
+            .as_array()
+            .expect("map entries");
+        assert_eq!(entries.len(), 2, "{state}");
     }
 
     #[trace("FSpec-TC-974", "FSpec-FR-485-AC-9")]
@@ -663,6 +802,98 @@ mod simulation {
         };
         assert!(execution.transition.is_some());
         assert!(execution.post_state.is_some());
+        assert!(
+            execution.abstract_arguments.is_some(),
+            "a simulation-step execution records the abstract arguments"
+        );
+    }
+
+    /// FSpec FR-485 "Counterexample": the context object, state records and
+    /// abstract arguments of every evidence document the arm writes for each
+    /// obligation form conform to the provider schema (FR-181-AC-21 spells a
+    /// reference identity as lowercase hex).
+    #[trace("FSpec-TC-974", "FSpec-FR-485-AC-15")]
+    #[trace("FSpec-TC-974", "FSpec-FR-485-AC-16")]
+    #[trace("FSpec-TC-974", "FSpec-FR-485-AC-21")]
+    #[test]
+    fn the_written_evidence_documents_of_every_obligation_conform_to_the_provider_schema() {
+        use crate::provider_schema_support::{assert_valid, provider_definition};
+        let typed = provider_definition("TypedValue");
+        let reference = provider_definition("ContractReference");
+        let documents = [
+            (
+                "preservation",
+                super::written(&super::world(super::LOW, 0), "Low"),
+            ),
+            (
+                "initial-state",
+                super::written(
+                    &super::world(
+                        "invariant Small using v on Config::ConfigVersion at current \
+                         { self.versionNumber <= 2 }\n",
+                        3,
+                    ),
+                    "Small",
+                ),
+            ),
+            ("simulation-step", {
+                let world = Cas::with(Variant::LOST_UPDATE, &lost_update_refinement());
+                let record = run(&world, &item(&world, Some("commitA")));
+                let (_, found) = fsl_analyze::analyze::split_records(vec![record], world.package());
+                found[0].wire.clone().expect("spelled")
+            }),
+            ("simulation-initial", {
+                let world = Cas::with_keys(
+                    Variant {
+                        concrete_value: 1,
+                        ..Variant::CAS
+                    },
+                    &cas_refines_counter(),
+                    &["c0", "c1"],
+                );
+                let record = run(&world, &item(&world, None));
+                let (_, found) = fsl_analyze::analyze::split_records(vec![record], world.package());
+                found[0].wire.clone().expect("spelled")
+            }),
+        ];
+        for (obligation, document) in &documents {
+            assert_eq!(document["obligation"], *obligation);
+            let execution = &document["executions"][0];
+            if !execution["context_object"].is_null() {
+                assert_valid(&reference, &execution["context_object"], obligation);
+            }
+            for member in ["pre_state", "post_state"] {
+                if !execution[member].is_null() {
+                    assert_valid(&typed, &execution[member], obligation);
+                }
+            }
+            for argument in execution["abstract_arguments"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                assert_valid(&typed, &argument["value"], obligation);
+            }
+        }
+    }
+
+    /// FSpec FR-485-AC-21: a `simulation-step` execution writes its
+    /// `abstract_arguments`, and a simulation-step whose pre-state does not
+    /// map still writes the operation (the schema refuses `null`).
+    #[trace("FSpec-TC-974", "FSpec-FR-485-AC-21")]
+    #[test]
+    fn a_simulation_step_document_writes_abstract_arguments_and_an_operation() {
+        let world = Cas::with(Variant::LOST_UPDATE, &lost_update_refinement());
+        let record = run(&world, &item(&world, Some("commitA")));
+        let (_, counterexamples) =
+            fsl_analyze::analyze::split_records(vec![record], world.package());
+        let [found] = counterexamples.as_slice() else {
+            panic!("one refuted item");
+        };
+        let wire = found.wire.as_ref().expect("the violation is spelled");
+        let execution = &wire["executions"][0];
+        assert!(execution["operation"].is_object() || execution["operation"].is_string());
+        assert!(execution["abstract_arguments"].is_array(), "{execution}");
     }
 }
 
@@ -1108,4 +1339,134 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_source_operation_counterex
         serde_json::json!({"type": "enum",
             "name": r#"{"node":"Color","package":"package"}"#, "member": "red"})
     );
+}
+
+/// The item `claim` over `world` with the unit's own populations `declared`
+/// (a population name and the one key its universe ranges over) listed,
+/// empty, in every initial snapshot.
+fn source_populations_record(
+    world: &World,
+    claim: &OccurrenceKey,
+    declared: &[(&str, &str)],
+) -> AnalyzeRecord {
+    let base = world.subject(&["a"], UNLIMITED).simulation;
+    let snapshots = base
+        .snapshots
+        .values()
+        .map(|bytes| {
+            let mut snapshot: serde_json::Value =
+                serde_json::from_slice(bytes).expect("a snapshot is JSON");
+            let populations = snapshot["populations"]
+                .as_array_mut()
+                .expect("a snapshot lists populations");
+            for (name, _) in declared {
+                populations.push(serde_json::json!({"population": name, "complete": true,
+                    "objects": []}));
+            }
+            let bytes = snapshot.to_string().into_bytes();
+            (
+                document_reference(&bytes).expect("a document names itself"),
+                bytes,
+            )
+        })
+        .collect::<DocumentProvision>();
+    let mut universes = base.universes.clone();
+    universes.extend(declared.iter().map(|(name, key)| PopulationUniverse {
+        population: source_population(&world.package, name),
+        keys: vec![(*key).to_owned()],
+    }));
+    let request = select_contract(&world.package, claim).map(|selected| ContractRequest {
+        package: Some(&world.package),
+        input: None,
+        claim: selected,
+        subject: ModelSimulationRequest {
+            snapshots: &snapshots,
+            universes,
+            ..base
+        },
+        abstract_subject: None,
+        max_cases: None,
+    });
+    analyze_items(
+        &Engines::fsl().expect("the linked engines register"),
+        vec![contract_item(
+            RequestIndex::new(0),
+            &world.package,
+            claim,
+            request,
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0)
+}
+
+/// The unit's declarations of the two-model worlds below: the domain package
+/// `Config` and the unit's own source model, whose objects `Zed` and `Alpha`
+/// declare the populations `zeds` and `alphas` in that source order, the
+/// reverse of their declaration keys' order.
+const TWO_OBJECT_SOURCE: &str = "enum Color { red, blue }\n\
+     object Zed { lit: Boolean; population zeds; \
+     operation paint(c: Color): Color modifies self.lit; }\n\
+     object Alpha { lit: Boolean; population alphas; }\n\
+     post Lit using v on Zed::paint \
+     { self.lit and c = Color::blue and result = Color::red }\n\
+     invariant Dim using v on Zed at current { not self.lit }\n";
+
+/// [`TWO_OBJECT_SOURCE`] whose invariant also ranges over the population of
+/// the domain package `Config`, a second model.
+const CROSS_MODEL_SOURCE: &str = "enum Color { red, blue }\n\
+     object Zed { lit: Boolean; population zeds; \
+     operation paint(c: Color): Color modifies self.lit; }\n\
+     object Alpha { lit: Boolean; population alphas; }\n\
+     post Lit using v on Zed::paint \
+     { self.lit and c = Color::blue and result = Color::red }\n\
+     invariant Dim using v on Zed at current \
+     { not self.lit and forall(x in Config::config_history : x.versionNumber < 9) }\n";
+
+/// FSpec FR-485-AC-20: a state that lists the populations of a second model
+/// settles the item `unsupported` with `cross-model-state` and the context
+/// model's name then the other model's, and keeps no counterexample.
+#[trace("FSpec-TC-974", "FSpec-FR-485-AC-20")]
+#[test]
+fn a_state_listing_a_second_models_population_is_refused_as_cross_model_state() {
+    let world = world(CROSS_MODEL_SOURCE, 0);
+    let claim = clause(&world, "Dim");
+    let record = source_populations_record(&world, &claim, &[("zeds", "z"), ("alphas", "p")]);
+    let TerminalValue::Unsupported(UnavailabilityCause::ContractCrossModelState { form, models }) =
+        terminal(&record)
+    else {
+        panic!("expected cross-model-state: {:?}", terminal(&record));
+    };
+    assert_eq!(form.as_str(), "invariant");
+    assert_eq!(models.len(), 2, "{models:?}");
+    assert!(
+        record.contract_check.is_none(),
+        "no counterexample is recorded"
+    );
+}
+
+/// FSpec FR-485-AC-15: a source-declared model's populations are written in
+/// the order of its source, not by declaration key.
+#[trace("FSpec-TC-974", "FSpec-FR-485-AC-15")]
+#[test]
+fn a_source_declared_models_populations_follow_its_source_order() {
+    let world = world(TWO_OBJECT_SOURCE, 0);
+    let claim = clause(&world, "Dim");
+    let record = source_populations_record(&world, &claim, &[("zeds", "z"), ("alphas", "p")]);
+    let wire = record
+        .contract_check
+        .as_ref()
+        .expect("a refuted item keeps its counterexample")
+        .wire
+        .clone()
+        .expect("the violation is spelled");
+    let fields = wire["executions"][0]["pre_state"]["fields"]
+        .as_array()
+        .expect("fields");
+    let names: Vec<&str> = fields
+        .iter()
+        .filter_map(|field| field["name"].as_str())
+        .collect();
+    assert_eq!(names, ["lit", "zeds", "alphas"], "{wire}");
 }

@@ -30,6 +30,12 @@ use crate::task_product_certificate::{
 use crate::timed_world::{document, world, World, DENSE, METER};
 use crate::zone_search::TIMED;
 
+/// These EN-6 correctness fixtures exercise quotient/certificate correctness
+/// with an explicit work allowance above the default. FR-239 permits that
+/// positive bound; the published 100000 default remains unchanged and is
+/// tested separately.
+const TASK_PRODUCT_CORRECTNESS_WORK_BOUND: u64 = 1_000_000;
+
 /// Fixed bounds a test states; every other row keeps its default.
 struct Stated(Vec<(Setting, u64)>);
 
@@ -44,7 +50,7 @@ impl SettingLimits for Stated {
     }
 }
 
-fn budget(bounds: &[(Setting, u64)], cancel: &Cancel) -> Budget {
+pub(crate) fn budget(bounds: &[(Setting, u64)], cancel: &Cancel) -> Budget {
     Budget::from_settings(&Stated(bounds.to_vec()), METER, cancel)
 }
 
@@ -437,17 +443,35 @@ fn dbm_cells(zone: &fsl_analyze::zone_check::Dbm) -> Cells {
     cells
 }
 
-fn engine_graph(world: &World, claim: &str) -> (SymbolicGraph, Certificate) {
+fn engine_graph_with_work_bound(
+    world: &World,
+    claim: &str,
+    max_check_work: u64,
+) -> (SymbolicGraph, Certificate) {
     let model = world.system();
     let timed = TimedSystem::new(&model, "M").expect("dense timed model");
     let product = TaskProductSystem::new(timed, claim).expect("checked task product");
     let automaton = TaskAutomaton::new(&product);
-    let graph = explore_task_symbolic(&automaton, &budget(&[], &Cancel::new()))
-        .expect("the engine closes the product");
+    let graph = explore_task_symbolic(
+        &automaton,
+        &budget(
+            &[(Setting::ZoneCheckMaxCheckWork, max_check_work)],
+            &Cancel::new(),
+        ),
+    )
+    .expect("the engine closes the product");
     let occurrence = claim_of(world, claim).occurrence().expect("an occurrence");
     let certificate =
         task_product_certificate(&automaton, &graph, occurrence).expect("a certificate");
     (graph, certificate)
+}
+
+fn engine_graph(world: &World, claim: &str) -> (SymbolicGraph, Certificate) {
+    engine_graph_with_work_bound(
+        world,
+        claim,
+        Setting::ZoneCheckMaxCheckWork.default_bound().unwrap(),
+    )
 }
 
 /// One vertex: key octets and its zone cells.
@@ -575,7 +599,8 @@ fn set(name: &str) -> World {
 fn a_witness_the_wire_decodes_differently_is_not_read_back_unchanged() {
     for (name, claim) in SETS {
         let world = set(name);
-        let (_, certificate) = engine_graph(&world, claim);
+        let (_, certificate) =
+            engine_graph_with_work_bound(&world, claim, TASK_PRODUCT_CORRECTNESS_WORK_BOUND);
         let occurrence = certificate.obligation.clone();
         assert!(
             read_back_unchanged(&certificate, json!({}), &occurrence).is_some(),
@@ -608,7 +633,8 @@ fn a_witness_the_wire_decodes_differently_is_not_read_back_unchanged() {
 fn the_engine_quotient_equals_the_checker_quotient() {
     for (name, claim) in SETS {
         let world = set(name);
-        let (graph, certificate) = engine_graph(&world, claim);
+        let (graph, certificate) =
+            engine_graph_with_work_bound(&world, claim, TASK_PRODUCT_CORRECTNESS_WORK_BOUND);
         let scale = &certificate.scale;
         assert_eq!(
             engine_shape(&graph),
@@ -626,15 +652,14 @@ fn the_engine_quotient_equals_the_checker_quotient() {
 fn the_engine_certificate_is_accepted_by_the_checker_from_its_json() {
     for (name, claim) in SETS {
         let world = set(name);
-        let (_, certificate) = engine_graph(&world, claim);
+        let (_, certificate) =
+            engine_graph_with_work_bound(&world, claim, TASK_PRODUCT_CORRECTNESS_WORK_BOUND);
+        let check_limits = CertificateCheckLimits {
+            max_check_work: TASK_PRODUCT_CORRECTNESS_WORK_BOUND,
+            ..CertificateCheckLimits::default()
+        };
         assert_eq!(
-            verdict(
-                &world,
-                claim,
-                &certificate,
-                CertificateCheckLimits::default()
-            )
-            .expect("the check runs"),
+            verdict(&world, claim, &certificate, check_limits).expect("the check runs"),
             ZoneCertificateVerdict::Accepted,
             "{claim}"
         );
@@ -644,8 +669,7 @@ fn the_engine_certificate_is_accepted_by_the_checker_from_its_json() {
                 .expect("the wire reads");
         assert_eq!(read.to_wire(json!({})).expect("a wire"), wire, "{claim}");
         assert_eq!(
-            verdict(&world, claim, &read, CertificateCheckLimits::default())
-                .expect("the check runs"),
+            verdict(&world, claim, &read, check_limits).expect("the check runs"),
             ZoneCertificateVerdict::Accepted,
             "{claim}"
         );

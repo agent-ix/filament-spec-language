@@ -841,6 +841,16 @@ impl DeepSum {
     }
 }
 
+/// High-water resident set size, printed at a named stage when `QSL_2894_RSS`
+/// is set.
+fn rss(terms: usize, stage: &str) {
+    if std::env::var_os("QSL_2894_RSS").is_none() {
+        return;
+    }
+    let hwm = fsl_bench::rss::peak_rss_kib().map_or_else(|| "?".to_owned(), |kib| kib.to_string());
+    eprintln!("RSS scenario=deep_sum terms={terms} stage={stage} vm_hwm_kb={hwm}");
+}
+
 /// The `replay.input_bytes` bound the deep requests fit under.
 fn deep_replay_limits() -> ReplayLimits {
     // The emitted package carries a validity record per operation, so it
@@ -875,11 +885,12 @@ fn tc_736_a_100000_term_source_is_refused_at_the_default_stage_limits() {
 /// `s3.*`, `i2.*` and `emit.output_bytes` settings, and whose
 /// `replay.input_bytes` is raised to fit, replays to the proving run's
 /// verdict.
+#[trace("TC-736", "FR-263-AC-1")]
 #[test]
-#[ignore = "QSL-2825: memory; the last recorded run of this test aborted at a 12 GiB address-space limit"]
 fn tc_736_a_100000_term_source_and_list_replay_to_the_proving_verdict() {
     on_small_stack(|| {
         let sum = DeepSum::compile();
+        rss(DEEP_TERMS, "compiled");
         let raised = deep_replay_limits();
         let limits: BTreeMap<String, u64> = BTreeMap::from(
             [
@@ -909,13 +920,16 @@ fn tc_736_a_100000_term_source_and_list_replay_to_the_proving_verdict() {
         // The raised settings replay, from the witness and from the input.
         let mut wire = sum.witness();
         wire.stage_limits = limits.clone();
+        rss(DEEP_TERMS, "request-built");
         assert_reproduced(replay(wire, raised));
+        rss(DEEP_TERMS, "witness-replayed");
         let mut input = sum.request(typed_input(
             sum.parameter.clone(),
             list(sum.record.clone(), DEEP_TERMS),
         ));
         input.stage_limits = limits;
         assert_reproduced(replay(input, raised));
+        rss(DEEP_TERMS, "input-replayed");
     });
 }
 

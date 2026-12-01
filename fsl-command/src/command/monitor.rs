@@ -581,7 +581,8 @@ fn read_routed(
     super::analyze::validate_items(Some(&items))?;
     let documents = super::analyze::read_documents(intake, &request.documents, Some(&items))?;
     let subject = super::analyze::read_subject(request.subject.take(), &documents)?;
-    let certification = super::analyze::read_certification(request.require_certified.take())?;
+    let certification =
+        super::analyze::read_certification_override(request.require_certified.take())?;
     Ok(Some(super::analyze::RoutedItems {
         certification,
         documents,
@@ -808,12 +809,14 @@ fn drive(
     let program_source = program.source().clone();
     check_sources(
         &compile,
+        None,
         &mut intake,
         std::slice::from_ref(&program),
         false,
         caller.spine(),
         integer_division,
         None,
+        super::SourceClockSelections::Complete,
         |intake, checked, selections, _, packages, libraries, _, _, _, _, _| {
             // A missing integer-division selection refuses during compilation;
             // defer reading observations until that stage has succeeded.
