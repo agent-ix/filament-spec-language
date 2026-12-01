@@ -1007,6 +1007,7 @@ fn physical(value: u64, scale: u64) -> Result<Rational, ProbabilityDocumentError
 }
 
 #[implements("FR-921-AC-24")]
+#[implements("FR-921-AC-24", "FR-921-AC-31")]
 fn source_scale(
     model: &fsl_semantics::check::TimedModel,
     cx: &mut Context<'_>,

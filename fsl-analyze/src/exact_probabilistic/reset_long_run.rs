@@ -821,6 +821,7 @@ fn same_law(left: &[Draw], right: &[Draw]) -> bool {
         })
 }
 
+#[implements("FR-196-AC-27", "FR-204-AC-45")]
 fn scale_and_caps(
     timed: &TimedSystem<'_, '_>,
     budget: &mut Admission<'_>,
