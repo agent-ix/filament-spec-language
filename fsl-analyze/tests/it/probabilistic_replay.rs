@@ -971,6 +971,81 @@ fn a_fair_every_scheduler_refutation_replays_through_the_fairness_check() {
     }
 }
 
+/// FR-202 / FSpec FR-413: a refutation's serialized scheduler keeps the
+/// the no-random Service call counterexample serializes the scheduler's
+/// Boolean operation argument, and replay settles the candidate as a
+/// violation.
+#[trace("TC-2488", "FR-876-AC-2", "FR-285-AC-1")]
+#[trace("FSpec-FR-413-AC-1", "FSpec-FR-411-AC-3")]
+#[test]
+fn a_no_random_refutation_serializes_identity_arguments_and_exits_ten() {
+    let model = prob_world::Model {
+        package: "test/tutorial-service",
+        object: "Service",
+        population: "services",
+        key: "s",
+        integers: Vec::new(),
+        fields: vec![("up", "ix://filament/native/Boolean".to_owned())],
+        operations: vec![prob_world::Operation {
+            name: "call",
+            parameters: vec![("ok", "ix://filament/native/Boolean".to_owned())],
+            modifies: vec!["up"],
+            deletes: false,
+        }],
+        body: "post Up using v on M::Service::call { self.up = ok }\n\
+            probabilistic Every using inf on M over (s: M::Service) under every scheduler on origin {\
+              probability >= rational(9, 10) [ eventually holds(s.up) ] }"
+            .to_owned(),
+        initial: json!({"up": {"boolean": false}}),
+    };
+    let world = World::new(&model);
+    let engines = Engines::fsl().unwrap();
+    let records = analyze_items(
+        &engines,
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            world.request("Every", ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
+    let record = records.first().expect("one probabilistic result");
+    let terminal = record.terminal().expect("an exact result");
+    assert_eq!(terminal.value(), &TerminalValue::Refuted);
+    assert_eq!(
+        fsl_replay::OutcomeItem::from_terminal(terminal)
+            .category()
+            .exit_code(),
+        10
+    );
+
+    let (_, counterexamples) = fsl_analyze::analyze::split_records(records, &world.package);
+    let [item] = counterexamples.as_slice() else {
+        panic!("one refuted probabilistic item");
+    };
+    let wire = item.wire.as_ref().expect("a spelled counterexample");
+    let entries = wire["scheduler"]["entries"]
+        .as_array()
+        .expect("the witness scheduler");
+    let identities = entries
+        .iter()
+        .filter(|entry| entry["choice"]["operation"].is_string())
+        .collect::<Vec<_>>();
+    assert!(
+        !identities.is_empty(),
+        "the witness has scheduled identities: {wire}"
+    );
+    assert!(
+        identities.iter().all(|entry| {
+            matches!(entry["choice"]["operation"].as_str(), Some(name)
+            if name.contains("/Service/call"))
+                && entry["choice"]["arguments"]
+                    == json!([{"type": "boolean", "value": false}])
+        }),
+        "every serialized no-random Service::call identity carries the scheduler's false Boolean: {wire}"
+    );
+}
+
 /// FR-413-AC-5: a fair maximum's zero-valued state uses a uniform randomized
 /// policy, and every randomized wire entry spells its transition identities
 /// in scheduler-row order with exact probabilities totaling one.
