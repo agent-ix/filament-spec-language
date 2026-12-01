@@ -49,6 +49,8 @@ relationships:
     type: references
   - target: ix://agent-ix/filament-spec-language/FR-200
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-201
+    type: references
 ---
 # FR-940: Analyze a checked package through one sealed read view over source-built and byte-read packages
 
@@ -1015,7 +1017,7 @@ step.
 | FR-940-AC-55 | Selecting `operation-contract` on a refinement with a hidden field, history field or `any` row resolves one item at that refinement's declaration occurrence. Source and package routes settle the item `unsupported` with reason `no-contract-level-reading`, run no check and record no counterexample, with equal results. The package retains only the declaration occurrence and emits no generated occurrence or FR-146 `StepSimulationRecord` for that refinement (FSpec FR-485-AC-14, FR-146-AC-2). | Test |
 | FR-940-AC-56 | After the source file and package handoff `sources/` are removed, relation and refinement generated operation-contract package requests still settle with their source-route outcomes and process exits. Removing a required owner fact or presenting a malformed owner form yields a typed package refusal before the checker, never a source fallback or runtime-invariant fault. | Test |
 | FR-940-AC-57 | For each ineligible refinement form in FR-940-AC-55 (hidden field, history field and `any` row), source and package selections resolve the same declaration occurrence and settle the same typed not-step-simulatable result, `unsupported` with reason `no-contract-level-reading`, without running a check or recording a counterexample; the package node has only its declaration occurrence and no StepSimulationRecord. | Test |
-| FR-940-AC-58 | On FR-201's Link fixture with two sends, each scheduler's worst loss probability 1/5, an origin `eventually[0,2] holds(delivered)` document is accepted through source and package checker subjects at the hand value `1-(1/5)^2 = 24/25`; increasing every running horizon and its rank by one consistently in every key/row is rejected `Malformed` at `values` on both routes. FR-196-AC-5/TC-641's `always[0,3]` Coin deletion witness reproduces on both subjects at position 1 with mass 1/2 and the same pre-read monitor key; changing its first undefined position to 0 never reproduces. The admitted nested `eventually[0,100] always[0,10]` case retains horizon 110 and a hand value 1 on the deterministic phase-100-through-110 fixture. Other probability forms and a missing or ambiguous profile retain typed pending refusals. | Test (TC-641) |
+| FR-940-AC-58 | On FR-201's Link fixture with two sends, each scheduler's worst loss probability 1/5, an origin `eventually[0,2] holds(delivered)` document is accepted through source and package checker subjects at the hand value `1-(1/5)^2 = 24/25`; increasing every running horizon and its rank by one consistently in every key/row is rejected `Malformed` at `values` on both routes. FR-196-AC-5/TC-641's `always[0,3]` Coin deletion witness reproduces on both subjects at position 1 with mass 1/2 and the same pre-read monitor key; changing its first undefined position to 0 never reproduces. The admitted nested `eventually[0,100] always[0,10]` case retains horizon 110 and a hand value 1 on the deterministic phase-100-through-110 fixture. Other probability forms and a missing or ambiguous profile retain typed pending refusals. | Test |
 
 ## Dependencies
 
