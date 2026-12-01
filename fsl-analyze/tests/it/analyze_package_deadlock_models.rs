@@ -347,38 +347,50 @@ fn default_deadlock_items_follow_the_read_model_and_its_opt_out() {
 
 /// Several imported models do not prevent selected hyper claims from
 /// contributing the one derived item of their shared alias subject.
-#[trace("FR-124-AC-12", "FSpec-FR-368-AC-22", "FR-173-AC-4")]
+#[trace("FR-124-AC-12", "FSpec-FR-368-AC-22", "FR-173-AC-4", "FR-620-AC-5")]
 #[test]
-fn selected_hyper_claims_keep_their_per_alias_deadlock_item() {
+fn hyper_claims_keep_their_per_alias_deadlock_item() {
     let claims = format!(
         "{}\n{}",
         hyper_world::non_interference(hyper_world::EQUAL_INPUTS),
         hyper_world::opaque("")
     );
-    let world = world(
-        "selected-deadlock-hyper-alias",
-        Vault::Terminal,
-        Reads::Both,
-        &claims,
-        &json!([{"claim": "NonInterference"}, {"claim": "Opaque"}]),
-    );
-    let package = world.package_run();
-    let source_document = world.source.document();
-    let source_claims: Vec<_> = source_document["items"]
-        .as_array()
-        .expect("source items")
-        .iter()
-        .map(|item| item["claim_name"].as_str().expect("claim name"))
-        .collect();
-    assert_eq!(
-        source_claims,
-        ["NonInterference", "Opaque", ""],
-        "{source_document}"
-    );
-    assert_eq!(label(&world.source.item(0)), "proved", "{source_document}");
-    assert_eq!(label(&world.source.item(2)), "refuted", "{source_document}");
-    assert_eq!(world.source.item(2)["replay"]["reproduced"], true);
-    assert_equal(&world.source, &package);
+    let items = json!([{"claim": "NonInterference"}, {"claim": "Opaque"}]);
+    for explicit in [false, true] {
+        let world = world_with_items(
+            &format!("deadlock-hyper-alias-{explicit}"),
+            Vault::Secure,
+            Reads::Both,
+            &claims,
+            explicit.then_some(&items),
+        );
+        let package = world.package_run();
+        let document = package.document();
+        let package_claims: Vec<_> = document["items"]
+            .as_array()
+            .expect("package items")
+            .iter()
+            .map(|item| item["claim_name"].as_str().expect("claim name"))
+            .collect();
+        let expected = if explicit {
+            vec!["NonInterference", "Opaque", ""]
+        } else {
+            vec!["Step", "NonInterference", "Opaque", ""]
+        };
+        assert_eq!(package_claims, expected, "{document}");
+        let first = usize::from(!explicit);
+        assert_eq!(label(&package.item(first)), "proved", "{document}");
+        assert_eq!(label(&package.item(first + 1)), "refuted", "{document}");
+        assert_eq!(label(&package.item(first + 2)), "proved", "{document}");
+        assert_eq!(
+            package.item(first + 2)["request"]["temporal"]["item_kind"],
+            "deadlock-freedom",
+            "{document}"
+        );
+        if explicit {
+            assert_equal(&world.source, &package);
+        }
+    }
 }
 
 /// A subject that reads the second model alone settles as the source route
