@@ -57,7 +57,7 @@ pub struct ReaderProtocolProjection {
 impl ReaderProtocolProjection {
     /// Pair original consuming applications in wire visit order. Function
     /// bodies keep the locations selected by their own admitted body owner.
-    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69", "FR-531-AC-71")]
     pub(crate) fn pair_use(
         &mut self,
         package: &CheckedPackageV2,
@@ -250,6 +250,7 @@ impl ReaderProtocolProjection {
     /// A position in this projection's actual root operand traversal. This is
     /// only a runtime decision coordinate; it carries no source attribution
     /// and does not enter called function bodies.
+    #[implements("FR-531-AC-71")]
     pub fn runtime_position(&self, index: usize) -> Option<usize> {
         self.runtime_positions.get(index).copied().flatten()
     }

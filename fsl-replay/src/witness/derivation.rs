@@ -6,6 +6,8 @@
 //! (`execute::replay_state_clause`) both call [`derive_separating_witness`],
 //! so producer and replay derive the record the same way.
 
+use ix_trace_rs::implements;
+
 use filament_checked::node::{Connective, ConnectiveOrigin, NodeKind, Visit};
 use filament_eval::FamilyOutcome;
 use filament_exact::{Outcome, Value};
@@ -520,6 +522,7 @@ pub(crate) fn decisive_stop<'e>(
 /// The same decision walk over the admitted evaluator projection. Runtime
 /// decisions use actual operand positions; quantifier stops retain their
 /// admitted source locations.
+#[implements("FR-531-AC-71", "FR-265-AC-3")]
 pub(crate) fn decisive_package_stop<'e>(
     projection: &fsl_package::ReaderProtocolProjection,
     evaluation: &'e ClauseEvaluation,

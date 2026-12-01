@@ -58,6 +58,7 @@ impl<'arena> NodeSource<'arena> for ReaderNode<'arena> {
         self.projection.location(self.index)
     }
 
+    #[implements("FR-531-AC-71")]
     fn runtime_position(self) -> Option<usize> {
         self.projection.runtime_position(self.index)
     }

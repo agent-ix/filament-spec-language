@@ -49,6 +49,7 @@ pub(crate) trait NodeSource<'a>: Copy + 'a {
 
     /// A runtime-only position for a projected root operand. Source locations
     /// remain independently absent where the admitted wire carries none.
+    #[implements("FR-531-AC-71")]
     fn runtime_position(self) -> Option<usize> {
         None
     }

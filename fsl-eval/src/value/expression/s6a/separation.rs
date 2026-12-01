@@ -113,7 +113,7 @@ impl ClauseEvaluation {
     pub fn take_consequent_observation(&mut self) -> Option<super::super::ConsequentObservation> {
         self.trail.consequents.take()
     }
-    #[implements("FR-107-AC-23")]
+    #[implements("FR-107-AC-23", "FR-531-AC-71")]
     pub(crate) fn new(
         evaluation: Evaluation,
         trail: Trail,
@@ -156,6 +156,7 @@ impl ClauseEvaluation {
     /// The decision at an actual projected operand position. This coordinate
     /// is independent of admitted source locations and is never serialized
     /// as one.
+    #[implements("FR-531-AC-71")]
     pub fn runtime_decision(&self, position: usize) -> Option<bool> {
         self.trail.runtime_decisions.get(&position).copied()
     }
@@ -412,6 +413,7 @@ impl Trail {
         self.decisions.insert(at.clone(), value);
     }
 
+    #[implements("FR-531-AC-71")]
     pub(crate) fn decide_runtime(&mut self, position: usize, value: bool) {
         self.runtime_decisions.insert(position, value);
     }
