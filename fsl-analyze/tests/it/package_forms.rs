@@ -190,7 +190,6 @@ fn source_and_package_enum_members_preserve_order_and_exact_charge_edges() {
         }
         if function == "first" {
             constructor_work = source_meter.consumed(LimitKind::WorkUnits);
-
         }
     }
     assert_eq!(members.len(), 2);
