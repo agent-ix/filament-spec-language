@@ -580,7 +580,7 @@ impl WindowForm<'_> {
 
 /// The time-window measure `claim` states, `None` for any other claim.
 #[implements("FR-875-AC-11")]
-#[implements("FR-204-AC-44")]
+#[implements("FR-204-AC-44", "FR-204-AC-45")]
 fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c>> {
     use fsl_semantics::check::{ClaimActivation, Weighting};
     let timed_profile =
@@ -2579,7 +2579,7 @@ impl<'c> Builder<'_, '_, 'c> {
     #[implements("FR-196-AC-6", "FR-196-AC-10")]
     #[implements("FR-201-AC-81")]
     #[implements("FR-877-AC-9", "FR-877-AC-10")]
-    #[implements("FR-204-AC-44")]
+    #[implements("FR-204-AC-44", "FR-204-AC-45")]
     fn key_of(
         &self,
         state: &DState,

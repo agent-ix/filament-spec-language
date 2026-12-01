@@ -7,7 +7,7 @@ fn send(claim: &str) -> crate::timed_world::World {
     window_world(2, Some(10), COSTS, claim)
 }
 
-#[trace("TC-709", "FR-204-AC-43")]
+#[trace("TC-709", "FR-204-AC-44")]
 #[test]
 fn d1a_step_horizon_includes_the_endpoint_position() {
     let (word, value) = exact_settled(&send(
@@ -16,7 +16,7 @@ fn d1a_step_horizon_includes_the_endpoint_position() {
     assert_eq!((word.as_str(), value), ("proved", Some(ratio(1, 1))));
 }
 
-#[trace("TC-709", "FR-204-AC-43")]
+#[trace("TC-709", "FR-204-AC-44")]
 #[test]
 fn d1b_step_horizon_censors_before_the_until_predicate() {
     let (word, value) = exact_settled(&send(
@@ -25,7 +25,7 @@ fn d1b_step_horizon_censors_before_the_until_predicate() {
     assert_eq!((word.as_str(), value), ("refuted", Some(ratio(0, 1))));
 }
 
-#[trace("TC-709", "FR-204-AC-43")]
+#[trace("TC-709", "FR-204-AC-44")]
 #[test]
 fn d1c_step_horizon_fraction_uses_the_position_weights() {
     let (word, value) = exact_settled(&send(
@@ -34,7 +34,7 @@ fn d1c_step_horizon_fraction_uses_the_position_weights() {
     assert_eq!((word.as_str(), value), ("refuted", Some(ratio(3, 4))));
 }
 
-#[trace("TC-709", "FR-204-AC-44")]
+#[trace("TC-709", "FR-204-AC-45")]
 #[test]
 fn d2a_timed_quantile_conditions_on_activation() {
     let (word, value) = exact_settled(&send(
@@ -43,7 +43,7 @@ fn d2a_timed_quantile_conditions_on_activation() {
     assert_eq!((word.as_str(), value), ("proved", Some(ratio(1, 1))));
 }
 
-#[trace("TC-709", "FR-204-AC-44")]
+#[trace("TC-709", "FR-204-AC-45")]
 #[test]
 fn d2b_timed_quantile_treats_censoring_as_infinite() {
     let (word, value) = exact_settled(&send(
@@ -52,7 +52,7 @@ fn d2b_timed_quantile_treats_censoring_as_infinite() {
     assert_eq!((word.as_str(), value), ("refuted", Some(ratio(0, 1))));
 }
 
-#[trace("TC-709", "FR-204-AC-44")]
+#[trace("TC-709", "FR-204-AC-45")]
 #[test]
 fn d2c_timed_quantile_is_vacuous_without_activation() {
     let (word, value) = exact_settled(&send(
@@ -61,7 +61,7 @@ fn d2c_timed_quantile_is_vacuous_without_activation() {
     assert_eq!((word.as_str(), value), ("proved", None));
 }
 
-#[trace("TC-709", "FR-204-AC-44")]
+#[trace("TC-709", "FR-204-AC-45")]
 #[test]
 fn d2d_timed_accumulate_quantile_uses_the_weighted_amount() {
     let (word, value) = exact_settled(&send(

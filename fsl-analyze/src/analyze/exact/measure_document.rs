@@ -28,7 +28,6 @@ use fsl_replay::{
     MeasurePayoffKind, MeasureProbabilityDocument, ProbabilityDocumentError,
     ProbabilityDocumentLimits, ProbabilityKeyAdmission, ProbabilityObjective,
     ProbabilityProductKey, ProbabilityRewardObjective,
-    TimedProbabilityObjective,
 };
 use fsl_semantics::check::{
     Bound, BoundedMeasure, CheckedProbabilisticClaim, Event, ProbForm, ProbScheduler,
