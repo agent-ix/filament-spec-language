@@ -370,6 +370,7 @@ fn settle_existential_from(
     Ok(ExistentialRecord {
         record: StateGraphRecord {
             value: row.value,
+            state_constraint: method.state_constraint,
             label: row.label,
             basis: row.basis,
             execution: row.execution,
@@ -554,6 +555,7 @@ fn settle_closed(
     Ok(ExistentialRecord {
         record: StateGraphRecord {
             value: row.value,
+            state_constraint: method.state_constraint,
             label: row.label,
             basis: row.basis,
             execution: row.execution,

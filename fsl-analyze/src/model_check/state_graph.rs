@@ -992,6 +992,7 @@ fn check_and_settle_state_graph_until(
         limits,
         max_depth,
         seed: run.seed,
+        state_constraint: request.reductions.constraint.is_some(),
     };
     let mut records = Vec::new();
     for (claim, instances) in claims.into_iter().zip(&run.items) {

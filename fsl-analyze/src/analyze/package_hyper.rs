@@ -327,6 +327,7 @@ impl<'a> PackageHyperSubject<'a> {
             limits: budgets,
             max_depth,
             seed: run.seed,
+            state_constraint: form.reductions.constraint.is_some(),
         };
         let mut reports = Vec::with_capacity(run.instances.len());
         for instance in &run.instances {

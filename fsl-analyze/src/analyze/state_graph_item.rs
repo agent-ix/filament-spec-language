@@ -575,6 +575,7 @@ fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
             } else {
                 TerminalValue::Refuted
             },
+            state_constraint: read.form.reductions.constraint.is_some(),
             label: if held {
                 fsl_replay::ResultLabel::Proved
             } else {
@@ -1231,6 +1232,7 @@ fn no_timed_graph_decision(
             .max_depth
             .and_then(|depth| u64::try_from(depth).ok()),
         seed: read.form.seed.unwrap_or_default(),
+        state_constraint: read.form.reductions.constraint.is_some(),
     };
     undecided(cause, &method, read.form.witness_samples.unwrap_or(1))
 }
@@ -1417,6 +1419,7 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
             } else {
                 TerminalValue::Refuted
             },
+            state_constraint: read.form.reductions.constraint.is_some(),
             label: if held {
                 fsl_replay::ResultLabel::Proved
             } else {
