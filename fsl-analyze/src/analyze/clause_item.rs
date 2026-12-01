@@ -370,25 +370,33 @@ impl<'a> ClauseSubject<'a> {
             occurrence: OccurrenceKey::new(self.node.identity(), self.node.claim().clone()),
             transcript: CLAUSE_TRANSCRIPT,
         };
-        if clause_has_reference_literal(self.package.graph(), self.node) {
-            let (_, envelope) = replay_wire(&inputs, shape, payload)?;
-            let system = ModelSystem::new(self.simulation())
-                .map_err(ReplayRefusal::Admission)?
-                .with_proof_bounds(&self.proof_bounds);
-            let letters = system
-                .clause_letters(self.node)
-                .map_err(|_| fault("clause-letters"))?;
-            return fsl_replay::replay_checked_source_model_trace(
-                self.package,
-                &system,
-                self.node,
-                &envelope,
-                &letters,
-                self.limits.accounting,
-                inputs.stutter_closure,
-            );
-        }
-        replay_over(&inputs, shape, payload, letters)
+        let retained = if self.input.source_read.is_none() {
+            retained_replay_envelope(&inputs, &shape, payload)?
+        } else {
+            None
+        };
+        let envelope = match retained {
+            Some(envelope) => envelope,
+            None if clause_has_reference_literal(self.package.graph(), self.node) => {
+                replay_wire(&inputs, shape, payload)?.1
+            }
+            None => return replay_over(&inputs, shape, payload, letters),
+        };
+        let system = ModelSystem::new(self.simulation())
+            .map_err(ReplayRefusal::Admission)?
+            .with_proof_bounds(&self.proof_bounds);
+        let letters = system
+            .clause_letters(self.node)
+            .map_err(|_| fault("clause-letters"))?;
+        fsl_replay::replay_checked_source_model_trace(
+            self.package,
+            &system,
+            self.node,
+            &envelope,
+            &letters,
+            self.limits.accounting,
+            inputs.stutter_closure,
+        )
     }
 }
 
@@ -641,22 +649,15 @@ pub(super) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
         backend,
     } = parts;
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
-    let ReplayShape {
-        target,
-        members,
-        node: identity,
-        occurrence,
-        transcript: text,
-    } = shape;
-    let transcript = || Witness::parse(text).map_err(|_| fault("transcript"));
+    let transcript = || Witness::parse(shape.transcript).map_err(|_| fault("transcript"));
     let wire = ReplayRequestWire {
         certificate: None,
         package,
         profile_selections: Vec::new(),
         dependencies,
-        replay_target: target,
+        replay_target: shape.target.clone(),
         source: ReplaySource::Witness(transcript()?),
-        obligation_identity: ObligationIdentity::new(identity.clone(), None, 0),
+        obligation_identity: ObligationIdentity::new(shape.node.clone(), None, 0),
         backend: backend.to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
         accounting_limits: limits.accounting,
@@ -667,12 +668,25 @@ pub(super) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
         byte_provision,
         documents: binding.replay_documents()?,
     };
+    let envelope = replay_envelope(&shape, payload, limits, backend)?;
+    Ok((wire, envelope))
+}
+
+/// The same bounded envelope for byte-request and retained source replay.
+fn replay_envelope<T: Clone + fsl_eval::simulation::SubjectTransition>(
+    shape: &ReplayShape,
+    payload: &TemporalCounterexample<T>,
+    limits: &AnalyzeLimits,
+    backend: &'static str,
+) -> Result<WitnessEnvelope<TemporalCounterexample<T>>, ReplayRefusal> {
+    let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
+    let transcript = || Witness::parse(shape.transcript).map_err(|_| fault("transcript"));
     let envelope = WitnessEnvelope::reconstruct(
         WitnessPacket {
-            obligation_identity: Some(ObligationIdentity::new(identity.clone(), None, 0)),
-            occurrence_key: Some(occurrence),
-            clause_node: Some(identity),
-            replay_target: members,
+            obligation_identity: Some(ObligationIdentity::new(shape.node.clone(), None, 0)),
+            occurrence_key: Some(shape.occurrence.clone()),
+            clause_node: Some(shape.node.clone()),
+            replay_target: shape.members.clone(),
             profile_selections: Some(Vec::new()),
             run_limits: Some(limits.accounting),
             declared_domains: Some(Vec::new()),
@@ -684,7 +698,29 @@ pub(super) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
         limits.replay,
     )
     .map_err(|error| envelope_refusal(error, fault("envelope")))?;
-    Ok((wire, envelope))
+    Ok(envelope)
+}
+
+/// A complete retained declaration can replay from its immutable source;
+/// it supplies no package bytes or admitted evaluation facts.
+fn retained_replay_envelope(
+    inputs: &ReplayInputs<'_, '_>,
+    shape: &ReplayShape,
+    payload: &TemporalCounterexample,
+) -> Result<Option<WitnessEnvelope<TemporalCounterexample>>, ReplayRefusal> {
+    let fsl_package::AnalysisEmission::GraphOnly { graph, .. } =
+        fsl_package::emit_checked_for_analysis(
+            inputs.package,
+            &clock_selections(inputs.package, inputs.provision),
+            inputs.limits.emit,
+        )
+    else {
+        return Ok(None);
+    };
+    match graph.identity(fsl_package::EmissionIdentityKind::Temporal, &shape.occurrence) {
+        Ok(Some(_)) => replay_envelope(shape, payload, inputs.limits, inputs.backend).map(Some),
+        Ok(None) | Err(_) => Ok(None),
+    }
 }
 
 /// The `state_clause` target of a temporal clause: its declared name.

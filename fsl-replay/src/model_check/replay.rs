@@ -1568,12 +1568,14 @@ pub fn replay_model_trace_with_temporal_selections(
 }
 
 /// Replay a counterexample against an already checked source package whose
-/// temporal clause contains a pending reference literal.
+/// temporal clause contains a pending reference literal, or whose available
+/// declaration identity is retained by source analysis under FR-621.
 ///
 /// The current I2 expression vocabulary cannot serialize a pending
 /// `ReferenceLiteral` as a `value/literal` string under `Reference<T>`. This
-/// source-backed path therefore validates the checked clause identity and
-/// fairness directly, then independently re-executes the witness against a
+/// source-backed path validates the checked clause identity and fairness
+/// directly. FR-621's caller also validates the exact retained declaration
+/// before selecting this entry. It independently re-executes the witness against a
 /// fresh model system built from that same immutable checked package. Ordinary
 /// wire replay continues through [`replay_model_trace`].
 ///

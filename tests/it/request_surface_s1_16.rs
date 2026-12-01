@@ -668,11 +668,12 @@ fn executing_a_plan_blocks_only_descendants_of_a_failed_step() {
     assert_eq!(exit, 22, "{value}");
 }
 
-#[trace("FR-621-AC-31")]
+#[trace("FR-621-AC-31", "FR-128-AC-18")]
 #[test]
 fn an_unused_temporal_declaration_does_not_change_verification_steps() {
-    const PLAN: &str = "invariant Never using v on Config::ConfigVersion at current { false }\n\
-        possible Ready using v over (c: Config::ConfigVersion) { true }\n\
+    const PLAN: &str = "terminal Stop using v on Config when { true };\n\
+        temporal Never using tp over (c: Config::ConfigVersion) clock \"model-steps\" on origin { always holds(false) }\n\
+        temporal Ready using tp over (c: Config::ConfigVersion) clock \"model-steps\" on origin { always holds(true) }\n\
         verify Release using v {\n\
           check safe claim Never method model_check domain Config::ConfigVersion bound 1;\n\
           check ready claim Ready method model_check domain Config::ConfigVersion bound 1;\n\
@@ -687,10 +688,11 @@ fn an_unused_temporal_declaration_does_not_change_verification_steps() {
         "program": {"source": source("unit.native")},
         "verification_plan": {"plan": "Release", "execute": true,
             "initial": "initial.json"},
+        "requirements": {"backend": "en-1"},
         "clocks": {"events": {"kind": "event_position", "sequence_authority": "events"}}}});
     let header = MODEL_HEADER.replace(
         "profile v = \"filament.model.complete/v1\";",
-        "profile v = \"filament.model.complete/v1\";\nprofile ep = \"filament.temporal.event-position.false-extension/v1\";",
+        "profile v = \"filament.model.complete/v1\";\nprofile ep = \"filament.temporal.event-position.false-extension/v1\";\nprofile tp = \"filament.temporal.infinite-trace/v1\";",
     );
     let unused = "record Sample { ok: Boolean; }\ntemporal Unused using ep over (s: Sample) clock \"events\" on origin { always[0, 1] holds(s.ok) }\n";
     std::fs::write(
