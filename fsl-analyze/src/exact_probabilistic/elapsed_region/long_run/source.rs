@@ -1609,7 +1609,7 @@ mod tests {
     #[trace("FR-196-AC-29")]
     #[test]
     fn general_free_planner_cannot_drop_a_loser_whose_window_expired() {
-        let source = planner_source(&[("early", "self.x = 1 ms"), ("late", "self.x = 2 ms")]);
+        let source = planner_source(&[("early", "self.x = 1 ms"), ("later", "self.x = 2 ms")]);
         let initial = source.product.initial[0].2;
         let ready = source.product.states[initial.index()]
             .certificate_state
