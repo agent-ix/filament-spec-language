@@ -172,6 +172,12 @@ authenticated `source_unions` row SHALL satisfy this gate as well. A
 missing, foreign or inconsistent row SHALL retain native admission's refusal;
 no unjoined variant or source fallback is admitted by this reading.
 
+After the shared value target selects a finite union parameter domain from
+those authenticated declarations, package value-validity settlement SHALL
+enumerate that domain through the same value checker as the source route.
+It SHALL NOT reject the selected domain merely because it is a union.
+Unsupported payload domains retain the shared target's typed shape refusal.
+
 Source enum evaluation SHALL retain its declaration and member identities,
 authored ordered ranks and the source enum-member expression's runtime
 charges on both routes. Two declarations that use the same case spelling SHALL remain
