@@ -37,6 +37,7 @@ use std::rc::Rc;
 
 use filament_exact::{Cancel, Integer, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
+use ix_trace_rs::implements;
 use fsl_eval::fairness::{components, EdgeLabel, FairnessError, Graph, Identity};
 use fsl_eval::simulation::model::{
     AllowancePhase, CertificationRefusal, ClockAtom, ClockRole, EdgeKind, JobPhase, LocationInfo,
@@ -1343,7 +1344,9 @@ impl<O: Clone + Eq> Matcher<'_, '_, O> {
     }
 
     /// Whether the rest of `cycle` from `position` closes at `origin` with an
-    /// advancing sequence of clock effects.
+    /// advancing sequence of clock effects, found depth first from a heap
+    /// stack (FR-356-AC-5).
+    #[implements("FR-356-AC-5")]
     fn walk(
         &self,
         into: &Divergence,
@@ -1353,22 +1356,58 @@ impl<O: Clone + Eq> Matcher<'_, '_, O> {
         origin: usize,
         effects: &mut Vec<usize>,
     ) -> Step<bool, O> {
-        let reached = self.close(into, &BTreeSet::from([current]))?;
-        if position == cycle.len() {
-            return Ok(reached.contains(&origin) && self.advances(effects));
+        /// The vertices reached at one position of the cycle and the steps
+        /// still to try from the vertex being taken.
+        struct Level {
+            position: usize,
+            reached: std::collections::btree_set::IntoIter<usize>,
+            steps: std::vec::IntoIter<(usize, usize)>,
         }
-        for vertex in reached {
-            for step in self.taken(into, vertex, cycle[position]) {
-                self.spend()?;
-                effects.push(step.effect);
-                let found = self.walk(into, cycle, position + 1, step.to, origin, effects)?;
-                effects.pop();
-                if found {
-                    return Ok(true);
+        let base = effects.len();
+        let mut stack: Vec<Level> = Vec::new();
+        let mut entering = Some((position, current));
+        let found = loop {
+            if let Some((position, current)) = entering.take() {
+                let reached = self.close(into, &BTreeSet::from([current]))?;
+                if position == cycle.len() {
+                    if reached.contains(&origin) && self.advances(effects) {
+                        break true;
+                    }
+                    if stack.is_empty() {
+                        break false;
+                    }
+                    effects.pop();
+                } else {
+                    stack.push(Level {
+                        position,
+                        reached: reached.into_iter(),
+                        steps: Vec::new().into_iter(),
+                    });
                 }
             }
-        }
-        Ok(false)
+            let Some(level) = stack.last_mut() else {
+                break false;
+            };
+            if let Some((effect, to)) = level.steps.next() {
+                self.spend()?;
+                effects.push(effect);
+                entering = Some((level.position + 1, to));
+            } else if let Some(vertex) = level.reached.next() {
+                level.steps = self
+                    .taken(into, vertex, cycle[level.position])
+                    .map(|step| (step.effect, step.to))
+                    .collect::<Vec<_>>()
+                    .into_iter();
+            } else {
+                stack.pop();
+                if stack.is_empty() {
+                    break false;
+                }
+                effects.pop();
+            }
+        };
+        effects.truncate(base);
+        Ok(found)
     }
 
     /// Whether some edge of the cycle guards a clock `x >= b` (or `x > b`)
