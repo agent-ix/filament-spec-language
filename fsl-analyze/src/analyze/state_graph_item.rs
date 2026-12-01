@@ -1784,6 +1784,20 @@ enum Source<'a> {
     },
 }
 
+/// The caller's certificate-check bounds as the replay request's
+/// `stage_limits`, so the replay re-checks its certificate under the bounds
+/// the item's own check ran under (FR-255-AC-50).
+fn recheck_stage_limits(bounds: &super::EngineBounds) -> std::collections::BTreeMap<String, u64> {
+    [
+        fsl_foundation::Setting::CertificateCheckMaxCertificateEdges,
+        fsl_foundation::Setting::CertificateCheckMaxCertificateBytes,
+        fsl_foundation::Setting::ZoneCheckMaxCheckWork,
+    ]
+    .into_iter()
+    .filter_map(|setting| Some((setting.name().to_owned(), bounds.get(setting)?)))
+    .collect()
+}
+
 /// FR-170's replay of an instance's evidence over the same source.
 fn replay_instance(
     read: &Run<'_, '_>,
@@ -1847,7 +1861,7 @@ fn replay_instance(
         backend: en1::BACKEND_ID.to_owned(),
         state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
         accounting_limits: read.limits.accounting,
-        stage_limits: std::collections::BTreeMap::new(),
+        stage_limits: recheck_stage_limits(&read.limits.engines),
         supplied_limits: None,
         object_environment: None,
         declared_domains: Vec::new(),
@@ -2077,7 +2091,7 @@ mod tests {
     };
     use ix_trace_rs::trace;
 
-    use super::{checker_confirms, graph_limit_refusal};
+    use super::{checker_confirms, graph_limit_refusal, recheck_stage_limits};
     use super::{Cancel, EngineReport, Refusal};
 
     /// A rejection under a rule a violation also reports, with no decision
@@ -2125,6 +2139,24 @@ mod tests {
                 ))
             ),
             "the undefined-guard stop is not incomplete unresolved dynamics"
+        );
+    }
+
+    /// FR-255-AC-50: the replay request carries exactly the certificate-check
+    /// bounds the caller set.
+    #[trace("FR-255-AC-50")]
+    #[test]
+    fn the_replay_request_carries_the_callers_certificate_bounds() {
+        let mut bounds = crate::analyze::EngineBounds::default();
+        assert!(recheck_stage_limits(&bounds).is_empty());
+        assert!(bounds.set(fsl_foundation::Setting::CertificateCheckMaxCertificateBytes, 1));
+        assert!(bounds.set(fsl_foundation::Setting::ZoneCheckMaxCheckWork, 200_000));
+        assert_eq!(
+            recheck_stage_limits(&bounds),
+            std::collections::BTreeMap::from([
+                ("certificate_check.max_certificate_bytes".to_owned(), 1),
+                ("zone_check.max_check_work".to_owned(), 200_000),
+            ])
         );
     }
 }

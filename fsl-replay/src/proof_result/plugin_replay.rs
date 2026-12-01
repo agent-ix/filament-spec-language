@@ -21,7 +21,7 @@ use crate::identity::{DeclaredDomain, DefinitionSourceRef, QualifiedName};
 use crate::limits::CallerLimits;
 use crate::outcome::OutcomeDiagnostic;
 use crate::request::{
-    is_replay_wire_stage_setting, DependencyEntryWire, ReplayRequestWire, StateEnvironment,
+    is_graph_recheck_setting, is_replay_wire_stage_setting, DependencyEntryWire, ReplayRequestWire, StateEnvironment,
 };
 use crate::spine::{AdmittedModels, CheckedUnit, EmittedUnit};
 use crate::witness::{CanonicalAssignment, ReplaySource};
@@ -140,7 +140,9 @@ impl PluginReplayContext {
         let stage_limits = limits
             .bounds()
             .into_iter()
-            .filter(|(setting, _)| is_replay_wire_stage_setting(*setting))
+            .filter(|(setting, _)| {
+                is_replay_wire_stage_setting(*setting) && !is_graph_recheck_setting(*setting)
+            })
             .map(|(setting, bound)| (setting.name().to_owned(), bound))
             .collect();
         Self {
