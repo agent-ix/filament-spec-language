@@ -34,6 +34,7 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, VecDeque};
 
 use filament_exact::Cancel;
+use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::automaton::{SafetyState, SafetyTranslation};
@@ -192,9 +193,9 @@ pub(super) struct Exploration<'r, 'a, 'v> {
 /// The run's working state.
 struct Walk {
     graph: ExploredStateGraph,
-    /// Payloads exist only until their node is expanded. The graph keeps
-    /// canonical keys and parent edges for later counterexample replay.
-    states: Vec<Option<ModelSimState>>,
+    /// Packed payloads exist only until their node is expanded. The graph
+    /// keeps canonical keys and parent metadata for later counterexample replay.
+    states: Vec<Option<RetainedModelState>>,
     /// Path-only deadlock checks keep one count per source instead of an edge
     /// adjacency list.
     path_only: bool,
@@ -208,6 +209,39 @@ struct Walk {
     horizon_cut: bool,
     reduced: bool,
     partial_order_reduced: bool,
+}
+
+enum RetainedModelState {
+    Packed(fsl_eval::simulation::PackedPayload),
+    Original(ModelSimState),
+}
+
+impl RetainedModelState {
+    #[implements("FR-101-AC-21")]
+    fn retain(system: &ModelSystem<'_>, state: ModelSimState) -> Self {
+        fsl_eval::simulation::TransitionSystem::packed_state(system, &state)
+            .map(Self::Packed)
+            .unwrap_or(Self::Original(state))
+    }
+
+    #[implements("FR-101-AC-21")]
+    fn restore(self, system: &ModelSystem<'_>) -> Result<ModelSimState, ExpansionStop> {
+        match self {
+            Self::Packed(payload) => {
+                fsl_eval::simulation::TransitionSystem::restore_packed_state(system, &payload)
+                    .unwrap_or_else(|| {
+                        Err(ExpansionStop {
+                            cause: CatalogCode::new(
+                                "runtime_invariant",
+                                "established-invariant-broken",
+                            ),
+                            limit: None,
+                        })
+                    })
+            }
+            Self::Original(state) => Ok(state),
+        }
+    }
 }
 
 impl Walk {
@@ -274,7 +308,7 @@ impl Walk {
 
     fn insert(
         &mut self,
-        state: ModelSimState,
+        state: RetainedModelState,
         key: fsl_eval::simulation::StateKey,
         depth: usize,
         parent: Option<ParentLink>,
@@ -315,17 +349,24 @@ impl Exploration<'_, '_, '_> {
             keys,
             starts: _,
         } = initial;
-        let mut known = BTreeMap::<StateKey, usize>::new();
+        let mut known = super::super::state_key_index::StateKeyIndex::new();
         for (key, index, state) in nodes {
-            let node = walk.insert(state, key.clone(), 0, None, index);
-            known.insert(key, node);
+            let node = walk.insert(
+                RetainedModelState::retain(self.system, state),
+                key.clone(),
+                0,
+                None,
+                index,
+            );
+            known.insert(key.as_bytes(), node, |at| {
+                walk.graph.nodes[at].key.as_bytes()
+            });
         }
         let of_initial = keys
             .iter()
             .map(|key| {
                 known
-                    .get(key)
-                    .copied()
+                    .get(key.as_bytes(), |at| walk.graph.nodes[at].key.as_bytes())
                     .map(NodeIndex)
                     .ok_or_else(|| fault("every-initial-state-has-a-node"))
             })
@@ -358,7 +399,7 @@ impl Exploration<'_, '_, '_> {
         &self,
         walk: &mut Walk,
         at: usize,
-        known: &mut BTreeMap<StateKey, usize>,
+        known: &mut super::super::state_key_index::StateKeyIndex,
     ) -> Result<Result<(), Halt>, ModelCheckRefusal> {
         if let Some(halt) = cancelled(self.cancel) {
             return Ok(Err(halt));
@@ -366,6 +407,10 @@ impl Exploration<'_, '_, '_> {
         let state = walk.states[at]
             .take()
             .ok_or_else(|| fault("a-state-is-expanded-at-most-once"))?;
+        let state = match state.restore(self.system) {
+            Ok(state) => state,
+            Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
+        };
         let mut keys = Vec::new();
         let mut predicates = Vec::new();
         for view in self.views.iter().flatten() {
@@ -510,7 +555,10 @@ impl Exploration<'_, '_, '_> {
                 successors
                     .iter()
                     .find(|(_, _, candidate, _, _)| candidate == transition)
-                    .is_some_and(|(_, key, _, _, _)| !known.contains_key(key))
+                    .is_some_and(|(_, key, _, _, _)| {
+                        !known
+                            .contains_key(key.as_bytes(), |at| walk.graph.nodes[at].key.as_bytes())
+                    })
             };
             match por.ample(&state, &enabled, &fresh) {
                 Ok(selected) => Some(selected),
@@ -540,7 +588,8 @@ impl Exploration<'_, '_, '_> {
                 )));
             }
             let edge = walk.transitions;
-            let existing_target = known.get(&key).copied();
+            let existing_target = known
+                .get(key.as_bytes(), |at| walk.graph.nodes[at].key.as_bytes());
             // Path-only deadlock runs need a transition only for a state's
             // first-discovery parent link. Do not retain distinct identities
             // for back, self, or other non-tree edges.
@@ -570,13 +619,15 @@ impl Exploration<'_, '_, '_> {
                         ParentLink::Edge(edge)
                     };
                     let node = walk.insert(
-                        state,
+                        RetainedModelState::retain(self.system, state),
                         key.clone(),
                         depth.saturating_add(1),
                         Some(parent),
                         root,
                     );
-                    known.insert(key, node);
+                    known.insert(key.as_bytes(), node, |at| {
+                        walk.graph.nodes[at].key.as_bytes()
+                    });
                     node
                 }
             };

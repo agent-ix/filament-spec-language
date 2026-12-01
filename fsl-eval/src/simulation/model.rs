@@ -48,6 +48,7 @@ pub use outcome::{
     WindowLockValue, LOCKED_RUN_TERMINAL, LOCKED_WINDOW_MEASURE,
 };
 mod operation_coverage;
+mod packed;
 pub use operation_coverage::{
     model_operation_coverage, ModelCancelSource, ModelEnabledAt, ModelOperation,
     ModelOperationCase, ModelOperationCoverage, ModelOperationCoverageEntry,
@@ -55,6 +56,8 @@ pub use operation_coverage::{
     ModelOperationCoverageReasonKind, ModelOperationCoverageStatus,
     ModelOperationCoverageSummaryStatus, ModelStoppedBy,
 };
+use packed::CanonicalModelSnapshot;
+pub use packed::{PackedLayout, PackedModelSnapshot, PackedModelState};
 mod model_based_test;
 pub use model_based_test::{
     read_clause, run_model_based_state_invariant, run_model_based_state_invariant_with_value_bits,
@@ -418,7 +421,7 @@ impl<'a> ModelSimulationRequest<'a> {
 }
 
 /// Provenance of a model state, separate from its canonical search identity.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ModelStateProvenance {
     /// A state admitted from an actual anchored observation or declared pre-state.
     Anchored {
@@ -1019,6 +1022,9 @@ pub struct ModelSystem<'a> {
     /// The generated initial states, built by the first caller that needs a
     /// slice or an index; [`TransitionSystem::initial_iter`] never builds it.
     initial_all: std::sync::OnceLock<Vec<ModelSimState>>,
+    /// The checked finite scalar layout, or `None` when this model requires
+    /// canonical-key fallback.
+    packed_layout: std::sync::OnceLock<Option<std::sync::Arc<PackedLayout>>>,
     /// FR-1000: subject-specific resolutions for checked reference literals.
     reference_bindings: ReferenceBindings,
     /// FR-125 "Instancing": the type of the member record the initial states
@@ -2294,6 +2300,7 @@ impl<'a> ModelSystem<'a> {
             #[cfg(feature = "test-support")]
             generated_initial: std::sync::atomic::AtomicU64::new(0),
             initial_all: std::sync::OnceLock::new(),
+            packed_layout: std::sync::OnceLock::new(),
             reference_bindings,
             admitted_types,
             split_identities,
@@ -2357,6 +2364,61 @@ impl<'a> ModelSystem<'a> {
         }
         self.encode_state_key(state.state(), identity)
             .map(|key| (key.as_bytes().to_vec(), key))
+    }
+
+    /// The immutable layout derived from this system's checked populations
+    /// and effective field types, when every state component has a finite
+    /// scalar representation.
+    #[implements("FR-101-AC-21")]
+    pub fn packed_layout(&self) -> Option<std::sync::Arc<PackedLayout>> {
+        self.packed_layout
+            .get_or_init(|| {
+                let mut references = BTreeMap::<EffectiveId, Vec<ObjectReference>>::new();
+                for population in &self.populations {
+                    let Some(objects) = self.universes.get(&population.key) else {
+                        continue;
+                    };
+                    for type_key in &population.member_types {
+                        let Some(target) = self.model.type_identity(type_key) else {
+                            continue;
+                        };
+                        let values = references.entry(target).or_default();
+                        for object in objects {
+                            let Ok(reference) = self.model.object_reference(type_key, object)
+                            else {
+                                continue;
+                            };
+                            if !values.contains(&reference) {
+                                values.push(reference);
+                            }
+                        }
+                    }
+                }
+                PackedLayout::new(
+                    &self.populations,
+                    &self.universes,
+                    &self.fields,
+                    &references,
+                )
+                .map(std::sync::Arc::new)
+            })
+            .clone()
+    }
+
+    /// Pack `state` under the system's checked finite layout.
+    #[implements("FR-101-AC-21")]
+    pub fn pack_state(&self, state: &ModelSimState) -> Option<PackedModelState> {
+        self.packed_layout()?.pack(state.state())
+    }
+
+    /// Reconstruct the canonical RFC 8785 state key from a packed state.
+    #[implements("FR-101-AC-21")]
+    pub fn packed_state_key(
+        &self,
+        packed: &PackedModelState,
+    ) -> Option<crate::simulation::StateKey> {
+        let state = self.packed_layout()?.unpack(packed)?;
+        self.encode_state_key(&state, identity_limits()).ok()
     }
 
     #[implements("FR-101-AC-2")]
@@ -4041,6 +4103,36 @@ impl TransitionSystem for ModelSystem<'_> {
         key
     }
 
+    #[implements("FR-101-AC-21")]
+    fn packed_state(&self, state: &Self::State) -> Option<crate::simulation::PackedPayload> {
+        if let Some(snapshot) = self
+            .packed_layout()
+            .and_then(|layout| PackedModelSnapshot::pack(layout, state))
+        {
+            return Some(crate::simulation::PackedPayload::new(snapshot));
+        }
+        let (key, _) = self.state_key(state, identity_limits()).ok()?;
+        Some(crate::simulation::PackedPayload::new(
+            CanonicalModelSnapshot::new(key, state.provenance().clone()),
+        ))
+    }
+
+    #[implements("FR-101-AC-21")]
+    fn restore_packed_state(
+        &self,
+        payload: &crate::simulation::PackedPayload,
+    ) -> Option<Result<Self::State, ExpansionStop>> {
+        if let Some(snapshot) = payload.downcast_ref::<PackedModelSnapshot>() {
+            return Some(snapshot.unpack().ok_or_else(|| walk::stop(BROKEN)));
+        }
+        let snapshot = payload.downcast_ref::<CanonicalModelSnapshot>()?;
+        Some(
+            self.restore_state_key_for_reconstruction(snapshot.key(), identity_limits())
+                .map(|state| state.with_provenance(snapshot.provenance().clone()))
+                .map_err(|_| walk::stop(BROKEN)),
+        )
+    }
+
     #[implements("FR-101-AC-2")]
     fn encoded_state_key(
         &self,
@@ -4174,6 +4266,19 @@ impl TransitionSystem for ModelRunView<'_, '_> {
 
     fn key(&self, state: &Self::State) -> Self::Key {
         self.system.key(state)
+    }
+
+    #[implements("FR-101-AC-21")]
+    fn packed_state(&self, state: &Self::State) -> Option<crate::simulation::PackedPayload> {
+        self.system.packed_state(state)
+    }
+
+    #[implements("FR-101-AC-21")]
+    fn restore_packed_state(
+        &self,
+        payload: &crate::simulation::PackedPayload,
+    ) -> Option<Result<Self::State, ExpansionStop>> {
+        self.system.restore_packed_state(payload)
     }
 
     #[implements("FR-101-AC-2")]
