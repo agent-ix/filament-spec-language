@@ -1302,6 +1302,7 @@ fn run_input(
     let sources = std::slice::from_ref(&source);
     check_sources(
         &compile,
+        None,
         intake,
         sources,
         false,

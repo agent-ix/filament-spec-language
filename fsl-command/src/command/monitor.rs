@@ -809,6 +809,7 @@ fn drive(
     let program_source = program.source().clone();
     check_sources(
         &compile,
+        None,
         &mut intake,
         std::slice::from_ref(&program),
         false,
