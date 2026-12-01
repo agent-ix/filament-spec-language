@@ -616,8 +616,8 @@ fn package_protocol_forms_correlation_binders_keep_the_active_reverse_label_scop
             let run = if choice {
                 format!(
                     "choice Route by w visible () {{
-                    case z when {{ true }} sequence Work {{ {branch} }}
-                    case a when {{ false }} sequence Work {{ {branch} }}
+                    case z when {{ true }} sequence WorkZ {{ {branch} }}
+                    case a when {{ false }} sequence WorkA {{ {branch} }}
                 }} parallel Background memory {model} {{
                     branch z sequence Z {{ check OK using v {{ true }}; }}
                     branch a sequence A {{ check AlsoOK using v {{ true }}; }}
@@ -630,8 +630,8 @@ fn package_protocol_forms_correlation_binders_keep_the_active_reverse_label_scop
                     .replace("rx", "otherrx");
                 format!(
                     "parallel Both memory {model} {{
-                    branch z sequence Work {{ {branch} }}
-                    branch a sequence Work {{ {other} }}
+                    branch z sequence WorkZ {{ {branch} }}
+                    branch a sequence WorkA {{ {other} }}
                 }} join all [z, a];"
                 )
             };

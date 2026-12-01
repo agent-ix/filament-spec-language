@@ -256,9 +256,9 @@ fn effects_events_commits_and_fences_execute_across_loop_iterations() {
     let ws = Workspace::new("protocol-forms-effect-loop");
     let run = format!(
         "sequence Main {{ repeat Retry by w visible () max 2 while {{ true }}
-         sequence Body {{ {} effect Applied of Main::Retry::Body::T as (applied: Boolean) {{ true }};
-         event Seen by w as (seen: Boolean) {{ applied }};
-         commit Committed by w as (committed: Boolean) {{ seen }};
+         sequence Body {{ {} effect Applied of Main::Retry::Body::T as (applied: Boolean) {{ applied }};
+         event Seen by w as (seen: Boolean) {{ applied and seen }};
+         commit Committed by w as (committed: Boolean) {{ seen and committed }};
          fence Barrier ordering seq_cst; }} exhausted sequence End {{ }} }}",
         crate::fill::attempt("T", "touch", "TouchPre", "t", "true")
     );
@@ -372,9 +372,9 @@ fn nested_loop_proofs_keep_source_ordinals_after_templates_and_reverse_authored_
     let template =
         crate::protocol_compensation::refund("Main::Paid", "touch", 2, "false", "never", "true");
     let body = crate::fill::protocol("Pay", &template, &run, "true")
-        + "\ntemporal Safe using ti over (k: M::Cell) clock \"model-steps\" on origin { always holds(true) }\n";
+        + "\ntemporal Safe using t0 over (k: M::Cell) clock \"model-steps\" on origin { always[0,1] holds(true) }\n";
     let checked = crate::fill::package_with(
-        "profile ti = \"filament.temporal.infinite-trace/v1\";\n",
+        "profile t0 = \"filament.temporal.event-position.false-extension/v1\";\n",
         &body,
     );
     let protocol = checked.graph().protocol("Pay").expect("Pay");
@@ -820,7 +820,7 @@ fn on_each_instance_bounds_preserve_counts_and_one_obligation_identity() {
 fn unenumerable_activation_records_preserve_the_source_refusal() {
     use fsl_eval::simulation::protocol::{ProtocolRefusal, Unsupported};
 
-    for record_type in ["Integer", "Text"] {
+    for record_type in ["Integer", "Text[0, 8; nfc]"] {
         let body = crate::protocol_roles::unit(
             &format!("on each (trigger: {record_type}) when (true)"),
             "",
@@ -981,7 +981,7 @@ fn symbolic_capacity_binding_survives_overwritten_source_and_deleted_handoff_sou
 #[test]
 #[trace("TC-3215", "FR-1048-AC-6")]
 fn malformed_capacity_text_refuses_the_same_item_before_exploration() {
-    for value in ["01", "-1", "1.0", ""] {
+    for value in ["01", "-1", "+1", "1.0", "x", ""] {
         let ws = Workspace::new("package-malformed-capacity");
         let body = crate::fill::protocol(
             "P",
@@ -1007,6 +1007,14 @@ fn malformed_capacity_text_refuses_the_same_item_before_exploration() {
         );
         assert_eq!(
             item["record"]["diagnostic"]["cause"], "invalid-value",
+            "{item}"
+        );
+        assert_eq!(
+            item["record"]["diagnostic"]["detail"]["capacity"], "Bound",
+            "{item}"
+        );
+        assert_eq!(
+            item["record"]["diagnostic"]["detail"]["value"], value,
             "{item}"
         );
         assert!(item.get("exploration").is_none(), "{item}");
