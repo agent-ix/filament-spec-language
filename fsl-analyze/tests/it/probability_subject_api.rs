@@ -59,6 +59,77 @@ fn wrong_ordinal(item: &ObligationIdentity) -> ObligationIdentity {
     ObligationIdentity::new(item.node().clone(), None, item.ordinal() + 1)
 }
 
+/// The minimum is 1-(1/5)^2 = 24/25. Both routes must rebuild the
+/// horizon-bearing monitor; consistently changing every occurrence of a
+/// pending horizon still describes a different product, not a new proof.
+#[trace("FR-1051-AC-25", "FR-201-AC-13", "FR-201-AC-14")]
+#[test]
+fn bounded_monitor_keys_are_rederived_on_source_and_package_routes() {
+    use crate::probability_forgery_support::{change_every_key, proof, rational};
+    use serde_json::{json, Value};
+
+    fn change_distance(value: &mut Value, changed: &std::cell::Cell<usize>) {
+        match value {
+            Value::Array(items) if items.first() == Some(&json!("bounded")) => {
+                let remaining = items[1][1].as_str().unwrap().parse::<u64>().unwrap();
+                items[1][1] = json!((remaining + 1).to_string());
+                items[2][0][2][0][3] = json!((remaining + 1).to_string());
+                changed.set(changed.get() + 1);
+            }
+            Value::Array(items) => items
+                .iter_mut()
+                .for_each(|item| change_distance(item, changed)),
+            _ => {}
+        }
+    }
+
+    let world = World::new(&prob_world::link(
+        "probabilistic Bounded using ev on M over (m: M::Msg) under every scheduler on origin { probability >= 0.95 [ eventually[0,2] holds(m.delivered) ] }\n",
+    ));
+    let document = proof(&world, "Bounded");
+    assert!(document["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["value"] == rational(24, 25)));
+    let mut changed = document.clone();
+    let changed_keys = std::cell::Cell::new(0);
+    change_every_key(&mut changed, &|key| {
+        change_distance(&mut key[5], &changed_keys)
+    });
+    assert!(
+        changed_keys.get() > 0,
+        "the test changes real pending monitor keys"
+    );
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let changed = serde_json::to_vec(&changed).unwrap();
+    let mut routes = Vec::new();
+    world.on_both_routes(|route, subject, claims| {
+        routes.push(route.to_owned());
+        let claim = claims
+            .iter()
+            .find(|claim| claim.name == "Bounded")
+            .expect("both routes carry the bounded claim");
+        let item = route_item(claim);
+        let checked = subject.check_document(claims, &item, &bytes, limits(), &Cancel::new());
+        assert!(accepted(&checked), "{route}: {checked:?}");
+        let ExactProbabilityCertificateCheck::Accepted(accepted) = checked.unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(
+            accepted.value(),
+            &filament_exact::Rational::new(24.into(), 25.into()).unwrap(),
+            "{route}"
+        );
+        assert_eq!(
+            subject.check_document(claims, &item, &changed, limits(), &Cancel::new()),
+            Err(ProbabilityDocumentError::ObjectiveMismatch),
+            "{route}: changing every key cannot change the checked horizon",
+        );
+    });
+    assert_eq!(routes, ["source", "package"]);
+}
+
 #[trace("FR-1051-AC-24")]
 #[test]
 fn the_document_entries_accept_the_claims_own_certificate_and_refuse_a_wrong_ordinal() {

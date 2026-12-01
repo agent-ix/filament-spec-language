@@ -47,6 +47,7 @@ use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::source::{ProtocolNodeId, TemporalClauseNode};
+use ix_trace_rs::implements;
 use quire_canonical::{Limits, Node, NodeRef};
 
 use super::key_state::{safety_enc, Configuration, FormulaShape, Polarity, Reader};
@@ -229,6 +230,20 @@ pub struct StateContext {
 }
 
 impl StateContext {
+    /// Encode only the context fields supplied by the caller, under the
+    /// canonical identity byte limit. This codec derives no monitor state,
+    /// formula admission, occurrence, binding or activation.
+    ///
+    /// # Errors
+    ///
+    /// [`KeyRefusal::Encoding`] when the complete context exceeds `max_bytes`.
+    #[implements("FR-338-AC-4")]
+    pub fn canonical_bytes(&self, max_bytes: u64) -> Result<Vec<u8>, KeyRefusal> {
+        canonical_key_value(&self.enc(), max_bytes)
+            .map(|key| key.0)
+            .map_err(|_| KeyRefusal::Encoding)
+    }
+
     /// The derived deadlock-freedom item's context: `[["deadlock-freedom"],
     /// "filament.temporal.infinite-trace/v1", "infinite", []]`.
     pub fn deadlock_freedom() -> Self {

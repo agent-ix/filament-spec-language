@@ -4,6 +4,15 @@
 
 pub(super) const B9: &[&str] = &[
     "fsl_eval::automaton::error::AutomatonError",
+    "fsl_eval::automaton::key::AutomatonStateKey",
+    "fsl_eval::automaton::key::AutomatonStateKey::as_bytes",
+    "fsl_eval::automaton::key::AutomatonStateKey::imported",
+    "fsl_eval::automaton::key::ContextActivation",
+    "fsl_eval::automaton::key::ContextBinding",
+    "fsl_eval::automaton::key::ContextBindingValue",
+    "fsl_eval::automaton::key::ContextRoot",
+    "fsl_eval::automaton::key::StateContext",
+    "fsl_eval::automaton::key::StateContext::canonical_bytes",
     "fsl_eval::automaton::letter::Atom",
     "fsl_eval::automaton::letter::Atom::new",
     "fsl_eval::automaton::letter::Letter",
