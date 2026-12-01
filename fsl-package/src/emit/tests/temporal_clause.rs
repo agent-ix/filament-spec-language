@@ -590,9 +590,12 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
         })
         .collect();
     let package = CheckedPackage::link(graph);
+    let ordinary_refusal = crate::emit_checked_with_temporal_selections(&package, &[], crate::EmitLimits::fixture())
+        .expect_err("ordinary emission still requires every configured clock selection");
     let partial =
         match crate::emit_checked_for_analysis(&package, &[], crate::EmitLimits::fixture()) {
             crate::AnalysisEmission::GraphOnly { graph, refusal } => {
+                assert_eq!(refusal, ordinary_refusal, "the original cause, declaration and source span are retained");
                 assert_eq!(refusal.code(), fsl_foundation::Code::MissingDeclaration);
                 assert_eq!(refusal.cause(), Some("missing-selection"));
                 graph
