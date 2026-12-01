@@ -218,6 +218,7 @@ struct Context<'a> {
 }
 
 impl Context<'_> {
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-14")]
     fn node(&mut self, text: &str) -> Result<NodeKey, ProbabilityDocumentError> {
         let mut admission = crate::ProbabilityKeyAdmission::new(
             self.meter,

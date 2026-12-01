@@ -25,6 +25,7 @@ struct Part {
 /// Preserve the existing scope on the staged reset-route fallback. Only a
 /// completely reconstructed Every/free/origin source reaches candidate
 /// solving; other premises retain the native explicit region-unavailable cause.
+#[implements("FR-204-AC-45", "FR-920-AC-11", "FR-921-AC-33")]
 pub(in crate::analyze::exact) fn run_in_scope(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -342,6 +343,7 @@ fn holds(bound: &Bound, value: &Rational) -> bool {
     }
 }
 
+#[implements("FR-196-AC-31", "FR-920-AC-11")]
 fn action(
     system: &ModelSystem<'_>,
     source: &kernel::Source,

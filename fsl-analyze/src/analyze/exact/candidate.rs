@@ -222,6 +222,7 @@ fn compare_rows<T>(
     Ok(ordering)
 }
 
+#[implements("FR-920-AC-8", "FR-920-AC-11")]
 pub(super) fn ranks(
     product: &ProbProduct,
     policy: &[Option<usize>],

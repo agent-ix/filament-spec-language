@@ -48,6 +48,7 @@ fn value_row(
 
 /// Source and numerical owners supply candidate data only. The independent
 /// original-subject checker must still authenticate every row and recipe.
+#[implements("FR-920-AC-11", "FR-204-AC-45", "FR-924-AC-10")]
 pub(super) fn document(
     identity: fsl_package::ObligationIdentity,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,

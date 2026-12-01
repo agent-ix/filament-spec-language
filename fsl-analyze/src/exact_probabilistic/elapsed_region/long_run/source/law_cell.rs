@@ -30,6 +30,7 @@ pub(super) struct Proposal<'a> {
 /// `racers` is the complete native current-law inventory, in Schedule order;
 /// the proposal list must cover it exactly. Individual feasible winners do
 /// not establish that a legal proposal exists for each loser.
+#[implements("FR-196-AC-29", "FR-204-AC-45")]
 pub(super) fn strict(
     ready: &Geometry,
     fire_geometry: &Geometry,
@@ -206,6 +207,7 @@ pub(super) fn strict(
 
 /// Endpoint admission follows the complete native ordered argument/post law
 /// check. The caller must run that check on every branch before this call.
+#[implements("FR-196-AC-29", "FR-204-AC-45")]
 pub(super) fn finish(
     original: &Dbm,
     ready: &Geometry,
@@ -258,6 +260,7 @@ pub(super) fn finish(
     Ok((!closed.bounds.is_empty()).then_some(closed))
 }
 
+#[implements("FR-196-AC-29", "FR-204-AC-45")]
 fn intersect_proposal_region(
     cell: &mut Dbm,
     region: &Region,
@@ -278,6 +281,7 @@ fn intersect_proposal_region(
     result
 }
 
+#[implements("FR-196-AC-29", "FR-204-AC-45")]
 fn intersect_corner(
     cell: &mut Dbm,
     region: &Region,

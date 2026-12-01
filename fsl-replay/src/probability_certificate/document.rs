@@ -710,6 +710,7 @@ fn read_timed_unit(bytes: &str) -> Result<filament_exact::NodeKey, ProbabilityDo
 
 /// Read the same declared-unit descriptor with the original caller's native
 /// identity admission, without constructing a recursive JSON value tree.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-14")]
 fn read_timed_unit_with_budget(
     bytes: &str,
     budget: &mut dyn filament_exact::IntegerDecimalBudget,
@@ -1010,6 +1011,7 @@ enum ProfileDispatch {
     OnEach,
 }
 
+#[implements("FR-920-AC-12", "FR-921-AC-33")]
 fn profile_dispatch(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -2461,6 +2463,7 @@ impl Offer<'_> {
     "FR-1051-AC-24"
 )]
 #[implements("FR-1042-AC-34")]
+#[implements("FR-921-AC-33")]
 fn check_document_bytes(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -3150,6 +3153,7 @@ pub(super) fn arithmetic(
 }
 
 // Admission is shared by the source facade, before compilation or enumeration.
+#[implements("FR-921-AC-33")]
 pub(super) fn certificate_identity(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,

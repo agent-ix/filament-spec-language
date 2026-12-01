@@ -31,6 +31,7 @@ where
 {
     /// The original Fire and its due set, including through the public
     /// current-argument intermediate. Never replace Fire by the last post.
+    #[implements("FR-196-AC-25", "FR-196-AC-28", "FR-204-AC-45")]
     pub(super) fn due(
         &mut self,
         at: usize,
@@ -84,6 +85,7 @@ where
     /// Discharge a disabled identity in an original tie ordering. Later
     /// identities may still become enabled through another due operation;
     /// skipping this identity is one order choice, not global elimination.
+    #[implements("FR-196-AC-25", "FR-196-AC-28", "FR-204-AC-45")]
     pub(super) fn skip_due(
         &mut self,
         at: usize,
@@ -123,6 +125,7 @@ where
 
     /// End only after the last original due identity was processed. The
     /// physical projection uses the existing simultaneous region image.
+    #[implements("FR-196-AC-28", "FR-196-AC-30", "FR-204-AC-45")]
     pub(super) fn finish_plan(&mut self, position: &mut Position) -> Result<(), Error> {
         let old = &position.geometry;
         let count = old.live.len();
@@ -150,6 +153,7 @@ where
     /// Read the entire original legal-window inventory before choosing any
     /// free proposal. An identity whose window ends before the winner is
     /// still a current racer, and cannot silently disappear from the plan.
+    #[implements("FR-196-AC-29", "FR-204-AC-45")]
     pub(super) fn current_windows(&mut self, ready: usize) -> Result<Vec<Window>, Error> {
         let model = std::rc::Rc::clone(&self.source.positions[ready].model);
         let mut geometry = self.cloned_geometry(ready)?;
@@ -210,6 +214,7 @@ where
     /// Every feasible original minimum tie at the actual firing region.
     /// Full free assignments that induce the same complete Fire law produce
     /// one deterministic row choice, never a probabilistic mixture of delays.
+    #[implements("FR-196-AC-29", "FR-204-AC-45")]
     pub(super) fn complete_free_ties(&mut self, at: usize) -> Result<Vec<Vec<Schedule>>, Error> {
         let ready_key = self.ready_reference(at)?;
         let ready = *self
@@ -253,6 +258,7 @@ where
         Ok(result)
     }
 
+    #[implements("FR-196-AC-29", "FR-204-AC-45")]
     fn complete_free_assignment(
         &mut self,
         at: usize,
@@ -353,6 +359,7 @@ where
     /// Before closing the strict assignment cell, traverse every possible
     /// original tie order, every positive current argument outcome and every
     /// feasible post. No post is selected to make an assignment feasible.
+    #[implements("FR-196-AC-25", "FR-196-AC-29", "FR-204-AC-45")]
     fn complete_tied_law(&mut self, at: usize, tie: &[Schedule]) -> Result<(), Error> {
         let geometry = self.cloned_geometry(at)?;
         self.reserve_due(tie)?;
@@ -426,6 +433,7 @@ where
         Ok(())
     }
 
+    #[implements("FR-204-AC-45")]
     fn reserve_due(&mut self, remaining: &[Schedule]) -> Result<(), Error> {
         let bytes = remaining
             .iter()
@@ -439,6 +447,7 @@ where
         self.reserve(bytes)
     }
 
+    #[implements("FR-204-AC-45")]
     fn reserve_region(&mut self, region: &Region) -> Result<(), Error> {
         let dimensions = region.caps().len();
         self.work(
@@ -453,6 +462,7 @@ where
         )
     }
 
+    #[implements("FR-204-AC-45")]
     fn reserve_corners(&mut self, region: &Region) -> Result<(), Error> {
         let dimensions = region.caps().len();
         self.work(

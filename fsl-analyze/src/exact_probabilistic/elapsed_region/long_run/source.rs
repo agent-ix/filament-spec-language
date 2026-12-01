@@ -65,12 +65,14 @@ pub(crate) struct Source {
 }
 
 impl Source {
+    #[implements("FR-921-AC-33")]
     pub(crate) fn model_at(&self, state: ProbStateId) -> Option<&ModelSimState> {
         self.positions
             .get(state.index())
             .map(|position| position.model.as_ref())
     }
 
+    #[implements("FR-196-AC-31", "FR-921-AC-33")]
     pub(crate) fn schedule_for(
         &self,
         state: ProbStateId,
@@ -531,6 +533,7 @@ where
         Ok(())
     }
 
+    #[implements("FR-196-AC-29", "FR-196-AC-30")]
     fn expand_free(&mut self, at: usize) -> Result<(), Error> {
         let laws = self.laws(at)?;
         self.enabled(at, &laws)?;
@@ -583,6 +586,7 @@ where
         self.free_waits(at)
     }
 
+    #[implements("FR-196-AC-25", "FR-196-AC-28", "FR-204-AC-43")]
     fn expand_fire(&mut self, at: usize) -> Result<(), Error> {
         let laws = self.laws(at)?;
         self.enabled(at, &laws)?;
@@ -644,6 +648,7 @@ where
         Ok(())
     }
 
+    #[implements("FR-196-AC-25", "FR-196-AC-28", "FR-204-AC-43")]
     fn expand_operation(&mut self, at: usize) -> Result<(), Error> {
         let selected = self.selected(at)?;
         let pending_length = self.source.positions[at]
@@ -723,6 +728,7 @@ where
         self.laws_in(&model, &geometry)
     }
 
+    #[implements("FR-196-AC-25", "FR-196-AC-29", "FR-204-AC-43")]
     fn laws_in(&mut self, model: &ModelSimState, geometry: &Geometry) -> Result<Vec<Law>, Error> {
         use super::super::super::super::reset_long_run::{data_prefix, selected_draw};
         self.work(1)?;

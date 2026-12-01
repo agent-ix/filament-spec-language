@@ -12,6 +12,7 @@ use fsl_semantics::check::Bound;
 
 /// A decoded document remains untrusted until every reconstructed premise and
 /// numerical row has passed. This helper also serves strict refutation replay.
+#[implements("FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
 fn checked_subject(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -157,6 +158,7 @@ fn checked_subject(
     Ok(Ok((offered, graph, bound.clone())))
 }
 
+#[implements("FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
 pub(in crate::probability_certificate) fn check(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -242,6 +244,7 @@ pub(in crate::probability_certificate) fn check(
 }
 
 /// Rebuild the same original source before minting a strict counterexample.
+#[implements("FR-921-AC-24", "FR-921-AC-28", "FR-921-AC-29", "FR-921-AC-33")]
 pub(in crate::probability_certificate) fn replay(
     system: &ModelSystem<'_>,
     witness: &crate::ProbabilisticCounterexample,

@@ -16,6 +16,7 @@ pub(super) struct Plan {
     pub(super) cell: law_cell::LawCell,
 }
 
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 fn windows(
     initial: &law_cell::LawCell,
     ages: &[law_cell::Age],
@@ -86,6 +87,7 @@ fn windows(
 /// Enumerate original actual regions/corners with the existing primitive
 /// owner. A repeated saturated unit point is retained once as a target; the
 /// committed-wait graph retains its positive unit self-loop separately.
+#[implements("FR-921-AC-33", "FR-922-AC-13", "FSpec-FR-725-AC-16")]
 fn targets(
     ready: &Frame,
     bound: u64,
@@ -124,6 +126,7 @@ fn targets(
 /// eligible original racer. All original minimum ties and every ordered
 /// current-draw/post tree are fixed before closure. Candidate cells sharing
 /// the same complete Fire law use the first canonical feasible completion.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 pub(super) fn enumerate(
     ready: &Frame,
     given: &[(Schedule, u64)],
@@ -331,6 +334,7 @@ pub(super) fn enumerate(
 /// Admit only a complete lawful Fire law at the current canonical Free
 /// point. Before the first public draw, virtual choices can be sampled by
 /// the original controller before it starts the corresponding physical wait.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 pub(super) fn fire_at_current(
     graph: &mut super::SourceGraph,
     current_key: &crate::ProbabilityProductKey,

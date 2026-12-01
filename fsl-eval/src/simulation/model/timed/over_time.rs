@@ -1052,6 +1052,7 @@ fn fields_read<'w>(written: &'w Written, read: &mut Vec<&'w str>) {
 /// The receiver's collection fields `written` carries elements from. An
 /// explicit funded stack preserves the old literal/source/body read order.
 #[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
+#[implements("FR-356-AC-11")]
 fn fields_read_in<'w, A: SourceFunding>(
     written: &'w Written,
     read: &mut Vec<&'w str>,

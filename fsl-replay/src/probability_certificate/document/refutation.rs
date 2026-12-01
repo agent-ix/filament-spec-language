@@ -1295,6 +1295,7 @@ pub(super) fn enabled_schedules(
 
 /// Compare already source-checked exact values at an original native initial
 /// state. Both dense long-run families retain this one strict-refutation owner.
+#[implements("FR-921-AC-24", "FR-921-AC-28", "FR-921-AC-29", "FR-921-AC-33")]
 pub(super) fn replay_exact_initial_value<'a>(
     system: &ModelSystem<'_>,
     witness: &crate::ProbabilisticCounterexample,

@@ -53,6 +53,7 @@ impl Geometry {
 
     /// Same original post map while an original tie is still being processed.
     /// COMMIT is carried unchanged; an authored operation cannot reset it.
+    #[implements("FR-922-AC-14", "FR-196-AC-28", "FR-204-AC-43")]
     pub(super) fn post_committed(
         &self,
         timed: &TimedSystem<'_, '_>,
@@ -64,6 +65,7 @@ impl Geometry {
         self.post_image(timed, step, caps, scale, true, admission)
     }
 
+    #[implements("FR-922-AC-14", "FR-196-AC-28", "FR-204-AC-43")]
     fn post_image(
         &self,
         timed: &TimedSystem<'_, '_>,
