@@ -342,22 +342,95 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
 
-    /// The deepest `a/…/a/leaf.rs` chain whose path stays under Linux's
-    /// 4,096-byte `PATH_MAX` (terminating NUL included) below a temporary
-    /// directory of up to 1,000 bytes: two bytes per `/a` level.
-    const DIRECTORY_LEVELS: usize = (4_096 - 1 - 1_000 - "/leaf.rs".len()) / 2;
+    /// The host's `PATH_MAX`, terminating NUL included: 1,024 bytes on
+    /// macOS, iOS and the BSDs, 4,096 bytes elsewhere.
+    const PATH_MAX: usize = if cfg!(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    )) {
+        1_024
+    } else {
+        4_096
+    };
 
-    /// FR-356-AC-10: a 1,543-level directory chain holding one `.rs` file,
-    /// with a dangling link beside it, is walked on a 64 KiB stack.
+    /// Bytes kept free below `PATH_MAX`, for a symbolic link the host
+    /// resolves inside the base (macOS `/var` to `/private/var`).
+    const PATH_MARGIN: usize = 64;
+
+    /// The fewest levels a directory-chain test accepts. Fewer would not
+    /// tell an iterative walk from a recursive one, so the test fails
+    /// instead of shrinking the chain.
+    const MIN_DIRECTORY_LEVELS: usize = 300;
+
+    /// Stack bytes allowed per directory level. A recursive walk's frame
+    /// holds at least a `PathBuf`, a `ReadDir` handle and its return state,
+    /// over 100 bytes, so it overflows a stack of 42 bytes per level.
+    const STACK_BYTES_PER_LEVEL: usize = 42;
+
+    /// The deepest `a/…/a/leaf.rs` chain whose path, below a base of
+    /// `base_len` bytes, stays `PATH_MARGIN` bytes under `path_max`: two
+    /// bytes per `/a` level.
+    fn directory_levels(path_max: usize, base_len: usize) -> usize {
+        path_max.saturating_sub(1 + base_len + PATH_MARGIN + "/leaf.rs".len()) / 2
+    }
+
+    /// The thread stack for a `levels`-deep chain: `STACK_BYTES_PER_LEVEL`
+    /// per level, rounded up to 16 KiB, at most 64 KiB.
+    fn directory_stack(levels: usize) -> usize {
+        const STEP: usize = 16 * 1024;
+        (levels * STACK_BYTES_PER_LEVEL)
+            .div_ceil(STEP)
+            .saturating_mul(STEP)
+            .min(64 * 1024)
+    }
+
+    /// The level count for a chain below `base`, failing the test when the
+    /// host leaves fewer than `MIN_DIRECTORY_LEVELS`.
+    fn directory_levels_below(base: &Path) -> usize {
+        let levels = directory_levels(PATH_MAX, base.as_os_str().len());
+        assert!(
+            levels >= MIN_DIRECTORY_LEVELS,
+            "the temporary directory {} ({} bytes) leaves {levels} directory levels under the \
+             {PATH_MAX}-byte PATH_MAX, fewer than the {MIN_DIRECTORY_LEVELS} this test needs; \
+             set TMPDIR to a shorter directory",
+            base.display(),
+            base.as_os_str().len(),
+        );
+        levels
+    }
+
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn directory_levels_fit_the_host_path_max_and_temp_directory() {
+        // macOS: a 90-byte `/var/folders/…` temporary directory.
+        assert_eq!(directory_levels(1_024, 90), 430);
+        assert_eq!(directory_stack(430), 32 * 1024);
+        // macOS with a 949-byte temporary directory: too few levels.
+        assert!(directory_levels(1_024, 949) < MIN_DIRECTORY_LEVELS);
+        // Linux: a 100-byte temporary directory.
+        assert_eq!(directory_levels(4_096, 100), 1_961);
+        assert_eq!(directory_stack(1_961), 64 * 1024);
+        // A base longer than `PATH_MAX` leaves no levels rather than wrapping.
+        assert_eq!(directory_levels(1_024, 4_096), 0);
+        assert_eq!(directory_stack(MIN_DIRECTORY_LEVELS), 16 * 1024);
+    }
+
+    /// FR-356-AC-10: the deepest directory chain the host's `PATH_MAX`
+    /// allows below the temporary directory, holding one `.rs` file with a
+    /// dangling link beside it, is walked on a stack of 42 bytes per level.
     #[trace("TC-3246", "FR-356-AC-10")]
     #[test]
-    fn a_1543_level_directory_chain_walks_on_a_64_kib_stack() {
-        assert_eq!(DIRECTORY_LEVELS, 1_543);
+    fn a_directory_chain_walks_on_a_small_stack() {
         let temp = tempfile::tempdir().expect("a temporary directory");
         let base = fs::canonicalize(temp.path()).expect("the base resolves");
+        let levels = directory_levels_below(&base);
         let mut leaf = base.clone();
-        let mut name = vec!["a"; DIRECTORY_LEVELS];
-        for _ in 0..DIRECTORY_LEVELS {
+        let mut name = vec!["a"; levels];
+        for _ in 0..levels {
             leaf.push("a");
         }
         fs::create_dir_all(&leaf).expect("create the directory chain");
@@ -368,7 +441,7 @@ mod tests {
         name.push("leaf.rs");
         let walked = base.clone();
         let found = std::thread::Builder::new()
-            .stack_size(64 * 1024)
+            .stack_size(directory_stack(levels))
             .spawn(move || {
                 let mut files = Vec::new();
                 walk(
