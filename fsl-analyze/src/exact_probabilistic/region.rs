@@ -38,6 +38,11 @@ pub(super) struct Region {
 }
 
 impl Region {
+    /// The cap associated with each current live coordinate.
+    pub(super) fn caps(&self) -> &[u64] {
+        &self.caps
+    }
+
     /// The region of the given places, or `None` when a place is outside its
     /// cap or the classes are not `1..=K` without a gap.
     pub(super) fn of(caps: &[u64], places: &[ClockPlace]) -> Option<Self> {
