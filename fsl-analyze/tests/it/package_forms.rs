@@ -275,7 +275,7 @@ fn a_model_union_tuple_payload_has_source_invariant_and_state_graph_parity() {
         )
         .unwrap();
     let objects = ObjectEnvironment::default();
-    for (function, expected) in [("tupleFirst", 1), ("tupleSecond", 2)] {
+    for (function, expected) in [("tupleFirst", 1_i64), ("tupleSecond", 2_i64)] {
         let function = QualifiedName::new(vec![function.to_owned()]).unwrap();
         let mut source_meter = Meter::new(UNLIMITED);
         let mut package_meter = Meter::new(UNLIMITED);
