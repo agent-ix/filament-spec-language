@@ -413,10 +413,10 @@ pub use model_check::replay::{
     StrongFairnessHint, TimedReplay,
 };
 pub use model_check::settle::{
-    settle_model_check, settle_model_check_over_stutter_closure, settle_protocol_check,
-    settle_smt_proof, settle_smt_proof_with_evidence, smt_query_digest, CertificateChecker,
-    Execution, ModelCheckRecord, RecordWarning, ResultLabel, SmtProofSettlement, Truth,
-    EXPLICIT_STATE, K_INDUCTION,
+    checked_subject, settle_model_check, settle_model_check_over_stutter_closure,
+    settle_protocol_check, settle_smt_proof, settle_smt_proof_with_evidence, smt_query_digest,
+    subject_binding, subject_run_limits, CertificateChecker, Execution, ModelCheckRecord,
+    RecordWarning, ResultLabel, SmtProofSettlement, Truth, EXPLICIT_STATE, K_INDUCTION,
 };
 pub use model_check::smt_query::{
     encode_smt_query, encode_temporal_smt_query, Refusal, SmtEncodingLimits, SmtEncodingRefusal,

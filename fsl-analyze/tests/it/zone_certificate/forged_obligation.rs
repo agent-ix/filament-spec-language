@@ -71,7 +71,6 @@ fn run(world: &World, index: usize, kind: ObligationKind) -> Outcome {
 /// F-2: B's proof under obligation A, checked as B with a lying `item_of`,
 /// is accepted on main. The honest mapping (`certificate_item`) refuses it
 /// `IdentityMismatch`, and A's own run refutes A.
-#[trace("TC-700", "FR-245-AC-1")]
 #[test]
 fn f2_obligation_named_for_another_clause_is_accepted_on_main() {
     let world = two_clauses();

@@ -23,9 +23,6 @@ use ix_trace_rs::implements;
 use crate::certificate::state_graph::{
     check_state_graph, StateGraphCertificate, StateGraphCertificateRequest,
 };
-use crate::certificate::subject::{
-    CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
-};
 use crate::execute::ReplayRefusal;
 use crate::model_check::identity::{ClauseRootRefusal, StateGraphIdentity};
 use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits, ReachedLimit};
@@ -191,37 +188,14 @@ pub fn settle_state_graph(
     // The checker reads its own model input from the package the run's
     // input names (FR-1051 "No producer objects"); the run's input itself
     // is not passed.
-    let input = &subject.simulation.input;
-    let package = match input.source {
-        Some(package) => SubjectPackage::Source {
-            package,
-            read: input.source_read,
-        },
-        None => match input.package_owner() {
-            Some(owner) => SubjectPackage::Package(owner),
-            None => return record_of(Row::failed(), instance, method, None, None),
-        },
+    let Some(checked) =
+        super::settle::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+    else {
+        return record_of(Row::failed(), instance, method, None, None);
     };
-    let simulation = &subject.simulation;
     let check = Certified {
         request: StateGraphCertificateRequest {
-            subject: CheckedSubject {
-                package,
-                binding: SubjectBinding {
-                    packages: simulation.packages,
-                    snapshots: simulation.snapshots,
-                    initial: simulation.initial.clone(),
-                    universes: simulation.universes.clone(),
-                },
-                limits: SubjectRunLimits {
-                    normalization: simulation.normalization,
-                    observation: simulation.observation,
-                    expansion: simulation.expansion,
-                    meter: simulation.meter,
-                    emit: simulation.emit,
-                },
-                proof_bounds: subject.proof_bounds.clone(),
-            },
+            subject: checked,
             claim,
             over: instance.over.clone(),
         },

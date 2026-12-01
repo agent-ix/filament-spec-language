@@ -678,18 +678,9 @@ impl<'a> RunInput<'a> {
 /// model system before running any item.
 pub use fsl_replay::SubjectBinding;
 
-/// The binding `simulation` carries: its provisions, initial states and
-/// universes, as plain data.
-pub fn subject_binding<'a>(
-    simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'a>,
-) -> SubjectBinding<'a> {
-    SubjectBinding {
-        packages: simulation.packages,
-        snapshots: simulation.snapshots,
-        initial: simulation.initial.clone(),
-        universes: simulation.universes.clone(),
-    }
-}
+/// The run-side builders of a checked subject: one mapping from a run's
+/// simulation request to the checker's plain-data subject (QSL-3501).
+pub use fsl_replay::{checked_subject, subject_binding, subject_run_limits};
 
 /// The binding of each of `subjects`, in order: what a product closure
 /// request carries per alias (FR-1051 "No producer objects").
@@ -702,49 +693,12 @@ pub fn subject_bindings<'a>(
         .collect()
 }
 
-/// The limits `simulation` runs under, as plain data.
-pub fn subject_run_limits(
-    simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'_>,
-) -> fsl_replay::SubjectRunLimits {
-    fsl_replay::SubjectRunLimits {
-        normalization: simulation.normalization,
-        observation: simulation.observation,
-        expansion: simulation.expansion,
-        meter: simulation.meter,
-        emit: simulation.emit,
-    }
-}
-
 /// [`checked_subject`] of a producer's model `subject`, with its proof bounds.
+#[cfg(any(test, feature = "test-support"))]
 pub fn checked_model_subject<'a>(
     subject: &fsl_eval::model_subject::ModelSubject<'a>,
 ) -> Option<fsl_replay::CheckedSubject<'a>> {
     checked_subject(&subject.simulation, subject.proof_bounds.clone())
-}
-
-/// The checker's subject for a producer's `simulation` (FR-1051 "No
-/// producer objects", QSL-3501): the package its input names (the source
-/// package with the run's held read, or the package route's owner), its
-/// binding, its limits and `proof_bounds`. The input itself, with its
-/// evaluator and tables, is not passed: the checker reads its own from the
-/// package. `None` when the input names no package.
-pub fn checked_subject<'a>(
-    simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'a>,
-    proof_bounds: Vec<fsl_foundation::bound::ProofBound>,
-) -> Option<fsl_replay::CheckedSubject<'a>> {
-    let package = match simulation.input.source {
-        Some(package) => fsl_replay::SubjectPackage::Source {
-            package,
-            read: simulation.input.source_read,
-        },
-        None => fsl_replay::SubjectPackage::Package(simulation.input.package_owner()?),
-    };
-    Some(fsl_replay::CheckedSubject {
-        package,
-        binding: subject_binding(simulation),
-        limits: subject_run_limits(simulation),
-        proof_bounds,
-    })
 }
 
 /// Formal replay premises exclude descriptive effect-decision receipts.

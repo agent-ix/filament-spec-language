@@ -298,18 +298,17 @@ not caught by mutation; the false-claim corpus is the evidence against them.
   remove no row through QSL-3501. QSL-3551 and QSL-3625 take the `dyn RefinementRead`
   and `dyn RefinementWorld` request fields out of `check_simulation_certificate`
   and add the claim's refinement name. QSL-3501 (the checker-subject part,
-  PR 4497) removes the model evaluator from four entries. It removes it from
-  `check_simulation_certificate`, which now takes
-  no refinement object and no producer-built subject: it reads the concrete
-  subject's model input from the checked package, opens the refinement and
-  both subjects from that package (source and package route), serves the
-  abstract model of the declaring package only (a dependency abstract
-  package, ADR-020 RM-1, is not served, so such a refinement does not open
-  and no certificate of it is accepted), and refuses a certificate that
-  does not name the refinement of the claim it settles (FR-149-AC-12), and
-  from `check_product_closure`, `check_refinement_smt_proof` and
-  `check_state_graph`, each of which now reads its subjects' model input from
-  the checked package. O-9 otherwise stays as written, for the model
+  PR 4497) removes the model evaluator from four entries:
+  `check_simulation_certificate`, `check_product_closure`,
+  `check_refinement_smt_proof` and `check_state_graph`. Each now reads its
+  subjects' model input from the checked package. `check_simulation_certificate`
+  takes no refinement object and no producer-built subject: it opens the
+  refinement and both subjects from the checked package (source and package
+  route), serves the abstract model of the declaring package only (a
+  dependency abstract package, ADR-020 RM-1, is not served, so such a
+  refinement does not open and no certificate of it is accepted), and
+  refuses a certificate that does not name the refinement of the claim it
+  settles (FR-149-AC-12). O-9 otherwise stays as written, for the model
   evaluator of the zone, closure, SCC-components, protocol-closure and SMT
   proof checkers. `RefinementCheckRequest`, the
   producer's request, keeps both `dyn` types; it is not a checker request. The first QSL-3501 group is P-1, P-2's

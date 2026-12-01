@@ -32,7 +32,6 @@ fn main_verdict() -> TemporalCertificateCheck {
 /// a closure certificate, which the checker, reading atoms through the same
 /// letters, accepts on main. The package's own letters (`clause_letters`)
 /// refute the clause, so the certificate is a forgery.
-#[trace("TC-525", "FR-338-AC-1")]
 #[test]
 fn f1_lying_letters_certificate_is_accepted_on_main() {
     let world = world(CONTRACT, &[("c", 0)]);
@@ -81,7 +80,6 @@ fn f1_lying_letters_certificate_is_accepted_on_main() {
 /// search writes a closure certificate under `AtMostTwo`'s root and the
 /// checker accepts it. The honest `AtMostTwo` item is rejected `BadState` at
 /// `value = 3` over the same states.
-#[trace("TC-2661", "FR-951-AC-1")]
 #[test]
 fn f4_invariant_named_by_a_weaker_invariant_is_accepted_on_main() {
     let body = format!("{CONTRACT}{AT_MOST}");
@@ -139,7 +137,6 @@ fn f4_invariant_named_by_a_weaker_invariant_is_accepted_on_main() {
 /// forged-evaluator certificate (F-3) is reachable on this route, and the
 /// evaluator removal is structural. Over `a`'s own evaluator that closure is
 /// rejected `BadState` at `value = 3`.
-#[trace("TC-2661", "FR-951-AC-1")]
 #[test]
 fn v2_a_forged_evaluator_writes_no_accepted_certificate_on_main() {
     let a_body = format!(

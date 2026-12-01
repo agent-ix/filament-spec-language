@@ -10,7 +10,6 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_replay::CertificateItem;
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::ObligationReductions;
-use ix_trace_rs::trace;
 
 use super::certificate_item;
 
@@ -30,7 +29,6 @@ fn obligation(kind: ObligationKind) -> ItemObligation<&'static str> {
     }
 }
 
-#[trace("TC-700", "FR-245-AC-1")]
 #[test]
 fn each_obligation_kind_names_its_hand_listed_item() {
     let occ = occurrence("claim");
