@@ -1361,6 +1361,14 @@ pub(super) fn model_refusal(refusal: &ModelCheckRefusal) -> Refusal {
         ModelCheckRefusal::FamilyIncomplete(cause) => Refusal::Incomplete(
             fsl_replay::IncompleteCause::FamilySemanticIncomplete(cause.clone()),
         ),
+        ModelCheckRefusal::SpillStorage(error) => {
+            Refusal::SpillStorage(fsl_replay::SpillStorageFailure {
+                store: error.store,
+                operation: error.operation,
+                category: error.category,
+                segment: error.segment,
+            })
+        }
         // A refused `holds` evaluation settles as FR-203 and FR-192 settle
         // the same outcome: `failed` with the refusal's own code and cause,
         // and a broken invariant for a refusal that names none or an outcome
@@ -1416,6 +1424,7 @@ pub(super) fn model_refusal(refusal: &ModelCheckRefusal) -> Refusal {
         ModelCheckRefusal::RaceOverModel
         | ModelCheckRefusal::Workers
         | ModelCheckRefusal::SpillMemoryCeiling
+        | ModelCheckRefusal::SearchOptionsUnsupported
         | ModelCheckRefusal::LoopProofOverModel
         | ModelCheckRefusal::InvariantOverProtocol
         | ModelCheckRefusal::Liveness(LivenessRefusal::UnknownOperation { .. })
@@ -1592,6 +1601,7 @@ mod tests {
             | Refusal::NotEmitted
             | Refusal::UnsupportedConstruct(_)
             | Refusal::Incomplete(_)
+            | Refusal::SpillStorage(_)
             | Refusal::Allocation(_) => None,
         }
     }

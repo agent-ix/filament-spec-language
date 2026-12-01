@@ -38,6 +38,7 @@ mod scc;
 #[cfg(test)]
 pub(crate) mod scripted;
 pub mod smt;
+mod spill;
 mod state_graph;
 mod state_key_index;
 
@@ -85,6 +86,9 @@ pub use relation::{
 };
 pub use request::{RequestRefusal, SubjectContext};
 pub use scc::Component;
+#[cfg(feature = "test-support")]
+pub use spill::inject_failure_once as inject_spill_failure_once;
+pub use spill::SpillStorageError;
 pub use state_graph::{
     check_and_settle_state_graph, check_state_graph, ExploredStateGraph, GraphEdge, GraphNode,
     GraphStats, NodeIndex, PredicateLabel, SettledStateGraphRun, StateGraphItem,

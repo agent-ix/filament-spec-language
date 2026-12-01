@@ -151,13 +151,27 @@ pub struct PredicateLabel {
 /// One explored node.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GraphNode {
-    /// The node's full canonical state key.
-    pub key: StateKey,
+    /// The full canonical state key in exact mode. Fingerprint mode stores
+    /// only `identity` and reconstructs a key when a violation path is read.
+    pub key: Option<StateKey>,
+    /// Fixed-width coalescing identity in fingerprint mode.
+    pub identity: Option<Vec<u8>>,
     /// Its breadth-first depth.
     pub depth: u64,
     /// Every predicate's reading, by item, instance and predicate; empty for
     /// a node the run discovered and never took from its frontier.
     pub labels: Vec<PredicateLabel>,
+}
+
+impl GraphNode {
+    /// Exact key in exact mode, compact identity as a temporary placeholder
+    /// while a fingerprint violation path is reconstructed.
+    pub(super) fn represented_key(&self) -> StateKey {
+        self.key
+            .clone()
+            .or_else(|| self.identity.clone().map(StateKey::from_canonical_bytes))
+            .expect("each state-graph node has an identity")
+    }
 }
 
 /// One retained edge.
@@ -232,6 +246,8 @@ pub struct ExploredStateGraph {
     /// The first node in discovery order where one of the subject's own
     /// expressions is undefined (FR-168), with where and why.
     subject_undefined: Option<(NodeIndex, GraphUndefined)>,
+    /// The identity mode used to explore this graph.
+    pub fingerprint: Option<super::FingerprintOptions>,
 }
 
 impl ExploredStateGraph {
@@ -785,6 +801,7 @@ pub fn check_state_graph(
         retained: &retained,
         workers: request.workers,
         fingerprint: request.fingerprint,
+        spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
     }
     .run(initial)?;
     let items = views
@@ -812,11 +829,13 @@ pub fn check_state_graph(
             }
             item.iter()
                 .map(|view| {
-                    let outcome = decide::decide(
+                    let outcome = decide::decide_with_replay(
                         &explored.graph,
                         entry.claim.form(),
                         view,
                         sampled.witnesses(view),
+                        Some(&system),
+                        explored.replay.as_ref(),
                     )?;
                     let outcome = if explored.reduced {
                         let reductions = applied_reductions(

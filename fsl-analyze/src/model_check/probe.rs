@@ -19,6 +19,7 @@ pub struct ModelCheckProbe {
     product_key_encodes: AtomicU64,
     fingerprint_key_inputs: AtomicU64,
     stored_state_bytes: AtomicU64,
+    stored_identity_bytes: AtomicU64,
 }
 
 /// A stable snapshot of one model-check probe.
@@ -54,6 +55,8 @@ pub struct ModelCheckProbeSnapshot {
     pub fingerprint_key_inputs: u64,
     /// Bytes charged by EN-1 to store states, keys and monitor metadata.
     pub stored_state_bytes: u64,
+    /// Bytes charged for the exact or fingerprint identity buffers retained by EN-1.
+    pub stored_identity_bytes: u64,
 }
 
 impl ModelCheckProbe {
@@ -81,6 +84,7 @@ impl ModelCheckProbe {
             .unwrap_or(u64::MAX),
             fingerprint_key_inputs: self.fingerprint_key_inputs.load(Ordering::Relaxed),
             stored_state_bytes: self.stored_state_bytes.load(Ordering::Relaxed),
+            stored_identity_bytes: self.stored_identity_bytes.load(Ordering::Relaxed),
         }
     }
 
@@ -115,6 +119,11 @@ impl ModelCheckProbe {
     #[implements("FR-126-AC-33")]
     pub(super) fn stored_state_bytes(&self, bytes: u64) {
         saturating_add(&self.stored_state_bytes, bytes);
+    }
+
+    #[implements("FR-126-AC-33")]
+    pub(super) fn stored_identity_bytes(&self, bytes: u64) {
+        saturating_add(&self.stored_identity_bytes, bytes);
     }
 
     pub(super) fn model_key(&self, key: &[u8]) {

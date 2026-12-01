@@ -2751,6 +2751,8 @@ pub(crate) enum Refusal {
     /// `failed` with the refusal's diagnostic and its detail (FR-750
     /// "Replay refusals": the invariant a checked package broke).
     FailedWithDetail(CatalogCode, Box<serde_json::Map<String, serde_json::Value>>),
+    /// FR-331 provider-defined EN-1 spill storage failure.
+    SpillStorage(fsl_replay::SpillStorageFailure),
     /// FR-750: `unsupported`, `unsupported_construct`/`expression-form`, the
     /// detail of a hybrid provider's construct outside its class, which the
     /// record completes with the backend.
@@ -4520,6 +4522,10 @@ fn settle(
         ),
         EngineReport::Refused(Refusal::Failed(code)) => record(
             terminal(TerminalRecord::failed_with(index, backend, code)),
+            None,
+        ),
+        EngineReport::Refused(Refusal::SpillStorage(cause)) => record(
+            terminal(TerminalRecord::spill_storage_failed(index, backend, cause)),
             None,
         ),
         EngineReport::Refused(Refusal::FailedWithDetail(code, detail)) => record(

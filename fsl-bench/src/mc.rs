@@ -384,6 +384,15 @@ fn check_item_with_fingerprint(
     item: ModelCheckItem<'_>,
     fingerprint: Option<FingerprintOptions>,
 ) -> Result<ModelCheckOutcome, AxisError> {
+    check_item_with_options(world, item, fingerprint, None)
+}
+
+fn check_item_with_options(
+    world: &World,
+    item: ModelCheckItem<'_>,
+    fingerprint: Option<FingerprintOptions>,
+    spill_memory_ceiling_bytes: Option<u64>,
+) -> Result<ModelCheckOutcome, AxisError> {
     check_model(
         ModelCheckRequest {
             workers: 1,
@@ -393,7 +402,7 @@ fn check_item_with_fingerprint(
             max_depth: None,
             limits: ModelCheckLimits::default(),
             fingerprint,
-            spill_memory_ceiling_bytes: None,
+            spill_memory_ceiling_bytes,
             smt_encoding: Default::default(),
             smt_run: Default::default(),
             reductions: Default::default(),
@@ -457,6 +466,27 @@ pub fn run_safety_fingerprint64(world: &World) -> Result<(Work, u64), AxisError>
     model_work(&outcome, letters.evaluations())
 }
 
+/// `mc/safety_spill`: the same safety request with the shared spill backend
+/// forced by a small resident frontier and seen-set ceiling.
+pub fn run_safety_spill(world: &World, fingerprinted: bool) -> Result<(Work, u64), AxisError> {
+    let clause = first_clause(world)?;
+    let letters = FieldLetters::new(world, "Cell", "v", |value| value >= 0);
+    let fingerprint = fingerprinted.then(|| FingerprintOptions {
+        bits: FingerprintBits::Bits64,
+        seed: FingerprintSeed::from_hex(&"11".repeat(32)).expect("fixed seed is valid"),
+    });
+    let outcome = check_item_with_options(
+        world,
+        ModelCheckItem::Clause {
+            clause,
+            letters: &letters,
+        },
+        fingerprint,
+        Some(1024),
+    )?;
+    model_work(&outcome, letters.evaluations())
+}
+
 /// The ring with the weak-fair liveness clause `Returns`.
 ///
 /// # Errors
@@ -511,7 +541,7 @@ pub fn run_engine_probe(
 
     let top = values.saturating_sub(1);
     let declarations = match axis {
-        "safety" => format!(
+        "safety" | "safety_spill" | "safety_fingerprint64_spill" => format!(
             "temporal Probe using t0 over (c: M::Cell) clock \"model-steps\" on origin \
              {{ always (holds(c.v >= 0) and holds(c.v <= {top})) }}\n"
         ),
@@ -543,7 +573,7 @@ pub fn run_engine_probe(
             item,
             max_depth: None,
             limits: ModelCheckLimits::default(),
-            fingerprint: if axis == "safety_fingerprint64" {
+            fingerprint: if matches!(axis, "safety_fingerprint64" | "safety_fingerprint64_spill") {
                 Some(FingerprintOptions {
                     bits: FingerprintBits::Bits64,
                     seed: FingerprintSeed::from_hex(&"11".repeat(32)).expect("fixed seed is valid"),
@@ -551,7 +581,7 @@ pub fn run_engine_probe(
             } else {
                 None
             },
-            spill_memory_ceiling_bytes: None,
+            spill_memory_ceiling_bytes: axis.ends_with("_spill").then_some(1024),
             smt_encoding: Default::default(),
             smt_run: Default::default(),
             reductions: Default::default(),
@@ -562,11 +592,13 @@ pub fn run_engine_probe(
     .map_err(|refusal| fail("check_model engine probe", refusal))?;
     if !matches!(
         (&outcome, axis),
-        (ModelCheckOutcome::Holds { .. }, "safety" | "liveness")
-            | (
-                ModelCheckOutcome::FingerprintComplete { .. },
-                "safety_fingerprint64"
-            )
+        (
+            ModelCheckOutcome::Holds { .. },
+            "safety" | "safety_spill" | "liveness",
+        ) | (
+            ModelCheckOutcome::FingerprintComplete { .. },
+            "safety_fingerprint64" | "safety_fingerprint64_spill"
+        )
     ) {
         return Err(fail("check_model engine probe outcome", outcome));
     }
@@ -979,6 +1011,8 @@ pub fn run_identity_probe(
                     smt_encoding: Default::default(),
                     smt_run: Default::default(),
                     reductions: Default::default(),
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: None,
                 },
                 &Cancel::new(),
                 &probe,

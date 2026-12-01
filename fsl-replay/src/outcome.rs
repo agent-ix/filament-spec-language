@@ -238,7 +238,9 @@ impl ItemLabel {
             TerminalValue::Declined { .. } => Self::Declined,
             TerminalValue::Unsupported(_) => Self::Unsupported,
             TerminalValue::Incomplete(_) => Self::Incomplete,
-            TerminalValue::Failed | TerminalValue::ToolFailed(_) => Self::Failed,
+            TerminalValue::Failed
+            | TerminalValue::SpillStorageFailed(_)
+            | TerminalValue::ToolFailed(_) => Self::Failed,
             TerminalValue::Measured(_) => Self::Measured,
         }
     }
@@ -480,6 +482,21 @@ pub struct ItemDiagnostic {
 pub struct ItemCause {
     #[serde(skip_serializing_if = "Option::is_none")]
     kind: Option<&'static str>,
+    /// A provider failure's FR-331 cause type.
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    provider_type: Option<&'static str>,
+    /// The failed spill store.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    store: Option<&'static str>,
+    /// The failed spill operation.
+    #[serde(rename = "operation", skip_serializing_if = "Option::is_none")]
+    spill_operation: Option<&'static str>,
+    /// The stable spill error category.
+    #[serde(rename = "category", skip_serializing_if = "Option::is_none")]
+    storage_category: Option<&'static str>,
+    /// The spill segment, when named by the operation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    segment: Option<u64>,
     /// A `bounded-search-incomplete`, `idle-tail-undecided` or
     /// `route-unavailable` cause's reason.
     #[serde(rename = "reason", skip_serializing_if = "Option::is_none")]
@@ -869,6 +886,11 @@ impl ItemCause {
     fn kind(kind: &'static str) -> Self {
         Self {
             kind: Some(kind),
+            provider_type: None,
+            store: None,
+            spill_operation: None,
+            storage_category: None,
+            segment: None,
             search_reason: None,
             at: None,
             locus: None,
@@ -1691,6 +1713,15 @@ impl OutcomeItem {
                 code: Some(diagnostic.code().to_owned()),
                 ..ItemCause::kind(diagnostic.cause())
             }),
+            TerminalValue::SpillStorageFailed(failure) => Some(ItemCause {
+                kind: None,
+                provider_type: Some("spill-storage-failed"),
+                store: Some(failure.store),
+                spill_operation: Some(failure.operation),
+                storage_category: Some(failure.category),
+                segment: failure.segment,
+                ..ItemCause::kind("spill-storage-failed")
+            }),
             TerminalValue::Measured(verdict) => measured(verdict).1,
         };
         let (basis, certification) = match value {
@@ -1717,6 +1748,7 @@ impl OutcomeItem {
             | TerminalValue::Incomplete(_)
             | TerminalValue::Inconclusive(_)
             | TerminalValue::Failed
+            | TerminalValue::SpillStorageFailed(_)
             | TerminalValue::ToolFailed(_)
             | TerminalValue::Measured(_) => (None, None),
         };
@@ -1730,6 +1762,7 @@ impl OutcomeItem {
             | TerminalValue::Incomplete(_)
             | TerminalValue::Inconclusive(_)
             | TerminalValue::Failed
+            | TerminalValue::SpillStorageFailed(_)
             | TerminalValue::ToolFailed(_) => None,
         };
         let diagnostic = match (
@@ -4517,6 +4550,7 @@ mod tests {
 
     use super::*;
     use crate::identity::QualifiedName;
+    use crate::SpillStorageFailure;
 
     #[trace("TC-3136", "FR-621-AC-15")]
     #[test]
@@ -4567,6 +4601,39 @@ mod tests {
         assert_eq!(written["fingerprint_bits"], 64);
         assert_eq!(written["fingerprint_seed"], "ab".repeat(32));
         assert_eq!(written["fingerprint_key_inputs"], 19);
+    }
+
+    /// FR-331-AC-77 (TC-3245): spill storage failures settle as failed with
+    /// the provider cause's complete, path-free payload.
+    #[trace("TC-3245", "FR-331-AC-77")]
+    #[test]
+    fn spill_storage_failure_serializes_the_provider_cause() {
+        let record = TerminalRecord::spill_storage_failed(
+            RequestIndex::new(0),
+            BackendId::new("fsl-model-check"),
+            SpillStorageFailure {
+                store: "frontier",
+                operation: "write",
+                category: "no-space",
+                segment: Some(3),
+            },
+        );
+        let item = OutcomeItem::from_terminal(&record);
+        let written = serde_json::to_value(item).expect("the failure cause serializes");
+
+        assert_eq!(written["result"], "failed");
+        assert_eq!(
+            written["cause"],
+            json!({
+                "type": "spill-storage-failed",
+                "store": "frontier",
+                "operation": "write",
+                "category": "no-space",
+                "segment": 3,
+            })
+        );
+        assert!(written.get("basis").is_none());
+        assert!(written.get("certificate").is_none());
     }
 
     fn measured_verdict_for_reader(decision: Decision) -> StatisticalVerdict {

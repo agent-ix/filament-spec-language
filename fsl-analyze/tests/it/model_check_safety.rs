@@ -138,7 +138,7 @@ fn clean_fingerprint_search_settles_with_seed_and_key_count() {
     let letters = Letters::new(&world.clauses[0], vec![Box::new(|_, _| Some(true))]);
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     let seed = FingerprintSeed::from_hex(&"11".repeat(32)).expect("valid seed");
-    let run = |bits| {
+    let run = |bits, spill_memory_ceiling_bytes| {
         check_model(
             ModelCheckRequest {
                 subject: world.subject(&["c"], UNLIMITED),
@@ -151,7 +151,7 @@ fn clean_fingerprint_search_settles_with_seed_and_key_count() {
                 max_depth: None,
                 limits: ModelCheckLimits::default(),
                 fingerprint: Some(FingerprintOptions { bits, seed }),
-                spill_memory_ceiling_bytes: None,
+                spill_memory_ceiling_bytes,
                 reductions: Default::default(),
                 smt_encoding: Default::default(),
                 smt_run: Default::default(),
@@ -160,18 +160,26 @@ fn clean_fingerprint_search_settles_with_seed_and_key_count() {
         )
         .expect("fingerprint run")
     };
-    let outcome = run(FingerprintBits::Bits64);
-    assert_eq!(outcome, run(FingerprintBits::Bits64));
+    let outcome = run(FingerprintBits::Bits64, None);
+    assert_eq!(outcome, run(FingerprintBits::Bits64, None));
+    let spilled = run(FingerprintBits::Bits64, Some(1024));
+    assert_eq!(
+        spilled, outcome,
+        "frontier and seen-set reads preserve settlement"
+    );
 
-    assert!(matches!(
-        outcome,
-        ModelCheckOutcome::FingerprintComplete {
-            fingerprint_bits: 64,
-            fingerprint_seed,
-            fingerprint_key_inputs: 2,
-            ..
-        } if fingerprint_seed == [0x11; 32]
-    ));
+    assert!(
+        matches!(
+            outcome,
+            ModelCheckOutcome::FingerprintComplete {
+                fingerprint_bits: 64,
+                fingerprint_seed,
+                fingerprint_key_inputs: 17,
+                ..
+            } if fingerprint_seed == [0x11; 32]
+        ),
+        "fingerprint settlement differs: {outcome:?}"
+    );
 }
 
 struct CountingLetters {

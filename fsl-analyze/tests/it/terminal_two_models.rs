@@ -515,7 +515,11 @@ fn assert_terminal_node_is_the_only_open_successor(
     assert_eq!(*cause, fsl_replay::OpenCause::UndecidedSuccessor);
     assert_eq!(run.graph.nodes[open_node.index()].depth, 1);
     assert_eq!(
-        run.graph.nodes[open_node.index()].key.as_bytes(),
+        run.graph.nodes[open_node.index()]
+            .key
+            .as_ref()
+            .expect("exact mode retains full state keys")
+            .as_bytes(),
         unknown_terminal[0].0.as_slice(),
         "the open node is the terminal state whose predicate refuses"
     );
