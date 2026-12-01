@@ -129,7 +129,7 @@ use crate::model_check::limits::ModelCheckLimit;
 use crate::proof_result::IncompleteCause;
 use crate::refinement::{
     check_initial, check_step, open_systems, CandidateStep, ConcreteStep, RefinementPosition,
-    StepVerdict, SubjectRefusal, Taken,
+    RefinementRead, StepVerdict, SubjectRefusal, Taken,
 };
 use crate::timed::{clock_constraints, follow_carries};
 
