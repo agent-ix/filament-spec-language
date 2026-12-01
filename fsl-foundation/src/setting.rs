@@ -152,6 +152,7 @@ settings! {
     I2Diagnostics => "i2.diagnostics", "I2 v2 reader", DiagnosticCount, Some(10_000);
     I2WorkUnits => "i2.work_units", "I2 v2 reader", WorkBudget, Some(1_000_000);
     I2NativeJoinStorage => "i2.native_join_storage", "I2 v2 reader native identity join", LogicalStorage, Some(16_777_216);
+    I2ReadStorageBytes => "i2.read_storage_bytes", "I2 v2 strict read", InputBytes, Some(16_777_216);
     EmitOutputBytes => "emit.output_bytes", "E4 emit", InputBytes, Some(16_777_216);
     EmitUseLocationWorkUnits => "emit.use_location_work_units", "E4 consuming-use metadata", WorkBudget, Some(DEFAULT_EMIT_USE_LOCATION_WORK_UNITS);
     EmitUseLocationStorage => "emit.use_location_storage", "E4 consuming-use metadata", LogicalStorage, Some(DEFAULT_EMIT_USE_LOCATION_STORAGE);
@@ -709,6 +710,7 @@ mod tests {
             ("i2.diagnostics", Some(10000)),
             ("i2.work_units", Some(1000000)),
             ("i2.native_join_storage", Some(16777216)),
+            ("i2.read_storage_bytes", Some(16777216)),
             ("emit.output_bytes", Some(16777216)),
             ("emit.use_location_work_units", Some(16777216)),
             ("emit.use_location_storage", Some(16777216)),

@@ -770,6 +770,7 @@ pub(super) fn admit(
 /// [`admit`] reading the observation files `files` beside the package, as the
 /// source route reads the observations of a `clause` request: each file once,
 /// counted against the same selected-file and byte ceilings.
+#[implements("FR-255-AC-51")]
 pub(super) fn admit_files(
     directory: &Path,
     request: &wire::Request,
@@ -893,10 +894,7 @@ pub(super) fn admit_files(
                 &std::collections::BTreeMap::new(),
             )
             .map_err(package_refusal)?;
-            let mut budget = limits
-                .native_join_limits()
-                .budget()
-                .with_read_storage_limit(u64::MAX);
+            let mut budget = limits.native_join_budget();
             let admitted = fsl_package::admit_checked_package_with_catalog(
                 &bytes,
                 &evidence,

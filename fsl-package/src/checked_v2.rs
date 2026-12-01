@@ -141,8 +141,8 @@ pub(crate) fn read_v2(
 /// Every ceiling of one `read_checked_package_v2` call (see the module
 /// doc's "Ceilings" section). Each field is used exactly as the caller
 /// supplies it: an implementation ceiling is not a domain bound (NFR-001).
-/// There is no depth ceiling (FR-264). Each field except [`Self::storage`] is
-/// named by its `i2.*` setting (FR-255). The type has no `Default`: the
+/// There is no depth ceiling (FR-264). Every field is named by its `i2.*`
+/// setting (FR-255). The type has no `Default`: the
 /// native-join storage ceiling is the caller's to state (FR-531, FR-358), so
 /// [`Self::bounded`] takes it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -167,7 +167,14 @@ pub struct V2ReadLimits {
     /// bytes, not allocator bytes and not [`Self::artifact_bytes`]. It is
     /// required and raised by `i2.native_join_storage`.
     pub storage: u64,
+    /// Heap bytes requested by strict V2 reads (`i2.read_storage_bytes`).
+    /// Defaults to the published 16 MiB when an outer caller uses
+    /// [`Self::bounded`].
+    pub read_storage_bytes: u64,
 }
+
+/// Published strict-read heap allowance in bytes (FR-255).
+pub const I2_READ_STORAGE_BYTES_DEFAULT: u64 = 16_777_216;
 
 /// The finite work and logical-storage ceilings of one pass of native
 /// identity joins (FR-358), for an outer entry that owns no reader limits.
@@ -254,6 +261,7 @@ impl V2ReadLimits {
             diagnostics: ir.diagnostics,
             work: ir.work,
             storage,
+            read_storage_bytes: I2_READ_STORAGE_BYTES_DEFAULT,
         }
     }
 
@@ -274,17 +282,27 @@ impl V2ReadLimits {
         NativeJoinLimits::new(self.work, self.storage)
     }
 
-    /// The one finite native-join budget of a pass over a package read under
-    /// these limits; every join of the pass charges the same value.
+    /// The native-join and strict-read budget of a pass over a package read
+    /// under these limits; every join and read charge shares this value.
     #[must_use]
+    #[implements("FR-255-AC-51")]
     pub fn native_join_budget(&self) -> filament_contract_model::NativeJoinBudget {
-        self.native_join_limits().budget()
+        self.native_join_limits()
+            .budget()
+            .with_read_storage_limit(self.read_storage_bytes)
     }
 
     /// These limits with the native-join storage ceiling set to `bound`.
     #[must_use]
     pub const fn with_storage(mut self, bound: u64) -> Self {
         self.storage = bound;
+        self
+    }
+
+    /// These limits with `i2.read_storage_bytes` set to `bound`.
+    #[must_use]
+    pub const fn with_read_storage_bytes(mut self, bound: u64) -> Self {
+        self.read_storage_bytes = bound;
         self
     }
 
@@ -719,6 +737,7 @@ impl SettingLimits for V2ReadLimits {
             (Setting::I2Diagnostics, self.diagnostics),
             (Setting::I2WorkUnits, self.work),
             (Setting::I2NativeJoinStorage, self.storage),
+            (Setting::I2ReadStorageBytes, self.read_storage_bytes),
         ]
     }
 
@@ -733,6 +752,7 @@ impl SettingLimits for V2ReadLimits {
             Setting::I2Diagnostics => self.diagnostics = bound,
             Setting::I2WorkUnits => self.work = bound,
             Setting::I2NativeJoinStorage => self.storage = bound,
+            Setting::I2ReadStorageBytes => self.read_storage_bytes = bound,
             _ => return false,
         }
         true

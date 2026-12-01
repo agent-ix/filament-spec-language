@@ -824,7 +824,8 @@ impl CompileRefusal {
                 | Setting::I2Occurrences
                 | Setting::I2Diagnostics
                 | Setting::I2WorkUnits
-                | Setting::I2NativeJoinStorage => SpineStage::Intake,
+                | Setting::I2NativeJoinStorage
+                | Setting::I2ReadStorageBytes => SpineStage::Intake,
                 // Limits of operations outside the front-end compile: no
                 // front-end refusal carries one, so they name no stage of it.
                 // The `temporal_evidence.*` ceilings are of this kind: a
@@ -3881,6 +3882,20 @@ mod tests {
         assert!(limits.set_bound(Setting::I2NativeJoinStorage, 4096));
         assert_eq!(limits.imports.storage, 4096);
         assert_eq!(limits.imports.work, 1_000_000);
+    }
+
+    /// FR-255-AC-51: strict-read heap bytes have an independent setting.
+    #[trace("FR-255-AC-51", "TC-721")]
+    #[test]
+    fn strict_read_storage_uses_its_named_setting_and_default() {
+        let mut limits = SpineLimits::default();
+        assert_eq!(limits.imports.read_storage_bytes, 16_777_216);
+        assert!(limits
+            .bounds()
+            .contains(&(Setting::I2ReadStorageBytes, 16_777_216)));
+        assert!(limits.set_bound(Setting::I2ReadStorageBytes, 0));
+        assert_eq!(limits.imports.read_storage_bytes, 0);
+        assert_eq!(limits.imports.storage, 16_777_216);
     }
 
     /// FR-447: a hybrid checker refusal may belong to a temporal claim, so
