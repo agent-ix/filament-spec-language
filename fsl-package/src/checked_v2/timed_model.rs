@@ -424,7 +424,10 @@ impl CheckedTimedModel {
             }],
             recursion_group: None,
             declaration: Some(CheckedDeclaration {
-                qualified_name: vec![source_alias.into(), "Timed".into()],
+                qualified_name: fsl_semantics::check::node_path::timed_root_name(source_alias)
+                    .into_iter()
+                    .map(Into::into)
+                    .collect(),
             }),
             owner: Some(owner),
         };

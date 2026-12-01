@@ -6380,15 +6380,7 @@ fn append_schedulability_claims(
         ids,
         fsl_semantics::check::builtin_integer_type_key(package).map_err(encoding)?,
     );
-    let boolean_key = NodeKey::new(
-        package,
-        vec![
-            PathSegment::Text("scalar_type".into()),
-            PathSegment::Text("boolean".into()),
-        ],
-        0,
-    )
-    .map_err(encoding)?;
+    let boolean_key = fsl_semantics::check::builtin_boolean_type_key(package).map_err(encoding)?;
     let boolean_type = node_id(ids, boolean_key);
     let span = by_node
         .values()
@@ -7253,12 +7245,14 @@ fn timed_model_node_id(
     let ordinal =
         fsl_semantics::check::timed_node_ordinal(node.semantic_form.as_ref(), node.node_id.ordinal);
     let key = if let Some(declaration) = &node.declaration {
-        let path = declaration
-            .qualified_name
-            .iter()
-            .map(|part| PathSegment::Text(part.to_string()))
-            .collect();
-        fsl_semantics::check::structural_node_key(package, path, ordinal)
+        fsl_semantics::check::node_path::declared_path(
+            declaration
+                .qualified_name
+                .iter()
+                .map(|part| part.to_string())
+                .collect::<Vec<_>>(),
+        )
+        .and_then(|path| fsl_semantics::check::node_path::node_key(package, path, ordinal))
     } else {
         let mut operands = Vec::new();
         timed_body_operands(keys, &node.body, &mut operands)?;

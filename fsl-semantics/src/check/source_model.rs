@@ -1091,29 +1091,6 @@ pub fn package_of_source_rows(identity: &str, objects: &[SourceRowObject]) -> Do
     )
 }
 
-/// The object type declarations of the source package `identity` that
-/// [`package_of_source_rows`] builds for `objects`, keyed by the effective
-/// identity a type with no owner has, so a type environment holding them
-/// resolves the operations of those types. The declarations carry no field.
-#[must_use]
-pub fn object_types_of_source_rows(
-    identity: &str,
-    objects: &[SourceRowObject],
-) -> Vec<filament_semantic_value::declaration::ObjectTypeDeclaration> {
-    let id = |name: &str| crate::model::key::effective_id_of(None, &node_key(identity, name));
-    objects
-        .iter()
-        .map(|object| {
-            filament_semantic_value::declaration::ObjectTypeDeclaration::new(
-                id(&object.name),
-                object.name.clone(),
-                Vec::new(),
-            )
-            .with_supertypes(object.supertypes.iter().map(|name| id(name)).collect())
-        })
-        .collect()
-}
-
 /// The identity of the source package of the declaring unit at `position`
 /// among the units of the package `package_name` that declare an object type
 /// (FR-569): `source/<package>` for the first and `source/<package>/<n>` for
@@ -1132,5 +1109,5 @@ pub fn source_identity(package_name: &str, position: usize) -> String {
 /// by. `None` when `object` is no artifact id.
 #[must_use]
 pub fn source_type_node_key(package_name: &str, object: &str) -> Option<filament_exact::NodeKey> {
-    super::declared_node_key(package_name.to_owned(), vec![object.to_owned()], 0).ok()
+    super::node_path::source_object_node_key(package_name, object)
 }

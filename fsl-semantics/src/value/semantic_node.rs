@@ -12,7 +12,8 @@ use std::collections::BTreeSet;
 
 use serde::Deserialize;
 
-use filament_exact::{Integer, InvalidNodeKey, NodeKey, PathSegment};
+use crate::check::node_path;
+use filament_exact::{Integer, InvalidNodeKey, NodeKey};
 use filament_semantic_value::semantic_node::{InvalidSemanticGraph, SemanticGraphCause};
 use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::Setting;
@@ -96,20 +97,15 @@ impl NodeOwner {
         path: &[String],
         ordinal: u64,
     ) -> Result<NodeKey, InvalidNodeKey> {
-        let (package, prefix): (&String, Vec<&String>) = match self {
-            Self::Source(subject) | Self::Definition(subject) => {
-                (&subject.package_name, Vec::new())
-            }
-            Self::Model(subject) => (&subject.identity, vec![&subject.node]),
+        let (package, prefix): (&String, Option<&str>) = match self {
+            Self::Source(subject) | Self::Definition(subject) => (&subject.package_name, None),
+            Self::Model(subject) => (&subject.identity, Some(subject.node.as_str())),
         };
-        let mut segments = Vec::new();
-        let requested = path.len().saturating_add(prefix.len());
-        segments
-            .try_reserve_exact(requested)
-            .map_err(|_| InvalidNodeKey::Allocation { requested })?;
-        segments.extend(prefix.into_iter().cloned().map(PathSegment::Text));
-        segments.extend(path.iter().cloned().map(PathSegment::Text));
-        NodeKey::new(package.clone(), segments, ordinal)
+        node_path::node_key(
+            package,
+            node_path::prefixed_declared_path(prefix, path)?,
+            ordinal,
+        )
     }
 
     /// The structural key of a `scalar_type` nominal node of `form`
@@ -131,13 +127,9 @@ impl NodeOwner {
         let Self::Model(subject) = self else {
             return self.declaration_key_at(path, ordinal);
         };
-        NodeKey::new(
-            subject.identity.clone(),
-            vec![
-                PathSegment::Text("scalar_type".to_owned()),
-                PathSegment::Text(form.to_owned()),
-                PathSegment::Text(subject.node.clone()),
-            ],
+        node_path::node_key(
+            &subject.identity,
+            node_path::model_declaration_path("scalar_type", form, &subject.node)?,
             0,
         )
     }
@@ -159,16 +151,11 @@ impl NodeOwner {
         let Self::Model(subject) = self else {
             return Err(InvalidNodeKey::EmptyPackage);
         };
-        let requested = path.len().saturating_add(3);
-        let mut segments = Vec::new();
-        segments
-            .try_reserve_exact(requested)
-            .map_err(|_| InvalidNodeKey::Allocation { requested })?;
-        segments.push(PathSegment::Text("model".to_owned()));
-        segments.push(PathSegment::Text(form.to_owned()));
-        segments.push(PathSegment::Text(subject.node.clone()));
-        segments.extend(path.iter().cloned().map(PathSegment::Text));
-        NodeKey::new(subject.identity.clone(), segments, 0)
+        node_path::node_key(
+            &subject.identity,
+            node_path::model_member_path(form, &subject.node, path)?,
+            0,
+        )
     }
 
     /// The structural handle of the record or tuple `name` declared under

@@ -19,8 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
-    CollectionKind, CollectionType, EffectiveId, Identifier, NodeKey, PathSegment, Presence,
-    ValueType,
+    CollectionKind, CollectionType, EffectiveId, Identifier, NodeKey, Presence, ValueType,
 };
 use filament_semantic_value::declaration::{
     CompositeDeclaration, CompositeShape, FieldDeclaration, UnionMemberDeclaration,
@@ -28,6 +27,7 @@ use filament_semantic_value::declaration::{
 use filament_semantic_value::location::ExpressionLocation as Location;
 
 use super::check::{EnumBinding, NamedScope};
+use super::node_path;
 use super::{CheckCause, Scope, SemanticCheckRefusal};
 use crate::value::enumeration::{
     AdmittedEnumDeclaration, EnumDeclarationPreimage, EnumMemberPreimage,
@@ -136,14 +136,8 @@ fn unsupported(location: &Location) -> SemanticCheckRefusal {
 }
 
 fn key(path: &[&str]) -> Option<NodeKey> {
-    NodeKey::new(
-        PLAN_PACKAGE,
-        path.iter()
-            .map(|segment| PathSegment::Text((*segment).to_owned()))
-            .collect(),
-        0,
-    )
-    .ok()
+    let path = node_path::plan_path(path).ok()?;
+    node_path::node_key(PLAN_PACKAGE, path, 0).ok()
 }
 
 /// Whether a step's `arguments` record can carry a parameter of
@@ -622,4 +616,27 @@ fn operation_enum(
         declaration,
         members,
     })
+}
+
+#[cfg(test)]
+mod key_tests {
+    use filament_exact::{NodeKey, PathSegment};
+
+    use super::{key, PLAN_PACKAGE};
+
+    /// A plan node keys as its text segments under the plan package, ordinal
+    /// 0; the producer's own output is compared with a hand-written key.
+    #[test]
+    fn a_plan_key_is_its_text_segments() {
+        let expected = NodeKey::new(
+            PLAN_PACKAGE,
+            vec![
+                PathSegment::Text("a".to_owned()),
+                PathSegment::Text("b".to_owned()),
+            ],
+            0,
+        )
+        .unwrap();
+        assert_eq!(key(&["a", "b"]), Some(expected));
+    }
 }
