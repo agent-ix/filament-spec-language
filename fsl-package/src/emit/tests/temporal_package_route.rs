@@ -296,8 +296,10 @@ fn consuming_native_corpus_covers_all_eleven_slots_with_original_source_oracles(
     let aggregates = unit(
         EVENT,
         "record Sample { v: Int[0, 9]; w: Int[0, 9]; }\n\
-         temporal SumUse using t over (e: Sample) clock \"events\" on origin \
-         { always[0,3] (sum of e.v + 1 where holds(e.w = 1) over past[0,2] <= 15) }\n\
+         temporal SumValueUse using t over (e: Sample) clock \"events\" on origin \
+         { always[0,3] (sum of e.v + 1 over past[0,2] <= 15) }\n\
+         temporal FilterUse using t over (e: Sample) clock \"events\" on origin \
+         { always[0,3] (sum of e.v where holds(e.w = 1) over past[0,2] <= 15) }\n\
          temporal PredicateUse using t over (e: Sample) clock \"events\" on origin \
          { always[0,3] (fraction holds(e.w = 2) over past[0,3] >= 1/2) }",
     );
@@ -306,12 +308,12 @@ fn consuming_native_corpus_covers_all_eleven_slots_with_original_source_oracles(
         None,
         &[
             (
-                "SumUse",
+                "SumValueUse",
                 S::AggregateValue { formula_ordinal: 1 },
                 "e.v + 1",
             ),
             (
-                "SumUse",
+                "FilterUse",
                 S::AggregateFilter { formula_ordinal: 1 },
                 "e.w = 1",
             ),
@@ -321,7 +323,7 @@ fn consuming_native_corpus_covers_all_eleven_slots_with_original_source_oracles(
                 "e.w = 2",
             ),
         ],
-        Some("SumUse"),
+        Some("SumValueUse"),
     ));
     let quantity = unit(
         "filament.temporal.timestamped-event.finite-window/v1",
@@ -432,7 +434,9 @@ fn consuming_rows_retain_selected_region_when_it_is_not_first() {
         })
         .expect("the selected exact source-map occurrence");
     let mut other = selected.clone();
-    other["end"] = Value::from(selected["start"].as_u64().expect("start") + 1);
+    assert!(selected["start"].as_u64().expect("start") >= 1);
+    other["start"] = Value::from(0);
+    other["end"] = Value::from(1);
     assert_ne!(other, selected);
     entry["regions"]
         .as_array_mut()
