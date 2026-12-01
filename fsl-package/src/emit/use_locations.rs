@@ -103,11 +103,11 @@ pub(super) fn checked_use_locations(
         insert_canonical(&mut canonical, old, index, budget, locus)?;
     }
     let mut source_entries = Vec::new();
-    for index in 0..source_map.len() {
+    for (index, source_key) in source_keys.iter().enumerate() {
         let locus = SourceUseLocus::SourceMap(index);
         budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
         let class = order
-            .class(&source_keys[index], budget, locus)
+            .class(source_key, budget, locus)
             .map_err(super::source_use_refusal)?;
         let key = canonical_position(&canonical, class, budget, locus)?;
         reserve_slot(&mut source_entries, budget, locus)?;
