@@ -75,12 +75,46 @@ enum Step<'a> {
     Text(&'static str),
 }
 
+/// How many maps may nest through map keys. Ordering a map's entries encodes
+/// each key on its own, one native frame per map nested in a key, and writing
+/// the key then encodes it again, so a chain costs twice per level: a deeper
+/// one is refused rather than descended.
+const MAX_MAP_KEY_DEPTH: usize = 12;
+
+/// The refusal of a chain of maps nested through keys past
+/// [`MAX_MAP_KEY_DEPTH`].
+const MAP_KEY_TOO_DEEP: &str = "maps nested through map keys past the supported depth";
+
+/// A map key being encoded to order its map's entries, `depth` keys deep.
+struct KeyAt<'a> {
+    key: &'a Enc,
+    depth: usize,
+}
+
+impl Encode for KeyAt<'_> {
+    fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        self.key.encode_at(writer, self.depth)
+    }
+}
+
 impl Encode for Enc {
+    fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        self.encode_at(writer, 0)
+    }
+}
+
+impl Enc {
     /// Writes the tree with an explicit step stack, so the depth of a
     /// recursive record (FR-262 Behavior 1, 3 and 4) costs heap and never
     /// thread stack. A map's keys are encoded to order the entries, and
-    /// those encodings nest only through map-valued keys.
-    fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+    /// those encodings nest only through map-valued keys: `key_depth` counts
+    /// them, and past [`MAX_MAP_KEY_DEPTH`] the encoding refuses with
+    /// [`MAP_KEY_TOO_DEEP`].
+    fn encode_at<S: Sink + ?Sized>(
+        &self,
+        writer: &mut Writer<'_, S>,
+        key_depth: usize,
+    ) -> Result<(), Error> {
         let mut steps = vec![Step::Value(self)];
         while let Some(step) = steps.pop() {
             let value = match step {
@@ -137,13 +171,24 @@ impl Encode for Enc {
                     // A key with no encoding sorts first, so writing it
                     // refuses before any other entry is written.
                     let limits = Limits::new(u64::MAX);
-                    let mut keyed: Vec<(Vec<u8>, &Enc, &Enc)> = entries
-                        .iter()
-                        .map(|(key, value)| {
-                            let bytes = quire_canonical::to_vec(key, limits).unwrap_or_default();
-                            (bytes, key, value)
-                        })
-                        .collect();
+                    let mut keyed: Vec<(Vec<u8>, &Enc, &Enc)> = Vec::with_capacity(entries.len());
+                    for (key, value) in entries {
+                        if key_depth >= MAX_MAP_KEY_DEPTH {
+                            return Err(Error::Serialize(MAP_KEY_TOO_DEEP.into()));
+                        }
+                        let key_at = KeyAt {
+                            key,
+                            depth: key_depth + 1,
+                        };
+                        let bytes = match quire_canonical::to_vec(&key_at, limits) {
+                            Ok(bytes) => bytes,
+                            Err(Error::Serialize(what)) if what == MAP_KEY_TOO_DEEP => {
+                                return Err(Error::Serialize(what));
+                            }
+                            Err(_) => Vec::new(),
+                        };
+                        keyed.push((bytes, key, value));
+                    }
                     keyed.sort_by(|left, right| left.0.cmp(&right.0));
                     events.push(Step::BeginObject);
                     events.push(Step::Name("entries"));
@@ -2563,6 +2608,32 @@ mod tests {
             };
             assert!(values_equal(&nest(true), &nest(true)));
             assert!(!values_equal(&nest(true), &nest(false)));
+        });
+    }
+
+    /// Maps nested through map keys: a chain within the bound encodes as the
+    /// direct writer writes it, and a chain past it refuses on a small stack.
+    #[test]
+    fn maps_nested_through_keys_encode_within_the_bound_and_refuse_past_it() {
+        on_small_stack(|| {
+            let nested = |depth: usize| {
+                let mut key = Enc::Null;
+                for _ in 0..depth {
+                    key = Enc::Map(vec![(key, Enc::Null)]);
+                }
+                key
+            };
+            let limits = Limits::new(u64::MAX);
+            let within = nested(MAX_MAP_KEY_DEPTH);
+            assert_eq!(
+                quire_canonical::to_vec(&within, limits).ok(),
+                Canonicalizer::default().written(&within, limits)
+            );
+            for depth in [MAX_MAP_KEY_DEPTH + 1, DEEP] {
+                let error = quire_canonical::to_vec(&nested(depth), limits)
+                    .expect_err("a chain past the bound refuses");
+                assert!(matches!(&error, Error::Serialize(what) if what == MAP_KEY_TOO_DEEP));
+            }
         });
     }
 }
