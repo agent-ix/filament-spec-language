@@ -32,7 +32,10 @@ fn rational_sum_proves_denominators_above_two_and_refuses_prefix_overflow() {
     assert!(
         rational_sum_prefixes(&summand, &rational((-108, 108), (1, 81)), &size(0, 4)).is_some()
     );
-    assert!(rational_sum_prefixes(&summand, &rational((-10, 10), (1, 81)), &size(0, 4)).is_none());
+    // Four summands of at most 1/3 reach 4/3, so a numerator bound of 10 holds
+    // (the 3^4 product bound was only a loose sufficient condition) and 3 does not.
+    assert!(rational_sum_prefixes(&summand, &rational((-10, 10), (1, 81)), &size(0, 4)).is_some());
+    assert!(rational_sum_prefixes(&summand, &rational((-3, 3), (1, 81)), &size(0, 4)).is_none());
 }
 
 #[trace("FR-046-AC-5")]
@@ -62,4 +65,15 @@ fn decimal_prefixes_keep_reachable_lower_bounds_and_bound_scale_alignment() {
     let nonzero =
         DecimalType::new(integer(1), integer(1), 0, max_scale, RoundingMode::Exact).unwrap();
     assert!(decimal_sum_prefixes(&nonzero, &nonzero, &size(2, 2)).is_none());
+}
+
+/// The catalog `sum-families` shape: four summands of `Rational[0, 10; 1, 2]`
+/// total at most 40, a multiple of one half, inside `Rational[-80, 80; 1, 2]`.
+#[trace("FR-046-AC-5")]
+#[test]
+fn rational_sum_proves_prefixes_over_the_common_denominator_of_a_range() {
+    let summand = rational((0, 10), (1, 2));
+    assert!(rational_sum_prefixes(&summand, &rational((-80, 80), (1, 2)), &size(0, 4)).is_some());
+    assert!(rational_sum_prefixes(&summand, &rational((-79, 79), (1, 2)), &size(0, 4)).is_none());
+    assert!(rational_sum_prefixes(&summand, &rational((-80, 80), (1, 1)), &size(0, 4)).is_none());
 }

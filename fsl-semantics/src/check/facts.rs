@@ -383,7 +383,7 @@ fn rational_sum_prefixes(
         .max(summand.numerator().upper().abs());
     let numerator_factor = numerator_magnitude.mul(maximum);
     let numerator_power = if numerator_factor.is_zero() {
-        Integer::one()
+        Some(Integer::one())
     } else {
         let allowed_magnitude = if summand.numerator().lower() >= &Integer::zero() {
             result.numerator().upper().clone()
@@ -403,10 +403,31 @@ fn rational_sum_prefixes(
             denominator,
             &maximum.sub(&Integer::one()),
             &denominator_power_limit,
-        )?
+        )
     };
-    let denominator_power = bounded_power(denominator, maximum, result.denominator().upper())?;
-    let maximum_numerator = numerator_factor.mul(&numerator_power);
+    let product_bound = bounded_power(denominator, maximum, result.denominator().upper())
+        .zip(numerator_power)
+        .map(|(denominator_power, numerator_power)| {
+            (denominator_power, numerator_factor.mul(&numerator_power))
+        });
+    // Every admitted denominator divides the least common multiple of the
+    // denominator range, so that multiple is also a common denominator. It
+    // is far smaller than the product bound, and every summand numerator
+    // over it is at most A * lcm / smallest denominator.
+    let (denominator_power, maximum_numerator) = match product_bound {
+        Some(bound) => bound,
+        None => {
+            let common = range_lcm(
+                summand.denominator().lower(),
+                denominator,
+                result.denominator().upper(),
+            )?;
+            let scaled = common
+                .div_rem_truncating(NonZeroInteger::try_from(summand.denominator().lower()).ok()?)
+                .0;
+            (common, numerator_factor.mul(&scaled))
+        }
+    };
     let possible = if summand.numerator().lower() >= &Integer::zero() {
         Interval {
             lower: End::Finite(Integer::zero()),
@@ -428,6 +449,38 @@ fn rational_sum_prefixes(
         && denominator_power >= Integer::one()
         && possible.within(&required_numerator))
     .then_some(possible)
+}
+
+/// The least common multiple of every integer in `[lower, upper]`, or `None`
+/// once it exceeds `limit`.
+fn range_lcm(lower: &Integer, upper: &Integer, limit: &Integer) -> Option<Integer> {
+    let mut common = Integer::one();
+    let mut next = lower.clone();
+    while &next <= upper {
+        let divisor = gcd(&common, &next)?;
+        common = common
+            .div_rem_truncating(NonZeroInteger::try_from(&divisor).ok()?)
+            .0
+            .mul(&next);
+        if &common > limit {
+            return None;
+        }
+        next = next.add(&Integer::one());
+    }
+    Some(common)
+}
+
+fn gcd(left: &Integer, right: &Integer) -> Option<Integer> {
+    let mut left = left.clone();
+    let mut right = right.clone();
+    while !right.is_zero() {
+        let remainder = left
+            .div_rem_truncating(NonZeroInteger::try_from(&right).ok()?)
+            .1;
+        left = right;
+        right = remainder;
+    }
+    Some(left)
 }
 
 /// Compute `base^exponent` only while it stays within `limit`. Exponentiation
