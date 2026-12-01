@@ -130,7 +130,7 @@ pub(crate) fn lifecycle_document_with(
     // FR-106 check 11 refuses a change outside `modifies` as
     // `frame_violation`/`unauthorized-change` (FR-106-AC-5) before any clause
     // is evaluated. `cancelled` is added to the frame so the run reaches its
-    // postcondition (FSpec TC-235 M15 differs; details in the private record).
+    // postcondition.
     place["frame"]["modifies"] = serde_json::json!([
         crate::tc235_k2::id("OrderLifecycle/placed"),
         crate::tc235_k2::id("OrderLifecycle/cancelled"),
@@ -171,7 +171,7 @@ fn lifecycle_package(
     document: &serde_json::Value,
     body: &str,
 ) -> Result<LifecycleFixture, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
-    model_package(document, body, 27)
+    model_package(document, body, 25)
 }
 
 /// The K2-derived `document` normalized after exactly `charges`
@@ -1233,7 +1233,7 @@ fn operation_clause_refusals_are_located_by_kind_and_position() {
     );
     // Three contract clauses are declared here, one more than the two of
     // `lifecycle_document`.
-    let refusals = model_package(&document, LIFECYCLE_UNIT_CLAUSES, 28)
+    let refusals = model_package(&document, LIFECYCLE_UNIT_CLAUSES, 26)
         .map(|_| ())
         .expect_err("the second requires reads pre");
     assert_eq!(refusals.len(), 1, "{refusals:?}");
@@ -1567,7 +1567,7 @@ fn tc235_m16_process_invariant_and_operation_clauses_evaluate_per_run() {
         "invariant NonNegativeAttempts using v on M::Fulfilment at current { self.attempts >= 0 }\n\
          pre RestartRequires using v on M::Fulfilment::restart { self.attempts < 3 }\n\
          post RestartEnsures using v on M::Fulfilment::restart { self.attempts = pre(self.attempts) + 1 }",
-        28,
+        27,
     )
     .expect("M16 checks");
 
@@ -1667,7 +1667,7 @@ fn tc235_m16_run3_a_clause_set_reports_one_result_for_a_false_precondition() {
         "invariant NonNegativeAttempts using v on M::Fulfilment at current { self.attempts >= 0 }\n\
          pre RestartRequires using v on M::Fulfilment::restart { self.attempts < 3 }\n\
          post RestartEnsures using v on M::Fulfilment::restart { self.attempts = pre(self.attempts) + 1 }",
-        28,
+        27,
     )
     .expect("M16 checks");
     let set = |from: i64, to: i64| {
@@ -1815,7 +1815,7 @@ fn orders_fixture() -> OrdersFixture {
         "invariant Consistent using v on M::OrderLifecycle at current { not (self.placed and self.cancelled) }\n\
          pre PlaceRequires using v on M::OrderLifecycle::place { not self.placed }\n\
          post FlagsPlaced using v on M::OrderLifecycle::place { flags.placed }",
-        30,
+        27,
     )
     .expect("M22 checks");
     let (pre_ref, pre_bytes) = lifecycle_observation("p1", "pre", &[(false, false)]);
@@ -2061,7 +2061,7 @@ fn items_fixture() -> OrdersFixture {
     let (package, _, packages) = model_package(
         &document,
         "pre ItemsPlaced using v on M::OrderLifecycle::place { forall(x in self.items: x.placed) }",
-        31,
+        28,
     )
     .expect("the items package checks");
     let with_items = |label: &str, observation: &str, contexts: &[(bool, bool)]| {

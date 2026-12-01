@@ -664,9 +664,9 @@ fn assert_process_missing_event_refusal(document: &Value, reference: &str) {
     assert_eq!(actual_member, &member("TypeDefinition.steps[1].emits[0]"));
 }
 
-/// FR-506-AC-1: `normalize.record` is charged once per declared type, field,
-/// operation, parameter, result and frame entry, so a package's count is its
-/// intake records plus its parameters, results and frame entries.
+/// FR-506-AC-1: `normalize.record` is charged once per declaration record
+/// intake builds from a domain-package IR node. Nested operation parameters,
+/// results, frame entries and variant cases are not separate records.
 fn assert_record_charge_count(meter: &NormalizationMeter, expected: usize) {
     assert_eq!(
         meter
