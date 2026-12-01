@@ -214,6 +214,13 @@ fn assert_general_metadata(proof: &Value) {
 }
 
 fn general_refutation(world: &World, name: &str) -> Value {
+    general_refutation_with_initial_key(world, name).0
+}
+
+fn general_refutation_with_initial_key(
+    world: &World,
+    name: &str,
+) -> (Value, fsl_replay::ProbabilityProductKey) {
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("the original timed source admits");
     initial(&timed);
@@ -265,7 +272,7 @@ fn general_refutation(world: &World, name: &str) -> Value {
         ),
         "the honest envelope must pass independent reconstruction and numerical checks"
     );
-    proof
+    (proof, evidence.initial_key.clone())
 }
 
 fn numerically_checked(world: &World, name: &str, proof: &Value) -> bool {
@@ -735,7 +742,12 @@ fn clock_predicate_source_tail_reads_advanced_ages_with_an_enabled_free_operatio
 /// Every admitted run either sends once or has divergent qualified idle
 /// observations. The initially true held interval is finite on each run,
 /// however long its first wait, so both original initial envelopes are 0.
-#[trace("FSpec-FR-725-AC-16", "FSpec-FR-725-AC-14", "FR-924-AC-10")]
+#[trace(
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-14",
+    "FSpec-FR-725-AC-22",
+    "FR-924-AC-10"
+)]
 #[test]
 fn clock_predicate_general_rejects_a_positive_gain_from_unobserved_waiting() {
     let world = clock_predicate_idle();
@@ -784,5 +796,102 @@ fn clock_predicate_general_rejects_a_positive_gain_from_unobserved_waiting() {
     assert!(
         !numerically_checked(&world, "Upper", &altered),
         "source reconstruction must reject an altered actual-position P bit"
+    );
+}
+
+/// The legal interior claim is false because its original initial maximum
+/// envelope is 1. The retained General rows certify that envelope through
+/// an independently observing covered component; they do not claim that
+/// the finite N=2 or N=4 source controls attain 1.
+#[trace("FSpec-FR-725-AC-22")]
+#[test]
+fn timer_return_general_certifies_unit_initial_envelope_through_observing_cover() {
+    use fsl_replay::{
+        read_general_long_run_probability_certificate,
+        write_general_long_run_probability_certificate, GeneralLongRunControl, LongRunOptimization,
+        ProbabilityLimitReading,
+    };
+
+    let world = observation_core_prototype();
+    let (proof, initial_key) = general_refutation_with_initial_key(&world, "Upper");
+    let document_limits = fsl_replay::ProbabilityDocumentLimits {
+        states: 4096,
+        edges: 65_536,
+        ..limits()
+    };
+    let honest = read_general_long_run_probability_certificate(
+        &serde_json::to_vec(&proof).expect("retained General envelope document"),
+        document_limits,
+        &Cancel::new(),
+    )
+    .expect("the shared General evidence owner");
+    assert_eq!(
+        honest.certificate.optimization,
+        LongRunOptimization::Maximum
+    );
+    assert_eq!(honest.reading, ProbabilityLimitReading::Limsup);
+    assert!(honest.conditional.is_none(), "the original on-origin model");
+    let original_initial = honest
+        .certificate
+        .values
+        .iter()
+        .find(|row| row.state == initial_key)
+        .expect("the independently replayed original initial key is covered");
+    assert_eq!(original_initial.value, ratio(1, 1));
+    assert!(
+        honest
+            .certificate
+            .components
+            .iter()
+            .any(|component| component.value == ratio(1, 1) && component.gain == ratio(1, 1)),
+        "the unit envelope has a transported gain-optimal component"
+    );
+
+    let wire = |document: &fsl_replay::GeneralLongRunDocument| -> Value {
+        serde_json::from_slice(
+            &write_general_long_run_probability_certificate(
+                document,
+                document_limits,
+                &Cancel::new(),
+            )
+            .expect("the altered document retains the declared General wire shape"),
+        )
+        .expect("General JSON")
+    };
+    let mut altered = honest.clone();
+    altered
+        .certificate
+        .values
+        .iter_mut()
+        .find(|row| row.state == initial_key)
+        .expect("the original initial bound row")
+        .value = ratio(0, 1);
+    assert!(
+        !numerically_checked(&world, "Upper", &wire(&altered)),
+        "an altered original initial envelope fails independent reconstruction"
+    );
+
+    let finish_at = honest
+        .certificate
+        .values
+        .iter()
+        .position(|row| {
+            match GeneralLongRunControl::from_key(&row.state, document_limits)
+                .expect("the typed General source stage")
+            {
+                GeneralLongRunControl::Operation { identity, .. } => identity
+                    .transition_identity(quire_canonical::Limits::new(document_limits.bytes))
+                    .expect("the existing source scheduled identity")
+                    .operation()
+                    .contains("Call/finish\""),
+                _ => false,
+            }
+        })
+        .expect("the complete current Finish law remains covered beside the waiting core");
+    let mut omitted_return = honest;
+    omitted_return.certificate.values.remove(finish_at);
+    assert!(
+        !numerically_checked(&world, "Upper", &wire(&omitted_return)),
+        "the gain core cannot erase an original return-operation law row"
     );
 }
