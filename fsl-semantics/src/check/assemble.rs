@@ -1285,6 +1285,8 @@ struct Names {
     types: BTreeMap<String, Vec<ValueType>>,
     /// The unit's declared units by name, for `Quantity<u>`.
     units: BTreeMap<String, filament_exact::UnitId>,
+    /// Duplicate source unit names and the span of each candidate declaration.
+    ambiguous_units: BTreeMap<String, Vec<Span>>,
 }
 
 impl Names {
@@ -1343,6 +1345,11 @@ impl TypeNames for UnitNames<'_> {
             Spelled::Model(_) => self.spellings.unit(self.unit, name),
             Spelled::Other => self.names.units.get(name).cloned(),
         }
+    }
+
+    #[implements("FR-091-AC-44")]
+    fn ambiguous_unit_name(&self, name: &str) -> Option<&[Span]> {
+        self.names.ambiguous_units.get(name).map(Vec::as_slice)
     }
 
     fn unit_packages(&self, name: &str) -> Vec<String> {
@@ -3460,6 +3467,7 @@ fn named_aliases(unit: &Unit, form: &TypeForm) -> Vec<usize> {
 }
 
 /// A resolution error as an assembler error.
+#[implements("FR-091-AC-44")]
 fn resolution_error(unit: &Unit, error: TypeFormError) -> AssemblyError {
     let cause = match error.fault {
         TypeFormFault::MissingName(name) => AssemblyCause::UnresolvedTypeName { name },
@@ -3469,6 +3477,11 @@ fn resolution_error(unit: &Unit, error: TypeFormError) -> AssemblyError {
         TypeFormFault::UnresolvedUnitName { name, packages } => {
             AssemblyCause::UnresolvedUnitName { name, packages }
         }
+        TypeFormFault::AmbiguousUnitName { name, candidates } => AssemblyCause::AmbiguousTypeName {
+            name,
+            candidates,
+            native: false,
+        },
         TypeFormFault::AmbiguousName(name) => AssemblyCause::AmbiguousTypeName {
             candidates: unit.candidates(&name),
             native: native_scalar_named(&name).is_some(),
@@ -4621,6 +4634,7 @@ impl PackageDeclarations {
         )
     }
 
+    #[implements("FR-091-AC-44")]
     #[implements("FR-104-AC-15")]
     #[implements("FR-276-AC-2")]
     fn assemble_with_execution_points_and_cancel_and_owners(
@@ -5326,6 +5340,14 @@ impl PackageDeclarations {
             filament_semantic_value::quantity::UnitTable::default()
         };
 
+        let mut ambiguous_units: BTreeMap<String, Vec<Span>> = BTreeMap::new();
+        for declared in &unit.units {
+            ambiguous_units
+                .entry(declared.name.name.clone())
+                .or_default()
+                .push(declared.name.span);
+        }
+        ambiguous_units.retain(|_, candidates| candidates.len() > 1);
         let mut names = Names {
             unit_table: std::cell::RefCell::new(runtime_units),
             units: quantities
@@ -5334,6 +5356,7 @@ impl PackageDeclarations {
                     super::check::declared_unit_ids(&assembled.graph, &package_unit_ids)
                 })
                 .unwrap_or_default(),
+            ambiguous_units,
             ..Names::default()
         };
 
@@ -5460,6 +5483,25 @@ impl PackageDeclarations {
                 );
             }
         }
+        let ambiguous_quantity_uses: Vec<(String, Vec<Span>)> = errors
+            .iter()
+            .filter_map(|error| match &error.cause {
+                AssemblyCause::AmbiguousTypeName {
+                    name,
+                    candidates,
+                    native: false,
+                } if names.ambiguous_units.get(name) == Some(candidates) => {
+                    Some((name.clone(), candidates.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        errors.retain(|error| match &error.cause {
+            AssemblyCause::DuplicateQuantityName { name, spans } => !ambiguous_quantity_uses
+                .iter()
+                .any(|(used_name, candidates)| name == used_name && spans == candidates),
+            _ => true,
+        });
         if !errors.is_empty() {
             return refuse(errors);
         }

@@ -4097,7 +4097,8 @@ fn a_quantity_literal_refuses_with_the_first_violated_condition_in_order() {
 }
 
 /// FR-091-AC-44: the unit namespace is its own: a unit and a record both
-/// named `ms` check, and two units named `ms` refuse at both declarations.
+/// named `ms` check, duplicate units without a type use refuse at their
+/// declarations, and `Quantity<ms>` reports duplicate units at the use.
 /// The strict checked-package reader refuses the emitted package of a unit
 /// and a record that share a name (`AmbiguousDeclaration`); that is
 /// Remaining work: QSL-950, so this test asserts `check` only.
@@ -4143,40 +4144,29 @@ fn a_unit_and_a_record_share_a_name_and_two_units_do_not() {
          unit ms : Time = rational(1, 1);\n\
          function f using v(d: Quantity<ms>): Boolean pure { true }",
     );
-    assert_eq!(
-        found.len(),
-        2,
-        "U32 observed declaration and type-use refusals"
-    );
     let first = text.find("unit ms").expect("first") + "unit ".len();
     let second = text.rfind("unit ms").expect("second") + "unit ".len();
-    let duplicate = found
-        .iter()
-        .find(|error| matches!(&error.cause, AssemblyCause::DuplicateQuantityName { .. }))
-        .expect("the duplicate unit declaration is refused");
+    assert_eq!(found.len(), 1, "the ambiguous type use owns the refusal");
+    let type_use = &found[0];
     assert!(matches!(
-        &duplicate.cause,
-        AssemblyCause::DuplicateQuantityName { name, spans }
-            if name == "ms" && *spans == vec![at(first), at(second)]
+        &type_use.cause,
+        AssemblyCause::AmbiguousTypeName { name, candidates, native: false }
+            if name == "ms" && *candidates == vec![at(first), at(second)]
     ));
     assert_eq!(
-        duplicate.cause.catalog_code().to_string(),
+        type_use.cause.catalog_code().to_string(),
         "ambiguous_declaration/ambiguous-name",
-        "U32 duplicate names refuse at both declarations"
+        "TC-187 U32 duplicate names refuse at the use"
     );
-    let type_use = found
-        .iter()
-        .find(|error| matches!(&error.cause, AssemblyCause::UnresolvedUnitName { name, .. } if name == "ms"))
-        .expect("the duplicate makes Quantity<ms> unresolved");
+    assert_eq!(
+        type_use.span,
+        at(text.find("Quantity<ms>").expect("type use") + "Quantity<".len()),
+        "the ambiguity is reported at the unit name within the Quantity type use"
+    );
     assert_eq!(
         &text[type_use.span.start..type_use.span.end],
         "ms",
-        "QSL-3834 observed type-use locus"
-    );
-    assert_eq!(
-        type_use.cause.catalog_code().to_string(),
-        "missing_declaration/missing-name",
-        "QSL-3834 actual type-use cause; TC-187 expects ambiguous-name at `Quantity<ms>`"
+        "the type-use locus names the ambiguous unit"
     );
 }
 
