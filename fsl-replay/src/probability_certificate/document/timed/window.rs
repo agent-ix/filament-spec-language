@@ -457,6 +457,51 @@ pub(super) fn claim_measure(
         }
     }
     match &claim.form {
+        ProbForm::Quantile {
+            measure:
+                BoundedMeasure::Steps {
+                    from,
+                    until,
+                    timed_within: Some(h),
+                    ..
+                },
+            threshold,
+            q,
+        } => Some((
+            h.clone(),
+            WindowKind::Steps(threshold.clone()),
+            MeasureReads {
+                from: Some(from),
+                until: Some(until),
+                holds: None,
+                reward: None,
+            },
+            Bound::AtLeast(q.clone()),
+            false,
+        )),
+        ProbForm::Quantile {
+            measure:
+                BoundedMeasure::Accumulate {
+                    reward,
+                    from,
+                    until,
+                    timed_within: Some(h),
+                    ..
+                },
+            threshold,
+            q,
+        } => Some((
+            h.clone(),
+            WindowKind::Accumulate(threshold.clone()),
+            MeasureReads {
+                from: Some(from),
+                until: Some(until),
+                holds: None,
+                reward: Some(reward),
+            },
+            Bound::AtLeast(q.clone()),
+            false,
+        )),
         ProbForm::Probability {
             bound,
             event: Event::Compare { measure, bound: c },
@@ -814,6 +859,17 @@ impl Keyed {
     }
 }
 
+/// Whether the window has activated at this product key. The denominator of
+/// a conditional quantile pays 1 from this point onward, including while the
+/// measure is still open.
+pub(super) fn activated(keyed: &Keyed) -> bool {
+    !keyed.pending
+        && !matches!(
+            keyed.window.monitor,
+            Monitor::Waiting | Monitor::Unactivated
+        )
+}
+
 /// The value a decided window state pays, as `(payoff, accepting)`; a
 /// zero-weight window has no value and is refused (the timed route has no
 /// undefined path yet).
@@ -906,7 +962,7 @@ fn lock_closed_zero_time_classes(
 /// each positive edge once and charges it to the checker's meter. With every
 /// choice proper, Bellman equality at each state has one solution on a
 /// cyclic graph too (QSL-3672 R4.1).
-fn absorbing(
+pub(super) fn absorbing(
     graph: &CheckerGraph,
     meter: &mut filament_exact::Meter,
     cancel: &Cancel,
@@ -971,6 +1027,90 @@ fn absorbing(
     Ok(count == keys.len())
 }
 
+/// Validate one of FR-1043's workload-quantile ratio parts against the
+/// independently rebuilt timed-window graph. Timed horizons have no
+/// position-count rank; their canonical rank is zero, while the time clock
+/// and window monitor remain part of each full product key.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn check_measure_values(
+    source: &CheckerGraph,
+    activated: &BTreeSet<ProbabilityProductKey>,
+    document: &super::super::measure::MeasureProbabilityDocument,
+    payoff: super::super::measure::MeasurePayoffKind,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+) -> Result<
+    Result<BTreeMap<ProbabilityProductKey, Rational>, ExactProbabilityCertificateCheck>,
+    ProbabilityDocumentError,
+> {
+    let malformed = || {
+        Err(ExactProbabilityCertificateCheck::Rejected(
+            ProbabilityCertificateRejection {
+                rule: ProbabilityCertificateRule::Malformed,
+                at: ProbabilityCertificateLocus::Member("values"),
+            },
+        ))
+    };
+    let keys = document
+        .values
+        .iter()
+        .map(|value| &value.state)
+        .collect::<Vec<_>>();
+    if document.values.len() != source.states.len()
+        || keys.iter().copied().ne(source.states.keys())
+        || document.ranking.len() != document.values.len()
+        || document
+            .ranking
+            .iter()
+            .map(|row| &row.0)
+            .ne(keys.iter().copied())
+        || document.ranking.iter().any(|(_, rank)| *rank != 0)
+    {
+        return Ok(malformed());
+    }
+    for row in &document.values {
+        super::super::measure::check_value_bits(&row.value, limits.scalar_bits)?;
+    }
+    let mut graph = source.clone();
+    if payoff == super::super::measure::MeasurePayoffKind::Activated {
+        for (key, state) in &mut graph.states {
+            if activated.contains(key) {
+                state.terminal = Some(true);
+                state.choices.clear();
+            }
+        }
+    } else if payoff != super::super::measure::MeasurePayoffKind::Satisfied {
+        return Err(ProbabilityDocumentError::ObjectiveMismatch);
+    }
+    if !absorbing(&graph, meter, cancel)? {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+    let certificate = ExactProbabilityCertificate {
+        values: document.values.clone(),
+    };
+    let mut work = GraphWork::metered(meter);
+    let checked = crate::probability_certificate::check_reachability_values(
+        &graph,
+        &certificate,
+        ProbabilityObjective::Workload,
+        &Bound::AtLeast(int(0)),
+        crate::probability_certificate::GraphCycles::CollapseNonprogressive,
+        crate::probability_certificate::ValueRelation::Exact,
+        cancel,
+        &mut work,
+    )
+    .map_err(|error| graph_failure(&mut work, error))?;
+    if !matches!(checked, ExactProbabilityCertificateCheck::Accepted(_)) {
+        return Ok(Err(checked));
+    }
+    Ok(Ok(document
+        .values
+        .iter()
+        .map(|value| (value.state.clone(), value.value.clone()))
+        .collect()))
+}
+
 /// A graph-check refusal the window check reports as typed `unsupported`
 /// (FR-204's known gaps), never as an engine fault.
 fn unsupported_graph(error: ExactProbabilityGraphError) -> ProbabilityDocumentError {
@@ -1014,6 +1154,7 @@ pub(super) fn rebuild(
     (
         CheckerGraph,
         BTreeMap<ProbabilityProductKey, (Rational, bool)>,
+        BTreeSet<ProbabilityProductKey>,
     ),
     ProbabilityDocumentError,
 > {
@@ -1026,6 +1167,7 @@ pub(super) fn rebuild(
     *measure.watch.instance.borrow_mut() = activation.cloned();
     let watch = Watch::Window(&measure.watch);
     let mut terminals = BTreeMap::new();
+    let mut activated = BTreeSet::new();
     let mut graph = enumerate_digital_deadline(
         system,
         timed,
@@ -1039,7 +1181,7 @@ pub(super) fn rebuild(
         meter,
         storage,
         &mut terminals,
-        &mut BTreeSet::new(),
+        &mut activated,
     )?;
     lock_closed_zero_time_classes(
         &mut graph,
@@ -1080,8 +1222,9 @@ pub(super) fn rebuild(
             .into_iter()
             .map(|(key, terminal)| Ok((rekey(&key)?, terminal)))
             .collect::<Result<_, ProbabilityDocumentError>>()?;
+        activated = activated.iter().map(&rekey).collect::<Result<_, _>>()?;
     }
-    Ok((graph, terminals))
+    Ok((graph, terminals, activated))
 }
 
 #[implements("FR-204-AC-41", "FR-875-AC-11")]
@@ -1224,7 +1367,7 @@ pub(super) fn check_with(
     let rebuilt = rebuild(
         system, claim, &measure, timed, scale, limits, None, cancel, meter, storage,
     );
-    let (graph, terminals) = rebuilt?;
+    let (graph, terminals, _) = rebuilt?;
     // A reachable window of total weight 0 has no value: no certificate prices it.
     if !measure.watch.undefined.borrow().is_empty() {
         return Err(ProbabilityDocumentError::Unsupported);
@@ -1441,7 +1584,7 @@ pub(in crate::probability_certificate) fn replay(
             |scope| scope.meter(),
         )
         .with_cancel(cancel.clone());
-    let (graph, _) = rebuild(
+    let (graph, _, _) = rebuild(
         system,
         claim,
         &measure,
@@ -1593,7 +1736,10 @@ pub(in crate::probability_certificate) fn replay_undefined(
         || site.position != steps
         || site.state_key != final_state_key
         || site.time.as_ref().is_none_or(|point| point.stamp != stamp)
-        || witness.product_state != last.map_or(&evidence.initial_key, |step| &step.post_key).clone()
+        || witness.product_state
+            != last
+                .map_or(&evidence.initial_key, |step| &step.post_key)
+                .clone()
     {
         return Ok(None);
     }
@@ -1603,7 +1749,7 @@ pub(in crate::probability_certificate) fn replay_undefined(
             |scope| scope.meter(),
         )
         .with_cancel(cancel.clone());
-    let (graph, _) = rebuild(
+    let (graph, _, _) = rebuild(
         system,
         claim,
         &measure,
@@ -1616,7 +1762,11 @@ pub(in crate::probability_certificate) fn replay_undefined(
         &mut storage,
     )
     .map_err(from_document)?;
-    if !measure.watch.undefined.borrow().contains(&witness.product_state)
+    if !measure
+        .watch
+        .undefined
+        .borrow()
+        .contains(&witness.product_state)
         || evidence.initial_key != graph.initial
     {
         return Ok(None);
@@ -1654,7 +1804,9 @@ pub(in crate::probability_certificate) fn replay_undefined(
         window_horizon: Some(measure.watch.query.horizon),
         steps: super::run::steps_watch(claim),
     };
-    if !super::run::paths_run(&subject, evidence, &[0], cancel, &mut meter).map_err(from_document)? {
+    if !super::run::paths_run(&subject, evidence, &[0], cancel, &mut meter)
+        .map_err(from_document)?
+    {
         return Ok(None);
     }
     Ok(Some(mass))
