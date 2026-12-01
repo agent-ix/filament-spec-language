@@ -32,7 +32,7 @@ use std::collections::BTreeMap;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::model_subject::{CapacityBinding, RoleBinding};
+use fsl_eval::model_subject::RoleBinding;
 use fsl_eval::simulation::model::{PackageModelInput, PendingClauseForm, PendingPackageForm};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{AnalysisView, BarePackage, CheckedNodeId, UnreadModelForm};
@@ -1760,24 +1760,16 @@ fn protocol_proof_repeat_name(view: &dyn AnalysisView, name: &str) -> Option<Str
 fn protocol_binding(
     subject: &SubjectSelection,
     input: &PackageModelInput<'_>,
-) -> Result<Option<ProtocolBinding>, &'static str> {
+) -> Result<Option<ProtocolBinding>, super::ProtocolBindingRefusal> {
     let Some(selection) = subject.protocol.as_ref() else {
         return Ok(None);
     };
     selection
         .validate_quire_assignments()
-        .map_err(|_| "subject.protocol.roles")?;
+        .map_err(|_| super::ProtocolBindingRefusal::Member("subject.protocol.roles"))?;
     let capacities = selection
-        .capacities
-        .iter()
-        .map(|(name, value)| {
-            value.parse().ok().map(|value| CapacityBinding {
-                name: name.clone(),
-                value,
-            })
-        })
-        .collect::<Option<Vec<_>>>()
-        .ok_or("capacities")?;
+        .capacity_bindings()
+        .map_err(super::ProtocolBindingRefusal::Capacity)?;
     let memory: Vec<_> = subject
         .memory
         .iter()
@@ -2141,7 +2133,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             || reads_no_clocks(selection)
             || temporal
                 .limits
-                .is_some_and(|limits| limits.sets_memory_limits())
+                .is_some_and(|limits| limits.sets_protocol_limits())
             || !own_subject.same_model(self.subject);
         Ok(Resolution::Claim(
             Box::new(ResolvedClaim {
@@ -2191,10 +2183,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let temporal = selection.temporal.clone().unwrap_or_default();
         let protocol = match protocol_binding(&own_subject, input) {
             Ok(protocol) => protocol,
-            Err(member) => {
-                return Ok(Resolution::Settled(super::invalid_value(
-                    index, name, member,
-                )));
+            Err(refusal) => {
+                return Ok(Resolution::Settled(refusal.settled(index, name)));
             }
         };
         if temporal
@@ -2324,7 +2314,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             || reads_no_clocks(selection)
             || temporal
                 .limits
-                .is_some_and(|limits| limits.sets_memory_limits())
+                .is_some_and(|limits| limits.sets_protocol_limits())
             || !own_subject.same_model(self.subject);
         Ok(Resolution::Claim(
             Box::new(ResolvedClaim {
@@ -2575,7 +2565,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             || reads_no_clocks(selection)
             || temporal
                 .limits
-                .is_some_and(|limits| limits.sets_memory_limits())
+                .is_some_and(|limits| limits.sets_protocol_limits())
             || !own_subject.same_model(self.subject);
         Ok(Resolution::Claim(
             Box::new(ResolvedClaim {
@@ -2667,10 +2657,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             }
             form.protocol = match protocol_binding(&own_subject, input) {
                 Ok(protocol) => protocol,
-                Err(member) => {
-                    return Ok(Resolution::Settled(super::invalid_value(
-                        index, name, member,
-                    )));
+                Err(refusal) => {
+                    return Ok(Resolution::Settled(refusal.settled(index, name)));
                 }
             };
         }
@@ -2773,10 +2761,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                     "temporal.subject.protocol",
                 )));
             }
-            Err(member) => {
-                return Ok(Resolution::Settled(super::invalid_value(
-                    index, name, member,
-                )));
+            Err(refusal) => {
+                return Ok(Resolution::Settled(refusal.settled(index, name)));
             }
         };
         let form = input
@@ -2874,10 +2860,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let protocol = match protocol_binding(&own_subject, input) {
             Ok(Some(protocol)) => protocol,
             Ok(None) => return Ok(Resolution::Settled(unknown_claim(index, name))),
-            Err(member) => {
-                return Ok(Resolution::Settled(super::invalid_value(
-                    index, name, member,
-                )));
+            Err(refusal) => {
+                return Ok(Resolution::Settled(refusal.settled(index, name)));
             }
         };
         let Some(form) = input
@@ -2984,7 +2968,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 claim_name: name.to_owned(),
                 candidates,
                 subject: own_subject.clone(),
-                unrouted: selection.unrouted() || !own_subject.same_model(self.subject),
+                unrouted: selection.unrouted_routing_options(false, false)
+                    || !own_subject.same_model(self.subject),
             }),
             protocol,
         ))
@@ -3111,7 +3096,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             || reads_no_clocks(selection)
             || temporal
                 .limits
-                .is_some_and(|limits| limits.sets_memory_limits())
+                .is_some_and(|limits| limits.sets_protocol_limits())
             || !own_subject.same_model(self.subject);
         Ok(Resolution::Claim(
             Box::new(ResolvedClaim {
@@ -3347,7 +3332,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             || reads_no_clocks(selection)
             || temporal
                 .limits
-                .is_some_and(|limits| limits.sets_memory_limits())
+                .is_some_and(|limits| limits.sets_protocol_limits())
             || !own_subject.same_model(self.subject);
         Ok(Resolution::Claim(
             Box::new(ResolvedClaim {
@@ -3489,7 +3474,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             || reads_no_clocks(selection)
             || temporal
                 .limits
-                .is_some_and(|limits| limits.sets_memory_limits())
+                .is_some_and(|limits| limits.sets_protocol_limits())
             || !own_subject.same_model(self.subject);
         Ok(Resolution::Claim(
             Box::new(ResolvedClaim {
@@ -3821,7 +3806,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             || reads_no_clocks(selection)
             || temporal
                 .limits
-                .is_some_and(|limits| limits.sets_memory_limits())
+                .is_some_and(|limits| limits.sets_protocol_limits())
             || !own_subject.same_model(self.subject);
         Ok(Resolution::Claim(
             Box::new(ResolvedClaim {

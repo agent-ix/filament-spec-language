@@ -19,6 +19,8 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::model_subject::CapacityBinding;
+use fsl_eval::simulation::protocol::{capacity_value, CapacityRefusal};
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
@@ -252,7 +254,63 @@ pub struct ProtocolSelection {
     pub capacities: BTreeMap<String, String>,
 }
 
+/// The existing member diagnostic or a typed refusal of a capacity entry.
+pub(super) enum ProtocolBindingRefusal {
+    /// Preserve an established binding-member diagnostic.
+    Member(&'static str),
+    /// Preserve the original capacity entry and its typed cause.
+    Capacity(CapacityRefusal),
+}
+
+impl ProtocolBindingRefusal {
+    /// Keep binding admission outside exploration and name its capacity entry.
+    pub(super) fn settled(self, index: RequestIndex, claim: &str) -> ResolvedItem {
+        let refusal = match self {
+            Self::Member(member) => return invalid_value(index, claim, member),
+            Self::Capacity(refusal) => refusal,
+        };
+        let mut detail = Map::new();
+        detail.insert("member".to_owned(), json!("capacities"));
+        let capacity = match &refusal {
+            CapacityRefusal::UnknownName { name }
+            | CapacityRefusal::InvalidValue { name, .. }
+            | CapacityRefusal::Duplicate { name }
+            | CapacityRefusal::Missing { name } => name,
+        };
+        detail.insert("capacity".to_owned(), json!(capacity));
+        if let CapacityRefusal::InvalidValue { value, .. } = &refusal {
+            detail.insert("value".to_owned(), json!(value));
+        }
+        ResolvedItem::Settled {
+            claim_name: Some(claim.to_owned()),
+            record: Box::new(
+                TerminalRecord::disposition_declined(
+                    index,
+                    fsl_replay::ProofRefusalCause::InvalidInput,
+                    fsl_replay::DeclineCode::Fsl(refusal.code()),
+                    CatalogCode::new(refusal.code().as_str(), refusal.cause()),
+                )
+                .with_diagnostic_detail(detail),
+            ),
+        }
+    }
+}
+
 impl ProtocolSelection {
+    /// Parse the protocol subject's capacity entries through their shared
+    /// canonical decimal validator, retaining the offending name and text.
+    pub(super) fn capacity_bindings(&self) -> Result<Vec<CapacityBinding>, CapacityRefusal> {
+        self.capacities
+            .iter()
+            .map(|(name, text)| {
+                capacity_value(name, text).map(|value| CapacityBinding {
+                    name: name.clone(),
+                    value,
+                })
+            })
+            .collect()
+    }
+
     /// Checks that every supplied Quire identity is present and unambiguous.
     /// Classification semantics stay with PLAT-1864 and are not recomputed.
     #[implements("FR-1050-AC-9")]
@@ -326,15 +384,18 @@ impl ProtocolSelection {
         Ok(())
     }
 
-    /// The binding this selection states, over the request's `memory`; `None`
-    /// when a capacity is no decimal count.
+    /// The binding this selection states, over the request's `memory`.
+    ///
+    /// # Errors
+    /// Retains capacity-entry refusals and established member diagnostics.
     #[implements("FR-1050-AC-8")]
     pub(super) fn binding(
         &self,
         package: &CheckedPackage,
         memory: &[fsl_eval::simulation::protocol::MemorySelection],
-    ) -> Option<super::request::ProtocolBinding> {
-        self.validate_quire_assignments().ok()?;
+    ) -> Result<super::request::ProtocolBinding, ProtocolBindingRefusal> {
+        self.validate_quire_assignments()
+            .map_err(|_| ProtocolBindingRefusal::Member("capacities"))?;
         // The selections naming this protocol's `parallel`s; another protocol's
         // change nothing here (FR-1033 "Reading `memory`").
         let memory: Vec<_> = memory
@@ -344,15 +405,8 @@ impl ProtocolSelection {
             .collect();
         let memory = memory.as_slice();
         let capacities = self
-            .capacities
-            .iter()
-            .map(|(name, value)| {
-                Some(fsl_eval::model_subject::CapacityBinding {
-                    name: name.clone(),
-                    value: value.parse().ok()?,
-                })
-            })
-            .collect::<Option<Vec<_>>>()?;
+            .capacity_bindings()
+            .map_err(ProtocolBindingRefusal::Capacity)?;
         let effective = package
             .graph()
             .protocol(&self.protocol)
@@ -367,7 +421,7 @@ impl ProtocolSelection {
                     .collect()
             })
             .unwrap_or_default();
-        Some(super::request::ProtocolBinding {
+        Ok(super::request::ProtocolBinding {
             protocol: self.protocol.clone(),
             over: self.over.as_ref().map(|over| {
                 (
@@ -947,21 +1001,19 @@ pub struct TemporalLimitsSelection {
 }
 
 impl TemporalLimitsSelection {
-    /// Whether a weak-memory bound (FR-225) is set, which only a run over a
-    /// protocol subject reads.
-    fn sets_memory_limits(&self) -> bool {
-        self.max_store_buffer.is_some() || self.max_messages.is_some()
+    /// Whether a protocol product bound (FR-225, FSpec FR-428) is set,
+    /// which only a run over a protocol subject reads.
+    fn sets_protocol_limits(&self) -> bool {
+        self.max_store_buffer.is_some()
+            || self.max_messages.is_some()
+            || self.max_live_instances.is_some()
     }
 
     /// Whether a limit no explicit-state EN-1 run reads is set.
     fn sets_other_engine_limits(&self) -> bool {
-        [
-            self.max_live_instances,
-            self.max_solver_steps,
-            self.max_solver_time,
-        ]
-        .iter()
-        .any(Option::is_some)
+        [self.max_solver_steps, self.max_solver_time]
+            .iter()
+            .any(Option::is_some)
     }
 }
 
@@ -1220,6 +1272,11 @@ impl ItemSelection {
     /// does not build yet, so the item settles `unsupported` on its own.
     fn unrouted(&self) -> bool {
         self.unrouted_routing_options(false, false)
+            || self.temporal.as_ref().is_some_and(|temporal| {
+                temporal
+                    .limits
+                    .is_some_and(|limits| limits.max_live_instances.is_some())
+            })
     }
 
     /// [`Self::unrouted`] for an item whose `options` are negotiated against
@@ -1244,6 +1301,11 @@ impl ItemSelection {
     /// claims (FR-243).
     fn unrouted_beyond_sampling(&self) -> bool {
         self.unrouted_members(true)
+            || self.temporal.as_ref().is_some_and(|temporal| {
+                temporal
+                    .limits
+                    .is_some_and(|limits| limits.max_live_instances.is_some())
+            })
     }
 
     fn unrouted_members(&self, options_negotiated: bool) -> bool {
@@ -2660,8 +2722,8 @@ fn resolve_one_at_occurrence(
         match (owner, own_subject.protocol.as_ref()) {
             (Some(owner), Some(selected)) if selected.protocol == owner.name => {
                 match selected.binding(package, &own_subject.memory) {
-                    Some(binding) => Some(binding),
-                    None => return invalid_value(index, name, "capacities"),
+                    Ok(binding) => Some(binding),
+                    Err(refusal) => return refusal.settled(index, name),
                 }
             }
             // FR-896-AC-10: the deadlock-freedom item declines without a subject.protocol.
@@ -2684,8 +2746,8 @@ fn resolve_one_at_occurrence(
     {
         match own_subject.protocol.as_ref() {
             Some(selected) => match selected.binding(package, &own_subject.memory) {
-                Some(binding) => Some(binding),
-                None => return invalid_value(index, name, "capacities"),
+                Ok(binding) => Some(binding),
+                Err(refusal) => return refusal.settled(index, name),
             },
             None => None,
         }
@@ -2825,7 +2887,7 @@ fn resolve_one_at_occurrence(
             || (!protocol_bound
                 && temporal
                     .limits
-                    .is_some_and(|limits| limits.sets_memory_limits()))
+                    .is_some_and(|limits| limits.sets_protocol_limits()))
             || !own_subject.same_model(subject)),
         subject: own_subject,
     }))
@@ -3294,8 +3356,9 @@ fn resolve_protocol_freedom(
     if selected.protocol != owner {
         return Some(unknown_claim(index, name));
     }
-    let Some(binding) = selected.binding(package, &own_subject.memory) else {
-        return Some(invalid_value(index, name, "capacities"));
+    let binding = match selected.binding(package, &own_subject.memory) {
+        Ok(binding) => binding,
+        Err(refusal) => return Some(refusal.settled(index, name)),
     };
     let Some(node) = checked.node() else {
         return Some(invalid_kind(index, Some(name), "inapplicable-kind"));
@@ -3360,7 +3423,8 @@ fn resolve_protocol_freedom(
         claim_name: name.to_owned(),
         candidates,
         subject: own_subject.clone(),
-        unrouted: selection.unrouted() || !own_subject.same_model(subject),
+        unrouted: selection.unrouted_routing_options(false, false)
+            || !own_subject.same_model(subject),
     })))
 }
 
@@ -3602,6 +3666,7 @@ fn temporal_settings(selection: &TemporalSelection) -> TemporalItem {
         item.max_clocks = limits.max_clocks;
         item.max_store_buffer = limits.max_store_buffer.map(NonZeroU64::get);
         item.max_messages = limits.max_messages.map(NonZeroU64::get);
+        item.max_live_instances = limits.max_live_instances.map(NonZeroU64::get);
         set(limits.max_witness_set, &mut item.limits.max_witness_set);
         set(
             limits.max_relation_tuples,
@@ -4012,7 +4077,7 @@ fn protocol_derived_items(
     let Some(binding) = subject
         .protocol
         .as_ref()
-        .and_then(|selected| selected.binding(package, &subject.memory))
+        .and_then(|selected| selected.binding(package, &subject.memory).ok())
     else {
         return Vec::new();
     };
