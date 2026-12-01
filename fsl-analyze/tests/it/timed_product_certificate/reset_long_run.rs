@@ -821,9 +821,7 @@ fn observed_reset_membership_excludes_an_unread_fully_reset_clock() {
     }
 }
 
-#[trace("FR-230-AC-73", "FR-204-AC-48", "FR-921-AC-30", "FSpec-FR-725-AC-12")]
-#[test]
-fn unrelated_receiver_paths_do_not_add_observed_carry_dependencies() {
+fn unrelated_receiver_carry_world() -> World {
     let mut package: Value = serde_json::from_slice(&timed_world::timers_document(
         1,
         &[
@@ -882,12 +880,18 @@ fn unrelated_receiver_paths_do_not_add_observed_carry_dependencies() {
         time invariant DownTime when {{ self.phase = 1 }} {{ self.y <= 1 ms }}\n{}", timed_world::DENSE, claims);
     let timer =
         json!({"record":{"type":timed_world::ident("Timer"),"fields":{"n":{"integer":"0"}}}});
-    let world = timed_world::world_holding(
+    timed_world::world_holding(
         &serde_json::to_vec(&package).unwrap(),
         PROFILES,
         &body,
         &json!({"ts":{"sequence":[timer.clone()]},"us":{"sequence":[timer]}}),
-    );
+    )
+}
+
+#[trace("FR-230-AC-73", "FR-204-AC-48", "FR-921-AC-30", "FSpec-FR-725-AC-12")]
+#[test]
+fn unrelated_receiver_paths_do_not_add_observed_carry_dependencies() {
+    let world = unrelated_receiver_carry_world();
     for (name, value) in [("Lower", ratio(1, 2)), ("Upper", ratio(3, 4))] {
         let record = settle(&world, name);
         assert_eq!(proved_value(&record), value, "{record:#?}");
@@ -906,6 +910,44 @@ fn unrelated_receiver_paths_do_not_add_observed_carry_dependencies() {
             );
         }
     }
+}
+
+#[trace("FR-230-AC-73")]
+#[test]
+fn exact_carry_membership_keeps_unrelated_receiver_fields_out() {
+    let world = unrelated_receiver_carry_world();
+    let system = world.system();
+    let subject = &world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("Lower")
+        .unwrap()
+        .subject;
+    let timed = fsl_eval::simulation::model::TimedSystem::for_subject(&system, subject).unwrap();
+    let ts = timed
+        .model()
+        .clocks()
+        .iter()
+        .position(|clock| clock.field().node == timed_world::ident("Call/ts"))
+        .unwrap();
+    let us = timed
+        .model()
+        .clocks()
+        .iter()
+        .position(|clock| clock.field().node == timed_world::ident("Call/us"))
+        .unwrap();
+    let mut seed = vec![false; timed.model().clocks().len()];
+    seed[ts] = true;
+    let mut conservative = seed.clone();
+    timed.raise_by_carries(&mut conservative);
+    assert!(
+        conservative[us],
+        "legacy cap propagation deliberately covers path-name coincidence"
+    );
+    let mut exact = seed;
+    timed.raise_by_carries(&mut exact);
+    assert!(!exact[us], "Other.us -> Other.ts is not Call.us -> Call.ts");
 }
 
 #[trace("FR-204-AC-48", "FR-921-AC-30", "FSpec-FR-725-AC-10")]
