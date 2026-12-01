@@ -94,7 +94,7 @@ use super::{CompileRefusal, DependencyInput, RequestClocks, SpineLimits};
 use crate::proof_result::SettlementBasis;
 use crate::result::SeparatingWitnessRecord;
 use crate::witness::derive_separating_witness;
-pub use fsl_eval::value::{
+pub use fsl_foundation::consequent::{
     ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentObservationLimits,
     ConsequentState,
 };
