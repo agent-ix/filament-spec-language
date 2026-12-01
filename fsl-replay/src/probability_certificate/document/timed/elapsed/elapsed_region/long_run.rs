@@ -2120,6 +2120,7 @@ mod tests {
         "FR-196-AC-30",
         "FR-924-AC-10",
         "FSpec-FR-725-AC-16",
+        "FSpec-FR-725-AC-18",
         "FSpec-FR-725-AC-19"
     )]
     #[test]
