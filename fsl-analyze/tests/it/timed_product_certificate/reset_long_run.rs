@@ -925,9 +925,11 @@ fn assert_general_lower_half(world: &World, name: &str, fixture: &str) {
         proof["objective"]["timed"]["projection"], "region-corner-envelope/v1",
         "{fixture}"
     );
+    let checked = super::general_source_oracles::general_check(world, name, &proof);
     assert!(
-        accepted(world, name, &proof),
-        "{fixture}: independent General acceptance"
+        matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
+        "{fixture}: independent General acceptance, got {:?}",
+        checked.as_ref().err()
     );
 
     // Supply a well-formed restricted-R candidate with this exact claim
@@ -941,9 +943,14 @@ fn assert_general_lower_half(world: &World, name: &str, fixture: &str) {
     );
     let reference = document(&settle(&reference, name));
     let cancel = Cancel::new();
+    let original = request(world, name);
+    let document_limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
+        &original.limits,
+        original.subject.simulation.meter,
+    );
     let mut restricted = fsl_replay::read_reset_long_run_probability_certificate(
         &serde_json::to_vec(&reference).unwrap(),
-        limits(),
+        document_limits,
         &cancel,
     )
     .expect("the reference has an honest restricted-R document");
@@ -963,12 +970,12 @@ fn assert_general_lower_half(world: &World, name: &str, fixture: &str) {
         restricted.projection = projection;
         let bytes = fsl_replay::write_reset_long_run_probability_certificate(
             &restricted,
-            limits(),
+            document_limits,
             &cancel,
         )
         .expect("a closed restricted-R candidate");
         let candidate = serde_json::from_slice(&bytes).expect("the native R writer emits JSON");
-        let checked = check(world, name, &candidate);
+        let checked = super::general_source_oracles::general_check(world, name, &candidate);
         assert!(
             matches!(checked.as_ref(), Err(ProbabilityDocumentError::Build(issue))
                 if matches!(issue.as_ref(), fsl_replay::ExactProbBuildIssue::RegionNotBuilt(
