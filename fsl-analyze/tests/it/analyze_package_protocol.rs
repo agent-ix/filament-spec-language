@@ -4161,6 +4161,73 @@ fn a_protocol_over_subject_validates_against_the_typed_value_schema() {
     }
 }
 
+/// FR-286-AC-41: every object reference a step of a protocol-analysis
+/// counterexample writes validates against FSpec's `TypedValue` reference arm,
+/// its identity the lowercase hexadecimal of the key.
+#[trace("TC-2066", "FR-286-AC-41")]
+#[test]
+fn every_reference_of_a_protocol_analysis_step_validates_against_the_typed_value_schema() {
+    fn references<'v>(value: &'v Value, found: &mut Vec<&'v Value>) {
+        match value {
+            Value::Object(members) => {
+                if members.get("type") == Some(&json!("reference")) {
+                    found.push(value);
+                }
+                members
+                    .values()
+                    .for_each(|member| references(member, found));
+            }
+            Value::Array(elements) => elements.iter().for_each(|member| references(member, found)),
+            _ => {}
+        }
+    }
+
+    let source = include_str!(
+        "../fixtures/hidden-choice-source/rules/protocols/handover-hidden-choice.fsl"
+    )
+    .replace(
+        "role Holder on L::Lock;",
+        "role Holder each L::Lock from locks max 18446744073709551615 lifetime workflow;",
+    );
+    let typed_value = crate::provider_schema_support::provider_definition("TypedValue");
+    let ws = Workspace::new("protocol-step-typed-reference");
+    ws.write(
+        "model.json",
+        include_bytes!("../fixtures/hidden-choice-source/model/lock.semantic-ir.json"),
+    );
+    ws.write(
+        "data.json",
+        include_bytes!("../fixtures/hidden-choice-source/data/lock-free.json"),
+    );
+    ws.write("program.fsl", source.as_bytes());
+    let mut request: Value = serde_json::from_slice(include_bytes!(
+        "../fixtures/hidden-choice-source/requests/protocols/protocol-unrealizable.json"
+    ))
+    .unwrap();
+    request["request"]["models"][0]["source"]["file"] = json!("model.json");
+    request["request"]["program"]["source"]["file"] = json!("program.fsl");
+    request["request"]["documents"][0]["file"] = json!("data.json");
+    request["request"]["items"][0]["temporal"]["subject"]["protocol"]["roles"]["Holder"] =
+        json!({"type": "model-binding", "selection": "example/lock"});
+    let path = ws.write("request.json", request.to_string().as_bytes());
+    let run = analyze(&path);
+    let document = run.document();
+    assert_eq!(run.exit, 10, "{document}");
+    let body = &document["items"][0]["counterexample"];
+    let mut found = Vec::new();
+    for pointer in ["/history_a/steps", "/history_b/steps"] {
+        references(body.pointer(pointer).expect("a play"), &mut found);
+    }
+    assert!(!found.is_empty(), "a step names an object: {body}");
+    for reference in found {
+        crate::provider_schema_support::assert_valid(
+            &typed_value,
+            reference,
+            "a protocol-analysis step reference",
+        );
+    }
+}
+
 /// FR-125 "Instancing": on the source and the package constructor, a
 /// replicated role over `M::Base` spawns objects of the admitted type `Cell`.
 #[trace("TC-520")]
