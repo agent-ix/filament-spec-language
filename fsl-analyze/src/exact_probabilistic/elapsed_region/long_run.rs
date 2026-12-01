@@ -11,6 +11,7 @@ use fsl_replay::{
     GeneralLongRunControl, ProbabilityDocumentError, ProbabilityDocumentLimit,
     ProbabilityKeyAdmission,
 };
+use ix_trace_rs::implements;
 
 use crate::zone_check::{Bound, Dbm};
 
@@ -23,6 +24,7 @@ pub(super) struct LawCell {
 /// Close only an already nonempty strict source cell. The caller derives all
 /// original guards, proposal windows and complete draw/post law before this
 /// operation; neither the closure nor its corner establishes those premises.
+#[implements("FR-196-AC-29", "FR-203-AC-29", "FR-204-AC-45")]
 pub(super) fn close_law_cell(
     original: &Dbm,
     fire: GeneralLongRunControl,
@@ -91,6 +93,7 @@ pub(super) fn close_law_cell(
     }))
 }
 
+#[implements("FR-196-AC-29", "FR-204-AC-45")]
 fn check_scalar(actual: u64, bound: u64) -> Result<(), ProbabilityDocumentError> {
     if actual > bound {
         Err(ProbabilityDocumentError::Limit {
