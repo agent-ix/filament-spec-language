@@ -54,6 +54,13 @@ enum Clock {
     },
 }
 
+/// The authored clause and target premise of a public plan-root request.
+#[derive(Clone, Copy)]
+struct MonitorPlanSupply {
+    clause: &'static str,
+    target: fn() -> MonitorTarget,
+}
+
 /// What a case's or probe's request supplies beyond its source and domain
 /// packages.
 #[derive(Clone, Copy)]
@@ -65,7 +72,7 @@ struct Supplies {
     /// Extension definitions: the identity the source selects and its document.
     extensions: &'static [(&'static str, &'static [u8])],
     /// A public monitor-plan handoff: the authored clause and target premise.
-    monitor_plan: Option<(&'static str, fn() -> MonitorTarget)>,
+    monitor_plan: Option<MonitorPlanSupply>,
 }
 
 impl Supplies {
@@ -401,7 +408,10 @@ source_cases! {
         source: include_str!("../../cases/catalog-source/monitor-plan.native"),
         documents: &[include_bytes!("../../cases/catalog-source/monitor-plan-domain.native")],
         supplies: Supplies {
-            monitor_plan: Some(("C", monitor_plan_target)),
+            monitor_plan: Some(MonitorPlanSupply {
+                clause: "C",
+                target: monitor_plan_target,
+            }),
             ..Supplies::NOTHING
         },
         operations: &[],
@@ -648,7 +658,7 @@ fn try_compile_supplied_inspecting(
     supplies: Supplies,
     inspect: impl FnOnce(&CheckedPackageV2, &[u8]) -> Result<Value, Refusal>,
 ) -> Result<Value, Refusal> {
-    if let Some((clause, target)) = supplies.monitor_plan {
+    if let Some(plan) = supplies.monitor_plan {
         if !supplies.clocks.is_empty()
             || !supplies.libraries.is_empty()
             || !supplies.extensions.is_empty()
@@ -658,7 +668,7 @@ fn try_compile_supplied_inspecting(
                 "the public plan-root request takes model packages and a target",
             ));
         }
-        return try_compile_plan_root(name, source, inputs, clause, &target(), inspect);
+        return try_compile_plan_root(name, source, inputs, plan.clause, &(plan.target)(), inspect);
     }
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
