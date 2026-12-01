@@ -303,6 +303,15 @@ mod tests {
         assert_eq!(native.amount, 3);
         assert_eq!(native_locus, super::native_locus(locus));
         assert_eq!(budget.consumed(), (3, 0));
+        let repeated = budget
+            .charge(NativeJoinChargeKind::Storage, 1, SourceUseLocus::Root(9))
+            .unwrap_err();
+        assert_eq!(repeated.native_use_charge(), Some((native, native_locus)));
+        let repeated_limit = repeated.limit().unwrap();
+        assert_eq!(repeated_limit.setting(), limit.setting());
+        assert_eq!(repeated_limit.configured_bound(), limit.configured_bound());
+        assert_eq!(repeated_limit.actual(), limit.actual());
+        assert_eq!(budget.consumed(), (3, 0));
         cancel.cancel(filament_exact::CancelCause::Deadline);
         assert!(matches!(
             budget.charge(NativeJoinChargeKind::Storage, 1, locus),

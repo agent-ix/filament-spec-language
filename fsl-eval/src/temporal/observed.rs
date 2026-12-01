@@ -1989,6 +1989,12 @@ pub enum PackagePositions<'a> {
 /// carries, read at the positions of an observed trace through the package's
 /// own evaluator.
 #[derive(Clone, Copy)]
+struct PackageClause<'a> {
+    clause: &'a filament_checked::model::temporal::CheckedTemporalClause,
+    key: &'a filament_exact::NodeKey,
+}
+
+#[derive(Clone, Copy)]
 struct PackageUseContext<'a> {
     claim: &'a filament_semantic_value::provenance::OccurrenceKey,
     budget: &'a std::sync::Mutex<fsl_package::NativeJoinBudget>,
@@ -2115,7 +2121,7 @@ impl TemporalLetters for PackageLetters<'_> {
                 Err(crate::value::TemporalUseFailure::Use(failure)) => {
                     self.stopped = Some(HoldsStop::UseAt {
                         failure,
-                        slot: consuming_slot.clone(),
+                        slot: consuming_slot,
                     });
                     return Err(LetterStop::Fault(InternalFault::new(
                         "temporal.observed",
@@ -2172,7 +2178,7 @@ impl TemporalLetters for PackageLetters<'_> {
                 Err(crate::value::TemporalUseFailure::Use(failure)) => {
                     self.stopped = Some(HoldsStop::UseAt {
                         failure,
-                        slot: consuming_slot.clone(),
+                        slot: consuming_slot,
                     });
                     return Err(LetterStop::Fault(InternalFault::new(
                         "temporal.observed",
@@ -2244,7 +2250,7 @@ impl TemporalLetters for PackageLetters<'_> {
                     Err(crate::value::TemporalUseFailure::Use(failure)) => {
                         self.stopped = Some(HoldsStop::UseAt {
                             failure,
-                            slot: consuming_slot.clone(),
+                            slot: consuming_slot,
                         });
                         return Err(LetterStop::Fault(InternalFault::new(
                             "temporal.observed",
@@ -2346,7 +2352,13 @@ pub fn evaluate_package_finite_window(
     meter: &mut Meter,
 ) -> ObservedWindowRun {
     evaluate_package_finite_window_with_context(
-        evaluator, clause, key, positions, trace, valuations, meter, None,
+        evaluator,
+        PackageClause { clause, key },
+        positions,
+        trace,
+        valuations,
+        meter,
+        None,
     )
 }
 
@@ -2366,8 +2378,7 @@ pub fn evaluate_package_finite_window_for_use(
 ) -> ObservedWindowRun {
     evaluate_package_finite_window_with_context(
         evaluator,
-        clause,
-        key,
+        PackageClause { clause, key },
         positions,
         trace,
         valuations,
@@ -2381,14 +2392,14 @@ pub fn evaluate_package_finite_window_for_use(
 
 fn evaluate_package_finite_window_with_context(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
-    clause: &filament_checked::model::temporal::CheckedTemporalClause,
-    key: &filament_exact::NodeKey,
+    subject: PackageClause<'_>,
     positions: PackagePositions<'_>,
     trace: &TimestampedTrace,
     valuations: WindowValuations<'_>,
     meter: &mut Meter,
     context: Option<PackageUseContext<'_>>,
 ) -> ObservedWindowRun {
+    let PackageClause { clause, key } = subject;
     let mut letters = PackageWindowLetters {
         inner: PackageLetters {
             context,
@@ -2622,8 +2633,7 @@ fn evaluate_package_positions_with_context(
 ) -> ObservedRun {
     package_positions_run(
         evaluator,
-        clause,
-        key,
+        PackageClause { clause, key },
         PackagePositions::Samples(samples),
         trace,
         false,
@@ -2684,20 +2694,26 @@ fn evaluate_package_positions_decisive_with_context(
     context: Option<PackageUseContext<'_>>,
 ) -> ObservedRun {
     package_positions_run(
-        evaluator, clause, key, positions, trace, true, meter, context,
+        evaluator,
+        PackageClause { clause, key },
+        positions,
+        trace,
+        true,
+        meter,
+        context,
     )
 }
 
 fn package_positions_run(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
-    clause: &filament_checked::model::temporal::CheckedTemporalClause,
-    key: &filament_exact::NodeKey,
+    subject: PackageClause<'_>,
     positions: PackagePositions<'_>,
     trace: TemporalTrace,
     seek: bool,
     meter: &mut Meter,
     context: Option<PackageUseContext<'_>>,
 ) -> ObservedRun {
+    let PackageClause { clause, key } = subject;
     let mut letters = PackageLetters {
         context,
         evaluator,

@@ -970,8 +970,7 @@ pub(crate) fn evaluate_model_holds_at_claim(
             return Err(CallFailure::Fault(InternalFault::new(
                 "FR-125",
                 "absent-model-over-is-reference",
-            ))
-            .into());
+            )));
         };
         machine = machine.with_absent_key(0, population.to_owned(), key.clone());
         if clause.clause().trigger().is_some() {
@@ -1088,8 +1087,7 @@ pub(crate) fn evaluate_model_guard_at_claim(
             return Err(CallFailure::Fault(InternalFault::new(
                 "FR-125",
                 "absent-model-over-is-reference",
-            ))
-            .into());
+            )));
         };
         for slot in [0, 1] {
             machine = machine.with_absent_key(slot, population.to_owned(), key.clone());
