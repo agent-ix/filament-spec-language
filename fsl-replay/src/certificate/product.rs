@@ -1260,9 +1260,52 @@ pub fn product_certificate(
     })
 }
 
+#[cfg(test)]
+mod components_tests;
+
+/// What the fairness analysis found for a component, with the analyses of
+/// its refinement.
+enum Shape<'a, A> {
+    Trivial,
+    MissingAcceptance(usize),
+    UnfairWeak(usize),
+    Strong(&'a [usize], &'a [A]),
+    Visibility(&'a [usize], &'a [A]),
+    Fair,
+}
+
+/// A fairness analysis of one component: its states, the edge identities
+/// removed above it, and what was found.
+trait Refined: Sized {
+    fn vertices(&self) -> &[fsl_eval::fairness::Vertex];
+    fn removed(&self) -> &BTreeSet<Identity>;
+    fn outcome(&self) -> Shape<'_, Self>;
+}
+
+impl Refined for Analysis {
+    fn vertices(&self) -> &[fsl_eval::fairness::Vertex] {
+        Analysis::vertices(self)
+    }
+
+    fn removed(&self) -> &BTreeSet<Identity> {
+        Analysis::removed(self)
+    }
+
+    fn outcome(&self) -> Shape<'_, Self> {
+        match Analysis::outcome(self) {
+            Outcome::Trivial => Shape::Trivial,
+            Outcome::MissingAcceptance { set } => Shape::MissingAcceptance(*set),
+            Outcome::UnfairWeak { constraint } => Shape::UnfairWeak(*constraint),
+            Outcome::UnfairStrong { constraints, sub } => Shape::Strong(constraints, sub),
+            Outcome::UnfairVisibility { constraints, sub } => Shape::Visibility(constraints, sub),
+            Outcome::Fair => Shape::Fair,
+        }
+    }
+}
+
 /// The components of one list of analyses, in the order their edges allow.
-struct Pass<'a> {
-    analyses: &'a [Analysis],
+struct Pass<'a, A> {
+    analyses: &'a [A],
     owner: BTreeMap<fsl_eval::fairness::Vertex, usize>,
     listed: BTreeSet<usize>,
     components: Vec<Component<ProductStateKey>>,
@@ -1277,8 +1320,8 @@ enum Nested {
     Visibility,
 }
 
-impl<'a> Pass<'a> {
-    fn new(analyses: &'a [Analysis]) -> Self {
+impl<'a, A: Refined> Pass<'a, A> {
+    fn new(analyses: &'a [A]) -> Self {
         let mut owner = BTreeMap::new();
         for (index, analysis) in analyses.iter().enumerate() {
             for vertex in analysis.vertices() {
@@ -1343,9 +1386,9 @@ impl<'a> Pass<'a> {
 /// explicit stack of passes so the nesting of the analyses never nests the
 /// native stack (FR-356-AC-5).
 #[implements("FR-356-AC-5")]
-fn components_of(
+fn components_of<A: Refined>(
     graph: &Graph,
-    analyses: &[Analysis],
+    analyses: &[A],
     keys: &[ProductStateKey],
 ) -> Result<Vec<Component<ProductStateKey>>, ProductClosureRefusal> {
     let mut stack = vec![Pass::new(analyses)];
@@ -1376,21 +1419,18 @@ fn components_of(
         let index = |value| {
             u32::try_from(value).map_err(|_| ProductClosureRefusal::Recompute("component-index"))
         };
+        let (nested, constraints, sub) = match analysis.outcome() {
+            Shape::Strong(constraints, sub) => (Nested::Strong, constraints, sub),
+            Shape::Visibility(constraints, sub) => (Nested::Visibility, constraints, sub),
+            _ => (Nested::Strong, &[][..], &[][..]),
+        };
         let witness = match analysis.outcome() {
-            Outcome::Trivial => ComponentWitness::Trivial,
-            Outcome::MissingAcceptance { set } => {
-                ComponentWitness::MissingAcceptance { set: index(*set)? }
-            }
-            Outcome::UnfairWeak { constraint } => ComponentWitness::UnfairWeak {
-                constraint: index(*constraint)?,
+            Shape::Trivial => ComponentWitness::Trivial,
+            Shape::MissingAcceptance(set) => ComponentWitness::MissingAcceptance { set: index(set)? },
+            Shape::UnfairWeak(constraint) => ComponentWitness::UnfairWeak {
+                constraint: index(constraint)?,
             },
-            Outcome::UnfairStrong { constraints, sub }
-            | Outcome::UnfairVisibility { constraints, sub } => {
-                let nested = if matches!(analysis.outcome(), Outcome::UnfairStrong { .. }) {
-                    Nested::Strong
-                } else {
-                    Nested::Visibility
-                };
+            Shape::Strong(..) | Shape::Visibility(..) => {
                 let constraints = constraints
                     .iter()
                     .map(|value| index(*value))
@@ -1399,7 +1439,7 @@ fn components_of(
                 stack.push(Pass::new(sub));
                 continue;
             }
-            Outcome::Fair => {
+            Shape::Fair => {
                 return Err(ProductClosureRefusal::Recompute("fair-accepting-component"));
             }
         };

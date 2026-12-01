@@ -757,3 +757,27 @@ fn a_deep_run_of_diagonals_walks_on_a_small_stack() {
         .expect("the walk does not overflow the stack");
     assert_eq!(deep, expected);
 }
+
+/// Choosing the classes of 120 clocks, one level per clock, walks on a
+/// 32 KiB stack (FR-356-AC-5).
+#[trace("FR-356-AC-5", "TC-902")]
+#[test]
+fn a_walk_over_many_clocks_runs_on_a_small_stack() {
+    let flow = std::thread::Builder::new()
+        .stack_size(32 * 1024)
+        .spawn(|| {
+            let clocks = 120;
+            Zone::<Integer>::universe(clocks + 1)
+                .walk_regions(
+                    &ceilings(&vec![1; clocks]),
+                    &[],
+                    &mut || true,
+                    &mut |_| Ok(false),
+                )
+                .expect("the walk completes")
+        })
+        .expect("the thread starts")
+        .join()
+        .expect("the walk does not overflow the stack");
+    assert!(matches!(flow, super::Flow::Stop));
+}

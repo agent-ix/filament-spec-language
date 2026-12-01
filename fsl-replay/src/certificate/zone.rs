@@ -1249,6 +1249,37 @@ enum Narrow<W: Exact> {
     Cut(Cut<W>),
 }
 
+/// A level of the walk over the classes of the clocks: the clock it chooses,
+/// the cut so far and the places of the earlier clocks.
+struct ClockLevel<W: Exact> {
+    clock: usize,
+    cut: Cut<W>,
+    places: Vec<Place<W>>,
+    ceiling: W,
+    highest: Option<W>,
+    k: W,
+    step: ClockStep,
+}
+
+/// Which class of a clock a level tries next.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClockStep {
+    /// The clock at exactly `k`.
+    Whole,
+    /// Above the ceiling, else strictly between `k` and `k + 1`.
+    Next,
+    /// Move on to `k + 1`.
+    Advance,
+    /// The saturated class is the last; its result is the level's.
+    Finish,
+}
+
+/// A level just opened, or the walk's result when no clock is left to choose.
+enum Opened<W: Exact> {
+    Done(Flow),
+    Level(ClockLevel<W>),
+}
+
 /// The depth-first walk of the refined regions a zone meets: each clock's
 /// class, then the fractional order of the open clocks, then each diagonal's
 /// truth.
@@ -1275,34 +1306,16 @@ impl<W: Exact> Walker<'_, W> {
         })
     }
 
-    /// Continue into the clock classes from one class of `clock`.
-    fn class(
-        &mut self,
-        clock: usize,
-        narrowed: Narrow<W>,
-        places: &[Place<W>],
-        place: Place<W>,
-    ) -> Result<Flow, ZoneError> {
-        match narrowed {
-            Narrow::Empty => Ok(Flow::Continue),
-            Narrow::Spent => Ok(Flow::Exhausted),
-            Narrow::Cut(cut) => {
-                let mut places = places.to_vec();
-                places.push(place);
-                self.clock(clock + 1, cut, places)
-            }
-        }
-    }
-
-    /// Choose the class of `clock` and each later clock.
-    fn clock(
+    /// Open the level of `clock`: the walk's result at once when every clock
+    /// is chosen, or the level's frame.
+    fn open_clock(
         &mut self,
         clock: usize,
         cut: Cut<W>,
         places: Vec<Place<W>>,
-    ) -> Result<Flow, ZoneError> {
+    ) -> Result<Opened<W>, ZoneError> {
         if clock == self.dim {
-            return self.fractions(&places, cut);
+            return self.fractions(&places, cut).map(Opened::Done);
         }
         let ceiling = self.ceilings[clock - 1].clone();
         let meet = &cut.1;
@@ -1311,33 +1324,100 @@ impl<W: Exact> Walker<'_, W> {
             _ => W::of(0),
         };
         let highest = meet.bound(clock, 0)?.map(|(c, _)| c);
-        let mut k = if lowest < ceiling {
+        let k = if lowest < ceiling {
             lowest
         } else {
             ceiling.clone()
         };
+        Ok(Opened::Level(ClockLevel {
+            clock,
+            cut,
+            places,
+            ceiling,
+            highest,
+            k,
+            step: ClockStep::Whole,
+        }))
+    }
+
+    /// Choose the class of `clock` and each later clock, depth first on a
+    /// heap stack (FR-356-AC-5).
+    #[implements("FR-356-AC-5")]
+    fn clock(
+        &mut self,
+        clock: usize,
+        cut: Cut<W>,
+        places: Vec<Place<W>>,
+    ) -> Result<Flow, ZoneError> {
+        let mut stack: Vec<ClockLevel<W>> = Vec::new();
+        let mut result = match self.open_clock(clock, cut, places)? {
+            Opened::Done(flow) => Some(flow),
+            Opened::Level(level) => {
+                stack.push(level);
+                None
+            }
+        };
         loop {
-            let minus = k.negated();
-            let whole = self.narrow(&cut, &[(clock, 0, &k, false), (0, clock, &minus, false)])?;
-            match self.class(clock, whole, &places, Place::Whole)? {
-                Flow::Continue => {}
-                stopped => return Ok(stopped),
+            if let Some(flow) = result.take() {
+                let Some(level) = stack.last_mut() else {
+                    return Ok(flow);
+                };
+                if level.step == ClockStep::Finish || !matches!(flow, Flow::Continue) {
+                    stack.pop();
+                    result = Some(flow);
+                    continue;
+                }
             }
-            if k >= ceiling {
-                let below = ceiling.negated();
-                let above = self.narrow(&cut, &[(0, clock, &below, true)])?;
-                return self.class(clock, above, &places, Place::Saturated);
-            }
-            let upper = k.plus(&W::of(1));
-            let open = self.narrow(&cut, &[(0, clock, &minus, true), (clock, 0, &upper, true)])?;
-            match self.class(clock, open, &places, Place::Open(k.clone()))? {
-                Flow::Continue => {}
-                stopped => return Ok(stopped),
-            }
-            if highest.as_ref().is_some_and(|u| k >= *u) {
+            let Some(level) = stack.last_mut() else {
                 return Ok(Flow::Continue);
+            };
+            let clock = level.clock;
+            let minus = level.k.negated();
+            let (narrowed, place) = match level.step {
+                ClockStep::Whole => {
+                    level.step = ClockStep::Next;
+                    let bounds = [(clock, 0, &level.k, false), (0, clock, &minus, false)];
+                    (self.narrow(&level.cut, &bounds)?, Place::Whole)
+                }
+                ClockStep::Next if level.k >= level.ceiling => {
+                    level.step = ClockStep::Finish;
+                    let below = level.ceiling.negated();
+                    let bounds = [(0, clock, &below, true)];
+                    (self.narrow(&level.cut, &bounds)?, Place::Saturated)
+                }
+                ClockStep::Next => {
+                    level.step = ClockStep::Advance;
+                    let upper = level.k.plus(&W::of(1));
+                    let bounds = [(0, clock, &minus, true), (clock, 0, &upper, true)];
+                    (
+                        self.narrow(&level.cut, &bounds)?,
+                        Place::Open(level.k.clone()),
+                    )
+                }
+                ClockStep::Advance => {
+                    if level.highest.as_ref().is_some_and(|u| level.k >= *u) {
+                        stack.pop();
+                        result = Some(Flow::Continue);
+                    } else {
+                        level.k = level.k.plus(&W::of(1));
+                        level.step = ClockStep::Whole;
+                    }
+                    continue;
+                }
+                ClockStep::Finish => unreachable!("a finished level is popped with its result"),
+            };
+            match narrowed {
+                Narrow::Empty => result = Some(Flow::Continue),
+                Narrow::Spent => result = Some(Flow::Exhausted),
+                Narrow::Cut(cut) => {
+                    let mut places = level.places.clone();
+                    places.push(place);
+                    match self.open_clock(clock + 1, cut, places)? {
+                        Opened::Done(flow) => result = Some(flow),
+                        Opened::Level(next) => stack.push(next),
+                    }
+                }
             }
-            k = upper;
         }
     }
 
