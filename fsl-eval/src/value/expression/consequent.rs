@@ -271,6 +271,7 @@ impl ConsequentObservation {
         Ok(copied)
     }
 
+    #[implements("FR-107-AC-23")]
     fn copy_occurrence(
         &mut self,
         (node, origin): OccurrenceParts<'_>,
@@ -285,6 +286,7 @@ impl ConsequentObservation {
     }
 
     /// Admit both document labels before fallibly copying either one.
+    #[implements("FR-107-AC-23")]
     pub fn copy_region(
         &mut self,
         region: SourceRegionRef<'_>,

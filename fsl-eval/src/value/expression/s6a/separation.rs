@@ -465,6 +465,7 @@ pub(crate) fn occurrence_at(
         .map(|(key, origin)| OccurrenceKey::new(key.clone(), origin.clone()))
 }
 
+#[implements("FR-107-AC-23")]
 pub(crate) fn occurrence_at_ref<'a>(
     graph: &'a CheckedGraph,
     location: &Location,

@@ -62,6 +62,7 @@ impl<'arena> NodeSource<'arena> for ReaderNode<'arena> {
         self.projection.occurrence(self.index).cloned()
     }
 
+    #[implements("FR-107-AC-23")]
     fn occurrence_ref(self) -> Option<&'arena OccurrenceKey> {
         self.projection.occurrence(self.index)
     }

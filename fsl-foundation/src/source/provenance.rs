@@ -23,6 +23,7 @@ use alloc::collections::BTreeMap;
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::fmt;
 use hashbrown::HashMap;
+use ix_trace_rs::implements;
 
 use filament_exact::{Location, NodeKey, Origin};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -135,6 +136,7 @@ pub struct SourceRegionRef<'a> {
 
 impl<'a> SourceRegionRef<'a> {
     /// Borrow the region, refusing reversed offsets without copying labels.
+    #[implements("FR-107-AC-23")]
     pub fn new(source: &'a RawSourceRef, start: u64, end: u64) -> Option<Self> {
         (end >= start).then_some(Self { source, start, end })
     }
@@ -155,6 +157,7 @@ impl<'a> SourceRegionRef<'a> {
     }
 
     /// Copy the labels for existing callers that request an owned region.
+    #[implements("FR-001-AC-9")]
     pub fn to_owned_region(self) -> SourceRegion {
         SourceRegion {
             source: self.source.clone(),

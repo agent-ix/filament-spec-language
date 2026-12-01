@@ -112,6 +112,7 @@ impl<'a> NodeSource<'a> for CheckedNode<'a> {
         None
     }
 
+    #[implements("FR-107-AC-23")]
     fn occurrence_ref(self) -> Option<&'a OccurrenceKey> {
         None
     }

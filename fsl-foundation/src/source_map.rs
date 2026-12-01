@@ -3,6 +3,7 @@
 use crate::source::provenance::{SourceRegion, SourceRegionRef};
 use crate::source::{LocatedSpan, Source, SourceIdentity, Span};
 use alloc::{boxed::Box, string::String, vec, vec::Vec};
+use ix_trace_rs::implements;
 
 /// The one language tag a mapped (I3 extracted) body may declare, decoded
 /// once from the caller's fence tag (ADR-012 section 9 source-lexing edge).
@@ -283,12 +284,14 @@ impl SourceMap {
     /// region. This has the same result as filtering [`Self::map_regions`]
     /// to exactly one region, without materializing every region for a
     /// discontiguous span.
+    #[implements("NFR-141-AC-19")]
     pub fn map_region(&self, source: &Source, span: Span) -> Option<SourceRegion> {
         self.map_region_ref(source, span)
             .map(SourceRegionRef::to_owned_region)
     }
 
     /// The same contiguous mapping, borrowing its original document labels.
+    #[implements("FR-107-AC-23", "NFR-141-AC-19")]
     pub fn map_region_ref(&self, source: &Source, span: Span) -> Option<SourceRegionRef<'_>> {
         if !self.matches_body(source) || self.body.slice(span).is_none() {
             return None;

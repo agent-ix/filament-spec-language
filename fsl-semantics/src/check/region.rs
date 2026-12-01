@@ -153,6 +153,7 @@ fn resolve<'s, 'd>(
     region_ref(source, embedding, span)
 }
 
+#[implements("FR-107-AC-23")]
 fn state_clause_source(
     owners: &BTreeMap<String, RawSourceRef>,
     index: usize,
@@ -182,6 +183,7 @@ pub(super) fn region(
     region_ref(source, embedding, span).map(SourceRegionRef::to_owned_region)
 }
 
+#[implements("FR-107-AC-23", "FR-096-AC-1")]
 fn region_ref<'a>(
     source: &'a RawSourceRef,
     embedding: Option<&'a SourceMap>,
@@ -576,6 +578,7 @@ impl FslCheckedGraph {
 
     /// The own declaration span of a function parameter occurrence. Reads
     /// of the same keyed parameter in a body have their expression locations.
+    #[implements("FR-107-AC-23")]
     pub fn parameter_span(
         &self,
         node: filament_exact::NodeKey,
@@ -608,6 +611,7 @@ impl FslCheckedGraph {
     }
 
     #[ix_trace_rs::string_edge]
+    #[implements("FR-107-AC-23", "FR-569-AC-6")]
     fn clause_declaration_region_ref<'a>(
         &'a self,
         node: &filament_exact::NodeKey,
@@ -631,6 +635,7 @@ impl FslCheckedGraph {
             .map(SourceRegionRef::to_owned_region)
     }
 
+    #[implements("FR-107-AC-23", "FR-096-AC-1")]
     fn function_region_ref(&self, index: usize, span: Span) -> Option<SourceRegionRef<'_>> {
         let source = self.function_sources.get(index).unwrap_or(&self.source);
         let embedding = (source == &self.source)
@@ -651,6 +656,7 @@ impl FslCheckedGraph {
     }
 
     /// Resolve one exact occurrence without allocating copies of source labels.
+    #[implements("FR-107-AC-23", "FR-109-AC-17")]
     pub fn occurrence_region_ref(
         &self,
         node: &filament_exact::NodeKey,
@@ -682,6 +688,7 @@ impl FslCheckedGraph {
             .map(SourceRegionRef::to_owned_region)
     }
 
+    #[implements("FR-107-AC-23", "FR-096-AC-1")]
     fn region_ref(&self, location: &Location) -> Option<SourceRegionRef<'_>> {
         resolve(
             |spans, location| at(None, spans, location),
