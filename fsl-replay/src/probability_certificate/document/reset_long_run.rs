@@ -1452,6 +1452,7 @@ fn key(
 
 /// Original constraint intake shared by the checker's clock projections.
 /// General adds its claim atoms before deriving its full LCD and clock facts.
+#[implements("FR-921-AC-29", "FR-921-AC-30", "FR-921-AC-33", "FSpec-FR-725-AC-19")]
 pub(super) fn source_constraints_with_budget<'m>(
     timed: &'m TimedSystem<'_, '_>,
     limits: ProbabilityDocumentLimits,
@@ -1481,6 +1482,8 @@ pub(super) struct SourceClockFacts {
 /// Encode a compared bound b as b+1 and an unread field as zero. Backward
 /// maximum closure then proves both the comparison cap and exact observed
 /// membership, including bound zero and original clock-selector domains.
+#[implements("FR-921-AC-29", "FR-921-AC-30", "FR-921-AC-33", "FR-922-AC-8")]
+#[implements("FSpec-FR-725-AC-10", "FSpec-FR-725-AC-12", "FSpec-FR-725-AC-19")]
 pub(super) fn source_clock_facts_with_budget(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,

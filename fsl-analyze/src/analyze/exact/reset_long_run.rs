@@ -377,6 +377,7 @@ pub(super) fn bindings(
 /// with positive probability; only a walk without one needs the general
 /// route.
 #[implements("FR-204-AC-45", "FSpec-FR-411-AC-12")]
+#[implements("FR-921-AC-33")]
 pub(super) fn outside_stage(
     request: ProductRequest<'_>,
     cancel: &Cancel,

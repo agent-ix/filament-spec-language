@@ -296,6 +296,7 @@ impl Frame {
 
     /// The source owns both the place identities and the live reindex map.
     /// All old-coordinate selections are completed before reset overrides.
+    #[implements("FR-921-AC-33", "FR-922-AC-14", "FR-196-AC-28", "FSpec-FR-725-AC-19")]
     fn post(
         &self,
         timed: &TimedSystem<'_, '_>,
@@ -309,6 +310,7 @@ impl Frame {
 
     /// The original due set is still being processed. An authored post maps
     /// model coordinates simultaneously while carrying COMMIT unchanged.
+    #[implements("FR-921-AC-33", "FR-922-AC-14", "FR-196-AC-28")]
     fn post_committed(
         &self,
         timed: &TimedSystem<'_, '_>,
@@ -320,6 +322,7 @@ impl Frame {
         self.post_image(timed, step, caps, scale, true, budget)
     }
 
+    #[implements("FR-921-AC-33", "FR-922-AC-14", "FR-196-AC-28", "FSpec-FR-725-AC-19")]
     fn post_image(
         &self,
         timed: &TimedSystem<'_, '_>,
@@ -1404,6 +1407,13 @@ fn enumerate_every_free(
     enumerate_every(timed_system, claim, scale, caps, budget)
 }
 
+#[implements(
+    "FR-921-AC-33",
+    "FR-196-AC-28",
+    "FR-196-AC-30",
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-18"
+)]
 fn enumerate_every(
     timed_system: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,

@@ -611,6 +611,12 @@ pub(super) fn dispatch(
     Ok(())
 }
 
+#[implements(
+    "FR-921-AC-33",
+    "FR-196-AC-28",
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-18"
+)]
 pub(super) fn tied(
     graph: &mut SourceGraph,
     key: &ProbabilityProductKey,
