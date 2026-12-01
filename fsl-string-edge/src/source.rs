@@ -342,16 +342,22 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
 
-    /// FR-356-AC-10: a 2,000-level directory chain holding one `.rs` file,
+    /// The deepest `a/…/a/leaf.rs` chain whose path stays under Linux's
+    /// 4,096-byte `PATH_MAX` (terminating NUL included) below a temporary
+    /// directory of up to 1,000 bytes: two bytes per `/a` level.
+    const DIRECTORY_LEVELS: usize = (4_096 - 1 - 1_000 - "/leaf.rs".len()) / 2;
+
+    /// FR-356-AC-10: a 1,543-level directory chain holding one `.rs` file,
     /// with a dangling link beside it, is walked on a 64 KiB stack.
     #[trace("TC-3246", "FR-356-AC-10")]
     #[test]
-    fn a_2000_level_directory_chain_walks_on_a_64_kib_stack() {
+    fn a_1543_level_directory_chain_walks_on_a_64_kib_stack() {
+        assert_eq!(DIRECTORY_LEVELS, 1_543);
         let temp = tempfile::tempdir().expect("a temporary directory");
         let base = fs::canonicalize(temp.path()).expect("the base resolves");
         let mut leaf = base.clone();
-        let mut name = vec!["a"; 2_000];
-        for _ in 0..2_000 {
+        let mut name = vec!["a"; DIRECTORY_LEVELS];
+        for _ in 0..DIRECTORY_LEVELS {
             leaf.push("a");
         }
         fs::create_dir_all(&leaf).expect("create the directory chain");
