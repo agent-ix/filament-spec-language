@@ -332,8 +332,10 @@ impl<'a> ModelSystem<'a> {
     /// FSpec FR-485 "State record": the populations the item whose claim is
     /// `claim` reads, the populations its requirement record references (a
     /// clause, bound frame or step relation ranging over them by a
-    /// quantifier, `allInstances` or `reaches`). Empty where the system holds
-    /// no source package to read the record from.
+    /// quantifier, `allInstances` or `reaches`). Where the system holds no
+    /// source package, or the claim no record, to read them from, every
+    /// population the system holds: an unknown read set is never taken to
+    /// read less than it may.
     ///
     /// # Errors
     ///
@@ -345,10 +347,10 @@ impl<'a> ModelSystem<'a> {
         claim: &filament_semantic_value::provenance::OccurrenceKey,
     ) -> Result<Vec<DeclarationKey>, ContractStateError> {
         let Some(package) = self.input.source else {
-            return Ok(Vec::new());
+            return Ok(self.held_populations());
         };
         match package.graph().item_elements(claim) {
-            None => Ok(Vec::new()),
+            None => Ok(self.held_populations()),
             Some(Err(_)) => Err(ContractStateError::Unspelled),
             Some(Ok(elements)) => Ok(elements
                 .into_iter()
@@ -371,7 +373,7 @@ impl<'a> ModelSystem<'a> {
         clause: &filament_exact::NodeKey,
     ) -> Result<Vec<DeclarationKey>, ContractStateError> {
         let Some(package) = self.input.source else {
-            return Ok(Vec::new());
+            return Ok(self.held_populations());
         };
         let claim = package
             .graph()
@@ -386,8 +388,16 @@ impl<'a> ModelSystem<'a> {
             });
         match claim {
             Some(claim) => self.contract_item_reads(&claim),
-            None => Ok(Vec::new()),
+            None => Ok(self.held_populations()),
         }
+    }
+
+    /// Every population this system holds.
+    fn held_populations(&self) -> Vec<DeclarationKey> {
+        self.populations
+            .iter()
+            .map(|population| population.key.clone())
+            .collect()
     }
 
     /// FSpec FR-485-AC-20: an item that reads a population of another model
