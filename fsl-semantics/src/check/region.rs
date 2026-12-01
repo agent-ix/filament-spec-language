@@ -659,7 +659,7 @@ impl FslCheckedGraph {
     /// Resolve one exact occurrence while borrowing source labels. Span lookup
     /// uses the ordinary reach cache; bounded callers use
     /// [`Self::occurrence_region_ref_with`] instead.
-    #[implements("FR-107-AC-23", "FR-109-AC-17")]
+    #[implements("FR-093-AC-9", "FR-096-AC-1")]
     pub fn occurrence_region_ref(
         &self,
         node: &filament_exact::NodeKey,
@@ -673,6 +673,7 @@ impl FslCheckedGraph {
     /// Resolve the same occurrence with the caller's span lookup, allowing an
     /// admitted path without reach-cache entries. Document ownership and
     /// embedding still use this resolver.
+    #[implements("FR-107-AC-23", "FR-109-AC-17")]
     pub fn occurrence_region_ref_with(
         &self,
         node: &filament_exact::NodeKey,
@@ -705,11 +706,12 @@ impl FslCheckedGraph {
             .map(SourceRegionRef::to_owned_region)
     }
 
-    #[implements("FR-107-AC-23", "FR-096-AC-1")]
+    #[implements("FR-096-AC-1")]
     fn region_ref(&self, location: &Location) -> Option<SourceRegionRef<'_>> {
         self.region_ref_with(location, |spans, location| at(None, spans, location))
     }
 
+    #[implements("FR-107-AC-23", "FR-096-AC-1")]
     fn region_ref_with(
         &self,
         location: &Location,

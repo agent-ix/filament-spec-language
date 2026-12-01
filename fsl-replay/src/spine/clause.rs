@@ -3274,6 +3274,7 @@ fn observed_region(
         .transpose()
 }
 
+#[implements("FR-107-AC-23", "FR-109-AC-17")]
 fn observed_span(
     spans: &fsl_forms::ExpressionSpans,
     location: &filament_semantic_value::location::ExpressionLocation,
