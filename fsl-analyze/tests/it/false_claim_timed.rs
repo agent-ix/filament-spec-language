@@ -549,6 +549,7 @@ fn the_concrete_witness_run_of_a_window_key_is_read_on_the_model_clocks_only() {
 /// digital route declines the later-anchored elapsed form (ADR-038) and the
 /// region route refutes it with a witness, so a forged certificate for this
 /// claim has no check entry to be offered to (see QSL-3550's report).
+#[trace("FR-1051")]
 #[test]
 fn seed_qsl_3445_the_elapsed_quantile_is_refuted_and_never_proved() {
     use crate::timed_oracle::models;
