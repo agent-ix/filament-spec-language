@@ -99,21 +99,37 @@ fn respell_references(
         Object(Vec<String>),
         Array(usize),
     }
+    /// Each task names its place by an index into `paths`, a node's parent
+    /// and its own segment, so a deep value holds one short segment per level
+    /// and not a pointer as long as its depth; the pointer is spelled only for
+    /// an error.
     enum Task {
-        Enter(Value, String),
-        Finish(Shape, bool, String),
+        Enter(Value, usize),
+        Finish(Shape, bool, usize),
     }
-    let mut tasks = vec![Task::Enter(std::mem::take(value), pointer.to_owned())];
+    fn spelled(paths: &[(usize, String)], mut at: usize) -> String {
+        let mut segments = Vec::new();
+        loop {
+            segments.push(paths[at].1.as_str());
+            if at == 0 {
+                break;
+            }
+            at = paths[at].0;
+        }
+        segments.iter().rev().copied().collect()
+    }
+    let mut paths: Vec<(usize, String)> = vec![(0, pointer.to_owned())];
+    let mut tasks = vec![Task::Enter(std::mem::take(value), 0)];
     let mut results: Vec<(Value, bool)> = Vec::new();
     while let Some(task) = tasks.pop() {
         match task {
-            Task::Enter(mut value, pointer) => {
+            Task::Enter(mut value, place) => {
                 let mut respelled = false;
                 if let Some(object) = value.as_object_mut() {
                     if object.get("type").and_then(Value::as_str) == Some("reference") {
                         if let Some(Value::String(identity)) = object.get_mut("identity") {
-                            *identity =
-                                spell(identity).ok_or_else(|| format!("{pointer}/identity"))?;
+                            *identity = spell(identity)
+                                .ok_or_else(|| format!("{}/identity", spelled(&paths, place)))?;
                             respelled = true;
                         }
                     }
@@ -125,9 +141,12 @@ fn respell_references(
                         let children: Vec<Task> = names
                             .iter()
                             .zip(members)
-                            .map(|(name, member)| Task::Enter(member, format!("{pointer}/{name}")))
+                            .map(|(name, member)| {
+                                paths.push((place, format!("/{name}")));
+                                Task::Enter(member, paths.len() - 1)
+                            })
                             .collect();
-                        tasks.push(Task::Finish(Shape::Object(names), respelled, pointer));
+                        tasks.push(Task::Finish(Shape::Object(names), respelled, place));
                         tasks.extend(children.into_iter().rev());
                     }
                     Value::Array(elements) => {
@@ -136,10 +155,11 @@ fn respell_references(
                             .into_iter()
                             .enumerate()
                             .map(|(index, element)| {
-                                Task::Enter(element, format!("{pointer}/{index}"))
+                                paths.push((place, format!("/{index}")));
+                                Task::Enter(element, paths.len() - 1)
                             })
                             .collect();
-                        tasks.push(Task::Finish(Shape::Array(count), respelled, pointer));
+                        tasks.push(Task::Finish(Shape::Array(count), respelled, place));
                         tasks.extend(children.into_iter().rev());
                     }
                     scalar @ (Value::Null
@@ -150,7 +170,7 @@ fn respell_references(
                     }
                 }
             }
-            Task::Finish(shape, mut respelled, pointer) => {
+            Task::Finish(shape, mut respelled, place) => {
                 let count = match &shape {
                     Shape::Object(names) => names.len(),
                     Shape::Array(count) => *count,
@@ -177,7 +197,8 @@ fn respell_references(
                     };
                     if let Some((member, key)) = sorted {
                         if let Some(Value::Array(items)) = value.get_mut(member) {
-                            sort_by_bytes(items, key, limits).ok_or_else(|| pointer.clone())?;
+                            sort_by_bytes(items, key, limits)
+                                .ok_or_else(|| spelled(&paths, place))?;
                         }
                     }
                 }
