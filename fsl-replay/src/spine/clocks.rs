@@ -312,7 +312,12 @@ impl RequestClocks {
         package: &pkg::CheckedPackage,
         locator: &ClockLocator,
     ) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
-        self.selections(package, locator, &mut BTreeSet::new(), MissingSelections::Refuse)
+        self.selections(
+            package,
+            locator,
+            &mut BTreeSet::new(),
+            MissingSelections::Refuse,
+        )
     }
 
     /// The selections of `package`'s own declarations, recording in `used`

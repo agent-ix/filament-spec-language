@@ -4517,8 +4517,11 @@ fn check_sources<T>(
         let units: Vec<_> = admitted.units().iter().collect();
         let selections = match clock_selections {
             SourceClockSelections::Complete => clocks.package_selections(&checked, &units),
-            SourceClockSelections::Available => clocks.available_package_selections(&checked, &units),
-        }.map_err(|refusal| spine_failure(*refusal))?;
+            SourceClockSelections::Available => {
+                clocks.available_package_selections(&checked, &units)
+            }
+        }
+        .map_err(|refusal| spine_failure(*refusal))?;
         (checked, selections)
     } else {
         let parsed = parsed
@@ -4562,8 +4565,11 @@ fn check_sources<T>(
         // clock needs no configuration still binds its default selection.
         let selections = match clock_selections {
             SourceClockSelections::Complete => clocks.package_selections(&checked, &[&parsed]),
-            SourceClockSelections::Available => clocks.available_package_selections(&checked, &[&parsed]),
-        }.map_err(|refusal| spine_failure(*refusal))?;
+            SourceClockSelections::Available => {
+                clocks.available_package_selections(&checked, &[&parsed])
+            }
+        }
+        .map_err(|refusal| spine_failure(*refusal))?;
         (checked, selections)
     };
     finish(

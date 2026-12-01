@@ -952,21 +952,44 @@ fn an_unused_temporal_clock_selection_does_not_change_independent_items() {
         json!({"events": {"kind": "event_position", "sequence_authority": "events"}});
     let with = analyze(&ws.write("selected.json", request.to_string().as_bytes()));
     for (name, clocks, cause) in [
-        ("wrong-kind", json!({"events": {"kind": "timestamped_event", "timestamp_unit": "ms"}}), "clock-kind-mismatch"),
-        ("unused", json!({"events": {"kind": "event_position", "sequence_authority": "events"},
-            "spare": {"kind": "event_position", "sequence_authority": "spare"}}), "unused-clock-selection"),
+        (
+            "wrong-kind",
+            json!({"events": {"kind": "timestamped_event", "timestamp_unit": "ms"}}),
+            "clock-kind-mismatch",
+        ),
+        (
+            "unused",
+            json!({"events": {"kind": "event_position", "sequence_authority": "events"},
+            "spare": {"kind": "event_position", "sequence_authority": "spare"}}),
+            "unused-clock-selection",
+        ),
     ] {
         let mut invalid = request.clone();
         invalid["request"]["clocks"] = clocks;
         let invalid = analyze(&ws.write(&format!("{name}.json"), invalid.to_string().as_bytes()));
-        assert_eq!(invalid.document()["items"], json!([]), "{}", invalid.document());
-        assert_eq!(invalid.document()["diagnostics"][0]["cause"], cause, "{}", invalid.document());
+        assert_eq!(
+            invalid.document()["items"],
+            json!([]),
+            "{}",
+            invalid.document()
+        );
+        assert_eq!(
+            invalid.document()["diagnostics"][0]["cause"],
+            cause,
+            "{}",
+            invalid.document()
+        );
     }
     let compile = json!({"format": "native-compile/1", "request": {
         "models": request["request"]["models"], "program": request["request"]["program"]}});
-    let compile = fsl_command::command::compile(&ws.write("compile-missing.json", compile.to_string().as_bytes()))
-        .expect_err("ordinary compile still requires the configured clock");
-    assert_eq!(compile.value().expect("refusal")["details"]["cause"], "missing-clock-selection");
+    let compile = fsl_command::command::compile(
+        &ws.write("compile-missing.json", compile.to_string().as_bytes()),
+    )
+    .expect_err("ordinary compile still requires the configured clock");
+    assert_eq!(
+        compile.value().expect("refusal")["details"]["cause"],
+        "missing-clock-selection"
+    );
     assert_eq!(
         with.item(0)["record"]["result"],
         "proved",
@@ -987,8 +1010,12 @@ fn an_unused_temporal_clock_selection_does_not_change_independent_items() {
         "{unavailable}"
     );
     let reason = unavailable["record"]["diagnostic"]["detail"]["reason"]
-        .as_str().expect("the original refusal message");
-    assert!(reason.contains("Unused") && reason.contains("bytes"), "{reason}");
+        .as_str()
+        .expect("the original refusal message");
+    assert!(
+        reason.contains("Unused") && reason.contains("bytes"),
+        "{reason}"
+    );
     assert!(!reason.contains("RawSourceRef"), "{reason}");
     assert_eq!(without.exit, with.exit);
     crate::analyze_cli_support::assert_no_nested_node_ids(&without.document());

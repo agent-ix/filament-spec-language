@@ -1022,9 +1022,12 @@ pub(crate) fn run_reading<T>(
         CallEmissionPolicy::Complete,
         cancel,
         |checked, emitted, models| {
-            let emitted = emitted.ok_or_else(|| Box::new(RunRefusal::Fault(
-                InternalFault::new("call", "complete-call-retains-emission"),
-            )))?;
+            let emitted = emitted.ok_or_else(|| {
+                Box::new(RunRefusal::Fault(InternalFault::new(
+                    "call",
+                    "complete-call-retains-emission",
+                )))
+            })?;
             read(checked, emitted, models)
         },
     )
@@ -1116,25 +1119,41 @@ pub(crate) fn run_reading_with_integer_division<T>(
     .into_value();
     let selections = match emission_policy {
         CallEmissionPolicy::Complete => call.clocks.package_selections(&checked, &[&parsed]),
-        CallEmissionPolicy::Requirements => call.clocks.available_package_selections(&checked, &[&parsed]),
-    }.map_err(|compile| Box::new(RunRefusal::Compile(compile)))?;
+        CallEmissionPolicy::Requirements => call
+            .clocks
+            .available_package_selections(&checked, &[&parsed]),
+    }
+    .map_err(|compile| Box::new(RunRefusal::Compile(compile)))?;
     let (emitted, unavailable) = match front_end::package_with_temporal_selections(
-        &checked, &selections, limits.package, cancel,
+        &checked,
+        &selections,
+        limits.package,
+        cancel,
     ) {
         Ok(emitted) => (Some(emitted.into_value()), None),
         Err(StageFailure::Refused(compile))
             if matches!(emission_policy, CallEmissionPolicy::Requirements)
-                && matches!(compile.as_ref(), CompileRefusal::Emit(
-                    fsl_package::EmitRefusal::MissingTemporalClockSelection { .. }, _
-                )) => (None, Some(compile)),
+                && matches!(
+                    compile.as_ref(),
+                    CompileRefusal::Emit(
+                        fsl_package::EmitRefusal::MissingTemporalClockSelection { .. },
+                        _
+                    )
+                ) =>
+        {
+            (None, Some(compile))
+        }
         Err(failure) => return Err(refusal(failure)),
     };
     let artifact = match (emitted.as_ref(), unavailable) {
         (Some(emitted), _) => Ok(emitted),
         (None, Some(refusal)) => Err(refusal),
-        (None, None) => return Err(Box::new(RunRefusal::Fault(
-            InternalFault::new("call", "emission-or-original-refusal"),
-        ))),
+        (None, None) => {
+            return Err(Box::new(RunRefusal::Fault(InternalFault::new(
+                "call",
+                "emission-or-original-refusal",
+            ))))
+        }
     };
     let outcome = run_compiled(
         &checked,
