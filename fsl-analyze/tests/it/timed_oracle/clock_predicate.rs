@@ -487,9 +487,140 @@ fn an_own_clock_scalar_read_retains_its_invalid_timed_model_cause() {
     }
 }
 
+/// The occurrence of the checked claim `name` of `world`.
+fn source_claim_occurrence<'w>(world: &'w timed_world::World, name: &str) -> &'w OccurrenceKey {
+    world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim(name)
+        .and_then(CheckedProbabilisticClaim::occurrence)
+        .expect("the source claim holds its occurrence")
+}
+
+/// The package occurrence of the claim `E` over `holds(predicate)`, and the
+/// checked claim's own, from one unit.
+fn claim_occurrences(predicate: &str) -> (OccurrenceKey, OccurrenceKey) {
+    claim_occurrences_in(&document(), predicate)
+}
+
+/// [`claim_occurrences`] over the domain package `document`.
+fn claim_occurrences_in(document: &[u8], predicate: &str) -> (OccurrenceKey, OccurrenceKey) {
+    let claim = format!(
+        "probabilistic E using inf on M over (c: M::Call) under every scheduler on origin \
+         {{ expected elapsed until holds({predicate}) <= 3 ms }}\n"
+    );
+    let world = timed_world::world(document, PROFILES, &body(&claim));
+    let emission = fsl_package::emit_checked(&world.package, EmitLimits::fixture())
+        .expect("the package emits");
+    let domain =
+        fsl_semantics::model::intake::package_input([document]).expect("the domain package admits");
+    let admitted = fsl_package::admit_checked_package(
+        emission.package().bytes(),
+        &domain,
+        V2ReadLimits::fixture(),
+    )
+    .expect("the strict reader admits the written bytes");
+    let bare = BarePackage::new(&admitted);
+    let selected =
+        AnalysisView::claim_name(&bare, "E").expect("the package names its probabilistic claim");
+    let packaged = OccurrenceKey::new(
+        bare.node_key(&selected.declaration)
+            .expect("the claim has a structural key"),
+        Origin::new(Role::new("claim"), selected.occurrence.ordinal),
+    );
+    (source_claim_occurrence(&world, "E").clone(), packaged)
+}
+
+/// A part whose constraints differ in comparison is keyed in the order the
+/// package lists them, so the claim node is the package's.
+#[trace("FR-254-AC-17")]
+#[test]
+fn a_part_of_two_comparisons_keys_its_claim_as_the_package_does() {
+    let (source, packaged) = claim_occurrences("c.x >= 2 ms and c.x <= 5 ms");
+    assert_eq!(source, packaged);
+}
+
+/// A part whose constraints differ in bound is ordered by the number, not
+/// its spelling.
+#[trace("FR-254-AC-17")]
+#[test]
+fn a_part_of_two_bounds_keys_its_claim_as_the_package_does() {
+    let (source, packaged) = claim_occurrences("c.x >= 2 ms and c.x >= 10 ms");
+    assert_eq!(source, packaged);
+}
+
+/// Two parts are listed in the package's order.
+#[trace("FR-254-AC-17")]
+#[test]
+fn a_two_part_disjunction_keys_its_claim_as_the_package_does() {
+    let (source, packaged) =
+        claim_occurrences("(c.phase = 1 and c.x >= 2 ms) or (c.phase = 0 and c.x <= 5 ms)");
+    assert_eq!(source, packaged);
+}
+
+/// Every shape of clock-reading claim keys as the package does: the source
+/// claim occurrence equals the package's. Rows: a claim on the first, the
+/// second and both clocks of a two-clock model, two comparisons and two bounds
+/// on one clock, two comparisons on each of two clocks, and a disjunction over
+/// both clocks.
+#[trace("FR-254-AC-17")]
+#[test]
+fn every_clock_claim_shape_keys_its_claim_as_the_package_does() {
+    let one = document();
+    let two = timed_world::document(&["x", "y"], &[("go", &["phase"])]);
+    let rows: &[(&str, &[u8], &str)] = &[
+        ("one clock, one comparison", &one, "c.x >= 2 ms"),
+        ("two clocks, claim on the first", &two, "c.x >= 2 ms"),
+        ("two clocks, claim on the second", &two, "c.y >= 2 ms"),
+        (
+            "two clocks, claim on both",
+            &two,
+            "c.x >= 2 ms and c.y <= 5 ms",
+        ),
+        (
+            "second clock, two comparisons",
+            &two,
+            "c.y >= 2 ms and c.y <= 5 ms",
+        ),
+        (
+            "second clock, two bounds",
+            &two,
+            "c.y >= 2 ms and c.y >= 10 ms",
+        ),
+        (
+            "two clocks, two comparisons each",
+            &two,
+            "c.x >= 2 ms and c.x <= 5 ms and c.y >= 3 ms and c.y <= 9 ms",
+        ),
+        (
+            "two parts over two clocks",
+            &two,
+            "(c.phase = 1 and c.y >= 2 ms) or (c.phase = 0 and c.x <= 5 ms)",
+        ),
+        (
+            "two parts on the second clock",
+            &two,
+            "(c.phase = 1 and c.y >= 2 ms and c.y <= 7 ms) or (c.phase = 0 and c.y <= 5 ms)",
+        ),
+    ];
+    let disagreeing: Vec<_> = rows
+        .iter()
+        .filter(|(_, document, predicate)| {
+            let (source, packaged) = claim_occurrences_in(document, predicate);
+            source != packaged
+        })
+        .map(|(row, _, _)| *row)
+        .collect();
+    assert!(
+        disagreeing.is_empty(),
+        "rows keyed differently: {disagreeing:?}"
+    );
+}
+
 /// FSpec TC-353 PF-34: no package route reads a `clock_predicate` yet, so a
 /// claim holding one reads back typed pending.
-#[trace("TC-709", "FR-254-AC-16", "FSpec-TC-353")]
+#[trace("TC-709", "FR-254-AC-16", "FR-254-AC-17", "FSpec-TC-353")]
 #[test]
 fn a_package_clock_reading_claim_stays_typed_pending() {
     let claim = "probabilistic E using inf on M over (c: M::Call) under every scheduler on origin \
@@ -512,6 +643,11 @@ fn a_package_clock_reading_claim_stays_typed_pending() {
         bare.node_key(&selected.declaration)
             .expect("the claim has a structural key"),
         Origin::new(Role::new("claim"), selected.occurrence.ordinal),
+    );
+    assert_eq!(
+        source_claim_occurrence(&world, "E"),
+        &occurrence,
+        "the source claim's occurrence is the package claim's"
     );
     match bare.probability_claim_form(&occurrence) {
         Err(BareClauseRefusal::Pending { fact, .. }) => {

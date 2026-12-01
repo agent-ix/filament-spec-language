@@ -7115,20 +7115,20 @@ fn settle_clock_predicates(
     for (at, parts) in settled {
         let node = nodes.get_mut(at).ok_or(EmitRefusal::SourceMapInvariant)?;
         node.dependencies = body_reference_targets(&node.body);
-        let mut operands = vec![PathSegment::Text("parts".to_owned())];
-        for (index, part) in parts.iter().enumerate() {
-            if index > 0 {
-                operands.push(PathSegment::Text("next_part".to_owned()));
-            }
-            for (member, reference) in part.iter().enumerate() {
-                match member {
-                    0 => operands.push(PathSegment::Text("predicate".to_owned())),
-                    1 => operands.push(PathSegment::Text("constraints".to_owned())),
-                    _ => {}
-                }
-                operands.push(PathSegment::Node(admitted_key(&mut keys, reference)?));
-            }
+        let mut keyed = Vec::with_capacity(parts.len());
+        for part in &parts {
+            let members = part
+                .iter()
+                .map(|reference| admitted_key(&mut keys, reference))
+                .collect::<Result<Vec<_>, _>>()?;
+            keyed.push(members);
         }
+        let operands = fsl_semantics::check::clock_predicate_operands(
+            keyed
+                .iter()
+                .filter_map(|members| members.split_first())
+                .map(|(predicate, constraints)| (predicate, constraints.iter().collect())),
+        );
         let key = fsl_semantics::check::derived_node_key(
             node.node_id.package.as_ref(),
             NodeTag::Expression,
@@ -7250,11 +7250,8 @@ fn timed_model_node_id(
     // A claim's `clock_constraint` is emitted under the key S3 gave it, whose
     // ordinal follows lowering order. A constraint is its content (FSpec
     // FR-322 "Clause nodes"), so it takes no ordinal.
-    let ordinal = if node.semantic_form.as_ref() == "clock_constraint" {
-        0
-    } else {
-        node.node_id.ordinal
-    };
+    let ordinal =
+        fsl_semantics::check::timed_node_ordinal(node.semantic_form.as_ref(), node.node_id.ordinal);
     let key = if let Some(declaration) = &node.declaration {
         let path = declaration
             .qualified_name
@@ -7290,20 +7287,20 @@ fn timed_body_operands(
         match term {
             CheckedTerm::Aggregate { members, .. } => pending.extend(members.iter().rev()),
             CheckedTerm::Binding { name, value, .. } => {
-                operands.push(PathSegment::Text(name.as_ref().to_owned()));
+                fsl_semantics::check::push_timed_binding(operands, name.as_ref());
                 pending.push(value);
             }
             CheckedTerm::Reference { target } => {
-                operands.push(PathSegment::Node(admitted_key(keys, target)?));
+                fsl_semantics::check::push_timed_reference(operands, &admitted_key(keys, target)?);
             }
             CheckedTerm::Literal { type_id, value, .. } => {
-                operands.push(PathSegment::Node(admitted_key(keys, type_id)?));
+                let type_node = admitted_key(keys, type_id)?;
                 let text = value
                     .as_str()
                     .map(str::to_owned)
                     .or_else(|| value.number_text().map(str::to_owned))
                     .ok_or(EmitRefusal::LiteralEncoding)?;
-                operands.push(PathSegment::Text(text));
+                fsl_semantics::check::push_timed_literal(operands, &type_node, &text);
             }
             _ => {
                 return Err(EmitRefusal::TimedModelWriterInvariant(
