@@ -742,6 +742,7 @@ struct ReplayEnvelope<'r, 'a> {
 
 impl ReplayEnvelope<'_, '_> {
     /// Whether the replay reproduced the evidence.
+    #[implements("FR-170-AC-11")]
     fn run(&self) -> Result<bool, Box<fsl_replay::ReplayRefusal>> {
         use fsl_replay::{
             GraphEvidenceEnvelope, GraphReplaySettlement, ModelTraceSubject, ProfileSelection,
