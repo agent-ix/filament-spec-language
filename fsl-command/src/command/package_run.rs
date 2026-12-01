@@ -516,11 +516,13 @@ fn prepare_clause(
 
 /// Run the clause of a prepared `clause` request over the package's own
 /// nodes and evaluator.
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67")]
 fn execute_clause(
     bare: &fsl_package::BarePackage<'_>,
     packages: &fsl_semantics::model::intake::PackageInput,
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     sources: &[fsl_foundation::Source],
+    native_join_budget: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     work: ClauseWork,
 ) -> Result<RunResult> {
     let not_read = |reason: String| invalid("clause.selection", reason);
@@ -530,6 +532,10 @@ fn execute_clause(
         fsl_eval::simulation::model::PackageModelInput::of(bare, packages, model_limits)
     }
     .map_err(|refusal| not_read(refusal.to_string()))?;
+    let model = model.with_reference_budget(
+        native_join_budget,
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     let package = bare.package();
     let found = package_binding(package, &work.name)?
         .claim
@@ -603,23 +609,30 @@ fn selection_not_read(refusal: fsl_replay::spine::PackageSelectionNotRead) -> Ru
         PackageSelectionNotRead::Selection { member, reason } => invalid(member, reason),
         PackageSelectionNotRead::Run(refusal) => RunCause::SpineRun(refusal),
         PackageSelectionNotRead::Attribution(failure) => match &failure.reason {
-            fsl_package::occurrence_source::OccurrenceSourceRefusal::UnknownNode
-            | fsl_package::occurrence_source::OccurrenceSourceRefusal::UnknownOccurrence
-            | fsl_package::occurrence_source::OccurrenceSourceRefusal::UnknownRegion
-            | fsl_package::occurrence_source::OccurrenceSourceRefusal::MissingRegion
-            | fsl_package::occurrence_source::OccurrenceSourceRefusal::AmbiguousRegion => {
-                RunCause::AnalyzePackage {
-                    code: fsl_foundation::Code::InvalidPackage,
-                    cause: Some("invalid-value".to_owned()),
-                    pointer: Some(failure.pointer),
-                    message: format!("package source attribution: {}", failure.reason),
-                }
-            }
-            fsl_package::occurrence_source::OccurrenceSourceRefusal::Body(_) => {
-                RunCause::ClauseOutput(
-                    fsl_replay::spine::NativeRunResultError::SourceAttributionInvariant(failure),
-                )
-            }
+            fsl_package::occurrence_source::UseSourceRefusal::Source(
+                fsl_package::occurrence_source::OccurrenceSourceRefusal::UnknownNode
+                | fsl_package::occurrence_source::OccurrenceSourceRefusal::UnknownOccurrence
+                | fsl_package::occurrence_source::OccurrenceSourceRefusal::UnknownRegion
+                | fsl_package::occurrence_source::OccurrenceSourceRefusal::MissingRegion
+                | fsl_package::occurrence_source::OccurrenceSourceRefusal::AmbiguousRegion,
+            ) => RunCause::AnalyzePackage {
+                code: fsl_foundation::Code::InvalidPackage,
+                cause: Some("invalid-value".to_owned()),
+                pointer: Some(failure.pointer),
+                message: format!("package source attribution: {}", failure.reason),
+            },
+            fsl_package::occurrence_source::UseSourceRefusal::Source(
+                fsl_package::occurrence_source::OccurrenceSourceRefusal::Body(_)
+                | fsl_package::occurrence_source::OccurrenceSourceRefusal::Use(_),
+            )
+            | fsl_package::occurrence_source::UseSourceRefusal::Native(_)
+            | fsl_package::occurrence_source::UseSourceRefusal::Key(_)
+            | fsl_package::occurrence_source::UseSourceRefusal::CursorDenied { .. }
+            | fsl_package::occurrence_source::UseSourceRefusal::SetupAccountingUnavailable {
+                ..
+            } => RunCause::ClauseOutput(
+                fsl_replay::spine::NativeRunResultError::SourceAttributionInvariant(failure),
+            ),
         },
     }
 }
@@ -1116,7 +1129,14 @@ fn execute_inner(
     let (call, requirements) = match work {
         Work::Call(call, requirements) => (*call, requirements),
         Work::Clause(work) => {
-            let mut result = execute_clause(&bare, &packages, model_limits, &sources, *work)?;
+            let mut result = execute_clause(
+                &bare,
+                &packages,
+                model_limits,
+                &sources,
+                std::sync::Arc::new(std::sync::Mutex::new(budget)),
+                *work,
+            )?;
             result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
             return Ok(result);
         }
