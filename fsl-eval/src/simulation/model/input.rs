@@ -3895,10 +3895,14 @@ impl ModelEvaluator for BarePackage<'_> {
         slot: &ProtocolSlot,
     ) -> Result<BodyReads, ProtocolNodeReadError> {
         let selected = self.select_protocol_slot(&fsl_package::ProtocolSlotDescriptor::new(
-            slot.node.clone(), slot.member.clone(), slot.index,
+            slot.node.clone(),
+            slot.member.clone(),
+            slot.index,
         ))?;
         let projection = self.project_protocol_slot(&selected)?;
-        let parameters = selected.sources().iter()
+        let parameters = selected
+            .sources()
+            .iter()
             .map(|source| (source.name().to_owned(), source.value_type().clone()))
             .collect::<Vec<_>>();
         let world = self.world()?;

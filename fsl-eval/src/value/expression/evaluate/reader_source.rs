@@ -325,6 +325,7 @@ pub(crate) fn package_term_reads(
 /// # Errors
 ///
 /// As [`package_operation_footprint`].
+#[implements("FR-337-AC-14")]
 pub(crate) fn package_guard_reads(
     projection: &fsl_package::ReaderProtocolProjection,
     types: &filament_semantic_value::declaration::TypeEnvironment,

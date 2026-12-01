@@ -13,9 +13,9 @@
 pub mod collections;
 pub mod composite;
 mod expression;
+pub(crate) use expression::evaluate_bare_model_capture;
 pub(crate) use expression::evaluate_clause_set;
 pub(crate) use expression::evaluate_generated_package_protocol_slot;
-pub(crate) use expression::evaluate_bare_model_capture;
 pub use expression::{
     convert_text_value, evaluate_model_relation, evaluate_model_relation_transitions,
     ModelRelationEvaluation, S6aRewardEvaluator,
@@ -114,8 +114,8 @@ pub use expression::{
 pub(crate) use expression::{
     bare_post_targets, evaluate_bare_probability_predicate, evaluate_bare_state_graph_predicate,
     evaluate_bare_terminal_predicate, package_constraint_reads, package_guard_reads,
-    package_node_reads, package_operation_footprint, package_slot_reads, package_term_reads, source_post_targets,
-    ProjectedClause, StateGraphOver,
+    package_node_reads, package_operation_footprint, package_slot_reads, package_term_reads,
+    source_post_targets, ProjectedClause, StateGraphOver,
 };
 pub use expression::{
     ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentObservation,

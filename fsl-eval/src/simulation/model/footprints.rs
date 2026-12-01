@@ -667,9 +667,9 @@ impl<'a> ModelSystem<'a> {
         parameters: &[(String, ValueType)],
         body: &fsl_semantics::source::CheckedBody,
     ) -> Result<BTreeSet<Location>, FootprintError> {
-        let symbolic =
-            self.evaluator()
-                .slot_reads(&self.model, name, parameters, body.root())?;
+        let symbolic = self
+            .evaluator()
+            .slot_reads(&self.model, name, parameters, body.root())?;
         Ok(self.slot_read_locations(BodyReads {
             reads: symbolic,
             literals: reference_literals_of(body.root()),
@@ -684,12 +684,20 @@ impl<'a> ModelSystem<'a> {
         name: &str,
         slot: &crate::value::ProtocolSlot,
     ) -> Result<BTreeSet<Location>, super::ProtocolNodeReadError> {
-        let reads = self.evaluator().package_protocol_slot_reads(&self.model, name, slot)?;
+        let reads = self
+            .evaluator()
+            .package_protocol_slot_reads(&self.model, name, slot)?;
         Ok(self.slot_read_locations(reads))
     }
 
-    fn slot_read_locations(&self, BodyReads { reads: mut symbolic, literals }: BodyReads)
-        -> BTreeSet<Location> {
+    #[implements("FR-216-AC-6")]
+    fn slot_read_locations(
+        &self,
+        BodyReads {
+            reads: mut symbolic,
+            literals,
+        }: BodyReads,
+    ) -> BTreeSet<Location> {
         self.add_literal_memberships(&literals, &mut symbolic);
         symbolic
             .iter()

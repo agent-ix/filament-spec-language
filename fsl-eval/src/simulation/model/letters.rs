@@ -246,7 +246,7 @@ impl<'a> ModelSystem<'a> {
         Ok(ClauseLetters {
             system: self,
             node: ClauseSource::Source(node),
-            first_capture_read: node.captured_read(),
+            first_capture_read: None,
             reference_bindings,
             parameter,
             type_key,
@@ -337,7 +337,7 @@ impl<'a> ModelSystem<'a> {
             (ClauseSource::Source(_), None) => self.reference_bindings.clone(),
         };
         let first_capture_read = match node {
-            ClauseSource::Source(node) => node.captured_read(),
+            ClauseSource::Source(_) => None,
             ClauseSource::Package { clause, key, .. } if clause.captures().len() > 0 => self
                 .evaluator()
                 .package_captured_read(&clause.evaluator_view(), key)?,
@@ -774,11 +774,6 @@ impl ClauseLetters<'_, '_> {
     }
 }
 
-/// The footprint refusal of a package-form clause whose activation holds
-/// captures: the package form reads no capture initializer yet (the
-/// evaluation faults at it too), so a reduction that needs its reads is not
-/// applied to it.
-
 /// A broken invariant of the letters.
 fn fault(invariant: &'static str) -> AtomStop {
     AtomStop::Fault(InternalFault::new("model-letters", invariant))
@@ -958,7 +953,10 @@ impl ModelLetters for ClauseLetters<'_, '_> {
 
     #[implements("FR-337-AC-12")]
     fn captured_read(&self) -> Option<usize> {
-        self.first_capture_read
+        match self.node {
+            ClauseSource::Source(node) => node.captured_read(),
+            ClauseSource::Package { .. } => self.first_capture_read,
+        }
     }
 
     #[implements("FR-337-AC-14")]
