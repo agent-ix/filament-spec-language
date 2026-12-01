@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-004: checked body-to-document byte correspondence; no Markdown or wire decoding.
-use crate::source::provenance::SourceRegion;
+use crate::source::provenance::{SourceRegion, SourceRegionRef};
 use crate::source::{LocatedSpan, Source, SourceIdentity, Span};
 use alloc::{boxed::Box, string::String, vec, vec::Vec};
 
@@ -284,6 +284,12 @@ impl SourceMap {
     /// to exactly one region, without materializing every region for a
     /// discontiguous span.
     pub fn map_region(&self, source: &Source, span: Span) -> Option<SourceRegion> {
+        self.map_region_ref(source, span)
+            .map(SourceRegionRef::to_owned_region)
+    }
+
+    /// The same contiguous mapping, borrowing its original document labels.
+    pub fn map_region_ref(&self, source: &Source, span: Span) -> Option<SourceRegionRef<'_>> {
         if !self.matches_body(source) || self.body.slice(span).is_none() {
             return None;
         }
@@ -301,7 +307,7 @@ impl SourceMap {
                 },
                 |group| group.original.start + span.start - group.body.start,
             );
-            return self.original.region(Span {
+            return self.original.region_ref(Span {
                 start: byte,
                 end: byte,
             });
@@ -319,7 +325,7 @@ impl SourceMap {
             return None;
         }
         let group = self.region_groups[first];
-        self.original.region(Span {
+        self.original.region_ref(Span {
             start: group.original.start + span.start - group.body.start,
             end: group.original.start + span.end - group.body.start,
         })

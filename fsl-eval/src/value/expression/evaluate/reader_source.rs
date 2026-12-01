@@ -62,6 +62,10 @@ impl<'arena> NodeSource<'arena> for ReaderNode<'arena> {
         self.projection.occurrence(self.index).cloned()
     }
 
+    fn occurrence_ref(self) -> Option<&'arena OccurrenceKey> {
+        self.projection.occurrence(self.index)
+    }
+
     fn children(self) -> Vec<Self> {
         self.projection
             .children(self.index)

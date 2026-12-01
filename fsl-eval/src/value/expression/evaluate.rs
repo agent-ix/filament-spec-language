@@ -22,12 +22,14 @@ use super::causes::{
     ProtocolClauseSnapshot, UnsupportedConstruct,
 };
 use super::consequent::{
-    ConsequentContextKind, ConsequentObservation, ConsequentObservationRefusal, ConsequentState,
+    ConsequentObservation, ConsequentObservationRefusal, ConsequentState, ContextEntry,
+    OccurrenceParts,
 };
 use super::protocol_slot::charges::{BinderCharges, ChargeRouting, Owner, Owners};
 use super::s6a::separation::{
-    locatable, occurrence_at, ComparisonReport, InvocationBinding, Provenance, RuntimeValuePath,
-    Separation, SeparationStep, StopReport, Trail, ValuePathStep, ValuePathSubject, WitnessClaim,
+    locatable, occurrence_at, occurrence_at_ref, ComparisonReport, InvocationBinding, Provenance,
+    RuntimeValuePath, Separation, SeparationStep, StopReport, Trail, ValuePathStep,
+    ValuePathSubject, WitnessClaim,
 };
 use super::slot_admission;
 use crate::simulation::model::{ReferenceBinding, ReferenceBindings};
@@ -5721,12 +5723,13 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     }
 
     #[implements("FR-107-AC-22", "FR-107-AC-23")]
-    fn observation_site(&self, node: N) -> Option<OccurrenceKey> {
+    fn observation_site(&self, node: N) -> Option<OccurrenceParts<'a>> {
         if !self.trail.as_ref()?.consequents.as_ref()?.active() {
             return None;
         }
-        node.occurrence()
-            .or_else(|| occurrence_at(self.world.graph()?, node.location()?, None))
+        node.occurrence_ref()
+            .map(|key| (key.node(), key.origin()))
+            .or_else(|| occurrence_at_ref(self.world.graph()?, node.location()?, None))
     }
 
     #[implements("FR-107-AC-23")]
@@ -5736,15 +5739,13 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     }
 
     #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
-    fn observe_body(&mut self, site: Option<OccurrenceKey>, body: N, index: Option<u64>) {
+    fn observe_body(&mut self, site: Option<OccurrenceParts<'a>>, body: N, index: Option<u64>) {
         if !self.observation_task() {
             return;
         }
         let kind = match index {
-            Some(index) => Some(ConsequentContextKind::Element { index }),
-            None => self
-                .observation_site(body)
-                .map(|body| ConsequentContextKind::Call { body }),
+            Some(index) => Some(ContextEntry::Element(index)),
+            None => self.observation_site(body).map(ContextEntry::Call),
         };
         let Some(observation) = self.consequent_observer() else {
             return;

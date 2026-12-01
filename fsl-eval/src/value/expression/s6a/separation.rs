@@ -461,6 +461,15 @@ pub(crate) fn occurrence_at(
     location: &Location,
     operator: Option<Operator>,
 ) -> Option<OccurrenceKey> {
+    occurrence_at_ref(graph, location, operator)
+        .map(|(key, origin)| OccurrenceKey::new(key.clone(), origin.clone()))
+}
+
+pub(crate) fn occurrence_at_ref<'a>(
+    graph: &'a CheckedGraph,
+    location: &Location,
+    operator: Option<Operator>,
+) -> Option<(&'a filament_exact::NodeKey, &'a filament_exact::Origin)> {
     let semantic = graph.semantic_graph();
     let applies = |key: filament_exact::NodeKey, wanted: Option<Operator>| {
         matches!(
@@ -473,5 +482,5 @@ pub(crate) fn occurrence_at(
     at.iter()
         .find(|(key, _)| applies(key.clone(), operator))
         .or_else(|| operator.is_none().then(|| at.first()).flatten())
-        .map(|(key, origin)| OccurrenceKey::new(key.clone(), origin.clone()))
+        .map(|(key, origin)| (key, origin))
 }

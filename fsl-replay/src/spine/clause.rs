@@ -3239,15 +3239,8 @@ fn observed_region(
         observation.admit_output(0, 1)?;
         if owner.package_name() == occurrence.node().package() {
             if let Some(region) =
-                owner.occurrence_region(occurrence.node().clone(), occurrence.origin())
+                owner.occurrence_region_ref(occurrence.node(), occurrence.origin())
             {
-                let bytes = region
-                    .source()
-                    .authority()
-                    .len()
-                    .checked_add(region.source().identity().len())
-                    .ok_or(fsl_eval::value::ConsequentObservationRefusal::Limit)?;
-                observation.admit_output(bytes, 0)?;
                 if selected
                     .as_ref()
                     .is_some_and(|previous| previous != &region)
@@ -3263,7 +3256,9 @@ fn observed_region(
             pending.push(imported);
         }
     }
-    Ok(selected)
+    selected
+        .map(|region| observation.copy_region(region))
+        .transpose()
 }
 
 /// [`check_clause`]'s report, with the observations admission produced

@@ -53,6 +53,9 @@ pub(crate) trait NodeSource<'a>: Copy + 'a {
     /// names by location.
     fn occurrence(self) -> Option<OccurrenceKey>;
 
+    /// The admitted occurrence without materializing its owned role string.
+    fn occurrence_ref(self) -> Option<&'a OccurrenceKey>;
+
     /// Direct operands in evaluation order.
     fn children(self) -> Vec<Self>;
 
@@ -106,6 +109,10 @@ impl<'a> NodeSource<'a> for CheckedNode<'a> {
     }
 
     fn occurrence(self) -> Option<OccurrenceKey> {
+        None
+    }
+
+    fn occurrence_ref(self) -> Option<&'a OccurrenceKey> {
         None
     }
 

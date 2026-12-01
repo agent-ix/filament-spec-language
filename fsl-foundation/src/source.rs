@@ -6,7 +6,7 @@
 //! and package source map.
 use alloc::sync::Arc;
 use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
-use provenance::{RawSourceRef, SourceRegion};
+use provenance::{RawSourceRef, SourceRegion, SourceRegionRef};
 
 pub mod node_table;
 pub mod provenance;
@@ -420,12 +420,17 @@ impl Source {
     /// The region `span` of this source under its `RawSourceRef`, or `None`
     /// for a reversed span, one past the end or one splitting a scalar.
     pub fn region(&self, span: Span) -> Option<SourceRegion> {
+        self.region_ref(span).map(SourceRegionRef::to_owned_region)
+    }
+
+    /// Resolve offsets while borrowing the admitted source labels.
+    pub fn region_ref(&self, span: Span) -> Option<SourceRegionRef<'_>> {
         self.slice(span)?;
         let (start, end) = (
             u64::try_from(span.start).ok()?,
             u64::try_from(span.end).ok()?,
         );
-        SourceRegion::new(self.0.reference.clone(), start, end).ok()
+        SourceRegionRef::new(&self.0.reference, start, end)
     }
 
     /// FR-001: render a region of this source, deriving the one-based line
