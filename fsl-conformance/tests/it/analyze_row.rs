@@ -134,12 +134,25 @@ fn analyze_wire(
     extra: serde_json::Value,
     cancel: &filament_exact::Cancel,
 ) -> (serde_json::Value, u8) {
+    analyze_source_wire(
+        std::str::from_utf8(include_bytes!("../../cases/counter-step.native")).expect("UTF-8"),
+        items,
+        extra,
+        cancel,
+    )
+}
+
+/// Run a source-authored unit through the public `native-analyze/1` command
+/// adapter over the Counter fixture. A command refusal is returned in its
+/// typed outcome document so compile-time failures remain observable.
+fn analyze_source_wire(
+    source: &str,
+    items: serde_json::Value,
+    extra: serde_json::Value,
+    cancel: &filament_exact::Cancel,
+) -> Result<(serde_json::Value, u8), serde_json::Value> {
     let dir = tempfile::tempdir().expect("a scratch directory");
-    let unit = format!(
-        "{}temporal Q using t0 over (c: M::Counter) clock \"model-steps\" on origin {{ always holds(c.value <= 3) }}\n",
-        std::str::from_utf8(include_bytes!("../../cases/counter-step.native")).expect("UTF-8")
-    );
-    std::fs::write(dir.path().join("unit.native"), unit).expect("the unit");
+    std::fs::write(dir.path().join("unit.native"), source).expect("the unit");
     std::fs::write(
         dir.path().join("package.json"),
         include_bytes!("../../cases/counter-step-package.json"),
@@ -169,9 +182,54 @@ fn analyze_wire(
     )
     .expect("the request");
     match fsl_command::command::analyze(&path, &OneCandidate, cancel) {
-        Ok(result) => (result.value.as_value().clone(), result.exit_code),
-        Err(error) => panic!("the request is admitted: {error}"),
+        Ok(result) => Ok((result.value.as_value().clone(), result.exit_code)),
+        Err(error) => Err(serde_json::to_value(error.outcome_document(
+            fsl_replay::Operation::Analyze,
+        ))
+        .expect("a typed analyze refusal is JSON")),
     }
+}
+
+/// FR-628-AC-1 (TC-1391): source compilation reaches the state-graph engine;
+/// the four-state Counter graph proves reachability of value 3 and refutes
+/// reachability of a value above its declared bound with a replayed witness.
+#[trace("TC-1391", "FR-628-AC-1")]
+#[test]
+fn state_graph_cell() {
+    let source = format!(
+        "{}\npossible ReachThree using v over (c: M::Counter) {{ c.value = 3 }}\n\
+         possible Never using v over (c: M::Counter) {{ c.value > 3 }}\n",
+        std::str::from_utf8(include_bytes!("../../cases/counter-step.native")).expect("UTF-8")
+    )
+    .replace(
+        "profile v = \"filament.value.complete/v1\";",
+        "profile v = \"filament.model.complete/v1\";",
+    );
+    let (document, exit) = analyze_source_wire(
+        &source,
+        serde_json::json!([{"claim": "ReachThree"}, {"claim": "Never"}]),
+        serde_json::json!({}),
+        &filament_exact::Cancel::new(),
+    )
+    .unwrap_or_else(|refusal| panic!("source state-graph items are admitted: {refusal}"));
+    let items = document["items"].as_array().expect("two items");
+    assert_eq!(items.len(), 2, "{document}");
+    assert_eq!(items[0]["record"]["result"], "proved", "{document}");
+    assert_eq!(items[0]["exploration"]["states"], "4", "{document}");
+    assert_eq!(items[1]["record"]["result"], "refuted", "{document}");
+    assert_eq!(items[1]["replay"]["reproduced"], true, "{document}");
+    assert_eq!(exit, 10);
+
+    let ill_typed = source.replace("c.value = 3", "c.value = true");
+    let refusal = analyze_source_wire(
+        &ill_typed,
+        serde_json::json!([{"claim": "ReachThree"}]),
+        serde_json::json!({}),
+        &filament_exact::Cancel::new(),
+    )
+    .expect_err("an ill-typed source is refused before the engine runs");
+    assert_eq!(refusal["category"], "refusal", "{refusal}");
+    assert_eq!(refusal["diagnostics"][0]["code"], "ill_typed", "{refusal}");
 }
 
 /// FR-620, FR-621 (TC-1391's wire cells): the `analyze` row's holds,
