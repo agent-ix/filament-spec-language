@@ -26,8 +26,8 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_analyze::model_check::{
     alias_provisions, alias_system, check_hyper, check_single_existential, retain,
-    HyperCheckRequest, ModelCheckRefusal, ProductStateId, RetainedGraph, SingleExistentialRequest,
-    SingleExistentialRun,
+    FingerprintOptions, HyperCheckRequest, ModelCheckRefusal, ProductStateId, RetainedGraph,
+    SingleExistentialRequest, SingleExistentialRun,
 };
 use fsl_eval::fairness::{analyze, EdgeLabel, Graph, Identity, Outcome as FairnessOutcome, Vertex};
 use fsl_eval::hyper::{
@@ -902,6 +902,33 @@ impl World {
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         let seams = self.seams();
         self.run_through(&seams, &seams, limits, cancel)
+    }
+
+    /// The run of the clause using the selected fingerprint identity.
+    pub(crate) fn run_fingerprinted(
+        &self,
+        fingerprint: FingerprintOptions,
+    ) -> Result<HyperOutcome, ModelCheckRefusal> {
+        let seams = self.seams();
+        check_hyper(
+            HyperCheckRequest {
+                fingerprint: Some(fingerprint),
+                spill_memory_ceiling_bytes: None,
+                clause: &self.clause,
+                evaluator_clause: &self.evaluator_clause,
+                subjects: (0..self.clause.aliases().len())
+                    .map(|_| self.subject())
+                    .collect(),
+                letters: &seams,
+                matcher: &seams,
+                limits: ModelCheckLimits::default(),
+                meter: UNLIMITED,
+                reductions: Reductions::default(),
+                retained: None,
+                max_depth: self.max_depth,
+            },
+            &Cancel::new(),
+        )
     }
 
     /// The run of the clause when the request selects `reductions`, with one
