@@ -1345,7 +1345,7 @@ fn a_transitive_component_operand_is_interned_in_the_composing_graph() {
          import \"test/base\" as B;\n\
          model M = \"test/orders\";\n\
          temporal Uses using t over (p: M::Producer) clock \"model-steps\" \
-         on origin { always B::positive(p.sent_count) }\n";
+         on origin { always holds(B::positive(p.sent_count)) }\n";
     let middle = dependency_source("test/middle", &middle_source, &[&base]);
     let consumer = dependency("test/consumer", CONSUMER);
     let source = format!(
