@@ -719,13 +719,19 @@ mod tests {
         assert_eq!(found, (DEEP + 1, DEEP + 1, vec!["include".to_owned()]));
     }
 
+    /// The deepest `a/…/a/leaf.rs` chain whose path stays under Linux's
+    /// 4,096-byte `PATH_MAX` (terminating NUL included) below a temporary
+    /// directory of up to 1,000 bytes: two bytes per `/a` level.
+    const DIRECTORY_LEVELS: usize = (4_096 - 1 - 1_000 - "/leaf.rs".len()) / 2;
+
     #[test]
     #[trace("TC-3246", "FR-356-AC-10")]
-    fn rs_files_walks_a_2000_level_directory_chain_on_a_64_kib_stack() {
+    fn rs_files_walks_a_1543_level_directory_chain_on_a_64_kib_stack() {
+        assert_eq!(DIRECTORY_LEVELS, 1_543);
         let temp = tempfile::tempdir().expect("a temporary directory");
         let root = temp.path().to_path_buf();
         let mut leaf = root.clone();
-        for _ in 0..2_000 {
+        for _ in 0..DIRECTORY_LEVELS {
             leaf.push("a");
         }
         fs::create_dir_all(&leaf).expect("create the directory chain");
