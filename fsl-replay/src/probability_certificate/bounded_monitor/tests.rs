@@ -161,6 +161,33 @@ fn nested_members_rank_and_closed_endpoint_vectors() {
             r#"[["4","deadline",true,"100"]]"#,
         ])
     );
+    let twice = monitor.step(initial_true, true).unwrap();
+    assert_eq!(
+        monitor.key(twice).unwrap().as_bytes(),
+        nested_expected(&[
+            r#"[["2","extent",true,"9"]]"#,
+            r#"[["2","extent",true,"10"]]"#,
+            r#"[["4","deadline",true,"99"]]"#,
+        ]),
+        "a later selection cannot replace the earlier live G obligation",
+    );
+    let mut early = twice;
+    for _ in 2..=10 {
+        early = monitor.step(early, true).unwrap();
+    }
+    assert_eq!(monitor.state(early).unwrap(), Verdict::Accept);
+    let counters = (1..=10)
+        .map(|remaining| format!(r#"[["2","extent",true,"{remaining}"]]"#))
+        .chain([
+            r#"[["4","deadline",true,"90"]]"#.to_owned(),
+            "[]".to_owned(),
+        ])
+        .collect::<Vec<_>>();
+    assert_eq!(
+        monitor.key(early).unwrap().as_bytes(),
+        nested_expected(&counters.iter().map(String::as_str).collect::<Vec<_>>()),
+        "the reached set preserves other choices even beside a settled member",
+    );
     let interrupted = monitor.step(initial_true, false).unwrap();
     assert_eq!(
         monitor.key(interrupted).unwrap().as_bytes(),
