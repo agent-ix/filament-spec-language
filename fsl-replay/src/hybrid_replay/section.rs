@@ -41,6 +41,7 @@ use std::cell::RefCell;
 use std::cmp::Ordering;
 
 use filament_exact::Rational;
+use ix_trace_rs::implements;
 
 use super::eval::{eval_in, Bi, Env, Ev, Probe};
 use super::expand::Exp;
@@ -379,6 +380,7 @@ impl<'u, 'm> Section<'u, 'm> {
         Ok(roots)
     }
 
+    #[implements("FR-356-AC-5")]
     fn isolate(
         &self,
         p: &Poly2,
@@ -387,19 +389,23 @@ impl<'u, 'm> Section<'u, 'm> {
         count: i64,
         out: &mut Vec<Root2>,
     ) -> Result<(), HybridReplayRefusal> {
-        match count {
-            0 => {}
-            1 => out.push(Root2 {
-                poly: p.clone(),
-                low,
-                high,
-            }),
-            _ => {
-                self.charge()?;
-                let middle = self.nonroot_between(p, &low, &high)?;
-                let left = self.count(p, &Bound::At(low.clone()), &Bound::At(middle.clone()))?;
-                self.isolate(p, low, middle.clone(), left, out)?;
-                self.isolate(p, middle, high, count - left, out)?;
+        let mut work = vec![(low, high, count)];
+        while let Some((low, high, count)) = work.pop() {
+            match count {
+                0 => {}
+                1 => out.push(Root2 {
+                    poly: p.clone(),
+                    low,
+                    high,
+                }),
+                _ => {
+                    self.charge()?;
+                    let middle = self.nonroot_between(p, &low, &high)?;
+                    let left =
+                        self.count(p, &Bound::At(low.clone()), &Bound::At(middle.clone()))?;
+                    work.push((middle.clone(), high, count - left));
+                    work.push((low, middle, left));
+                }
             }
         }
         Ok(())
@@ -625,5 +631,39 @@ impl Probe<Bi> for XPoint<'_, '_, '_> {
                     Ordering::Equal
                 }),
         }
+    }
+}
+
+#[cfg(test)]
+mod deep_tests {
+    use ix_trace_rs::trace;
+
+    use super::super::deep::on_small_stack;
+    use super::*;
+
+    /// TC-902: the two roots `0` and `2^-300` of `x (x - 2^-300)` in the
+    /// section at `u = 0`, a few hundred bisections apart, are isolated on a
+    /// 512 KiB stack, ascending.
+    #[trace("TC-902", "FR-356-AC-5")]
+    #[test]
+    fn two_close_roots_of_a_section_are_isolated_on_a_small_stack() {
+        on_small_stack(|| {
+            let half = one()
+                .div(&Rational::from_integer(2_i64.into()))
+                .expect("nonzero");
+            let mut tiny = one();
+            for _ in 0..300 {
+                tiny = tiny.mul(&half);
+            }
+            let p = Poly2::new(vec![
+                Poly::zero(),
+                Poly::constant(tiny.neg()),
+                Poly::constant(one()),
+            ]);
+            let at = ExactReal::Rational(zero());
+            let mut meter = HybridReplayMeter::new(u64::MAX);
+            let roots = Section::new(&at, &mut meter).roots(&p).expect("two roots");
+            assert_eq!(roots.len(), 2);
+        });
     }
 }
