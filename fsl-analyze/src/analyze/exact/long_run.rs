@@ -68,7 +68,7 @@ pub(super) fn run_in_scope(
         return not_yet();
     }
     let simulation = request.subject.simulation.clone();
-    let Some(package) = simulation.source_package() else {
+    let Some(probabilistic) = simulation.input.source_probabilistic else {
         return not_yet();
     };
     let limits = request.limits;
@@ -100,7 +100,7 @@ pub(super) fn run_in_scope(
         scalar_bits: limits.max_rational_bits,
         accounting: simulation.meter,
     };
-    let claims = package.graph().probabilistic_model().claims();
+    let claims = probabilistic.claims();
     // The delay-weighted workload and the every-scheduler weighted form over a
     // timed subject are not decided by this long-run solver. They still share
     // its first undefined read contract, so inspect the ordinary product

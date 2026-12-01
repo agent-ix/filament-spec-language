@@ -46,10 +46,10 @@ pub(super) fn run(
         Ok(system) => system,
         Err(error) => return build_refusal(ProductRefusal::Admission(error), subject),
     };
-    let Some(package) = system.source_package() else {
+    let Some(probabilistic) = simulation.input.source_probabilistic else {
         return not_yet();
     };
-    let claims = package.graph().probabilistic_model().claims();
+    let claims = probabilistic.claims();
     let item = match claim_subject::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
@@ -1032,9 +1032,6 @@ fn refute_mean(
         Ok(item) => item,
         Err(_) => return broken(),
     };
-    let Some(package) = system.source_package() else {
-        return not_yet();
-    };
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
     let document = match measure_document(
         system,
@@ -1155,7 +1152,6 @@ fn refute_mean(
                     identity.clone(),
                 ));
             }
-            let scope = package.graph().scope();
             let Some(bound) = fsl_replay::shared_wire::ProbabilisticBound::of_claim(&claim.form)
             else {
                 return broken();
@@ -1163,11 +1159,7 @@ fn refute_mean(
             let wire = fsl_replay::probabilistic_wire(
                 token.evidence(),
                 &bound,
-                &fsl_replay::ProbabilisticValueSchema::new(
-                    scope.types(),
-                    scope.variant_types(),
-                    scope.enums(),
-                ),
+                &claim_subject::value_schema(system.input()),
                 &|state| {
                     system
                         .state_key(

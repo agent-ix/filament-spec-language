@@ -89,20 +89,11 @@ pub(super) fn objective(
     cancel: &Cancel,
     storage: &mut u64,
 ) -> Result<ProbabilityRewardObjective, ProbabilityDocumentError> {
-    let declarations = system.input().probabilistic;
-    let declared = declarations
-        .rewards()
-        .iter()
-        .find(|reward| {
-            reward.name() == name.as_str()
-                && claim.subject.owns(
-                    reward.operation().model(),
-                    &reward.operation().key().package,
-                )
-        })
+    let value_type = system
+        .reward_value_type(&claim.subject, name.as_str())
         .ok_or(ProbabilityDocumentError::Unsupported)?;
     charge(storage, limits.storage_bytes, name.as_str().len() as u64)?;
-    let unit = match declared.value_type() {
+    let unit = match value_type {
         ValueType::Integer | ValueType::Int(_) => None,
         ValueType::Quantity(unit) => {
             if let Some(terms) = unit.compound_terms() {
@@ -128,14 +119,32 @@ pub(super) fn objective(
         }
         _ => return Err(ProbabilityDocumentError::Unsupported),
     };
-    let model = system
-        .source_package()
-        .ok_or(ProbabilityDocumentError::Unsupported)?
-        .graph()
-        .model_roots()
-        .find(|(selection, _)| **selection == claim.subject.package)
-        .map(|(_, node)| node)
-        .ok_or(ProbabilityDocumentError::Unsupported)?;
+    let model = if let Some(package) = system.source_package() {
+        package
+            .graph()
+            .model_roots()
+            .find(|(selection, _)| **selection == claim.subject.package)
+            .map(|(_, node)| node)
+            .ok_or(ProbabilityDocumentError::Unsupported)?
+    } else {
+        let package = system
+            .input()
+            .package_owner()
+            .ok_or(ProbabilityDocumentError::Unsupported)?
+            .package();
+        let occurrence = claim
+            .occurrence()
+            .ok_or(ProbabilityDocumentError::Unsupported)?;
+        let read = package
+            .package()
+            .probabilistic_claims()
+            .iter()
+            .find(|read| package.node_key(&read.node).as_ref() == Some(occurrence.node()))
+            .ok_or(ProbabilityDocumentError::Unsupported)?;
+        package
+            .node_key(&read.subject)
+            .ok_or(ProbabilityDocumentError::Unsupported)?
+    };
     Ok(ProbabilityRewardObjective {
         model,
         name: name.clone(),

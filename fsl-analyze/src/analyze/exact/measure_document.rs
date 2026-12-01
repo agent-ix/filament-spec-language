@@ -213,20 +213,7 @@ fn reward_objective(
     cancel: &Cancel,
     storage: &mut u64,
 ) -> Result<ProbabilityRewardObjective, ProbabilityDocumentError> {
-    let unit = super::reward_admission::reward_unit(system, claim, name, limits, cancel, storage)?;
-    let model = system
-        .source_package()
-        .ok_or(ProbabilityDocumentError::Unsupported)?
-        .graph()
-        .model_roots()
-        .find(|(selection, _)| **selection == claim.subject.package)
-        .map(|(_, node)| node)
-        .ok_or(ProbabilityDocumentError::Unsupported)?;
-    Ok(ProbabilityRewardObjective {
-        model,
-        name: name.clone(),
-        unit,
-    })
+    super::reward_admission::reward_objective(system, claim, name, limits, cancel, storage)
 }
 
 /// FR-196's complete measure product key of a model state: the canonical

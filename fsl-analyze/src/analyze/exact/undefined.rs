@@ -76,9 +76,6 @@ pub(super) fn run(
     if let Some(tamper) = tamper {
         tamper(&mut witness.path);
     }
-    let Some(package) = system.source_package() else {
-        return not_yet();
-    };
     record_work_checkpoint(ExactWorkPhase::UndefinedReplay, work, false);
     let replay = checker.replay_undefined_with_work_scope(
         &witness.path.item,
@@ -106,7 +103,6 @@ pub(super) fn run(
                     bound
                 }
             };
-            let scope = package.graph().scope();
             let Some(occurrence) = claim.occurrence() else {
                 return broken();
             };
@@ -114,11 +110,7 @@ pub(super) fn run(
                 &witness,
                 occurrence,
                 &bound,
-                &fsl_replay::ProbabilisticValueSchema::new(
-                    scope.types(),
-                    scope.variant_types(),
-                    scope.enums(),
-                ),
+                &claim_subject::value_schema(system.input()),
                 &|state| {
                     system
                         .state_key(

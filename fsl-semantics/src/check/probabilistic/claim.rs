@@ -863,6 +863,11 @@ pub struct PackageProbabilityClaimForm {
 /// both package and source analysis.
 #[derive(Debug)]
 pub enum PackageProbabilityClaimBody {
+    /// An admitted exact form whose predicates already name package nodes.
+    Projected {
+        /// The existing shared claim data, without a reconstructed source body.
+        form: Box<ProbForm>,
+    },
     /// A bounded step formula whose atoms evaluate from admitted package nodes.
     Formula {
         /// The shared checked formula and its package predicate handles.
@@ -935,6 +940,7 @@ impl CheckedProbabilisticClaim {
         let package_predicate =
             |node, slots| CheckedPredicate::of_package(occurrence.clone(), node, slots);
         let form = match form {
+            PackageProbabilityClaimBody::Projected { form } => *form,
             PackageProbabilityClaimBody::Formula {
                 formula,
                 horizon,

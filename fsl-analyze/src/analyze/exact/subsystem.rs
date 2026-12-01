@@ -497,7 +497,7 @@ fn subsystem_base(
     let reward = match &claim.form {
         ProbForm::ExpectedReward { reward, .. } => {
             let mut storage = 0;
-            let unit = super::reward_admission::reward_unit(
+            let objective = super::reward_admission::reward_objective(
                 system,
                 claim,
                 reward,
@@ -505,19 +505,7 @@ fn subsystem_base(
                 budget.cancel,
                 &mut storage,
             )?;
-            let model = system
-                .source_package()
-                .ok_or(ProbabilityDocumentError::Unsupported)?
-                .graph()
-                .model_roots()
-                .find(|(selection, _)| **selection == claim.subject.package)
-                .map(|(_, node)| node)
-                .ok_or(ProbabilityDocumentError::Unsupported)?;
-            Some(fsl_replay::ProbabilityRewardObjective {
-                model,
-                name: reward.clone(),
-                unit,
-            })
+            Some(objective)
         }
         _ => None,
     };

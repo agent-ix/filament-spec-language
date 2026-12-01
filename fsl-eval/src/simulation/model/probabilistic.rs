@@ -485,6 +485,13 @@ impl<'m> DeclaredReward<'m> {
         }
     }
 
+    fn operation_model(&self) -> &str {
+        match self {
+            Self::Source(reward) => reward.operation().model(),
+            Self::Read { reward, .. } => reward.operation().model(),
+        }
+    }
+
     fn operation_name(&self) -> &str {
         match self {
             Self::Source(reward) => reward.operation().name(),
@@ -508,7 +515,7 @@ impl<'m> DeclaredReward<'m> {
     }
 
     /// The type of the value the reward computes.
-    fn value_type(&self) -> Option<&ValueType> {
+    fn value_type(&self) -> Option<&'m ValueType> {
         match self {
             Self::Source(reward) => Some(reward.value_type()),
             Self::Read {
@@ -621,6 +628,20 @@ impl ModelSystem<'_> {
                 self.input.read_rewards,
             )
         })
+    }
+
+    /// The declared result type of the subject's named source or package reward.
+    pub fn reward_value_type(
+        &self,
+        subject: &fsl_semantics::check::ModelSubjectRef,
+        name: &str,
+    ) -> Option<&ValueType> {
+        self.declared_rewards()
+            .find(|reward| {
+                reward.name() == name
+                    && subject.owns_operation(reward.operation_model(), reward.operation_key())
+            })?
+            .value_type()
     }
 
     /// The reward `reward` evaluated on `arguments`.

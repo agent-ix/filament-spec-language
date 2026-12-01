@@ -400,31 +400,14 @@ pub(super) fn reward_subject(
     }
 }
 
-/// The claim's declared reward `name` in its model and its unit: `None`
-/// for an integer reward.
-///
-/// # Errors
-/// `Unsupported` for a reward the model does not declare, a non-numeric
-/// reward or a claim whose model is not in the subject's package; the
-/// scalar or storage ceiling; or the cancellation cause.
-pub(super) fn reward_unit(
-    system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
-    name: &Identifier,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    storage: &mut u64,
-) -> Result<Option<filament_exact::UnitId>, ProbabilityDocumentError> {
-    reward_objective(system, claim, name, limits, cancel, storage).map(|objective| objective.unit)
-}
-
 /// The claim's checked reward objective (FR-201 "reward objective"): the
 /// declaring model's root node in the subject's package, the reward's name
 /// and its unit, `None` for an integer reward. The checker reads the same
 /// objective with its own code; neither calls the other.
 ///
 /// # Errors
-/// As [`reward_unit`].
+/// `Unsupported` for an undeclared or non-numeric reward, or a claim whose
+/// model is absent; a scalar/storage ceiling or cancellation cause otherwise.
 #[implements("FR-201-AC-31")]
 pub(super) fn reward_objective(
     system: &ModelSystem<'_>,
@@ -434,20 +417,11 @@ pub(super) fn reward_objective(
     cancel: &Cancel,
     storage: &mut u64,
 ) -> Result<fsl_replay::ProbabilityRewardObjective, ProbabilityDocumentError> {
-    let declared = system
-        .input()
-        .probabilistic
-        .rewards()
-        .iter()
-        .find(|reward| {
-            reward.name() == name.as_str()
-                && claim
-                    .subject
-                    .owns_operation(reward.operation().model(), reward.operation().key())
-        })
+    let value_type = system
+        .reward_value_type(&claim.subject, name.as_str())
         .ok_or(ProbabilityDocumentError::Unsupported)?;
     charge(storage, limits.storage_bytes, name.as_str().len() as u64)?;
-    let unit = match declared.value_type() {
+    let unit = match value_type {
         ValueType::Integer | ValueType::Int(_) => None,
         ValueType::Quantity(unit) => {
             for (_, exponent) in unit.compound_terms().into_iter().flatten() {
@@ -472,14 +446,32 @@ pub(super) fn reward_objective(
         }
         _ => return Err(ProbabilityDocumentError::Unsupported),
     };
-    let model = system
-        .source_package()
-        .ok_or(ProbabilityDocumentError::Unsupported)?
-        .graph()
-        .model_roots()
-        .find(|(selection, _)| **selection == claim.subject.package)
-        .map(|(_, node)| node)
-        .ok_or(ProbabilityDocumentError::Unsupported)?;
+    let model = if let Some(package) = system.source_package() {
+        package
+            .graph()
+            .model_roots()
+            .find(|(selection, _)| **selection == claim.subject.package)
+            .map(|(_, node)| node)
+            .ok_or(ProbabilityDocumentError::Unsupported)?
+    } else {
+        let package = system
+            .input()
+            .package_owner()
+            .ok_or(ProbabilityDocumentError::Unsupported)?
+            .package();
+        let occurrence = claim
+            .occurrence()
+            .ok_or(ProbabilityDocumentError::Unsupported)?;
+        let read = package
+            .package()
+            .probabilistic_claims()
+            .iter()
+            .find(|read| package.node_key(&read.node).as_ref() == Some(occurrence.node()))
+            .ok_or(ProbabilityDocumentError::Unsupported)?;
+        package
+            .node_key(&read.subject)
+            .ok_or(ProbabilityDocumentError::Unsupported)?
+    };
     Ok(fsl_replay::ProbabilityRewardObjective {
         model,
         name: name.clone(),

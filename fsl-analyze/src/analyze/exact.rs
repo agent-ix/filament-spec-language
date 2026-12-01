@@ -90,9 +90,9 @@ pub use long_run_subject::{long_run_subject, LongRunSubject};
 pub use measure_document::{
     measure_objective, measure_product_key, measure_rank, MeasureSelection,
 };
-pub(crate) use on_each_instancing::{on_each_has_instance, OnEachInstances};
 #[cfg(feature = "test-support")]
 pub use on_each::{on_each_outcome, OnEach};
+pub(crate) use on_each_instancing::{on_each_has_instance, OnEachInstances};
 #[cfg(feature = "test-support")]
 pub use partial_document::partial_lower_proof_document;
 #[cfg(feature = "test-support")]
@@ -882,7 +882,7 @@ fn run_timed(
 ) -> EngineReport {
     let claim = request.claim;
     let simulation = request.subject.simulation.clone();
-    let Some(source_package) = simulation.source_package() else {
+    let Some(probabilistic) = simulation.input.source_probabilistic else {
         return not_yet();
     };
     let limits = request.limits;
@@ -1242,7 +1242,7 @@ fn run_timed(
                     None => write_probability_certificate(&document, limits, cancel)?,
                 };
                 checker.check_document_as_with_work_scope(
-                    source_package.graph().probabilistic_model().claims(),
+                    probabilistic.claims(),
                     &identity,
                     &bytes,
                     side.map_or(fsl_replay::CertificateRole::Claim, |side| {
