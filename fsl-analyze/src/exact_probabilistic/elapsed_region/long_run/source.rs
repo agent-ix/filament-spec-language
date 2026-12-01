@@ -7,6 +7,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
+use ix_trace_rs::implements;
+
 use filament_exact::{
     Cancel, Integer, IntegerDecimalBudget, ObjectReference, Rational, Reservation, Value,
 };
@@ -116,18 +118,21 @@ where
         &mut ProbabilityKeyAdmission<'a>,
     ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
+    #[implements("FR-203-AC-29", "FR-204-AC-45")]
     fn work(&mut self, units: u64) -> Result<(), Error> {
         self.admission
             .work(units)
             .map_err(|_| Error::Document(self.admission.refusal(ModelKeyError::Denied)))
     }
 
+    #[implements("FR-203-AC-29", "FR-204-AC-45")]
     fn reserve(&mut self, bytes: usize) -> Result<(), Error> {
         self.admission
             .reserve(bytes)
             .map_err(|_| Error::Document(self.admission.refusal(ModelKeyError::Denied)))
     }
 
+    #[implements("FR-204-AC-45")]
     fn ceiling(&self, limit: ProbabilityDocumentLimit, bound: usize, actual: usize) -> Error {
         ProbabilityDocumentError::Limit {
             limit,
@@ -137,6 +142,7 @@ where
         .into()
     }
 
+    #[implements("FR-196-AC-28", "FR-204-AC-45")]
     fn intern(&mut self, position: Position) -> Result<usize, Error> {
         self.work(1)?;
         let key = (self.key)(&position, &mut self.admission)?;
@@ -173,6 +179,7 @@ where
         Ok(id)
     }
 
+    #[implements("FR-196-AC-30", "FR-204-AC-45")]
     fn edge(
         &mut self,
         from: usize,
@@ -207,6 +214,7 @@ where
         Ok(())
     }
 
+    #[implements("FR-203-AC-29", "FR-204-AC-45")]
     fn key_at(&mut self, at: usize) -> Result<ProbabilityProductKey, Error> {
         let length = self.source.product.states[at]
             .certificate_state
@@ -223,12 +231,14 @@ where
             .clone())
     }
 
+    #[implements("FR-196-AC-29", "FR-204-AC-45")]
     fn physical(&mut self, at: usize) -> Result<TimedState, Error> {
         let model = Rc::clone(&self.source.positions[at].model);
         let geometry = self.cloned_geometry(at)?;
         self.representative_of(&model, &geometry)
     }
 
+    #[implements("FR-196-AC-30", "FSpec-FR-725-AC-16")]
     fn read(&mut self, state: &TimedState) -> Result<bool, Error> {
         self.work(1)?;
         let readings = self
@@ -249,6 +259,7 @@ where
         }
     }
 
+    #[implements("FR-196-AC-28", "FR-196-AC-30")]
     fn post_action(
         &mut self,
         from: usize,
@@ -284,6 +295,7 @@ where
         &mut ProbabilityKeyAdmission<'a>,
     ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
+    #[implements("FR-196-AC-25", "FR-204-AC-45")]
     fn enabled(&mut self, at: usize, laws: &[Law]) -> Result<(), Error> {
         for law in laws {
             self.reserve(law.selected.retained_bytes())?;
@@ -292,6 +304,7 @@ where
         Ok(())
     }
 
+    #[implements("FR-196-AC-25", "FR-204-AC-45")]
     fn selected(&mut self, at: usize) -> Result<ModelTransition, Error> {
         let size = self.source.positions[at]
             .selected
@@ -306,6 +319,7 @@ where
             .clone())
     }
 
+    #[implements("FR-196-AC-25", "FR-204-AC-45")]
     fn identity(
         &mut self,
         law: &Law,
@@ -323,6 +337,7 @@ where
         Ok(law.identity.clone())
     }
 
+    #[implements("FR-196-AC-30")]
     fn expand_ready(&mut self, at: usize) -> Result<(), Error> {
         let laws = self.laws(at)?;
         self.enabled(at, &laws)?;
@@ -355,6 +370,7 @@ where
         Ok(())
     }
 
+    #[implements("FR-196-AC-30")]
     fn expand_free(&mut self, at: usize) -> Result<(), Error> {
         let laws = self.laws(at)?;
         self.enabled(at, &laws)?;
@@ -407,6 +423,7 @@ where
         self.free_waits(at)
     }
 
+    #[implements("FR-196-AC-25", "FR-204-AC-43")]
     fn expand_fire(&mut self, at: usize) -> Result<(), Error> {
         let selected = self.selected(at)?;
         let laws = self.laws(at)?;
@@ -463,6 +480,7 @@ where
         Ok(())
     }
 
+    #[implements("FR-196-AC-25", "FR-204-AC-43")]
     fn expand_operation(&mut self, at: usize) -> Result<(), Error> {
         let selected = self.selected(at)?;
         let pending_length = self.source.positions[at]
@@ -515,6 +533,7 @@ where
         &mut ProbabilityKeyAdmission<'a>,
     ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
+    #[implements("FR-196-AC-25", "FR-204-AC-43")]
     fn laws(&mut self, at: usize) -> Result<Vec<Law>, Error> {
         use super::super::super::super::reset_long_run::{data_prefix, selected_draw};
         self.work(1)?;
@@ -683,6 +702,7 @@ where
         &mut ProbabilityKeyAdmission<'a>,
     ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
+    #[implements("FR-922-AC-14", "FR-204-AC-45")]
     fn cloned_geometry(&mut self, at: usize) -> Result<Geometry, Error> {
         let cells = self.source.positions[at].geometry.corner.len();
         self.reserve(cells.saturating_mul(
@@ -697,6 +717,7 @@ where
         })
     }
 
+    #[implements("FR-196-AC-28", "FR-204-AC-45")]
     fn ready_reference(&mut self, at: usize) -> Result<ProbabilityProductKey, Error> {
         let key = match &self.source.positions[at].control {
             GeneralLongRunControl::Free { ready, .. } => ready,
@@ -732,6 +753,7 @@ where
         })
     }
 
+    #[implements("FR-196-AC-30")]
     fn start_free(
         &mut self,
         at: usize,
@@ -766,6 +788,7 @@ where
         }
     }
 
+    #[implements("FR-196-AC-29", "FR-204-AC-45")]
     fn representative_of(
         &mut self,
         model: &ModelSimState,
@@ -803,6 +826,7 @@ where
         Ok(TimedState::new(model.clone(), ClockValuation::new(values)))
     }
 
+    #[implements("FR-922-AC-13", "FR-196-AC-30")]
     fn wait_target(
         &mut self,
         at: usize,
@@ -857,6 +881,7 @@ where
         }
     }
 
+    #[implements("FR-922-AC-13", "FR-196-AC-30")]
     fn free_waits(&mut self, at: usize) -> Result<(), Error> {
         if self.timed.is_urgent(&self.source.positions[at].model)? {
             return Ok(());
@@ -875,6 +900,7 @@ where
         Ok(())
     }
 
+    #[implements("FR-196-AC-30", "FSpec-FR-725-AC-16")]
     fn idle_observe(&mut self, at: usize) -> Result<(), Error> {
         let old = &self.source.positions[at].geometry;
         if old.region.places().last() != Some(&fsl_replay::ClockPlace::Saturated) {
@@ -918,6 +944,7 @@ where
 /// Build the original Every/free stage relation. Other scheduler/delay classes
 /// have different planners and are not admitted through this constructor.
 /// `key` is the shared native wire owner's caller-funded projection only.
+#[implements("FR-196-AC-30", "FR-204-AC-45")]
 pub(super) fn every_free<'b, 's, 'm, 'a, K>(
     system: &'s ModelSystem<'m>,
     timed: &'b TimedSystem<'s, 'm>,
@@ -1093,7 +1120,7 @@ mod tests {
     /// admitted input metadata and uses the real shared key owner for stages.
     /// This tests source semantics; arbitrary metadata admission is tested in
     /// the shared key owner, not inferred from these small fixture inputs.
-    #[trace("FR-196-AC-28", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
+    #[trace("FR-196-AC-30", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
     #[test]
     fn general_producer_source_observes_noop_clock_changes_and_qualified_idle() {
         let package = crate::timed_world::document(&["x"], &[("observe", &[])]);

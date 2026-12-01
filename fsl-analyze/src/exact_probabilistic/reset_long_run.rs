@@ -755,6 +755,7 @@ fn law_at(
     Ok(Some(result))
 }
 
+#[implements("FR-196-AC-25")]
 pub(crate) fn data_prefix(full: &ModelTransition, data: &ModelTransition) -> bool {
     full.operation() == data.operation()
         && full.receiver() == data.receiver()
