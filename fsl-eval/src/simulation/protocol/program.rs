@@ -466,7 +466,7 @@ fn refuse_unsupported(
     )
 }
 
-#[implements("FR-1048-AC-2")]
+#[implements("FR-1048-AC-2", "FR-1048-AC-5")]
 fn refuse_unenumerable_records<'a>(
     model: &ModelSystem<'_>,
     mut records: impl Iterator<Item = &'a ValueType>,
