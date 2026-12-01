@@ -1294,14 +1294,20 @@ pub(crate) fn read_package_with_graph<'p>(
     emit: EmitLimits,
     limits: fsl_package::V2ReadLimits,
     selections: &[fsl_package::TemporalClockSelection],
-) -> (Result<fsl_package::AdmittedPackageRead<'p>, NotAdmitted>, Option<fsl_package::EmissionGraph>) {
+) -> (
+    Result<fsl_package::AdmittedPackageRead<'p>, NotAdmitted>,
+    Option<fsl_package::EmissionGraph>,
+) {
     let Ok(identity) = LibraryName::new(package.graph().package_name()) else {
         return (Err(NotAdmitted::Other(None)), None);
     };
     let emission = match fsl_package::emit_checked_for_analysis(package, selections, emit) {
         fsl_package::AnalysisEmission::Complete(emission) => emission,
         fsl_package::AnalysisEmission::GraphOnly { graph, refusal } => {
-            return (Err(NotAdmitted::Other(Some(Box::new(refusal)))), Some(graph));
+            return (
+                Err(NotAdmitted::Other(Some(Box::new(refusal)))),
+                Some(graph),
+            );
         }
         fsl_package::AnalysisEmission::Refused(refusal) => {
             return (Err(NotAdmitted::Other(Some(Box::new(refusal)))), None);

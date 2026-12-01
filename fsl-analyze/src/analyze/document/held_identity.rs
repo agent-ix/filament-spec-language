@@ -93,8 +93,11 @@ pub(super) fn ensure_available(
             if foreign_id_container(object) || certificate_identity(object) {
                 continue;
             }
-            if object.len() == 3 && object.contains_key("package")
-                && object.contains_key("path") && object.contains_key("ordinal") {
+            if object.len() == 3
+                && object.contains_key("package")
+                && object.contains_key("path")
+                && object.contains_key("ordinal")
+            {
                 let key = fsl_foundation::node_wire::node_key_from_json(current)
                     .map_err(|error| HeldIdentityError::NotInGraph(error.to_string()))?;
                 ensure_key_available(key, unavailable, &mut seen)?;
@@ -139,7 +142,8 @@ pub(super) struct ComponentScope<'a> {
     /// The graph of each admitted dependency package, by identity.
     pub graphs: &'a BTreeMap<String, Result<WireGraph, GraphUnavailable>>,
     /// Availability in each original graph, when emission did not complete.
-    pub unavailable: Option<&'a BTreeMap<Option<String>, BTreeMap<filament_exact::NodeKey, GraphUnavailable>>>,
+    pub unavailable:
+        Option<&'a BTreeMap<Option<String>, BTreeMap<filament_exact::NodeKey, GraphUnavailable>>>,
 }
 
 impl ComponentScope<'_> {
@@ -290,8 +294,13 @@ fn hold_composition(
     let peer_refusal = std::cell::RefCell::new(None);
     let peers = |clause: &filament_exact::NodeKey| {
         let package = scope.components.of_clause(clause)?;
-        if let Some(unavailable) = scope.unavailable.and_then(|all| all.get(&Some(package.to_owned()))) {
-            if let Err(error) = ensure_key_available(clause.clone(), unavailable, &mut BTreeSet::new()) {
+        if let Some(unavailable) = scope
+            .unavailable
+            .and_then(|all| all.get(&Some(package.to_owned())))
+        {
+            if let Err(error) =
+                ensure_key_available(clause.clone(), unavailable, &mut BTreeSet::new())
+            {
                 if peer_refusal.borrow().is_none() {
                     *peer_refusal.borrow_mut() = Some(error);
                 }
@@ -305,7 +314,10 @@ fn hold_composition(
     };
     for (pointer, package, key, id) in taken {
         let graph = scope.graph(&package)?;
-        if let Some(unavailable) = scope.unavailable.and_then(|all| all.get(&Some(package.clone()))) {
+        if let Some(unavailable) = scope
+            .unavailable
+            .and_then(|all| all.get(&Some(package.clone())))
+        {
             ensure_available(&id, unavailable)?;
         }
         let written = if key {

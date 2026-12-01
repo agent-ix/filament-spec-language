@@ -689,8 +689,15 @@ pub(crate) fn analyze_bound<'a>(
         (Some(read), _) => super::DocumentGraphs::of_bytes(read.emission().package().bytes()),
         (None, Some(retained)) => {
             let (graph, unavailable) = retained.into_parts();
-            unavailable_nodes.insert(None, unavailable.into_iter().map(|(node, cause)|
-                (node, super::GraphUnavailable::EmitRefused(Box::new(cause)))).collect());
+            unavailable_nodes.insert(
+                None,
+                unavailable
+                    .into_iter()
+                    .map(|(node, cause)| {
+                        (node, super::GraphUnavailable::EmitRefused(Box::new(cause)))
+                    })
+                    .collect(),
+            );
             Ok(graph)
         }
         (None, None) => Err(super::GraphUnavailable::of_not_admitted(own_refusal)),
@@ -723,8 +730,15 @@ pub(crate) fn analyze_bound<'a>(
             Err(crate::provider::NotAdmitted::Other(refusal)) => match retained {
                 Some(retained) => {
                     let (graph, unavailable) = retained.into_parts();
-                    unavailable_nodes.insert(Some(name.clone()), unavailable.into_iter().map(|(node, cause)|
-                        (node, super::GraphUnavailable::EmitRefused(Box::new(cause)))).collect());
+                    unavailable_nodes.insert(
+                        Some(name.clone()),
+                        unavailable
+                            .into_iter()
+                            .map(|(node, cause)| {
+                                (node, super::GraphUnavailable::EmitRefused(Box::new(cause)))
+                            })
+                            .collect(),
+                    );
                     Ok(graph)
                 }
                 None => Err(super::GraphUnavailable::of_not_admitted(refusal)),

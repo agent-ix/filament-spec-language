@@ -6060,10 +6060,19 @@ pub fn emit_checked_for_analysis(
     let graph = package.graph();
     let mut retained = AnalysisGraphCapture::default();
     let result = emit_package_nodes(
-        package, |location| graph.region(location), |_| None, &Cancel::new(),
-        &ir_decodes, selections, limits, false, Some(&mut retained), &mut NoopEmitProbe,
-    ).map(|(emission, _)| emission)
-        .map_err(|refusal| locate_output_limit(refusal, graph));
+        package,
+        |location| graph.region(location),
+        |_| None,
+        &Cancel::new(),
+        &ir_decodes,
+        selections,
+        limits,
+        false,
+        Some(&mut retained),
+        &mut NoopEmitProbe,
+    )
+    .map(|(emission, _)| emission)
+    .map_err(|refusal| locate_output_limit(refusal, graph));
     let result = result.map_err(|refusal| retained.refusal.unwrap_or(refusal));
     match (result, retained.graph) {
         (Ok(emission), _) => crate::AnalysisEmission::Complete(emission),
@@ -9073,9 +9082,15 @@ fn emit_package_nodes(
     // graph keeps this complete order; no partial package bytes are encoded.
     if let Some(refusal) = missing_selection {
         if let Some(retained) = retained_graph {
-            let node_ids = nodes.iter().map(|node| node.node_id.clone()).collect::<Vec<_>>();
-            let wire = fsl_semantics::check::wire_id::WireGraph::with_operand_rows(&node_ids, &operand_rows)
-                .map_err(|_| EmitRefusal::SourceMapInvariant)?;
+            let node_ids = nodes
+                .iter()
+                .map(|node| node.node_id.clone())
+                .collect::<Vec<_>>();
+            let wire = fsl_semantics::check::wire_id::WireGraph::with_operand_rows(
+                &node_ids,
+                &operand_rows,
+            )
+            .map_err(|_| EmitRefusal::SourceMapInvariant)?;
             let mut final_unavailable = BTreeMap::new();
             for (key, cause) in unavailable {
                 if let Some(id) = producer_node_ids.get(&key) {
@@ -9084,7 +9099,10 @@ fn emit_package_nodes(
                 }
                 final_unavailable.insert(key, cause);
             }
-            retained.graph = Some(crate::EmissionGraph { graph: wire, unavailable: final_unavailable });
+            retained.graph = Some(crate::EmissionGraph {
+                graph: wire,
+                unavailable: final_unavailable,
+            });
         }
         return Err(refusal);
     }
@@ -11338,8 +11356,17 @@ fn temporal_binding_rows(
             let Some(selection) = selected.remove(&key) else {
                 if profile != TemporalProfile::Timed {
                     let name = format!("await {}::{}", protocol.name, awaited.name);
-                    let node = keys.nodes.get(&awaited.node).ok_or(EmitRefusal::SourceMapInvariant)?;
-                    missing.push((MissingClockKind::Await, source.clone(), span, name, node.clone()));
+                    let node = keys
+                        .nodes
+                        .get(&awaited.node)
+                        .ok_or(EmitRefusal::SourceMapInvariant)?;
+                    missing.push((
+                        MissingClockKind::Await,
+                        source.clone(),
+                        span,
+                        name,
+                        node.clone(),
+                    ));
                 }
                 continue;
             };
@@ -11425,7 +11452,10 @@ fn temporal_binding_rows(
                         source.clone(),
                         span,
                         format!("compensate template `{}::{}`", protocol.name, template.name),
-                        (*key_of_id.get(&declaration).ok_or(EmitRefusal::SourceMapInvariant)?).clone(),
+                        (*key_of_id
+                            .get(&declaration)
+                            .ok_or(EmitRefusal::SourceMapInvariant)?)
+                        .clone(),
                     ));
                 }
                 continue;
@@ -11469,14 +11499,22 @@ fn temporal_binding_rows(
         });
     }
     missing.sort_by_key(|(kind, _, _, _, _)| *kind);
-    let first = missing.first().map(|(_, source_ref, span, declaration, _)| EmitRefusal::MissingTemporalClockSelection {
-        declaration: declaration.clone(), source_ref: source_ref.clone(), span: *span,
-    });
+    let first = missing
+        .first()
+        .map(
+            |(_, source_ref, span, declaration, _)| EmitRefusal::MissingTemporalClockSelection {
+                declaration: declaration.clone(),
+                source_ref: source_ref.clone(),
+                span: *span,
+            },
+        );
     let retaining = unavailable.is_some();
     if let Some(unavailable) = unavailable {
-        unavailable.extend(missing.into_iter().map(|(_, source_ref, span, declaration, node)| (
-            node, EmitRefusal::MissingTemporalClockSelection { declaration, source_ref, span },
-        )));
+        for (_, source_ref, span, declaration, node) in missing {
+            unavailable.entry(node).or_insert(EmitRefusal::MissingTemporalClockSelection {
+                declaration, source_ref, span,
+            });
+        }
     }
     if let Some(first) = first {
         if retaining {

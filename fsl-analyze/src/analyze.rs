@@ -1435,7 +1435,8 @@ impl DocumentGraphs {
         emit: fsl_package::EmitLimits,
         read: fsl_package::V2ReadLimits,
     ) -> Result<fsl_semantics::check::wire_id::WireGraph, AnalyzeRefusal> {
-        let (read, retained) = crate::provider::read_package_with_graph(package, packages, emit, read, &[]);
+        let (read, retained) =
+            crate::provider::read_package_with_graph(package, packages, emit, read, &[]);
         match read {
             Ok(read) => {
                 Self::of_bytes(read.emission().package().bytes()).map_err(AnalyzeRefusal::Emission)
@@ -1448,7 +1449,9 @@ impl DocumentGraphs {
             }
             Err(crate::provider::NotAdmitted::Other(refusal)) => match retained {
                 Some(retained) => Ok(retained.into_parts().0),
-                None => Err(AnalyzeRefusal::Emission(GraphUnavailable::of_not_admitted(refusal))),
+                None => Err(AnalyzeRefusal::Emission(GraphUnavailable::of_not_admitted(
+                    refusal,
+                ))),
             },
         }
     }

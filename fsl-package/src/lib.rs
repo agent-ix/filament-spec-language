@@ -41,9 +41,9 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 #[cfg(feature = "std")]
 mod abstraction_bindings;
 #[cfg(feature = "std")]
-mod analysis_view;
-#[cfg(feature = "std")]
 mod analysis_emission;
+#[cfg(feature = "std")]
+mod analysis_view;
 #[cfg(feature = "std")]
 pub use analysis_emission::{AnalysisEmission, EmissionGraph};
 #[cfg(feature = "std")]
@@ -204,8 +204,8 @@ pub use emit::write_operand_slots;
 #[cfg(feature = "std")]
 pub use emit::{
     checked_occurrence, clock_configuration_invalid_field, clock_kind,
-    declaration_less_function_id, emit_checked, emit_checked_for_analysis, emit_checked_with_cancel,
-    emit_checked_with_protocol_results,
+    declaration_less_function_id, emit_checked, emit_checked_for_analysis,
+    emit_checked_with_cancel, emit_checked_with_protocol_results,
     emit_checked_with_protocol_results_and_temporal_selections_and_cancel,
     emit_checked_with_temporal_selections, emit_checked_with_temporal_selections_and_cancel,
     emit_dependency_with_temporal_selections_and_cancel, emit_linked_dependency,
