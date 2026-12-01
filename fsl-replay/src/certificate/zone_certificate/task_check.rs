@@ -37,6 +37,7 @@ use std::rc::Rc;
 
 use filament_exact::{Cancel, Integer, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
+use ix_trace_rs::implements;
 use fsl_eval::fairness::{components, EdgeLabel, FairnessError, Graph, Identity};
 use fsl_eval::simulation::model::{
     AllowancePhase, CertificationRefusal, ClockAtom, ClockRole, EdgeKind, JobPhase, LocationInfo,
@@ -1353,22 +1354,12 @@ impl<O: Clone + Eq> Matcher<'_, '_, O> {
         origin: usize,
         effects: &mut Vec<usize>,
     ) -> Step<bool, O> {
-        let reached = self.close(into, &BTreeSet::from([current]))?;
-        if position == cycle.len() {
-            return Ok(reached.contains(&origin) && self.advances(effects));
-        }
-        for vertex in reached {
-            for step in self.taken(into, vertex, cycle[position]) {
-                self.spend()?;
-                effects.push(step.effect);
-                let found = self.walk(into, cycle, position + 1, step.to, origin, effects)?;
-                effects.pop();
-                if found {
-                    return Ok(true);
-                }
-            }
-        }
-        Ok(false)
+        let along = AlongCycle {
+            matcher: self,
+            into,
+            cycle,
+        };
+        walk_cycle(&along, cycle.len(), position, current, origin, effects)
     }
 
     /// Whether some edge of the cycle guards a clock `x >= b` (or `x > b`)
@@ -1401,6 +1392,118 @@ impl<O: Clone + Eq> Matcher<'_, '_, O> {
         }
         false
     }
+}
+
+/// What a walk around a cycle asks of the quotient it walks.
+trait CycleSteps {
+    /// Why the walk stopped early.
+    type Halt;
+
+    /// The vertices reached from `current` by delay.
+    fn close(&self, current: usize) -> Result<BTreeSet<usize>, Self::Halt>;
+
+    /// Charge one step of work.
+    fn spend(&self) -> Result<(), Self::Halt>;
+
+    /// The `(effect, target)` of each step from `vertex` that takes the
+    /// certificate edge at `position` of the cycle.
+    fn steps(&self, vertex: usize, position: usize) -> Vec<(usize, usize)>;
+
+    /// Whether the clock effects advance time round the cycle.
+    fn advances(&self, effects: &[usize]) -> bool;
+}
+
+/// The cycle of a certificate walked over the quotient.
+struct AlongCycle<'a, 'q, 'c, O> {
+    matcher: &'a Matcher<'q, 'c, O>,
+    into: &'a Divergence,
+    cycle: &'a [usize],
+}
+
+impl<O: Clone + Eq> CycleSteps for AlongCycle<'_, '_, '_, O> {
+    type Halt = Halt<O>;
+
+    fn close(&self, current: usize) -> Result<BTreeSet<usize>, Halt<O>> {
+        self.matcher.close(self.into, &BTreeSet::from([current]))
+    }
+
+    fn spend(&self) -> Result<(), Halt<O>> {
+        self.matcher.spend()
+    }
+
+    fn steps(&self, vertex: usize, position: usize) -> Vec<(usize, usize)> {
+        self.matcher
+            .taken(self.into, vertex, self.cycle[position])
+            .map(|step| (step.effect, step.to))
+            .collect()
+    }
+
+    fn advances(&self, effects: &[usize]) -> bool {
+        self.matcher.advances(effects)
+    }
+}
+
+/// Whether the rest of a cycle of `length` edges from `position` closes at
+/// `origin` with an advancing sequence of clock effects, found depth first
+/// from a heap stack so a long cycle does not nest the native stack
+/// (FR-356-AC-5).
+#[implements("FR-356-AC-5")]
+fn walk_cycle<S: CycleSteps>(
+    quotient: &S,
+    length: usize,
+    position: usize,
+    current: usize,
+    origin: usize,
+    effects: &mut Vec<usize>,
+) -> Result<bool, S::Halt> {
+    /// The vertices reached at one position of the cycle and the steps
+    /// still to try from the vertex being taken.
+    struct Level {
+        position: usize,
+        reached: std::collections::btree_set::IntoIter<usize>,
+        steps: std::vec::IntoIter<(usize, usize)>,
+    }
+    let base = effects.len();
+    let mut stack: Vec<Level> = Vec::new();
+    let mut entering = Some((position, current));
+    let found = loop {
+        if let Some((position, current)) = entering.take() {
+            let reached = quotient.close(current)?;
+            if position == length {
+                if reached.contains(&origin) && quotient.advances(effects) {
+                    break true;
+                }
+                if stack.is_empty() {
+                    break false;
+                }
+                effects.pop();
+            } else {
+                stack.push(Level {
+                    position,
+                    reached: reached.into_iter(),
+                    steps: Vec::new().into_iter(),
+                });
+            }
+        }
+        let Some(level) = stack.last_mut() else {
+            break false;
+        };
+        if let Some((effect, to)) = level.steps.next() {
+            quotient.spend()?;
+            effects.push(effect);
+            entering = Some((level.position + 1, to));
+        } else if let Some(vertex) = level.reached.next() {
+            level.steps = quotient.steps(vertex, level.position).into_iter();
+        } else {
+            stack.pop();
+            if stack.is_empty() {
+                break false;
+            }
+            effects.pop();
+        }
+    };
+    effects.truncate(base);
+    Ok(found)
 }
 
 /// The quotient's time-divergence facts.
@@ -1615,6 +1718,44 @@ mod tests {
     /// FR-418: a bounded subtraction is proved over `c <= x <= M_x`; a zone
     /// reaching outside that range is not within it, so the exploration
     /// settles `Uncertified` instead of clipping the valuation away.
+    /// A cycle of 100,000 edges walks on a 512 KiB stack, where the walk once
+    /// recursed once per edge.
+    #[ix_trace_rs::trace("FR-356-AC-5", "TC-902")]
+    #[test]
+    fn a_long_cycle_walks_on_a_small_stack() {
+        /// A chain: each step moves to the next vertex.
+        struct Chain;
+        impl CycleSteps for Chain {
+            type Halt = ();
+            fn close(&self, current: usize) -> Result<BTreeSet<usize>, ()> {
+                Ok(BTreeSet::from([current]))
+            }
+            fn spend(&self) -> Result<(), ()> {
+                Ok(())
+            }
+            fn steps(&self, vertex: usize, _position: usize) -> Vec<(usize, usize)> {
+                vec![(0, vertex + 1)]
+            }
+            fn advances(&self, _effects: &[usize]) -> bool {
+                true
+            }
+        }
+        const LENGTH: usize = 100_000;
+        let (closed, open) = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                (
+                    walk_cycle(&Chain, LENGTH, 0, 0, LENGTH, &mut Vec::new()),
+                    walk_cycle(&Chain, LENGTH, 0, 0, 0, &mut Vec::new()),
+                )
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the walk does not overflow the stack");
+        assert_eq!(closed, Ok(true));
+        assert_eq!(open, Ok(false));
+    }
+
     #[test]
     fn a_zone_outside_the_subtraction_range_is_not_within_it() {
         let (amount, ceiling) = (Integer::from(2_i64), Integer::from(5_i64));
