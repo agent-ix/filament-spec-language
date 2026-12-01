@@ -2482,7 +2482,7 @@ fn recompile_with_temporal_selections_and_counter<C: ParseCallCounter>(
         SpineUnitRun {
             units: &units,
             package: &package_name,
-            packages: &packages,
+            packages,
             dependencies: &dependencies,
             clocks,
             limits: limits.spine,
@@ -2773,7 +2773,7 @@ enum RecompileClocks<'a> {
 struct SpineUnitRun<'a> {
     units: &'a [(SourceIdentity, String, &'a [u8])],
     package: &'a LibraryName,
-    packages: &'a fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::PackageInput,
     dependencies: &'a DependencyInput,
     clocks: RecompileClocks<'a>,
     limits: SpineLimits,
@@ -2895,7 +2895,7 @@ fn run_spine_units<C: ParseCallCounter>(
             pointer: None,
         }
     })?;
-    let models = spine::select_units(&admitted, packages, limits.model, limits.source, &cancel)
+    let models = spine::select_units(&admitted, &packages, limits.model, limits.source, &cancel)
         .map_err(&refusal)?
         .into_value();
     let check_selections: Vec<_> = match clocks {
@@ -2973,7 +2973,7 @@ fn run_spine_units<C: ParseCallCounter>(
             checked,
             emitted,
             package: package.clone(),
-            packages: packages.clone(),
+            packages,
             model_limits: limits.model,
         },
         evidence,
