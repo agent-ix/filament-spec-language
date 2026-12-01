@@ -28,6 +28,8 @@ mod long_run_support;
 mod letters;
 #[path = "it/litmus.rs"]
 mod litmus;
+#[path = "it/model_settle_support.rs"]
+mod model_settle_support;
 #[path = "it/prob_world.rs"]
 mod prob_world;
 #[path = "it/probability_forgery_support.rs"]
