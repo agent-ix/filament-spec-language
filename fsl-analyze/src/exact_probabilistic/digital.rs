@@ -34,9 +34,8 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::StateKey;
 use fsl_replay::{
-    digital_probability_product_key, ClaimClock, ClockPlace, Corner, DigitalClockKey,
-    DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail, ModelCheckLimit,
-    ProbabilityProductKey, RegionClock, RegionKey,
+    ClaimClock, ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput,
+    DigitalTail, ModelCheckLimit, ProbabilityProductKey, RegionClock, RegionKey,
 };
 use fsl_semantics::check::{
     BinaryTemporal, BoundedMeasure, CheckedInterval, CheckedPredicate, CheckedProbabilisticClaim,
@@ -1922,6 +1921,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     #[implements("FR-196-AC-6", "FR-196-AC-10", "FR-922-AC-5")]
+    #[implements("FR-920-AC-1", "FR-920-AC-2")]
     #[implements("FR-877-AC-9", "FR-877-AC-10")]
     fn certificate_key(
         &self,
@@ -2073,7 +2073,7 @@ impl<'c> Builder<'_, '_, 'c> {
             return Err(fault("a-region-key-has-no-tie-decision-state").into());
         }
         let key = if self.subdivisions == 1 {
-            digital_probability_product_key(DigitalProductKeyInput {
+            super::product_key::digital(DigitalProductKeyInput {
                 binding,
                 discrete,
                 unit,
@@ -2104,7 +2104,7 @@ impl<'c> Builder<'_, '_, 'c> {
         } else {
             let boundary_region = matches!(&self.form, Form::MeanTime { .. });
             let (clocks, claim_clocks) = self.region_places(clocks, deadline, measure)?;
-            RegionKey {
+            super::product_key::region(&RegionKey {
                 binding,
                 discrete,
                 unit,
@@ -2123,8 +2123,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 } else {
                     None
                 },
-            }
-            .encode()
+            })
         }
         .map_err(|_| fault("certificate-timed-product-key-encodes"))?;
         Ok(key)
