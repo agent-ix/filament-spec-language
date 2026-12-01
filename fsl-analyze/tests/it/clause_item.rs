@@ -757,7 +757,7 @@ fn package_fairness_and_capture_items_match_source_with_the_original_budget() {
     });
 
     {
-        let formula = "capture n: Int[0, 3] = c.value; always holds(c.value <= 3)";
+        let formula = "capture n: Int[0, 3] = c.value; always holds(c.value <= 1)";
         let world = World::new(
             model_world::counter(),
             "",
@@ -781,7 +781,7 @@ fn package_fairness_and_capture_items_match_source_with_the_original_budget() {
                 .value()
                 .category()
                 .exit_code(),
-            0,
+            10,
             "{source:?}",
         );
         over_package_route(&world, |input, bytes, supply| {
