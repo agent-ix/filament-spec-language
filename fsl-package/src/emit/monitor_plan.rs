@@ -2277,7 +2277,7 @@ mod stack_safety {
                 value = if level % 2 == 0 {
                     Value::Array(vec![value])
                 } else {
-                    json!({ "n": value })
+                    Value::Object(std::iter::once(("n".to_owned(), value)).collect())
                 };
             }
             assert!(rename_member_names(
