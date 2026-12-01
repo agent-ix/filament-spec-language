@@ -9,9 +9,13 @@ use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
+    ops::ControlFlow,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
+use arch_lint::walk::{walk_modules, Entry, ModuleVisitor};
+use ix_trace_rs::implements;
 use serde_json::Value;
 use syn::spanned::Spanned;
 
@@ -370,7 +374,7 @@ impl Index {
             let file = index.targets[target].root_file.clone();
             let ident = index.targets[target].ident.clone();
             index.by_ident.insert(ident.clone(), target);
-            let module = index.load_file(&root, target, &file, ident, None, true, &mut impls)?;
+            let module = index.load_file(&root, target, &file, ident, &mut impls)?;
             if let Some(module) = module {
                 index.targets[target].root = module;
             }
@@ -379,8 +383,35 @@ impl Index {
         Ok(index)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Read and index the module file `file` as module `path` of `target`,
+    /// then every module and item below it, in declaration order.
+    #[implements("FR-356-AC-10")]
     fn load_file(
+        &mut self,
+        root: &Path,
+        target: usize,
+        file: &Path,
+        path: String,
+        impls: &mut Vec<PendingImpl>,
+    ) -> Result<Option<usize>> {
+        let Some((scope, items)) = self.open_file(root, target, file, path, None, true)? else {
+            return Ok(None);
+        };
+        let module = scope.module;
+        let mut loader = Loader {
+            index: self,
+            root,
+            impls,
+        };
+        match walk_modules(scope, items, &mut loader) {
+            ControlFlow::Continue(()) => Ok(Some(module)),
+            ControlFlow::Break(error) => Err(error),
+        }
+    }
+
+    /// Read the module file `file`, record it and its module, and return the
+    /// module's scope and items; a test-only file is not indexed.
+    fn open_file(
         &mut self,
         root: &Path,
         target: usize,
@@ -388,8 +419,7 @@ impl Index {
         path: String,
         parent: Option<usize>,
         is_mod_root: bool,
-        impls: &mut Vec<PendingImpl>,
-    ) -> Result<Option<usize>> {
+    ) -> Result<Option<(ModuleScope, Vec<syn::Item>)>> {
         let source = fs::read_to_string(file).map_err(|error| Error::io(file, error))?;
         let syntax = syn::parse_file(&source).map_err(|error| Error::source_parse(file, error))?;
         if is_test_only(&syntax.attrs) {
@@ -408,8 +438,15 @@ impl Index {
         } else {
             directory.join(file.file_stem().unwrap_or_default())
         };
-        self.add_items(root, module, &items, directory, &children, impls)?;
-        Ok(Some(module))
+        Ok(Some((
+            ModuleScope {
+                module,
+                file_directory: directory.to_path_buf(),
+                child_directory: children,
+                name: None,
+            },
+            items,
+        )))
     }
 
     fn add_module(
@@ -519,7 +556,7 @@ impl Index {
 
     fn add_use(&mut self, module: usize, leading_colon: bool, tree: &syn::UseTree) {
         let mut leaves = Vec::new();
-        use_leaves(tree, &mut Vec::new(), &mut leaves);
+        use_leaves(tree, &mut leaves);
         for (mut segments, mut bound, _) in leaves {
             if segments.last().is_some_and(|last| last == "self") {
                 segments.pop();
@@ -546,220 +583,213 @@ impl Index {
         }
     }
 
-    fn add_items(
-        &mut self,
-        root: &Path,
-        module: usize,
-        items: &[syn::Item],
-        file_directory: &Path,
-        child_directory: &Path,
-        impls: &mut Vec<PendingImpl>,
-    ) -> Result<()> {
-        for item in items {
-            match item {
-                syn::Item::Mod(declaration) => self.add_mod(
-                    root,
-                    module,
-                    declaration,
-                    file_directory,
-                    child_directory,
-                    impls,
-                )?,
-                syn::Item::Use(node) if !is_test_only(&node.attrs) => {
-                    self.add_use(module, node.leading_colon.is_some(), &node.tree);
-                }
-                syn::Item::ExternCrate(node) if !is_test_only(&node.attrs) => {
-                    let name = node
-                        .rename
-                        .as_ref()
-                        .map_or_else(|| node.ident.to_string(), |(_, alias)| alias.to_string());
-                    self.modules[module]
-                        .imports
-                        .entry(name)
-                        .or_default()
-                        .push(Import {
-                            leading_colon: true,
-                            segments: vec![node.ident.to_string()],
-                        });
-                }
-                syn::Item::Struct(node) if !is_test_only(&node.attrs) => {
-                    let fields = fields_of(&node.fields, None);
-                    self.add_type(
-                        module,
-                        &node.ident,
-                        &node.vis,
-                        BTreeSet::new(),
-                        None,
-                        fields,
-                    );
-                }
-                syn::Item::Union(node) if !is_test_only(&node.attrs) => {
-                    let fields = node
-                        .fields
-                        .named
-                        .iter()
-                        .map(|field| Field {
-                            name: field
-                                .ident
-                                .as_ref()
-                                .map(ToString::to_string)
-                                .unwrap_or_default(),
-                            ty: field.ty.clone(),
-                            visibility: field.vis.clone(),
-                        })
-                        .collect();
-                    self.add_type(
-                        module,
-                        &node.ident,
-                        &node.vis,
-                        BTreeSet::new(),
-                        None,
-                        fields,
-                    );
-                }
-                syn::Item::Enum(node) if !is_test_only(&node.attrs) => {
-                    let variants = node
-                        .variants
-                        .iter()
-                        .map(|variant| variant.ident.to_string())
-                        .collect();
-                    let fields = node
-                        .variants
-                        .iter()
-                        .filter(|variant| !is_test_only(&variant.attrs))
-                        .flat_map(|variant| fields_of(&variant.fields, Some(&variant.ident)))
-                        .collect();
-                    self.add_type(module, &node.ident, &node.vis, variants, None, fields);
-                }
-                syn::Item::Type(node) if !is_test_only(&node.attrs) => {
-                    self.add_type(
-                        module,
-                        &node.ident,
-                        &node.vis,
-                        BTreeSet::new(),
-                        Some((*node.ty).clone()),
-                        Vec::new(),
-                    );
-                }
-                syn::Item::Trait(node) if !is_test_only(&node.attrs) => {
-                    let id = self.add_type(
-                        module,
-                        &node.ident,
-                        &node.vis,
-                        BTreeSet::new(),
-                        None,
-                        Vec::new(),
-                    );
-                    self.types[id].supertraits = node.supertraits.iter().cloned().collect();
-                    for member in &node.items {
-                        let (ident, kind, signature) = match member {
-                            syn::TraitItem::Fn(method) if !is_test_only(&method.attrs) => {
-                                (&method.sig.ident, Kind::Function, Some(method.sig.clone()))
-                            }
-                            syn::TraitItem::Const(constant) if !is_test_only(&constant.attrs) => {
-                                (&constant.ident, Kind::Const, None)
-                            }
-                            _ => continue,
-                        };
-                        let path = format!("{}::{ident}", self.types[id].item.path);
-                        let value = self.push_value(
-                            module,
-                            path,
-                            kind,
-                            is_public(&node.vis),
-                            signature,
-                            Some(id),
-                            Some(node.generics.clone()),
-                        );
-                        self.types[id].assoc.insert(ident.to_string(), value);
-                    }
-                }
-                syn::Item::Fn(node) if !is_test_only(&node.attrs) => self.add_free_value(
-                    module,
-                    &node.sig.ident,
-                    Kind::Function,
-                    &node.vis,
-                    Some(node.sig.clone()),
-                ),
-                syn::Item::Const(node) if !is_test_only(&node.attrs) && node.ident != "_" => {
-                    self.add_free_value(module, &node.ident, Kind::Const, &node.vis, None);
-                }
-                syn::Item::Static(node) if !is_test_only(&node.attrs) => {
-                    self.add_free_value(module, &node.ident, Kind::Const, &node.vis, None);
-                }
-                syn::Item::Impl(node) if !is_test_only(&node.attrs) => impls.push(PendingImpl {
-                    module,
-                    block: node.clone(),
-                }),
-                _ => {}
+    /// Index one item of `module` other than a module.
+    #[implements("FR-356-AC-10")]
+    fn add_items(&mut self, module: usize, item: &syn::Item, impls: &mut Vec<PendingImpl>) {
+        match item {
+            syn::Item::Use(node) if !is_test_only(&node.attrs) => {
+                self.add_use(module, node.leading_colon.is_some(), &node.tree);
             }
+            syn::Item::ExternCrate(node) if !is_test_only(&node.attrs) => {
+                let name = node
+                    .rename
+                    .as_ref()
+                    .map_or_else(|| node.ident.to_string(), |(_, alias)| alias.to_string());
+                self.modules[module]
+                    .imports
+                    .entry(name)
+                    .or_default()
+                    .push(Import {
+                        leading_colon: true,
+                        segments: vec![node.ident.to_string()],
+                    });
+            }
+            syn::Item::Struct(node) if !is_test_only(&node.attrs) => {
+                let fields = fields_of(&node.fields, None);
+                self.add_type(
+                    module,
+                    &node.ident,
+                    &node.vis,
+                    BTreeSet::new(),
+                    None,
+                    fields,
+                );
+            }
+            syn::Item::Union(node) if !is_test_only(&node.attrs) => {
+                let fields = node
+                    .fields
+                    .named
+                    .iter()
+                    .map(|field| Field {
+                        name: field
+                            .ident
+                            .as_ref()
+                            .map(ToString::to_string)
+                            .unwrap_or_default(),
+                        ty: field.ty.clone(),
+                        visibility: field.vis.clone(),
+                    })
+                    .collect();
+                self.add_type(
+                    module,
+                    &node.ident,
+                    &node.vis,
+                    BTreeSet::new(),
+                    None,
+                    fields,
+                );
+            }
+            syn::Item::Enum(node) if !is_test_only(&node.attrs) => {
+                let variants = node
+                    .variants
+                    .iter()
+                    .map(|variant| variant.ident.to_string())
+                    .collect();
+                let fields = node
+                    .variants
+                    .iter()
+                    .filter(|variant| !is_test_only(&variant.attrs))
+                    .flat_map(|variant| fields_of(&variant.fields, Some(&variant.ident)))
+                    .collect();
+                self.add_type(module, &node.ident, &node.vis, variants, None, fields);
+            }
+            syn::Item::Type(node) if !is_test_only(&node.attrs) => {
+                self.add_type(
+                    module,
+                    &node.ident,
+                    &node.vis,
+                    BTreeSet::new(),
+                    Some((*node.ty).clone()),
+                    Vec::new(),
+                );
+            }
+            syn::Item::Trait(node) if !is_test_only(&node.attrs) => {
+                let id = self.add_type(
+                    module,
+                    &node.ident,
+                    &node.vis,
+                    BTreeSet::new(),
+                    None,
+                    Vec::new(),
+                );
+                self.types[id].supertraits = node.supertraits.iter().cloned().collect();
+                for member in &node.items {
+                    let (ident, kind, signature) = match member {
+                        syn::TraitItem::Fn(method) if !is_test_only(&method.attrs) => {
+                            (&method.sig.ident, Kind::Function, Some(method.sig.clone()))
+                        }
+                        syn::TraitItem::Const(constant) if !is_test_only(&constant.attrs) => {
+                            (&constant.ident, Kind::Const, None)
+                        }
+                        _ => continue,
+                    };
+                    let path = format!("{}::{ident}", self.types[id].item.path);
+                    let value = self.push_value(
+                        module,
+                        path,
+                        kind,
+                        is_public(&node.vis),
+                        signature,
+                        Some(id),
+                        Some(node.generics.clone()),
+                    );
+                    self.types[id].assoc.insert(ident.to_string(), value);
+                }
+            }
+            syn::Item::Fn(node) if !is_test_only(&node.attrs) => self.add_free_value(
+                module,
+                &node.sig.ident,
+                Kind::Function,
+                &node.vis,
+                Some(node.sig.clone()),
+            ),
+            syn::Item::Const(node) if !is_test_only(&node.attrs) && node.ident != "_" => {
+                self.add_free_value(module, &node.ident, Kind::Const, &node.vis, None);
+            }
+            syn::Item::Static(node) if !is_test_only(&node.attrs) => {
+                self.add_free_value(module, &node.ident, Kind::Const, &node.vis, None);
+            }
+            syn::Item::Impl(node) if !is_test_only(&node.attrs) => impls.push(PendingImpl {
+                module,
+                block: node.clone(),
+            }),
+            _ => {}
         }
-        Ok(())
     }
 
+    /// How the module tree continues at `declaration`, a module item of
+    /// `parent`: a test-only module, and a module file in a test directory,
+    /// are not indexed.
+    #[implements("FR-356-AC-10")]
     fn add_mod(
         &mut self,
         root: &Path,
-        module: usize,
+        parent: &ModuleScope,
         declaration: &syn::ItemMod,
-        file_directory: &Path,
-        child_directory: &Path,
-        impls: &mut Vec<PendingImpl>,
-    ) -> Result<()> {
+        inline: bool,
+    ) -> Result<Entry<ModuleScope>> {
         if is_test_only(&declaration.attrs) {
-            return Ok(());
+            return Ok(Entry::Skip);
         }
+        let module = parent.module;
         let name = declaration.ident.to_string();
         let path = format!("{}::{name}", self.modules[module].path);
         let target = self.modules[module].target;
-        let child = if let Some((_, items)) = &declaration.content {
+        if inline {
             let file = self.modules[module].file;
             let child = self.add_module(target, path, file, Some(module));
-            let nested = child_directory.join(&name);
-            self.add_items(root, child, items, &nested, &nested, impls)?;
-            Some(child)
-        } else {
-            let attribute = declaration.attrs.iter().find_map(|attribute| {
-                let syn::Meta::NameValue(pair) = &attribute.meta else {
-                    return None;
-                };
-                match (&pair.value, pair.path.is_ident("path")) {
-                    (
-                        syn::Expr::Lit(syn::ExprLit {
-                            lit: syn::Lit::Str(value),
-                            ..
-                        }),
-                        true,
-                    ) => Some(value.value()),
-                    _ => None,
-                }
-            });
-            let (file, is_mod_root) = match attribute {
-                Some(value) => (normalized(&file_directory.join(value)), true),
-                None => {
-                    let flat = child_directory.join(format!("{name}.rs"));
-                    if flat.is_file() {
-                        (flat, false)
-                    } else {
-                        (child_directory.join(&name).join("mod.rs"), false)
-                    }
-                }
-            };
-            let package = &self.packages[self.targets[target].package];
-            let package_relative = relative_to(&root.join(&package.dir), &file);
-            let in_test_directory = package_relative
-                .split('/')
-                .next()
-                .is_some_and(|first| matches!(first, "tests" | "benches" | "examples"));
-            if in_test_directory {
-                return Ok(());
-            }
-            self.load_file(root, target, &file, path, Some(module), is_mod_root, impls)?
-        };
-        if let Some(child) = child {
-            self.define(module, name, Def::Module(child));
+            let nested = parent.child_directory.join(&name);
+            return Ok(Entry::Inline(ModuleScope {
+                module: child,
+                file_directory: nested.clone(),
+                child_directory: nested,
+                name: Some(name),
+            }));
         }
-        Ok(())
+        let attribute = declaration.attrs.iter().find_map(|attribute| {
+            let syn::Meta::NameValue(pair) = &attribute.meta else {
+                return None;
+            };
+            match (&pair.value, pair.path.is_ident("path")) {
+                (
+                    syn::Expr::Lit(syn::ExprLit {
+                        lit: syn::Lit::Str(value),
+                        ..
+                    }),
+                    true,
+                ) => Some(value.value()),
+                _ => None,
+            }
+        });
+        let (file, is_mod_root) = match attribute {
+            Some(value) => (normalized(&parent.file_directory.join(value)), true),
+            None => {
+                let flat = parent.child_directory.join(format!("{name}.rs"));
+                if flat.is_file() {
+                    (flat, false)
+                } else {
+                    (parent.child_directory.join(&name).join("mod.rs"), false)
+                }
+            }
+        };
+        let package = &self.packages[self.targets[target].package];
+        let package_relative = relative_to(&root.join(&package.dir), &file);
+        let in_test_directory = package_relative
+            .split('/')
+            .next()
+            .is_some_and(|first| matches!(first, "tests" | "benches" | "examples"));
+        if in_test_directory {
+            return Ok(Entry::Skip);
+        }
+        Ok(
+            match self.open_file(root, target, &file, path, Some(module), is_mod_root)? {
+                Some((mut scope, items)) => {
+                    scope.name = Some(name);
+                    Entry::File(scope, items)
+                }
+                None => Entry::Skip,
+            },
+        )
     }
 
     /// Record every impl block's associated items on its `Self` type.
@@ -859,72 +889,178 @@ impl Index {
             .contains(&name)
             .then(|| Resolved::External(name.to_owned()))
     }
-
     /// What `name` stands for in `module`'s namespace.
     pub(super) fn lookup(&self, module: usize, name: &str) -> Option<(Resolved, Binding)> {
-        let key = (module, name.to_owned());
-        if let Some(found) = self.cache.borrow().get(&key) {
-            return found.clone();
-        }
-        if !self.active.borrow_mut().insert(key.clone()) {
-            return None;
-        }
-        let found = self.lookup_uncached(module, name);
-        self.active.borrow_mut().remove(&key);
-        // A failure found while another lookup is open may be only that
-        // lookup's cycle guard, so it is not remembered.
-        if found.is_some() || self.active.borrow().is_empty() {
-            self.cache.borrow_mut().insert(key, found.clone());
-        }
-        found
+        self.run(Call::Lookup {
+            module,
+            name: name.to_owned(),
+        })
+        .into_lookup()
     }
 
-    fn lookup_uncached(&self, module: usize, name: &str) -> Option<(Resolved, Binding)> {
-        let record = &self.modules[module];
-        if let Some(defs) = record.items.get(name) {
-            let def = defs
-                .iter()
-                .find(|def| !matches!(def, Def::Value(_)))
-                .or_else(|| defs.first())?;
-            return Some((
-                match *def {
-                    Def::Module(id) => Resolved::Module(id),
-                    Def::Type(id) => Resolved::Type(id),
-                    Def::Value(id) => Resolved::Value(id),
-                },
-                Binding::Local,
-            ));
-        }
-        for import in record.imports.get(name).into_iter().flatten() {
-            let resolved = self.resolve_import(module, import);
-            if resolved != Resolved::Unknown {
-                return Some((resolved, Binding::Imported));
-            }
-        }
-        for glob in &record.globs {
-            let found = match self.resolve_import(module, glob) {
-                Resolved::Module(target) if target != module => {
-                    self.lookup(target, name).map(|(resolved, _)| resolved)
+    /// Run one resolver call, and every call it makes, on the walker's heap
+    /// stack.
+    #[implements("FR-356-AC-10")]
+    fn run(&self, call: Call) -> Ret {
+        let mut resolver = Resolver {
+            index: self,
+            ret: None,
+        };
+        let ControlFlow::Continue(()) = filament_walk::walk(&mut resolver, (call, false));
+        resolver.ret.unwrap_or(Ret::Resolved(Resolved::Unknown))
+    }
+
+    /// Continue `call` with `input`, the value of the call it last made.
+    fn resume(&self, call: Call, input: Option<Ret>) -> Next {
+        match call {
+            Call::Lookup { module, name } => self.lookup_stage(module, name),
+            Call::LookupDone { key } => {
+                let found = input.and_then(Ret::into_lookup);
+                self.active.borrow_mut().remove(&key);
+                // A failure found while another lookup is open may be only
+                // that lookup's cycle guard, so it is not remembered.
+                if found.is_some() || self.active.borrow().is_empty() {
+                    self.cache.borrow_mut().insert(key, found.clone());
                 }
-                aliased @ Resolved::Type(_) => match self.dealias(aliased) {
-                    Resolved::Type(id) if self.types[id].variants.contains(name) => {
-                        Some(Resolved::Type(id))
-                    }
-                    _ => None,
-                },
-                _ => None,
-            };
-            if let Some(resolved) = found {
-                return Some((resolved, Binding::Imported));
+                Next::Return(Ret::Lookup(found))
             }
+            Call::Uncached { module, name, at } => self.lookup_uncached(module, name, at, input),
+            Call::ResolveAliased(frame) => self.resolve_aliased_stage(frame, input),
+            Call::Step { current, name, at } => self.step_stage(current, name, at, input),
+            Call::Dealias(frame) => self.dealias_stage(frame, input),
         }
-        None
+    }
+
+    #[implements("FR-356-AC-10")]
+    fn lookup_stage(&self, module: usize, name: String) -> Next {
+        let key = (module, name);
+        if let Some(found) = self.cache.borrow().get(&key) {
+            return Next::Return(Ret::Lookup(found.clone()));
+        }
+        if !self.active.borrow_mut().insert(key.clone()) {
+            return Next::Return(Ret::Lookup(None));
+        }
+        Next::Call(
+            Call::Uncached {
+                module,
+                name: key.1.clone(),
+                at: Uncached::Start,
+            },
+            Call::LookupDone { key },
+        )
+    }
+
+    #[implements("FR-356-AC-10")]
+    fn lookup_uncached(
+        &self,
+        module: usize,
+        name: String,
+        mut at: Uncached,
+        mut input: Option<Ret>,
+    ) -> Next {
+        let record = &self.modules[module];
+        let found = |resolved| Next::Return(Ret::Lookup(Some((resolved, Binding::Imported))));
+        loop {
+            let then = |at| Call::Uncached {
+                module,
+                name: name.clone(),
+                at,
+            };
+            at = match at {
+                Uncached::Start => {
+                    if let Some(defs) = record.items.get(&name) {
+                        let def = defs
+                            .iter()
+                            .find(|def| !matches!(def, Def::Value(_)))
+                            .or_else(|| defs.first());
+                        return Next::Return(Ret::Lookup(def.map(|def| {
+                            (
+                                match *def {
+                                    Def::Module(id) => Resolved::Module(id),
+                                    Def::Type(id) => Resolved::Type(id),
+                                    Def::Value(id) => Resolved::Value(id),
+                                },
+                                Binding::Local,
+                            )
+                        })));
+                    }
+                    Uncached::Import(0)
+                }
+                Uncached::Import(index) => {
+                    match record
+                        .imports
+                        .get(&name)
+                        .and_then(|imports| imports.get(index))
+                    {
+                        Some(import) => {
+                            return Next::Call(
+                                Self::resolve_import(module, import),
+                                then(Uncached::ImportResolved(index)),
+                            )
+                        }
+                        None => Uncached::Glob(0),
+                    }
+                }
+                Uncached::ImportResolved(index) => {
+                    let resolved = Ret::into_resolved(input.take());
+                    if resolved != Resolved::Unknown {
+                        return found(resolved);
+                    }
+                    Uncached::Import(index + 1)
+                }
+                Uncached::Glob(index) => match record.globs.get(index) {
+                    Some(glob) => {
+                        return Next::Call(
+                            Self::resolve_import(module, glob),
+                            then(Uncached::GlobResolved(index)),
+                        )
+                    }
+                    None => return Next::Return(Ret::Lookup(None)),
+                },
+                Uncached::GlobResolved(index) => match Ret::into_resolved(input.take()) {
+                    Resolved::Module(target) if target != module => {
+                        return Next::Call(
+                            Call::Lookup {
+                                module: target,
+                                name: name.clone(),
+                            },
+                            then(Uncached::GlobLookup(index)),
+                        )
+                    }
+                    aliased @ Resolved::Type(_) => {
+                        return Next::Call(
+                            Call::Dealias(Dealias::new(aliased)),
+                            then(Uncached::GlobDealiased(index)),
+                        )
+                    }
+                    _ => Uncached::Glob(index + 1),
+                },
+                Uncached::GlobLookup(index) => {
+                    if let Some((resolved, _)) = input.take().and_then(Ret::into_lookup) {
+                        return found(resolved);
+                    }
+                    Uncached::Glob(index + 1)
+                }
+                Uncached::GlobDealiased(index) => match Ret::into_resolved(input.take()) {
+                    Resolved::Type(id) if self.types[id].variants.contains(&name) => {
+                        return found(Resolved::Type(id));
+                    }
+                    _ => Uncached::Glob(index + 1),
+                },
+            };
+        }
     }
 
     /// An imported `type` alias stays the alias, so that its written type can
     /// still be read; [`Self::resolve`] follows it.
-    fn resolve_import(&self, module: usize, import: &Import) -> Resolved {
-        self.resolve_aliased(module, import.leading_colon, &import.segments, None)
+    #[implements("FR-356-AC-10")]
+    fn resolve_import(module: usize, import: &Import) -> Call {
+        Call::ResolveAliased(ResolveAliased::new(
+            module,
+            import.leading_colon,
+            &import.segments,
+            None,
+        ))
     }
 
     /// The name of a type item below its module.
@@ -940,60 +1076,63 @@ impl Index {
         self.namesake_in(module, name, &mut HashSet::new())
     }
 
+    /// [`Self::namesake`], following each module a name is brought in from,
+    /// depth first, and each module of `seen` once.
+    #[implements("FR-356-AC-10")]
     fn namesake_in(
         &self,
         module: usize,
         name: &str,
         seen: &mut HashSet<usize>,
     ) -> Option<Resolved> {
-        if !seen.insert(module) {
-            return None;
+        let mut namesakes = Namesakes { index: self, seen };
+        match filament_walk::walk(
+            &mut namesakes,
+            Namesake {
+                module,
+                name: name.to_owned(),
+                next: None,
+            },
+        ) {
+            ControlFlow::Break(found) => Some(found),
+            ControlFlow::Continue(()) => None,
         }
+    }
+
+    /// The next `(module, name)` that `module`'s `name` is brought in from,
+    /// at or after `cursor` (imports, then globs), with the cursor after it.
+    fn namesake_source(
+        &self,
+        module: usize,
+        name: &str,
+        mut cursor: usize,
+    ) -> Option<((usize, String), usize)> {
         let record = &self.modules[module];
-        let local = record
-            .items
-            .get(name)
-            .into_iter()
-            .flatten()
-            .find_map(|def| match *def {
-                Def::Type(id) => Some(Resolved::Type(id)),
-                Def::Value(id) => Some(Resolved::Value(id)),
-                Def::Module(_) => None,
-            });
-        if local.is_some() {
-            return local;
-        }
-        // Each `(module, name)` the name is brought in from.
-        let imported = record
-            .imports
-            .get(name)
-            .into_iter()
-            .flatten()
-            .filter_map(|import| {
-                let (last, prefix) = import.segments.split_last()?;
-                if prefix.is_empty() {
-                    return None;
-                }
-                match self.resolve_aliased(module, import.leading_colon, prefix, None) {
-                    Resolved::Module(from) => Some((from, last.as_str())),
-                    _ => None,
-                }
-            });
-        let globbed =
-            record
-                .globs
-                .iter()
-                .filter_map(|glob| match self.resolve_import(module, glob) {
-                    Resolved::Module(from) if from != module => Some((from, name)),
-                    _ => None,
-                });
-        for (from, bound) in imported.chain(globbed) {
-            let found = match self.lookup(from, bound) {
-                Some((found @ (Resolved::Type(_) | Resolved::Value(_)), _)) => Some(found),
-                _ => self.namesake_in(from, bound, seen),
+        let imports = record.imports.get(name).map_or(&[][..], Vec::as_slice);
+        while let Some(import) = imports.get(cursor) {
+            cursor += 1;
+            let Some((last, prefix)) = import.segments.split_last() else {
+                continue;
             };
-            if found.is_some() {
-                return found;
+            if prefix.is_empty() {
+                continue;
+            }
+            if let Resolved::Module(from) =
+                self.resolve_aliased(module, import.leading_colon, prefix, None)
+            {
+                return Some(((from, last.clone()), cursor));
+            }
+        }
+        while let Some(glob) = record.globs.get(cursor - imports.len()) {
+            cursor += 1;
+            match self
+                .run(Self::resolve_import(module, glob))
+                .into_resolved_ret()
+            {
+                Resolved::Module(from) if from != module => {
+                    return Some(((from, name.to_owned()), cursor));
+                }
+                _ => {}
             }
         }
         None
@@ -1034,97 +1173,233 @@ impl Index {
         segments: &[String],
         self_type: Option<usize>,
     ) -> Resolved {
-        let Some((first, rest)) = segments.split_first() else {
-            return Resolved::Unknown;
-        };
-        let start = if leading_colon {
-            self.external(first)
-        } else {
-            match first.as_str() {
-                "crate" | "$crate" => {
-                    Resolved::Module(self.targets[self.modules[module].target].root)
+        self.run(Call::ResolveAliased(ResolveAliased::new(
+            module,
+            leading_colon,
+            segments,
+            self_type,
+        )))
+        .into_resolved_ret()
+    }
+
+    #[implements("FR-356-AC-10")]
+    fn resolve_aliased_stage(&self, mut frame: ResolveAliased, mut input: Option<Ret>) -> Next {
+        loop {
+            match frame.at {
+                Fold::Start => {
+                    let Some(first) = frame.segments.first() else {
+                        return Next::Return(Ret::Resolved(Resolved::Unknown));
+                    };
+                    let module = frame.module;
+                    let start = if frame.leading_colon {
+                        self.external(first)
+                    } else {
+                        match first.as_str() {
+                            "crate" | "$crate" => {
+                                Resolved::Module(self.targets[self.modules[module].target].root)
+                            }
+                            "self" => Resolved::Module(module),
+                            "super" => self.modules[module]
+                                .parent
+                                .map_or(Resolved::Unknown, Resolved::Module),
+                            "Self" => frame.self_type.map_or(Resolved::Unknown, Resolved::Type),
+                            name => {
+                                let name = name.to_owned();
+                                frame.at = Fold::First;
+                                return Next::Call(
+                                    Call::Lookup { module, name },
+                                    Call::ResolveAliased(frame),
+                                );
+                            }
+                        }
+                    };
+                    frame.at = Fold::Segment(1, start);
                 }
-                "self" => Resolved::Module(module),
-                "super" => self.modules[module]
-                    .parent
-                    .map_or(Resolved::Unknown, Resolved::Module),
-                "Self" => self_type.map_or(Resolved::Unknown, Resolved::Type),
-                name => match self.lookup(module, name) {
-                    Some((resolved, _)) => resolved,
-                    None => self.extern_crate(module, name).unwrap_or(Resolved::Unknown),
-                },
+                Fold::First => {
+                    let start = match input.take().and_then(Ret::into_lookup) {
+                        Some((resolved, _)) => resolved,
+                        None => self
+                            .extern_crate(frame.module, &frame.segments[0])
+                            .unwrap_or(Resolved::Unknown),
+                    };
+                    frame.at = Fold::Segment(1, start);
+                }
+                Fold::Segment(index, current) => {
+                    let Some(name) = frame.segments.get(index) else {
+                        return Next::Return(Ret::Resolved(current));
+                    };
+                    let name = name.clone();
+                    frame.at = Fold::Stepped(index);
+                    return Next::Call(
+                        Call::Step {
+                            current,
+                            name,
+                            at: Step::Start,
+                        },
+                        Call::ResolveAliased(frame),
+                    );
+                }
+                Fold::Stepped(index) => {
+                    frame.at = Fold::Segment(index + 1, Ret::into_resolved(input.take()));
+                }
             }
-        };
-        rest.iter()
-            .fold(start, |current, name| self.step(current, name))
+        }
     }
 
     /// One more path segment after `current`.
     pub(super) fn step(&self, current: Resolved, name: &str) -> Resolved {
-        match current {
+        self.run(Call::Step {
+            current,
+            name: name.to_owned(),
+            at: Step::Start,
+        })
+        .into_resolved_ret()
+    }
+
+    #[implements("FR-356-AC-10")]
+    fn step_stage(
+        &self,
+        mut current: Resolved,
+        name: String,
+        at: Step,
+        input: Option<Ret>,
+    ) -> Next {
+        match at {
+            Step::Start => {}
+            Step::LookedUp => {
+                return Next::Return(Ret::Resolved(
+                    input
+                        .and_then(Ret::into_lookup)
+                        .map_or(Resolved::Unknown, |(resolved, _)| resolved),
+                ))
+            }
+            Step::Dealiased => match Ret::into_resolved(input) {
+                Resolved::Type(id) => {
+                    return Next::Return(Ret::Resolved(match self.types[id].assoc.get(&name) {
+                        Some(&value) => Resolved::Value(value),
+                        // A variant, or an item a derive or trait provides.
+                        None => Resolved::Type(id),
+                    }));
+                }
+                // The step again from what the alias stands for.
+                other => current = other,
+            },
+        }
+        let next = match current {
             Resolved::Module(module) => {
                 if name == "super" {
-                    return self.modules[module]
-                        .parent
-                        .map_or(Resolved::Unknown, Resolved::Module);
+                    return Next::Return(Ret::Resolved(
+                        self.modules[module]
+                            .parent
+                            .map_or(Resolved::Unknown, Resolved::Module),
+                    ));
                 }
-                self.lookup(module, name)
-                    .map_or(Resolved::Unknown, |(resolved, _)| resolved)
+                Call::Lookup {
+                    module,
+                    name: name.clone(),
+                }
             }
-            Resolved::Type(id) => match self.dealias(Resolved::Type(id)) {
-                Resolved::Type(id) => match self.types[id].assoc.get(name) {
-                    Some(&value) => Resolved::Value(value),
-                    // A variant, or an item a derive or trait provides.
-                    None => Resolved::Type(id),
-                },
-                other => self.step(other, name),
+            Resolved::Type(id) => Call::Dealias(Dealias::new(Resolved::Type(id))),
+            Resolved::External(path) => {
+                return Next::Return(Ret::Resolved(Resolved::External(format!("{path}::{name}"))))
+            }
+            Resolved::Value(_) | Resolved::Unknown => {
+                return Next::Return(Ret::Resolved(Resolved::Unknown))
+            }
+        };
+        let at = if matches!(next, Call::Lookup { .. }) {
+            Step::LookedUp
+        } else {
+            Step::Dealiased
+        };
+        Next::Call(
+            next,
+            Call::Step {
+                current: Resolved::Unknown,
+                name,
+                at,
             },
-            Resolved::External(path) => Resolved::External(format!("{path}::{name}")),
-            Resolved::Value(_) | Resolved::Unknown => Resolved::Unknown,
-        }
+        )
     }
 
     /// The item a `type` alias stands for; anything else unchanged.
-    pub(super) fn dealias(&self, mut resolved: Resolved) -> Resolved {
-        let mut seen = HashSet::new();
-        while let Resolved::Type(id) = resolved {
-            let record = &self.types[id];
-            let Some(syn::Type::Path(target)) = &record.alias else {
-                break;
-            };
-            if !seen.insert(id) || target.qself.is_some() {
-                break;
+    pub(super) fn dealias(&self, resolved: Resolved) -> Resolved {
+        self.run(Call::Dealias(Dealias::new(resolved)))
+            .into_resolved_ret()
+    }
+
+    #[implements("FR-356-AC-10")]
+    fn dealias_stage(&self, mut frame: Dealias, mut input: Option<Ret>) -> Next {
+        loop {
+            match std::mem::replace(&mut frame.at, DealiasAt::Alias) {
+                DealiasAt::Alias => {
+                    let Resolved::Type(id) = frame.resolved else {
+                        return Next::Return(Ret::Resolved(frame.resolved));
+                    };
+                    let record = &self.types[id];
+                    let Some(syn::Type::Path(target)) = &record.alias else {
+                        return Next::Return(Ret::Resolved(frame.resolved));
+                    };
+                    if !frame.seen.insert(id) || target.qself.is_some() {
+                        return Next::Return(Ret::Resolved(frame.resolved));
+                    }
+                    let segments: Rc<[String]> = target
+                        .path
+                        .segments
+                        .iter()
+                        .map(|segment| segment.ident.to_string())
+                        .collect();
+                    let Some(first) = segments.first() else {
+                        return Next::Return(Ret::Resolved(frame.resolved));
+                    };
+                    let module = record.item.module;
+                    let start = match first.as_str() {
+                        "crate" => Resolved::Module(self.targets[self.modules[module].target].root),
+                        "self" => Resolved::Module(module),
+                        "super" => self.modules[module]
+                            .parent
+                            .map_or(Resolved::Unknown, Resolved::Module),
+                        name => {
+                            let name = name.to_owned();
+                            frame.at = DealiasAt::First(segments, module);
+                            return Next::Call(Call::Lookup { module, name }, Call::Dealias(frame));
+                        }
+                    };
+                    frame.at = DealiasAt::Segment(segments, 1, start);
+                }
+                DealiasAt::First(segments, module) => {
+                    let start = match input.take().and_then(Ret::into_lookup) {
+                        Some((found, _)) => found,
+                        None => self
+                            .extern_crate(module, &segments[0])
+                            .unwrap_or(Resolved::Unknown),
+                    };
+                    frame.at = DealiasAt::Segment(segments, 1, start);
+                }
+                DealiasAt::Segment(segments, index, current) => {
+                    if let Some(name) = segments.get(index) {
+                        let name = name.clone();
+                        frame.at = DealiasAt::Stepped(segments, index);
+                        return Next::Call(
+                            Call::Step {
+                                current,
+                                name,
+                                at: Step::Start,
+                            },
+                            Call::Dealias(frame),
+                        );
+                    }
+                    if current == Resolved::Unknown {
+                        return Next::Return(Ret::Resolved(frame.resolved));
+                    }
+                    frame.resolved = current;
+                }
+                DealiasAt::Stepped(segments, index) => {
+                    frame.at =
+                        DealiasAt::Segment(segments, index + 1, Ret::into_resolved(input.take()));
+                }
             }
-            let segments: Vec<String> = target
-                .path
-                .segments
-                .iter()
-                .map(|segment| segment.ident.to_string())
-                .collect();
-            let Some((first, rest)) = segments.split_first() else {
-                break;
-            };
-            let module = record.item.module;
-            let start = match first.as_str() {
-                "crate" => Resolved::Module(self.targets[self.modules[module].target].root),
-                "self" => Resolved::Module(module),
-                "super" => self.modules[module]
-                    .parent
-                    .map_or(Resolved::Unknown, Resolved::Module),
-                name => match self.lookup(module, name) {
-                    Some((found, _)) => found,
-                    None => self.extern_crate(module, name).unwrap_or(Resolved::Unknown),
-                },
-            };
-            let end = rest
-                .iter()
-                .fold(start, |current, name| self.step(current, name));
-            if end == Resolved::Unknown {
-                break;
-            }
-            resolved = end;
         }
-        resolved
     }
 
     /// The `type` alias definition of `id`, if it is an alias.
@@ -1187,4 +1462,303 @@ fn fields_of(fields: &syn::Fields, variant: Option<&syn::Ident>) -> Vec<Field> {
 /// The 1-based line a syntax node starts on.
 pub(super) fn line_of(node: &impl Spanned) -> usize {
     node.span().start().line
+}
+
+/// One open module of [`Index::load_file`]'s walk.
+struct ModuleScope {
+    module: usize,
+    /// The directory a `#[path]` in the module is relative to.
+    file_directory: PathBuf,
+    /// The directory the module's child module files live in.
+    child_directory: PathBuf,
+    /// The module's name in its parent, which defines it once it is indexed;
+    /// `None` for a target's root.
+    name: Option<String>,
+}
+
+/// [`Index::load_file`]'s walk of one target's module tree.
+struct Loader<'i, 'r> {
+    index: &'i mut Index,
+    root: &'r Path,
+    impls: &'i mut Vec<PendingImpl>,
+}
+
+impl ModuleVisitor for Loader<'_, '_> {
+    type Ctx = ModuleScope;
+    type Stop = Error;
+
+    fn module(
+        &mut self,
+        module: &syn::ItemMod,
+        inline: bool,
+        parent: &mut ModuleScope,
+    ) -> ControlFlow<Error, Entry<ModuleScope>> {
+        match self.index.add_mod(self.root, parent, module, inline) {
+            Ok(entry) => ControlFlow::Continue(entry),
+            Err(error) => ControlFlow::Break(error),
+        }
+    }
+
+    fn item(&mut self, item: syn::Item, scope: &mut ModuleScope) -> ControlFlow<Error> {
+        self.index.add_items(scope.module, &item, self.impls);
+        ControlFlow::Continue(())
+    }
+
+    fn exit_module(
+        &mut self,
+        scope: ModuleScope,
+        parent: Option<&mut ModuleScope>,
+    ) -> ControlFlow<Error> {
+        if let (Some(parent), Some(name)) = (parent, scope.name) {
+            self.index
+                .define(parent.module, name, Def::Module(scope.module));
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+/// The value a resolver call returns to the call that made it.
+enum Ret {
+    Lookup(Option<(Resolved, Binding)>),
+    Resolved(Resolved),
+}
+
+impl Ret {
+    fn into_lookup(self) -> Option<(Resolved, Binding)> {
+        match self {
+            Self::Lookup(found) => found,
+            Self::Resolved(_) => None,
+        }
+    }
+
+    fn into_resolved_ret(self) -> Resolved {
+        match self {
+            Self::Resolved(resolved) => resolved,
+            Self::Lookup(_) => Resolved::Unknown,
+        }
+    }
+
+    fn into_resolved(input: Option<Self>) -> Resolved {
+        input.map_or(Resolved::Unknown, Self::into_resolved_ret)
+    }
+}
+
+/// What a resolver call does next.
+enum Next {
+    /// Return to the call that made it.
+    Return(Ret),
+    /// Make the first call, then continue with the second, which receives
+    /// the first's value.
+    Call(Call, Call),
+}
+
+/// One resolver call, at the point it continues from. Every resolution
+/// cycle passes through [`Call::Lookup`], so each is a stage of one walk.
+enum Call {
+    /// [`Index::lookup`].
+    Lookup { module: usize, name: String },
+    /// A lookup's uncached result is in: close and maybe cache it.
+    LookupDone { key: (usize, String) },
+    /// The uncached lookup of `name` in `module`.
+    Uncached {
+        module: usize,
+        name: String,
+        at: Uncached,
+    },
+    /// [`Index::resolve_aliased`].
+    ResolveAliased(ResolveAliased),
+    /// [`Index::step`].
+    Step {
+        current: Resolved,
+        name: String,
+        at: Step,
+    },
+    /// [`Index::dealias`].
+    Dealias(Dealias),
+}
+
+/// Where an uncached lookup continues: the definitions, then each import of
+/// the name in order, then each glob in order.
+#[derive(Clone, Copy)]
+enum Uncached {
+    Start,
+    Import(usize),
+    ImportResolved(usize),
+    Glob(usize),
+    GlobResolved(usize),
+    GlobLookup(usize),
+    GlobDealiased(usize),
+}
+
+struct ResolveAliased {
+    module: usize,
+    leading_colon: bool,
+    segments: Rc<[String]>,
+    self_type: Option<usize>,
+    at: Fold,
+}
+
+impl ResolveAliased {
+    fn new(
+        module: usize,
+        leading_colon: bool,
+        segments: &[String],
+        self_type: Option<usize>,
+    ) -> Self {
+        Self {
+            module,
+            leading_colon,
+            segments: segments.into(),
+            self_type,
+            at: Fold::Start,
+        }
+    }
+}
+
+/// Where a path resolution continues.
+enum Fold {
+    Start,
+    /// The first segment's lookup is in.
+    First,
+    /// Step from `.1` through the segment at `.0`.
+    Segment(usize, Resolved),
+    /// The step through the segment at `.0` is in.
+    Stepped(usize),
+}
+
+/// Where a step continues.
+enum Step {
+    Start,
+    LookedUp,
+    Dealiased,
+}
+
+struct Dealias {
+    resolved: Resolved,
+    seen: HashSet<usize>,
+    at: DealiasAt,
+}
+
+impl Dealias {
+    fn new(resolved: Resolved) -> Self {
+        Self {
+            resolved,
+            seen: HashSet::new(),
+            at: DealiasAt::Alias,
+        }
+    }
+}
+
+/// Where a dealias continues: at the alias `resolved` names, or partway
+/// through resolving its written path (segments, from module).
+enum DealiasAt {
+    Alias,
+    First(Rc<[String]>, usize),
+    Segment(Rc<[String]>, usize, Resolved),
+    Stepped(Rc<[String]>, usize),
+}
+
+/// The resolver walk: each node is a call to start, or a call to continue
+/// with the value of the call it last made.
+struct Resolver<'i> {
+    index: &'i Index,
+    ret: Option<Ret>,
+}
+
+impl filament_walk::Walk for Resolver<'_> {
+    type Node = (Call, bool);
+    type Frame = ();
+    type Stop = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        (call, resumed): (Call, bool),
+        children: &mut filament_walk::Children<'_, (Call, bool)>,
+    ) -> ControlFlow<Self::Stop> {
+        let input = if resumed { self.ret.take() } else { None };
+        match self.index.resume(call, input) {
+            Next::Return(ret) => self.ret = Some(ret),
+            Next::Call(call, then) => {
+                children.push((call, false));
+                children.push((then, true));
+            }
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn exit(&mut self, (): ()) -> ControlFlow<Self::Stop> {
+        ControlFlow::Continue(())
+    }
+}
+
+/// A module to search for a namesake of `name`: entered first with `next`
+/// `None`, then continued at each later module it is brought in from.
+struct Namesake {
+    module: usize,
+    name: String,
+    next: Option<usize>,
+}
+
+struct Namesakes<'i, 's> {
+    index: &'i Index,
+    seen: &'s mut HashSet<usize>,
+}
+
+impl filament_walk::Walk for Namesakes<'_, '_> {
+    type Node = Namesake;
+    type Frame = ();
+    type Stop = Resolved;
+
+    fn enter(
+        &mut self,
+        node: Namesake,
+        children: &mut filament_walk::Children<'_, Namesake>,
+    ) -> ControlFlow<Resolved> {
+        let index = self.index;
+        let cursor = match node.next {
+            Some(cursor) => cursor,
+            None => {
+                if !self.seen.insert(node.module) {
+                    return ControlFlow::Continue(());
+                }
+                let local = index.modules[node.module]
+                    .items
+                    .get(&node.name)
+                    .into_iter()
+                    .flatten()
+                    .find_map(|def| match *def {
+                        Def::Type(id) => Some(Resolved::Type(id)),
+                        Def::Value(id) => Some(Resolved::Value(id)),
+                        Def::Module(_) => None,
+                    });
+                if let Some(local) = local {
+                    return ControlFlow::Break(local);
+                }
+                0
+            }
+        };
+        let Some(((from, bound), after)) = index.namesake_source(node.module, &node.name, cursor)
+        else {
+            return ControlFlow::Continue(());
+        };
+        if let Some((found @ (Resolved::Type(_) | Resolved::Value(_)), _)) =
+            index.lookup(from, &bound)
+        {
+            return ControlFlow::Break(found);
+        }
+        children.push(Namesake {
+            module: from,
+            name: bound,
+            next: None,
+        });
+        children.push(Namesake {
+            next: Some(after),
+            ..node
+        });
+        ControlFlow::Continue(())
+    }
+
+    fn exit(&mut self, (): ()) -> ControlFlow<Resolved> {
+        ControlFlow::Continue(())
+    }
 }

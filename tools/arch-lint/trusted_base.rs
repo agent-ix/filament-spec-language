@@ -8,9 +8,12 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fmt::Write as _,
+    ops::ControlFlow,
     path::Path,
+    rc::Rc,
 };
 
+use filament_walk::Children;
 use ix_trace_rs::implements;
 
 pub(crate) mod data;
@@ -548,65 +551,35 @@ impl Check<'_> {
 
     /// The producer-built types and closures `ty` carries, each with the
     /// parameter or field that carries it.
+    #[implements("FR-356-AC-10")]
     fn taken(&self, walk: &mut Taken, ty: &syn::Type, module: usize, at: &str) {
-        match ty {
-            syn::Type::Reference(inner) => self.taken(walk, &inner.elem, module, at),
-            syn::Type::Slice(inner) => self.taken(walk, &inner.elem, module, at),
-            syn::Type::Array(inner) => self.taken(walk, &inner.elem, module, at),
-            syn::Type::Ptr(inner) => self.taken(walk, &inner.elem, module, at),
-            syn::Type::Paren(inner) => self.taken(walk, &inner.elem, module, at),
-            syn::Type::Group(inner) => self.taken(walk, &inner.elem, module, at),
-            syn::Type::Tuple(tuple) => {
-                for inner in &tuple.elems {
-                    self.taken(walk, inner, module, at);
-                }
-            }
-            syn::Type::BareFn(_) => walk.hit("fn pointer", at),
-            syn::Type::ImplTrait(inner) => self.bounds(walk, inner.bounds.iter(), module, at),
-            syn::Type::TraitObject(inner) => self.bounds(walk, inner.bounds.iter(), module, at),
-            syn::Type::Path(path) => {
-                let Some(last) = path.path.segments.last() else {
-                    return;
-                };
-                if path.path.segments.len() == 1 {
-                    let name = last.ident.to_string();
-                    if let Some(bounds) = walk.generics.get(&name).cloned() {
-                        if walk.expanding.insert(name.clone()) {
-                            self.bounds(walk, bounds.iter(), module, at);
-                            walk.expanding.remove(&name);
-                        }
-                        return;
-                    }
-                }
-                self.arguments(walk, &last.arguments, module, at);
-                let segments: Vec<String> = path
-                    .path
-                    .segments
-                    .iter()
-                    .map(|segment| segment.ident.to_string())
-                    .collect();
-                let resolved = self.index.resolve_aliased(
-                    module,
-                    path.path.leading_colon.is_some(),
-                    &segments,
-                    walk.self_type,
-                );
-                let Resolved::Type(id) = resolved else {
-                    return;
-                };
-                self.taken_type(walk, id, at);
-            }
-            _ => {}
-        }
+        // The generics are only read during the walk.
+        let generics = std::mem::take(&mut walk.generics);
+        let ControlFlow::Continue(()) = filament_walk::walk(
+            &mut TakenWalk {
+                check: self,
+                generics: &generics,
+                walk: &mut *walk,
+            },
+            TakenNode::Type(ty, module, at.into()),
+        );
+        walk.generics = generics;
     }
 
     /// What a value of the workspace type `id` carries.
-    fn taken_type(&self, walk: &mut Taken, id: usize, at: &str) {
+    #[implements("FR-356-AC-10")]
+    fn taken_type<'a>(
+        &'a self,
+        walk: &mut Taken,
+        id: usize,
+        at: &Rc<str>,
+        children: &mut Children<'_, TakenNode<'a>>,
+    ) {
         let record = &self.index.types[id];
         // The alias's written type, whose arguments dealiasing would lose.
         if let Some(alias) = self.index.alias_of(id) {
             if walk.seen.insert(id) {
-                self.taken(walk, alias, record.item.module, at);
+                children.push(TakenNode::Type(alias, record.item.module, at.clone()));
             }
             return;
         }
@@ -622,26 +595,30 @@ impl Check<'_> {
         } else if self.is_subject(&record.item.path) {
             // The subject's holding fields are checked by its guards.
         } else if walk.seen.insert(id) {
-            for field in &record.fields {
-                let saved = walk.self_type.replace(id);
-                self.taken(
-                    walk,
-                    &field.ty,
-                    record.item.module,
-                    &format!("{at}.{}", field.name),
-                );
-                walk.self_type = saved;
-            }
+            children.extend(record.fields.iter().map(|field| TakenNode::Field {
+                ty: &field.ty,
+                module: record.item.module,
+                at: format!("{at}.{}", field.name).into(),
+                self_type: id,
+            }));
         }
     }
 
-    fn arguments(&self, walk: &mut Taken, arguments: &syn::PathArguments, module: usize, at: &str) {
+    #[implements("FR-356-AC-10")]
+    fn arguments<'a>(
+        arguments: &'a syn::PathArguments,
+        module: usize,
+        at: &Rc<str>,
+        children: &mut Children<'_, TakenNode<'a>>,
+    ) {
         if let syn::PathArguments::AngleBracketed(arguments) = arguments {
             for argument in &arguments.args {
                 match argument {
-                    syn::GenericArgument::Type(inner) => self.taken(walk, inner, module, at),
+                    syn::GenericArgument::Type(inner) => {
+                        children.push(TakenNode::Type(inner, module, at.clone()));
+                    }
                     syn::GenericArgument::AssocType(inner) => {
-                        self.taken(walk, &inner.ty, module, at);
+                        children.push(TakenNode::Type(&inner.ty, module, at.clone()));
                     }
                     _ => {}
                 }
@@ -649,45 +626,44 @@ impl Check<'_> {
         }
     }
 
-    fn bounds<'b>(
+    /// One bound: a closure or producer trait is a hit; any other bound
+    /// carries what its arguments and, for a workspace trait, its
+    /// supertraits carry.
+    #[implements("FR-356-AC-10")]
+    fn bounds<'a>(
         &self,
         walk: &mut Taken,
-        bounds: impl Iterator<Item = &'b syn::TypeParamBound>,
+        bound: &'a syn::TypeParamBound,
         module: usize,
-        at: &str,
+        at: &Rc<str>,
+        children: &mut Children<'_, TakenNode<'a>>,
     ) {
-        for bound in bounds {
-            let syn::TypeParamBound::Trait(bound) = bound else {
-                continue;
-            };
-            let Some(last) = bound.path.segments.last() else {
-                continue;
-            };
-            let mut name = last.ident.to_string();
-            if matches!(name.as_str(), "Fn" | "FnMut" | "FnOnce") {
-                walk.hit("closure", at);
-                continue;
+        let syn::TypeParamBound::Trait(bound) = bound else {
+            return;
+        };
+        let Some(last) = bound.path.segments.last() else {
+            return;
+        };
+        let mut name = last.ident.to_string();
+        if matches!(name.as_str(), "Fn" | "FnMut" | "FnOnce") {
+            walk.hit("closure", at);
+            return;
+        }
+        let resolved = match self.index.resolve_path(module, &bound.path, walk.self_type) {
+            Resolved::Type(id) => {
+                self.index.name_of(id).clone_into(&mut name);
+                Some(id)
             }
-            let resolved = match self.index.resolve_path(module, &bound.path, walk.self_type) {
-                Resolved::Type(id) => {
-                    self.index.name_of(id).clone_into(&mut name);
-                    Some(id)
-                }
-                _ => None,
-            };
-            if self.policy.producer_types.contains(&name.as_str()) {
-                walk.hit(&name, at);
-                continue;
-            }
-            self.arguments(walk, &last.arguments, module, at);
-            // A workspace trait carries what its supertraits carry.
-            if let Some(id) = resolved {
-                if walk.supertraits.insert(id) {
-                    let record = &self.index.types[id];
-                    self.bounds(walk, record.supertraits.iter(), record.item.module, at);
-                    walk.supertraits.remove(&id);
-                }
-            }
+            _ => None,
+        };
+        if self.policy.producer_types.contains(&name.as_str()) {
+            walk.hit(&name, at);
+            return;
+        }
+        Self::arguments(&last.arguments, module, at, children);
+        // A workspace trait carries what its supertraits carry.
+        if let Some(id) = resolved {
+            children.push(TakenNode::Supertraits(id, at.clone()));
         }
     }
 
@@ -1018,6 +994,173 @@ impl Taken {
             .entry(taken.to_owned())
             .or_default()
             .insert(at.to_owned());
+    }
+}
+
+/// One step of [`Check::taken`]'s walk.
+enum TakenNode<'a> {
+    /// What a written type carries.
+    Type(&'a syn::Type, usize, Rc<str>),
+    /// A field of the workspace type `self_type`, walked with `Self` as it.
+    Field {
+        ty: &'a syn::Type,
+        module: usize,
+        at: Rc<str>,
+        self_type: usize,
+    },
+    /// A path type, resolved once its arguments are walked.
+    Resolve(&'a syn::TypePath, usize, Rc<str>),
+    /// One trait bound.
+    Bound(&'a syn::TypeParamBound, usize, Rc<str>),
+    /// The supertraits of the workspace trait `id`.
+    Supertraits(usize, Rc<str>),
+}
+
+/// What a [`TakenNode`] undoes once its subtree is walked.
+enum TakenFrame {
+    Done,
+    /// The generic parameter whose bounds were being expanded.
+    Expanding(String),
+    /// The `Self` type before a field's.
+    SelfType(Option<usize>),
+    /// The trait whose supertraits were being walked.
+    Supertrait(usize),
+}
+
+struct TakenWalk<'a, 'p> {
+    check: &'a Check<'p>,
+    generics: &'a HashMap<String, Vec<syn::TypeParamBound>>,
+    walk: &'a mut Taken,
+}
+
+impl<'a> filament_walk::Walk for TakenWalk<'a, '_> {
+    type Node = TakenNode<'a>;
+    type Frame = TakenFrame;
+    type Stop = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        node: TakenNode<'a>,
+        children: &mut Children<'_, TakenNode<'a>>,
+    ) -> ControlFlow<Self::Stop, TakenFrame> {
+        let check = self.check;
+        match node {
+            TakenNode::Type(ty, module, at) => {
+                let elem = match ty {
+                    syn::Type::Reference(inner) => Some(&inner.elem),
+                    syn::Type::Slice(inner) => Some(&inner.elem),
+                    syn::Type::Array(inner) => Some(&inner.elem),
+                    syn::Type::Ptr(inner) => Some(&inner.elem),
+                    syn::Type::Paren(inner) => Some(&inner.elem),
+                    syn::Type::Group(inner) => Some(&inner.elem),
+                    _ => None,
+                };
+                if let Some(elem) = elem {
+                    children.push(TakenNode::Type(elem, module, at));
+                    return ControlFlow::Continue(TakenFrame::Done);
+                }
+                match ty {
+                    syn::Type::Tuple(tuple) => children.extend(
+                        tuple
+                            .elems
+                            .iter()
+                            .map(|inner| TakenNode::Type(inner, module, at.clone())),
+                    ),
+                    syn::Type::BareFn(_) => self.walk.hit("fn pointer", &at),
+                    syn::Type::ImplTrait(inner) => children.extend(
+                        inner
+                            .bounds
+                            .iter()
+                            .map(|bound| TakenNode::Bound(bound, module, at.clone())),
+                    ),
+                    syn::Type::TraitObject(inner) => children.extend(
+                        inner
+                            .bounds
+                            .iter()
+                            .map(|bound| TakenNode::Bound(bound, module, at.clone())),
+                    ),
+                    syn::Type::Path(path) => {
+                        let Some(last) = path.path.segments.last() else {
+                            return ControlFlow::Continue(TakenFrame::Done);
+                        };
+                        if path.path.segments.len() == 1 {
+                            let name = last.ident.to_string();
+                            if let Some(bounds) = self.generics.get(&name) {
+                                if !self.walk.expanding.insert(name.clone()) {
+                                    return ControlFlow::Continue(TakenFrame::Done);
+                                }
+                                children.extend(
+                                    bounds
+                                        .iter()
+                                        .map(|bound| TakenNode::Bound(bound, module, at.clone())),
+                                );
+                                return ControlFlow::Continue(TakenFrame::Expanding(name));
+                            }
+                        }
+                        Check::arguments(&last.arguments, module, &at, children);
+                        children.push(TakenNode::Resolve(path, module, at));
+                    }
+                    _ => {}
+                }
+            }
+            TakenNode::Field {
+                ty,
+                module,
+                at,
+                self_type,
+            } => {
+                let saved = self.walk.self_type.replace(self_type);
+                children.push(TakenNode::Type(ty, module, at));
+                return ControlFlow::Continue(TakenFrame::SelfType(saved));
+            }
+            TakenNode::Resolve(path, module, at) => {
+                let segments: Vec<String> = path
+                    .path
+                    .segments
+                    .iter()
+                    .map(|segment| segment.ident.to_string())
+                    .collect();
+                let resolved = check.index.resolve_aliased(
+                    module,
+                    path.path.leading_colon.is_some(),
+                    &segments,
+                    self.walk.self_type,
+                );
+                if let Resolved::Type(id) = resolved {
+                    check.taken_type(self.walk, id, &at, children);
+                }
+            }
+            TakenNode::Bound(bound, module, at) => {
+                check.bounds(self.walk, bound, module, &at, children);
+            }
+            TakenNode::Supertraits(id, at) => {
+                if self.walk.supertraits.insert(id) {
+                    let record = &check.index.types[id];
+                    children.extend(
+                        record
+                            .supertraits
+                            .iter()
+                            .map(|bound| TakenNode::Bound(bound, record.item.module, at.clone())),
+                    );
+                    return ControlFlow::Continue(TakenFrame::Supertrait(id));
+                }
+            }
+        }
+        ControlFlow::Continue(TakenFrame::Done)
+    }
+
+    fn exit(&mut self, frame: TakenFrame) -> ControlFlow<Self::Stop> {
+        match frame {
+            TakenFrame::Done => {}
+            TakenFrame::Expanding(name) => {
+                self.walk.expanding.remove(&name);
+            }
+            TakenFrame::SelfType(saved) => self.walk.self_type = saved,
+            TakenFrame::Supertrait(id) => {
+                self.walk.supertraits.remove(&id);
+            }
+        }
+        ControlFlow::Continue(())
     }
 }
 

@@ -135,26 +135,49 @@ impl Scanner<'_> {
         }
     }
 
-    /// Record the function paths a `serde` attribute writes as strings.
+    /// Record the function paths a `serde` attribute writes as strings,
+    /// inside any nesting of `cfg_attr`.
+    #[implements("FR-356-AC-10")]
     fn serde_paths(&mut self, meta: &syn::Meta) {
-        let syn::Meta::List(list) = meta else {
-            return;
-        };
-        let Ok(members) =
-            list.parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
-        else {
-            return;
-        };
-        if list.path.is_ident("cfg_attr") {
-            for member in &members {
-                self.serde_paths(member);
+        struct Serde<'s, 'a>(&'s mut Scanner<'a>);
+        impl filament_walk::Walk for Serde<'_, '_> {
+            type Node = syn::Meta;
+            type Frame = ();
+            type Stop = std::convert::Infallible;
+
+            fn enter(
+                &mut self,
+                meta: syn::Meta,
+                children: &mut filament_walk::Children<'_, syn::Meta>,
+            ) -> std::ops::ControlFlow<Self::Stop> {
+                let syn::Meta::List(list) = meta else {
+                    return std::ops::ControlFlow::Continue(());
+                };
+                let Ok(members) =
+                    list.parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+                else {
+                    return std::ops::ControlFlow::Continue(());
+                };
+                if list.path.is_ident("cfg_attr") {
+                    children.extend(members);
+                } else if list.path.is_ident("serde") {
+                    self.0.serde_members(&members);
+                }
+                std::ops::ControlFlow::Continue(())
             }
-            return;
+
+            fn exit(&mut self, (): ()) -> std::ops::ControlFlow<Self::Stop> {
+                std::ops::ControlFlow::Continue(())
+            }
         }
-        if !list.path.is_ident("serde") {
-            return;
-        }
-        for member in &members {
+        let std::ops::ControlFlow::Continue(()) =
+            filament_walk::walk(&mut Serde(self), meta.clone());
+    }
+
+    /// Record the function paths the members of one `serde` attribute
+    /// write as strings.
+    fn serde_members(&mut self, members: &Punctuated<syn::Meta, syn::Token![,]>) {
+        for member in members {
             let syn::Meta::NameValue(pair) = member else {
                 continue;
             };
@@ -455,7 +478,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
                 continue;
             }
             let mut leaves = Vec::new();
-            use_leaves(&declaration.tree, &mut Vec::new(), &mut leaves);
+            use_leaves(&declaration.tree, &mut leaves);
             for (mut segments, bound, _) in leaves {
                 if segments.last().is_some_and(|last| last == "self") {
                     segments.pop();
@@ -484,7 +507,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
 
     fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
         let mut leaves = Vec::new();
-        use_leaves(&node.tree, &mut Vec::new(), &mut leaves);
+        use_leaves(&node.tree, &mut leaves);
         for (mut segments, bound, line) in leaves {
             if segments.last().is_some_and(|last| last == "self") {
                 segments.pop();

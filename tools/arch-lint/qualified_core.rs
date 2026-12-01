@@ -73,6 +73,7 @@ use crate::api_surface::{
 };
 use crate::error::{Code, Error, Result};
 use crate::graph::{classify, Repo};
+use arch_lint::walk::UseLeafKind;
 
 /// The FSL crates of the qualified core (ADR-029 CB-2), by package name.
 /// Each crate's source root is `<name>/src` under the FSL root.
@@ -746,45 +747,33 @@ pub(crate) struct AmbientFinding {
 #[implements("FR-284-AC-4")]
 fn aliases_in(parsed: &syn::File) -> BTreeMap<String, Vec<syn::Type>> {
     #[implements("FR-284-AC-4")]
-    fn with_segment(path: &syn::Path, ident: &syn::Ident) -> syn::Path {
-        let mut path = path.clone();
-        path.segments.push(syn::PathSegment {
-            ident: ident.clone(),
-            arguments: syn::PathArguments::None,
-        });
-        path
-    }
-
-    #[implements("FR-284-AC-4")]
+    #[implements("FR-356-AC-10")]
     fn collect_use_tree(
         tree: &syn::UseTree,
         prefix: &syn::Path,
         aliases: &mut BTreeMap<String, Vec<syn::Type>>,
     ) {
-        match tree {
-            syn::UseTree::Path(path) => {
-                collect_use_tree(&path.tree, &with_segment(prefix, &path.ident), aliases);
-            }
-            syn::UseTree::Name(name) => {
-                let path = with_segment(prefix, &name.ident);
-                aliases
-                    .entry(name.ident.to_string())
-                    .or_default()
-                    .push(syn::Type::Path(syn::TypePath { qself: None, path }));
-            }
-            syn::UseTree::Rename(rename) => {
-                let path = with_segment(prefix, &rename.ident);
-                aliases
-                    .entry(rename.rename.to_string())
-                    .or_default()
-                    .push(syn::Type::Path(syn::TypePath { qself: None, path }));
-            }
-            syn::UseTree::Group(group) => {
-                for tree in &group.items {
-                    collect_use_tree(tree, prefix, aliases);
-                }
-            }
-            syn::UseTree::Glob(_) => {}
+        for leaf in arch_lint::walk::use_leaves(tree) {
+            let (ident, bound) = match leaf.kind {
+                UseLeafKind::Name(name) => (&name.ident, &name.ident),
+                UseLeafKind::Rename(rename) => (&rename.ident, &rename.rename),
+                UseLeafKind::Glob(_) => continue,
+            };
+            let mut path = prefix.clone();
+            path.segments
+                .extend(
+                    leaf.prefix
+                        .into_iter()
+                        .chain([ident])
+                        .map(|segment| syn::PathSegment {
+                            ident: segment.clone(),
+                            arguments: syn::PathArguments::None,
+                        }),
+                );
+            aliases
+                .entry(bound.to_string())
+                .or_default()
+                .push(syn::Type::Path(syn::TypePath { qself: None, path }));
         }
     }
 
@@ -821,7 +810,11 @@ fn mutable_static_lines(
     parsed: &syn::File,
     aliases: &BTreeMap<String, Vec<syn::Type>>,
 ) -> BTreeSet<usize> {
+    /// Whether `ty`, or a type an alias it names stands for, names one of
+    /// [`MUTABLE_STATIC_TYPES`]. Each alias name in `visited` is followed
+    /// at most once.
     #[implements("FR-284-AC-4")]
+    #[implements("FR-356-AC-10")]
     fn mutable_type(
         ty: &syn::Type,
         aliases: &BTreeMap<String, Vec<syn::Type>>,
@@ -833,17 +826,44 @@ fn mutable_static_lines(
                 self.0.push(ident.to_string());
             }
         }
-        let mut idents = Idents(Vec::new());
-        idents.visit_type(ty);
-        idents.0.iter().any(|name| {
-            MUTABLE_STATIC_TYPES.contains(&name.as_str())
-                || aliases.get(name).is_some_and(|aliased| {
-                    aliased.iter().any(|aliased| {
-                        let mut branch = visited.clone();
-                        branch.insert(name.clone()) && mutable_type(aliased, aliases, &mut branch)
-                    })
-                })
-        })
+        struct Mutable<'a, 'v> {
+            aliases: &'a BTreeMap<String, Vec<syn::Type>>,
+            visited: &'v mut BTreeSet<String>,
+        }
+        impl<'a> filament_walk::Walk for Mutable<'a, '_> {
+            type Node = &'a syn::Type;
+            type Frame = ();
+            type Stop = ();
+
+            fn enter(
+                &mut self,
+                ty: &'a syn::Type,
+                children: &mut filament_walk::Children<'_, &'a syn::Type>,
+            ) -> std::ops::ControlFlow<()> {
+                let mut idents = Idents(Vec::new());
+                idents.visit_type(ty);
+                if idents
+                    .0
+                    .iter()
+                    .any(|name| MUTABLE_STATIC_TYPES.contains(&name.as_str()))
+                {
+                    return std::ops::ControlFlow::Break(());
+                }
+                for name in idents.0 {
+                    if let Some(aliased) = self.aliases.get(&name) {
+                        if self.visited.insert(name) {
+                            children.extend(aliased);
+                        }
+                    }
+                }
+                std::ops::ControlFlow::Continue(())
+            }
+
+            fn exit(&mut self, (): ()) -> std::ops::ControlFlow<()> {
+                std::ops::ControlFlow::Continue(())
+            }
+        }
+        filament_walk::walk(&mut Mutable { aliases, visited }, ty).is_break()
     }
 
     struct Statics<'a> {
