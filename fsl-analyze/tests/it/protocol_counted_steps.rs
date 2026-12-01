@@ -1100,14 +1100,16 @@ fn a_component_certificate_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() 
     else {
         panic!("the fair cycle is a witness");
     };
-    // The refutation's lasso is the `duplicate` and `lose` loop after the
-    // `send`: its states form the one component of more than one state, and
-    // the check denies that component's reason at its first listed state.
+    // The refutation's lasso is the `send` then the `duplicate` and `lose`
+    // loop: the loop's states are the post-state of the step before the loop
+    // entry (the loop head) and the loop steps' post-states. The one
+    // component of more than one state holds only states of that loop, and
+    // the check denies its reason at its first listed state.
     let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
         unreachable!("asserted above");
     };
     let entry = counterexample.lasso.as_ref().expect("a lasso").entry;
-    let cycle: Vec<_> = counterexample.prefix[entry..]
+    let cycle: Vec<_> = counterexample.prefix[entry - 1..]
         .iter()
         .map(|step| step.post_state.clone())
         .collect();
@@ -1120,7 +1122,7 @@ fn a_component_certificate_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() 
     assert!(looping[0]
         .states
         .iter()
-        .any(|state| cycle.contains(&state.model_state)));
+        .all(|state| cycle.contains(&state.model_state)));
     assert_eq!(&at, &looping[0].states[0]);
 }
 
