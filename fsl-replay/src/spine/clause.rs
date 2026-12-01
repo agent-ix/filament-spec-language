@@ -3202,19 +3202,6 @@ fn observed_source_events(
                 )
             }
         };
-        let identity_bytes = implication
-            .source()
-            .authority()
-            .len()
-            .checked_add(implication.source().identity().len())
-            .and_then(|bytes| bytes.checked_add(consequent.source().authority().len()))
-            .and_then(|bytes| bytes.checked_add(consequent.source().identity().len()));
-        let Some(identity_bytes) = identity_bytes else {
-            return refusal(ConsequentObservationRefusal::Limit);
-        };
-        if let Err(failure) = observation.admit_output(identity_bytes, 0) {
-            return refusal(failure);
-        }
         if let Err(failure) = observation.reserve_output(&mut events) {
             return refusal(failure);
         }
@@ -3254,6 +3241,13 @@ fn observed_region(
             if let Some(region) =
                 owner.occurrence_region(occurrence.node().clone(), occurrence.origin())
             {
+                let bytes = region
+                    .source()
+                    .authority()
+                    .len()
+                    .checked_add(region.source().identity().len())
+                    .ok_or(fsl_eval::value::ConsequentObservationRefusal::Limit)?;
+                observation.admit_output(bytes, 0)?;
                 if selected
                     .as_ref()
                     .is_some_and(|previous| previous != &region)

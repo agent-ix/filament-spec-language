@@ -17,13 +17,13 @@ use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::temporal::StateClauseKind;
-use ix_trace_rs::implements;
 use fsl_semantics::check::CheckedStateClause;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::observation::{
     ClauseSelection, ClauseSelectionInput, DocumentRef, ObservationForm, OutOfRange,
     PostStateRange, Provisions,
 };
+use ix_trace_rs::implements;
 
 use super::{
     check_envelope_target, consumed, domain_packages, recompile, wrong_target, ReplayRefusal,

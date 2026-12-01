@@ -196,10 +196,23 @@ impl ConsequentObservation {
         let Some(total) = bytes.checked_add(amount).filter(|total| *total <= bound) else {
             return false;
         };
+        let previous = values.capacity();
         if values.try_reserve_exact(extra).is_err() {
             return false;
         }
-        *bytes = total;
+        let actual = values
+            .capacity()
+            .checked_sub(previous)
+            .and_then(|slots| u64::try_from(slots).ok()?.checked_mul(size));
+        let Some(actual_total) = actual
+            .and_then(|amount| bytes.checked_add(amount))
+            .filter(|total| *total <= bound)
+        else {
+            *values = Vec::new();
+            return false;
+        };
+        debug_assert!(actual_total >= total);
+        *bytes = actual_total;
         true
     }
 

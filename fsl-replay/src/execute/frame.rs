@@ -15,11 +15,11 @@
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
-use ix_trace_rs::implements;
 use fsl_semantics::check::CheckedOperationFrame;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::observation::{DocumentRef, FrameWitness, Provisions};
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 use super::{
     charges, check_envelope_target, domain_packages, recompile, wrong_target,
