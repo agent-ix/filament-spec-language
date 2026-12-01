@@ -1221,6 +1221,9 @@ mod tests {
         let mut storage = 0;
         let admission =
             ProbabilityKeyAdmission::new(&mut meter, &mut storage, limits.storage_bytes, &cancel);
+        let mut key_calls = 0_usize;
+        let mut largest_key = 0_usize;
+        let mut emitted_keys = BTreeSet::new();
         let source = every_free(
             &system,
             &timed,
@@ -1233,6 +1236,7 @@ mod tests {
             &cancel,
             admission,
             |position, budget| {
+                key_calls += 1;
                 let raw = system
                     .state_key_bytes_with_budget(
                         &position.model,
@@ -1275,17 +1279,24 @@ mod tests {
                     coordinates.push(*position.geometry.corner.last().unwrap());
                 }
                 key.tail = position.tail;
-                key.encode_general_with_budget(
+                let encoded = key.encode_general_with_budget(
                     &position.control,
                     position.pending.as_ref().map(|(_, bytes)| bytes.as_slice()),
                     IdentityLimits::default(),
                     budget,
                     &cancel,
                 )
-                .map_err(|error| budget.refusal(error))
+                .map_err(|error| budget.refusal(error));
+                if let Ok(key) = &encoded {
+                    largest_key = largest_key.max(key.as_bytes().len());
+                    emitted_keys.insert(key.as_bytes().to_vec());
+                }
+                encoded
             },
         )
-        .expect("the complete free-source relation");
+        .unwrap_or_else(|error| {
+            panic!("the complete free-source relation: {error:?}; key attempts {key_calls}, distinct emitted keys {}, largest key {largest_key} bytes", emitted_keys.len())
+        });
         assert!(!source.product.states.is_empty());
         assert!(source
             .product

@@ -533,6 +533,12 @@ pub(super) struct SourceGraph {
     roots: Vec<(u32, ProbabilityProductKey, Option<ObjectReference>)>,
     edges: usize,
     pending_nodes: VecDeque<ProbabilityProductKey>,
+    #[cfg(test)]
+    key_attempts: usize,
+    #[cfg(test)]
+    last_key_bytes: usize,
+    #[cfg(test)]
+    max_key_bytes: usize,
 }
 
 struct AcceptingComponent {
@@ -876,7 +882,11 @@ impl SourceGraph {
         node: SourceNode,
         budget: &mut Budget<'_>,
     ) -> Result<ProbabilityProductKey, Error> {
-        let key = node.frame.key(
+        #[cfg(test)]
+        {
+            self.key_attempts = self.key_attempts.saturating_add(1);
+        }
+        let result = node.frame.key(
             timed,
             caps,
             scale,
@@ -886,7 +896,32 @@ impl SourceGraph {
             node.pending.as_deref(),
             node.tail,
             budget,
-        )?;
+        );
+        #[cfg(test)]
+        if result.is_err() {
+            let (stage, reference_bytes) = match &node.control {
+                GeneralLongRunControl::Ready { .. } => ("ready", None),
+                GeneralLongRunControl::Free { ready, .. } => ("free", Some(ready.as_bytes().len())),
+                GeneralLongRunControl::Given { ready, .. } => {
+                    ("given", Some(ready.as_bytes().len()))
+                }
+                GeneralLongRunControl::Fire { ready, .. } => ("fire", Some(ready.as_bytes().len())),
+                GeneralLongRunControl::Wait { fire, .. } => ("wait", Some(fire.as_bytes().len())),
+                GeneralLongRunControl::Tied { fire, .. } => ("tied", Some(fire.as_bytes().len())),
+                GeneralLongRunControl::Operation { physical_pre, .. } => {
+                    ("operation", Some(physical_pre.as_bytes().len()))
+                }
+            };
+            eprintln!("Replay General key failure: attempts={} states={} edges={} stage={} current_key_bytes=unavailable last_key_bytes={} max_key_bytes={} reference_bytes={:?} pending_bytes={}",
+                self.key_attempts, self.nodes.len(), self.edges, stage, self.last_key_bytes, self.max_key_bytes,
+                reference_bytes, node.pending.as_ref().map_or(0, Vec::len));
+        }
+        let key = result?;
+        #[cfg(test)]
+        {
+            self.last_key_bytes = key.as_bytes().len();
+            self.max_key_bytes = self.max_key_bytes.max(key.as_bytes().len());
+        }
         if self.nodes.contains_key(&key) {
             return Ok(key);
         }
@@ -1066,6 +1101,12 @@ fn enumerate_every_free(
         roots: Vec::new(),
         edges: 0,
         pending_nodes: VecDeque::new(),
+        #[cfg(test)]
+        key_attempts: 0,
+        #[cfg(test)]
+        last_key_bytes: 0,
+        #[cfg(test)]
+        max_key_bytes: 0,
     };
     for (position, initial) in timed_system.initial().into_iter().enumerate() {
         for binding in &bindings {
