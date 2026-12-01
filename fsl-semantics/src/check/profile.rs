@@ -27,6 +27,31 @@ pub(super) const CLAUSE_PROFILE_AUTHORITY: &str = "agent-ix";
 /// choreography (FSpec FR-322 `protocol_profile`).
 const PROTOCOL_PROFILE: &str = "filament.protocol.finite-global/v1";
 
+/// The source profile that requires certified proofs by default (FSL FR-1052).
+const CERTIFIED_ASSURANCE_PROFILE: &str = "filament.assurance.certified/v1";
+
+/// A source-selectable assurance policy profile (FSL FR-1052).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AssuranceProfile {
+    /// Require certified proofs unless the request explicitly opts out.
+    Certified,
+}
+
+impl AssuranceProfile {
+    /// The profile's definition identity.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::Certified => CERTIFIED_ASSURANCE_PROFILE,
+        }
+    }
+
+    /// The assurance policy profile selected by `identity`, if supported.
+    #[ix_trace_rs::string_edge]
+    pub fn from_identity(identity: &str) -> Option<Self> {
+        (identity == CERTIFIED_ASSURANCE_PROFILE).then_some(Self::Certified)
+    }
+}
+
 /// The `protocol_profile` definition a header profile `identity` selects, if
 /// it is admitted for the `ProtocolClause` family (FR-110). The one
 /// place a header profile's spelling is read for that family.
@@ -285,6 +310,7 @@ pub fn resolve_integer_division(
 /// An identity no layer has that `extension_of` classifies as an extension
 /// definition is an extension selection (FR-110 "Extension selection"), not a
 /// refusal. The selections are returned in header source order, each once.
+#[implements("FR-1052-AC-17")]
 pub fn resolve_profiles(
     profiles: &[AuthoredProfileSelection],
     extension_of: &dyn Fn(&str) -> Option<DefinitionRef>,
@@ -298,6 +324,7 @@ pub fn resolve_profiles(
             let cause = if HeaderLayer::from_identity(selected).is_some()
                 || protocol_profile(selected).is_some()
                 || TemporalProfile::from_identity(selected).is_some()
+                || AssuranceProfile::from_identity(selected).is_some()
                 || integer_division_role(selected).is_some()
             {
                 return None;
@@ -338,7 +365,7 @@ pub fn resolve_profiles(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use ix_trace_rs::trace;
 

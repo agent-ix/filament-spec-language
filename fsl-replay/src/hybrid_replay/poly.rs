@@ -7,6 +7,7 @@
 use std::cmp::Ordering;
 
 use filament_exact::Rational;
+use ix_trace_rs::implements;
 
 use super::real::{ExactReal, Root};
 use super::trace::zero;
@@ -442,6 +443,7 @@ impl Poly {
     }
 
     /// Push the roots in `(a, b)`, ascending.
+    #[implements("FR-356-AC-5")]
     fn isolate<E>(
         &self,
         sequence: &[Self],
@@ -450,23 +452,38 @@ impl Poly {
         roots: &mut Vec<ExactReal>,
         charge: &mut dyn FnMut(u64) -> Result<(), E>,
     ) -> Result<(), E> {
-        let ends = 1 + a.max_part_bits().max(b.max_part_bits()) / 64;
-        let mut work = 0_u64;
-        for p in sequence {
-            work = work.saturating_add(p.horner_work(ends));
+        /// Bisection from an explicit stack, left half, midpoint, right half.
+        enum Task {
+            Between(Rational, Rational),
+            Midpoint(Rational),
         }
-        // Every product of the evaluation is reduced by a gcd of its parts.
-        charge(work.saturating_mul(4))?;
-        match self.roots_between_by(sequence, a, b) {
-            0 => {}
-            1 => roots.push(self.single_root(a, b)),
-            _ => {
-                let m = midpoint(a, b);
-                self.isolate(sequence, a, &m, roots, charge)?;
-                if self.eval(&m).is_zero() {
-                    roots.push(ExactReal::Rational(m.clone()));
+        let mut work = vec![Task::Between(a.clone(), b.clone())];
+        while let Some(task) = work.pop() {
+            let (a, b) = match task {
+                Task::Midpoint(m) => {
+                    if self.eval(&m).is_zero() {
+                        roots.push(ExactReal::Rational(m));
+                    }
+                    continue;
                 }
-                self.isolate(sequence, &m, b, roots, charge)?;
+                Task::Between(a, b) => (a, b),
+            };
+            let ends = 1 + a.max_part_bits().max(b.max_part_bits()) / 64;
+            let mut cost = 0_u64;
+            for p in sequence {
+                cost = cost.saturating_add(p.horner_work(ends));
+            }
+            // Every product of the evaluation is reduced by a gcd of its parts.
+            charge(cost.saturating_mul(4))?;
+            match self.roots_between_by(sequence, &a, &b) {
+                0 => {}
+                1 => roots.push(self.single_root(&a, &b)),
+                _ => {
+                    let m = midpoint(&a, &b);
+                    work.push(Task::Between(m.clone(), b));
+                    work.push(Task::Midpoint(m.clone()));
+                    work.push(Task::Between(a, m));
+                }
             }
         }
         Ok(())
@@ -574,5 +591,42 @@ impl RatFunc {
     /// defined: `numerator * denominator`.
     pub(crate) fn sign_poly(&self) -> Poly {
         self.numerator.mul(&self.denominator)
+    }
+}
+
+#[cfg(test)]
+mod deep_tests {
+    use ix_trace_rs::trace;
+
+    use super::super::deep::{on_stack, TIGHT_STACK};
+    use super::*;
+
+    /// TC-902: the roots `2^-1000` and `2^-999` of `(x - 2^-1000)(x - 2^-999)`, a thousand
+    /// halvings from the interval's ends, are isolated on a stack a recursive
+    /// bisection overflows (`TIGHT_STACK`), ascending. Cost, not method, caps
+    /// the depth: each halving adds a bit to the exact rational
+    /// endpoints, so 100,000 halvings would hold numbers of 100,000 bits at
+    /// every one of 100,000 steps (quadratic bit work).
+    #[trace("TC-902", "FR-356-AC-5")]
+    #[test]
+    fn two_roots_a_thousand_halvings_apart_are_isolated_on_a_small_stack() {
+        on_stack(TIGHT_STACK, || {
+            let mut tiny = Rational::from_integer(1_i64.into());
+            let half = Rational::from_integer(1_i64.into())
+                .div(&Rational::from_integer(2_i64.into()))
+                .expect("a nonzero divisor");
+            for _ in 0..1_000 {
+                tiny = tiny.mul(&half);
+            }
+            let double = tiny.add(&tiny);
+            let p = Poly::new(vec![double.mul(&tiny), tiny.add(&double).neg(), one()]);
+            let roots = p.roots_in(
+                &Rational::from_integer((-1_i64).into()),
+                &Rational::from_integer(1_i64.into()),
+            );
+            assert_eq!(roots.len(), 2);
+            assert!(matches!(&roots[0], ExactReal::Rational(q) if *q == tiny));
+            assert!(matches!(&roots[1], ExactReal::Rational(q) if *q == double));
+        });
     }
 }

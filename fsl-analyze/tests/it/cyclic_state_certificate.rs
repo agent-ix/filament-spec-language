@@ -27,8 +27,8 @@ use std::sync::{Arc, OnceLock};
 
 const DTMC: &str = "filament.probability-objective/cyclic-dtmc-state-predicate/v1";
 const MDP: &str = "filament.probability-objective/cyclic-mdp-state-predicate/v1";
-const UNTIL: &str = "holds(x.phase <= 3) until holds(x.phase = 2)";
-const ALWAYS: &str = "always holds(x.phase <= 1 or x.phase = 3)";
+pub(crate) const UNTIL: &str = "holds(x.phase <= 3) until holds(x.phase = 2)";
+pub(crate) const ALWAYS: &str = "always holds(x.phase <= 1 or x.phase = 3)";
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
     Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
@@ -36,7 +36,7 @@ fn ratio(numerator: i64, denominator: i64) -> Rational {
 
 /// `phase` 0 moves by `a` (and, with `b`, by `b`) to itself, to the two-state
 /// cycle of phases 1 and 3, or to the terminal phase 2.
-fn model(with_b: bool, claims: &str) -> Model {
+pub(crate) fn model(with_b: bool, claims: &str) -> Model {
     let package = "test/cyclic-state";
     let post = "self.phase - outcome = 0";
     let enabled = if with_b { "self.phase = 0" } else { "false" };
@@ -53,7 +53,7 @@ fn model(with_b: bool, claims: &str) -> Model {
     }
 }
 
-fn claim(name: &str, bound: &str, event: &str) -> String {
+pub(crate) fn claim(name: &str, bound: &str, event: &str) -> String {
     format!("probabilistic {name} using inf on M over (x: M::Item) under every scheduler on origin {{ probability {bound} [ {event} ] }}\n")
 }
 

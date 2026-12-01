@@ -304,8 +304,8 @@ impl FormulaToken {
         let id = |node: FormulaNodeId| SubformulaId::new(node.index());
         match node {
             FormulaNode::Constant(value) => Self::Constant(*value),
-            FormulaNode::Holds { .. } => Self::Holds(AtomId::new(index)),
-            FormulaNode::Aggregate { .. } => Self::Aggregate,
+            FormulaNode::Holds => Self::Holds(AtomId::new(index)),
+            FormulaNode::Aggregate => Self::Aggregate,
             FormulaNode::Not(operand) => Self::Not(id(*operand)),
             FormulaNode::And(a, b) => Self::And(id(*a), id(*b)),
             FormulaNode::Or(a, b) => Self::Or(id(*a), id(*b)),

@@ -460,6 +460,7 @@ impl StateModel {
         Ok(Workload {
             declared,
             name: read.name.clone(),
+            package: model.clone(),
             model,
             model_key,
             weights,

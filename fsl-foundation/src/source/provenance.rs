@@ -23,6 +23,7 @@ use alloc::collections::BTreeMap;
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::fmt;
 use hashbrown::HashMap;
+use ix_trace_rs::implements;
 
 use filament_exact::{Location, NodeKey, Origin};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -123,6 +124,47 @@ pub struct SourceRegion {
     source: RawSourceRef,
     start: u64,
     end: u64,
+}
+
+/// A source region whose document labels remain borrowed from admitted input.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SourceRegionRef<'a> {
+    source: &'a RawSourceRef,
+    start: u64,
+    end: u64,
+}
+
+impl<'a> SourceRegionRef<'a> {
+    /// Borrow the region, refusing reversed offsets without copying labels.
+    #[implements("FR-107-AC-23")]
+    pub fn new(source: &'a RawSourceRef, start: u64, end: u64) -> Option<Self> {
+        (end >= start).then_some(Self { source, start, end })
+    }
+
+    /// The admitted document's original labels.
+    pub fn source(self) -> &'a RawSourceRef {
+        self.source
+    }
+
+    /// The inclusive start byte.
+    pub fn start(self) -> u64 {
+        self.start
+    }
+
+    /// The exclusive end byte.
+    pub fn end(self) -> u64 {
+        self.end
+    }
+
+    /// Copy the labels for existing callers that request an owned region.
+    #[implements("FR-001-AC-9")]
+    pub fn to_owned_region(self) -> SourceRegion {
+        SourceRegion {
+            source: self.source.clone(),
+            start: self.start,
+            end: self.end,
+        }
+    }
 }
 
 impl SourceRegion {
@@ -267,9 +309,59 @@ impl fmt::Debug for PackageSourceMap {
         scoped(f, self)
     }
 }
-/// One node's mapped occurrences, in (role, ordinal) order, each with its
-/// full key and its regions.
-type NodeOccurrences = BTreeMap<Origin, (OccurrenceKey, Box<[SourceRegion]>)>;
+/// One mapped occurrence: its full key and its regions.
+type Mapped = (OccurrenceKey, Box<[SourceRegion]>);
+
+/// One node's mapped occurrences, in (role, ordinal) order. Most nodes have
+/// one, which is held inline: an ordered tree allocates room for eleven.
+#[derive(Clone, Eq, PartialEq)]
+enum NodeOccurrences {
+    One(Mapped),
+    Many(BTreeMap<Origin, Mapped>),
+}
+
+impl NodeOccurrences {
+    /// Add `mapped`, or give it back when its origin is already mapped.
+    #[implements("FR-095-AC-3", "NFR-141-AC-29")]
+    fn insert(&mut self, mapped: Mapped) -> Result<(), Mapped> {
+        match self {
+            Self::One(first) if first.0.origin() == mapped.0.origin() => Err(mapped),
+            Self::One(_) => {
+                let first = match std::mem::replace(self, Self::Many(BTreeMap::new())) {
+                    Self::One(first) => first,
+                    Self::Many(_) => return Err(mapped),
+                };
+                *self = Self::Many(BTreeMap::from(
+                    [first, mapped].map(|mapped| (mapped.0.origin().clone(), mapped)),
+                ));
+                Ok(())
+            }
+            Self::Many(tree) => match tree.entry(mapped.0.origin().clone()) {
+                Entry::Occupied(_) => Err(mapped),
+                Entry::Vacant(vacant) => {
+                    vacant.insert(mapped);
+                    Ok(())
+                }
+            },
+        }
+    }
+
+    fn get(&self, origin: &Origin) -> Option<&Mapped> {
+        match self {
+            Self::One(mapped) => (mapped.0.origin() == origin).then_some(mapped),
+            Self::Many(tree) => tree.get(origin),
+        }
+    }
+
+    /// Every mapped occurrence, in (role, ordinal) order.
+    fn values(&self) -> impl Iterator<Item = &Mapped> {
+        let (one, many) = match self {
+            Self::One(mapped) => (Some(mapped), None),
+            Self::Many(tree) => (None, Some(tree.values())),
+        };
+        one.into_iter().chain(many.into_iter().flatten())
+    }
+}
 
 impl PackageSourceMap {
     /// The map of `entries`, each an occurrence key and its regions in
@@ -282,14 +374,15 @@ impl PackageSourceMap {
             if regions.is_empty() {
                 return Err(InvalidProvenance::NoRegion(key));
             }
-            match map
-                .entry(key.node().clone())
-                .or_default()
-                .entry(key.origin().clone())
-            {
-                Entry::Occupied(_) => return Err(InvalidProvenance::DuplicateOccurrence(key)),
-                Entry::Vacant(vacant) => {
-                    vacant.insert((key, regions.into_boxed_slice()));
+            let node = key.node().clone();
+            let mapped = (key, regions.into_boxed_slice());
+            match map.entry(node) {
+                hashbrown::hash_map::Entry::Occupied(mut occupied) => occupied
+                    .get_mut()
+                    .insert(mapped)
+                    .map_err(|(key, _)| InvalidProvenance::DuplicateOccurrence(key))?,
+                hashbrown::hash_map::Entry::Vacant(vacant) => {
+                    vacant.insert(NodeOccurrences::One(mapped));
                 }
             }
         }
@@ -314,7 +407,7 @@ impl PackageSourceMap {
         self.entries
             .get(node)
             .into_iter()
-            .flat_map(BTreeMap::values)
+            .flat_map(NodeOccurrences::values)
             .map(|(key, regions)| (key, &**regions))
     }
 
@@ -510,6 +603,15 @@ mod tests {
                 (key(1, "type", 0), vec![region("a", 2, 3)]),
             ]),
             Err(InvalidProvenance::DuplicateOccurrence(key(1, "type", 0)))
+        );
+        // A node that already holds two occurrences refuses a repeat too.
+        assert_eq!(
+            PackageSourceMap::from_entries([
+                (key(1, "type", 0), vec![region("a", 0, 1)]),
+                (key(1, "type", 1), vec![region("a", 1, 2)]),
+                (key(1, "type", 1), vec![region("a", 2, 3)]),
+            ]),
+            Err(InvalidProvenance::DuplicateOccurrence(key(1, "type", 1)))
         );
     }
 

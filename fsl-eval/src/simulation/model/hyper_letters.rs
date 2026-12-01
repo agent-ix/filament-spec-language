@@ -22,6 +22,7 @@ use filament_eval::CallFailure;
 use filament_exact::{Meter, ObjectReference, Value};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_package::CheckedPackage;
+use ix_trace_rs::implements;
 
 use super::contracts::{verdict, Verdict};
 use super::letters::{LettersRefusal, Observed};
@@ -241,6 +242,7 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
 }
 
 /// The reference literals whose subject binding affects this hyper clause.
+#[implements("FR-1000-AC-11")]
 pub(super) fn reference_literals(
     graph: &fsl_semantics::CheckedGraph,
     clause: &CheckedHyperClause,
@@ -253,12 +255,14 @@ pub(super) fn reference_literals(
         ) {
             continue;
         }
-        let Some((condition, _)) =
-            fsl_semantics::source::hyper_condition(graph, clause.name(), index)
-        else {
+        let Some(condition) = clause.condition(FormulaNodeId::from_arena_index(index)) else {
             continue;
         };
-        super::reference_bindings::collect_literals(graph, condition, &mut literals);
+        super::reference_bindings::collect_hyper_literals(
+            graph,
+            condition.body().root(),
+            &mut literals,
+        );
     }
     literals
 }

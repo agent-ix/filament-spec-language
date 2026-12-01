@@ -21,9 +21,10 @@ use fsl_semantics::model::observation::{
 
 use super::{
     bind_claim, instancing_outcome, CertificateRole, ExactProbabilityCertificate,
-    ExactProbabilityCertificateCheck, ExactProbabilityGraphError, ProbabilisticCounterexample,
-    ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityUndefinedWitness,
-    ProbabilityWitnessError, ProbabilityWitnessReplay, ReproducedTimedChain,
+    ExactProbabilityCertificateCheck, ExactProbabilityGraphError, OnEachOutcome,
+    ProbabilisticCounterexample, ProbabilityDocumentError, ProbabilityDocumentLimits,
+    ProbabilityUndefinedWitness, ProbabilityWitnessError, ProbabilityWitnessReplay,
+    ReproducedTimedChain,
 };
 #[cfg(feature = "test-support")]
 use super::{
@@ -32,6 +33,7 @@ use super::{
 };
 use crate::ExactProbLimits;
 use fsl_semantics::check::CheckedProbabilisticClaim;
+use ix_trace_rs::implements;
 
 /// What a subject is built from besides the checked package.
 pub struct ProbabilitySubjectInput<'a> {
@@ -182,6 +184,45 @@ impl<'p> ProbabilityCheckSubject<'p> {
         cancel: &Cancel,
     ) -> Result<Self, AdmissionFailure> {
         Self::build(owner.input(), input, cancel).map(|system| Self { system })
+    }
+
+    /// Settle the exact `on each` profile over the subject built by this
+    /// checker; the caller supplies the claim list and never a producer's
+    /// `ModelSystem` (FR-1051).
+    #[implements("FR-203-AC-29", "FR-875-AC-9", "FR-875-AC-10")]
+    #[allow(clippy::too_many_arguments)]
+    pub fn on_each_outcome_with_work_scope(
+        &self,
+        claims: Claims<'_>,
+        item: &ObligationIdentity,
+        limits: ProbabilityDocumentLimits,
+        max_paths: u64,
+        cancel: &Cancel,
+        work: Option<&WorkScope>,
+    ) -> Result<OnEachOutcome, ProbabilityDocumentError> {
+        super::document::on_each_outcome_with_work_scope(
+            &self.system,
+            claims,
+            item,
+            limits,
+            max_paths,
+            cancel,
+            work,
+        )
+    }
+
+    /// Rebuild the exact `on each` outcome for an isolated checker process.
+    #[implements("FR-203-AC-29", "FR-875-AC-9", "FR-875-AC-10")]
+    #[allow(clippy::too_many_arguments)]
+    pub fn on_each_outcome(
+        &self,
+        claims: Claims<'_>,
+        item: &ObligationIdentity,
+        limits: ProbabilityDocumentLimits,
+        max_paths: u64,
+        cancel: &Cancel,
+    ) -> Result<OnEachOutcome, ProbabilityDocumentError> {
+        super::document::on_each_outcome(&self.system, claims, item, limits, max_paths, cancel)
     }
 
     /// `check_probability_certificate_document` over this subject.

@@ -70,7 +70,7 @@ pub fn measure_objective(
     if TemporalProfile::from_identity(claim.profile.identity())
         != Some(TemporalProfile::EventPositionFalseExtension)
         || !matches!(
-            TimedSystem::new(system, &claim.subject.alias),
+            TimedSystem::for_subject(system, &claim.subject),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {

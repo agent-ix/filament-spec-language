@@ -680,7 +680,7 @@ fn timed_formula(
     let evaluator_clause = formula.clause;
     Ok(
         match evaluate_timed_at(
-            &evaluator_clause,
+            evaluator_clause,
             &trace,
             TemporalPosition::new(0),
             &mut letters,
@@ -723,7 +723,7 @@ fn read_first_undefined<S: fsl_eval::simulation::SubjectSystem>(
     let mut meter = Meter::new(formula.meter);
     let evaluator_clause = formula.clause;
     match evaluate_timed_at(
-        &evaluator_clause,
+        evaluator_clause,
         trace,
         TemporalPosition::new(0),
         letters,

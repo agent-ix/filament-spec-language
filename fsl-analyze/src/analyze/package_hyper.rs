@@ -82,7 +82,7 @@ impl<'a> PackageHyperSubject<'a> {
         }
     }
 
-    #[implements("FR-940-AC-17")]
+    #[implements("FR-940-AC-17", "FR-173-AC-6")]
     fn run(&self, cancel: &Cancel) -> EngineReport {
         let form = &self.form;
         let limits = self.limits;
@@ -127,12 +127,16 @@ impl<'a> PackageHyperSubject<'a> {
         };
         let source_clause = certificate.clause();
         let evaluator_clause = self.evaluator_clause.clone();
+        let Some(package_models) = self.source.subject_models() else {
+            return EngineReport::Refused(Refusal::Failed(BROKEN));
+        };
         let mut owned = Vec::with_capacity(evaluator_clause.identity().aliases().len());
         for alias in evaluator_clause.identity().aliases() {
-            match ModelSystem::for_hyper_alias(
+            match ModelSystem::for_hyper_alias_with_package_models(
                 simulation.clone(),
                 &evaluator_clause,
                 alias.as_str(),
+                package_models,
             ) {
                 Ok(system) => owned.push(system),
                 Err(failure) => return EngineReport::Refused(admission(&failure)),

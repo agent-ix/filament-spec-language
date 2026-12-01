@@ -15,8 +15,13 @@ use fsl_analyze::analyze::{
 use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_foundation::RequestIndex;
-use fsl_replay::{CertificateRule, ExactProbabilityCertificate, InconclusiveCause, TerminalValue};
+use fsl_replay::{
+    CertificateLocus, CertificateRule, ExactProbabilityCertificate,
+    ExactProbabilityCertificateCheck, InconclusiveCause, ProbabilityCertificateRule,
+    ProbabilityDocumentError, ProbabilityProductKey, TerminalValue,
+};
 use ix_trace_rs::trace;
+use serde_json::{json, Value};
 
 use crate::timed_world::{self, World};
 
@@ -282,4 +287,355 @@ fn seed_qsl_3444_a_certificate_of_maximum_zero_is_rejected_for_the_strict_two_cl
         "the value-0 certificate of the falsity world is rejected by a semantic rule: {:?}",
         terminal.value()
     );
+}
+
+/// FR-204's `Step`, closed: `step` runs at exactly 3 ms (guard `x >= 3 ms`,
+/// invariant `x <= 3 ms` until then) and sets `late`. The seed claim
+/// `always[0 ms, 0 ms] eventually[2 ms, 2 ms] holds(not c.late)` is under
+/// every scheduler with the bound `bound`.
+///
+/// Its truth, by hand: the only behaviour has position 0 at 0 ms, the `step`
+/// at 3 ms and stutters after 3 ms. Position 0 is the only position at 0 ms
+/// and none is at 2 ms, so the value is 0 (the reference half is
+/// `false_claim_corpus`'s QSL-3324 test over the same positions).
+fn closed_step(name: &str, bound: &str) -> World {
+    let body = format!(
+        "{}\
+         pre Step using v on M::Call::step {{ self.phase = 0 and self.x >= 3 ms }}\n\
+         post Stepped using v on M::Call::step {{ self.phase = 1 and self.late = true }}\n\
+         time invariant Wait when {{ self.phase = 0 }} {{ self.x <= 3 ms }}\n\
+         probabilistic {name} using ev on M over (c: M::Call) under every scheduler on origin \
+         {{ probability {bound} [ always[0 ms, 0 ms] eventually[2 ms, 2 ms] holds(not c.late) ] }}\n",
+        timed_world::DENSE,
+    );
+    timed_world::world(
+        &timed_world::document(&["x"], &[("step", &["phase", "late", "x"])]),
+        PROFILES,
+        &body,
+    )
+}
+
+/// Analysis of `claim` where the one certificate row of the initial key states
+/// `value`: it is rejected `InequalityFails` at that key.
+fn assert_initial_value_rejected(world: &World, claim: &str, value: Rational) {
+    let forged = RefCell::new(Vec::new());
+    let record = settle_tampered(world, claim, |certificate| {
+        for entry in &mut certificate.values {
+            if timed_world::is_window_origin(entry.state.as_bytes()) {
+                assert_eq!(entry.value, rational(0, 1), "the true value is 0");
+                entry.value = value.clone();
+                forged.borrow_mut().push(entry.state.clone());
+            }
+        }
+    });
+    let forged = forged.into_inner();
+    let [initial] = forged.as_slice() else {
+        panic!("one initial row: {forged:?}");
+    };
+    assert!(!is_proved(&record));
+    let terminal = record.terminal().expect("the claim settles");
+    let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
+        terminal.value()
+    else {
+        panic!("the certificate is rejected: {:?}", terminal.value());
+    };
+    assert_eq!(*rule, CertificateRule::InequalityFails);
+    assert_eq!(
+        *at,
+        CertificateLocus::ProbabilityProductState(initial.clone())
+    );
+}
+
+/// Seed QSL-3324 (FR-1051 seed table, R-18 timed product, region): the claim
+/// `probability >= 0.99` of [`closed_step`] is false, its value being 0. A
+/// certificate whose initial row states the value 1, that of a monitor which
+/// reads a position at the 2 ms instant inside the delay, is rejected by the
+/// checker's own window monitor, and the claim does not settle `proved`.
+#[trace("FR-204-AC-21")]
+#[test]
+fn seed_qsl_3324_a_value_one_at_the_initial_key_is_rejected_for_the_closed_step() {
+    let world = closed_step("NoTarget", ">= 0.99");
+    assert_initial_value_rejected(&world, "NoTarget", rational(1, 1));
+}
+
+/// The rows a monitor reading positions inside a delay would write for the
+/// closed `Step`: it reads `not late` at the 2 ms instant, so every state the
+/// true monitor keys `reject` is keyed `accept`, and every state is worth 1.
+/// The checker's own product does not reach those keys: `Malformed`.
+#[trace("FR-204-AC-21")]
+#[test]
+fn rows_of_a_monitor_reading_inside_a_delay_name_keys_the_checker_does_not_reach() {
+    let world = closed_step("NoTarget", ">= 0.99");
+    let renamed = RefCell::new(0);
+    let record = settle_tampered(&world, "NoTarget", |certificate| {
+        for entry in &mut certificate.values {
+            let mut key: Value =
+                serde_json::from_slice(entry.state.as_bytes()).expect("a canonical key");
+            assert_ne!(key[5], json!(["window", ["accept"]]), "never accepted");
+            if key[5] == json!(["window", ["reject"]]) {
+                key[5] = json!(["window", ["accept"]]);
+                entry.state = ProbabilityProductKey::from_canonical_bytes(
+                    serde_json::to_vec(&key).expect("a key"),
+                );
+                *renamed.borrow_mut() += 1;
+            }
+            entry.value = rational(1, 1);
+        }
+        certificate
+            .values
+            .sort_by(|left, right| left.state.as_bytes().cmp(right.state.as_bytes()));
+    });
+    assert!(*renamed.borrow() > 0, "the true monitor rejects past 2 ms");
+    assert!(!is_proved(&record));
+    let terminal = record.terminal().expect("the claim settles");
+    assert!(
+        matches!(
+            terminal.value(),
+            TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
+                rule: CertificateRule::Malformed,
+                ..
+            })
+        ),
+        "the delay-reading rows are rejected: {:?}",
+        terminal.value()
+    );
+}
+
+/// The check entry's result for `document` as `claim`'s certificate.
+fn check(
+    world: &World,
+    claim: &str,
+    document: &Value,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim(claim)
+        .expect("the claim checks");
+    world.checker().check_document(
+        world.package.graph().probabilistic_model().claims(),
+        &fsl_analyze::analyze::claim_identity(claim).expect("an identity"),
+        &serde_json::to_vec(document).expect("serializes"),
+        fsl_replay::ProbabilityDocumentLimits {
+            bytes: 1_000_000,
+            storage_bytes: 16_000_000,
+            states: 128,
+            edges: 1024,
+            scalar_bits: 128,
+            accounting: fsl_replay::AccountingLimits::default().0,
+        },
+        &Cancel::new(),
+    )
+}
+
+/// `document` with the residual of its initial key written as `residual`,
+/// every other member unchanged and the rows kept in key order.
+fn with_origin_residual(document: &Value, residual: &Value) -> Value {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use base64::Engine as _;
+    let bytes_of = |row: &Value| {
+        URL_SAFE_NO_PAD
+            .decode(row["state"].as_str().expect("an encoded key"))
+            .expect("a base64 key")
+    };
+    let mut forged = document.clone();
+    let rows = forged["values"].as_array_mut().expect("value rows");
+    let mut changed = 0;
+    for row in rows.iter_mut() {
+        let bytes = bytes_of(row);
+        if timed_world::is_window_origin(&bytes) {
+            let mut key: Value = serde_json::from_slice(&bytes).expect("a canonical key");
+            assert_eq!(serde_json::to_vec(&key).expect("a key"), bytes);
+            key[5][1] = residual.clone();
+            row["state"] = json!(URL_SAFE_NO_PAD.encode(serde_json::to_vec(&key).expect("a key")));
+            changed += 1;
+        }
+    }
+    assert_eq!(changed, 1, "one initial row");
+    rows.sort_by_key(bytes_of);
+    forged
+}
+
+/// FR-196 "Timed window monitor key" with FR-921 item 7: the checker reads a
+/// document's window keys with its own reader, which repairs no spelling. The
+/// accepted certificate of the closed `Step`'s `<= 0.01` claim, with its
+/// initial residual's operands out of order or repeated and every value
+/// unchanged, is refused `Malformed` when the key is read. A residual in
+/// normal form that the product does not reach is instead rejected after the
+/// rebuild, so the refusal is the reader's.
+#[trace("FR-196-AC-19", "FR-921-AC-5")]
+#[test]
+fn a_non_normal_window_residual_is_refused_by_the_checkers_own_key_reader() {
+    let world = closed_step("NoTarget", "<= 0.01");
+    let record = settle(&world, "NoTarget");
+    assert!(is_proved(&record), "{record:#?}");
+    let bytes = record
+        .terminal()
+        .and_then(|terminal| terminal.exact_certificate_document())
+        .expect("the proof retains its certificate document");
+    let accepted: Value = serde_json::from_slice(bytes).expect("a JSON document");
+    assert!(matches!(
+        check(
+            &world,
+            "NoTarget",
+            &with_origin_residual(&accepted, &timed_world::residual_at_origin())
+        ),
+        Ok(ExactProbabilityCertificateCheck::Accepted(_))
+    ));
+    let always = json!(["always", "0", "0", "0"]);
+    let eventually = json!(["eventually", "1", "0", "0"]);
+    for residual in [
+        json!(["and", eventually, always]),
+        json!(["and", always, eventually, eventually]),
+    ] {
+        let checked = check(
+            &world,
+            "NoTarget",
+            &with_origin_residual(&accepted, &residual),
+        );
+        assert!(
+            matches!(checked, Err(ProbabilityDocumentError::Malformed)),
+            "{residual}: {checked:?}"
+        );
+    }
+    let checked = check(
+        &world,
+        "NoTarget",
+        &with_origin_residual(&accepted, &eventually),
+    );
+    assert!(
+        matches!(
+            &checked,
+            Ok(ExactProbabilityCertificateCheck::Rejected(rejection))
+                if rejection.rule == ProbabilityCertificateRule::Malformed
+        ),
+        "a normal residual the product does not reach: {checked:?}"
+    );
+}
+
+/// The refuting witness of a single window above 0 over a free delay: the
+/// concrete run is read against the window key, whose model clocks only the
+/// run carries (its obligation clocks are the checker graph's), so the
+/// reproduced witness is retained.
+///
+/// `step` fires from 0 to 3 ms (free delay, invariant `x <= 3 ms`) and sets
+/// `late`; `eventually[1 ms, 4 ms] holds(c.late)` is 1, so `<= 0.01` is false.
+#[trace("FR-204-AC-38")]
+#[test]
+fn the_concrete_witness_run_of_a_window_key_is_read_on_the_model_clocks_only() {
+    let body = format!(
+        "{}\
+         pre Step using v on M::Call::step {{ self.phase = 0 }}\n\
+         post Stepped using v on M::Call::step {{ self.phase = 1 and self.late = true }}\n\
+         time invariant Wait when {{ self.phase = 0 }} {{ self.x <= 3 ms }}\n\
+         probabilistic Win using ev on M over (c: M::Call) under every scheduler on origin \
+         {{ probability <= 0.01 [ eventually[1 ms, 4 ms] holds(c.late) ] }}\n",
+        timed_world::DENSE,
+    );
+    let world = timed_world::world(
+        &timed_world::document(&["x"], &[("step", &["phase", "late", "x"])]),
+        PROFILES,
+        &body,
+    );
+    let witness = refuting_witness(&world, "Win");
+    assert!(!witness.paths.is_empty(), "the reproduced witness is kept");
+}
+
+/// Seed QSL-3445 (FR-1051 seed table, R-17 timed product, digital), the
+/// analysis half. The reference half is `false_claim_corpus`'s QSL-3445 test:
+/// the claim's value is 0, below the 0.4 quantile, so it is false. Analysis
+/// refutes it and does not settle it `proved`. No certificate is built: the
+/// digital route declines the later-anchored elapsed form (ADR-038) and the
+/// region route refutes it with a witness, so a forged certificate for this
+/// claim has no check entry to be offered to (see QSL-3550's report).
+#[trace("FR-1051")]
+#[test]
+fn seed_qsl_3445_the_elapsed_quantile_is_refuted_and_never_proved() {
+    use crate::timed_oracle::models;
+    let measure = "elapsed from holds(c.inflight) until holds(c.late) within 4 ms";
+    let text = models::every("Quantile", &format!("quantile 0.4 of ({measure}) <= 1 ms"))
+        + &models::formula("Flying", "holds(c.inflight)")
+        + &models::formula("Late", "holds(c.late)");
+    let world = models::skew(&text);
+    let record = settle(&world, "Quantile");
+    assert!(!is_proved(&record));
+    assert!(matches!(
+        record.terminal().map(|terminal| terminal.value()),
+        Some(TerminalValue::Refuted)
+    ));
+}
+
+/// FR-204's `Retx` on the digital route: `send(lost)` needs `x >= 1 ms`,
+/// resets `x` and loses with 1/10; the invariant `x <= 2 ms` holds until
+/// delivery. The claim is `probability >= bound` of `eventually[0 ms, 4 ms]
+/// holds(c.late)` (`late` is delivered) over every scheduler.
+fn retx_world(bound: &str) -> World {
+    let mut document: Value =
+        serde_json::from_slice(&timed_world::document(&["x"], &[("send", &["late", "x"])]))
+            .expect("the timed fixture is JSON");
+    document["types"][1]["operations"][0]["params"] = json!([{
+        "identity": timed_world::ident("Call/send/lost"),
+        "name": "lost",
+        "typeRef": "ix://filament/native/Boolean",
+        "presence": "required",
+        "nullable": false,
+        "defaultKind": "none",
+        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+        "origin": {"source": {"sourceIdentity": timed_world::ident("spec"),
+            "path": "spec.fspec", "startLine": 1, "startColumn": 1}},
+    }]);
+    let body = format!(
+        "{}\
+         pre Send using v on M::Call::send {{ not self.late and self.x >= 1 ms }}\n\
+         post Sent using v on M::Call::send {{ self.late = not lost and self.x = 0 ms }}\n\
+         random M::Call::send(lost) ~ {{ true: 1, false: 9 }};\n\
+         time invariant Deadline when {{ not self.late }} {{ self.x <= 2 ms }}\n\
+         probabilistic Delivery using ev on M over (c: M::Call) under every scheduler on origin \
+         {{ probability >= {bound} [ eventually[0 ms, 4 ms] holds(c.late) ] }}\n",
+        timed_world::DENSE,
+    );
+    timed_world::world(
+        &serde_json::to_vec(&document).expect("serializes"),
+        PROFILES,
+        &body,
+    )
+}
+
+/// R-17, the digital route: over every scheduler the least delivery mass
+/// within 4 ms is `99/100`.
+///
+/// Hand derivation: each send is lost with 1/10; `send` needs `x >= 1` and
+/// the invariant forces it by `x = 2`, and it resets `x`, so the first send
+/// is at a time in [1, 2] and the second at least 1 ms and at most 2 ms
+/// later. The slowest schedule sends at 2 ms and 4 ms, so a third send would be
+/// at 6 ms, outside the window; faster schedules (sends at 1, 2, 3 ms) make
+/// more sends and deliver with greater mass. The least mass over schedulers
+/// is `1 - (1/10)^2 = 99/100`: at least 0.99 holds and at least 0.995 is
+/// false. The certificate built for the false claim holds the model's own
+/// values (self-consistent: every row meets its equation), whose initial
+/// value `99/100` misses 0.995; the check rejects it `ThresholdMissed`, and
+/// the claim does not settle `proved`.
+#[trace("FR-1051-AC-16")]
+#[test]
+fn r17_a_digital_certificate_for_a_delivery_bound_above_its_hand_value_is_rejected() {
+    let world = retx_world("0.995");
+    let record = settle_tampered(&world, "Delivery", |certificate| {
+        assert!(!certificate.values.is_empty());
+        for entry in &certificate.values {
+            let key: Value =
+                serde_json::from_slice(entry.state.as_bytes()).expect("a canonical key");
+            assert_eq!(key[4][1][0], "digital", "the digital route's key");
+        }
+    });
+    assert!(!is_proved(&record));
+    let terminal = record.terminal().expect("the claim settles");
+    let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, .. }) =
+        terminal.value()
+    else {
+        panic!("the certificate is rejected: {:?}", terminal.value());
+    };
+    assert_eq!(format!("{rule:?}"), "ThresholdMissed");
+    let holds = retx_world("0.99");
+    assert!(is_proved(&settle(&holds, "Delivery")));
 }

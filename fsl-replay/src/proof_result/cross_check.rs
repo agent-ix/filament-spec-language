@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{Certification, InconclusiveCause, ProofBasis, TerminalRecord, TerminalValue};
+use crate::shared_wire::TransitionIdentity;
 use crate::SmtProofSettlement;
 
 /// A solver's result for the shared SMT query, in FSpec FR-331's spelling.
@@ -74,6 +75,14 @@ pub enum CrossCheckRun {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "code", deny_unknown_fields)]
 pub enum RecordedWarning {
+    /// A relaxed load followed by a store to another shared location under RA.
+    #[serde(rename = "memory.load-buffering-shape")]
+    LoadBufferingShape {
+        /// The load application's canonical transition identity.
+        load: TransitionIdentity<'static>,
+        /// The store application's canonical transition identity.
+        store: TransitionIdentity<'static>,
+    },
     /// FSpec FR-349: the SMT result was settled with no cross-check.
     #[serde(rename = "cross-check-absent")]
     CrossCheckAbsent {
@@ -81,6 +90,22 @@ pub enum RecordedWarning {
         #[serde(deserialize_with = "tool_name")]
         tool: String,
     },
+}
+
+impl RecordedWarning {
+    /// Retained warning storage and payload bytes, without writing an encoding.
+    #[implements("FR-069-AC-4", "FR-226-AC-6")]
+    pub(super) fn measured_bytes(&self) -> u128 {
+        let fixed = u128::try_from(std::mem::size_of::<Self>()).unwrap_or(u128::MAX);
+        match self {
+            Self::LoadBufferingShape { load, store } => fixed
+                .saturating_add(load.retained_payload_bytes())
+                .saturating_add(store.retained_payload_bytes()),
+            Self::CrossCheckAbsent { tool } => {
+                fixed.saturating_add(u128::try_from(tool.len()).unwrap_or(u128::MAX))
+            }
+        }
+    }
 }
 
 /// Why a cross-check could not be settled against a record.
@@ -215,6 +240,7 @@ impl TerminalRecord {
         })
     }
 
+    #[implements("FR-290-AC-16", "FR-226-AC-6")]
     fn settle_beside(mut self, run: CrossCheckRun) -> Result<Self, CrossCheckRefusal> {
         let (CrossCheckRun::Ran(CrossCheck { tool, .. }) | CrossCheckRun::Absent { tool }) = &run;
         if tool.is_empty() {
@@ -272,6 +298,7 @@ impl TerminalRecord {
         });
         let mut record = Self::from_value(self.request_index, disagreement);
         record.backend = self.backend;
+        record.warnings = self.warnings;
         Ok(record)
     }
 

@@ -696,6 +696,39 @@ pub(super) fn expand_enabled_with_clock_selectors<'s>(
     post_presence: Option<PostPresence<'s>>,
     clock_selectors: Option<&'s super::domain::ClockSelectorMaxima>,
 ) -> Result<(ModelExpansion, Vec<frames::EnabledVector>), ExpansionStop> {
+    expand_enabled_counted(system, state, post_presence, clock_selectors, None)
+}
+
+#[implements("FR-249-AC-8")]
+pub(super) fn expand_enabled_counted<'s>(
+    system: &'s ModelSystem<'_>,
+    state: &'s ModelSimState,
+    post_presence: Option<PostPresence<'s>>,
+    clock_selectors: Option<&'s super::domain::ClockSelectorMaxima>,
+    candidates: Option<&'s std::cell::Cell<u64>>,
+) -> Result<(ModelExpansion, Vec<frames::EnabledVector>), ExpansionStop> {
+    expand_enabled_with_context(
+        system,
+        state,
+        post_presence,
+        clock_selectors,
+        candidates,
+        None,
+        None,
+    )
+}
+
+#[implements("FR-204-AC-43")]
+#[implements("FR-249-AC-8")]
+pub(super) fn expand_enabled_with_context<'s>(
+    system: &'s ModelSystem<'_>,
+    state: &'s ModelSimState,
+    post_presence: Option<PostPresence<'s>>,
+    clock_selectors: Option<&'s super::domain::ClockSelectorMaxima>,
+    candidates: Option<&'s std::cell::Cell<u64>>,
+    cancel: Option<&filament_exact::Cancel>,
+    key_policy: Option<&'s dyn super::key_budget::KeyPolicy>,
+) -> Result<(ModelExpansion, Vec<frames::EnabledVector>), ExpansionStop> {
     let mut enabled = Vec::new();
     let expansion = expand(
         system,
@@ -705,10 +738,11 @@ pub(super) fn expand_enabled_with_clock_selectors<'s>(
         ExpansionSelection {
             clock_selectors,
             post_presence,
+            candidates,
             ..ExpansionSelection::default()
         },
-        None,
-        None,
+        cancel,
+        key_policy,
     )?;
     Ok((expansion, enabled))
 }
@@ -757,6 +791,7 @@ struct ExpansionSelection<'s> {
     clock_selectors: Option<&'s super::domain::ClockSelectorMaxima>,
     post_presence: Option<PostPresence<'s>>,
     omitted_clause: Option<&'s filament_exact::NodeKey>,
+    candidates: Option<&'s std::cell::Cell<u64>>,
 }
 
 #[implements("FR-752-AC-22", "FR-120-AC-5")]
@@ -859,6 +894,9 @@ fn expand<'s>(
             super::probe::ModelWorkEvent::GeneratedSuccessor,
             successors.len(),
         );
+    }
+    if let Some(candidates) = selection.candidates {
+        candidates.set(budget.used());
     }
     Ok(Expansion {
         successors: successors

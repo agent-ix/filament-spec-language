@@ -87,22 +87,45 @@ pub trait RetainedTransitionSystem: TransitionSystem {
 }
 
 impl RetainedTransitionSystem for ModelSystem<'_> {
-    type Reconstruction = Vec<u8>;
+    type Reconstruction = ModelReconstruction;
 
+    #[implements("FR-101-AC-21")]
     fn reconstruction(
         &self,
         state: &ModelSimState,
     ) -> Result<Self::Reconstruction, quire_canonical::Error> {
-        encode(&self.key(state), IdentityLimits::default())
+        if let Some(payload) = self.packed_state(state) {
+            return Ok(ModelReconstruction::Packed(payload));
+        }
+        encode(&self.key(state), IdentityLimits::default()).map(ModelReconstruction::CanonicalKey)
     }
 
+    #[implements("FR-101-AC-21")]
     fn restore(
         &self,
         reconstruction: &Self::Reconstruction,
     ) -> Result<Self::State, StateRebuildError> {
-        self.restore_state_key_for_reconstruction(reconstruction, IdentityLimits::default())
-            .map_err(|error| StateRebuildError::Restore(error.to_string()))
+        match reconstruction {
+            ModelReconstruction::Packed(payload) => self
+                .restore_packed_state(payload)
+                .ok_or_else(|| {
+                    StateRebuildError::Restore("packed model restore is unavailable".into())
+                })?
+                .map_err(|stop| StateRebuildError::Restore(format!("{:?}", stop.cause))),
+            ModelReconstruction::CanonicalKey(key) => self
+                .restore_state_key_for_reconstruction(key, IdentityLimits::default())
+                .map_err(|error| StateRebuildError::Restore(error.to_string())),
+        }
     }
+}
+
+/// Compact reconstruction retained by the generic explorer for model states.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ModelReconstruction {
+    /// Typed finite layout or canonical-byte fallback from the model system.
+    Packed(fsl_eval::simulation::PackedPayload),
+    /// Fallback when the model has no in-process snapshot hook.
+    CanonicalKey(Vec<u8>),
 }
 
 impl<M> RetainedTransitionSystem for ProtocolSystem<'_, M>
@@ -600,7 +623,7 @@ where
         .iter()
         .map(|(key, _)| StateKey::from_canonical_bytes(key.clone()))
         .collect();
-    let mut known = BTreeMap::new();
+    let mut known = super::state_key_index::StateKeyIndex::new();
     let too_many_initial = initial.len() > limits.max_states;
     for (key, state) in initial.into_iter().take(limits.max_states) {
         if let Err(cause) = admit(&state, key.len()) {
@@ -613,7 +636,7 @@ where
         }
         let reconstruction = system.reconstruction(&state)?;
         let id = graph.insert(state, reconstruction, key.clone(), 0, None);
-        known.insert(key, id);
+        known.insert(&key, id.0, |at| &graph.states[at].key);
         graph.initial.push(id);
     }
     if too_many_initial {
@@ -706,7 +729,12 @@ where
         if let Some(ample) = ample {
             let candidates: Vec<_> = successors
                 .iter()
-                .map(|(_, key, transition, ..)| (transition, !known.contains_key(key)))
+                .map(|(_, key, transition, ..)| {
+                    (
+                        transition,
+                        !known.contains_key(key, |at| &graph.states[at].key),
+                    )
+                })
                 .collect();
             let choice = ample.choose(&source_state, &expansion.findings, &candidates);
             match choice {
@@ -732,8 +760,8 @@ where
                 };
             }
             transitions += 1;
-            let target = if let Some(id) = known.get(&key) {
-                *id
+            let target = if let Some(id) = known.get(&key, |at| &graph.states[at].key) {
+                ProductStateId(id)
             } else {
                 if graph.states.len() >= limits.max_states {
                     let mut frontier = graph.frontier(source, &queue);
@@ -762,7 +790,7 @@ where
                     depth.saturating_add(1),
                     Some(parent),
                 );
-                known.insert(key, id);
+                known.insert(&key, id.0, |at| &graph.states[at].key);
                 queue.push_back(id);
                 id
             };

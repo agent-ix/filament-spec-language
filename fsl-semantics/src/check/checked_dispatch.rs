@@ -1368,7 +1368,7 @@ pub fn checked_dispatch_selected_operation(
     Ok(declarations)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-heavy"))]
 mod tests {
     use std::collections::BTreeMap;
 

@@ -192,6 +192,7 @@ entry defines no result type of its own.
 | formula operations, intervals, operand edges and `holds` atoms | `formula_graph()` | the checked formula, cross-checked to the view |
 | instance-bound atoms | the checked predicate view's `binders()` (FR-515) | the same view |
 | profile, and the evaluator profile it names | the lock's `profile_selections` row of the clause's `temporal_profile` law | the same row, and the source clause's profile |
+| bounded probability-event formula, atom predicates, owning occurrence/binder and step horizon (FR-940 "Bounded probability-event package form") | the typed `probabilistic_claims` form's formula reference; the admitted temporal formula nodes, their intervals/operand edges and `holds` expression nodes; the `claim_names` occurrence and declaration region, admitted `over` parameter, and the lock's temporal `profile_selections` | the checked probabilistic claim's formula arena, predicate map, occurrence, binder, horizon and selected profile |
 | clock configuration and clock name | the `temporal_bindings` row keyed `{ declaration, role, ordinal }` | the same row, and the source clause's clock name |
 | activation map | `activation_relation(package)` (FR-449 rows) | the same |
 | package identity of a progress binding and of a result identity | the package's `name()` | the source identity labels |

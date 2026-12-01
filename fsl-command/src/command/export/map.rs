@@ -16,6 +16,7 @@ use filament_contract_model::{
 };
 use filament_exact::NodeKey;
 use fsl_semantics::check::wire_id::WireGraph;
+use ix_trace_rs::implements;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -153,30 +154,12 @@ fn binding_reference(
 fn parameter_object_type(graph: &Graph<'_>, position: usize) -> Option<(String, String)> {
     let parameter = graph.node(position);
     let term = graph.package.term(&parameter.semantic_type)?;
-    fn object_reference<'a>(
-        package: &'a CheckedPackageV2,
-        term: &'a CheckedTerm,
-    ) -> Option<&'a CheckedNodeId> {
-        match term {
-            CheckedTerm::Reference { target }
-                if package.node_kind(target)
-                    == Some(filament_contract_model::CheckedNodeKind::Model(
-                        filament_contract_model::ModelForm::ObjectType,
-                    )) =>
-            {
-                Some(target)
-            }
-            CheckedTerm::Application { arguments, .. }
-            | CheckedTerm::Aggregate {
-                members: arguments, ..
-            } => arguments
-                .iter()
-                .find_map(|argument| object_reference(package, argument)),
-            CheckedTerm::Binding { value, .. } => object_reference(package, value),
-            _ => None,
-        }
-    }
-    let target = object_reference(graph.package, term)?;
+    let target = object_reference(term, |target| {
+        graph.package.node_kind(target)
+            == Some(filament_contract_model::CheckedNodeKind::Model(
+                filament_contract_model::ModelForm::ObjectType,
+            ))
+    })?;
     let position = graph.position(target)?;
     let node = graph.node(position);
     let CheckedNodeOwner::Model { identity, .. } = node.owner.as_ref()? else {
@@ -186,6 +169,45 @@ fn parameter_object_type(graph: &Graph<'_>, position: usize) -> Option<(String, 
         return None;
     };
     Some((object_type_identity.to_string(), identity.to_string()))
+}
+
+/// The first reference in `term`, in pre-order, whose target `object_type`
+/// holds: a model object type for [`parameter_object_type`].
+#[implements("FR-356-AC-10")]
+fn object_reference(
+    term: &CheckedTerm,
+    object_type: impl Fn(&CheckedNodeId) -> bool,
+) -> Option<&CheckedNodeId> {
+    struct References<'a, F>(F, std::marker::PhantomData<&'a CheckedTerm>);
+    impl<'a, F: Fn(&CheckedNodeId) -> bool> filament_walk::Walk for References<'a, F> {
+        type Node = &'a CheckedTerm;
+        type Frame = ();
+        type Stop = &'a CheckedNodeId;
+
+        fn enter(
+            &mut self,
+            term: &'a CheckedTerm,
+            children: &mut filament_walk::Children<'_, &'a CheckedTerm>,
+        ) -> std::ops::ControlFlow<&'a CheckedNodeId> {
+            match term {
+                CheckedTerm::Reference { target } if (self.0)(target) => {
+                    return std::ops::ControlFlow::Break(target);
+                }
+                CheckedTerm::Application { arguments, .. }
+                | CheckedTerm::Aggregate {
+                    members: arguments, ..
+                } => children.extend(arguments),
+                CheckedTerm::Binding { value, .. } => children.push(value.as_ref()),
+                _ => {}
+            }
+            std::ops::ControlFlow::Continue(())
+        }
+
+        fn exit(&mut self, (): ()) -> std::ops::ControlFlow<&'a CheckedNodeId> {
+            std::ops::ControlFlow::Continue(())
+        }
+    }
+    filament_walk::walk(&mut References(object_type, std::marker::PhantomData), term).break_value()
 }
 
 /// The type identity named by a protocol's `over` parameter.
@@ -926,4 +948,55 @@ fn validate_protocol_bindings(
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    fn node(name: &str) -> CheckedNodeId {
+        CheckedNodeId {
+            package: "fixture".into(),
+            path: vec![CheckedNodePathSegment::Name(name.into())],
+            ordinal: 0,
+        }
+    }
+
+    /// FR-356-AC-10: a 100,000-deep checked term whose innermost member
+    /// references the object type is walked on a 512 KiB stack, and the
+    /// first matching reference in pre-order is that target. The term is
+    /// leaked rather than dropped.
+    #[trace("TC-3246", "FR-356-AC-10")]
+    #[test]
+    fn a_100000_deep_checked_term_finds_its_object_reference_on_a_small_stack() {
+        let found = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut term = CheckedTerm::Aggregate {
+                    members: vec![
+                        CheckedTerm::Reference {
+                            target: node("Other"),
+                        },
+                        CheckedTerm::Reference {
+                            target: node("Target"),
+                        },
+                    ],
+                    temporal_profile: None,
+                };
+                for _ in 0..100_000 {
+                    term = CheckedTerm::Aggregate {
+                        members: vec![term],
+                        temporal_profile: None,
+                    };
+                }
+                let term: &'static CheckedTerm = Box::leak(Box::new(term));
+                let target = node("Target");
+                object_reference(term, |found| *found == target).cloned()
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(found, Some(node("Target")));
+    }
 }

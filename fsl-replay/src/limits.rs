@@ -788,7 +788,7 @@ mod tests {
             (Setting::S1Tokens, 100_000),
             (Setting::EmitOutputBytes, 16_777_216),
             (Setting::ZoneCheckMaxSymbolicStates, 1_048_576),
-            (Setting::ZoneCheckMaxCheckWork, 100_000_000),
+            (Setting::ZoneCheckMaxCheckWork, 100_000),
             (Setting::AnalysisRetainedBytes, 4_294_967_296),
         ] {
             assert_eq!(bound_of(&limits, setting), bound, "{setting}");

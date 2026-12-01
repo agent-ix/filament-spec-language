@@ -638,7 +638,7 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
     fn restore_reconstruction(
         &self,
         reconstruction: &Self::Reconstruction,
-        model_key: &StateKey,
+        _model_key: &StateKey,
     ) -> Result<Self::State, StateRebuildError>;
 
     /// The subject's expansion of `state`, its steps held to their
@@ -746,7 +746,7 @@ fn retained<'l, S: LiveSubject>(
 }
 
 impl<'a> LiveSubject for ModelSystem<'a> {
-    type Reconstruction = ();
+    type Reconstruction = ModelLiveReconstruction;
 
     #[implements("FR-255-AC-42")]
     fn successor_state_retained_bytes(&self, state: &Self::State) -> usize {
@@ -754,23 +754,35 @@ impl<'a> LiveSubject for ModelSystem<'a> {
             .saturating_add(model_state_retained_bytes(state.state()))
     }
 
-    #[implements("FR-126-AC-32")]
+    #[implements("FR-126-AC-32", "FR-101-AC-21")]
     fn reconstruction(
         &self,
-        _state: &ModelSimState,
-        _model_key: &StateKey,
+        state: &ModelSimState,
+        model_key: &StateKey,
     ) -> Result<Self::Reconstruction, quire_canonical::Error> {
-        Ok(())
+        Ok(match self.packed_state(state) {
+            Some(payload) => ModelLiveReconstruction::Packed(payload),
+            None => ModelLiveReconstruction::CanonicalKey(copy_product_key(model_key.as_bytes())?),
+        })
     }
 
-    #[implements("FR-126-AC-32")]
+    #[implements("FR-126-AC-32", "FR-101-AC-21")]
     fn restore_reconstruction(
         &self,
-        _reconstruction: &Self::Reconstruction,
-        model_key: &StateKey,
+        reconstruction: &Self::Reconstruction,
+        _model_key: &StateKey,
     ) -> Result<Self::State, StateRebuildError> {
-        self.restore_state_key_for_reconstruction(model_key.as_bytes(), IdentityLimits::default())
-            .map_err(|error| StateRebuildError::Restore(error.to_string()))
+        match reconstruction {
+            ModelLiveReconstruction::Packed(payload) => self
+                .restore_packed_state(payload)
+                .ok_or_else(|| {
+                    StateRebuildError::Restore("packed model restore is unavailable".into())
+                })?
+                .map_err(|stop| StateRebuildError::Restore(format!("{:?}", stop.cause))),
+            ModelLiveReconstruction::CanonicalKey(key) => self
+                .restore_state_key_for_reconstruction(key, IdentityLimits::default())
+                .map_err(|error| StateRebuildError::Restore(error.to_string())),
+        }
     }
 
     fn constraint_value(
@@ -896,6 +908,12 @@ impl<'a> LiveSubject for ModelSystem<'a> {
     ) -> Result<Second<ModelTransition>, ModelCheckRefusal> {
         run.quotient_phase(explored)
     }
+}
+
+#[derive(Clone, Debug)]
+enum ModelLiveReconstruction {
+    Packed(fsl_eval::simulation::PackedPayload),
+    CanonicalKey(Vec<u8>),
 }
 
 impl<M> LiveSubject for ProtocolSystem<'_, M>
@@ -1356,6 +1374,23 @@ type Fair<S> = <Tr<S> as SubjectTransition>::Fairness;
 /// A product edge's identity over a subject's identities `T`.
 type PT<T> = ProductTransition<T>;
 
+/// The model expansions shared by every binding in a liveness run.
+type SharedExpansions<S> =
+    Rc<RefCell<BTreeMap<StateKey, Arc<Bounded<Tr<S>, <S as TransitionSystem>::State>>>>>;
+
+/// A retained expansion, or the reason it could not be retained.
+type RetainedExpansion<S> =
+    Result<Arc<Bounded<Tr<S>, <S as TransitionSystem>::State>>, ExpansionStop>;
+
+/// The retained fair graph over the subject `S`.
+type LiveFairGraph<'g, S> = RetainedFairGraph<
+    'g,
+    LState<<S as TransitionSystem>::State>,
+    PT<Tr<S>>,
+    Finding<Tr<S>>,
+    LStateReconstruction<<S as LiveSubject>::Reconstruction>,
+>;
+
 /// One binding's explored product over the subject `S`.
 type Exploration<S> = GraphExploration<
     LState<<S as TransitionSystem>::State>,
@@ -1741,7 +1776,7 @@ struct LassoSystem<'r, S: LiveSubject> {
     prefetched: PrefetchedExpansions<S::State, Tr<S>>,
     /// Exact raw expansions by model key, shared by all bindings and monitor
     /// states, and charged to the run's one retained-byte budget.
-    expansions: Rc<RefCell<BTreeMap<StateKey, Arc<Bounded<Tr<S>, S::State>>>>>,
+    expansions: SharedExpansions<S>,
     retained: &'r Budget,
     /// Complete product keys reused for repeated model/property pairs in this
     /// pass. The exact bytes remain the FR-101 identity.
@@ -1961,7 +1996,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         &self,
         key: StateKey,
         expansion: Bounded<Tr<S>, S::State>,
-    ) -> Result<Arc<Bounded<Tr<S>, S::State>>, ExpansionStop> {
+    ) -> RetainedExpansion<S> {
         if let Some(expansion) = self.expansions.borrow().get(&key).cloned() {
             return Ok(expansion);
         }
@@ -2889,7 +2924,7 @@ struct Run<'r, S: LiveSubject> {
     /// The item's `analysis.retained_bytes` allowance, one for all bindings.
     retained: &'r Budget,
     /// Raw model expansions shared by every binding in this liveness run.
-    expansions: Rc<RefCell<BTreeMap<StateKey, Arc<Bounded<Tr<S>, S::State>>>>>,
+    expansions: SharedExpansions<S>,
     /// The model states the constraint cut in the model-only passes.
     dead_constrained: RefCell<BTreeSet<StateKey>>,
     instance_bound: Option<InstanceBound>,
@@ -4439,18 +4474,7 @@ impl FairModel {
         system: &S,
         fairness: &[Fair<S>],
         run: &'g Explored<'_, S>,
-    ) -> Result<
-        FairModel<
-            RetainedFairGraph<
-                'g,
-                LState<<S as TransitionSystem>::State>,
-                PT<Tr<S>>,
-                Finding<Tr<S>>,
-                LStateReconstruction<<S as LiveSubject>::Reconstruction>,
-            >,
-        >,
-        ModelCheckRefusal,
-    > {
+    ) -> Result<FairModel<LiveFairGraph<'g, S>>, ModelCheckRefusal> {
         let graph = &run.graph;
         let mut seen: BTreeSet<&Tr<S>> = BTreeSet::new();
         for edge in graph.edges() {
@@ -4491,16 +4515,7 @@ impl FairModel {
     fn graph<'g, S: LiveSubject>(
         run: &'g Explored<'_, S>,
         identity: &dyn Fn(&Tr<S>) -> Result<Identity, ModelCheckRefusal>,
-    ) -> Result<
-        RetainedFairGraph<
-            'g,
-            LState<<S as TransitionSystem>::State>,
-            PT<Tr<S>>,
-            Finding<Tr<S>>,
-            LStateReconstruction<<S as LiveSubject>::Reconstruction>,
-        >,
-        ModelCheckRefusal,
-    > {
+    ) -> Result<LiveFairGraph<'g, S>, ModelCheckRefusal> {
         let graph = &run.graph;
         let mut enabled_at = Vec::with_capacity(graph.states().len());
         for state in graph.states() {

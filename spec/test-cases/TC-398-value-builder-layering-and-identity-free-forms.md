@@ -41,11 +41,14 @@ Tag the test `#[trace("FR-091-AC-11", "TC-398")]`.
 
 ## Expected Results
 
-- Step 1 resolves only to the `forms` core, `fsl_cst`, `fsl_foundation` and
-  `filament_exact`, and to nothing under another family module,
+- Step 1 resolves only to the `forms` core, `fsl_cst`, `fsl_foundation`,
+  `filament_exact` and the `ix_trace_rs` marker macros (`implements`, `trace`,
+  `string_edge`), and to nothing under another family module,
   `crate::check`, `crate::value` or `crate::model`.
-- Step 1's normal dependencies are exactly `fsl-cst`, `fsl-foundation` and
-  `filament-exact`, and its dev dependencies name no other workspace crate.
+- Step 1's normal workspace-crate dependencies are exactly `fsl-cst`,
+  `fsl-foundation`, `filament-exact`, `filament-semantic-value` and
+  `filament-walk`, with the external `ix-trace-rs`, and its dev dependencies
+  name no other workspace crate.
 - Step 2 finds no field of type `ValueType` or `NodeKey`, including
   `Expression::Convert`'s target and `FunctionDeclaration`'s parameters and
   result.
@@ -59,6 +62,7 @@ depends on `fsl-forms`, so Cargo refuses a normal-dependency edge from
 `fsl-forms` back to it. Cargo accepts a dev-dependency cycle, so the step 1
 dependency check covers `[dev-dependencies]` too:
 `tests/it/family_outcome_layering.rs::no_crate_below_layer_three_depends_on_the_check_core`
-requires `[dependencies]` to be exactly `fsl-cst`, `fsl-foundation` and
-`filament-exact`, and refuses any other workspace crate in
+requires `[dependencies]` to be exactly `ix-trace-rs`, `fsl-cst`,
+`fsl-foundation`, `filament-exact`, `filament-semantic-value` and
+`filament-walk`, and refuses any other workspace crate in
 `[dev-dependencies]`.

@@ -812,6 +812,65 @@ fn a_resumed_checkpoint_continues_as_the_original_does() {
     ));
 }
 
+/// FR-643-AC-4 (TC-1667): a clause whose window bound is `u64::MAX` still
+/// checkpoints, and its resumed session gives the uninterrupted reports.
+#[test]
+#[trace("TC-1667", "FR-643-AC-4")]
+fn a_checkpoint_holding_a_u64_max_window_bound_resumes() {
+    let source = format!(
+        "{UNIT}    temporal Huge using i over (r: Reading) clock \"steps\" on origin \
+         {{ eventually[0,18446744073709551615] holds(r.level = 2) }}\n"
+    );
+    let world = world_source(&source);
+    let names = ["Huge"];
+    let cancel = Cancel::new();
+    let open = || {
+        world
+            .open(
+                &names,
+                MonitorTraceKind::Finite,
+                None,
+                DEFAULT_RETAINED_POSITIONS,
+            )
+            .expect("opens")
+    };
+    let (mut whole, mut head) = (open(), open());
+    for level in [0, 1] {
+        let observed = text(level);
+        whole.step(sample(&observed), &cancel).expect("steps");
+        head.step(sample(&observed), &cancel).expect("steps");
+    }
+    let state = head.checkpoint().expect("a u64::MAX bound checkpoints");
+    let mut resumed = MonitorSession::resume(
+        world.unit.package(),
+        &state,
+        MonitorOpen {
+            clauses: clauses(&names),
+            kind: MonitorTraceKind::Finite,
+            lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+            binding: None,
+            cover: None,
+            ledger: None,
+            packages: &world.packages,
+            sources: &world.sources,
+            temporal_selections: &world.selections,
+        },
+        &limits(DEFAULT_RETAINED_POSITIONS),
+        &cancel,
+    )
+    .expect("resumes");
+    let observed = text(2);
+    let original = whole.step(sample(&observed), &cancel).expect("steps");
+    let again = resumed.step(sample(&observed), &cancel).expect("steps");
+    let verdicts = |step: &fsl_analyze::monitor_session::MonitorStep| {
+        step.statuses
+            .iter()
+            .map(|(_, status)| (status.record().verdict, status.is_settled()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(verdicts(&original), verdicts(&again));
+}
+
 /// FR-645-AC-3 (TC-1671): a kind the clause's profile does not read refuses at
 /// open, before any observation, with `trace-kind-mismatch`.
 #[test]

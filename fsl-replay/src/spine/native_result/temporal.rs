@@ -145,6 +145,10 @@ pub(crate) enum TemporalWire {
         retained: ProgressValueWire,
         asserted: ProgressValueWire,
     },
+    /// A refused `holds` condition, located at its trace position.
+    ConditionRefused {
+        position: u64,
+    },
     TraceRefused {
         variant: &'static str,
         #[serde(skip_serializing_if = "Option::is_none")]

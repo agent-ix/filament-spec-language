@@ -375,5 +375,5 @@ fn fault(location: &Location, invariant: &'static str) -> SemanticCheckRefusal {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests;

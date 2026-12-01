@@ -682,7 +682,7 @@ impl CallSiteRefusal {
 /// after it only in its last argument, does not compile.
 ///
 /// ```compile_fail,E0277
-/// # use fsl_replay::{call_site, DependencyInput, Identifier, QualifiedName, SourceIdentity};
+/// # use fsl_replay::{call_site, CallSiteUnit, DependencyInput, Identifier, QualifiedName, SourceIdentity};
 /// # let unit = "language \"ix:native\" edition \"1-draft\";\n\
 /// #     profile v = \"filament.value.complete/v1\";\n\
 /// #     function f using v(x: Int[0, 9]): Integer pure { x + 5 }\n";
@@ -705,7 +705,7 @@ impl CallSiteRefusal {
 /// `f`'s parameter:
 ///
 /// ```
-/// # use fsl_replay::{call_site, DependencyInput, Identifier, QualifiedName, SourceIdentity};
+/// # use fsl_replay::{call_site, CallSiteUnit, DependencyInput, Identifier, QualifiedName, SourceIdentity};
 /// # let unit = "language \"ix:native\" edition \"1-draft\";\n\
 /// #     profile v = \"filament.value.complete/v1\";\n\
 /// #     function f using v(x: Int[0, 9]): Integer pure { x + 5 }\n";

@@ -735,7 +735,10 @@ fn exact_refutation_retains_the_reproduced_path_set_through_both_entries() {
         let Counterexample::Probabilistic(token) = &counterexamples[0].counterexample else {
             panic!("the exact refutation retains its typed reproduced token")
         };
-        assert_eq!(token.mass(), &expected_mass);
+        assert_eq!(
+            token.mass().expect("replayed path-set mass"),
+            &expected_mass
+        );
         let evidence = token.evidence();
         assert_eq!(
             evidence.item,
@@ -753,7 +756,10 @@ fn exact_refutation_retains_the_reproduced_path_set_through_both_entries() {
         let fsl_replay::ProbabilityWitnessReplay::Reproduced(replayed) = replay else {
             panic!("the retained witness must independently reproduce the same refutation")
         };
-        assert_eq!(replayed.mass(), token.mass());
+        assert_eq!(
+            replayed.mass().expect("replayed path-set mass"),
+            token.mass().expect("producer path-set mass")
+        );
     }
 }
 

@@ -423,5 +423,5 @@ pub struct HybridInterval {
     pub upper_open: bool,
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests;

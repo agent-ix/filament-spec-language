@@ -162,11 +162,19 @@ pub struct Workload {
     declared: usize,
     name: String,
     model: String,
+    /// The identity of the package the `model` alias is bound to in the
+    /// workload's own unit (FR-480 "Selections and imports").
+    package: String,
     model_key: Option<DeclarationKey>,
     weights: Vec<(ProbabilisticOperation, Rational)>,
 }
 
 impl Workload {
+    /// The identity of the domain package the workload's model is.
+    pub fn package(&self) -> &str {
+        &self.package
+    }
+
     /// The location of the declaration, whose region is the declaration's
     /// label span.
     pub fn declaration_location(&self) -> Location {
@@ -748,7 +756,7 @@ pub(crate) struct ProbabilisticInput<'a> {
     /// The unit's clock-reading declarations, whose calls read clocks.
     pub(crate) clock_reading: &'a [super::super::assemble::ClockReadingDeclaration],
     /// Each `model` alias's object types, by artifact id.
-    pub(crate) model_objects: &'a BTreeMap<String, BTreeMap<Identifier, DeclarationKey>>,
+    pub(crate) model_objects: &'a super::super::ModelTypeTable,
     /// Each object type's effective identity, by its declaration key.
     pub(crate) object_types: &'a BTreeMap<DeclarationKey, EffectiveId>,
     /// The checked time source of each timed model.
@@ -820,6 +828,35 @@ impl<'a> ProbabilisticInput<'a> {
         self.time_sources.iter().find(|source| source.times(model))
     }
 
+    /// The object types of the model `alias` as the unit `seen` reads them:
+    /// of the package that unit binds `alias` to (FR-480 "Selections and
+    /// imports"), or of the only package that binds it when the unit binds
+    /// none.
+    fn objects_of(
+        &self,
+        alias: &str,
+        seen: Seen<'_>,
+    ) -> Option<&'a BTreeMap<Identifier, DeclarationKey>> {
+        let package = self.scope.model_spellings().package_identity(seen.0, alias);
+        self.model_objects.read(alias, package)
+    }
+
+    /// The identity of the package the unit `seen` reads its model alias
+    /// `alias` as.
+    fn package_identity(&self, alias: &str, seen: Seen<'_>) -> String {
+        self.scope
+            .model_spellings()
+            .package_identity(seen.0, alias)
+            .map(str::to_owned)
+            .or_else(|| {
+                self.objects_of(alias, seen)?
+                    .values()
+                    .next()
+                    .map(|key| key.package.clone())
+            })
+            .unwrap_or_default()
+    }
+
     /// The operation `written` names: in the model `model` only when given,
     /// else in every selected model.
     pub(crate) fn operation(
@@ -837,13 +874,13 @@ impl<'a> ProbabilisticInput<'a> {
         let object = Identifier::new(object).map_err(|_| Unresolved::Missing)?;
         let candidates: Vec<(&String, &DeclarationKey)> = self
             .model_objects
-            .iter()
+            .aliases()
             .filter(|(candidate, _)| {
                 alias.is_none_or(|alias| candidate.as_str() == alias)
                     && model.is_none_or(|model| candidate.as_str() == model)
             })
-            .filter_map(|(candidate, objects)| {
-                let key = objects.get(&object)?;
+            .filter_map(|(candidate, _)| {
+                let key = self.objects_of(candidate, seen)?.get(&object)?;
                 self.visible(seen, key).then_some((candidate, key))
             })
             .collect();
@@ -852,7 +889,7 @@ impl<'a> ProbabilisticInput<'a> {
             [found] => found,
             _ => return Err(Unresolved::Ambiguous),
         };
-        let objects = self.model_objects.get(alias).ok_or(Unresolved::Missing)?;
+        let objects = self.objects_of(alias, seen).ok_or(Unresolved::Missing)?;
         let context = self
             .object_types
             .get(key)
@@ -878,7 +915,10 @@ impl<'a> ProbabilisticInput<'a> {
         let key = self
             .models
             .iter()
-            .filter(|candidate| candidate.alias() == Some(alias.as_str()))
+            .filter(|candidate| {
+                candidate.alias() == Some(alias.as_str())
+                    && self.scope.model_spellings().reads(seen.0, candidate)
+            })
             .find_map(|candidate| candidate.operation_key(&resolved))
             .ok_or(Unresolved::Missing)?;
         Ok((
@@ -903,13 +943,12 @@ impl<'a> ProbabilisticInput<'a> {
         written: &str,
         declaration: usize,
     ) -> Option<(String, Option<DeclarationKey>)> {
-        if self.model_objects.contains_key(written) {
+        if self.model_objects.contains_alias(written) {
             return Some((written.to_owned(), None));
         }
         let object = Identifier::new(written).ok()?;
         let key = self
-            .model_objects
-            .get(super::super::source_model::ALIAS)?
+            .objects_of(super::super::source_model::ALIAS, self.seen_by(declaration))?
             .get(&object)?;
         if !self.visible(self.seen_by(declaration), key) {
             return None;
@@ -926,8 +965,9 @@ impl<'a> ProbabilisticInput<'a> {
         &self,
         alias: &str,
         only: Option<&DeclarationKey>,
+        seen: Seen<'_>,
     ) -> Vec<(EffectiveId, &'a str, String)> {
-        let Some(objects) = self.model_objects.get(alias) else {
+        let Some(objects) = self.objects_of(alias, seen) else {
             return Vec::new();
         };
         let mut operations = Vec::new();
@@ -990,11 +1030,16 @@ impl<'a> ProbabilisticInput<'a> {
     /// names as its model (FSpec FR-640). When several types qualify, the one
     /// conforming to the fewest of the model's types, then the first in key
     /// order. `None` when the model's operations share no such type.
-    fn workload_model(&self, alias: &str, only: Option<&DeclarationKey>) -> Option<DeclarationKey> {
-        let objects = self.model_objects.get(alias)?;
+    fn workload_model(
+        &self,
+        alias: &str,
+        only: Option<&DeclarationKey>,
+        seen: Seen<'_>,
+    ) -> Option<DeclarationKey> {
+        let objects = self.objects_of(alias, seen)?;
         let types = self.scope.types();
         let declaring: Vec<EffectiveId> = self
-            .model_operations(alias, only)
+            .model_operations(alias, only, seen)
             .into_iter()
             .map(|(declaring, _, _)| declaring)
             .collect();
@@ -1593,9 +1638,10 @@ impl Pass<'_, '_> {
             });
         };
         let model = alias.as_str();
-        let weighable = only
-            .as_ref()
-            .map(|only| self.input.model_operations(model, Some(only)));
+        let weighable = only.as_ref().map(|only| {
+            self.input
+                .model_operations(model, Some(only), self.input.seen_by(index))
+        });
         let mut refusals: Vec<SemanticCheckRefusal> = Vec::new();
         let mut weighted: Vec<DeclarationKey> = Vec::new();
         let mut weights: Vec<(ProbabilisticOperation, Rational)> = Vec::new();
@@ -1654,7 +1700,10 @@ impl Pass<'_, '_> {
                 Err(refused) => refusals.push(refused),
             }
         }
-        for (declaring, name, spelled) in self.input.model_operations(model, only.as_ref()) {
+        for (declaring, name, spelled) in
+            self.input
+                .model_operations(model, only.as_ref(), self.input.seen_by(index))
+        {
             let covered = form.weights.iter().any(|written| {
                 self.input
                     .operation(&written.operation, Some(model), self.input.seen_by(index))
@@ -1678,7 +1727,12 @@ impl Pass<'_, '_> {
             declared: index,
             name: workload.to_owned(),
             model: model.to_owned(),
-            model_key: self.input.workload_model(model, only.as_ref()),
+            package: self
+                .input
+                .package_identity(model, self.input.seen_by(index)),
+            model_key: self
+                .input
+                .workload_model(model, only.as_ref(), self.input.seen_by(index)),
             weights,
         });
     }
@@ -1713,7 +1767,7 @@ fn expression_span(expression: &ExpressionForm, fallback: Span) -> Span {
     expression.spans.at(&[]).unwrap_or(fallback)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod declaring_key_tests {
     use super::*;
     use filament_exact::OriginalDeclarationKey;
