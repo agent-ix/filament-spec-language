@@ -1395,6 +1395,12 @@ impl<'a> Program<'a> {
                     )
                 })
                 .filter_map(|control| control.binder_type.as_ref())
+                .chain(
+                    package
+                        .activation
+                        .iter()
+                        .map(|activation| &activation.record_type),
+                )
                 .chain(std::iter::once(&package.finish_binder_type)),
         )?;
         // A control's text includes each structural branch or case label,
