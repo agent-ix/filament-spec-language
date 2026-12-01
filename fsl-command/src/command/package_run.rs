@@ -144,6 +144,7 @@ fn invalid(member: &str, reason: impl Into<String>) -> RunCause {
 
 /// The request-stage refusal of a package the strict reader refused, with
 /// the reader's pointer under `/request/package` (FR-1039).
+#[implements("FR-1039-AC-7", "FR-110-AC-16")]
 #[ix_trace_rs::string_edge]
 fn package_refusal(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
     if let Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) =

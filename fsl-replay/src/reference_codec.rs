@@ -1338,6 +1338,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
     ///
     /// # Errors
     /// Refuses an observation produced by another runtime or a call codec.
+    #[implements("FR-940-AC-62")]
     pub fn with_observation(
         mut self,
         observation: &'c fsl_eval::simulation::model::StateObservation,
@@ -1419,6 +1420,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         })
     }
 
+    #[implements("FR-940-AC-62")]
 
     fn restored_membership(
         &self,
@@ -1911,6 +1913,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
     ///
     /// # Errors
     /// Refuses absent/wrong population, missing members and reference failures.
+    #[implements("FR-940-AC-62")]
     pub fn restore_over_binding(
         &self,
         value: &Value,

@@ -13,6 +13,7 @@ use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_semantics::check::{SourceUseBudget, SourceUseLocus};
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 use super::location_paths::Paths;
 use super::{checked_occurrence, source_artifact, EmitRefusal, OutputMeter};
@@ -35,6 +36,7 @@ struct SourceEntry {
 }
 
 /// Materialize complete rows under the invocation's single producer allowance.
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67", "FR-531-AC-68")]
 pub(super) fn checked_use_locations(
     graph: &CheckedGraph,
     producer_node_ids: &HashMap<NodeKey, CheckedNodeId>,
@@ -222,6 +224,7 @@ fn reserve_to<T>(
 }
 
 /// Admit a container and its initialized entry before any explicit growth.
+#[implements("FR-531-AC-68")]
 fn reserve_slot<T>(
     values: &mut Vec<T>,
     budget: &mut impl UseProducerBudget,
@@ -247,6 +250,7 @@ fn reserve_slot<T>(
 }
 
 /// Heap ordering charges comparisons before inspection and owns no scratch.
+#[implements("FR-531-AC-68")]
 fn heap_order<
     T,
     B: UseProducerBudget,
@@ -340,6 +344,7 @@ impl<'a> GroupCounts<'a> {
         Err(EmitRefusal::SourceMapInvariant)
     }
 
+    #[implements("FR-531-AC-68")]
     fn grow(
         &mut self,
         budget: &mut impl UseProducerBudget,
@@ -370,6 +375,7 @@ impl<'a> GroupCounts<'a> {
         Ok(())
     }
 
+    #[implements("FR-531-AC-65", "FR-531-AC-68")]
     fn next(
         &mut self,
         key: &'a NodeKey,
@@ -404,6 +410,7 @@ impl<'a> GroupCounts<'a> {
 /// In-place heap ordering requires no unaccounted sorting scratch. Declaration
 /// comparisons use the checked graph's ranked structural keys, before any
 /// conversion to document-held IDs.
+#[implements("FR-531-AC-65", "FR-531-AC-68")]
 fn sort_rows(
     rows: &mut [CheckedUseSemanticLocation],
     roots: &mut [(&NodeKey, SourceUseLocus)],

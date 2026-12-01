@@ -153,6 +153,7 @@ pub trait AnalysisView: sealed::Sealed {
 
     /// Resolve one exact consuming root/visit under the invocation's original
     /// native allowance. The admitted row selects its source region explicitly.
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67")]
     fn use_source(
         &self,
         coordinate: crate::occurrence_source::UseSourceCoordinate<'_>,

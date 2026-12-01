@@ -170,6 +170,7 @@ pub(crate) enum StatisticalOutputRefusal {
     Wire(fsl_replay::CounterexampleWireError),
 }
 
+#[implements("FR-940-AC-61", "FR-741-AC-1")]
 pub(crate) fn check_statistical_with_references(
     request: StatisticalRequest<'_>,
     cancel: &Cancel,

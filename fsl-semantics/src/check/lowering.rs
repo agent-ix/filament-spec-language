@@ -2410,6 +2410,7 @@ impl<'a> Lowering<'a> {
     /// The finished graph, its model correspondence and each
     /// function's key. Every node that no region denotes gets its one
     /// `generated` occurrence (FR-093), at `root`.
+    #[implements("FR-531-AC-65")]
     pub(crate) fn finish(mut self, root: &Location) -> Result<Lowered, SemanticCheckRefusal> {
         let checked_node_keys = self.finish_checked_node_keys()?;
         for record in &self.use_captures.records {
@@ -2606,6 +2607,7 @@ impl<'a> Lowering<'a> {
         }
     }
 
+    #[implements("FR-531-AC-65")]
     fn selected_record(
         &mut self,
         node: NodeRef,
@@ -2621,6 +2623,7 @@ impl<'a> Lowering<'a> {
         Ok(at)
     }
 
+    #[implements("FR-531-AC-65")]
     fn captured_edge(
         &mut self,
         record: Option<usize>,
@@ -2642,6 +2645,7 @@ impl<'a> Lowering<'a> {
         Ok(at)
     }
 
+    #[implements("FR-531-AC-65")]
     fn capture_owner(
         &mut self,
         claim: usize,
@@ -4170,6 +4174,7 @@ impl<'a> Lowering<'a> {
     /// dependency order, a single draft by its own preimage and a recursion
     /// group by the group order. Then every key recorded under a draft or a
     /// placeholder becomes the node's key.
+    #[implements("FR-531-AC-65")]
     fn settle(&mut self) -> Result<(), SemanticCheckRefusal> {
         let placeholders = std::mem::take(&mut self.placeholders);
         let drafts = std::mem::take(&mut self.drafts);
@@ -4782,7 +4787,7 @@ impl<'a> Lowering<'a> {
 
     /// Key an application node for checked `node` and return a reference to
     /// it.
-    #[implements("FR-495-AC-25")]
+    #[implements("FR-495-AC-25", "FR-531-AC-65")]
     fn captured_application(
         &mut self,
         node: CheckedNode<'_>,
@@ -4916,6 +4921,7 @@ impl<'a> Lowering<'a> {
         .map(|(term, _)| term)
     }
 
+    #[implements("FR-531-AC-65")]
     fn captured_typed_application(
         &mut self,
         location: &Location,
@@ -4944,6 +4950,7 @@ impl<'a> Lowering<'a> {
         })
     }
 
+    #[implements("FR-531-AC-65")]
     fn typed_application_selected(
         &mut self,
         location: &Location,
@@ -4975,6 +4982,7 @@ impl<'a> Lowering<'a> {
         self.value_node_at(node.location(), form, semantic_type, body)
     }
 
+    #[implements("FR-531-AC-65")]
     fn captured_value_node(
         &mut self,
         node: CheckedNode<'_>,
@@ -5057,6 +5065,7 @@ impl<'a> Lowering<'a> {
             .map(|leaf| leaf.term)
     }
 
+    #[implements("FR-531-AC-65")]
     fn captured_expression(
         &mut self,
         root: CheckedNode<'_>,
@@ -5096,6 +5105,7 @@ impl<'a> Lowering<'a> {
 
     /// [`Self::expression`]'s loop: lower a node, or hand a lowered node's
     /// term to the frame waiting for it.
+    #[implements("FR-531-AC-65")]
     fn lower(
         &mut self,
         root: CheckedNode<'_>,
@@ -5122,7 +5132,7 @@ impl<'a> Lowering<'a> {
     /// operand in its place; any other node builds its own type and member
     /// nodes, pushes its frame and descends into its first operand.
     #[deny(clippy::wildcard_enum_match_arm)]
-    #[implements("FR-093-AC-78")]
+    #[implements("FR-093-AC-78", "FR-531-AC-65")]
     fn lower_node<'n>(
         &mut self,
         node: CheckedNode<'n>,
@@ -6670,6 +6680,7 @@ impl<'a> Lowering<'a> {
 
     /// Descend into `frame`'s next operand, or key its node once every
     /// operand is lowered.
+    #[implements("FR-531-AC-65")]
     fn next_operand<'n>(
         &mut self,
         mut frame: Box<OperandsFrame<'n>>,
@@ -7145,6 +7156,7 @@ impl<'a> Lowering<'a> {
     /// present field, whose value it descends into, or key the value once
     /// every member is built. An absent or `null` field's member is the
     /// `none` literal of its `option` type.
+    #[implements("FR-531-AC-65")]
     fn record_members<'n>(
         &mut self,
         mut frame: Box<RecordFrame<'n>>,
@@ -7194,6 +7206,7 @@ impl<'a> Lowering<'a> {
 
     /// Hand the lowered `term` to `frame`, which descends into its next
     /// operand or keys its own node.
+    #[implements("FR-531-AC-65")]
     fn accept_term<'n>(
         &mut self,
         frame: LowerFrame<'n>,
@@ -7439,6 +7452,7 @@ impl<'a> Lowering<'a> {
     /// place template, the node of its slot selectors' type and the domain
     /// term.
     /// A `Sequence` is selected by position; a `Map` by its key type.
+    #[implements("FR-531-AC-65")]
     fn slot_domain(
         &mut self,
         owner: &ValueType,
@@ -7533,6 +7547,7 @@ impl<'a> Lowering<'a> {
 
     /// Hand a `case` its lowered scrutinee, or the lowered body of its open
     /// arm.
+    #[implements("FR-531-AC-65")]
     fn accept_case<'n>(
         &mut self,
         mut frame: Box<CaseFrame<'n>>,
@@ -7572,6 +7587,7 @@ impl<'a> Lowering<'a> {
 
     /// Bind the next arm's payload binders and descend into its body, or key
     /// the `case` node once every arm is lowered.
+    #[implements("FR-531-AC-65")]
     fn open_arm<'n>(
         &mut self,
         mut frame: Box<CaseFrame<'n>>,
@@ -7619,6 +7635,7 @@ impl<'a> Lowering<'a> {
     }
 
     /// Hand a `fold`/`reduce` its lowered source, identity or step.
+    #[implements("FR-531-AC-65")]
     fn accept_fold<'n>(
         &mut self,
         mut frame: Box<FoldFrame<'n>>,

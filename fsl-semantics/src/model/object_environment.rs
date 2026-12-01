@@ -649,6 +649,7 @@ impl ObjectEnvironment {
 
     /// Borrow the original admitted population declarations without searching or copying.
     /// Consumers charge their own cumulative work before advancing each entry.
+    #[implements("FR-940-AC-62")]
     pub fn population_declarations(&self) -> impl Iterator<Item = &PopulationProvenance> {
         self.population_provenance.values()
     }

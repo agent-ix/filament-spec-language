@@ -1734,6 +1734,7 @@ impl Eq for TerminalRecord {}
 impl TerminalRecord {
     /// Retain the backend transition spelling of the original native cause.
     #[must_use]
+    #[implements("FR-940-AC-61")]
     pub fn with_backend_transition(mut self, transition: crate::ReferenceOutput) -> Self {
         self.backend_transition = Some(transition);
         self

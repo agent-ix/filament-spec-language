@@ -30,6 +30,7 @@ use filament_exact::{Identifier, Integer, NodeKey, Rational, Value, ValueType};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use ix_trace_rs::implements;
 
 use super::use_capture::{CapturedLeaf, FormulaPart};
 use super::{fault, require_admitted, Binder, Binders, Lowering};
@@ -250,6 +251,7 @@ impl Lowering<'_> {
     /// Lower and key the temporal clause `input`, recording its one `claim`
     /// occurrence at its declared name, an `expression` occurrence of each
     /// formula and fairness node, and the `over` parameter's occurrences.
+    #[implements("FR-531-AC-65")]
     pub(crate) fn temporal_clause(
         &mut self,
         input: &TemporalClauseInput<'_>,
@@ -519,6 +521,7 @@ impl Lowering<'_> {
 
     /// Key source formula operands before their operators, retaining each
     /// original selected occurrence and ordered edge alongside the keys.
+    #[implements("FR-531-AC-65")]
     pub(super) fn captured_temporal_formula_nodes(
         &mut self,
         input: &FormulaInput<'_, '_>,
@@ -663,6 +666,7 @@ impl Lowering<'_> {
     /// in the clause's binder scope and bound as a reference to its node; a
     /// literal threshold is bound as a literal of the aggregate's result
     /// family.
+    #[implements("FR-531-AC-65")]
     fn aggregate_argument(
         &mut self,
         aggregate: &FormulaAggregate<'_>,
@@ -791,6 +795,7 @@ impl Lowering<'_> {
     }
 
     /// `condition` lowered in the clause's binder scope `scope`.
+    #[implements("FR-531-AC-65")]
     fn captured_condition_term(
         &mut self,
         condition: &FormulaCondition<'_>,

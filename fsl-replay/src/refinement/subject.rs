@@ -22,6 +22,7 @@ use fsl_semantics::check::AbstractSide;
 
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, SelectedAnchor};
 use fsl_semantics::model::state::ModelState;
+use ix_trace_rs::implements;
 
 use crate::refinement::history::initial_history;
 use crate::refinement::map::{map_state, subject_models};
@@ -283,6 +284,7 @@ pub fn open_protocol_systems_with_initial_limit<'a>(
     Ok(systems)
 }
 
+#[implements("FR-940-AC-61")]
 fn open_systems_inner<'a>(
     refinement: &dyn RefinementRead,
     concrete: &ModelSimulationRequest<'a>,

@@ -130,6 +130,7 @@ impl Lowering<'_> {
     /// occurrence at the claim's declaration. The keys are in `claims`'
     /// order. `model` holds what the claims read and `rewards` the function
     /// node and content operand of each of its rewards, in its order.
+    #[implements("FR-531-AC-65")]
     pub(crate) fn probabilistic_claims(
         &mut self,
         model: &CheckedProbabilisticModel,
@@ -218,6 +219,7 @@ impl Lowering<'_> {
     /// Add `claim`'s node at `ordinal` of the path its name and the nodes it
     /// reads (`operands`) make. The body is written by S4, which holds those
     /// nodes.
+    #[implements("FR-531-AC-65")]
     fn probabilistic_claim(
         &mut self,
         claim: &CheckedProbabilisticClaim,
@@ -462,6 +464,7 @@ impl Lowering<'_> {
 
     /// The claim's `form`, `over`, `activation` and `confidence` bindings as
     /// a statement, lowering the predicates, formula and trigger it reads.
+    #[implements("FR-531-AC-65")]
     fn claim_statement(
         &mut self,
         claim: &CheckedProbabilisticClaim,
@@ -865,6 +868,7 @@ impl Lowering<'_> {
         Ok((statement, threshold))
     }
 
+    #[implements("FR-531-AC-65")]
     fn form_statement(
         &mut self,
         cx: &StatementCx<'_>,
@@ -990,6 +994,7 @@ impl Lowering<'_> {
 
     /// The `temporal`/`formula` node of an event formula, its `holds` atoms
     /// lowered in the claim's binders.
+    #[implements("FR-531-AC-65")]
     fn formula_statement(
         &mut self,
         formula: &CheckedTemporalFormula,

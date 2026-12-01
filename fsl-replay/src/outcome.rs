@@ -907,6 +907,7 @@ impl ItemCause {
     }
 
     #[implements("FR-290-AC-16")]
+    #[implements("FR-940-AC-61")]
     fn inconclusive(cause: &ReportedInconclusiveCause) -> Self {
         let mut item = Self::kind(cause.as_str());
         match cause {

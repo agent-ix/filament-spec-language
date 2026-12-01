@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use filament_contract_model::{CheckedKeyOrdinal, NativeJoinChargeKind};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_semantics::check::{SourceUseBudget, SourceUseLocus, SourceUseRefusal};
+use ix_trace_rs::implements;
 
 use super::EmitRefusal;
 
@@ -122,6 +123,7 @@ impl<'g> Paths<'g> {
         .flatten()
     }
 
+    #[implements("FR-531-AC-66", "FR-531-AC-68")]
     pub(super) fn delta_using(
         &self,
         previous: usize,
@@ -179,6 +181,7 @@ impl<'g> Paths<'g> {
         self.intern_paid(location, || RetainedLocation::Owned { _location: location.clone() }, Payment { budget: None, locus: SourceUseLocus::Root(0) }).expect("a retained live path has representable depth and legacy interning has no resource callback")
     }
 
+    #[implements("FR-531-AC-66", "FR-531-AC-68")]
     pub(super) fn intern_using(
         &mut self,
         location: &'g Location,

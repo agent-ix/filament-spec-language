@@ -7,6 +7,7 @@ use filament_contract_model::{
 use filament_exact::{Cancel, NodeKey};
 use fsl_semantics::check::wire_id::{StructuralKeyMaterializationError, StructuralKeys};
 use fsl_semantics::check::{SourceUseBudget, SourceUseLocus, SourceUseRefusal};
+use ix_trace_rs::implements;
 
 use super::use_locations::UseProducerBudget;
 use super::{EmitLimits, EmitRefusal};
@@ -18,6 +19,7 @@ pub(super) struct UseEmissionBudget<'a> {
 }
 
 impl<'a> UseEmissionBudget<'a> {
+    #[implements("FR-531-AC-68")]
     pub(super) fn new(limits: EmitLimits, cancel: &'a Cancel) -> Self {
         Self {
             ledger: NativeJoinBudget::new(
@@ -29,12 +31,14 @@ impl<'a> UseEmissionBudget<'a> {
         }
     }
 
+    #[implements("FR-531-AC-68")]
 
     pub(super) fn consumed(&self) -> (u64, u64) {
         let consumed = self.ledger.consumed();
         (consumed.work, consumed.storage)
     }
 
+    #[implements("FR-531-AC-68")]
 
     pub(super) fn copy_use_rows(
         &mut self,
@@ -94,6 +98,7 @@ impl<'a> UseEmissionBudget<'a> {
         Ok(copied)
     }
 
+    #[implements("FR-531-AC-68")]
 
     fn poll(&self) -> Result<(), EmitRefusal> {
         self.cancel.poll();
@@ -103,6 +108,7 @@ impl<'a> UseEmissionBudget<'a> {
         }
     }
 
+    #[implements("FR-531-AC-68")]
 
     fn denied(&self, native: crate::NativeRowError, locus: SourceUseLocus) -> EmitRefusal {
         let Some(denied) = native.denied() else {
@@ -132,6 +138,7 @@ impl<'a> UseEmissionBudget<'a> {
     }
 }
 
+#[implements("FR-531-AC-68")]
 
 fn native_locus(locus: SourceUseLocus) -> NativeJoinLocus {
     NativeJoinLocus {
@@ -148,6 +155,7 @@ fn native_locus(locus: SourceUseLocus) -> NativeJoinLocus {
 impl SourceUseBudget for UseEmissionBudget<'_> {
     type Error = EmitRefusal;
 
+    #[implements("FR-531-AC-68")]
 
     fn charge(
         &mut self,
@@ -169,6 +177,7 @@ impl SourceUseBudget for UseEmissionBudget<'_> {
 }
 
 impl UseProducerBudget for UseEmissionBudget<'_> {
+    #[implements("FR-531-AC-68")]
     fn source_key(
         &mut self,
         node: &CheckedNodeId,
@@ -194,6 +203,7 @@ impl UseProducerBudget for UseEmissionBudget<'_> {
         Ok(key)
     }
 
+    #[implements("FR-531-AC-68")]
 
     fn node_copy(
         &mut self,
@@ -206,6 +216,7 @@ impl UseProducerBudget for UseEmissionBudget<'_> {
         self.poll()
     }
 
+    #[implements("FR-531-AC-68")]
 
     fn text_copy(&mut self, text: &str, locus: SourceUseLocus) -> Result<(), EmitRefusal> {
         self.poll()?;
@@ -215,6 +226,7 @@ impl UseProducerBudget for UseEmissionBudget<'_> {
     }
 }
 
+#[implements("FR-531-AC-68")]
 
 pub(super) fn source_use_refusal(error: SourceUseRefusal<EmitRefusal>) -> EmitRefusal {
     match error {

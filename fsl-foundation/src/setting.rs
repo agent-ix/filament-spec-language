@@ -226,6 +226,7 @@ settings! {
 
 impl Setting {
     /// Whether this setting belongs to the independent E4 emission limits.
+    #[implements("FR-255-AC-50")]
     pub const fn is_emission_limit(self) -> bool {
         matches!(
             self,

@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use filament_checked::node::NodeKind;
 use filament_exact::{Identifier, NodeKey, ValueType};
 use filament_semantic_value::location::ExpressionLocation as Location;
-use ix_trace_rs::string_edge;
+use ix_trace_rs::{implements, string_edge};
 
 use super::temporal::{stage_fault, FormulaCondition, FormulaInput};
 use super::{Binder, Binders, Lowering};
@@ -108,6 +108,7 @@ pub(crate) struct LoweredStepRelation {
 
 impl Lowering<'_> {
     /// Lower and key a checked FR-898 finite trace-set clause.
+    #[implements("FR-531-AC-65")]
     pub(crate) fn finite_hyper_clause(
         &mut self,
         input: &FiniteHyperClauseInput<'_>,
@@ -462,6 +463,7 @@ impl Lowering<'_> {
     /// Lower and key the hyper clause `input`, recording its one `claim`
     /// occurrence at its declared name and the body wrapper's at
     /// `hyper <c> body`.
+    #[implements("FR-531-AC-65")]
     pub(crate) fn hyper_clause(
         &mut self,
         input: &HyperClauseInput<'_>,
@@ -685,6 +687,7 @@ impl Lowering<'_> {
 
     /// `match`: one term per conjunct in source order, each its lowered
     /// condition over its step-label slot nodes.
+    #[implements("FR-531-AC-65")]
     fn conjuncts(
         &mut self,
         input: &HyperClauseInput<'_>,

@@ -14,6 +14,7 @@ use filament_contract_model::{
 use filament_exact::{NodeKey, Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::provenance::SourceRegion;
+use ix_trace_rs::implements;
 
 use crate::native_row::{self, NativeRowError};
 
@@ -132,6 +133,7 @@ impl ValidatedUseRoot<'_> {
 /// Drain the fixed-allowance IR cursor exclusively. All FSL bookkeeping is
 /// prepaid before lending the remaining work; no ID/path copy or other native
 /// work charge interleaves with cursor advances. Only borrowed rows survive.
+#[implements("FR-531-AC-65", "FR-531-AC-67")]
 pub(crate) fn validate_use_root<'p>(
     package: &'p CheckedPackageV2,
     root: &filament_contract_model::CheckedUseLocationRoot,
@@ -211,6 +213,7 @@ fn use_setup_failure(
 
 /// Resolve a raw consuming visit using its admitted explicit selected region.
 /// Successful cursor accounting completes before any key or source copy.
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67")]
 pub(crate) fn use_source(
     package: &CheckedPackageV2,
     coordinate: UseSourceCoordinate<'_>,

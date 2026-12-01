@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 
 use filament_contract_model::CheckedUseLocationSlot as UseSlot;
 use filament_exact::{EffectiveId, NodeKey, Origin, ValueType};
+use ix_trace_rs::implements;
 
 use super::{fault, Binder, Binders, Lowering};
 use crate::check::claims::BinderSite;
@@ -283,6 +284,7 @@ impl Lowering<'_> {
     /// Lower and key the state clause `clause`, recording its `claim`
     /// occurrence at its root and, for a `pre` or `post` clause, one
     /// `anchor` occurrence of the operation's anchor node.
+    #[implements("FR-531-AC-65")]
     pub(crate) fn state_clause(
         &mut self,
         clause: &StateClauseInput<'_>,

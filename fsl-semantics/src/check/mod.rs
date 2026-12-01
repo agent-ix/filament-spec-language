@@ -2574,7 +2574,7 @@ impl PackageDeclarations {
         clippy::too_many_arguments,
         reason = "one internal pipeline entry whose callers pass the stage flags; a parameter struct is a separate refactor"
     )]
-    #[implements("FR-503-AC-5", "FR-503-AC-6")]
+    #[implements("FR-503-AC-5", "FR-503-AC-6", "FR-531-AC-65")]
     fn check_retaining_protocols(
         mut self,
         mode: CheckMode,
@@ -10295,12 +10295,14 @@ impl FslCheckedGraph {
 
     /// Original consuming roots, preserving claim occurrences and raw formula
     /// preorder repeats. Advancing the cursor requires the caller's allowance.
+    #[implements("FR-531-AC-65")]
     pub fn use_location_roots(&self) -> SourceUseRoots<'_> {
         self.use_captures.roots(&self.occurrences)
     }
 
     /// Borrow selected original application occurrences for one exact root.
     /// Setup and every subsequent advance use the same caller-owned budget.
+    #[implements("FR-531-AC-65", "FR-531-AC-67")]
     pub fn use_locations<B: SourceUseBudget>(
         &self,
         declaration: &filament_exact::NodeKey,

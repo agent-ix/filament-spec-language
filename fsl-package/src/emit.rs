@@ -5130,6 +5130,7 @@ fn checked_dispatch_tables(
     clippy::too_many_arguments,
     reason = "one internal combinator of the independently retained producer decision families"
 )]
+#[implements("FR-531-AC-65", "FR-531-AC-68")]
 fn checked_term_data(
     graph: &CheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
@@ -6998,6 +6999,7 @@ fn push_scalar_type(
 
 /// Replace every `NodeRef` of `data` equal to `old` with `new`: the identity
 /// map `rekey_timed_model_nodes` applies to the graph, applied to the sidecar.
+#[implements("FR-531-AC-65")]
 fn replace_term_data_node(
     data: &mut filament_contract_model::CheckedTermDataV2,
     old: &CheckedNodeId,

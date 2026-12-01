@@ -111,6 +111,7 @@ impl EmitLimits {
 
     /// State the original caller's independent producer allowances.
     #[must_use]
+    #[implements("FR-255-AC-50")]
     pub const fn with_use_location_limits(mut self, work_units: u64, storage: u64) -> Self {
         self.use_location_work_units = work_units;
         self.use_location_storage = storage;

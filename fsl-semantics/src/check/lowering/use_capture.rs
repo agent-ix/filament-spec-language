@@ -4,6 +4,7 @@
 use filament_contract_model::{CheckedUseLocationSlot as Slot, NativeJoinChargeKind};
 use filament_exact::{NodeKey, Origin};
 use filament_semantic_value::location::ExpressionLocation as Location;
+use ix_trace_rs::implements;
 
 use super::super::family::OccurrenceMap;
 use super::super::node_key::{LeafTerm, MemberTerm, NodeRef};
@@ -154,6 +155,7 @@ impl<'g> SourceUseRoot<'g> {
     }
 
     /// Open this already selected exact root without repeating root discovery.
+    #[implements("FR-531-AC-65", "FR-531-AC-67")]
     pub fn locations<B: SourceUseBudget>(
         &self,
         budget: &mut B,
@@ -308,6 +310,7 @@ impl Captures {
         }
     }
 
+    #[implements("FR-531-AC-65", "FR-531-AC-67")]
     pub(crate) fn locations<'g, B: SourceUseBudget>(
         &'g self,
         occurrences: &'g OccurrenceMap<Location>,
@@ -389,6 +392,7 @@ pub struct SourceUseRoots<'g> {
 
 impl<'g> SourceUseRoots<'g> {
     /// Read the next exact root using the same invocation allowance.
+    #[implements("FR-531-AC-65", "FR-531-AC-67")]
     pub fn next_root<B: SourceUseBudget>(
         &mut self,
         budget: &mut B,
@@ -511,6 +515,7 @@ pub struct SourceUseLocations<'g> {
 
 impl<'g> SourceUseLocations<'g> {
     /// Read one selected application. A denial fuses this cursor.
+    #[implements("FR-531-AC-65", "FR-531-AC-67")]
     pub fn next_location<B: SourceUseBudget>(
         &mut self,
         budget: &mut B,

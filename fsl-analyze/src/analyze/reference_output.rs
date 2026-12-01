@@ -9,6 +9,7 @@ use fsl_replay::{
     NormalizationReferenceBudget, ReferenceCodec, ReferenceCodecError, ReferenceFailure,
     ReferenceOutputError, ReferenceScope,
 };
+use ix_trace_rs::implements;
 
 #[derive(Default)]
 pub(crate) struct StatisticalOutput {
@@ -31,6 +32,7 @@ pub(super) fn identity_limits(limits: &super::AnalyzeLimits) -> IdentityLimits {
 
 /// Direct native engine APIs carry no backend output policy. An analysis
 /// operation supplies its original ledger before it creates any runtime.
+#[implements("FR-940-AC-61", "FR-277-AC-14")]
 pub(crate) fn with_system<T>(
     system: &ModelSystem<'_>,
     cancel: &Cancel,
@@ -72,6 +74,7 @@ pub(crate) fn with_system<T>(
         .map_err(ReferenceOutputError::Codec)
 }
 
+#[implements("FR-940-AC-61")]
 pub(super) fn hyper(
     record: &fsl_replay::HyperRecord,
     claim: Option<&filament_semantic_value::provenance::OccurrenceKey>,
@@ -165,6 +168,7 @@ pub(super) fn hyper(
     Ok(retained)
 }
 
+#[implements("FR-940-AC-61", "FR-628-AC-4")]
 pub(super) fn graph(
     system: &ModelSystem<'_>,
     mut report: super::EngineReport,
@@ -210,6 +214,7 @@ pub(super) fn graph(
     }
 }
 
+#[implements("FR-940-AC-61", "FR-187-AC-3")]
 pub(crate) fn not_markov(
     system: &ModelSystem<'_>,
     cause: Box<fsl_eval::simulation::model::NotMarkov>,
@@ -225,6 +230,7 @@ pub(crate) fn not_markov(
     }
 }
 
+#[implements("FR-940-AC-61")]
 pub(super) fn clause(
     system: &ModelSystem<'_>,
     record: Box<fsl_replay::ModelCheckRecord>,
@@ -259,6 +265,7 @@ pub(super) fn clause(
     super::EngineReport::Clause(record, over, non_zeno, output)
 }
 
+#[implements("FR-940-AC-61")]
 pub(super) fn refinement(
     systems: &fsl_replay::RefinementSystems<'_>,
     payload: &fsl_replay::TemporalCounterexample,

@@ -2,6 +2,7 @@
 //! Backend conversion at the typed slots of existing analysis carriers.
 
 use super::{ReferenceCodecError, ReferenceFailure, ReferencePurpose, ReferenceScope};
+use ix_trace_rs::implements;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -315,6 +316,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
     ///
     /// # Errors
     /// Original shared conversion causes rooted at `pointer`.
+    #[implements("FR-940-AC-61", "FR-277-AC-14")]
     pub fn convert_output_at(
         &mut self,
         value: &Value,
@@ -333,6 +335,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
     ///
     /// # Errors
     /// Original caller work/storage, cancellation and complete byte refusals.
+    #[implements("FR-277-AC-14")]
     pub fn retain_completed_output(
         &mut self,
         value: &Value,
@@ -344,6 +347,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
     ///
     /// # Errors
     /// The same typed causes and pointers as [`Self::encode_output`].
+    #[implements("FR-940-AC-61", "FR-277-AC-14")]
     pub fn retain_output(
         &mut self,
         value: &Value,
@@ -357,6 +361,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
     ///
     /// # Errors
     /// The original shared transition conversion and caller resource refusal.
+    #[implements("FR-940-AC-61", "FR-277-AC-14")]
     pub fn retain_transition(
         &mut self,
         transition: &filament_semantic_value::model_transition::ModelTransition,
@@ -380,6 +385,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
     /// # Errors
     /// Preserves the shared codec's declaration, universe, resource and
     /// cancellation causes and the full pointer of the offending slot.
+    #[implements("FR-940-AC-61", "FR-277-AC-14")]
     pub fn encode_output(
         &mut self,
         value: &Value,

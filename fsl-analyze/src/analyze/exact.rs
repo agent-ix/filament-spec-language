@@ -5090,6 +5090,7 @@ pub(super) fn check_subject<'p>(
 
 /// The report a witness replay settles: refuted on a reproduction, otherwise
 /// the typed reason it did not.
+#[implements("FR-940-AC-61")]
 fn refuted_output(
     token: Box<ReproducedProbabilityWitness>,
     wire: ProbabilityWire,
