@@ -577,6 +577,7 @@ struct SourceFailure {
 }
 
 #[implements("FR-201-AC-86")]
+#[implements("FR-201-AC-90")]
 fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
     use fsl_replay::ExactProbabilityGraphError as Graph;
     use ProbabilityDocumentError as Document;
