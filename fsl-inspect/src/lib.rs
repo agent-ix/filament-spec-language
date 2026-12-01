@@ -408,7 +408,7 @@ pub fn unresolved_cause(error: UnresolvedOccurrence, selector: &str) -> InspectC
 /// Whether the omitted node's structural id `id` (it is in no graph, so it
 /// holds no index segment) names the same node as `key`.
 fn id_names_key(id: &CheckedNodeId, key: &NodeKey) -> bool {
-    fsl_semantics::check::wire_id::node_key(id).is_ok_and(|named| named == *key)
+    fsl_semantics::check::wire_id::structural_key(id).is_ok_and(|named| named == *key)
 }
 
 #[cfg(test)]
