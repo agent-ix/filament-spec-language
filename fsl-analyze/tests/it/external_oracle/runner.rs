@@ -266,7 +266,9 @@ fn exact_storm_value(value: &str) -> Option<&str> {
         return Some("Infinity");
     }
     let (exact, annotation) = value.split_once(" (approx. ")?;
-    let approximate = annotation.strip_suffix("). Exact solution.")?;
+    let approximate = annotation
+        .strip_suffix("). Exact solution.")
+        .unwrap_or(annotation);
     if !is_exact_value(exact) || !approximate.parse::<f64>().is_ok_and(f64::is_finite) {
         return None;
     }
@@ -282,10 +284,20 @@ fn storm_summary_requires_one_exact_value_and_both_counts() {
     .expect("the exact summary with its decimal annotation is recognized");
     assert_eq!(output.value, "391/400");
     assert_eq!((output.states, output.transitions), (5, 7));
+    assert_eq!(
+        parse_storm_output(
+            b"States: 6\nTransitions: 8\nResult (for initial states): 11/24 (approx. 0.4583333333\n"
+        )
+        .expect("Storm's exact rational with an open approximation annotation is recognized")
+        .value,
+        "11/24"
+    );
     for invalid in [
         b"States: 5\nTransitions: 7\nResult (for initial states): 0.5\n".as_slice(),
         b"States: 5\nTransitions: 7\nResult (for initial states): 391/400 (approx. no-number). Exact solution.\n",
         b"States: 5\nTransitions: 7\nResult (for initial states): 391/400 (approx. 0.9775). Approximate solution.\n",
+        b"States: 5\nTransitions: 7\nResult (for initial states): 391/400 (approx. 0.9775) trailing\n",
+        b"States: 5\nTransitions: 7\nResult (for initial states): 11/24 (approx. 0.4583333333 extra\n",
         b"States: 5\nTransitions: 7\n",
         b"States: 5\nStates: 5\nTransitions: 7\nResult (for initial states): 1/2\n",
     ] {
@@ -599,7 +611,7 @@ fn storm_runs_the_pinned_image_closed_off_from_the_host() {
         Path::new("docker"),
         models,
         "fsl-oracle-1",
-        &["argument"],
+        &["--exact"],
     )
     .expect("the model directory exists");
     let arguments: Vec<_> = invocation
@@ -619,7 +631,7 @@ fn storm_runs_the_pinned_image_closed_off_from_the_host() {
         [
             pins.storm.image.clone(),
             "storm".to_owned(),
-            "argument".to_owned()
+            "--exact".to_owned()
         ]
     );
     assert!(pins.storm.image.contains("@sha256:"));

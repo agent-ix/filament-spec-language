@@ -149,9 +149,6 @@ backend-agreement:
 # FR-1051: explicit host-only cross-checks. This dedicated test target is
 # `test = false`, so workspace and all-feature test runs do not execute tools.
 external-oracle:
-	@test -n "$(IX_BUILD_OWNER)" || { echo "external-oracle: set IX_BUILD_OWNER for ix-build admission" >&2; exit 2; }
-	@test -n "$(TCK_REACH)" || { echo "external-oracle: set TCK_REACH to the pinned tck-reach binary" >&2; exit 2; }
-	@test -n "$(STORM_DOCKER)" || { echo "external-oracle: set STORM_DOCKER to the Docker executable" >&2; exit 2; }
 	TCK_REACH="$(TCK_REACH)" STORM_DOCKER="$(STORM_DOCKER)" CARGO_TARGET_DIR="$(WORKSPACE_ROOT)/target" ix-build run --owner "$(IX_BUILD_OWNER)" --ticket QSL-3502 --class block -- cargo test --locked --jobs 4 --package fsl-analyze --test external_oracle storm_agrees_with_each_exported_hand_value -- --test-threads=4
 	TCK_REACH="$(TCK_REACH)" STORM_DOCKER="$(STORM_DOCKER)" CARGO_TARGET_DIR="$(WORKSPACE_ROOT)/target" ix-build run --owner "$(IX_BUILD_OWNER)" --ticket QSL-3502 --class block -- cargo test --locked --jobs 4 --package fsl-analyze --test external_oracle tck_reach_agrees_with_each_exported_hand_answer -- --test-threads=4
 
