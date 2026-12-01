@@ -19,12 +19,14 @@ pub struct U64String(
 );
 
 impl Serialize for U64String {
+    #[implements("FSpec-FR-331-AC-78", "FSpec-FR-331-AC-79")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&self.0.to_string())
     }
 }
 
 impl<'de> Deserialize<'de> for U64String {
+    #[implements("FSpec-FR-331-AC-78", "FSpec-FR-331-AC-79")]
     fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
         let text = String::deserialize(decoder)?;
         let value = text.parse::<u64>().map_err(serde::de::Error::custom)?;

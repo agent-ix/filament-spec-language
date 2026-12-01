@@ -4,11 +4,13 @@
 use super::DiagnosticUsage;
 use crate::scalar_wire::U64String;
 use core::fmt;
+use ix_trace_rs::implements;
 use serde::de::{Error, MapAccess, Visitor};
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 impl Serialize for DiagnosticUsage {
+    #[implements("FSpec-FR-331-AC-79")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut fields = serializer.serialize_struct("DiagnosticUsage", 2)?;
         fields.serialize_field("work_units", &U64String(self.work_units))?;
@@ -18,6 +20,7 @@ impl Serialize for DiagnosticUsage {
 }
 
 impl<'de> Deserialize<'de> for DiagnosticUsage {
+    #[implements("FSpec-FR-331-AC-79")]
     fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         #[serde(field_identifier, rename_all = "snake_case")]
@@ -35,6 +38,7 @@ impl<'de> Deserialize<'de> for DiagnosticUsage {
                 formatter.write_str("the closed diagnostic usage object")
             }
 
+            #[implements("FSpec-FR-331-AC-79")]
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
                 let mut work_units = None;
                 let mut retained_bytes = None;
