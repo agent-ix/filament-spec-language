@@ -1680,6 +1680,7 @@ impl<'a> Graph<'a> {
         self.almost_sure_reach_with_work(target, &mut || Ok(()))
     }
 
+    #[implements("FR-203-AC-29", "FR-204-AC-45", "FR-924-AC-10")]
     fn almost_sure_reach_with_work(
         &self,
         target: &[bool],
@@ -3750,6 +3751,7 @@ fn route_within_component(
     route_within_component_with_work(graph, component, ends, policy, &mut || Ok(()))
 }
 
+#[implements("FR-204-AC-45", "FR-924-AC-10", "FR-203-AC-29")]
 fn route_within_component_with_work(
     graph: &Graph<'_>,
     component: &[usize],

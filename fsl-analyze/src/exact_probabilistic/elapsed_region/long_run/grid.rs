@@ -34,6 +34,7 @@ fn denied(budget: &ProbabilityKeyAdmission<'_>) -> ProbabilityDocumentError {
 /// original activation guard add their own clock atoms before carry closure.
 /// Resets and every Given support contribute denominators, including disabled
 /// nested Fresh constructors, without inventing additional clock boundaries.
+#[implements("FR-196-AC-27", "FR-196-AC-30", "FR-204-AC-45", "FR-924-AC-10")]
 pub(super) fn derive(
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,

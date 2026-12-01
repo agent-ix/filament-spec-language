@@ -23,6 +23,7 @@ pub(crate) fn clock_constraints<'a>(timed: &'a TimedSystem<'_, '_>) -> Vec<&'a C
 }
 
 /// The existing constraint walk with a borrowed caller work/storage admission.
+#[implements("FR-245-AC-2", "FR-921-AC-33", "FSpec-FR-725-AC-19")]
 pub(crate) fn clock_constraints_with_budget<'a, E>(
     timed: &'a TimedSystem<'_, '_>,
     admit: &mut impl FnMut(usize, usize) -> Result<(), E>,
@@ -107,6 +108,7 @@ pub(crate) fn follow_carries<T: Clone + Ord>(timed: &TimedSystem<'_, '_>, larges
 
 /// Backward provenance closure in the existing checker owner, using the
 /// original caller's admission before every worklist/map allocation.
+#[implements("FR-245-AC-2", "FR-921-AC-33", "FSpec-FR-725-AC-19")]
 pub(crate) fn follow_carries_with_budget<T: Clone + Ord, E>(
     timed: &TimedSystem<'_, '_>,
     largest: &mut [T],

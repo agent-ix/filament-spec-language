@@ -7,6 +7,7 @@ use super::*;
 /// route through the existing disjoint maximal-MEC quotient. The caller has
 /// independently established each supplied component's original fairness,
 /// actual-observation and elapsed cover. No source lock is inferred here.
+#[implements("FR-924-AC-10", "FR-204-AC-45")]
 pub(crate) fn decide_general_delay_long_run_mdp(
     product: &ProbProduct,
     predicate: &[bool],

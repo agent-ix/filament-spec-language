@@ -900,6 +900,7 @@ fn scale_and_caps(
 
 /// Every normalized authored reset, including disabled nested Fresh writes.
 /// This is the static source owner; callers fund each visit and retained slot.
+#[implements("FR-196-AC-27", "FR-204-AC-45")]
 pub(crate) fn source_reset_values_with_budget<'t, E>(
     timed: &'t TimedSystem<'_, '_>,
     mut admit: impl FnMut(usize, u64) -> Result<(), E>,

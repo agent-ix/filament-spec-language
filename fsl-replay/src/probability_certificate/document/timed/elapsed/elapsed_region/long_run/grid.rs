@@ -17,6 +17,7 @@ pub(super) struct SourceGrid {
 /// Reset/Fresh and Given support constants refine the LCD, not clock caps.
 /// Caps use every original compared atom and P atom, then close backward
 /// through the existing independent Replay carry-provenance owner.
+#[implements("FR-921-AC-31", "FR-921-AC-33", "FR-922-AC-8", "FSpec-FR-725-AC-19")]
 pub(super) fn reconstruct(
     timed: &TimedSystem<'_, '_>,
     original: &CheckedProbabilisticClaim,
@@ -124,6 +125,7 @@ pub(super) fn reconstruct(
     Ok(SourceGrid { scale, caps })
 }
 
+#[implements("FR-921-AC-31", "FR-921-AC-33", "FSpec-FR-725-AC-19")]
 fn include_denominator(
     lcd: &mut num_bigint::BigInt,
     value: &Rational,

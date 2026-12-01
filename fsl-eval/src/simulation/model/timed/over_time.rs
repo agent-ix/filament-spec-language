@@ -493,6 +493,7 @@ impl TimedSystem<'_, '_> {
     /// # Errors
     /// Original cancellation and caller work/storage denial, size overflow or
     /// allocation failure. No partial constraint vector is returned.
+    #[implements("FR-236-AC-3", "FSpec-FR-725-AC-16")]
     pub fn compared_constraints_with_budget(
         &self,
         budget: &mut dyn ModelKeyBudget,
@@ -501,6 +502,7 @@ impl TimedSystem<'_, '_> {
         self.compared_constraints_in(&mut CallerFunding { budget, cancel })
     }
 
+    #[implements("FR-236-AC-3", "FSpec-FR-725-AC-16")]
     fn compared_constraints_in<A: SourceFunding>(
         &self,
         funding: &mut A,
@@ -524,6 +526,7 @@ impl TimedSystem<'_, '_> {
     /// (FR-230 "Collection-valued writes"), directly or through further
     /// writes: the value is compared with that field's constants after the
     /// write. Every engine's per-field bound or cap is read through this.
+    #[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
     pub fn raise_by_carries<T: Clone + Ord>(&self, largest: &mut [T]) {
         infallible(self.raise_by_carries_in(largest, &mut LegacyFunding));
     }
@@ -538,6 +541,7 @@ impl TimedSystem<'_, '_> {
     /// Original cancellation and caller work/storage denial, size overflow or
     /// allocation failure. A later stop may leave completed monotone raises;
     /// callers must discard the unfinished profile on error.
+    #[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
     pub fn raise_clock_caps_with_budget(
         &self,
         largest: &mut [u64],
@@ -547,6 +551,7 @@ impl TimedSystem<'_, '_> {
         self.raise_by_carries_in(largest, &mut CallerFunding { budget, cancel })
     }
 
+    #[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
     fn raise_by_carries_in<T: Clone + Ord, A: SourceFunding>(
         &self,
         largest: &mut [T],
@@ -925,6 +930,7 @@ fn infallible<T>(result: Result<T, Infallible>) -> T {
 }
 
 /// Preserve the original breadth-first family order and final invariant order.
+#[implements("FR-236-AC-3", "FSpec-FR-725-AC-16")]
 fn collect_constraints<'a, A: SourceFunding>(
     guards: impl Iterator<Item = &'a [ConvexPart]>,
     invariants: impl Iterator<Item = &'a [ClockConstraint]>,
@@ -964,6 +970,7 @@ fn collect_constraints<'a, A: SourceFunding>(
 
 /// `(into, from)`: a write moves a value of `from` into `into`. This is the
 /// existing conservative path relation, including duplicate provenance reads.
+#[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
 fn carry_moves<
     'a,
     A: SourceFunding,
@@ -1007,6 +1014,7 @@ fn carry_moves<
 /// Entries only rise to another entry, so this original least fixed point ends.
 /// Admitted callers instantiate T as u64; generic legacy clones retain their
 /// existing allocation policy without estimating arbitrary Clone storage.
+#[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
 fn raise_caps<T: Clone + Ord, A: SourceFunding>(
     largest: &mut [T],
     moves: &[(usize, usize)],
@@ -1036,6 +1044,7 @@ fn raise_caps<T: Clone + Ord, A: SourceFunding>(
 
 /// The receiver's collection fields `written` carries elements from. An
 /// explicit funded stack preserves the old literal/source/body read order.
+#[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
 fn fields_read<'w, A: SourceFunding>(
     written: &'w Written,
     read: &mut Vec<&'w str>,
@@ -1075,6 +1084,7 @@ fn name_equal<A: SourceFunding>(
 }
 
 /// The steps of a clock's path below a slot of the original named collection.
+#[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
 fn below_slot<'p, A: SourceFunding>(
     path: &'p [PlaceStep],
     collection: &str,
@@ -1093,6 +1103,7 @@ fn below_slot<'p, A: SourceFunding>(
 
 /// Collection shapes do not affect this existing conservative cap relation;
 /// original field/union names and path positions still distinguish places.
+#[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
 fn same_place<A: SourceFunding>(
     left: &[PlaceStep],
     right: &[PlaceStep],

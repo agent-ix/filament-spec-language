@@ -164,6 +164,7 @@ pub(crate) struct SourceFairObligation {
 /// Refine the original timed source through the same fairness kernel as the
 /// position product. Identities and inside-delay enabledness are resolved by
 /// the source owner, before any component restriction is considered.
+#[implements("FR-200-AC-2", "FR-200-AC-5", "FR-200-AC-11", "FR-924-AC-10")]
 pub(crate) fn source_fair_components_with_meter(
     product: &ProbProduct,
     obligations: &[SourceFairObligation],
@@ -258,6 +259,8 @@ fn fair_components(
     fair_components_by(product, graph, enabled_graph, fairness, None, work)
 }
 
+#[implements("FR-200-AC-2", "FR-200-AC-5", "FR-200-AC-11", "FR-1041-AC-6")]
+#[implements("FR-924-AC-10")]
 fn fair_components_by(
     product: &ProbProduct,
     graph: &Graph<'_>,

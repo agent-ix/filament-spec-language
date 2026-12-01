@@ -61,6 +61,7 @@ pub(super) struct Source {
 impl Source {
     /// Original enabledness is read before component restriction. An actual
     /// post fires its full selected identity; draw and dispatch markers do not.
+    #[implements("FR-924-AC-10", "FR-204-AC-45", "FSpec-FR-725-AC-16")]
     pub(super) fn accepting_components(
         &self,
         meter: &mut filament_exact::Meter,

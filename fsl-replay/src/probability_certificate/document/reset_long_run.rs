@@ -1074,6 +1074,7 @@ pub(super) fn source_scale_with_budget(
 /// The original static provenance walk, retaining each normalized clock id
 /// for canonical source-grid closure. It visits disabled and absent Fresh
 /// constructors as well as direct guards, invariants and resets.
+#[implements("FR-921-AC-31", "FR-921-AC-33", "FSpec-FR-725-AC-19")]
 pub(super) fn source_clock_constants_with_budget<'m>(
     model: &'m fsl_semantics::check::TimedModel,
     limits: ProbabilityDocumentLimits,

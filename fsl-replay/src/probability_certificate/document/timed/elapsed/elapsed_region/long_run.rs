@@ -563,6 +563,7 @@ struct SourceNode {
 }
 
 impl SourceNode {
+    #[implements("FR-196-AC-31", "FR-921-AC-33")]
     fn selected_action(&self, choice: &ProductAction) -> Result<&SourceAction, Error> {
         self.actions
             .iter()
@@ -591,6 +592,7 @@ struct AcceptingComponent {
 }
 
 impl SourceGraph {
+    #[implements("FR-921-AC-32", "FR-921-AC-33")]
     fn check_source_keys<'a>(
         &self,
         offered: impl Iterator<Item = &'a ProbabilityProductKey>,

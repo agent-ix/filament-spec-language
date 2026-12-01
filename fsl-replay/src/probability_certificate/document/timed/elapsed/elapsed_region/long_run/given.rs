@@ -218,6 +218,12 @@ pub(super) fn conditioned_racers(
 /// Enumerate the entire current public vector, with the product of the
 /// original conditioned masses. Empty G is retained for all-free completion;
 /// no probability is introduced across any distinct free assignments.
+#[implements(
+    "FR-196-AC-31",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-18"
+)]
 pub(super) fn public_vectors(
     racers: &[Racer],
     budget: &mut Budget<'_>,
@@ -282,6 +288,12 @@ use crate::{ProbabilityProductKey, ProductAction};
 
 /// One automatic draw row, named by the native owner's first canonical
 /// Given representative. The row is not a fired operation or observation.
+#[implements(
+    "FR-196-AC-31",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-18"
+)]
 pub(super) fn draw_public(
     graph: &mut SourceGraph,
     key: &ProbabilityProductKey,
