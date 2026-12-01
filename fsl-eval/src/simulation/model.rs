@@ -1191,6 +1191,9 @@ impl ModelSystem<'_> {
         self.probability_work = None;
         self.probability_cancel = None;
         self.probability_admission = std::sync::Mutex::new(None);
+        // Optional key storage and its local meter belong to the old phase.
+        // Diagnostic key users recompute instead of inheriting that allowance.
+        self.transition_keys = std::sync::Mutex::new(TransitionKeys::default());
         self.diagnostic_budget = Some(DiagnosticAccounting {
             budget: budget.clone(),
             stopped: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -2853,6 +2856,9 @@ impl<'a> ModelSystem<'a> {
     #[implements("FR-277-AC-1")]
     fn retain_model_result(&self, keys: &mut TransitionKeys, units: u64) -> bool {
         use filament_exact::{Charge, ChargePoint, Meter};
+        if self.diagnostic_budget.is_some() {
+            return false;
+        }
         let retained = keys.retained.get_or_insert_with(|| {
             let mut limits = self.meter;
             limits.result_units = limits.result_units.min(identity_limits().input_bytes);
@@ -2891,6 +2897,9 @@ impl<'a> ModelSystem<'a> {
         &self,
         state: &'s ModelSimState,
     ) -> Option<(&'s crate::simulation::StateKey, u64)> {
+        if self.diagnostic_budget.is_some() {
+            return None;
+        }
         let admitted = std::cell::Cell::new(0_u64);
         let key = state
             .memoized_key(|state| {

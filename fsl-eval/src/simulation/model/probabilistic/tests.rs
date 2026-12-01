@@ -249,6 +249,75 @@ fn diagnostic_grants_own_real_native_evaluation_on_both_routes() {
     });
 }
 
+#[trace("FR-226-AC-13", "FR-101-AC-1")]
+#[test]
+fn diagnostic_conversion_discards_optional_verdict_key_storage_on_both_routes() {
+    use crate::simulation::model::ExpansionLimits;
+    use filament_exact::Cancel;
+    use fsl_foundation::budget::DiagnosticBudget;
+
+    let world = World::new(&probability_link_fixture());
+    let exercise = |route: &str, system: super::ModelSystem<'_>| {
+        let state = initial(&system);
+        let generated = system.successors(&state).expect("native expansion");
+        let (transition, _) = generated.successors.first().expect("a real transition");
+        let key = system
+            .shared_transition_key(transition)
+            .expect("native key");
+        let repeated = system.shared_transition_key(transition).expect("memo hit");
+        assert!(std::sync::Arc::ptr_eq(&key, &repeated), "{route}");
+        assert!(system.optional_source_key(&state).is_some(), "{route}");
+        {
+            let keys = system.transition_keys.lock().expect("cache lock");
+            assert!(!keys.entries.is_empty(), "{route}: warmed native cache");
+            assert!(keys.retained.is_some(), "{route}: original local meter");
+        }
+        let mut limits = system.meter_limits();
+        limits.result_units = 0;
+        let grant = DiagnosticBudget::new(0, limits, &Cancel::new());
+        let system = system.for_diagnostics(&grant, ExpansionLimits { max_candidates: 0 });
+        {
+            let keys = system.transition_keys.lock().expect("cache lock");
+            assert!(
+                keys.entries.is_empty(),
+                "{route}: old entries were released"
+            );
+            assert!(keys.retained.is_none(), "{route}: old meter was released");
+        }
+        assert!(
+            system.optional_source_key(&state).is_none(),
+            "{route}: an old state memo cannot bypass diagnostic ownership"
+        );
+        let before = grant.usage();
+        let first = system
+            .shared_transition_key(transition)
+            .expect("uncached key");
+        let again = system
+            .shared_transition_key(transition)
+            .expect("recomputed key");
+        assert_eq!(first, key, "{route}: exact native identity is unchanged");
+        assert_eq!(again, key, "{route}: repeat recomputes the same identity");
+        assert!(!std::sync::Arc::ptr_eq(&first, &again), "{route}");
+        assert!(!std::sync::Arc::ptr_eq(&first, &key), "{route}");
+        let keys = system.transition_keys.lock().expect("cache lock");
+        assert!(
+            keys.entries.is_empty(),
+            "{route}: no unfunded memo retention"
+        );
+        assert!(keys.retained.is_none(), "{route}: no replica local meter");
+        assert_eq!(
+            grant.usage(),
+            before,
+            "{route}: optional caching owes no charge"
+        );
+        assert_eq!(system.take_diagnostic_stop(), None, "{route}");
+    };
+    exercise("source", world.system());
+    through_probability_wire(&world, |input| {
+        exercise("package", world.admit_input(input, 1_000_000).unwrap());
+    });
+}
+
 #[trace("FR-226-AC-13")]
 #[test]
 fn diagnostic_candidate_boundary_counts_actual_native_values_without_resetting_shared_work() {
