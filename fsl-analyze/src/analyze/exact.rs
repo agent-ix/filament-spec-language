@@ -821,10 +821,15 @@ fn claim_form_name(form: &ProbForm) -> &'static str {
 fn bounded_monitor_failure(
     error: fsl_eval::automaton::QualifiedBoundedError,
     subject: SubjectLimits<'_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
 ) -> EngineReport {
     use fsl_eval::automaton::QualifiedBoundedError;
     match error {
-        QualifiedBoundedError::Translation(_) => not_yet(),
+        QualifiedBoundedError::Translation(_) => unsupported_graph_failure(
+            &ExactProbabilityGraphError::UnsupportedClaimForm,
+            Some(claim),
+        )
+        .unwrap_or_else(not_yet),
         QualifiedBoundedError::Automaton(error) => build_refusal(
             crate::exact_probabilistic::automaton_refusal(error),
             subject,
@@ -3245,7 +3250,7 @@ fn run(
                         limits.model.max_automaton_states,
                     ) {
                         Ok(monitor) => Some(monitor),
-                        Err(error) => return bounded_monitor_failure(error, subject),
+                        Err(error) => return bounded_monitor_failure(error, subject, claim),
                     }
                 }
                 (None, _) => None,
@@ -3322,7 +3327,7 @@ fn run(
                     limits.model.max_automaton_states,
                 ) {
                     Ok(monitor) => Some(monitor),
-                    Err(error) => return bounded_monitor_failure(error, subject),
+                    Err(error) => return bounded_monitor_failure(error, subject, claim),
                 }
             }
             (None, _) => None,
@@ -3361,7 +3366,7 @@ fn run(
                     limits.model.max_automaton_states,
                 ) {
                     Ok(monitor) => Some(monitor),
-                    Err(error) => return bounded_monitor_failure(error, subject),
+                    Err(error) => return bounded_monitor_failure(error, subject, claim),
                 }
             }
             (None, None) => None,
@@ -3421,7 +3426,7 @@ fn run(
                 limits.model.max_automaton_states,
             ) {
                 Ok(monitor) => Some(monitor),
-                Err(error) => return bounded_monitor_failure(error, subject),
+                Err(error) => return bounded_monitor_failure(error, subject, claim),
             }
         }
         _ => None,

@@ -310,4 +310,40 @@ mod tests {
             assert_eq!(detail["locus"], locus);
         }
     }
+
+    #[trace("FR-203-AC-22")]
+    #[test]
+    fn bounded_monitor_translation_refusal_names_the_claim_form_and_occurrence() {
+        let checked = link();
+        let [claim] = checked.package().graph().probabilistic_model().claims() else {
+            panic!("one probabilistic claim");
+        };
+        let occurrence = claim.occurrence().expect("an assembled claim");
+        let locus = fsl_replay::claim_locus_wire(occurrence).expect("a wire locus");
+        let meter = fsl_replay::AccountingLimits::default().0;
+        let subject = super::super::SubjectLimits {
+            expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
+            meter: &meter,
+        };
+        let report = super::super::bounded_monitor_failure(
+            fsl_eval::automaton::QualifiedBoundedError::Translation(
+                fsl_eval::automaton::TranslationRefusal::NotTranslated(
+                    fsl_eval::automaton::NotTranslated,
+                ),
+            ),
+            subject,
+            claim,
+        );
+        let super::super::EngineReport::Refused(super::super::Refusal::UnsupportedWithDetail(
+            code,
+            detail,
+        )) = report
+        else {
+            panic!("expected an unsupported translation refusal");
+        };
+        assert_eq!(code, super::super::NOT_YET);
+        assert_eq!(detail["claim"], claim.name);
+        assert_eq!(detail["form"], "probability");
+        assert_eq!(detail["locus"], locus);
+    }
 }
