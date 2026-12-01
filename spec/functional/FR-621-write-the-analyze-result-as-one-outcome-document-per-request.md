@@ -190,7 +190,7 @@ original full node order, after all rekeying, and identify the unavailable
 declaration with its original typed refusal. An item whose ids depend on
 that declaration SHALL receive that refusal; an independent item's ids
 SHALL use their original full graph indices. This retained graph authorizes
-only identity conversion: it SHALL NOT stand in for admitted package bytes
+only identity conversion and the identity lookups below: it SHALL NOT stand in for admitted package bytes
 or an `AnalysisView`, and SHALL NOT supply an engine's missing facts. A
 refusal before the complete graph is available, including its byte limit,
 leaves the graph unavailable.
@@ -208,6 +208,8 @@ remains the source evaluator's authority. Certificate construction and
 checking SHALL continue over the same subject, letters and identities.
 Byte-package requests and actual strict-reader refusals retain strict
 admission. Cancellation and emission limits retain their original causes.
+A cancellation that stops retained-identity construction SHALL remain a
+cancellation and SHALL NOT become a missing-clock-selection cause.
 
 The same rules apply to a run call's requirement items and each planner
 step. Structural requirement selections need no graph conversion;
