@@ -63,7 +63,7 @@ fn native_use_slot_corpus(
     empty_threshold: Option<&str>,
 ) -> std::collections::BTreeSet<filament_contract_model::CheckedUseLocationSlot> {
     use filament_contract_model::{CheckedTerm, CheckedUseLocationSlot as Slot, NativeJoinBudget};
-    use fsl_semantics::check::node_key::BodyTerm;
+    use fsl_semantics::check::BodyTerm;
     let graph = check_graph(text);
     let selections = graph
         .temporal_clauses()
