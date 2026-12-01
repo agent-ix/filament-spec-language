@@ -2329,6 +2329,7 @@ pub fn read_native_run_result_bounded(
 }
 
 impl Disposition {
+    #[implements("FR-531-AC-69")]
     fn of(
         value: &ClauseDisposition,
         counterexample: Option<&crate::ClauseRunCounterexample>,

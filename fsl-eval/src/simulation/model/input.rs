@@ -1590,6 +1590,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
 
     /// Evaluate using the actual consuming claim and original native ledger.
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_holds_for_use(
         &self,
         atom: &crate::value::HoldsAtom,
@@ -1607,6 +1608,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
 
     /// Evaluate using the actual consuming claim and original native ledger.
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_package_capture_for_use(
         &self,
         clause: &NodeKey,
@@ -1625,6 +1627,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
 
     /// Evaluate using the actual consuming claim and original native ledger.
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_model_holds_for_use(
         &self,
         atom: &crate::value::HoldsAtom,
@@ -1652,6 +1655,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
 
     /// Evaluate using the actual consuming claim and original native ledger.
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_guard_for_use(
         &self,
         clause: &NodeKey,
@@ -1668,6 +1672,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
 
     /// Evaluate using the actual consuming claim and original native ledger.
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_model_guard_for_use(
         &self,
         clause: &NodeKey,
@@ -2410,6 +2415,7 @@ impl ModelEvaluator for CheckedPackage {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_holds_for_use(
         &self,
         atom: &crate::value::HoldsAtom,
@@ -2433,6 +2439,7 @@ impl ModelEvaluator for CheckedPackage {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_package_capture_for_use(
         &self,
         clause: &NodeKey,
@@ -2458,6 +2465,7 @@ impl ModelEvaluator for CheckedPackage {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_model_holds_for_use(
         &self,
         atom: &crate::value::HoldsAtom,
@@ -2485,6 +2493,7 @@ impl ModelEvaluator for CheckedPackage {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_guard_for_use(
         &self,
         clause: &NodeKey,
@@ -2506,6 +2515,7 @@ impl ModelEvaluator for CheckedPackage {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_model_guard_for_use(
         &self,
         clause: &NodeKey,
@@ -3178,6 +3188,7 @@ impl ModelEvaluator for BarePackage<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_holds_for_use(
         &self,
         atom: &crate::value::HoldsAtom,
@@ -3201,6 +3212,7 @@ impl ModelEvaluator for BarePackage<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_package_capture_for_use(
         &self,
         clause: &NodeKey,
@@ -3226,6 +3238,7 @@ impl ModelEvaluator for BarePackage<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_model_holds_for_use(
         &self,
         atom: &crate::value::HoldsAtom,
@@ -3253,6 +3266,7 @@ impl ModelEvaluator for BarePackage<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_guard_for_use(
         &self,
         clause: &NodeKey,
@@ -3274,6 +3288,7 @@ impl ModelEvaluator for BarePackage<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_model_guard_for_use(
         &self,
         clause: &NodeKey,

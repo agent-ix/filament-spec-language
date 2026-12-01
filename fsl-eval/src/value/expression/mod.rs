@@ -909,6 +909,7 @@ pub enum TemporalUseFailure {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
 pub(crate) fn evaluate_holds_at_claim(
     package: &CheckedPackage,
     atom: &HoldsAtom,
@@ -935,6 +936,7 @@ pub(crate) fn evaluate_holds_at_claim(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
 pub(crate) fn evaluate_model_holds_at_claim(
     package: &CheckedPackage,
     atom: &HoldsAtom,
@@ -982,6 +984,7 @@ pub(crate) fn evaluate_model_holds_at_claim(
 
 /// Evaluate a source condition at its actual authored claim without a package join.
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
 pub fn evaluate_holds_traced_at_claim(
     package: &CheckedPackage,
     atom: &HoldsAtom,
@@ -1026,6 +1029,7 @@ pub fn evaluate_holds_traced_at_claim(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
 pub(crate) fn evaluate_guard_at_claim(
     package: &CheckedPackage,
     clause: &NodeKey,
@@ -1049,6 +1053,7 @@ pub(crate) fn evaluate_guard_at_claim(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
 pub(crate) fn evaluate_model_guard_at_claim(
     package: &CheckedPackage,
     clause: &NodeKey,
@@ -1165,6 +1170,7 @@ fn source_clause<'g>(
         })
 }
 
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
 fn source_clause_for_use<'g>(
     graph: &'g fsl_semantics::CheckedGraph,
     clause: &NodeKey,
@@ -1184,6 +1190,7 @@ fn source_clause_for_use<'g>(
         })
 }
 
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
 fn source_condition_for_use<'g>(
     graph: &'g fsl_semantics::CheckedGraph,
     atom: &HoldsAtom,
@@ -2148,6 +2155,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
 
     /// Evaluate using the actual consuming claim and original native ledger.
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_holds_for_use(
         &self,
         atom: &HoldsAtom,
@@ -2165,6 +2173,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
 
     /// Evaluate using the actual consuming claim and original native ledger.
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_package_capture_for_use(
         &self,
         clause: &NodeKey,
@@ -2183,6 +2192,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
 
     /// Evaluate using the actual consuming claim and original native ledger.
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_model_holds_for_use(
         &self,
         atom: &HoldsAtom,
@@ -2210,6 +2220,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
 
     /// Evaluate using the actual consuming claim and original native ledger.
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_holds_traced_for_use(
         &self,
         atom: &HoldsAtom,
@@ -2227,6 +2238,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
 
     /// Evaluate using the actual consuming claim and original native ledger.
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_guard_for_use(
         &self,
         clause: &NodeKey,
@@ -2243,6 +2255,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
 
     /// Evaluate using the actual consuming claim and original native ledger.
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_model_guard_for_use(
         &self,
         clause: &NodeKey,
@@ -3644,6 +3657,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_holds_for_use(
         &self,
         atom: &HoldsAtom,
@@ -3659,6 +3673,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_model_holds_for_use(
         &self,
         atom: &HoldsAtom,
@@ -3686,6 +3701,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_holds_traced_for_use(
         &self,
         atom: &HoldsAtom,
@@ -3701,6 +3717,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_guard_for_use(
         &self,
         clause: &NodeKey,
@@ -3715,6 +3732,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_model_guard_for_use(
         &self,
         clause: &NodeKey,

@@ -9,7 +9,7 @@
 //! The emitter preserves graph order, occurrences, source regions, lock
 //! selections and omission causes. The IR encoder writes the envelope.
 
-use ix_trace_rs::{implements, string_edge};
+use ix_trace_rs::implements;
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
@@ -60,6 +60,7 @@ use fsl_semantics::value::{
     ModelRole, NodeOwner, TemporalRole,
 };
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::string_edge;
 
 use super::{CheckedPackage, EmittedPackage};
 use crate::checked::EmitLimits;
@@ -7000,7 +7001,7 @@ fn push_scalar_type(
 
 /// Replace every `NodeRef` of `data` equal to `old` with `new`: the identity
 /// map `rekey_timed_model_nodes` applies to the graph, applied to the sidecar.
-#[implements("FR-531-AC-65")]
+#[implements("FR-531-AC-65", "FR-531-AC-68")]
 fn replace_term_data_node(
     data: &mut filament_contract_model::CheckedTermDataV2,
     old: &CheckedNodeId,
@@ -7101,6 +7102,7 @@ fn replace_term_data_node(
 /// Replace producer-local temporary timed identities with their structural
 /// identities. Timed graph edges are acyclic, so each pass resolves another
 /// level of references until every node and source-map entry agrees.
+#[implements("FR-531-AC-68")]
 fn rekey_timed_model_nodes(
     ids: &StructuralIds,
     nodes: &mut [CheckedSemanticNodeV2],
@@ -7150,6 +7152,7 @@ fn rekey_timed_model_nodes(
 /// it. FR-322 "Operand index segments": a node whose own path holds a renamed
 /// node as an operand is renamed with it, so every operand stays a node of the
 /// graph.
+#[implements("FR-531-AC-68")]
 fn apply_renames(
     keys: &mut StructuralKeys,
     mut changes: Vec<(CheckedNodeId, CheckedNodeId)>,

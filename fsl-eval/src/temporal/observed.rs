@@ -11,6 +11,7 @@
 //! it; a lasso position past the represented ones reads the environment its
 //! wrapped index names.
 
+use ix_trace_rs::implements;
 
 use std::collections::BTreeMap;
 
@@ -394,6 +395,7 @@ pub fn evaluate_package_timed(
 
 /// Evaluate the actual consuming claim using the invocation's original ledger.
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
 pub fn evaluate_package_timed_for_use(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
@@ -2350,6 +2352,7 @@ pub fn evaluate_package_finite_window(
 
 /// Evaluate the actual consuming claim using the invocation's original ledger.
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
 pub fn evaluate_package_finite_window_for_use(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
@@ -2510,6 +2513,7 @@ pub fn package_observed_valuation(
 
 /// Evaluate the actual consuming claim using the invocation's original ledger.
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
 pub fn package_observed_valuation_for_use(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
@@ -2582,6 +2586,7 @@ pub fn evaluate_package_positions(
 
 /// Evaluate the actual consuming claim using the invocation's original ledger.
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
 pub fn evaluate_package_positions_for_use(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
@@ -2644,6 +2649,7 @@ pub fn evaluate_package_positions_decisive(
 
 /// Evaluate the actual consuming claim using the invocation's original ledger.
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
 pub fn evaluate_package_positions_decisive_for_use(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
     clause: &filament_checked::model::temporal::CheckedTemporalClause,

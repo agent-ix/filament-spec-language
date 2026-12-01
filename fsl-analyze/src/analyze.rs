@@ -3131,6 +3131,7 @@ impl AnalyzeRecord {
 
     /// The counterexample's FR-286 spelling, written where the run's
     /// `package` is at hand; `None` when the record holds none.
+    #[implements("FR-531-AC-69")]
     fn spell(
         &self,
         package: Option<&CheckedPackage>,

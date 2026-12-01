@@ -3356,7 +3356,13 @@ pub enum ModelTraceEnd {
 ///
 /// [`ReplayRefusal`] as [`replay_model_trace`] refuses a model counterexample's
 /// initial state, steps, loop closure and fairness.
-#[implements("FR-125-AC-9", "FR-330-AC-21")]
+#[implements(
+    "FR-125-AC-9",
+    "FR-330-AC-21",
+    "FR-531-AC-65",
+    "FR-531-AC-66",
+    "FR-531-AC-69"
+)]
 pub fn evaluate_model_trace(
     system: &ModelSystem<'_>,
     payload: &TemporalCounterexample,

@@ -604,6 +604,7 @@ fn package_binding(
         .ok_or_else(|| RunCause::TlFault("an admitted clause node has a key".to_owned()))
 }
 
+#[implements("FR-531-AC-69")]
 fn clause_form_not_read(refusal: fsl_eval::simulation::model::PendingClauseForm) -> RunCause {
     use fsl_eval::simulation::model::PendingClauseForm;
     let error = match refusal {
@@ -623,6 +624,7 @@ fn clause_form_not_read(refusal: fsl_eval::simulation::model::PendingClauseForm)
     }
 }
 
+#[implements("FR-531-AC-69")]
 fn selection_not_read(refusal: fsl_replay::spine::PackageSelectionNotRead) -> RunCause {
     use fsl_replay::spine::PackageSelectionNotRead;
     match refusal {

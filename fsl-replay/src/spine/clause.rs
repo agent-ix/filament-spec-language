@@ -855,6 +855,7 @@ fn source_function_identity(key: &filament_exact::NodeKey) -> Option<String> {
 
 impl ClauseDisposition {
     /// Borrow the original disposition behind retained consuming-slot metadata.
+    #[implements("FR-531-AC-69")]
     pub(crate) fn semantic(&self) -> &Self {
         let mut current = self;
         while let Self::ConsumingSlot { original, .. } = current {
@@ -863,6 +864,7 @@ impl ClauseDisposition {
         current
     }
     /// The FR-109 stage this disposition reports at.
+    #[implements("FR-531-AC-69")]
     pub fn stage(&self) -> ClauseRunStage {
         match self {
             Self::UseSource { .. } => ClauseRunStage::Evaluate,
@@ -899,6 +901,7 @@ impl ClauseDisposition {
     /// (FR-301), while its kernel or family reason remains the item cause; a
     /// finite-window `Temporal` verdict is `Pending` or `Indeterminate` where
     /// the catalog says so.
+    #[implements("FR-531-AC-69")]
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         use filament_semantic_value::catalog::Category;
         match self {
@@ -966,6 +969,7 @@ impl ClauseDisposition {
     }
 
     /// FR-109 Outputs' `truth`: only for `success` and `violation`.
+    #[implements("FR-531-AC-69")]
     pub fn truth(&self) -> Option<bool> {
         match self {
             Self::ConsumingSlot { original, .. } => original.truth(),

@@ -671,6 +671,7 @@ fn rewalk_slots(
 }
 
 /// Relabel retained rows under the same invocation producer allowance.
+#[implements("FR-531-AC-68")]
 pub(in crate::emit) fn relabel_term_data_with_budget(
     by_id: &BTreeMap<CheckedNodeId, Mapping>,
     synthetics: &Synthetics,

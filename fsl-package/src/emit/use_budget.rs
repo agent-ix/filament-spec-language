@@ -39,6 +39,7 @@ impl<'a> UseEmissionBudget<'a> {
     }
 
     /// Prepay inspection of retained output rows before ordinal mutation.
+    #[implements("FR-531-AC-68")]
     pub(super) fn inspect_use_rows(
         &mut self,
         data: &filament_contract_model::CheckedTermDataV2,

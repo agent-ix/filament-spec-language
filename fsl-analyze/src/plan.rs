@@ -918,6 +918,7 @@ fn probabilistic(
     })
 }
 
+#[implements("FR-940-AC-61", "FR-277-AC-14")]
 fn simulate(
     package: &CheckedPackage,
     node: &VerificationPlanNode,

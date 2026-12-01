@@ -276,6 +276,7 @@ impl<'a> ModelSystem<'a> {
     }
 
     /// Prepare letters for the actual package claim under the retained invocation ledger.
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     pub fn package_clause_letters_for_use<'s>(
         &'s self,
         clause: &'s CheckedTemporalClause,

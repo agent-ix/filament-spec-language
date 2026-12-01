@@ -131,6 +131,7 @@ pub enum UseSourceRefusal {
 
 impl UseSourceRefusal {
     /// Stable cause spelling without allocating a diagnostic envelope.
+    #[implements("FR-531-AC-69")]
     pub fn catalog_cause(&self) -> &'static str {
         use fsl_semantics::check::wire_id::StructuralKeyMaterializationError as Key;
         match self {
@@ -156,6 +157,7 @@ impl UseSourceRefusal {
         }
     }
     /// The stable existing catalog family of the untouched owner refusal.
+    #[implements("FR-531-AC-69")]
     pub fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
         use fsl_foundation::Code;
         use fsl_semantics::check::wire_id::StructuralKeyMaterializationError as Key;

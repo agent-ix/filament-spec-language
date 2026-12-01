@@ -695,6 +695,7 @@ impl ReplayRefusal {
     /// The catalog code of this refusal: the request's, the recompile
     /// stage's or S6a admission's own where one refused, and the executor's
     /// otherwise.
+    #[implements("FR-531-AC-69")]
     pub fn code(&self) -> Code {
         match self {
             Self::ConsumingUse { failure, .. } => {
@@ -802,6 +803,7 @@ impl ReplayRefusal {
 
     /// The catalog cause tag under [`Self::code`], where the refusing stage
     /// or request check names one.
+    #[implements("FR-531-AC-69")]
     pub fn cause(&self) -> Option<&str> {
         match self {
             Self::ConsumingUse { failure, .. } => Some(failure.catalog_cause()),
@@ -902,6 +904,7 @@ impl ReplayRefusal {
     /// counterexample member. The member names are the wire's, so this is a
     /// string edge.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-531-AC-69")]
     pub fn pointer(&self) -> Option<Cow<'static, str>> {
         match self {
             Self::ConsumingUse { .. } => Some(Cow::Borrowed("/checked_term_data/use_locations")),

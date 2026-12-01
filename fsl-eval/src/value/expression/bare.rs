@@ -1422,6 +1422,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_holds_for_use(
         &self,
         atom: &super::HoldsAtom,
@@ -1461,6 +1462,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_package_capture_for_use(
         &self,
         clause: &NodeKey,
@@ -1501,6 +1503,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_model_holds_for_use(
         &self,
         atom: &super::HoldsAtom,
@@ -1566,6 +1569,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_holds_traced_for_use(
         &self,
         atom: &super::HoldsAtom,
@@ -1633,6 +1637,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_guard_for_use(
         &self,
         clause: &NodeKey,
@@ -1674,6 +1679,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn evaluate_model_guard_for_use(
         &self,
         clause: &NodeKey,

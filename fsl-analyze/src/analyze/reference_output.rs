@@ -321,6 +321,7 @@ pub(super) fn refinement_for_systems(
 /// Keep the native report for audit while its delivery retains the original
 /// typed source-use stop. Repeated wrapping preserves the first failure and
 /// cannot construct a recursive report chain.
+#[implements("FR-531-AC-69")]
 pub(crate) fn consuming_use(
     report: super::EngineReport,
     failure: fsl_package::occurrence_source::UseSourceRefusal,
