@@ -1369,11 +1369,6 @@ impl<W: Exact> Walker<'_, W> {
         self.choices(pairs, 0, cut)
     }
 
-    #[implements("FR-356-AC-5")]
-    fn diagonal(&mut self, index: usize, cut: Cut<W>) -> Result<Flow, ZoneError> {
-        self.choices(&[], index, cut)
-    }
-
     /// Decide `pairs` and then the diagonals from `start` on, counting the
     /// pairs and diagonals as one run of levels.
     fn choices(
