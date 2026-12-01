@@ -423,6 +423,7 @@ pub fn derived_node_key(
 /// data predicate and its constraints in their declared order. The checker
 /// and the package writer both key the node with these operands, so a claim
 /// that names the node holds one key in both.
+#[implements("FR-254-AC-14")]
 pub fn clock_predicate_operands<'k>(
     parts: impl IntoIterator<
         Item = (

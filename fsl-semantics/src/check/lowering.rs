@@ -8319,6 +8319,7 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
 /// predicate expression"): the parts as the body lists them, through the
 /// layout the package writer keys the node with. `None` for a body that is
 /// not the closed form, which keys as any other expression.
+#[implements("FR-254-AC-14")]
 fn clock_predicate_body_operands(body: &BodyTerm) -> Option<Vec<filament_exact::PathSegment>> {
     let BodyTerm::Aggregate(aggregate) = body else {
         return None;
@@ -8375,6 +8376,7 @@ fn clock_predicate_body_operands(body: &BodyTerm) -> Option<Vec<filament_exact::
 /// type node and text of a literal, in body order. A `clock_constraint` and
 /// the `clock_place` it names are their content, so a claim that names them
 /// holds the key the writer gives them.
+#[implements("FR-254-AC-14")]
 fn timed_body_operands(body: &BodyTerm) -> Option<Vec<filament_exact::PathSegment>> {
     use filament_exact::PathSegment;
 

@@ -489,7 +489,7 @@ fn an_own_clock_scalar_read_retains_its_invalid_timed_model_cause() {
 
 /// FSpec TC-353 PF-34: no package route reads a `clock_predicate` yet, so a
 /// claim holding one reads back typed pending.
-#[trace("TC-709", "FR-254-AC-16", "FSpec-TC-353")]
+#[trace("TC-709", "FR-254-AC-14", "FR-254-AC-16", "FSpec-TC-353")]
 #[test]
 fn a_package_clock_reading_claim_stays_typed_pending() {
     let claim = "probabilistic E using inf on M over (c: M::Call) under every scheduler on origin \
