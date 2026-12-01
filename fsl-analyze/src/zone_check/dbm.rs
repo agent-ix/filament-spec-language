@@ -217,6 +217,7 @@ impl Dbm {
     /// Close a nonempty canonical cell without changing its numerical bounds.
     /// Empty strict cells have no closure edge. The caller reserves the whole
     /// destination matrix, then `admit` checks each scalar before copying it.
+    #[implements("FR-196-AC-29", "FR-203-AC-29")]
     pub(crate) fn closed_nonempty<E>(
         &self,
         mut admit: impl FnMut(&Bound) -> Result<(), E>,

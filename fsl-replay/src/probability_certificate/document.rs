@@ -906,6 +906,7 @@ struct ConditionalParts<D> {
     reset: Option<D>,
 }
 
+#[implements("FR-920-AC-12")]
 fn present_conditional_part<'de, D: Deserialize<'de>, De: serde::Deserializer<'de>>(
     deserializer: De,
 ) -> Result<Option<D>, De::Error> {
@@ -913,6 +914,7 @@ fn present_conditional_part<'de, D: Deserialize<'de>, De: serde::Deserializer<'d
 }
 
 impl<'de, D: Deserialize<'de>> Deserialize<'de> for ProbabilityConditional<D> {
+    #[implements("FR-920-AC-12")]
     fn deserialize<De: serde::Deserializer<'de>>(deserializer: De) -> Result<Self, De::Error> {
         // An internally tagged enum buffers its payload, losing RawValue's
         // original octets. Read typed parts directly from the JSON stream.
