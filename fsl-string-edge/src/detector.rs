@@ -169,11 +169,13 @@ fn is_string_edge_method(method: &syn::Ident) -> bool {
     STRING_EDGE_METHODS.contains(&method.to_string().as_str())
 }
 
-fn peel_parens(expr: &syn::Expr) -> &syn::Expr {
-    match expr {
-        syn::Expr::Paren(paren) => peel_parens(&paren.expr),
-        other => other,
+/// `expr` inside any number of parentheses.
+#[implements("FR-356-AC-10")]
+fn peel_parens(mut expr: &syn::Expr) -> &syn::Expr {
+    while let syn::Expr::Paren(paren) = expr {
+        expr = &paren.expr;
     }
+    expr
 }
 
 /// The `Option`-returning prefix methods: a `Some` arm is the dispatch.
@@ -222,27 +224,52 @@ impl Scanner<'_> {
                 && (self.is_string_operand(&binary.left) || self.is_string_operand(&binary.right)))
     }
 
-    /// Whether `pat` is a string literal pattern or a named string const.
+    /// Whether `pat` is a string literal pattern or a named string const, or
+    /// an or-pattern with such a case at any nesting.
+    #[implements("FR-356-AC-10")]
     fn pattern_has_string_operand(&self, pat: &syn::Pat) -> bool {
-        match pat {
-            syn::Pat::Lit(syn::PatLit {
-                lit: syn::Lit::Str(_),
-                ..
-            }) => true,
-            syn::Pat::Ident(ident) => {
-                ident.subpat.is_none() && self.string_consts.contains(&ident.ident.to_string())
+        struct Cases<'s, 'c>(&'s Scanner<'c>);
+        impl<'a> filament_walk::Walk for Cases<'_, '_> {
+            type Node = &'a syn::Pat;
+            type Frame = ();
+            /// A case with a string operand.
+            type Stop = ();
+
+            fn enter(
+                &mut self,
+                pat: &'a syn::Pat,
+                children: &mut filament_walk::Children<'_, &'a syn::Pat>,
+            ) -> std::ops::ControlFlow<()> {
+                let found = match pat {
+                    syn::Pat::Lit(syn::PatLit {
+                        lit: syn::Lit::Str(_),
+                        ..
+                    }) => true,
+                    syn::Pat::Ident(ident) => {
+                        ident.subpat.is_none()
+                            && self.0.string_consts.contains(&ident.ident.to_string())
+                    }
+                    syn::Pat::Path(path) => path.path.segments.last().is_some_and(|segment| {
+                        self.0.string_consts.contains(&segment.ident.to_string())
+                    }),
+                    syn::Pat::Or(pat_or) => {
+                        children.extend(&pat_or.cases);
+                        false
+                    }
+                    _ => false,
+                };
+                if found {
+                    std::ops::ControlFlow::Break(())
+                } else {
+                    std::ops::ControlFlow::Continue(())
+                }
             }
-            syn::Pat::Path(path) => path
-                .path
-                .segments
-                .last()
-                .is_some_and(|segment| self.string_consts.contains(&segment.ident.to_string())),
-            syn::Pat::Or(pat_or) => pat_or
-                .cases
-                .iter()
-                .any(|case| self.pattern_has_string_operand(case)),
-            _ => false,
+
+            fn exit(&mut self, (): ()) -> std::ops::ControlFlow<()> {
+                std::ops::ControlFlow::Continue(())
+            }
         }
+        filament_walk::walk(&mut Cases(self), pat).is_break()
     }
 
     /// The name an occurrence found right now should be keyed on (F8): the
