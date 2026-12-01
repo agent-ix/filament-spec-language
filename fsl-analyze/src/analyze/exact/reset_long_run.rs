@@ -367,7 +367,7 @@ fn bindings(
 /// with positive probability; only a walk without one needs the general
 /// route.
 #[implements("FR-204-AC-45", "FSpec-FR-411-AC-12")]
-fn outside_stage(
+pub(super) fn outside_stage(
     request: ProductRequest<'_>,
     cancel: &Cancel,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
@@ -394,9 +394,19 @@ fn outside_stage(
             &work,
         ),
         Ok((ProbBuild::Partial { .. }, _)) => max_states_limit(&limits, subject),
-        Ok((ProbBuild::Built(_), _)) | Err(ProductRefusal::TimedFormShape { .. }) => {
-            unavailable(subject)
-        }
+        // The digital product's form and timing refusals are the subject being
+        // outside R, which needs the general route rather than Unsupported.
+        Ok((ProbBuild::Built(_), _))
+        | Err(
+            ProductRefusal::TimedFormShape { .. }
+            | ProductRefusal::StrictClockConstraint { .. }
+            | ProductRefusal::DelayDistribution { .. }
+            | ProductRefusal::ZeroDelayCycle { .. }
+            | ProductRefusal::NotStochastic { .. }
+            | ProductRefusal::RegionTie { .. }
+            | ProductRefusal::ZeroWeightWindow { .. }
+            | ProductRefusal::WorkloadFreeDelays(_),
+        ) => unavailable(subject),
         Err(error) => build_refusal(error, subject),
     }
 }
