@@ -363,7 +363,10 @@ spend SHALL remain cumulative across roots and helpers without reset or
 refund. Native identity and text-copy costs SHALL use the existing native-row
 accounting owner. A callback denial SHALL retain its original cause; physical
 allocation failure and checked-size overflow SHALL remain distinct typed
-resource failures with their requested amount and producer locus. Denial or
+resource failures with their producer locus. Allocation failures SHALL preserve
+the requested bytes or additional entry count where the owning API exposes it,
+and otherwise the original opaque reservation error; no inferred allocator
+layout SHALL be reported as an actual byte request. Denial or
 cancellation SHALL return no partial emission. The existing output-byte
 ceiling and later I2 reader allowances retain their separate scopes.
 
