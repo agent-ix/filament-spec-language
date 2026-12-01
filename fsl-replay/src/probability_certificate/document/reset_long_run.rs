@@ -3183,7 +3183,7 @@ mod tests {
                 document
             );
             wire["objective"]["timed"]["projection"] = json!("raw-regions/v1");
-            let wrong = crate::canonical_json(&wire).unwrap();
+            let wrong = canonical_json(&wire).unwrap();
             assert!(matches!(
                 read_reset_long_run_probability_certificate(&wrong, limits(), &cancel),
                 Err(ProbabilityDocumentError::MalformedMember("projection"))
