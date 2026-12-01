@@ -3148,7 +3148,7 @@ fn package_parallel_send_preserves_weak_model_reads() {
                     .replace(
                         "protocol Flow",
                         &format!(
-                            "function payload_fits using v(n: Int[0, 3], value: Int[0, 3]): Boolean pure {{ n <= value }}
+                            "function payload_fits using v(n: Int[0, 3], cellValue: Int[0, 3]): Boolean pure {{ n <= cellValue }}
                              {} protocol Flow",
                             crate::fill::contracts("true"),
                         ),
