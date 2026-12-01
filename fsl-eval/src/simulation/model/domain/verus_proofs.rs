@@ -79,6 +79,47 @@ pub proof fn lemma_saturated_u128_product_contract(left: u128, right: u128) -> (
     saturate_u128((left as int) * (right as int))
 }
 
+/// Saturating a product after each positive recurrence factor is equivalent
+/// to saturating the exact product once at the end. This is the induction step
+/// needed to lift a per-step multiply contract to arrangements over the full
+/// u128 input domain.
+pub proof fn lemma_saturated_product_composition(product: int, factor: int)
+    requires
+        product >= 0,
+        factor >= 0,
+    ensures
+        saturate_u128(saturate_u128(product) * factor)
+            == saturate_u128(product * factor),
+{
+    let max = u128::MAX as int;
+    if product <= max {
+        assert(saturate_u128(product) == product);
+    } else if factor == 0 {
+        assert(product * factor == 0) by (nonlinear_arith)
+            requires
+                product >= 0,
+                factor == 0,
+        ;
+        assert(saturate_u128(saturate_u128(product) * factor) == 0);
+        assert(saturate_u128(product * factor) == 0);
+    } else {
+        assert(factor >= 1);
+        assert(product * factor >= product) by (nonlinear_arith)
+            requires
+                product > 0,
+                factor >= 1,
+        ;
+        assert(product * factor > max) by (nonlinear_arith)
+            requires
+                product * factor >= product,
+                product > max,
+        ;
+        assert(saturate_u128(product) == max);
+        assert(saturate_u128(max * factor) == max);
+        assert(saturate_u128(product * factor) == max);
+    }
+}
+
 /// The Kani contract for the real Rust multiply helper, with its result also
 /// related to the mathematical saturation used by the counting proof.
 pub proof fn lemma_saturating_multiply_u128_contract(left: u128, right: u128)
