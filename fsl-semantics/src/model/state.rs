@@ -1922,8 +1922,17 @@ mod retained_owner_tests {
             rows
         );
         let (_, effective) = original.view().type_identities().iter().next().unwrap();
-        let first_key = first.declaration_key(effective.clone()).unwrap();
-        let second_key = second.declaration_key(effective.clone()).unwrap();
+        let mut work = |units| {
+            original.charge_reference_work(NormalizationChargePoint::ReferenceCatalog, units)
+        };
+        let first_key = first
+            .declaration_key_with_work(effective, &mut work)
+            .unwrap()
+            .unwrap();
+        let second_key = second
+            .declaration_key_with_work(effective, &mut work)
+            .unwrap()
+            .unwrap();
         assert!(std::ptr::eq(first_key, second_key));
         assert!(original.consumed(NormalizationLimitKind::WorkUnits) > before);
         let consumed = original.consumed(NormalizationLimitKind::WorkUnits);
