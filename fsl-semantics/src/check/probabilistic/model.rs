@@ -1231,6 +1231,7 @@ impl Pass<'_, '_> {
         self.refusals.push(refusal(cause));
     }
 
+    #[implements("FR-480-AC-20")]
     fn random(
         &mut self,
         index: usize,
@@ -1393,6 +1394,7 @@ impl Pass<'_, '_> {
             .collect()
     }
 
+    #[implements("FR-480-AC-20")]
     fn reward(
         &mut self,
         index: usize,
@@ -1472,6 +1474,7 @@ impl Pass<'_, '_> {
 
     /// The reward's expression typed over the operation's parameters, with
     /// its definedness checked.
+    #[implements("FR-480-AC-20")]
     fn typed_reward(
         &mut self,
         form: &RewardForm,

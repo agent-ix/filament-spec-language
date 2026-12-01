@@ -2921,6 +2921,7 @@ impl Pass<'_, '_> {
     /// (FR-186 "Events and measures", "Thresholds and units"). A quantity in
     /// another unit of the reward's dimension converts exactly (FSpec
     /// FR-142); one of another dimension refuses.
+    #[implements("FR-480-AC-20")]
     fn threshold(
         &mut self,
         claim: &ClaimCx<'_>,
