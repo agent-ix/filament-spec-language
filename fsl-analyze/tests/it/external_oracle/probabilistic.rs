@@ -236,8 +236,9 @@ fn storm_agrees_with_each_exported_hand_value() {
     for case in cases::probabilistic() {
         let world = World::new(&case.model());
         for quantity in &case.quantities {
-            let export = export(&world, &case, &quantity.at())
-                .unwrap_or_else(|refusal| panic!("{} {}: {refusal}", case.route, quantity.name));
+            let export = export(&world, &case, &quantity.at()).unwrap_or_else(|refusal| {
+                panic!("{} {}: {}", case.route, quantity.name, refusal.construct)
+            });
             let file = models.join(format!("{}-{}.pm", case.name, quantity.name));
             std::fs::write(&file, &export.model)
                 .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
