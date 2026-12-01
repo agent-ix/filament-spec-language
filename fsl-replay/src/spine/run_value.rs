@@ -2200,9 +2200,6 @@ mod tests {
                 normalize_decimals(&mut form);
                 assert!(order_key(&form).len() > 100_000);
                 fsl_foundation::node_wire::discard_node_json(form);
-                // Dropping a deep type is a derived recursion of its own.
-                std::mem::forget(value_type);
-                std::mem::forget(value);
             })
             .expect("the thread starts")
             .join()

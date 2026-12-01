@@ -4134,11 +4134,14 @@ fn a_second_record_under_one_key_and_a_member_of_an_undeclared_type_each_refuse(
 
     let pair = format!("ix://{PACKAGE_IDENTITY}/Pair");
     let mut model: serde_json::Value = serde_json::from_slice(&document).unwrap();
-    model["constructs"].as_array_mut().unwrap().push(wire_construct(
-        "record_value_type",
-        meaning::RECORD_VALUE_TYPE,
-        json!({}),
-    ));
+    model["constructs"]
+        .as_array_mut()
+        .unwrap()
+        .push(wire_construct(
+            "record_value_type",
+            meaning::RECORD_VALUE_TYPE,
+            json!({}),
+        ));
     let pair_type = wire_type(
         &pair,
         "record_value_type",
@@ -4157,13 +4160,16 @@ fn a_second_record_under_one_key_and_a_member_of_an_undeclared_type_each_refuse(
         .iter_mut()
         .find(|ty| ty["identity"] == config_version)
         .expect("ConfigVersion is declared");
-    config_type["fields"].as_array_mut().unwrap().push(wire_field(
-        &config_version_identity("pair"),
-        "pair",
-        &pair,
-        "optional",
-        1,
-    ));
+    config_type["fields"]
+        .as_array_mut()
+        .unwrap()
+        .push(wire_field(
+            &config_version_identity("pair"),
+            "pair",
+            &pair,
+            "optional",
+            1,
+        ));
     let document = serde_json::to_vec(&model).unwrap();
 
     let pair_value = json!({
@@ -4186,20 +4192,23 @@ fn a_second_record_under_one_key_and_a_member_of_an_undeclared_type_each_refuse(
         r#""first":{"integer":"1"},"second":{"integer":"2"}"#,
         r#""second":{"integer":"2"},"first":{"integer":"1"}"#,
     );
-    assert_ne!(duplicate_text, root_text, "nested record fields are reordered");
+    assert_ne!(
+        duplicate_text, root_text,
+        "nested record fields are reordered"
+    );
     let reordered_nested = run_tc465_current_text(
         &document,
         |text| {
-            let text = text.replace(
-                r#""parent":"#,
-                r#""pair":{"absent":{}},"parent":"#,
-            );
+            let text = text.replace(r#""parent":"#, r#""pair":{"absent":{}},"parent":"#);
             let text = text.replacen(
                 r#""pair":{"absent":{}}"#,
                 &format!(r#""pair":{}"#, pair_value),
                 1,
             );
-            assert!(text.contains(&root_text), "root object is present in snapshot");
+            assert!(
+                text.contains(&root_text),
+                "root object is present in snapshot"
+            );
             text.replacen(&root_text, &format!("{root_text},{duplicate_text}"), 1)
         },
         fsl_semantics::model::observation::ObservationLimits::default(),

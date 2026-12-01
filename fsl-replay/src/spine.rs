@@ -4696,8 +4696,6 @@ mod deep_type_tests {
                 }
                 let spelled = value_type_source(&value_type);
                 assert_eq!(spelled.len(), 100_000 * "Option<>".len() + "Boolean".len());
-                // Dropping a deep type is a derived recursion of its own.
-                std::mem::forget(value_type);
             })
             .expect("the thread starts")
             .join()
