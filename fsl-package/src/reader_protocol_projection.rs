@@ -5979,7 +5979,20 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         assert!(matches!(projection.kind(root), Some(NodeKind::If { .. })));
         assert_eq!(projection.runtime_position(root), Some(0));
         assert_eq!(projection.location(root), None);
-        assert_eq!(projection.occurrence(root), None);
+        let mut controls = admitted.resolved_graph().nodes.iter().filter(|node| {
+            matches!(&node.body, CheckedTerm::Application { operation, .. }
+                if operation.identity() == Some("filament.op.control.if"))
+        });
+        let control = controls.next().unwrap();
+        assert!(controls.next().is_none());
+        let mut original = control.occurrences.iter().filter(|occurrence| {
+            occurrence.role == filament_contract_model::CheckedOccurrenceRole::Expression
+        });
+        let original = original.next().unwrap();
+        let occurrence = projection.occurrence(root).unwrap();
+        assert_eq!(occurrence.node(), &graph.key(&control.node_id).unwrap());
+        assert_eq!(occurrence.origin().role().as_str(), "expression");
+        assert_eq!(occurrence.origin().ordinal(), original.ordinal);
         assert_eq!(projection.nodes[root].selected_region, None);
         for (expected, node) in walk(&projection.nodes, root).into_iter().enumerate() {
             assert_eq!(projection.runtime_position(node), Some(expected));
