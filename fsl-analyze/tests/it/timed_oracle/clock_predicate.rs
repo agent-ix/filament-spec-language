@@ -491,9 +491,10 @@ fn bit_clock_document() -> Vec<u8> {
     document.to_string().into_bytes()
 }
 
-/// FR-254-AC-19: a claim predicate reads only the clock places of its own
-/// object that carry no presence: a bit place (`Option<Clock>`) and a case
-/// place (a union case's `Clock` payload) are refused, each at its read.
+/// FR-254-AC-19: a claim predicate reads no bit place (`Option<Clock>`) and
+/// no case place (a union case's `Clock` payload); each read is refused at
+/// the read. The `c.v != absent` vector reads the bit by a comparison, not by
+/// `present(c.v)` as AC-18 does.
 #[trace("TC-709", "FR-254-AC-19")]
 #[test]
 fn a_claim_reading_a_bit_or_case_clock_place_is_refused() {
@@ -506,25 +507,29 @@ fn a_claim_reading_a_bit_or_case_clock_place_is_refused() {
     for (predicate, read) in [
         ("present(c.v) and value(c.v) >= 1 ms", "present(c.v)"),
         ("present(c.v) and c.x >= 1 ms", "present(c.v)"),
+        ("c.v != absent and value(c.v) >= 1 ms", "c.v != absent"),
     ] {
         refused_at(&bit_clock_document(), &mean(predicate), read);
     }
-    for (predicate, read) in [(
-        "present(c.p.Armed) and value(c.p.Armed) >= 1 ms",
+    refused_at(
+        &case_clock_document(),
+        &mean("present(c.p.Armed) and value(c.p.Armed) >= 1 ms"),
         "present(c.p.Armed)",
-    )] {
-        refused_at(&case_clock_document(), &mean(predicate), read);
-    }
+    );
 }
 
 /// FR-254-AC-19: a claim over a `time tick` model that reads a clock is
-/// refused at the clock field (FR-230), not at the read.
+/// refused at the time declaration (the package field has no span, STD-493),
+/// `invalid_timed_model`/`clock-without-dense-time`. The unit stops at that
+/// refusal, so it is the only one and the claim has no read to refuse.
 #[trace("TC-709", "FR-254-AC-19")]
 #[test]
 fn a_claim_reading_a_clock_over_a_tick_model_is_refused() {
-    let tick = "dimension Time;\nunit s : Time = rational(1, 1);\n\
-         unit ms : Time = rational(1, 1000) * s;\n\
-         time M tick M::Call::tick period 5 ms unit ms;\n";
+    let time = "time M tick M::Call::tick period 5 ms unit ms;";
+    let tick = format!(
+        "dimension Time;\nunit s : Time = rational(1, 1);\n\
+         unit ms : Time = rational(1, 1000) * s;\n{time}\n"
+    );
     let document = timed_world::document(&["x"], &[("go", &["phase"]), ("tick", &["phase"])]);
     let claim = claim_on(
         "on origin",
@@ -532,20 +537,14 @@ fn a_claim_reading_a_clock_over_a_tick_model_is_refused() {
     );
     let body = format!(
         "{tick}pre Tick using v on M::Call::tick {{ self.phase = 1 }}\n\
-         post Ticked using v on M::Call::tick {{ self.phase = 0 }}\n{claim}"
+         post Ticked using v on M::Call::tick {{ self.phase = 0 }}\n\
+         workload W on M {{ weight Call::tick = 1; }}\n{claim}"
     );
     let refusals = timed_world::try_refusals(&document, PROFILES, &body)
         .expect_err("a clock over a tick model must be refused");
-    let refusal = refusals
-        .iter()
-        .find(|refusal| {
-            matches!(
-                refusal.cause.as_ref(),
-                CheckCause::Temporal(cause)
-                    if matches!(cause.as_ref(), TemporalCause::ClockWithoutDenseTime { .. })
-            )
-        })
-        .unwrap_or_else(|| panic!("{body}: {refusals:?}"));
+    let [refusal] = refusals.as_slice() else {
+        panic!("the clock-without-dense-time refusal alone: {refusals:?}");
+    };
     assert_eq!(
         (refusal.cause.code(), refusal.cause.cause()),
         (
@@ -554,10 +553,14 @@ fn a_claim_reading_a_clock_over_a_tick_model_is_refused() {
         ),
         "{refusal:?}"
     );
-    assert!(
-        !refusals.iter().any(is_clock_predicate_refusal),
-        "the claim has no read to refuse: {refusals:?}"
-    );
+    let CheckCause::Temporal(cause) = refusal.cause.as_ref() else {
+        panic!("{refusal:?}");
+    };
+    let TemporalCause::ClockWithoutDenseTime { span, .. } = cause.as_ref() else {
+        panic!("{cause:?}");
+    };
+    let unit = timed_world::unit_text(timed_world::PACKAGE, PROFILES, &body);
+    assert_eq!(&unit[span.start..span.end], time);
 }
 
 /// A traversal over data beside an own-clock constraint remains the data
