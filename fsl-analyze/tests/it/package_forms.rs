@@ -529,7 +529,8 @@ const CLAUSES: &str = "temporal Bounded using t0 over (c: M::Counter) clock \"mo
      always holds(c.value >= n) }\n\
      temporal Paired using t0 over (c: M::Counter) clock \"model-steps\" \
      on origin { always (holds(c.value <= 1) or eventually holds(c.value = 3)) }\n\
-     invariant NotAboveThree using v on M::Counter at current { self.value <= 3 }\n";
+     function underBound using v(x: Integer): Boolean pure { x <= 3 }\n\
+     invariant NotAboveThree using v on M::Counter at current { underBound(self.value) }\n";
 
 /// The handoff files of the compiled Counter unit, read as FR-850
 /// "Admission" reads them.
