@@ -55,42 +55,16 @@ pub(super) fn close_law_cell(
     admission
         .reserve(bytes)
         .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
-    let work = u64::try_from(cells).unwrap_or(u64::MAX).saturating_mul(3);
-    admission
-        .work(work)
-        .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
-    let mut closed = Dbm::universe(dimension);
-    for left in 0..dimension {
-        for right in 0..dimension {
-            admission
-                .work(work)
-                .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
-            let Bound::Finite { value, .. } = original
-                .bound(left, right)
-                .map_err(|_| ProbabilityDocumentError::Malformed)?
-            else {
-                continue;
-            };
+    let closed = original.closed_nonempty(|bound| {
+        admission
+            .work(1)
+            .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+        if let Bound::Finite { value, .. } = bound {
             check_scalar(value.bits(), scalar_bits)?;
-            closed
-                .constrain(left, right, Bound::le(value.clone()))
-                .map_err(|_| ProbabilityDocumentError::Malformed)?;
-            for row in 0..dimension {
-                for column in 0..dimension {
-                    if let Bound::Finite { value, .. } = closed
-                        .bound(row, column)
-                        .map_err(|_| ProbabilityDocumentError::Malformed)?
-                    {
-                        check_scalar(value.bits(), scalar_bits)?;
-                    }
-                }
-            }
         }
-    }
-    Ok(Some(LawCell {
-        bounds: closed,
-        fire,
-    }))
+        Ok(())
+    })?;
+    Ok(closed.map(|bounds| LawCell { bounds, fire }))
 }
 
 #[implements("FR-196-AC-29", "FR-204-AC-45")]
