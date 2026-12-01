@@ -246,8 +246,25 @@ fn clock_place_rewrite_matches_the_recursive_form() {
     assert_eq!(node.body, recursed);
 }
 
-/// A text literal under 100,000 nested aggregates and bindings is rewritten
-/// on a 512 KiB stack.
+/// One row whose member identity the rewrite qualifies by its declaring type.
+fn order_row(ids: &StructuralIds) -> CheckedTerm {
+    let text = id(ids, 1);
+    CheckedTerm::aggregate(vec![
+        CheckedTerm::binding(
+            "declaring_type",
+            CheckedTerm::literal_text(text.clone(), "ix://p/Order"),
+        ),
+        CheckedTerm::binding(
+            "member_identity",
+            CheckedTerm::literal_text(text.clone(), "Order/amount"),
+        ),
+        CheckedTerm::binding("other", CheckedTerm::literal_text(text, "ix://p/Order")),
+    ])
+}
+
+/// A row of text literals under 100,000 nested aggregates and bindings is
+/// rewritten on a 512 KiB stack, to what the recursive form gives the row
+/// alone, which is not the row as written.
 #[test]
 fn clock_place_rewrite_walks_a_deep_body_on_a_small_stack() {
     let package = super::source_objects::fixture_s_package();
@@ -255,9 +272,28 @@ fn clock_place_rewrite_walks_a_deep_body_on_a_small_stack() {
         .expect("actual checked source-owner declarations");
     on_small_stack(move || {
         let ids = StructuralIds::default();
-        let leaf = CheckedTerm::literal_text(id(&ids, 1), "x");
-        let mut node = clock_place(aggregate_chain(DEPTH, binding_chain(DEPTH, "b", leaf)));
+        let mut expected = order_row(&ids);
+        recursive_rewrite(&mut expected, &source_keys, None, None).expect("a rewritable row");
+        assert_ne!(expected, order_row(&ids), "the fixture rewrites the row");
+        let mut node = clock_place(aggregate_chain(
+            DEPTH,
+            binding_chain(DEPTH, "b", order_row(&ids)),
+        ));
         rewrite_source_keys_in_clock_place(&mut node, &source_keys).expect("a rewritable body");
+        let mut innermost = &node.body;
+        let mut levels = 0;
+        loop {
+            match innermost {
+                CheckedTerm::Aggregate { members, .. } if members.len() == 1 => {
+                    innermost = &members[0];
+                }
+                CheckedTerm::Binding { value, .. } => innermost = value,
+                _ => break,
+            }
+            levels += 1;
+        }
+        assert_eq!(levels, 2 * DEPTH);
+        assert_eq!(innermost, &expected);
         dismantle(std::mem::replace(
             &mut node.body,
             CheckedTerm::aggregate(Vec::new()),
@@ -289,7 +325,11 @@ fn recursive_member(ids: &StructuralIds, member: &MemberTerm) -> Result<CheckedT
                         .map(|value| recursive_member(ids, value))
                         .collect::<Result<_, _>>()?,
                 ),
-                BindingValue::ExecutionPoint(_) => unreachable!("not built here"),
+                BindingValue::ExecutionPoint(_) => {
+                    return Err(super::super::encoding(
+                        "execution point appears outside operation-anchor body",
+                    ))
+                }
             };
             CheckedTerm::Binding {
                 name: binding.name.as_str().into(),
@@ -360,6 +400,39 @@ fn nested_members() -> MemberTerm {
     )
 }
 
+/// An aggregate whose members refuse in two ways: a bytes literal (refused
+/// as not emitted) and an execution point outside an operation-anchor body.
+/// `bytes_first` orders them, so the first refusal in member order shows.
+fn refusing_members(bytes_first: bool) -> MemberTerm {
+    use fsl_semantics::value::AcceptedPoint;
+    let bytes = MemberTerm::Leaf(LeafTerm::Literal {
+        ty: NodeRef::Admitted(key(2)),
+        value: fsl_semantics::check::LiteralValue::Bytes(Default::default()),
+    });
+    let point = binding(
+        "p",
+        BindingValue::ExecutionPoint(AcceptedPoint::new(
+            filament_contract_model::ExecutionPoint::Pre {
+                operation: filament_contract_model::ExecutionPointName::new("go").expect("name"),
+            },
+        )),
+        None,
+    );
+    let members = if bytes_first {
+        vec![MemberTerm::Leaf(reference_leaf(1)), bytes, point]
+    } else {
+        vec![MemberTerm::Leaf(reference_leaf(1)), point, bytes]
+    };
+    binding(
+        "outer",
+        BindingValue::Aggregate(AggregateTerm {
+            members,
+            temporal_profile: None,
+        }),
+        None,
+    )
+}
+
 /// The fold builds an ordinary member term as the recursive form did.
 #[test]
 fn member_term_matches_the_recursive_form() {
@@ -370,6 +443,11 @@ fn member_term_matches_the_recursive_form() {
         member_term(&ids, &MemberTerm::Leaf(reference_leaf(1))),
         recursive_member(&ids, &MemberTerm::Leaf(reference_leaf(1)))
     );
+    for member in [refusing_members(true), refusing_members(false)] {
+        let walk = member_term(&ids, &member);
+        assert!(walk.is_err());
+        assert_eq!(walk, recursive_member(&ids, &member));
+    }
 }
 
 /// A source member nested 100,000 bindings deep is written on a 512 KiB
@@ -390,7 +468,17 @@ fn member_term_writes_a_deep_member_on_a_small_stack() {
             )
         });
         let term = member_term(&ids, &member).expect("a writable member");
-        assert!(matches!(term, CheckedTerm::Binding { .. }));
+        let mut innermost = &term;
+        let mut levels = 0;
+        while let CheckedTerm::Binding { value, .. } = innermost {
+            let CheckedTerm::Aggregate { members, .. } = &**value else {
+                break;
+            };
+            innermost = &members[0];
+            levels += 1;
+        }
+        assert_eq!(levels, DEPTH);
+        assert!(matches!(innermost, CheckedTerm::Reference { .. }));
         dismantle(term);
         std::mem::forget(member);
     });

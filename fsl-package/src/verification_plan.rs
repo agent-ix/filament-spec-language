@@ -99,8 +99,8 @@ pub struct VerificationPlanClaim {
 ///
 /// `Clone`, `PartialEq`, `Debug` and `Drop` walk a nested identity from a heap
 /// stack, so an identity nested to any depth uses constant native stack for
-/// them. `Debug` always writes the compact form, as `{:#?}` does for the
-/// `Debug` of other types in this crate that walk iteratively.
+/// them. `Debug` always writes the compact `{:?}` form: it ignores `{:#?}` and the
+/// debug-hex flags, so it equals the derived output only for plain `{:?}`.
 #[derive(Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VerificationPlanNodeIdentity {
@@ -115,7 +115,6 @@ pub struct VerificationPlanNodeIdentity {
 impl Drop for VerificationPlanNodeIdentity {
     /// Moves every nested identity onto one heap stack and drops each with its
     /// path already taken, so dropping a deep identity never recurses.
-    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         fsl_foundation::walk::drop_children(self, |identity, out| {
             for segment in identity.path.drain(..) {

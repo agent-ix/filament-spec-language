@@ -1473,9 +1473,8 @@ mod stack_safety {
         assert_eq!(asked.len(), 3);
     }
 
-    /// FR-356-AC-8 shape: a 100,000-deep checked term reads, and the term it
-    /// reads drops, on a 512 KiB stack.
-    #[trace("FR-356-AC-8")]
+    /// A 100,000-deep checked term reads, and the term it reads drops, on a
+    /// 512 KiB stack.
     #[test]
     fn read_term_reads_a_deep_term_on_a_small_stack() {
         on_small_stack(|| {

@@ -206,6 +206,9 @@ enum DebugStep<'j> {
 impl fmt::Debug for Json {
     /// Writes the shape `#[derive(Debug)]` gives the value, such as
     /// `Array([Int(1), Object([("a", Null)])])`, from a heap stack.
+    ///
+    /// It always writes this compact form: `{:#?}` and the debug-hex flags are
+    /// ignored, so the output equals the derived one only for plain `{:?}`.
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut pending = vec![DebugStep::Value(self)];
         while let Some(step) = pending.pop() {

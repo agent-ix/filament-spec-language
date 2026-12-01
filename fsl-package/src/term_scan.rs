@@ -112,7 +112,6 @@ pub(crate) mod deep {
 mod tests {
     use super::deep::{aggregate_chain, binding_chain, dismantle, id, on_small_stack, DEPTH};
     use super::*;
-    use ix_trace_rs::trace;
 
     /// The recursive form this module replaced.
     fn reference(term: &CheckedTerm, kind: &str) -> Option<CheckedNodeId> {
@@ -165,9 +164,8 @@ mod tests {
         assert_eq!(first_literal_type(&term, "rational"), Some(id(2)));
     }
 
-    /// FR-356-AC-8: a match under 100,000 nested bindings and aggregates is
-    /// found on a 512 KiB stack.
-    #[trace("FR-356-AC-8")]
+    /// A match under 100,000 nested bindings and aggregates is found on a
+    /// 512 KiB stack.
     #[test]
     fn first_literal_type_walks_a_deep_term_on_a_small_stack() {
         on_small_stack(|| {

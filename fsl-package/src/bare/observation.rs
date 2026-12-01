@@ -628,6 +628,7 @@ mod stack_safety {
     use fsl_semantics::model::domain_package::{
         AliasTypeRecord, NativeValueType, ScalarTypeRecord, ScalarValueDomain,
     };
+    use ix_trace_rs::trace;
 
     fn key(index: usize) -> DeclarationKey {
         DeclarationKey::fixture(format!("T{index}"))
@@ -731,6 +732,7 @@ mod stack_safety {
 
     /// FR-106-AC-72: a 10,000-link alias chain resolves on a 512 KiB stack,
     /// where the recursive form needed one frame per link.
+    #[trace("FR-106-AC-72")]
     #[test]
     fn model_field_type_follows_a_deep_alias_chain_on_a_small_stack() {
         on_small_stack(|| {
