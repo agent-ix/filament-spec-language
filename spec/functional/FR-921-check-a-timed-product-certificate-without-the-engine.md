@@ -301,6 +301,14 @@ retention mask nor the producer's eligibility result. The complete rebuilt key
 set excludes extra unrelated fully reset clocks as well as omitted observed
 clocks. The old projection continues its full-source reset scan.
 
+### Complete reset-constant reconstruction
+
+When rebuilding a timed delay-ratio document's LCD, the checker SHALL read
+the normalized constants of every direct reset and nested static
+`Written::Fresh` provenance node independently of the producer. It SHALL
+retain constants behind disabled branches and in currently absent slots.
+An omitted constant cannot justify a coarser claimed scale.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -335,6 +343,7 @@ clocks. The old projection continues its full-source reset scan.
 | FR-921-AC-28 | The checker accepts the strict two-phase minimum's feasible history recipe and rejects a literal fixed d=1, a wrong/noninterior anchor, a missing transient or unvisited-component anchor, and a counter advanced at B-to-D. Its concrete rational threshold-crossing chain is accepted only after ratio replay. | Test |
 | FR-921-AC-29 | With zero work or insufficient storage/scalar/state/edge capacity, and cancellation in the actual premise/expansion/component/solve/recipe/codec phases, the checker stops with the corresponding typed outcome before a verdict or acceptance. | Test |
 | FR-921-AC-30 | The checker accepts the honest observed-reset-position two-phase lower/upper documents and independently rebuilds exactly x when unread y carries and unread z fully resets. Omitted observed clocks, extra z, a forged literal-reset discriminator or an unreset retained age cannot establish acceptance; all actual source operations/draws/posts remain checked. | Test |
+| FR-921-AC-31 | FR-196-AC-27's honest scale-2 evidence is accepted after independent static provenance reconstruction. Changing the claimed scale to 1 cannot be accepted; disabled fresh constructors and absent slots do not remove their constants from the LCD. | Test |
 
 ## Dependencies
 

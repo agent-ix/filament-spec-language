@@ -1358,6 +1358,16 @@ and encodes its original full source clock set. A quotient's omitted ages are
 reconstructible from the preserved timed source history, whose initial ages
 are all zero; no extra operation or predicate position is introduced.
 
+### Complete static reset constants
+
+When deriving a timed product's canonical LCD, the producer SHALL read every
+normalized static reset constant, including `Written::Fresh` values nested
+under collection literals, filters, flattening, conversions and both sides of
+maps. It SHALL read the checked provenance tree, without filtering by current
+liveness, reachability or a selected policy. Generic data literals no longer
+contain these clock components after checking and SHALL NOT replace this
+source. The checker independently reconstructs this set (FR-921).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -1388,6 +1398,7 @@ are all zero; no extra operation or predicate position is introduced.
 | FR-196-AC-24 | A draw with two feasible complete post states creates both D-to-R choices; omitting an unselected post state changes the rebuilt key/edge coverage and is rejected by FR-921. A true-P flow-to-lock has payoff 0 while a true-P terminal idle root has payoff 1. | Test |
 | FR-196-AC-25 | Keys that differ in source root, complete scheduled identity, interval endpoint approach or current draw remain distinct; a D with no current draw, a B with a pending draw, or a supplied L that the dense lock classifier cannot reach is rejected as malformed. | Test |
 | FR-196-AC-26 | The observed reset-position two-phase product retains every actual operation, current draw and post choice while its R/B/D/L region keys contain exactly the canonical retained x field and no unread y or unrelated fully reset z. Its existing shared region/corner encoder and original source identity are preserved. | Test |
+| FR-196-AC-27 | In the reset two-phase ratio fixture with an initially empty Timer sequence, an unreachable operation assigning a fresh Timer clock 4500 us contributes 9/2 ms to the static constants. The canonical LCD is 2 although all guards, invariants and direct resets use whole milliseconds; the exact upper ratio remains 3/4 with independently accepted evidence. | Test |
 
 ## Dependencies
 
