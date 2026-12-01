@@ -11,6 +11,8 @@
 //! only once FR-145's replay reproduces its counterexample over the same
 //! subjects.
 
+use ix_trace_rs::implements;
+
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -119,6 +121,7 @@ struct RefinementTarget<'a> {
 }
 
 /// FR-142/FR-143's run of `refinement` and FR-144's settlement of it.
+#[implements("FR-940-AC-61")]
 fn run(
     target: RefinementTarget<'_>,
     concrete: &ModelSimulationRequest<'_>,
