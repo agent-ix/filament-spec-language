@@ -21,6 +21,11 @@ pub use clock_domain::ClockDomainRefusal;
 mod cells;
 mod constraint;
 mod contract;
+mod contract_state;
+pub use contract_state::{
+    population_name, respell_references, ContractExecutionParts, ContractExecutionSource,
+    ContractStateError, ObjectShape, PopulationShape, StateRecordShape,
+};
 mod contracts;
 mod domain;
 pub(crate) mod encode;
@@ -2664,16 +2669,9 @@ impl<'a> ModelSystem<'a> {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         #[cfg(feature = "engine-probe")]
         self.record_work(probe::ModelWorkEvent::RawStateEncode, 1);
-        let mut budget = UnmeteredModelKeyBudget;
-        let bytes = encode::bounded::model_bytes(
-            &self.model,
-            state,
-            self.typing(),
-            identity,
-            &mut budget,
-            &filament_exact::Cancel::default(),
-        )
-        .map_err(|error| match error {
+        let encoded =
+            encode::bounded::unmetered_model_bytes(&self.model, state, self.typing(), identity);
+        let bytes = encoded.map_err(|error| match error {
             ModelKeyError::Encoding(refusal) => refusal,
             ModelKeyError::Unsupported(reason) => {
                 crate::simulation::EncodingRefusal::NoEncoding(reason.to_owned())
@@ -2686,7 +2684,7 @@ impl<'a> ModelSystem<'a> {
                 ),
             ),
             ModelKeyError::Denied | ModelKeyError::Cancelled(_) => unreachable!(
-                "the unmetered state-key budget and fresh cancellation token cannot refuse"
+                "an unmetered state key has no caller admission or cancellation source"
             ),
         })?;
         Ok(crate::simulation::StateKey::from_canonical_bytes(bytes))
@@ -3022,32 +3020,6 @@ impl<'a> ModelSystem<'a> {
             budget,
             cancel,
         )
-    }
-
-    /// FSpec FR-485 "Counterexample": the FR-181 typed `record` value of the
-    /// object `receiver` of `state`, named by its context's declaration
-    /// identity, its fields the object's fields. With no receiver the state
-    /// must hold exactly one object. `None` when no one object is named or it
-    /// has no canonical form.
-    pub fn contract_state_record(
-        &self,
-        state: &fsl_semantics::model::state::ModelState,
-        receiver: Option<&ObjectReference>,
-    ) -> Option<serde_json::Value> {
-        let mut objects = state.populations.values();
-        let object = match receiver {
-            Some(receiver) => objects.find_map(|keys| keys.get(receiver.object().as_str()))?,
-            None => {
-                let mut all = objects.flat_map(|keys| keys.values());
-                all.next().filter(|_| all.next().is_none())?
-            }
-        };
-        encode::canonical_json(&encode::object_enc(
-            &self.model,
-            object,
-            self.typing(),
-            &|_| None,
-        ))
     }
 
     /// The object a transition applies to, when it names one.
@@ -5944,20 +5916,9 @@ fn generated<'s>(
     stages: &'s [InitialStage],
     #[cfg(feature = "test-support")] generated_initial: &'s std::sync::atomic::AtomicU64,
 ) -> Box<dyn Iterator<Item = ModelSimState> + 's> {
-    fn through<'s>(
-        state: ModelSimState,
-        stages: &'s [InitialStage],
-    ) -> Box<dyn Iterator<Item = ModelSimState> + 's> {
-        match stages.split_first() {
-            None => Box::new(std::iter::once(state)),
-            Some((stage, rest)) => {
-                Box::new(ranged(state, stage).flat_map(move |next| through(next, rest)))
-            }
-        }
-    }
     let states = base
         .iter()
-        .flat_map(move |state| through(state.clone(), stages));
+        .flat_map(move |state| Staged::new(state.clone(), stages));
     #[cfg(feature = "test-support")]
     let states = states.inspect(|_| {
         let _ = generated_initial.try_update(
@@ -5967,6 +5928,60 @@ fn generated<'s>(
         );
     });
     Box::new(states)
+}
+
+/// One state under every combination of `stages`, depth first: the first
+/// stage's combinations vary slowest. One open [`ranged`] iterator per stage
+/// entered sits on a heap stack, so pulling or dropping it uses a fixed
+/// native stack however many stages there are.
+struct Staged<'s> {
+    stages: &'s [InitialStage],
+    /// `levels[i]` yields the states after stage `i` of the state it opened
+    /// from.
+    levels: Vec<Box<dyn Iterator<Item = ModelSimState> + 's>>,
+    /// The state itself, when there is no stage to range.
+    unstaged: Option<ModelSimState>,
+}
+
+impl<'s> Staged<'s> {
+    fn new(state: ModelSimState, stages: &'s [InitialStage]) -> Self {
+        match stages.first() {
+            None => Self {
+                stages,
+                levels: Vec::new(),
+                unstaged: Some(state),
+            },
+            Some(stage) => Self {
+                stages,
+                levels: vec![ranged(state, stage)],
+                unstaged: None,
+            },
+        }
+    }
+}
+
+impl Iterator for Staged<'_> {
+    type Item = ModelSimState;
+
+    fn next(&mut self) -> Option<ModelSimState> {
+        if let Some(state) = self.unstaged.take() {
+            return Some(state);
+        }
+        loop {
+            let entered = self.levels.len();
+            let state = match self.levels.last_mut()?.next() {
+                Some(state) => state,
+                None => {
+                    self.levels.pop();
+                    continue;
+                }
+            };
+            match self.stages.get(entered) {
+                Some(stage) => self.levels.push(ranged(state, stage)),
+                None => return Some(state),
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -6185,5 +6200,142 @@ mod tests {
             ]
         );
         assert_eq!(actual(filament_exact::TextProfile::Nfd, 1), ["\u{fb01}"]);
+    }
+}
+
+#[cfg(test)]
+mod staged_tests {
+    use super::*;
+    use fsl_semantics::model::state::{ModelState, StateObject};
+    use ix_trace_rs::trace;
+
+    /// The recursive nesting [`Staged`] replaced.
+    fn through<'s>(
+        state: ModelSimState,
+        stages: &'s [InitialStage],
+    ) -> Box<dyn Iterator<Item = ModelSimState> + 's> {
+        match stages.split_first() {
+            None => Box::new(std::iter::once(state)),
+            Some((stage, rest)) => {
+                Box::new(ranged(state, stage).flat_map(move |next| through(next, rest)))
+            }
+        }
+    }
+
+    fn key(node: &str) -> DeclarationKey {
+        DeclarationKey {
+            package: "fixture".to_owned(),
+            node: node.to_owned(),
+        }
+    }
+
+    /// A state with `objects` objects of the types `A` and `B`, alternately.
+    fn base(objects: usize) -> ModelSimState {
+        let objects = (0..objects)
+            .map(|index| {
+                (
+                    std::sync::Arc::<str>::from(format!("o{index}")),
+                    std::sync::Arc::new(StateObject {
+                        type_identity: key(if index % 2 == 0 { "A" } else { "B" }),
+                        fields: BTreeMap::new(),
+                    }),
+                )
+            })
+            .collect();
+        ModelSimState::anchored(
+            ModelState {
+                populations: BTreeMap::from([(key("things"), std::sync::Arc::new(objects))]),
+                extents: Vec::new(),
+            },
+            SelectedAnchor {
+                kind: AnchorKind::Initialization,
+                name: String::new(),
+            },
+        )
+    }
+
+    /// Each object's fields, in state order, to compare two sequences of
+    /// states.
+    fn shown(state: &ModelSimState) -> String {
+        format!("{:?}", state.state().populations)
+    }
+
+    /// Stages on the types `A`, `B` and an absent type `C`, over Booleans,
+    /// an integer range of 3 and an empty range.
+    fn stage(choice: usize, at: usize) -> InitialStage {
+        let (type_key, values) = match choice % 4 {
+            0 => ("A", domain::Domain::Boolean),
+            1 => (
+                "B",
+                domain::Domain::Int {
+                    lower: filament_exact::Integer::from(0_i64),
+                    len: 3,
+                },
+            ),
+            2 => ("C", domain::Domain::Boolean),
+            _ => (
+                "A",
+                domain::Domain::Int {
+                    lower: filament_exact::Integer::from(0_i64),
+                    len: 0,
+                },
+            ),
+        };
+        InitialStage {
+            type_key: key(type_key),
+            field: key(&format!("f{at}")),
+            values,
+        }
+    }
+
+    /// Every state, in order, equals the nested iterators' on stage lists
+    /// of up to 4 stages (empty ranges, absent holders and no stage
+    /// included).
+    #[trace("FR-126-AC-26", "TC-902")]
+    #[test]
+    fn staged_states_match_the_nested_iterators() {
+        let mut seen = 0;
+        for objects in 0..3 {
+            for count in 0..=4 {
+                for choices in 0..4_usize.pow(u32::try_from(count).expect("small")) {
+                    let stages: Vec<InitialStage> = (0..count)
+                        .map(|at| {
+                            stage(choices / 4_usize.pow(u32::try_from(at).expect("small")), at)
+                        })
+                        .collect();
+                    let state = base(objects);
+                    let expected: Vec<String> = through(state.clone(), &stages)
+                        .map(|state| shown(&state))
+                        .collect();
+                    let actual: Vec<String> = Staged::new(state, &stages)
+                        .map(|state| shown(&state))
+                        .collect();
+                    assert_eq!(actual, expected);
+                    seen += actual.len();
+                }
+            }
+        }
+        assert!(seen > 1000, "the stages produce states: {seen}");
+    }
+
+    /// With 100,000 stages, the first state is pulled, the iterator then
+    /// ends, and a second one is dropped after one pull, on a 512 KiB stack.
+    #[trace("FR-126-AC-26", "TC-902")]
+    #[test]
+    fn staged_states_take_100000_stages_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let stages: Vec<InitialStage> = (0..100_000).map(|at| stage(2, at)).collect();
+                let mut states = Staged::new(base(1), &stages);
+                assert!(states.next().is_some());
+                assert!(states.next().is_none());
+                let mut dropped = Staged::new(base(1), &stages);
+                assert!(dropped.next().is_some());
+                drop(dropped);
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("no stack overflow on a 512 KiB stack");
     }
 }

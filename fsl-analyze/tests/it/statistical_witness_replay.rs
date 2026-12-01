@@ -431,26 +431,15 @@ fn a_cancelled_replay_is_refused_as_cancelled() {
 }
 
 /// Checks TC-628 step 4 and FR-193-AC-5: supplement `Service` and `Health`
-/// with the independent `test/mixed-workload` selection and `Both` workload,
-/// which S4 refuses `unsupported_construct`/`not-yet-implemented`. The `2 ms`
-/// and fault-claim witnesses still replay `Reproduced` over the checked
-/// stochastic subjects; ordinary `Service` remains emittable.
+/// with the independent `test/mixed-workload` selection and `Both` workload.
+/// S4 emits the mixed workload while the `2 ms` and fault-claim witnesses
+/// still replay `Reproduced` over the checked stochastic subjects.
 #[trace("TC-628", "FR-193-AC-5")]
 #[test]
-fn witnesses_replay_over_a_subject_whose_package_s4_refuses() {
-    let refused = |world: &World| {
-        let refusal = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-            .expect_err("S4 refuses");
-        prob_world::assert_unemittable_workload(&refusal);
-        (refusal.code(), refusal.cause())
-    };
-    let not_yet = (
-        fsl_foundation::Code::UnsupportedConstruct,
-        Some("not-yet-implemented"),
-    );
-
-    let service = World::with_unemittable_workload(&prob_world::service(&p95("Two", 2)));
-    assert_eq!(refused(&service), not_yet);
+fn witnesses_replay_when_the_package_also_emits_a_mixed_workload() {
+    let service = World::with_mixed_workload(&prob_world::service(&p95("Two", 2)));
+    fsl_package::emit_checked(&service.package, fsl_package::EmitLimits::fixture())
+        .expect("the package with Both emits");
     let verdict = decide(&service, "Two", StatisticalMethod::Okamoto, 3);
     assert_eq!(verdict.witnesses.len(), 3);
     for witness in &verdict.witnesses {
@@ -463,13 +452,14 @@ fn witnesses_replay_over_a_subject_whose_package_s4_refuses() {
     let claim = "probabilistic Fault using ev on M over (n: M::Node) under Steady on origin \
          with alpha 0.01, beta 0.01, indifference 0.005 \
          { probability <= 0.01 [ eventually[0,1000] holds(not n.healthy) ] }";
-    let health = World::with_unemittable_workload(&prob_world::health(
+    let health = World::with_mixed_workload(&prob_world::health(
         "self.healthy = (pre(self.healthy) and not fault)",
         "true: 1, false: 99",
         false,
         claim,
     ));
-    assert_eq!(refused(&health), not_yet);
+    fsl_package::emit_checked(&health.package, fsl_package::EmitLimits::fixture())
+        .expect("the package with Both emits");
     let verdict = decide(&health, "Fault", StatisticalMethod::Sprt, 1);
     assert_eq!(verdict.witnesses.len(), 1);
     assert_eq!(
@@ -485,36 +475,22 @@ fn witnesses_replay_over_a_subject_whose_package_s4_refuses() {
     .expect("ordinary Service remains emittable");
 }
 
-/// TC-761 step 4, the part of FR-280-AC-5 that holds without `analyze`: `Service`'s
-/// checked unit, supplemented with the S4-refused `Both` workload, is served
-/// by EN-4's entry.
-/// The `2 ms` claim (Okamoto, seed 7, `max_witnesses` 3) settles one
-/// `measured`, rejected record naming EN-4 whose three witnesses each replay
-/// `Reproduced`; no `EmittedPackage` exists, and `emit_checked` refuses
-/// before and after. The record is the same on a second run.
+/// TC-761 step 4 and FR-280-AC-5: `Service`'s checked unit, supplemented with
+/// the emitted `Both` workload, is served by EN-4's entry. The `2 ms` claim
+/// (Okamoto, seed 7, `max_witnesses` 3) settles one `measured`, rejected record
+/// naming EN-4 whose three witnesses each replay `Reproduced`; repeated runs
+/// return the same record.
 #[trace("TC-761")]
 #[test]
-fn the_provider_entry_serves_a_package_s4_refuses_to_emit() {
+fn the_provider_entry_serves_a_package_with_a_mixed_workload() {
     use fsl_analyze::statistical::manifest::BACKEND_ID;
     use fsl_analyze::statistical::provider::{serve_items, RoutedItem};
     use fsl_foundation::RequestIndex;
     use fsl_replay::TerminalValue;
 
-    let world = World::with_unemittable_workload(&prob_world::service(&p95("Two", 2)));
-    let refused = |world: &World| {
-        let refusal = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-            .expect_err("S4 refuses the independent Both workload");
-        prob_world::assert_unemittable_workload(&refusal);
-        (refusal.code(), refusal.cause())
-    };
-    let before = refused(&world);
-    assert_eq!(
-        before,
-        (
-            fsl_foundation::Code::UnsupportedConstruct,
-            Some("not-yet-implemented")
-        )
-    );
+    let world = World::with_mixed_workload(&prob_world::service(&p95("Two", 2)));
+    let before = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
+        .expect("the supplemented unit emits");
 
     let serve = || {
         let mut records = serve_items(
@@ -556,7 +532,9 @@ fn the_provider_entry_serves_a_package_s4_refuses_to_emit() {
         );
     }
     assert_eq!(serve(), record);
-    assert_eq!(refused(&world), before);
+    let after = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
+        .expect("the supplemented unit still emits");
+    assert_eq!(before.package().bytes(), after.package().bytes());
 }
 
 /// The item at `index` deciding `P95` (threshold 2) with `method` under

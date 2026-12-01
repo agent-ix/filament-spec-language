@@ -11,7 +11,15 @@ use ix_trace_rs::trace;
 #[path = "it/analyze_cli_support.rs"]
 mod analyze_cli_support;
 #[path = "it/analyze_family_support.rs"]
+#[expect(
+    dead_code,
+    reason = "shared integration fixture helpers span multiple test binaries"
+)]
 mod analyze_family_support;
+#[expect(
+    dead_code,
+    reason = "shared integration fixture helpers span multiple test binaries"
+)]
 #[path = "it/counter.rs"]
 mod counter;
 #[path = "it/external_oracle/mod.rs"]
@@ -35,10 +43,18 @@ mod model_settle_support;
 #[path = "it/prob_world.rs"]
 mod prob_world;
 #[path = "it/probability_forgery_support.rs"]
+#[expect(
+    dead_code,
+    reason = "shared integration fixture helpers span multiple test binaries"
+)]
 mod probability_forgery_support;
 #[path = "it/timed_world.rs"]
 mod timed_world;
 #[path = "it/zone_search.rs"]
+#[expect(
+    dead_code,
+    reason = "shared integration fixture helpers span multiple test binaries"
+)]
 mod zone_search;
 #[path = "it/zone_replay.rs"]
 mod zone_replay;

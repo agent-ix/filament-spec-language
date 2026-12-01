@@ -987,7 +987,7 @@ fn carry_moves<
         for (target, written) in group {
             funding.work(1)?;
             let mut read = Vec::new();
-            fields_read(written, &mut read, funding)?;
+            fields_read_in(written, &mut read, funding)?;
             for (into, path) in clocks() {
                 funding.work(1)?;
                 let Some(below) = below_slot(path, target, funding)? else {
@@ -1042,10 +1042,16 @@ fn raise_caps<T: Clone + Ord, A: SourceFunding>(
     Ok(())
 }
 
+/// The receiver's collection fields `written` carries elements from, in
+/// pre-order. Both callers use the same explicit heap stack at any depth.
+fn fields_read<'w>(written: &'w Written, read: &mut Vec<&'w str>) {
+    infallible(fields_read_in(written, read, &mut LegacyFunding));
+}
+
 /// The receiver's collection fields `written` carries elements from. An
 /// explicit funded stack preserves the old literal/source/body read order.
 #[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
-fn fields_read<'w, A: SourceFunding>(
+fn fields_read_in<'w, A: SourceFunding>(
     written: &'w Written,
     read: &mut Vec<&'w str>,
     funding: &mut A,
@@ -1414,7 +1420,7 @@ mod tests {
         );
         assert_eq!(budget.integers, 0);
         let mut read = Vec::new();
-        fields_read(
+        fields_read_in(
             &writes[1].1,
             &mut read,
             &mut CallerFunding {
@@ -1615,5 +1621,125 @@ mod tests {
         assert!(DelayInterval::of(&exact(4), ClockOp::Equal, &exact(3))
             .meet(&DelayInterval::all())
             .is_empty());
+    }
+}
+
+#[cfg(test)]
+mod fields_read_tests {
+    use super::{fields_read, Written};
+    use filament_exact::CollectionKind;
+    use ix_trace_rs::trace;
+
+    /// The recursive body [`fields_read`] replaced.
+    fn recursive<'w>(written: &'w Written, read: &mut Vec<&'w str>) {
+        match written {
+            Written::Field { field, .. } => read.push(field),
+            Written::Element(_) | Written::Fresh(_) => {}
+            Written::Literal { occurrences, .. } => {
+                for occurrence in occurrences {
+                    recursive(occurrence, read);
+                }
+            }
+            Written::Filter(source) | Written::Flatten(source) | Written::Convert(source) => {
+                recursive(source, read);
+            }
+            Written::Map { source, body } => {
+                recursive(source, read);
+                recursive(body, read);
+            }
+        }
+    }
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, bound: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % bound
+        }
+    }
+
+    fn random(rng: &mut Rng, depth: usize) -> Written {
+        let choice = if depth == 0 {
+            rng.below(3)
+        } else {
+            rng.below(8)
+        };
+        let inner = |rng: &mut Rng| Box::new(random(rng, depth.saturating_sub(1)));
+        match choice {
+            0 => Written::Field {
+                field: format!("f{}", rng.below(9)),
+                pre: rng.below(2) == 0,
+            },
+            1 => Written::Element("e".to_owned()),
+            2 => Written::Fresh(Vec::new()),
+            3 => Written::Literal {
+                kind: CollectionKind::Sequence,
+                occurrences: (0..rng.below(4)).map(|_| random(rng, depth - 1)).collect(),
+            },
+            4 => Written::Filter(inner(rng)),
+            5 => Written::Flatten(inner(rng)),
+            6 => Written::Convert(inner(rng)),
+            _ => Written::Map {
+                source: inner(rng),
+                body: inner(rng),
+            },
+        }
+    }
+
+    /// The fields read, in order, equal the recursive body's on random
+    /// writes.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn fields_read_matches_the_recursive_body() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        for _ in 0..2000 {
+            let depth = 1 + usize::try_from(rng.below(7)).expect("small");
+            let written = random(&mut rng, depth);
+            let (mut expected, mut actual) = (Vec::new(), Vec::new());
+            recursive(&written, &mut expected);
+            fields_read(&written, &mut actual);
+            assert_eq!(actual, expected);
+        }
+    }
+
+    /// A field under 100,000 nested `flatten`s and `map` sources is read on a
+    /// 512 KiB stack. `Written` belongs to the checker and still drops
+    /// recursively, so the test takes it apart one level at a time.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn fields_read_takes_a_100000_deep_write_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut written = Written::Field {
+                    field: "deep".to_owned(),
+                    pre: true,
+                };
+                for level in 0..100_000 {
+                    written = if level % 2 == 0 {
+                        Written::Flatten(Box::new(written))
+                    } else {
+                        Written::Map {
+                            source: Box::new(written),
+                            body: Box::new(Written::Element("e".to_owned())),
+                        }
+                    };
+                }
+                let mut read = Vec::new();
+                fields_read(&written, &mut read);
+                assert_eq!(read, ["deep"]);
+                loop {
+                    written = match written {
+                        Written::Flatten(source) | Written::Map { source, .. } => *source,
+                        _ => break,
+                    };
+                }
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("no stack overflow on a 512 KiB stack");
     }
 }

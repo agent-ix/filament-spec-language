@@ -314,6 +314,7 @@ fn random_parameter_node(
     })
 }
 
+#[implements("FR-740-AC-9")]
 fn workload_node(
     ids: &StructuralIds,
     graph: &CheckedGraph,
@@ -340,12 +341,13 @@ fn workload_node(
         BuiltinScalar::Rational,
         &region,
     )?;
-    // A workload whose operations no single model type's lineage declares
-    // has no model node to hang from; QSL-2444 tracks emitting it.
-    let (_, model) = workload
-        .model_key()
-        .and_then(|declaration| model_node(ids, graph.package_name(), nodes, declaration))
+    let model_key = workload
+        .model_node_key(graph.package_name())
         .ok_or_else(unwritable)?;
+    let model = node_id(ids, model_key);
+    if !nodes.iter().any(|node| node.node_id == model) {
+        return Err(unwritable());
+    }
     let key = workload
         .node_key(graph.package_name())
         .ok_or_else(unwritable)?;
@@ -361,17 +363,6 @@ fn workload_node(
         weights.push((declaring, operation.name().to_owned(), weight.clone()));
     }
     weights.sort_by(|left, right| (&left.0, &left.1).cmp(&(&right.0, &right.1)));
-    // FSpec FR-640 Reader rule 3 reads a workload's operation names as distinct, so
-    // one that weighs two declarations of a name (a subtype of two parents
-    // that each declare it) is refused here with its locus; the reader rule is
-    // QSL-2707.
-    if weights
-        .iter()
-        .enumerate()
-        .any(|(at, (_, name, _))| weights[..at].iter().any(|(_, earlier, _)| earlier == name))
-    {
-        return Err(unwritable());
-    }
     let rows = weights
         .iter()
         .map(|(declaring, operation, weight)| {

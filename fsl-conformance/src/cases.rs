@@ -111,16 +111,6 @@ const REPEAT_NO_PROGRESS: Input = input(
     include_bytes!("../cases/repeat-no-progress.native"),
 );
 
-/// FR-185-AC-12's still-unsupported workload over unrelated object types.
-const MIXED_WORKLOAD: Input = input(
-    "mixed-workload.native",
-    include_bytes!("../cases/mixed-workload.native"),
-);
-const MIXED_WORKLOAD_PACKAGE: Input = input(
-    "mixed-workload-package.json",
-    include_bytes!("../cases/mixed-workload-package.json"),
-);
-
 /// `Service` with the probabilistic claim `Two` (FR-188).
 const SERVICE_CLAIM: Input = input(
     "service-claim.native",
@@ -441,8 +431,8 @@ static MATRIX: &[MatrixCell] = &[
         Verb::Package,
         OutcomeKind::Unsupported,
         CaseInput::Package(FrontEndInput {
-            unit: MIXED_WORKLOAD,
-            packages: &[MIXED_WORKLOAD_PACKAGE],
+            unit: REPEAT_NO_PROGRESS,
+            packages: &[COUNTER_PACKAGE],
             limit: FrontEndLimit::Default,
         }),
         Cancellation::None,

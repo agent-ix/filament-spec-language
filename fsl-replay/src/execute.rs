@@ -485,6 +485,16 @@ pub enum ReplayRefusal {
         /// The mismatching envelope member.
         member: &'static str,
     },
+    /// FSpec FR-393 "Validation": the model-graph evidence document is not one
+    /// for the recompiled subject. Replay did not run.
+    #[error(
+        "invalid_runtime_input/invalid-value: model-graph evidence member `{pointer}` is not one of the subject"
+    )]
+    ModelGraphEvidence {
+        /// The JSON pointer of the member within the document, empty for the
+        /// document itself.
+        pointer: String,
+    },
     /// FR-170: the explicit state-graph replay entry received another arm.
     #[error(
         "invalid_runtime_input/invalid-value at /replay/source: state-graph replay requires a ModelGraph source"
@@ -717,6 +727,7 @@ impl ReplayRefusal {
             Self::MissingFairnessPremise { .. } => Code::UnsupportedProjection,
             Self::ObservedTemporalMismatch { .. } => Code::StaleDependency,
             Self::ModelGraphMismatch { .. } => Code::StaleDependency,
+            Self::ModelGraphEvidence { .. } => Code::InvalidRuntimeInput,
             Self::ObservedTemporalInput { .. } => Code::InvalidRuntimeInput,
             Self::ObservedTemporalRefusal(TemporalRefusal::Fault(_)) => Code::RuntimeInvariant,
             Self::ObservedTemporalRefusal(_) => Code::InvalidRuntimeInput,
@@ -822,6 +833,7 @@ impl ReplayRefusal {
             Self::MissingFairnessPremise { .. } => Some("missing-fairness-premise"),
             Self::ObservedTemporalMismatch { .. } => Some("content-mismatch"),
             Self::ModelGraphMismatch { .. } => Some("content-mismatch"),
+            Self::ModelGraphEvidence { .. } => Some("invalid-value"),
             Self::ObservedTemporalInput { .. } => Some("invalid-value"),
             Self::ObservedTemporalRefusal(TemporalRefusal::Fault(_)) => None,
             Self::ObservedTemporalRefusal(_) => Some("invalid-value"),
@@ -945,6 +957,9 @@ impl ReplayRefusal {
                 }
                 _ => Cow::Borrowed("/replay/obligation_identity"),
             }),
+            Self::ModelGraphEvidence { pointer } => Some(Cow::Owned(format!(
+                "/replay/source/model_graph/evidence{pointer}"
+            ))),
             Self::ObservedTemporalInput { pointer, .. } => Some(Cow::Borrowed(pointer)),
             Self::PackageSources(_) => Some(Cow::Borrowed("/package/lock/sources")),
             Self::CatalogPackage(refusal) => refusal

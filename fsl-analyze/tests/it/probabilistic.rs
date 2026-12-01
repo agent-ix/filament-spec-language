@@ -84,6 +84,7 @@ mod producer_subject_shape;
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
 mod reward_evaluator_port;
+mod stack_safe_exact;
 mod state_probabilistic_replay;
 mod statistical_coverage;
 mod statistical_fr192;

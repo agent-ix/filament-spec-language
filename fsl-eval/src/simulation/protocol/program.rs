@@ -2008,3 +2008,63 @@ impl<'a> Program<'a> {
         Ok(spans)
     }
 }
+
+#[cfg(test)]
+pub(super) mod run_tree {
+    //! Programs built in code for the tests of walks over the `run` tree.
+
+    use super::*;
+
+    /// A program that holds only a `run` tree: its controls, `repeat`s,
+    /// `await`s and `fence` orderings, with no binders, attempts' operations,
+    /// messages or obligations, at a depth no checked source reaches cheaply.
+    pub(in crate::simulation::protocol) fn program(
+        root: ProtocolNodeId,
+        controls: BTreeMap<ProtocolNodeId, Control>,
+        loops: BTreeMap<ProtocolNodeId, Loop<'static>>,
+        awaits: BTreeMap<ProtocolNodeId, Await>,
+        fences: BTreeMap<ProtocolNodeId, AccessOrdering>,
+    ) -> Program<'static> {
+        Program {
+            root,
+            controls,
+            attempts: BTreeMap::new(),
+            recommendations: BTreeMap::new(),
+            joins: BTreeMap::new(),
+            loops,
+            choices: BTreeMap::new(),
+            awaits,
+            checks: BTreeMap::new(),
+            fences,
+            events: BTreeMap::new(),
+            related: BTreeMap::new(),
+            messages: BTreeMap::new(),
+            message_nodes: BTreeMap::new(),
+            channels: Vec::new(),
+            finish: Finish {
+                node: root,
+                text: String::new(),
+                constraint: None,
+                binder: (0, ValueType::Boolean),
+            },
+            slots: Vec::new(),
+            package_binders: Vec::new(),
+            readers: Vec::new(),
+            binder_of: BTreeMap::new(),
+            binder_types: Vec::new(),
+            terminal: Terminal::None,
+            templates: Vec::new(),
+            effects: BTreeMap::new(),
+            spans: BTreeMap::new(),
+            reader_positions: Vec::new(),
+            loop_of: BTreeMap::new(),
+            replicated: Vec::new(),
+            acting: BTreeMap::new(),
+            activation: None,
+            activation_slot: None,
+            trigger_read: false,
+            captures: Vec::new(),
+            capture_slots: Vec::new(),
+        }
+    }
+}

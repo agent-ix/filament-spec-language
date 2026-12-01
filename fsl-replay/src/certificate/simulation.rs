@@ -935,7 +935,7 @@ mod written_verdict_tests {
     #[test]
     fn a_verdict_transition_writes_a_name_identity_as_the_name() {
         let object = r#"{"node":"ix://a/b/C/d","package":"a/b"}"#;
-        for (identity, written) in [(r#""tick""#, "tick"), (object, object)] {
+        for (identity, written) in [(r#""tick""#, "tick"), (object, "ix://a/b/C/d")] {
             let verdict = FailedStep::NoAbstractMatch {
                 position: 0,
                 transition: ModelTransition::new(

@@ -311,6 +311,7 @@ mod protocol_proof;
 mod protocol_structure;
 #[cfg(test)]
 pub(crate) use native_result::reencode_clause_document as native_result_reencode_for_tests;
+pub(crate) use native_result::undefined_cause;
 pub(crate) use native_result::{item_record, ReasonWire};
 pub use native_result::{
     item_run_result_value, read_labelled, read_native_run_result, read_native_run_result_bounded,
@@ -323,8 +324,8 @@ pub use native_result::{
     NativeRunOutcome, NativeRunReadError, NativeRunResult, NativeRunResultError,
     OutcomeDiagnosticRead, ProgressValueRead, ProtocolAnalysisKind, ProtocolAnalysisRecord,
     ProtocolIncompleteCause, ProtocolInconclusiveCause, ProtocolProofBasis, ProtocolRecordError,
-    ProtocolSettlementEntry, RefusalLocus, RunPosition, RunSpan, SourceRef, TemporalRecord,
-    UndefinedLocusRead, UnsupportedDiagnostic,
+    ProtocolSettlementEntry, RefusalLocus, RunPosition, RunSpan, SourceRef, StepTag,
+    TemporalRecord, UndefinedLocusRead, UnsupportedDiagnostic,
 };
 pub(crate) use native_result::{replay_locus_wire, replay_outcome_wire};
 pub use native_result::{
