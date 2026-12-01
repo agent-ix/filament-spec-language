@@ -188,7 +188,8 @@ impl Model {
         json!({
             "identity": identity.clone(), "name": name, "typeRef": type_ref,
             "presence": "required", "nullable": false, "defaultKind": "none",
-            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false,
+                "unique": type_ref != "ix://filament/native/Clock"},
             "origin": Self::origin(&identity),
         })
     }

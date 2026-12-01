@@ -931,6 +931,7 @@ impl ModelSystem<'_> {
             state,
             Some(post_presence),
             Some(clock_selectors),
+            None,
             Some(cancel),
             key_policy,
         )?;
