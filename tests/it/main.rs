@@ -166,6 +166,7 @@ mod run_value_spellings;
 mod run_values;
 mod run_wire;
 mod seam5_retired;
+mod semantic_reference;
 mod source_map;
 #[cfg(feature = "checked-handoff")]
 mod source_object_emission;

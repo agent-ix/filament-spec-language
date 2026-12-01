@@ -30,6 +30,13 @@ pub use source_enum_catalog::{
 mod reference_catalog;
 #[cfg(feature = "std")]
 pub use reference_catalog::{ReferenceCatalog, ReferenceCatalogError, ReferenceDeclaration};
+#[cfg(feature = "std")]
+mod semantic_reference;
+#[cfg(feature = "std")]
+pub use semantic_reference::{
+    consume_semantic_reference, SemanticReferenceError, SemanticReferenceErrorCode,
+    SemanticReferenceSupport,
+};
 
 /// FR-286: the typed refusal pairs produced by package admission and emission.
 pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
