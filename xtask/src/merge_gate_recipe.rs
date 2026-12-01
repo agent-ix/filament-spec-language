@@ -6394,7 +6394,7 @@ mod tests {
                 })
         }));
 
-        let recipe = plan(workspace_root(), &["fsl-semantics/src/model/dispatch.rs"]);
+        let recipe = plan(workspace_root(), &[root]);
         assert!(recipe.selectors.iter().any(|selector| {
             selector.package == "fsl-semantics"
                 && selector.target == TestTarget::Integration("it_model_dispatch".to_owned())
