@@ -1047,6 +1047,113 @@ mod simulation {
         assert!(execution["operation"].is_object() || execution["operation"].is_string());
         assert!(execution["abstract_arguments"].is_array(), "{execution}");
     }
+
+    /// The source route's refinement facts of a CAS world, as the arm reads
+    /// them.
+    struct CasSimulation<'w>(&'w Cas);
+
+    impl fsl_replay::contract_check::ContractSimulationInput for CasSimulation<'_> {
+        fn refinement(&self) -> &dyn fsl_replay::RefinementRead {
+            self.0.refinement()
+        }
+
+        fn proof_eligible(&self) -> bool {
+            self.0.refinement().proof_eligible()
+        }
+
+        fn operation(
+            &self,
+            row: usize,
+        ) -> Option<fsl_replay::contract_check::ContractOperationIdentity> {
+            let (declaring, name) = self.0.refinement().steps().get(row)?.concrete_operation()?;
+            let anchor = self
+                .0
+                .package()
+                .graph()
+                .operation_anchor_of(declaring.clone(), name)?
+                .clone();
+            Some(fsl_replay::contract_check::ContractOperationIdentity {
+                declaring,
+                name: name.to_owned(),
+                anchor,
+            })
+        }
+
+        fn world(&self) -> &dyn fsl_replay::RefinementWorld {
+            self.0.package()
+        }
+
+        fn abstract_initial(&self) -> &[fsl_semantics::model::observation::DocumentRef] {
+            &[]
+        }
+
+        fn typed_value_json(&self, value: &filament_exact::Value) -> Option<serde_json::Value> {
+            let scope = self.0.package().graph().scope();
+            fsl_eval::simulation::model::typed_value_json(
+                value,
+                scope.types(),
+                scope.variant_types(),
+                scope.enums(),
+            )
+        }
+    }
+
+    /// FSpec FR-485-AC-21: a received `simulation-step` document replays from
+    /// its records with the rule's arguments read from the recorded
+    /// `abstract_arguments`: the written document reproduces, and the same
+    /// document with no `abstract_arguments`, or with a value the row's
+    /// argument does not take, does not.
+    #[trace("FSpec-TC-974", "FSpec-FR-485-AC-21")]
+    #[test]
+    fn a_simulation_step_document_replays_with_its_recorded_abstract_arguments() {
+        use fsl_replay::contract_check::{ContractCounterexampleDocument, ReadDocument};
+        let world = Cas::with(Variant::LOST_UPDATE, &lost_update_refinement());
+        let claim = item(&world, Some("commitA"));
+        let record = run(&world, &claim);
+        let (_, counterexamples) =
+            fsl_analyze::analyze::split_records(vec![record], world.package());
+        let [found] = counterexamples.as_slice() else {
+            panic!("one refuted item");
+        };
+        let wire = found.wire.clone().expect("the violation is spelled");
+        let concrete = world.concrete_system(UNLIMITED);
+        let abstract_system = world.abstract_system(UNLIMITED);
+        let simulation = CasSimulation(&world);
+        let target = ContractTarget {
+            claim: select_contract(world.package(), &claim).expect("selects"),
+            package: None,
+            simulation: Some(&simulation),
+            concrete: &concrete,
+            abstract_system: Some(&abstract_system),
+        };
+        let read = |wire: &serde_json::Value| {
+            let document: ContractCounterexampleDocument =
+                serde_json::from_value(wire.clone()).expect("a document");
+            target.read_document(&document).expect("no fault")
+        };
+        assert!(matches!(read(&wire), ReadDocument::Reproduced(_)), "{wire}");
+
+        let mut missing = wire.clone();
+        missing["executions"][0]
+            .as_object_mut()
+            .expect("an execution")
+            .remove("abstract_arguments");
+        assert!(matches!(read(&missing), ReadDocument::NotReproduced(_)));
+
+        let mut wrong = wire;
+        let arguments = wrong["executions"][0]["abstract_arguments"]
+            .as_array_mut()
+            .expect("the abstract arguments");
+        if arguments.is_empty() {
+            arguments.push(serde_json::json!({
+                "parameter": "{\"node\":\"none\",\"package\":\"none\"}",
+                "value": {"type": "boolean", "value": true},
+            }));
+        } else {
+            arguments[0]["value"] = serde_json::json!({"type": "boolean", "value": true});
+        }
+        assert!(matches!(read(&wrong), ReadDocument::NotReproduced(_)));
+    }
 }
 
 // ---- implementation bindings (FR-353) ----
