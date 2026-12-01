@@ -764,6 +764,7 @@ impl Check<'_> {
         "FR-1051-AC-10",
         "FR-1051-AC-23"
     )]
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     fn run(&self) -> Outcome {
         let mut outcome = Outcome {
             errors: self.class_errors(),

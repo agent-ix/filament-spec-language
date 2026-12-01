@@ -3,6 +3,7 @@
 //! classes, trusted base, exception rows, routes and producer-built types,
 //! compared with the check's data. Test code: nothing else reads the tables.
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Extent, Policy};
@@ -260,6 +261,7 @@ fn exception_differences(differences: &mut Vec<String>, text: &str, policy: &Pol
 }
 
 /// Every difference between FR-1051's text and `policy`.
+#[implements("FR-1051-AC-9", "FR-1051-AC-20", "FR-1051-AC-22")]
 pub(super) fn differences(text: &str, policy: &Policy) -> Vec<String> {
     let mut differences = Vec::new();
     class_differences(&mut differences, text, policy);

@@ -119,6 +119,13 @@ fn a_rule_owner_must_exist_once_on_the_checker_side() {
             "{}",
             outcome.report()
         );
+        let errors = outcome.errors.join("\n");
+        for site in [
+            "source fsl_replay::certificate::source",
+            "package fsl_replay::certificate::package",
+        ] {
+            assert!(errors.contains(site), "{}", outcome.report());
+        }
     }
 }
 

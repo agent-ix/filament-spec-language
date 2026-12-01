@@ -79,36 +79,6 @@ impl Check<'_> {
                 ));
                 continue;
             }
-            let owners: Vec<usize> = self
-                .index
-                .values
-                .iter()
-                .enumerate()
-                .filter(|(_, value)| {
-                    value.item.path == rule.owner && value.item.kind == Kind::Function
-                })
-                .map(|(id, _)| id)
-                .collect();
-            let [owner] = owners.as_slice() else {
-                errors.push(format!(
-                    "route rule {} owner {} has {} definitions, expected one",
-                    rule.id,
-                    rule.owner,
-                    owners.len()
-                ));
-                continue;
-            };
-            let item = &self.index.values[*owner].item;
-            let in_base = self
-                .named(&Resolved::Value(*owner))
-                .is_some_and(|named| self.in_base(&named));
-            if self.item_class(item) != Some(Class::Checker) && !in_base {
-                errors.push(format!(
-                    "route rule {} owner {} is not checker code or trusted base",
-                    rule.id, rule.owner
-                ));
-                continue;
-            }
             let sites: Vec<String> = rule
                 .source
                 .iter()
@@ -124,6 +94,39 @@ impl Check<'_> {
                         .map(|path| format!("producer {}", self.rule_site(path))),
                 )
                 .collect();
+            let owners: Vec<usize> = self
+                .index
+                .values
+                .iter()
+                .enumerate()
+                .filter(|(_, value)| {
+                    value.item.path == rule.owner && value.item.kind == Kind::Function
+                })
+                .map(|(id, _)| id)
+                .collect();
+            let [owner] = owners.as_slice() else {
+                errors.push(format!(
+                    "route rule {} owner {} has {} definitions, expected one; routes: {}",
+                    rule.id,
+                    rule.owner,
+                    owners.len(),
+                    sites.join("; ")
+                ));
+                continue;
+            };
+            let item = &self.index.values[*owner].item;
+            let in_base = self
+                .named(&Resolved::Value(*owner))
+                .is_some_and(|named| self.in_base(&named));
+            if self.item_class(item) != Some(Class::Checker) && !in_base {
+                errors.push(format!(
+                    "route rule {} owner {} is not checker code or trusted base; routes: {}",
+                    rule.id,
+                    rule.owner,
+                    sites.join("; ")
+                ));
+                continue;
+            }
             for caller in rule.source.iter().chain(rule.package).chain(rule.producer) {
                 if !self
                     .index
@@ -132,8 +135,9 @@ impl Check<'_> {
                     .any(|value| value.item.path == *caller && value.item.kind == Kind::Function)
                 {
                     errors.push(format!(
-                        "route rule {} caller {caller} is not defined",
-                        rule.id
+                        "route rule {} caller {caller} is not defined; routes: {}",
+                        rule.id,
+                        sites.join("; ")
                     ));
                 } else if !reaches(&graph, caller, rule.owner) {
                     findings.push(format!(
