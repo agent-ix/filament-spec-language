@@ -1621,7 +1621,7 @@ fn model_unit_produced_forms() -> &'static BTreeSet<String> {
 }
 
 #[test]
-#[trace("FR-350-AC-24", "FR-710-AC-3", "FR-710-AC-11")]
+#[trace("FR-350-AC-24", "FR-710-AC-3")]
 fn model_unit_forms_are_emitted_from_source_and_strictly_admitted() {
     assert_eq!(model_unit_produced_forms().len(), 6);
 }
