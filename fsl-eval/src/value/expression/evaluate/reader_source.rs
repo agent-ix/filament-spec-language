@@ -58,6 +58,10 @@ impl<'arena> NodeSource<'arena> for ReaderNode<'arena> {
         self.projection.location(self.index)
     }
 
+    fn runtime_position(self) -> Option<usize> {
+        self.projection.runtime_position(self.index)
+    }
+
     fn occurrence(self) -> Option<OccurrenceKey> {
         self.projection.occurrence(self.index).cloned()
     }

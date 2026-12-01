@@ -5709,7 +5709,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }
         if self.on_claim_level() {
             if let Some(trail) = self.trail.as_mut() {
-                if let Some(location) = node.location() {
+                if let Some(position) = node.runtime_position() {
+                    trail.decide_runtime(position, value);
+                } else if let Some(location) = node.location() {
                     trail.decide(location, value);
                 }
             }

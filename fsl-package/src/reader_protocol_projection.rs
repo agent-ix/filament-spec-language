@@ -45,6 +45,7 @@ use crate::wire_form::{has_form, has_tag, split_tag_form, OperationSuffix, WireF
 /// Wire terms and producer rows stay inside fsl-package.
 pub struct ReaderProtocolProjection {
     nodes: Vec<ReaderProjectedNode>,
+    runtime_positions: Vec<Option<usize>>,
     functions: Vec<ReaderFunction>,
     root: usize,
     selected_function: Option<usize>,
@@ -82,12 +83,28 @@ impl ReaderProtocolProjection {
                 additional: self.nodes.len() as u128,
                 source,
             })?;
+        crate::native_row::items(budget, locus, self.nodes.len())?;
+        self.runtime_positions
+            .try_reserve_exact(self.nodes.len())
+            .map_err(|source| UseSourceRefusal::Allocation {
+                additional: self.nodes.len() as u128,
+                source,
+            })?;
+        self.runtime_positions.resize(self.nodes.len(), None);
+        let mut runtime_position = 0_usize;
         pending.push(self.root);
         let mut keys = fsl_semantics::check::wire_id::StructuralKeys::default();
         let mut path = UsePathState::new(Location::root(Origin::Expression));
         let mut visit = 0_usize;
         while let Some(position) = pending.pop() {
             crate::native_row::work(budget, locus, 1)?;
+            *self
+                .runtime_positions
+                .get_mut(position)
+                .ok_or_else(missing)? = Some(runtime_position);
+            runtime_position = runtime_position
+                .checked_add(1)
+                .ok_or(UseSourceRefusal::SizeOverflow)?;
             for part in 0..3 {
                 let node = self.nodes.get(position).ok_or_else(missing)?;
                 let application = match part {
@@ -228,6 +245,13 @@ impl ReaderProtocolProjection {
         self.nodes
             .get(index)
             .and_then(|node| node.location.as_ref())
+    }
+
+    /// A position in this projection's actual root operand traversal. This is
+    /// only a runtime decision coordinate; it carries no source attribution
+    /// and does not enter called function bodies.
+    pub fn runtime_position(&self, index: usize) -> Option<usize> {
+        self.runtime_positions.get(index).copied().flatten()
     }
 
     /// The structural key of the node at an arena index.
@@ -1486,6 +1510,7 @@ impl<'wire> WireIndex<'wire> {
             locals: std::rc::Rc::new(locals),
         })?;
         let mut projection = ReaderProtocolProjection {
+            runtime_positions: Vec::new(),
             nodes: builder.nodes,
             functions: builder.functions,
             root: root_index,
@@ -1532,6 +1557,7 @@ impl<'wire> WireIndex<'wire> {
         let root = function.body;
         let frame_slots = function.slots;
         let mut projection = ReaderProtocolProjection {
+            runtime_positions: Vec::new(),
             nodes: builder.nodes,
             functions: builder.functions,
             root,
@@ -5849,6 +5875,99 @@ mod order_tests {
         );
     }
 
+    #[trace("FR-531-AC-71", "FR-265-AC-3")]
+    #[test]
+    fn rooted_control_positions_do_not_supply_missing_source_locations() {
+        use filament_contract_model::NativeJoinBudget;
+        use filament_semantic_value::provenance::OccurrenceKey;
+        let (_, checked) = crate::emit::tests::package_from_text(
+            r#"profile t = "filament.temporal.event-position.false-extension/v1";
+record Counter { ok: Boolean; }
+temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok then c.ok else false) }
+"#,
+        );
+        let selections = checked
+            .graph()
+            .temporal_clauses()
+            .iter()
+            .map(|clause| {
+                crate::emit::TemporalClockSelection::new(
+                    checked.graph().source().clone(),
+                    clause.clause().span(),
+                    filament_contract_model::ClockConfiguration::EventPosition {
+                        sequence_authority: "sequence".into(),
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        let emission = crate::emit::emit_checked_with_temporal_selections(
+            &checked,
+            &selections,
+            crate::checked::EmitLimits::new(1 << 20),
+        )
+        .unwrap();
+        let admitted = match filament_contract_model::read_checked_package(
+            emission.package().bytes(),
+            crate::checked_v2::V2ReadLimits::fixture().for_ir(),
+            emission.evidence(),
+        ) {
+            filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            other => panic!("authentic consuming rows admit: {other:?}"),
+        };
+        let mut supply_budget = NativeJoinBudget::new(10_000_000, 10_000_000);
+        let identities = emission
+            .identity_rows(&admitted, &mut supply_budget)
+            .unwrap();
+        let package = crate::BarePackage::new(&admitted)
+            .with_supply(
+                crate::BareSupply {
+                    identities: &identities,
+                    equality: None,
+                },
+                &mut supply_budget,
+            )
+            .unwrap();
+        let name = &admitted.temporal_clause_names().unwrap()[0];
+        let graph = crate::checked_v2::wire_graph(&admitted).unwrap();
+        let claim = OccurrenceKey::new(
+            graph.key(&name.declaration).unwrap(),
+            filament_exact::Origin::new(filament_exact::Role::new("claim"), name.occurrence),
+        );
+        let subject = crate::checked_views::temporal_subject(&admitted, &name.declaration).unwrap();
+        let position = subject
+            .formula_graph()
+            .iter()
+            .position(|formula| {
+                formula.kind() == Some(crate::checked_views::FormulaOperation::Holds)
+            })
+            .unwrap();
+        let mut budget = NativeJoinBudget::new(10_000_000, 10_000_000);
+        let term = package
+            .project_holds_for_use(&claim, position, &mut budget)
+            .unwrap();
+        let projection = term.projection();
+        let root = projection.root();
+        assert!(matches!(projection.kind(root), Some(NodeKind::If { .. })));
+        assert_eq!(projection.runtime_position(root), Some(0));
+        assert_eq!(projection.location(root), None);
+        assert_eq!(projection.occurrence(root), None);
+        assert_eq!(projection.nodes[root].selected_region, None);
+        for (expected, node) in walk(&projection.nodes, root).into_iter().enumerate() {
+            assert_eq!(projection.runtime_position(node), Some(expected));
+        }
+        let spent = budget.consumed();
+        assert!(matches!(
+            package.project_holds_for_use(
+                &claim,
+                position,
+                &mut NativeJoinBudget::new(spent.work, spent.storage - 1)
+            ),
+            Err(crate::bare_term::BareUseProjectionRefusal::Use(
+                crate::occurrence_source::UseSourceRefusal::Native(_)
+            ))
+        ));
+    }
+
     /// Source-emitted population parameters retain their exact optional maximum.
     #[trace("FR-945-AC-1", "FR-650-AC-1", "FR-1039-AC-11")]
     #[test]
@@ -6086,6 +6205,7 @@ mod order_tests {
             ))
         };
         let mut projection = ReaderProtocolProjection {
+            runtime_positions: Vec::new(),
             nodes: vec![ReaderProjectedNode::leaf(
                 NodeKind::Local(0),
                 nested(reference),

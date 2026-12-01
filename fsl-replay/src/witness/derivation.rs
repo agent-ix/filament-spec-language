@@ -517,8 +517,9 @@ pub(crate) fn decisive_stop<'e>(
     }
 }
 
-/// The same decision walk over the admitted evaluator projection. Locations
-/// are the projection's actual checker paths, including repeated visits.
+/// The same decision walk over the admitted evaluator projection. Runtime
+/// decisions use actual operand positions; quantifier stops retain their
+/// admitted source locations.
 pub(crate) fn decisive_package_stop<'e>(
     projection: &fsl_package::ReaderProtocolProjection,
     evaluation: &'e ClauseEvaluation,
@@ -527,10 +528,19 @@ pub(crate) fn decisive_package_stop<'e>(
     let mut node = projection.root();
     loop {
         let kind = projection.kind(node).ok_or_else(fault)?;
-        let location = projection.location(node).ok_or_else(fault)?;
-        match decisive_step(kind, || evaluation.decision(location).ok_or_else(fault))? {
+        match decisive_step(kind, || {
+            if let Some(position) = projection.runtime_position(node) {
+                evaluation.runtime_decision(position).ok_or_else(fault)
+            } else {
+                let location = projection.location(node).ok_or_else(fault)?;
+                evaluation.decision(location).ok_or_else(fault)
+            }
+        })? {
             DecisiveStep::Child(next) => node = *next,
-            DecisiveStep::Quantifier => return Ok(evaluation.stop(location)),
+            DecisiveStep::Quantifier => {
+                let location = projection.location(node).ok_or_else(fault)?;
+                return Ok(evaluation.stop(location));
+            }
             DecisiveStep::End => return Ok(None),
         }
     }

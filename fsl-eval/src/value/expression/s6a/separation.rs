@@ -153,6 +153,13 @@ impl ClauseEvaluation {
         self.trail.decisions.get(at).copied()
     }
 
+    /// The decision at an actual projected operand position. This coordinate
+    /// is independent of admitted source locations and is never serialized
+    /// as one.
+    pub fn runtime_decision(&self, position: usize) -> Option<bool> {
+        self.trail.runtime_decisions.get(&position).copied()
+    }
+
     /// The stop report of the quantifier node at `at`, on the claim's own
     /// level, when it stopped before its last element.
     pub fn stop(&self, at: &Location) -> Option<&StopReport> {
@@ -340,6 +347,7 @@ pub(crate) struct Trail {
     selection_paths: BTreeMap<Location, Option<RuntimeValuePath>>,
     reads: Vec<ClauseRead>,
     decisions: BTreeMap<Location, bool>,
+    runtime_decisions: BTreeMap<usize, bool>,
     stops: BTreeMap<Location, StopReport>,
     comparisons: BTreeMap<Location, ComparisonReport>,
     /// Each recorded collection or record beside its provenance; looked up
@@ -367,6 +375,7 @@ impl Trail {
             selection_paths: BTreeMap::new(),
             reads: Vec::new(),
             decisions: BTreeMap::new(),
+            runtime_decisions: BTreeMap::new(),
             stops: BTreeMap::new(),
             comparisons: BTreeMap::new(),
             located: Vec::new(),
@@ -401,6 +410,10 @@ impl Trail {
 
     pub(crate) fn decide(&mut self, at: &Location, value: bool) {
         self.decisions.insert(at.clone(), value);
+    }
+
+    pub(crate) fn decide_runtime(&mut self, position: usize, value: bool) {
+        self.runtime_decisions.insert(position, value);
     }
 
     /// The decision recorded at `at`, for the evaluator's own tests.

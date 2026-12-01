@@ -47,6 +47,12 @@ pub(crate) trait NodeSource<'a>: Copy + 'a {
     /// location it does not hold.
     fn location(self) -> Option<&'a Location>;
 
+    /// A runtime-only position for a projected root operand. Source locations
+    /// remain independently absent where the admitted wire carries none.
+    fn runtime_position(self) -> Option<usize> {
+        None
+    }
+
     /// The occurrence key of the node's application where the source holds
     /// it beside the node: a reader node's paired `protocol_locations`
     /// row; `None` for a checked node, whose occurrence the checked graph

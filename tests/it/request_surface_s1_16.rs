@@ -3780,7 +3780,7 @@ fn a_model_counterexample_keeps_a_non_conforming_admitted_binding() {
 /// The decisive walk follows the taken `if` arm and authored connective to
 /// the quantifier which supplied the actual false element.
 #[test]
-#[trace("TC-840", "FR-330-AC-12")]
+#[trace("TC-840", "FR-330-AC-12", "FR-531-AC-71", "FR-265-AC-3")]
 fn package_remainder_decisive_walk_reaches_the_quantifier_through_branches() {
     let unit = format!("{}\nfunction ints using v(xs: Sequence<Integer>[0, 3]): Sequence<Integer>[0, 3] pure {{ xs }}\n",
         bump_low().replace(LOW_BODY,
