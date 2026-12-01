@@ -2480,7 +2480,8 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
     let request = ProductClosureRequest {
         package: &package,
         clause: ProductClosureClause::Hyper(clause),
-        subjects: &subjects,
+        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
         meter: UNLIMITED,
     };
     let method = StateGraphMethod {

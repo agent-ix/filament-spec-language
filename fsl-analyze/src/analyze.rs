@@ -691,6 +691,17 @@ pub fn subject_binding<'a>(
     }
 }
 
+/// The binding of each of `subjects`, in order: what a product closure
+/// request carries per alias (FR-1051 "No producer objects").
+pub fn subject_bindings<'a>(
+    subjects: &[fsl_eval::model_subject::ModelSubject<'a>],
+) -> Vec<SubjectBinding<'a>> {
+    subjects
+        .iter()
+        .map(|subject| subject_binding(&subject.simulation))
+        .collect()
+}
+
 /// The limits `simulation` runs under, as plain data.
 pub fn subject_run_limits(
     simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'_>,

@@ -177,7 +177,8 @@ pub(super) fn hyper_item<'a>(
                 let certificate = fsl_replay::ProductClosureRequest {
                     package,
                     clause: fsl_replay::ProductClosureClause::Hyper(clause),
-                    subjects: &subjects,
+                    subjects: &super::subject_bindings(&subjects),
+                    limits: super::subject_run_limits(&simulation),
                     meter: limits.accounting,
                 };
                 let settled = settle_hyper_check(
@@ -280,7 +281,8 @@ fn single(
     let request = fsl_replay::ProductClosureRequest {
         package,
         clause: fsl_replay::ProductClosureClause::Hyper(clause),
-        subjects: &subjects,
+        subjects: &super::subject_bindings(&subjects),
+        limits: super::subject_run_limits(&subjects[0].simulation),
         meter: limits.accounting,
     };
     let max_depth = match form.max_depth.map(u64::try_from).transpose() {

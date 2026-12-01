@@ -1904,7 +1904,8 @@ fn hyper_product_certificate_is_recomputed_and_rejects_tampering() {
     let request = ProductClosureRequest {
         package: &world.package,
         clause: fsl_replay::ProductClosureClause::Hyper(&world.clause),
-        subjects: &subjects,
+        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
         meter: crate::counter::UNLIMITED,
     };
     let checked = |proof: &fsl_replay::ProductClosureCertificate, limits: &ModelCheckLimits| {
@@ -2070,7 +2071,8 @@ fn hyper_product_missing_components_precedes_recomputation_for_both_forms() {
         let request = ProductClosureRequest {
             package: &world.package,
             clause: fsl_replay::ProductClosureClause::Hyper(&world.clause),
-            subjects: &subjects,
+            subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+            limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
             meter: UNLIMITED,
         };
         let mut proof = certificates.into_iter().next().expect("one binding");
@@ -2121,7 +2123,8 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
     let request = ProductClosureRequest {
         package: &world.package,
         clause: fsl_replay::ProductClosureClause::Hyper(&world.clause),
-        subjects: &subjects,
+        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
         meter: UNLIMITED,
     };
     let settle = |outcome: &HyperOutcome, limits: &ModelCheckLimits| {
@@ -2250,7 +2253,8 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
     let request = ProductClosureRequest {
         package: &world.package,
         clause: fsl_replay::ProductClosureClause::Hyper(&world.clause),
-        subjects: &subjects,
+        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
         meter: UNLIMITED,
     };
     assert!(
@@ -2384,7 +2388,8 @@ fn hyper_product_leaky_closure_rejects_the_secure_partition() {
     let request = ProductClosureRequest {
         package: &leaky.package,
         clause: fsl_replay::ProductClosureClause::Hyper(&leaky.clause),
-        subjects: &subjects,
+        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
         meter: UNLIMITED,
     };
     assert!(

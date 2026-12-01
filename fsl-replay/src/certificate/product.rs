@@ -30,6 +30,7 @@ pub use relation::{
 
 use super::closure::{CertificateRejection, TemporalCertificateCheck};
 use super::scc::{check_partition, CertificateState, Component, ComponentWitness, ProductGraph};
+use super::subject::{CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits};
 use super::{CertificateLocus, CertificateRule};
 use crate::shared_wire::state_key_text;
 use crate::{IncompleteCause, ModelCheckLimit, ModelCheckLimits};
@@ -196,10 +197,14 @@ pub struct ProductClosureRequest<'a> {
     pub package: &'a CheckedPackage,
     /// The clause being proved.
     pub clause: ProductClosureClause<'a>,
-    /// One source model subject per distinct alias, in clause alias order.
+    /// One subject binding per distinct alias, in clause alias order.
     /// A unit that selects several models carries, per alias, the snapshot
-    /// provision reduced to that alias's model.
-    pub subjects: &'a [ModelSubject<'a>],
+    /// provision reduced to that alias's model. The checker reads each
+    /// alias's model input from `package` itself (FR-1051 "No producer
+    /// objects").
+    pub subjects: &'a [SubjectBinding<'a>],
+    /// The limits every alias's model system runs under.
+    pub limits: SubjectRunLimits,
     /// Atom and match accounting limits.
     pub meter: ScalarLimits,
 }
@@ -237,6 +242,26 @@ pub fn check_model_relation_closure(
 }
 
 impl<'a> ProductClosureRequest<'a> {
+    /// The checker's own model subject of each alias: its binding over the
+    /// model input the checker reads from `package`.
+    pub(crate) fn model_subjects(&self) -> Vec<ModelSubject<'a>> {
+        self.subjects
+            .iter()
+            .map(|binding| {
+                CheckedSubject {
+                    package: SubjectPackage::Source {
+                        package: self.package,
+                        read: None,
+                    },
+                    binding: binding.clone(),
+                    limits: self.limits,
+                    proof_bounds: Vec::new(),
+                }
+                .model_subject()
+            })
+            .collect()
+    }
+
     /// Read the temporal owner, refusing a relation passed to a temporal operation.
     pub(crate) fn hyper_clause(&self) -> Result<&'a CheckedHyperClause, ProductClosureRefusal> {
         match self.clause {
@@ -468,12 +493,13 @@ pub(crate) fn complete_scope(
             Err(ProductClosureRefusal::Input("certificate-scope"))
         };
     }
+    let subjects = request.model_subjects();
     complete_hyper_scope(
         &HyperOriginals {
             clause: request.hyper_clause()?,
             evaluator_clause: request.hyper_clause()?.evaluator_view(),
             evaluator: request.package,
-            subjects: request.subjects,
+            subjects: &subjects,
             meter: request.meter,
         },
         certificates,
@@ -589,6 +615,7 @@ pub fn check_product_closure(
     limits: &ModelCheckLimits,
     cancel: &Cancel,
 ) -> Result<ProductClosureCheck, ProductClosureRefusal> {
+    let subjects = request.model_subjects();
     let result = match request.clause {
         ProductClosureClause::Relation(clause) => {
             let relation = ModelRelationDescriptor::of_source(request.package, clause)
@@ -597,7 +624,7 @@ pub fn check_product_closure(
                 &ModelRelationClosureRequest {
                     relation: &relation,
                     evaluator: request.package,
-                    subjects: request.subjects,
+                    subjects: &subjects,
                     meter: request.meter,
                 },
                 certificate,
@@ -610,7 +637,7 @@ pub fn check_product_closure(
                 clause,
                 evaluator_clause: clause.evaluator_view(),
                 evaluator: request.package,
-                subjects: request.subjects,
+                subjects: &subjects,
                 meter: request.meter,
             },
             certificate,

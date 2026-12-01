@@ -705,10 +705,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
                 &["fsl-replay/src/certificate/closure.rs"],
             ),
             (
-                "certificate/product.rs",
-                &["fsl-replay/src/certificate/product.rs"],
-            ),
-            (
                 "certificate/simulation.rs",
                 &["fsl-replay/src/certificate/simulation.rs"],
             ),

@@ -1347,7 +1347,8 @@ impl Library {
             &ProductClosureRequest {
                 package: &self.package,
                 clause: ProductClosureClause::Hyper(&self.package.graph().hyper_clauses()[0]),
-                subjects: &subjects,
+                subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+                limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
                 meter: UNLIMITED,
             },
             &ProductClosureCertificate {
