@@ -953,7 +953,7 @@ fn general_route() -> ProbabilityDocumentError {
 }
 
 #[implements("FR-187-AC-7")]
-fn timed_stop(error: TimedStop) -> ProbabilityDocumentError {
+pub(super) fn timed_stop(error: TimedStop) -> ProbabilityDocumentError {
     use fsl_eval::simulation::model::{guard_stop, GuardSite, GuardStop};
 
     match error {
@@ -1505,7 +1505,7 @@ fn same_law(left: &[DrawLaw], right: &[DrawLaw]) -> bool {
 /// A concrete step retains the original drawn data and the selector tail
 /// chosen before that draw, in the existing transition argument order.
 #[implements("FR-196-AC-25", "FR-921-AC-25")]
-fn matches_selected_draw(
+pub(super) fn matches_selected_draw(
     full: &ModelTransition,
     drawn_data: &ModelTransition,
     scheduled: &ModelTransition,
@@ -1559,6 +1559,34 @@ fn scheduled_identities(
     steps: &[GuardedStep],
     cx: &mut Context<'_>,
 ) -> Result<Vec<ModelTransition>, ProbabilityDocumentError> {
+    scheduled_identities_with_budget(
+        system,
+        action,
+        steps,
+        cx.limits,
+        cx.cancel,
+        &mut cx.meter,
+        &mut cx.storage,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-196-AC-25", "FR-921-AC-25", "FR-921-AC-33")]
+pub(super) fn scheduled_identities_with_budget(
+    system: &ModelSystem<'_>,
+    action: &fsl_eval::simulation::model::Action,
+    steps: &[GuardedStep],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<Vec<ModelTransition>, ProbabilityDocumentError> {
+    let mut cx = ScaleAdmission {
+        limits,
+        cancel,
+        meter,
+        storage,
+    };
     let mut identities = BTreeSet::new();
     for step in steps {
         cx.work(1)?;
@@ -2792,7 +2820,7 @@ enum SubjectCheck {
 }
 
 #[implements("FR-187-AC-8", "FR-921-AC-29")]
-fn refused_finding(
+pub(super) fn refused_finding(
     finding: &fsl_eval::simulation::model::ModelFinding,
     cancel: &Cancel,
 ) -> ProbabilityDocumentError {

@@ -6,6 +6,9 @@ use ix_trace_rs::implements;
 use quire_canonical::{Encode, Error, Sink, Writer};
 use std::cell::RefCell;
 
+mod general;
+pub(super) use general::{approximation_rate_bound, positive_core_elapsed};
+
 /// Actual long-run checking phase entered under the caller's control.
 #[cfg(feature = "test-support")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

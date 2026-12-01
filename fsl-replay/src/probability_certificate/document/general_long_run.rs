@@ -2,13 +2,14 @@
 //! FR-920's shared General region control and complete-key wire admission.
 //! These codecs establish no source geometry, probability law or sharpness.
 
+use super::ModelKeyScope;
 use super::{ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityProductKey};
 use crate::Schedule;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
+use fsl_eval::simulation::model::ModelKeyError;
 use ix_trace_rs::implements;
-use serde::{Deserialize, Serialize};
-use serde_json::value::RawValue;
+use quire_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use serde_json::Value;
 
 mod envelope;
@@ -81,40 +82,49 @@ pub enum GeneralLongRunControl {
     },
 }
 
-#[derive(Serialize, Deserialize)]
-enum Tag {
-    #[serde(rename = "delay-long-run")]
-    DelayLongRun,
-}
-
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Copy)]
 enum Stage {
-    #[serde(rename = "region-ready")]
     Ready,
-    #[serde(rename = "region-free")]
     Free,
-    #[serde(rename = "region-given")]
     Given,
-    #[serde(rename = "region-fire")]
     Fire,
-    #[serde(rename = "region-wait")]
     Wait,
-    #[serde(rename = "region-tied")]
     Tied,
-    #[serde(rename = "region-operation")]
     Operation,
 }
 
-type GivenWire<Payload = Box<RawValue>> = Vec<(Payload, String)>;
-
-/// Tuple arities and tags are decoded once, by the same type the writer emits.
-#[derive(Serialize, Deserialize)]
-#[serde(untagged)]
-enum WireControl<Payload = Box<RawValue>> {
-    Ready((Tag, Stage, bool)),
-    Reference((Tag, Stage, bool, String)),
-    Payload((Tag, Stage, bool, String, Payload)),
-    Fire((Tag, Stage, bool, String, GivenWire<Payload>, Vec<Payload>)),
+impl Stage {
+    fn read(text: &str) -> Result<Self, ModelKeyError> {
+        match text {
+            "region-ready" => Ok(Self::Ready),
+            "region-free" => Ok(Self::Free),
+            "region-given" => Ok(Self::Given),
+            "region-fire" => Ok(Self::Fire),
+            "region-wait" => Ok(Self::Wait),
+            "region-tied" => Ok(Self::Tied),
+            "region-operation" => Ok(Self::Operation),
+            _ => Err(ModelKeyError::Unsupported("General monitor stage")),
+        }
+    }
+    fn text(self) -> &'static str {
+        match self {
+            Self::Ready => "region-ready",
+            Self::Free => "region-free",
+            Self::Given => "region-given",
+            Self::Fire => "region-fire",
+            Self::Wait => "region-wait",
+            Self::Tied => "region-tied",
+            Self::Operation => "region-operation",
+        }
+    }
+    fn arity(self) -> usize {
+        match self {
+            Self::Ready => 3,
+            Self::Free | Self::Wait => 4,
+            Self::Given | Self::Tied | Self::Operation => 5,
+            Self::Fire => 6,
+        }
+    }
 }
 
 impl GeneralLongRunControl {
@@ -136,66 +146,16 @@ impl GeneralLongRunControl {
     /// structurally; source membership and immutable-law comparison are separate.
     #[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
     pub fn to_json(&self) -> Result<Value, ProbabilityDocumentError> {
-        let reference = |key: &ProbabilityProductKey| {
-            let text = URL_SAFE_NO_PAD.encode(key.as_bytes());
-            Self::read_key(&text, transport_limits())?;
-            Ok::<_, ProbabilityDocumentError>(text)
-        };
-        let wire = match self {
-            Self::Ready { held } => WireControl::Ready((Tag::DelayLongRun, Stage::Ready, *held)),
-            Self::Free { held, ready } => {
-                WireControl::Reference((Tag::DelayLongRun, Stage::Free, *held, reference(ready)?))
-            }
-            Self::Given { held, ready, given } => WireControl::Payload((
-                Tag::DelayLongRun,
-                Stage::Given,
-                *held,
-                reference(ready)?,
-                raw(&given_wire(given)?)?,
-            )),
-            Self::Fire {
-                held,
-                ready,
-                given,
-                tie,
-            } => WireControl::Fire((
-                Tag::DelayLongRun,
-                Stage::Fire,
-                *held,
-                reference(ready)?,
-                given_wire(given)?,
-                due_wire(tie)?,
-            )),
-            Self::Wait { held, fire } => {
-                WireControl::Reference((Tag::DelayLongRun, Stage::Wait, *held, reference(fire)?))
-            }
-            Self::Tied {
-                held,
-                fire,
-                remaining,
-            } => WireControl::Payload((
-                Tag::DelayLongRun,
-                Stage::Tied,
-                *held,
-                reference(fire)?,
-                raw(&due_wire(remaining)?)?,
-            )),
-            Self::Operation {
-                held,
-                physical_pre,
-                identity,
-            } => WireControl::Payload((
-                Tag::DelayLongRun,
-                Stage::Operation,
-                *held,
-                reference(physical_pre)?,
-                schedule_wire(identity)?,
-            )),
-        };
-        let value = serde_json::to_value(wire).map_err(|_| malformed())?;
-        // Reference roles and payload grammar use the same decoder as readers.
-        Self::from_json(&value, transport_limits())?;
-        Ok(value)
+        let bytes = with_default_admission(transport_limits(), |scope| {
+            let bytes = scope.encode(&ControlEvents {
+                control: self,
+                bytes: scope.identity.input_bytes,
+            })?;
+            let parsed = scope.read(&bytes)?;
+            Self::from_node_with_scope(parsed.root(), scope)?;
+            Ok(bytes)
+        })?;
+        serde_json::from_slice(&bytes).map_err(|_| malformed())
     }
 
     /// Read a closed General monitor using the caller's existing byte limits.
@@ -205,42 +165,10 @@ impl GeneralLongRunControl {
         value: &Value,
         limits: ProbabilityDocumentLimits,
     ) -> Result<Self, ProbabilityDocumentError> {
-        let bytes = super::canonical(value, limits.bytes)?;
-        let wire: WireControl<Value> = serde_json::from_slice(&bytes).map_err(|_| malformed())?;
-        Ok(match wire {
-            WireControl::Ready((_, Stage::Ready, held)) => Self::Ready { held },
-            WireControl::Reference((_, Stage::Free, held, ready)) => Self::Free {
-                held,
-                ready: ready_key(&ready, limits)?,
-            },
-            WireControl::Payload((_, Stage::Given, held, ready, given)) => Self::Given {
-                held,
-                ready: ready_key(&ready, limits)?,
-                given: read_given(&given)?,
-            },
-            WireControl::Fire((_, Stage::Fire, held, ready, given, tie)) => Self::Fire {
-                held,
-                ready: ready_key(&ready, limits)?,
-                given: decode_given(given)?,
-                tie: read_due(tie)?,
-            },
-            WireControl::Reference((_, Stage::Wait, held, fire)) => Self::Wait {
-                held,
-                fire: fire_key(&fire, limits)?,
-            },
-            WireControl::Payload((_, Stage::Tied, held, fire, remaining)) => Self::Tied {
-                held,
-                fire: fire_key(&fire, limits)?,
-                remaining: read_due(serde_json::from_value(remaining).map_err(|_| malformed())?)?,
-            },
-            WireControl::Payload((_, Stage::Operation, held, physical_pre, identity)) => {
-                Self::Operation {
-                    held,
-                    physical_pre: Self::read_key(&physical_pre, limits)?,
-                    identity: Box::new(read_schedule(&identity)?),
-                }
-            }
-            _ => return Err(malformed()),
+        with_default_admission(limits, |scope| {
+            let bytes = scope.encode(value)?;
+            let parsed = scope.read(&bytes)?;
+            Self::from_node_with_scope(parsed.root(), scope)
         })
     }
 
@@ -252,8 +180,26 @@ impl GeneralLongRunControl {
         key: &ProbabilityProductKey,
         limits: ProbabilityDocumentLimits,
     ) -> Result<Self, ProbabilityDocumentError> {
-        Self::read_key(&URL_SAFE_NO_PAD.encode(key.as_bytes()), limits)?;
-        monitor_from_key(key, limits)
+        with_default_admission(limits, |scope| {
+            let parsed = scope.read(key.as_bytes())?;
+            super::key::admit_general_node_with_scope(parsed.root(), scope)
+        })
+    }
+
+    /// Read a native key's typed control under its original caller admission.
+    ///
+    /// # Errors
+    /// Original caller denial, cancellation, byte limits and malformed syntax.
+    #[implements("FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    pub fn from_key_with_budget(
+        key: &ProbabilityProductKey,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, ModelKeyError> {
+        let scope = ModelKeyScope::new(identity, budget, cancel);
+        let parsed = scope.read(key.as_bytes())?;
+        super::key::admit_general_node_with_scope(parsed.root(), &scope)
     }
 
     /// Read complete unpadded KeyText through the existing eight-slot native
@@ -264,8 +210,98 @@ impl GeneralLongRunControl {
         text: &str,
         limits: ProbabilityDocumentLimits,
     ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
-        super::decode_key_admitting(text, limits, |parts| {
-            super::key::admit_general_parts(parts, limits)
+        with_default_admission(limits, |scope| {
+            read_key_with_scope(text, scope).map(|(key, _)| key)
+        })
+    }
+
+    /// Read a complete General key under the original caller's key admission.
+    ///
+    /// # Errors
+    /// Caller denial, cancellation and canonical representation failures remain distinct.
+    #[implements("FR-920-AC-11", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
+    pub fn read_key_with_budget(
+        text: &str,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<ProbabilityProductKey, ModelKeyError> {
+        read_key_with_scope(text, &ModelKeyScope::new(identity, budget, cancel)).map(|(key, _)| key)
+    }
+
+    #[implements("FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    pub(crate) fn from_node_with_scope(
+        node: NodeRef<'_>,
+        scope: &ModelKeyScope<'_>,
+    ) -> Result<Self, ModelKeyError> {
+        scope.work(1)?;
+        let Node::Array(parts) = node.node() else {
+            return Err(bad_control());
+        };
+        let part = |index| parts.clone().nth(index).ok_or_else(bad_control);
+        if !matches!(part(0)?.node(), Node::String("delay-long-run")) {
+            return Err(bad_control());
+        }
+        let Node::String(stage) = part(1)?.node() else {
+            return Err(bad_control());
+        };
+        let stage = Stage::read(stage)?;
+        if parts.len() != stage.arity() {
+            return Err(bad_control());
+        }
+        let Node::Bool(held) = part(2)?.node() else {
+            return Err(bad_control());
+        };
+        if matches!(stage, Stage::Ready) {
+            return Ok(Self::Ready { held });
+        }
+        let Node::String(text) = part(3)?.node() else {
+            return Err(bad_control());
+        };
+        let (reference, control) = read_key_with_scope(text, scope)?;
+        match stage {
+            Stage::Free | Stage::Given | Stage::Fire if !matches!(control, Self::Ready { .. }) => {
+                return Err(bad_control())
+            }
+            Stage::Wait | Stage::Tied if !matches!(control, Self::Fire { .. }) => {
+                return Err(bad_control())
+            }
+            _ => {}
+        }
+        Ok(match stage {
+            Stage::Ready => return Err(bad_control()),
+            Stage::Free => Self::Free {
+                held,
+                ready: reference,
+            },
+            Stage::Given => Self::Given {
+                held,
+                ready: reference,
+                given: given_from_node(part(4)?, scope)?,
+            },
+            Stage::Fire => Self::Fire {
+                held,
+                ready: reference,
+                given: given_from_node(part(4)?, scope)?,
+                tie: due_from_node(part(5)?, scope)?,
+            },
+            Stage::Wait => Self::Wait {
+                held,
+                fire: reference,
+            },
+            Stage::Tied => Self::Tied {
+                held,
+                fire: reference,
+                remaining: due_from_node(part(4)?, scope)?,
+            },
+            Stage::Operation => {
+                scope.reserve(std::mem::size_of::<Schedule>())?;
+                Self::Operation {
+                    held,
+                    physical_pre: reference,
+                    identity: Box::new(Schedule::from_node_with_scope(part(4)?, scope)?),
+                }
+            }
         })
     }
 
@@ -286,6 +322,289 @@ fn malformed() -> ProbabilityDocumentError {
     ProbabilityDocumentError::Malformed
 }
 
+fn bad_control() -> ModelKeyError {
+    ModelKeyError::Unsupported("closed General control or complete key")
+}
+
+fn with_default_admission<T>(
+    limits: ProbabilityDocumentLimits,
+    operation: impl FnOnce(&ModelKeyScope<'_>) -> Result<T, ModelKeyError>,
+) -> Result<T, ProbabilityDocumentError> {
+    let cancel = filament_exact::Cancel::new();
+    let mut meter = limits.accounting_meter(&cancel);
+    let mut storage = 0;
+    let mut admission = super::super::ProbabilityKeyAdmission::new(
+        &mut meter,
+        &mut storage,
+        limits.storage_bytes,
+        &cancel,
+    );
+    let mut identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+    identity.input_bytes = limits.bytes;
+    let result = operation(&ModelKeyScope::new(identity, &mut admission, &cancel));
+    result.map_err(|error| match error {
+        ModelKeyError::Unsupported(_) => malformed(),
+        other => admission.refusal(other),
+    })
+}
+
+#[implements("FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
+fn read_key_with_scope(
+    text: &str,
+    scope: &ModelKeyScope<'_>,
+) -> Result<(ProbabilityProductKey, GeneralLongRunControl), ModelKeyError> {
+    scope.work(text.len())?;
+    let remainder = match text.len() % 4 {
+        0 => 0,
+        2 => 1,
+        3 => 2,
+        _ => return Err(bad_control()),
+    };
+    let length = (text.len() / 4)
+        .checked_mul(3)
+        .and_then(|length| length.checked_add(remainder))
+        .ok_or(ModelKeyError::SizeOverflow)?;
+    if u64::try_from(length).map_err(|_| ModelKeyError::SizeOverflow)? > scope.identity.input_bytes
+    {
+        return Err(ModelKeyError::Encoding(
+            fsl_eval::simulation::EncodingRefusal::Limit(
+                fsl_foundation::diagnostic::LimitExceeded::new(
+                    fsl_foundation::Setting::IdentityInputBytes,
+                    scope.identity.input_bytes,
+                    u128::try_from(length).unwrap_or(u128::MAX),
+                ),
+            ),
+        ));
+    }
+    let mut bytes = scope.vector(length)?;
+    bytes.resize(length, 0);
+    let decoded = URL_SAFE_NO_PAD
+        .decode_slice(text, &mut bytes)
+        .map_err(|_| bad_control())?;
+    if decoded != length {
+        return Err(bad_control());
+    }
+    let key = ProbabilityProductKey::from_canonical_bytes(bytes);
+    let parsed = scope.read(key.as_bytes())?;
+    let control = super::key::admit_general_node_with_scope(parsed.root(), scope)?;
+    Ok((key, control))
+}
+
+#[implements("FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
+fn given_from_node(
+    node: NodeRef<'_>,
+    scope: &ModelKeyScope<'_>,
+) -> Result<Vec<(Schedule, u64)>, ModelKeyError> {
+    let Node::Array(rows) = node.node() else {
+        return Err(bad_control());
+    };
+    let mut given: Vec<(Schedule, u64)> = scope.vector(rows.len())?;
+    for row in rows {
+        scope.work(1)?;
+        let Node::Array(mut pair) = row.node() else {
+            return Err(bad_control());
+        };
+        if pair.len() != 2 {
+            return Err(bad_control());
+        }
+        let schedule = Schedule::from_node_with_scope(pair.next().ok_or_else(bad_control)?, scope)?;
+        let delay = count_node(pair.next().ok_or_else(bad_control)?, scope)?;
+        if let Some((previous, _)) = given.last() {
+            if !scope
+                .compare(previous.as_bytes(), schedule.as_bytes())?
+                .is_lt()
+            {
+                return Err(bad_control());
+            }
+        }
+        given.push((schedule, delay));
+    }
+    Ok(given)
+}
+
+#[implements("FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
+fn due_from_node(
+    node: NodeRef<'_>,
+    scope: &ModelKeyScope<'_>,
+) -> Result<Vec<Schedule>, ModelKeyError> {
+    let Node::Array(rows) = node.node() else {
+        return Err(bad_control());
+    };
+    if rows.len() == 0 {
+        return Err(bad_control());
+    }
+    let mut due: Vec<Schedule> = scope.vector(rows.len())?;
+    for row in rows {
+        scope.work(1)?;
+        let schedule = Schedule::from_node_with_scope(row, scope)?;
+        if let Some(previous) = due.last() {
+            if !scope
+                .compare(previous.as_bytes(), schedule.as_bytes())?
+                .is_lt()
+            {
+                return Err(bad_control());
+            }
+        }
+        due.push(schedule);
+    }
+    Ok(due)
+}
+
+pub(in crate::probability_certificate) fn count_node(
+    node: NodeRef<'_>,
+    scope: &ModelKeyScope<'_>,
+) -> Result<u64, ModelKeyError> {
+    let Node::String(text) = node.node() else {
+        return Err(bad_control());
+    };
+    scope.work(text.len())?;
+    if text.is_empty()
+        || text.len() > 1 && text.starts_with('0')
+        || !text.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return Err(bad_control());
+    }
+    text.parse().map_err(|_| bad_control())
+}
+
+/// One borrowed emitter for typed General monitors; it creates no JSON tree.
+pub(in crate::probability_certificate) struct ControlEvents<'a> {
+    pub(in crate::probability_certificate) control: &'a GeneralLongRunControl,
+    pub(in crate::probability_certificate) bytes: u64,
+}
+
+impl Encode for ControlEvents<'_> {
+    #[implements("FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    fn encode_into<S: Sink + ?Sized>(
+        &self,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), quire_canonical::Error> {
+        let stage = match self.control {
+            GeneralLongRunControl::Ready { .. } => Stage::Ready,
+            GeneralLongRunControl::Free { .. } => Stage::Free,
+            GeneralLongRunControl::Given { .. } => Stage::Given,
+            GeneralLongRunControl::Fire { .. } => Stage::Fire,
+            GeneralLongRunControl::Wait { .. } => Stage::Wait,
+            GeneralLongRunControl::Tied { .. } => Stage::Tied,
+            GeneralLongRunControl::Operation { .. } => Stage::Operation,
+        };
+        writer.begin_array()?;
+        writer.string("delay-long-run")?;
+        writer.string(stage.text())?;
+        writer.bool(self.control.held())?;
+        match self.control {
+            GeneralLongRunControl::Ready { .. } => {}
+            GeneralLongRunControl::Free { ready, .. } => self.reference(ready, writer)?,
+            GeneralLongRunControl::Given { ready, given, .. } => {
+                self.reference(ready, writer)?;
+                self.given(given, writer)?;
+            }
+            GeneralLongRunControl::Fire {
+                ready, given, tie, ..
+            } => {
+                self.reference(ready, writer)?;
+                self.given(given, writer)?;
+                self.due(tie, writer)?;
+            }
+            GeneralLongRunControl::Wait { fire, .. } => self.reference(fire, writer)?,
+            GeneralLongRunControl::Tied {
+                fire, remaining, ..
+            } => {
+                self.reference(fire, writer)?;
+                self.due(remaining, writer)?;
+            }
+            GeneralLongRunControl::Operation {
+                physical_pre,
+                identity,
+                ..
+            } => {
+                self.reference(physical_pre, writer)?;
+                identity.encode_into(writer)?;
+            }
+        }
+        writer.end_array()
+    }
+}
+
+impl ControlEvents<'_> {
+    fn reference<S: Sink + ?Sized>(
+        &self,
+        key: &ProbabilityProductKey,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), quire_canonical::Error> {
+        let length = base64::encoded_len(key.as_bytes().len(), false).ok_or(
+            quire_canonical::Error::Allocation {
+                requested: usize::MAX,
+            },
+        )?;
+        let required = writer
+            .produced()
+            .saturating_add(u64::try_from(length).unwrap_or(u64::MAX))
+            .saturating_add(3);
+        if required > self.bytes {
+            return Err(quire_canonical::Error::Limit(
+                quire_canonical::LimitExceeded {
+                    kind: quire_canonical::LimitKind::CanonicalBytes,
+                    bound: self.bytes,
+                    required,
+                },
+            ));
+        }
+        writer.reserve(length)?;
+        let mut text = String::new();
+        text.try_reserve_exact(length)
+            .map_err(|_| quire_canonical::Error::Allocation { requested: length })?;
+        URL_SAFE_NO_PAD.encode_string(key.as_bytes(), &mut text);
+        writer.string(&text)
+    }
+    fn given<S: Sink + ?Sized>(
+        &self,
+        given: &[(Schedule, u64)],
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), quire_canonical::Error> {
+        writer.begin_array()?;
+        for (schedule, delay) in given {
+            writer.begin_array()?;
+            schedule.encode_into(writer)?;
+            decimal(*delay, writer)?;
+            writer.end_array()?;
+        }
+        writer.end_array()
+    }
+    fn due<S: Sink + ?Sized>(
+        &self,
+        due: &[Schedule],
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), quire_canonical::Error> {
+        writer.begin_array()?;
+        for schedule in due {
+            schedule.encode_into(writer)?;
+        }
+        writer.end_array()
+    }
+}
+
+pub(in crate::probability_certificate) fn decimal<S: Sink + ?Sized>(
+    mut value: u64,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), quire_canonical::Error> {
+    let mut bytes = [b'0'; 20];
+    let mut index = bytes.len();
+    loop {
+        index -= 1;
+        bytes[index] = b'0'
+            + u8::try_from(value % 10)
+                .map_err(|_| quire_canonical::Error::Serialize("decimal digit".into()))?;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    let text = std::str::from_utf8(&bytes[index..])
+        .map_err(|_| quire_canonical::Error::Serialize("decimal digit".into()))?;
+    writer.string(text)
+}
+
 // This matches the existing RegionKey encoder's transport-only allocation
 // policy. Real document readers always supply their finite caller limits.
 fn transport_limits() -> ProbabilityDocumentLimits {
@@ -297,123 +616,6 @@ fn transport_limits() -> ProbabilityDocumentLimits {
         scalar_bits: u64::MAX,
         accounting: crate::AccountingLimits::default().0,
     }
-}
-
-fn raw(value: &impl Serialize) -> Result<Box<RawValue>, ProbabilityDocumentError> {
-    serde_json::value::to_raw_value(value).map_err(|_| malformed())
-}
-
-fn schedule_wire(schedule: &Schedule) -> Result<Box<RawValue>, ProbabilityDocumentError> {
-    let text = String::from_utf8(schedule.as_bytes().to_vec()).map_err(|_| malformed())?;
-    RawValue::from_string(text).map_err(|_| malformed())
-}
-
-#[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
-fn read_schedule(value: &Value) -> Result<Schedule, ProbabilityDocumentError> {
-    let bytes = super::canonical(value, u64::MAX)?;
-    Schedule::read_canonical(&bytes).map_err(|_| malformed())
-}
-
-fn ordered<'a>(
-    schedules: impl IntoIterator<Item = &'a Schedule>,
-) -> Result<(), ProbabilityDocumentError> {
-    let mut previous = None;
-    for schedule in schedules {
-        if previous.is_some_and(|last| last >= schedule) {
-            return Err(malformed());
-        }
-        previous = Some(schedule);
-    }
-    Ok(())
-}
-
-#[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
-fn given_wire(given: &[(Schedule, u64)]) -> Result<GivenWire, ProbabilityDocumentError> {
-    ordered(given.iter().map(|(schedule, _)| schedule))?;
-    given
-        .iter()
-        .map(|(schedule, delay)| Ok((schedule_wire(schedule)?, delay.to_string())))
-        .collect()
-}
-
-#[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
-fn due_wire(due: &[Schedule]) -> Result<Vec<Box<RawValue>>, ProbabilityDocumentError> {
-    if due.is_empty() {
-        return Err(malformed());
-    }
-    ordered(due)?;
-    due.iter().map(schedule_wire).collect()
-}
-
-fn read_given(value: &Value) -> Result<Vec<(Schedule, u64)>, ProbabilityDocumentError> {
-    decode_given(serde_json::from_value(value.clone()).map_err(|_| malformed())?)
-}
-
-#[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
-fn decode_given(wire: GivenWire<Value>) -> Result<Vec<(Schedule, u64)>, ProbabilityDocumentError> {
-    let given = wire
-        .into_iter()
-        .map(|(schedule, delay)| {
-            let value = delay.parse::<u64>().map_err(|_| malformed())?;
-            if value.to_string() != delay {
-                return Err(malformed());
-            }
-            Ok((read_schedule(&schedule)?, value))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    ordered(given.iter().map(|(schedule, _)| schedule))?;
-    Ok(given)
-}
-
-#[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
-fn read_due(wire: Vec<Value>) -> Result<Vec<Schedule>, ProbabilityDocumentError> {
-    let due = wire
-        .iter()
-        .map(|schedule| read_schedule(schedule))
-        .collect::<Result<Vec<_>, _>>()?;
-    if due.is_empty() {
-        return Err(malformed());
-    }
-    ordered(&due)?;
-    Ok(due)
-}
-
-fn monitor_from_key(
-    key: &ProbabilityProductKey,
-    limits: ProbabilityDocumentLimits,
-) -> Result<GeneralLongRunControl, ProbabilityDocumentError> {
-    let value: Value = serde_json::from_slice(key.as_bytes()).map_err(|_| malformed())?;
-    GeneralLongRunControl::from_json(value.get(5).ok_or_else(malformed)?, limits)
-}
-
-#[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
-fn ready_key(
-    text: &str,
-    limits: ProbabilityDocumentLimits,
-) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
-    let key = GeneralLongRunControl::read_key(text, limits)?;
-    if !matches!(
-        monitor_from_key(&key, limits)?,
-        GeneralLongRunControl::Ready { .. }
-    ) {
-        return Err(malformed());
-    }
-    Ok(key)
-}
-
-#[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
-fn fire_key(
-    text: &str,
-    limits: ProbabilityDocumentLimits,
-) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
-    let key = GeneralLongRunControl::read_key(text, limits)?;
-    if !matches!(
-        monitor_from_key(&key, limits)?,
-        GeneralLongRunControl::Fire { .. }
-    ) {
-        return Err(malformed());
-    }
-    Ok(key)
 }
 
 #[cfg(test)]

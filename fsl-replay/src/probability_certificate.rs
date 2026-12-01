@@ -61,6 +61,7 @@ mod subject;
 pub(crate) use document::instances::{
     replay_on_each_witness, replay_on_each_witness_with_work_scope,
 };
+pub(crate) use document::ModelKeyScope;
 pub use document::*;
 pub(crate) use document::{clock_constraints, is_model_state_key};
 pub use source::*;
@@ -129,6 +130,24 @@ impl ProbabilityProductKey {
         cancel: &Cancel,
     ) -> Result<Self, ProbabilityDocumentError> {
         document::activated_product_key(self, instance, phase, limits, cancel)
+    }
+
+    /// Set the original instance and phase through the existing activation
+    /// encoder, admitting parsing, staging and output against the same caller.
+    ///
+    /// # Errors
+    /// Original cancellation, caller denial, identity ceiling and allocator
+    /// causes are retained in the shared model-key error vocabulary.
+    #[implements("FR-196-AC-14", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
+    pub fn with_activation_with_budget(
+        &self,
+        instance: &ObjectReference,
+        phase: ActivationPhase,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &Cancel,
+    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
+        document::activated_product_key_with_budget(self, instance, phase, identity, budget, cancel)
     }
 
     /// Construct the unbounded FR-196 key with caller byte/storage admission.

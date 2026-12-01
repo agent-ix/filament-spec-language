@@ -238,9 +238,19 @@ impl Context<'_> {
         self.work(count)
     }
 
+    #[implements("FR-921-AC-33", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
     fn key(&mut self, text: &str) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
         self.work(text.len())?;
-        GeneralLongRunControl::read_key(text, self.limits)
+        let mut identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+        identity.input_bytes = self.limits.bytes;
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        GeneralLongRunControl::read_key_with_budget(text, identity, &mut admission, self.cancel)
+            .map_err(|error| wire_key_error(&mut admission, error))
     }
 
     fn reserve(&mut self, bytes: usize) -> Result<(), ProbabilityDocumentError> {
@@ -299,7 +309,7 @@ impl Context<'_> {
             )?;
             let choice = match choice {
                 crate::ProbabilisticSchedulerChoice::Deterministic(action) => {
-                    admit_action(&action, self.limits)?;
+                    admit_action(&action, self)?;
                     LongRunPolicyChoice::Deterministic(action)
                 }
                 crate::ProbabilisticSchedulerChoice::Randomized(_) => {
@@ -315,7 +325,7 @@ impl Context<'_> {
 #[implements("FR-920-AC-12", "FSpec-FR-725-AC-13")]
 fn admit_action(
     action: &ProductAction,
-    limits: ProbabilityDocumentLimits,
+    cx: &mut Context<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     match action {
         ProductAction::Identity(_)
@@ -326,10 +336,31 @@ fn admit_action(
         | ProductAction::IdleDelay
         | ProductAction::IdleObserve => Ok(()),
         ProductAction::PostState(key) => {
-            GeneralLongRunControl::from_key(key, limits)?;
+            let mut identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+            identity.input_bytes = cx.limits.bytes;
+            let mut admission = crate::ProbabilityKeyAdmission::new(
+                cx.meter,
+                cx.storage,
+                cx.limits.storage_bytes,
+                cx.cancel,
+            );
+            GeneralLongRunControl::from_key_with_budget(key, identity, &mut admission, cx.cancel)
+                .map_err(|error| wire_key_error(&mut admission, error))?;
             Ok(())
         }
         _ => Err(ProbabilityDocumentError::MalformedMember("policy")),
+    }
+}
+
+fn wire_key_error(
+    admission: &mut crate::ProbabilityKeyAdmission<'_>,
+    error: fsl_eval::simulation::model::ModelKeyError,
+) -> ProbabilityDocumentError {
+    match error {
+        fsl_eval::simulation::model::ModelKeyError::Unsupported(_) => {
+            ProbabilityDocumentError::Malformed
+        }
+        other => admission.refusal(other),
     }
 }
 

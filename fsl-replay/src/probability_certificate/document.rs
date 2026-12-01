@@ -25,7 +25,7 @@ pub(in crate::probability_certificate) use instances::{
     replay_on_each_undefined_witness_with_work_scope,
 };
 pub use instances::{OnEachInstances, OnEachOutcome};
-mod general_long_run;
+pub(super) mod general_long_run;
 mod key;
 pub use general_long_run::{
     read_general_long_run_probability_certificate, write_general_long_run_probability_certificate,
@@ -97,10 +97,12 @@ pub fn write_elapsed_quantile_subsystem(
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     writer::write_elapsed_quantile_subsystem(document, limits, cancel)
 }
+pub(super) use key::admit_general_node_with_scope;
 pub(crate) use key::is_model_state_key;
+pub(crate) use key::ModelKeyScope;
 pub(super) use key::{
-    activated_product_key, formula_product_key_with_budget, model_product_key,
-    model_product_key_with_budget,
+    activated_product_key, activated_product_key_with_budget, formula_product_key_with_budget,
+    model_product_key, model_product_key_with_budget,
 };
 
 const PROFILE: &str = "filament.probability-objective/reachability/v1";

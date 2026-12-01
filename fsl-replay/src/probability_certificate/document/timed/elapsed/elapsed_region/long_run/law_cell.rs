@@ -117,6 +117,13 @@ pub(super) struct LawCell {
     original_tie: Vec<usize>,
 }
 
+struct FractionOrigin {
+    origin: usize,
+    offset: Integer,
+    integer: u64,
+    class: u32,
+}
+
 impl LawCell {
     /// Build the complete source-region relation, before imposing proposals.
     /// `places` is the original ALL-slot clock order; inactive slots remain
@@ -216,20 +223,21 @@ impl LawCell {
                     Some(Age::Origin(origin)) => *origin,
                     _ => return Err(unavailable()),
                 };
-                // f_left - f_right = o_right - o_left + ri - li.
-                let value = Integer::from(*li).sub(&Integer::from(*ri));
-                match lc.cmp(rc) {
-                    std::cmp::Ordering::Less => {
-                        cell.bound(right_origin, left_origin, &value, true, budget)?
-                    }
-                    std::cmp::Ordering::Greater => {
-                        cell.bound(left_origin, right_origin, &value.neg(), true, budget)?
-                    }
-                    std::cmp::Ordering::Equal => {
-                        cell.bound(right_origin, left_origin, &value, false, budget)?;
-                        cell.bound(left_origin, right_origin, &value.neg(), false, budget)?;
-                    }
-                }
+                cell.fraction_order(
+                    &FractionOrigin {
+                        origin: left_origin,
+                        offset: Integer::from(0_u64),
+                        integer: *li,
+                        class: *lc,
+                    },
+                    &FractionOrigin {
+                        origin: right_origin,
+                        offset: Integer::from(0_u64),
+                        integer: *ri,
+                        class: *rc,
+                    },
+                    budget,
+                )?;
             }
         }
         let shift_value = Integer::from(shift).neg();
@@ -263,6 +271,130 @@ impl LawCell {
     ) -> Result<(), Error> {
         self.bound(clock, 0, value, false, budget)?;
         self.bound(0, clock, &value.neg(), false, budget)
+    }
+
+    fn fraction_order(
+        &mut self,
+        left: &FractionOrigin,
+        right: &FractionOrigin,
+        budget: &mut Budget<'_>,
+    ) -> Result<(), Error> {
+        let value = Integer::from(left.integer)
+            .sub(&Integer::from(right.integer))
+            .add(&left.offset)
+            .sub(&right.offset);
+        match left.class.cmp(&right.class) {
+            std::cmp::Ordering::Less => self.bound(right.origin, left.origin, &value, true, budget),
+            std::cmp::Ordering::Greater => {
+                self.bound(left.origin, right.origin, &value.neg(), true, budget)
+            }
+            std::cmp::Ordering::Equal => {
+                self.bound(right.origin, left.origin, &value, false, budget)?;
+                self.bound(left.origin, right.origin, &value.neg(), false, budget)
+            }
+        }
+    }
+
+    /// Intersect the WHOLE physical pre-fire ordinary region, including the
+    /// joint fraction order of model ages and the original plan's COMMIT.
+    /// No closure corner is used as a source guard witness.
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+    pub(super) fn prefire_region(
+        &mut self,
+        target: &CheckerRegion,
+        live_slots: &[usize],
+        live_caps: &[u64],
+        ages: &[Age],
+        commit_bound: u64,
+        budget: &mut Budget<'_>,
+    ) -> Result<bool, Error> {
+        let count = live_slots
+            .len()
+            .checked_add(1)
+            .ok_or(Error::KeySizeOverflow)?;
+        if live_caps.len() != count {
+            return Err(unavailable());
+        }
+        budget.work(count)?;
+        budget.retain(count.saturating_mul(192))?;
+        let places = target.places();
+        if places.len() != count
+            || CheckerRegion::from_places(live_caps, &places).as_ref() != Some(target)
+            || live_caps.last().copied() != commit_bound.checked_add(1)
+        {
+            return Err(unavailable());
+        }
+        let mut fractions = Vec::new();
+        for (coordinate, (place, cap)) in places.iter().zip(live_caps).enumerate() {
+            let (age, offset) = if coordinate == live_slots.len() {
+                (Age::Origin(0), Integer::from(self.shift))
+            } else {
+                (
+                    ages.get(*live_slots.get(coordinate).ok_or_else(unavailable)?)
+                        .ok_or_else(unavailable)?
+                        .clone(),
+                    Integer::from(0_u64),
+                )
+            };
+            let (integer, class) = match *place {
+                ClockPlace::Integer(value) => {
+                    if !self.age_constraint(
+                        self.winner,
+                        &age,
+                        ClockOp::Equal,
+                        &Integer::from(value).add(&offset),
+                        budget,
+                    )? {
+                        return Ok(false);
+                    }
+                    (value, 0)
+                }
+                ClockPlace::Open { integer, class } => {
+                    let lower = Integer::from(integer).add(&offset);
+                    if !self.age_constraint(self.winner, &age, ClockOp::Greater, &lower, budget)?
+                        || !self.age_constraint(
+                            self.winner,
+                            &age,
+                            ClockOp::Less,
+                            &lower.add(&Integer::from(1_u64)),
+                            budget,
+                        )?
+                    {
+                        return Ok(false);
+                    }
+                    (integer, class)
+                }
+                ClockPlace::Saturated => {
+                    if !self.age_constraint(
+                        self.winner,
+                        &age,
+                        ClockOp::Greater,
+                        &Integer::from(cap.checked_sub(1).ok_or_else(unavailable)?).add(&offset),
+                        budget,
+                    )? {
+                        return Ok(false);
+                    }
+                    continue;
+                }
+            };
+            if class > 0 {
+                let Age::Origin(origin) = age else {
+                    return Err(unavailable());
+                };
+                fractions.push(FractionOrigin {
+                    origin,
+                    offset,
+                    integer,
+                    class,
+                });
+            }
+        }
+        for (left, first) in fractions.iter().enumerate() {
+            for second in fractions.iter().skip(left + 1) {
+                self.fraction_order(first, second, budget)?;
+            }
+        }
+        Ok(!self.relation.is_empty())
     }
 
     /// The entire public vector is fixed before a free assignment cell is selected.
@@ -407,6 +539,46 @@ impl LawCell {
             )?,
         }
         Ok(!self.relation.is_empty())
+    }
+
+    /// Partition on one original guard/post atom. Equality's false side has
+    /// two disjoint strict cells; no branch is relaxed to recover feasibility.
+    /// The source tree supplies EVERY atom before it reads the resulting law.
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    pub(super) fn split_atom(
+        &self,
+        racer: Option<usize>,
+        ages: &[Age],
+        atom: &PlaceConstraint,
+        scale: u64,
+        budget: &mut Budget<'_>,
+    ) -> Result<Vec<(bool, Self)>, Error> {
+        let negative: &[ClockOp] = match atom.op() {
+            ClockOp::Less => &[ClockOp::GreaterOrEqual],
+            ClockOp::LessOrEqual => &[ClockOp::Greater],
+            ClockOp::Greater => &[ClockOp::LessOrEqual],
+            ClockOp::GreaterOrEqual => &[ClockOp::Less],
+            ClockOp::Equal => &[ClockOp::Less, ClockOp::Greater],
+        };
+        budget.retain((negative.len() + 1).saturating_mul(std::mem::size_of::<(bool, Self)>()))?;
+        let mut result = Vec::new();
+        for (truth, op) in
+            std::iter::once((true, atom.op())).chain(negative.iter().map(|op| (false, *op)))
+        {
+            budget.matrix(self.relation.dim())?;
+            budget.retain(
+                self.proposals
+                    .len()
+                    .saturating_add(self.original_tie.len())
+                    .saturating_mul(std::mem::size_of::<usize>()),
+            )?;
+            let mut branch = self.clone();
+            let atom = PlaceConstraint::new(atom.place(), op, atom.bound().clone());
+            if branch.constraints(racer, ages, std::slice::from_ref(&atom), scale, budget)? {
+                result.push((truth, branch));
+            }
+        }
+        Ok(result)
     }
 
     /// Closure is available only after every whole strict source condition
@@ -583,5 +755,111 @@ mod tests {
         cell.given(1, 1, &mut budget).unwrap();
         cell.minimum(&[1], &mut budget).unwrap();
         assert!(cell.close_lawful(&mut budget).unwrap().is_none());
+    }
+
+    #[trace("FR-921-AC-33", "FSpec-FR-725-AC-14", "FSpec-FR-725-AC-18")]
+    #[test]
+    fn general_law_cell_prefire_region_authenticates_joint_model_commit_fraction_order() {
+        let cancel = Cancel::new();
+        let limits = crate::probability_certificate::document::tests::limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let source = CheckerRegion::from_places(&[3], &[ClockPlace::Integer(0)]).unwrap();
+        let (mut cell, ages) = LawCell::new(&source, &[0], &[3], 1, 2, &mut budget).unwrap();
+        cell.given(0, 1, &mut budget).unwrap();
+        cell.minimum(&[1], &mut budget).unwrap();
+        let honest = CheckerRegion::from_places(
+            &[3, 2],
+            &[
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1,
+                },
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1,
+                },
+            ],
+        )
+        .unwrap();
+        let forged = CheckerRegion::from_places(
+            &[3, 2],
+            &[
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1,
+                },
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 2,
+                },
+            ],
+        )
+        .unwrap();
+        let mut altered = cell.clone();
+        assert!(cell
+            .prefire_region(&honest, &[0], &[3, 2], &ages, 1, &mut budget)
+            .unwrap());
+        assert!(!altered
+            .prefire_region(&forged, &[0], &[3, 2], &ages, 1, &mut budget)
+            .unwrap());
+    }
+
+    #[trace("FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn general_law_cell_original_equality_atom_has_disjoint_complete_strict_branches() {
+        let cancel = Cancel::new();
+        let limits = crate::probability_certificate::document::tests::limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let source = CheckerRegion::from_places(&[5], &[ClockPlace::Integer(0)]).unwrap();
+        let (mut cell, ages) = LawCell::new(&source, &[0], &[5], 1, 2, &mut budget).unwrap();
+        cell.given(0, 4, &mut budget).unwrap();
+        cell.minimum(&[1], &mut budget).unwrap();
+        let atom = PlaceConstraint::new(
+            0,
+            ClockOp::Equal,
+            Rational::from_integer(Integer::from(1_u64)),
+        );
+        let branches = cell.split_atom(None, &ages, &atom, 2, &mut budget).unwrap();
+        assert_eq!(
+            branches.len(),
+            3,
+            "x=1, x<1 and x>1 all have lawful waits before Given2"
+        );
+        for ticks in 0..=4_u64 {
+            let mut matches = 0;
+            for (truth, branch) in &branches {
+                let mut point = branch.clone();
+                point
+                    .equal_constant(
+                        point.winner,
+                        &Integer::from(point.shift + ticks),
+                        &mut budget,
+                    )
+                    .unwrap();
+                if !point.relation.is_empty() {
+                    matches += 1;
+                    assert_eq!(*truth, ticks == 2);
+                }
+            }
+            assert_eq!(
+                matches,
+                usize::from(ticks < 4),
+                "original strict minimum at tick {ticks}"
+            );
+        }
     }
 }

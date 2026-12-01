@@ -12,9 +12,14 @@
 //! matters only among clocks at most `c` (Alur-Dill).
 
 use ix_trace_rs::implements;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use super::{canonical_json, DigitalTail, ExactProbabilityGraphError, ProbabilityProductKey};
+use super::{GeneralLongRunControl, ModelKeyScope};
+use filament_exact::Cancel;
+use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
+use quire_canonical::{Encode, Node, NodeRef, Sink, Writer};
 
 /// Where one clock lies, in base units.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -204,94 +209,293 @@ fn natural(value: &Value) -> Option<u64> {
     (number.to_string() == text).then_some(number)
 }
 
-#[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
-fn read_place(integer: &Value, class: &Value, cap: u64) -> Option<ClockPlace> {
-    let integer = natural(integer)?;
-    let class = u32::try_from(natural(class)?).ok()?;
-    match (integer, class) {
-        (integer, 0) if integer == cap => Some(ClockPlace::Saturated),
-        (integer, 0) => Some(ClockPlace::Integer(integer)),
-        (integer, class) => Some(ClockPlace::Open { integer, class }),
+#[implements("FR-920-AC-2", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
+fn validate_geometry(
+    clocks: &[(u64, ClockPlace)],
+    claims: &[ClaimClock],
+    corner: Option<&Corner>,
+    window: bool,
+) -> Result<(), ExactProbabilityGraphError> {
+    let invalid = ExactProbabilityGraphError::InvalidDigitalKey;
+    if claims.len() > 1
+        || clocks
+            .iter()
+            .any(|(cap, place)| !place_is_valid(*place, *cap))
+    {
+        return Err(invalid);
     }
+    for claim in claims {
+        let cap = claim.cap().ok_or(invalid)?;
+        if claim
+            .place()
+            .is_some_and(|place| !place_is_valid(place, cap))
+        {
+            return Err(invalid);
+        }
+    }
+    let places = || {
+        clocks
+            .iter()
+            .map(|(_, place)| Some(*place))
+            .chain(claims.iter().map(|claim| claim.place()))
+    };
+    let class = |place| match place {
+        Some(ClockPlace::Open { class, .. }) => Some(class),
+        _ => None,
+    };
+    let open_count = places().filter_map(class).count();
+    let maximum = places().filter_map(class).max().unwrap_or(0);
+    if !window
+        && (usize::try_from(maximum).map_err(|_| invalid)? > open_count
+            || (1..=maximum)
+                .any(|expected| !places().filter_map(class).any(|class| class == expected)))
+    {
+        return Err(invalid);
+    }
+    if let Some(corner) = corner {
+        if corner.ticks_per_unit == 0
+            || claims
+                .iter()
+                .any(|claim| matches!(claim, ClaimClock::Elapsed { .. }))
+            || corner.coordinates.len() != clocks.len() + claims.len()
+        {
+            return Err(invalid);
+        }
+        for (coordinate, cap) in corner.coordinates.iter().zip(
+            clocks
+                .iter()
+                .map(|(cap, _)| Some(*cap))
+                .chain(claims.iter().map(|claim| claim.cap())),
+        ) {
+            let limit = cap
+                .and_then(|cap| cap.checked_mul(corner.ticks_per_unit))
+                .ok_or(invalid)?;
+            if *coordinate > limit {
+                return Err(invalid);
+            }
+        }
+    }
+    Ok(())
 }
 
-/// Read General boundary geometry through this same region owner. This is
-/// structural admission only; the source owns places, caps and legal vertices.
-#[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
-pub(crate) fn admit_general_model(model: &Value) -> Result<(), ExactProbabilityGraphError> {
-    let invalid = ExactProbabilityGraphError::InvalidDigitalKey;
-    let parts = model.as_array().ok_or(invalid)?;
-    let [kind, discrete, unit, scale, clocks, claim, tail, corner] = parts.as_slice() else {
-        return Err(invalid);
+fn bad_region() -> ModelKeyError {
+    ModelKeyError::Unsupported("canonical region geometry")
+}
+
+/// Native node admission shares the same cap, fraction and corner validator as
+/// RegionKey. Source authentication is deliberately outside this wire owner.
+#[implements("FR-920-AC-2", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
+pub(crate) fn admit_model_with_scope(
+    node: NodeRef<'_>,
+    general: bool,
+    window: bool,
+    corner_ticks: u64,
+    scope: &ModelKeyScope<'_>,
+) -> Result<(), ModelKeyError> {
+    let Node::Array(parts) = node.node() else {
+        return Err(bad_region());
     };
-    if kind.as_str() != Some("boundary-region") {
-        return Err(invalid);
+    let part = |index| parts.clone().nth(index).ok_or_else(bad_region);
+    let boundary = matches!(part(0)?.node(), Node::String("boundary-region"));
+    if parts.len() != if boundary { 8 } else { 7 }
+        || general && !boundary
+        || !matches!(part(0)?.node(), Node::String("region" | "boundary-region"))
+        || super::document::general_long_run::count_node(part(3)?, scope)? == 0
+    {
+        return Err(bad_region());
     }
-    let mut parsed = Vec::new();
-    let mut previous = None;
-    for clock in clocks.as_array().ok_or(invalid)? {
-        let clock = clock.as_array().ok_or(invalid)?;
-        let [identity, integer, cap, class] = clock.as_slice() else {
-            return Err(invalid);
+    let Node::Array(rows) = part(4)?.node() else {
+        return Err(bad_region());
+    };
+    let complexity = rows
+        .len()
+        .checked_add(1)
+        .and_then(|n| n.checked_mul(n))
+        .ok_or(ModelKeyError::SizeOverflow)?;
+    scope.work(complexity)?;
+    let mut clocks = scope.vector(rows.len())?;
+    let mut previous: Option<Vec<u8>> = None;
+    for row in rows {
+        let Node::Array(mut row) = row.node() else {
+            return Err(bad_region());
         };
-        let bytes = canonical_json(identity)?;
-        if previous.as_ref().is_some_and(|last| last >= &bytes) {
-            return Err(invalid);
+        if row.len() != 4 {
+            return Err(bad_region());
+        }
+        let identity = row.next().ok_or_else(bad_region)?;
+        if general {
+            clock_place_node(identity, scope)?;
+        } else if !matches!(identity.node(), Node::Array(parts) if parts.len() == 3) {
+            return Err(bad_region());
+        }
+        let bytes = scope.encode(&identity)?;
+        if let Some(previous) = previous.as_ref() {
+            if !scope.compare(previous, &bytes)?.is_lt() {
+                return Err(bad_region());
+            }
         }
         previous = Some(bytes);
-        let cap = natural(cap).ok_or(invalid)?;
-        parsed.push(RegionClock {
-            identity: identity.clone(),
-            cap,
-            place: read_place(integer, class, cap).ok_or(invalid)?,
-        });
+        let integer = super::document::general_long_run::count_node(
+            row.next().ok_or_else(bad_region)?,
+            scope,
+        )?;
+        let cap = super::document::general_long_run::count_node(
+            row.next().ok_or_else(bad_region)?,
+            scope,
+        )?;
+        let class = super::document::general_long_run::count_node(
+            row.next().ok_or_else(bad_region)?,
+            scope,
+        )?;
+        clocks.push((cap, place_from_counts(integer, class, cap)?));
     }
-    let claim_clocks = if claim.is_null() {
-        Vec::new()
-    } else {
-        let claim = claim.as_array().ok_or(invalid)?;
-        let [tag, bound, integer, class] = claim.as_slice() else {
-            return Err(invalid);
-        };
-        if tag.as_str() != Some("commit") {
-            return Err(invalid);
+    let mut claims = scope.vector(1)?;
+    match part(5)?.node() {
+        Node::Null => {}
+        Node::Array(mut claim) if claim.len() == 4 => {
+            let tag = claim.next().ok_or_else(bad_region)?;
+            let bound = super::document::general_long_run::count_node(
+                claim.next().ok_or_else(bad_region)?,
+                scope,
+            )?;
+            let integer = claim.next().ok_or_else(bad_region)?;
+            let class = super::document::general_long_run::count_node(
+                claim.next().ok_or_else(bad_region)?,
+                scope,
+            )?;
+            let place = if matches!(integer.node(), Node::Null) {
+                None
+            } else {
+                Some(place_from_counts(
+                    super::document::general_long_run::count_node(integer, scope)?,
+                    class,
+                    bound.checked_add(1).ok_or_else(bad_region)?,
+                )?)
+            };
+            let clock = match tag.node() {
+                Node::String("commit") if general => ClaimClock::Commit {
+                    bound,
+                    place: place.ok_or_else(bad_region)?,
+                },
+                Node::String("deadline") if !general => ClaimClock::Deadline {
+                    limit: bound,
+                    place: place.ok_or_else(bad_region)?,
+                },
+                Node::String("elapsed") if !general && (place.is_some() || class == 0) => {
+                    ClaimClock::Elapsed {
+                        window: bound,
+                        place,
+                    }
+                }
+                _ => return Err(bad_region()),
+            };
+            claims.push(clock);
         }
-        let bound = natural(bound).ok_or(invalid)?;
-        vec![ClaimClock::Commit {
-            bound,
-            place: read_place(integer, class, bound.checked_add(1).ok_or(invalid)?)
-                .ok_or(invalid)?,
-        }]
-    };
-    let tail = match tail.as_str() {
-        Some("running") => DigitalTail::Running,
-        Some("idle-ready") => DigitalTail::IdleReady,
-        Some("idle-delayed") => DigitalTail::IdleDelayed,
-        Some("idle-entry") => DigitalTail::IdleEntry,
-        _ => return Err(invalid),
-    };
-    RegionKey {
-        binding: None,
-        discrete: discrete.clone(),
-        unit: unit.clone(),
-        scale: natural(scale).ok_or(invalid)?,
-        clocks: parsed,
-        claim_clocks,
-        tail,
-        monitor: None,
-        accumulator: None,
-        pending: None,
-        corner: Some(Corner {
-            coordinates: corner
-                .as_array()
-                .ok_or(invalid)?
-                .iter()
-                .map(|coordinate| natural(coordinate).ok_or(invalid))
-                .collect::<Result<_, _>>()?,
-            ticks_per_unit: 1,
-        }),
+        _ => return Err(bad_region()),
     }
-    .validate_structure(true)
+    if !matches!(
+        part(6)?.node(),
+        Node::String("running" | "idle-ready" | "idle-delayed" | "idle-entry")
+    ) {
+        return Err(bad_region());
+    }
+    let corner = if boundary {
+        let Node::Array(coordinates) = part(7)?.node() else {
+            return Err(bad_region());
+        };
+        let mut output = scope.vector(coordinates.len())?;
+        for coordinate in coordinates {
+            output.push(super::document::general_long_run::count_node(
+                coordinate, scope,
+            )?);
+        }
+        Some(Corner {
+            coordinates: output,
+            ticks_per_unit: corner_ticks,
+        })
+    } else {
+        None
+    };
+    validate_geometry(&clocks, &claims, corner.as_ref(), window).map_err(|_| bad_region())
+}
+
+fn place_from_counts(integer: u64, class: u64, cap: u64) -> Result<ClockPlace, ModelKeyError> {
+    let class = u32::try_from(class).map_err(|_| bad_region())?;
+    Ok(match (integer, class) {
+        (integer, 0) if integer == cap => ClockPlace::Saturated,
+        (integer, 0) => ClockPlace::Integer(integer),
+        (integer, class) => ClockPlace::Open { integer, class },
+    })
+}
+
+#[implements("FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
+fn clock_place_node(node: NodeRef<'_>, scope: &ModelKeyScope<'_>) -> Result<(), ModelKeyError> {
+    let Node::Object(members) = node.node() else {
+        return Err(bad_region());
+    };
+    scope.work(members.len())?;
+    if members.len() != 4
+        || !matches!(
+            node.get("type").map(|v| v.node()),
+            Some(Node::String("clock_place"))
+        )
+    {
+        return Err(bad_region());
+    }
+    let object = node.get("object").ok_or_else(bad_region)?;
+    if !matches!(object.node(), Node::Object(parts) if parts.len() == 4)
+        || !matches!(
+            object.get("type").map(|v| v.node()),
+            Some(Node::String("reference"))
+        )
+        || !matches!(
+            object.get("identity").map(|v| v.node()),
+            Some(Node::String(_))
+        )
+        || !matches!(
+            object.get("object_type").map(|v| v.node()),
+            Some(Node::Object(_))
+        )
+        || !matches!(
+            object.get("universe").map(|v| v.node()),
+            Some(Node::Object(_))
+        )
+    {
+        return Err(bad_region());
+    }
+    let field = node.get("field").ok_or_else(bad_region)?;
+    if !matches!(field.node(), Node::Object(parts) if parts.len() == 2)
+        || !matches!(field.get("node").map(|v| v.node()), Some(Node::String(_)))
+        || !matches!(
+            field.get("package").map(|v| v.node()),
+            Some(Node::String(_))
+        )
+    {
+        return Err(bad_region());
+    }
+    let Node::Array(path) = node.get("path").ok_or_else(bad_region)?.node() else {
+        return Err(bad_region());
+    };
+    for step in path {
+        scope.work(1)?;
+        if !matches!(step.node(), Node::Object(parts) if parts.len() == 2) {
+            return Err(bad_region());
+        }
+        match step.get("type").map(|v| v.node()) {
+            Some(Node::String("field"))
+                if matches!(step.get("name").map(|v| v.node()), Some(Node::String(_))) => {}
+            Some(Node::String("union"))
+                if matches!(step.get("case").map(|v| v.node()), Some(Node::String(_))) => {}
+            Some(Node::String("slot")) => {
+                super::document::general_long_run::count_node(
+                    step.get("index").ok_or_else(bad_region)?,
+                    scope,
+                )?;
+            }
+            _ => return Err(bad_region()),
+        }
+    }
+    Ok(())
 }
 
 impl RegionKey {
@@ -336,7 +540,6 @@ impl RegionKey {
         {
             return Err(invalid);
         }
-        let mut classes = Vec::new();
         let mut identities = Vec::with_capacity(self.clocks.len());
         for clock in &self.clocks {
             let identity_valid = if general {
@@ -351,91 +554,28 @@ impl RegionKey {
                 return Err(invalid);
             }
             identities.push(canonical_json(&clock.identity)?);
-            if let ClockPlace::Open { class, .. } = clock.place {
-                classes.push(class);
-            }
         }
         identities.sort();
         if identities.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(invalid);
         }
-        for claim in &self.claim_clocks {
-            let cap = claim.cap().ok_or(invalid)?;
-            if let Some(place) = claim.place() {
-                if !place_is_valid(place, cap) {
-                    return Err(invalid);
-                }
-                if let ClockPlace::Open { class, .. } = place {
-                    classes.push(class);
-                }
-            }
-        }
-        classes.sort_unstable();
-        classes.dedup();
-        // A window monitor's obligation clocks rank among the model clocks
-        // (FR-196 "Timed window monitor key") and may hold the classes the
-        // model clocks skip. Their places are inside the monitor member, which
-        // this module does not read: each side's own window reader checks the
-        // joint set is `1..=K`.
-        let contiguous = window_monitor(self.monitor.as_ref())
-            || classes
-                .iter()
-                .zip(1_u32..)
-                .all(|(class, expected)| *class == expected);
-        if !contiguous {
-            return Err(invalid);
-        }
-        if let Some(corner) = &self.corner {
-            let deadline = self
-                .claim_clocks
-                .iter()
-                .any(|claim| matches!(claim, ClaimClock::Elapsed { .. }));
-            let entries = self.clocks.len()
-                + self
-                    .claim_clocks
-                    .iter()
-                    .filter(|claim| {
-                        matches!(
-                            claim,
-                            ClaimClock::Deadline { .. } | ClaimClock::Commit { .. }
-                        )
-                    })
-                    .count();
-            if deadline || corner.ticks_per_unit == 0 || corner.coordinates.len() != entries {
-                return Err(invalid);
-            }
-            let caps = self.clocks.iter().map(|clock| Some(clock.cap)).chain(
-                self.claim_clocks
-                    .iter()
-                    .filter(|claim| {
-                        matches!(
-                            claim,
-                            ClaimClock::Deadline { .. } | ClaimClock::Commit { .. }
-                        )
-                    })
-                    .map(|claim| claim.cap()),
-            );
-            for (coordinate, cap) in corner.coordinates.iter().zip(caps) {
-                let limit = cap
-                    .and_then(|cap| cap.checked_mul(corner.ticks_per_unit))
-                    .ok_or(invalid)?;
-                if *coordinate > limit {
-                    return Err(invalid);
-                }
-            }
-        }
-        Ok(())
+        let clocks = self
+            .clocks
+            .iter()
+            .map(|clock| (clock.cap, clock.place))
+            .collect::<Vec<_>>();
+        validate_geometry(
+            &clocks,
+            &self.claim_clocks,
+            self.corner.as_ref(),
+            window_monitor(self.monitor.as_ref()),
+        )
     }
 
     /// Validate, then write the FR-920 canonical ProductKey.
     #[implements("FR-920-AC-2", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
     pub fn encode(&self) -> Result<ProbabilityProductKey, ExactProbabilityGraphError> {
         self.validate()?;
-        let encode_place = |place: ClockPlace, cap: u64| match place {
-            ClockPlace::Integer(integer) => (integer, 0),
-            ClockPlace::Open { integer, class } => (integer, class),
-            ClockPlace::Saturated => (cap, 0),
-        };
         let mut order = self
             .clocks
             .iter()
@@ -443,103 +583,457 @@ impl RegionKey {
             .map(|(index, clock)| canonical_json(&clock.identity).map(|bytes| (bytes, index)))
             .collect::<Result<Vec<_>, _>>()?;
         order.sort();
-        let clocks = order
-            .iter()
-            .map(|(_, index)| {
-                let clock = &self.clocks[*index];
-                let (integer, class) = encode_place(clock.place, clock.cap);
-                json!([
-                    clock.identity,
-                    integer.to_string(),
-                    clock.cap.to_string(),
-                    class.to_string()
-                ])
-            })
-            .collect::<Vec<_>>();
-        let invalid = ExactProbabilityGraphError::InvalidDigitalKey;
-        let claim = match self.claim_clocks.first() {
-            None => Value::Null,
-            Some(ClaimClock::Commit { bound, place }) => {
-                let (integer, class) = encode_place(*place, bound.checked_add(1).ok_or(invalid)?);
-                json!([
-                    "commit",
-                    bound.to_string(),
-                    integer.to_string(),
-                    class.to_string()
-                ])
-            }
-            Some(ClaimClock::Deadline { limit, place }) => {
-                let (integer, class) = encode_place(*place, limit.checked_add(1).ok_or(invalid)?);
-                json!([
-                    "deadline",
-                    limit.to_string(),
-                    integer.to_string(),
-                    class.to_string()
-                ])
-            }
-            Some(ClaimClock::Elapsed { window, place }) => {
-                let cap = window.checked_add(1).ok_or(invalid)?;
-                match place.map(|place| encode_place(place, cap)) {
-                    Some((integer, class)) => json!([
-                        "elapsed",
-                        window.to_string(),
-                        integer.to_string(),
-                        class.to_string()
-                    ]),
-                    None => json!(["elapsed", window.to_string(), null, "0"]),
-                }
-            }
+        let events = RegionEvents {
+            key: self,
+            order: &order,
+            control: None,
+            pending: None,
+            bytes: u64::MAX,
         };
-        let mut region = vec![
-            json!(if self.corner.is_some() {
-                "boundary-region"
-            } else {
-                "region"
-            }),
-            self.discrete.clone(),
-            self.unit.clone(),
-            json!(self.scale.to_string()),
-            Value::Array(clocks),
-            claim,
-            json!(self.tail.tag()),
-        ];
-        if let Some(corner) = &self.corner {
-            // The corner lists coordinates in the order of the clock entries
-            // as written: the clocks as sorted, then the deadline or COMMIT.
-            let mut coordinates = order
-                .iter()
-                .map(|(_, index)| corner.coordinates[*index].to_string())
-                .collect::<Vec<_>>();
-            coordinates.extend(
-                corner.coordinates[self.clocks.len()..]
-                    .iter()
-                    .map(u64::to_string),
-            );
-            region.push(json!(coordinates));
-        }
-        let product = json!([
-            "filament.probability-product-key/v1",
-            self.binding,
-            null,
-            null,
-            ["filament.simulation.state-key/v1", region],
-            self.monitor,
-            self.accumulator,
-            self.pending
-        ]);
-        let key = ProbabilityProductKey(canonical_json(&product)?);
+        let key = ProbabilityProductKey(
+            quire_canonical::to_vec(&events, quire_canonical::Limits::new(u64::MAX))
+                .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?,
+        );
         if self.monitor.as_ref().is_some_and(general_monitor) {
             super::GeneralLongRunControl::validate_key(&key)
                 .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
         }
         Ok(key)
     }
+
+    /// Encode the native region key with the original caller's cumulative
+    /// admission for identity ordering, validation, canonical staging and output.
+    ///
+    /// # Errors
+    /// Caller denial, cancellation, malformed geometry and encoding refusals.
+    #[implements("FR-196-AC-28", "FR-920-AC-2", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    pub fn encode_with_budget(
+        &self,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &Cancel,
+    ) -> Result<ProbabilityProductKey, ModelKeyError> {
+        self.encode_in_scope(None, None, &ModelKeyScope::new(identity, budget, cancel))
+    }
+
+    /// Emit typed General control and existing canonical pending octets directly,
+    /// without constructing intermediate JSON control or draw values.
+    /// `monitor` and `pending` in this RegionKey must be absent.
+    ///
+    /// # Errors
+    /// The same original caller and canonical-key refusals as `encode_with_budget`.
+    #[implements("FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    pub fn encode_general_with_budget(
+        &self,
+        control: &GeneralLongRunControl,
+        pending: Option<&[u8]>,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &Cancel,
+    ) -> Result<ProbabilityProductKey, ModelKeyError> {
+        if self.monitor.is_some() || self.pending.is_some() {
+            return Err(bad_region());
+        }
+        let scope = ModelKeyScope::new(identity, budget, cancel);
+        let pending = pending.map(|bytes| scope.read(bytes)).transpose()?;
+        self.encode_in_scope(
+            Some(control),
+            pending.as_ref().map(|doc| doc.root()),
+            &scope,
+        )
+    }
+
+    #[implements("FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    fn encode_in_scope(
+        &self,
+        control: Option<&GeneralLongRunControl>,
+        pending: Option<NodeRef<'_>>,
+        scope: &ModelKeyScope<'_>,
+    ) -> Result<ProbabilityProductKey, ModelKeyError> {
+        scope.poll()?;
+        let general = control.is_some() || self.monitor.as_ref().is_some_and(general_monitor);
+        if general
+            && self
+                .corner
+                .as_ref()
+                .is_none_or(|corner| corner.ticks_per_unit != 1)
+        {
+            return Err(bad_region());
+        }
+        let mut order: Vec<(Vec<u8>, usize)> = scope.vector(self.clocks.len())?;
+        for (index, clock) in self.clocks.iter().enumerate() {
+            scope.work(1)?;
+            let bytes = scope.encode(&clock.identity)?;
+            order.push((bytes, index));
+            let mut position = order.len() - 1;
+            while position > 0 {
+                let comparison = scope.compare(&order[position - 1].0, &order[position].0)?;
+                if comparison.is_eq() {
+                    return Err(bad_region());
+                }
+                if comparison.is_lt() {
+                    break;
+                }
+                scope.work(1)?;
+                order.swap(position - 1, position);
+                position -= 1;
+            }
+        }
+        let events = RegionEvents {
+            key: self,
+            order: &order,
+            control,
+            pending,
+            bytes: scope.identity.input_bytes,
+        };
+        let bytes = scope.encode(&events)?;
+        let parsed = scope.read(&bytes)?;
+        if general {
+            super::document::admit_general_node_with_scope(parsed.root(), scope)?;
+        } else {
+            let Node::Array(parts) = parsed.root().node() else {
+                return Err(bad_region());
+            };
+            let Node::Array(model) = parts.clone().nth(4).ok_or_else(bad_region)?.node() else {
+                return Err(bad_region());
+            };
+            admit_model_with_scope(
+                model.clone().nth(1).ok_or_else(bad_region)?,
+                false,
+                window_monitor(self.monitor.as_ref()),
+                self.corner
+                    .as_ref()
+                    .map_or(1, |corner| corner.ticks_per_unit),
+                scope,
+            )?;
+        }
+        Ok(ProbabilityProductKey(bytes))
+    }
+}
+
+struct RegionEvents<'a> {
+    key: &'a RegionKey,
+    order: &'a [(Vec<u8>, usize)],
+    control: Option<&'a GeneralLongRunControl>,
+    pending: Option<NodeRef<'a>>,
+    bytes: u64,
+}
+
+impl Encode for RegionEvents<'_> {
+    #[implements("FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    fn encode_into<S: Sink + ?Sized>(
+        &self,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), quire_canonical::Error> {
+        use super::document::general_long_run::{decimal, ControlEvents};
+        let malformed = || quire_canonical::Error::Serialize("region-key shape".into());
+        let key = self.key;
+        if key.claim_clocks.len() > 1 {
+            return Err(malformed());
+        }
+        writer.begin_array()?;
+        writer.string("filament.probability-product-key/v1")?;
+        match key.binding.as_ref() {
+            Some(value) => value.encode_into(writer)?,
+            None => writer.null()?,
+        }
+        writer.null()?;
+        writer.null()?;
+        writer.begin_array()?;
+        writer.string("filament.simulation.state-key/v1")?;
+        writer.begin_array()?;
+        writer.string(if key.corner.is_some() {
+            "boundary-region"
+        } else {
+            "region"
+        })?;
+        key.discrete.encode_into(writer)?;
+        key.unit.encode_into(writer)?;
+        decimal(key.scale, writer)?;
+        writer.begin_array()?;
+        for (_, index) in self.order {
+            let clock = key.clocks.get(*index).ok_or_else(malformed)?;
+            writer.begin_array()?;
+            clock.identity.encode_into(writer)?;
+            place_events(clock.place, clock.cap, writer)?;
+            writer.end_array()?;
+        }
+        writer.end_array()?;
+        match key.claim_clocks.first().copied() {
+            None => writer.null()?,
+            Some(claim) => {
+                writer.begin_array()?;
+                let (tag, bound) = match claim {
+                    ClaimClock::Commit { bound, .. } => ("commit", bound),
+                    ClaimClock::Deadline { limit, .. } => ("deadline", limit),
+                    ClaimClock::Elapsed { window, .. } => ("elapsed", window),
+                };
+                writer.string(tag)?;
+                decimal(bound, writer)?;
+                let cap = claim.cap().ok_or_else(malformed)?;
+                match claim.place() {
+                    Some(place) => {
+                        let (integer, class) = place_counts(place, cap);
+                        decimal(integer, writer)?;
+                        decimal(u64::from(class), writer)?;
+                    }
+                    None => {
+                        writer.null()?;
+                        decimal(0, writer)?;
+                    }
+                }
+                writer.end_array()?;
+            }
+        }
+        writer.string(key.tail.tag())?;
+        if let Some(corner) = key.corner.as_ref() {
+            if corner.coordinates.len() != key.clocks.len() + key.claim_clocks.len() {
+                return Err(malformed());
+            }
+            writer.begin_array()?;
+            for (_, index) in self.order {
+                decimal(
+                    *corner.coordinates.get(*index).ok_or_else(malformed)?,
+                    writer,
+                )?;
+            }
+            for coordinate in corner
+                .coordinates
+                .get(key.clocks.len()..)
+                .ok_or_else(malformed)?
+            {
+                decimal(*coordinate, writer)?;
+            }
+            writer.end_array()?;
+        }
+        writer.end_array()?;
+        writer.end_array()?;
+        match (self.control, key.monitor.as_ref()) {
+            (Some(control), None) => ControlEvents {
+                control,
+                bytes: self.bytes,
+            }
+            .encode_into(writer)?,
+            (None, Some(value)) => value.encode_into(writer)?,
+            (None, None) => writer.null()?,
+            (Some(_), Some(_)) => return Err(malformed()),
+        }
+        match key.accumulator.as_ref() {
+            Some(value) => value.encode_into(writer)?,
+            None => writer.null()?,
+        }
+        match (self.pending, key.pending.as_ref()) {
+            (Some(node), None) => node.encode_into(writer)?,
+            (None, Some(value)) => value.encode_into(writer)?,
+            (None, None) => writer.null()?,
+            _ => return Err(malformed()),
+        }
+        writer.end_array()
+    }
+}
+
+fn place_counts(place: ClockPlace, cap: u64) -> (u64, u32) {
+    match place {
+        ClockPlace::Integer(integer) => (integer, 0),
+        ClockPlace::Open { integer, class } => (integer, class),
+        ClockPlace::Saturated => (cap, 0),
+    }
+}
+
+fn place_events<S: Sink + ?Sized>(
+    place: ClockPlace,
+    cap: u64,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), quire_canonical::Error> {
+    let (integer, class) = place_counts(place, cap);
+    super::document::general_long_run::decimal(integer, writer)?;
+    super::document::general_long_run::decimal(cap, writer)?;
+    super::document::general_long_run::decimal(u64::from(class), writer)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{ActivationPhase, ProbabilityDocumentError, ProbabilityKeyAdmission};
+    use filament_exact::{CancelCause, Meter, ObjectId, ObjectReference};
     use ix_trace_rs::trace;
+    use serde_json::json;
+
+    fn funded<T>(
+        storage_bound: u64,
+        accounting: filament_exact::ScalarLimits,
+        cancel: &Cancel,
+        operation: impl FnOnce(&mut dyn ModelKeyBudget) -> Result<T, ModelKeyError>,
+    ) -> (Result<T, ProbabilityDocumentError>, u64) {
+        let mut meter = Meter::new(accounting).with_cancel(cancel.clone());
+        let mut storage = 0;
+        let result = {
+            let mut admission =
+                ProbabilityKeyAdmission::new(&mut meter, &mut storage, storage_bound, cancel);
+            operation(&mut admission).map_err(|error| admission.refusal(error))
+        };
+        (result, storage)
+    }
+
+    fn native_general() -> RegionKey {
+        RegionKey {
+            discrete: json!({"type":"simulation-state","semantic":null,"control":null,"queues":null,"roles":null,"observations":null,"bounds":null,"memory":null}),
+            unit: json!([
+                "declared",
+                fsl_foundation::node_wire::node_key_to_json(&crate::fixture_node(2)).unwrap()
+            ]),
+            monitor: None,
+            corner: Some(Corner {
+                coordinates: Vec::new(),
+                ticks_per_unit: 1,
+            }),
+            ..base()
+        }
+    }
+
+    #[trace("FR-196-AC-28", "FR-920-AC-2", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    #[test]
+    fn admitted_region_encoding_retains_legacy_bytes_and_cumulative_caller_storage() {
+        let key = with_clock(ClockPlace::Integer(1), 3);
+        let expected = key.encode().unwrap();
+        let cancel = Cancel::new();
+        let accounting = crate::AccountingLimits::default().0;
+        let identity = IdentityLimits::default();
+        let (actual, used) = funded(u64::MAX, accounting, &cancel, |budget| {
+            key.encode_with_budget(identity, budget, &cancel)
+        });
+        assert_eq!(actual.unwrap(), expected);
+        assert!(
+            used > u64::try_from(expected.as_bytes().len()).unwrap(),
+            "canonical staging and destination both consume the original caller"
+        );
+        let (twice, cumulative) = funded(u64::MAX, accounting, &cancel, |budget| {
+            key.encode_with_budget(identity, budget, &cancel)?;
+            key.encode_with_budget(identity, budget, &cancel)
+        });
+        assert_eq!(twice.unwrap(), expected);
+        assert_eq!(cumulative, used * 2);
+        let (denied, _) = funded(used, accounting, &cancel, |budget| {
+            key.encode_with_budget(identity, budget, &cancel)?;
+            key.encode_with_budget(identity, budget, &cancel)
+        });
+        assert!(matches!(
+            denied,
+            Err(ProbabilityDocumentError::Limit {
+                limit: crate::ProbabilityDocumentLimit::StorageBytes,
+                ..
+            })
+        ));
+    }
+
+    #[trace("FR-196-AC-14", "FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    #[test]
+    fn admitted_general_control_pending_and_activation_preserve_original_octets() {
+        let source = native_general();
+        let control = GeneralLongRunControl::Ready { held: false };
+        let mut legacy = source.clone();
+        legacy.monitor = Some(control.to_json().unwrap());
+        let expected = legacy.encode().unwrap();
+        let identity = IdentityLimits::default();
+        let cancel = Cancel::new();
+        let accounting = crate::AccountingLimits::default().0;
+        let (key, _) = funded(u64::MAX, accounting, &cancel, |budget| {
+            source.encode_general_with_budget(&control, None, identity, budget, &cancel)
+        });
+        let key = key.unwrap();
+        assert_eq!(key, expected);
+        let instance = ObjectReference::new(
+            crate::fixture_universe(1),
+            crate::fixture_effective(2),
+            ObjectId::new("receiver").unwrap(),
+        );
+        for phase in [ActivationPhase::Waiting, ActivationPhase::Active] {
+            let expected = key
+                .with_activation(
+                    &instance,
+                    phase,
+                    crate::ProbabilityDocumentIoLimits::default(),
+                    &cancel,
+                )
+                .unwrap();
+            let (activated, _) = funded(u64::MAX, accounting, &cancel, |budget| {
+                key.with_activation_with_budget(&instance, phase, identity, budget, &cancel)
+            });
+            assert_eq!(activated.unwrap(), expected);
+        }
+        let pending=br#"["drawn",[{"node":"A","package":"fixture"},{"receiver":"original"},[{"field":{"node":"x","package":"fixture"},"object":{"receiver":"original"},"path":[],"type":"clock_place"}]],[]]"#;
+        let (operation, _) = funded(u64::MAX, accounting, &cancel, |budget| {
+            let schedule =
+                crate::Schedule::read_pending_with_budget(pending, identity, budget, &cancel)?;
+            let control = GeneralLongRunControl::Operation {
+                held: false,
+                physical_pre: key.clone(),
+                identity: Box::new(schedule),
+            };
+            source.encode_general_with_budget(&control, Some(pending), identity, budget, &cancel)
+        });
+        let operation = operation.unwrap();
+        let raw: Value = serde_json::from_slice(operation.as_bytes()).unwrap();
+        assert_eq!(
+            raw[7],
+            serde_json::from_slice::<Value>(pending).unwrap(),
+            "full opaque clock selectors and the empty public draw survive"
+        );
+        let (read, _) = funded(u64::MAX, accounting, &cancel, |budget| {
+            GeneralLongRunControl::from_key_with_budget(&operation, identity, budget, &cancel)
+        });
+        assert!(matches!(
+            read.unwrap(),
+            GeneralLongRunControl::Operation { .. }
+        ));
+    }
+
+    #[trace("FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    #[test]
+    fn admitted_key_denials_keep_storage_work_byte_and_original_cancel_causes() {
+        let source = native_general();
+        let control = GeneralLongRunControl::Ready { held: false };
+        let identity = IdentityLimits::default();
+        let cancel = Cancel::new();
+        let accounting = crate::AccountingLimits::default().0;
+        let (storage, _) = funded(0, accounting, &cancel, |budget| {
+            source.encode_general_with_budget(&control, None, identity, budget, &cancel)
+        });
+        assert!(matches!(
+            storage,
+            Err(ProbabilityDocumentError::Limit {
+                limit: crate::ProbabilityDocumentLimit::StorageBytes,
+                ..
+            })
+        ));
+        let mut no_work = accounting;
+        no_work.work_units = 0;
+        let (work, _) = funded(u64::MAX, no_work, &cancel, |budget| {
+            source.encode_general_with_budget(&control, None, identity, budget, &cancel)
+        });
+        assert!(matches!(work, Err(ProbabilityDocumentError::Accounting(_))));
+        let mut small = identity;
+        small.input_bytes = 1;
+        let (bytes, _) = funded(u64::MAX, accounting, &cancel, |budget| {
+            source.encode_general_with_budget(&control, None, small, budget, &cancel)
+        });
+        assert!(matches!(
+            bytes,
+            Err(ProbabilityDocumentError::KeyEncoding(
+                fsl_eval::simulation::EncodingRefusal::Limit(_)
+            ))
+        ));
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Deadline);
+        let (stopped, used) = funded(u64::MAX, accounting, &cancel, |budget| {
+            source.encode_general_with_budget(&control, None, identity, budget, &cancel)
+        });
+        assert_eq!(
+            stopped,
+            Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
+        );
+        assert_eq!(used, 0);
+    }
 
     fn identity(name: &str) -> Value {
         json!(["Type", name, ["u", "object"]])

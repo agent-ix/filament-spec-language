@@ -62,6 +62,16 @@ impl PartialEq for Schedule {
 
 impl Eq for Schedule {}
 
+impl Encode for Schedule {
+    #[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    fn encode_into<S: Sink + ?Sized>(
+        &self,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), quire_canonical::Error> {
+        self.document.root().encode_into(writer)
+    }
+}
+
 impl PartialOrd for Schedule {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
@@ -75,6 +85,68 @@ impl Ord for Schedule {
 }
 
 impl Schedule {
+    /// Read the original full Schedule, including opaque clock selectors, from
+    /// the shared pending-transition owner's canonical drawn payload.
+    ///
+    /// # Errors
+    /// Malformed pending syntax and the original caller's key refusals.
+    #[implements("FR-196-AC-25", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
+    pub fn read_pending_with_budget(
+        bytes: &[u8],
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
+        use fsl_eval::simulation::model::ModelKeyError;
+        let scope = crate::probability_certificate::ModelKeyScope::new(identity, budget, cancel);
+        let document = scope.read(bytes)?;
+        let Node::Array(mut parts) = document.root().node() else {
+            return Err(ModelKeyError::Unsupported("drawn pending Schedule"));
+        };
+        if parts.len() != 3
+            || !matches!(
+                parts.next().map(|node| node.node()),
+                Some(Node::String("drawn"))
+            )
+        {
+            return Err(ModelKeyError::Unsupported("drawn pending Schedule"));
+        }
+        let schedule = parts
+            .next()
+            .ok_or(ModelKeyError::Unsupported("drawn pending Schedule"))?;
+        if !matches!(parts.next().map(|node| node.node()), Some(Node::Array(_))) {
+            return Err(ModelKeyError::Unsupported("drawn pending Schedule"));
+        }
+        Self::from_node_with_scope(schedule, &scope)
+    }
+    /// Read raw Schedule octets with the actual caller's key admission.
+    ///
+    /// # Errors
+    /// Original key cancellation, denial, syntax and encoding refusals.
+    #[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    pub fn read_canonical_with_budget(
+        bytes: &[u8],
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
+        let scope = crate::probability_certificate::ModelKeyScope::new(identity, budget, cancel);
+        let document = scope.read(bytes)?;
+        Self::from_node_with_scope(document.root(), &scope)
+    }
+
+    #[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    pub(crate) fn from_node_with_scope(
+        node: NodeRef<'_>,
+        scope: &crate::probability_certificate::ModelKeyScope<'_>,
+    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
+        Self::admit_node(node).map_err(|_| {
+            fsl_eval::simulation::model::ModelKeyError::Unsupported("canonical Schedule triple")
+        })?;
+        let bytes = scope.encode(&node)?;
+        let document = scope.read(&bytes)?;
+        Ok(Self { bytes, document })
+    }
     /// Read the existing raw Schedule triple from its complete canonical octets.
     /// This checks syntax and canonical identity order, not source membership.
     ///
@@ -222,11 +294,24 @@ impl Schedule {
     /// A schedule member of a body: an array of exactly an operation, an
     /// object receiver and an argument array.
     fn from_node(node: NodeRef<'_>) -> Result<Self, ProductActionRefusal> {
+        Self::admit_node(node)?;
+        let bytes = to_vec(&node, LIMITS).map_err(|_| ProductActionRefusal::NotCanonical)?;
+        let document = read_document(&bytes).ok_or(ProductActionRefusal::NotCanonical)?;
+        Ok(Self { bytes, document })
+    }
+
+    #[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    fn admit_node(node: NodeRef<'_>) -> Result<(), ProductActionRefusal> {
         let Node::Array(items) = node.node() else {
             return Err(ProductActionRefusal::Shape);
         };
-        let items: Vec<NodeRef<'_>> = items.collect();
-        let [operation, receiver, arguments] = items.as_slice() else {
+        let mut items = items;
+        if items.len() != 3 {
+            return Err(ProductActionRefusal::Shape);
+        }
+        let (Some(operation), Some(receiver), Some(arguments)) =
+            (items.next(), items.next(), items.next())
+        else {
             return Err(ProductActionRefusal::Shape);
         };
         if !matches!(operation.node(), Node::Object(_))
@@ -235,9 +320,7 @@ impl Schedule {
         {
             return Err(ProductActionRefusal::Shape);
         }
-        let bytes = to_vec(&node, LIMITS).map_err(|_| ProductActionRefusal::NotCanonical)?;
-        let document = read_document(&bytes).ok_or(ProductActionRefusal::NotCanonical)?;
-        Ok(Self { bytes, document })
+        Ok(())
     }
 }
 
