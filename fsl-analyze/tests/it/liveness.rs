@@ -129,6 +129,20 @@ fn a_run_with_no_fair_accepting_component_holds_with_a_component_certificate() {
 /// the closure adds a self-loop, which the plain certificate's `Trivial`
 /// witnesses ("no edge to itself") deny, so a proof the core did not check
 /// over the closure is never reported as one it did.
+///
+/// FR-1051-AC-16, route R-35 (components over the stutter closure): over the
+/// closure the claim `always eventually holds(c.value = 3)` is false, since
+/// the run may stutter at value 0 forever and never reach 3.
+///
+/// Hand derivation: the plain certificate lists values 0 to 2 as `Trivial`
+/// components (no edge to itself), true of the plain graph and a
+/// self-consistent proof there. The closure adds a self-loop at each, so the
+/// first `Trivial` component is denied by its own self-loop: the check
+/// rejects it with the witness rule at the value-0 product state, which is the
+/// first component of the certificate (the initial state), and analysis over
+/// the closure never settles the claim `proved`: the same outcome settled
+/// over the stutter closure is `inconclusive`, `certificate-rejected`.
+#[trace("FR-1051-AC-16")]
 #[test]
 fn a_certificate_valid_only_over_the_plain_graph_is_rejected_over_the_stutter_closure() {
     let fixture = counter(document(false), "", "always eventually holds(c.value = 3)");
@@ -142,9 +156,29 @@ fn a_certificate_valid_only_over_the_plain_graph_is_rejected_over_the_stutter_cl
         &Cancel::new(),
     )
     .expect("the request is checked");
+    let initial = certificate.components[0].states[0].clone();
     assert!(
-        matches!(over_closure, TemporalCertificateCheck::Rejected(_)),
+        matches!(&over_closure, TemporalCertificateCheck::Rejected(rejection)
+            if rejection.rule == fsl_replay::CertificateRule::WitnessFails
+                && rejection.at == fsl_replay::CertificateLocus::ProductState(initial)),
         "{over_closure:?}"
+    );
+    let settled = fsl_replay::settle_model_check_over_stutter_closure(
+        &fixture.decide(is_three).expect("the clause is decided"),
+        &ModelCheckLimits::default(),
+        &request,
+        &Cancel::new(),
+        |_| panic!("a holding outcome has no counterexample to replay"),
+    );
+    assert!(
+        matches!(
+            settled.value,
+            fsl_replay::TerminalValue::Inconclusive(
+                fsl_replay::InconclusiveCause::CertificateRejected { .. }
+            )
+        ),
+        "{:?}",
+        settled.value
     );
 }
 
