@@ -78,8 +78,13 @@ struct Dependency {
 
 /// Compiles `clauses` over the fixture model as the library `identity`.
 fn dependency(identity: &str, clauses: &str) -> Dependency {
+    dependency_source(identity, &format!("{MODEL_HEADER}{clauses}"), &[])
+}
+
+/// Compiles a full unit over the fixture model with the checked imports named
+/// by its source.
+fn dependency_source(identity: &str, unit: &str, dependencies: &[&Dependency]) -> Dependency {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let unit = format!("{MODEL_HEADER}{clauses}");
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
     let models =
         fsl_semantics::model::intake::package_input([bytes.as_slice()]).expect("the model package");
@@ -100,18 +105,34 @@ fn dependency(identity: &str, clauses: &str) -> Dependency {
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
     .expect("the model is admitted");
+    let imports = dependencies
+        .iter()
+        .map(|dependency| dependency.import.clone())
+        .collect();
     let declarations =
-        PackageDeclarations::assemble(raw, identity.to_owned(), built, selected, Vec::new())
+        PackageDeclarations::assemble(raw, identity.to_owned(), built, selected, imports)
             .expect("the dependency assembles");
-    let package = Arc::new(CheckedPackage::link(
-        declarations
-            .check(
-                CheckMode::Linked,
-                CheckingLimits::default(),
-                &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-            )
-            .expect("the dependency checks"),
-    ));
+    let graph = declarations
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .expect("the dependency checks");
+    let package = Arc::new(
+        CheckedPackage::link_with(
+            graph,
+            dependencies
+                .iter()
+                .map(|dependency| crate::checked::Import {
+                    identity: dependency.identity.clone(),
+                    package: Arc::clone(&dependency.package),
+                })
+                .collect(),
+            crate::EmitLimits::fixture(),
+        )
+        .expect("the dependency closure links"),
+    );
     let emission = emit_checked(&package).expect("the dependency emits");
     let identity = LibraryName::new(identity).expect("a library identity");
     let view = crate::checked_v2::read_import_view(
@@ -632,6 +653,60 @@ fn a_composition_over_dependency_components_is_emitted_and_admitted() {
     let row = written["semantic_graph"]["operand_rows"][position]
         .as_array()
         .expect("the composition's operand row");
+    let mut contextual_subject_operands = 0;
+    for component in list("components") {
+        let expected_package = component["package"].as_str().expect("component package");
+        let expected_keys = WireGraph::of_package_bytes(
+            package
+                .dependency_emission(
+                    &LibraryName::new(expected_package).expect("component library identity"),
+                )
+                .expect("component dependency emission")
+                .package()
+                .bytes(),
+        )
+        .expect("component graph keys");
+        let subject_path = component["subject"]["path"]
+            .as_array()
+            .expect("component subject path");
+        for segment in subject_path {
+            let Some(slot) = segment["operand"].as_u64() else {
+                continue;
+            };
+            let entry = row
+                .get(usize::try_from(slot).expect("operand slot"))
+                .expect("subject operand slot");
+            if let Some(operand_package) = entry["package"].as_str() {
+                let dependency_keys = WireGraph::of_package_bytes(
+                    package
+                        .dependency_emission(
+                            &LibraryName::new(operand_package)
+                                .expect("operand dependency library identity"),
+                        )
+                        .expect("operand dependency emission")
+                        .package()
+                        .bytes(),
+                )
+                .expect("operand dependency graph keys");
+                let node = entry["node"].as_u64().expect("dependency node position");
+                let key = dependency_keys
+                    .keys()
+                    .get(usize::try_from(node).expect("dependency node index"))
+                    .expect("dependency node key");
+                if expected_keys.keys().contains(key) {
+                    assert_eq!(
+                        operand_package, expected_package,
+                        "component subject owner wins"
+                    );
+                    contextual_subject_operands += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        contextual_subject_operands > 0,
+        "at least one subject operand exercises component package selection"
+    );
     let dependency_positions: BTreeSet<&str> = row
         .iter()
         .filter_map(|entry| entry["package"].as_str())
@@ -1250,7 +1325,7 @@ fn an_importers_own_key_is_not_taken_for_a_dependency_node() {
     let graph = package.graph();
     let ids = StructuralIds::default();
     let names = |foreign: &ForeignNodes| -> Vec<Vec<NodeKey>> {
-        candidates_of(&ids, foreign, graph, None, &[])
+        candidates_of(&ids, foreign, graph, None, &[], &[])
             .expect("candidates")
             .values()
             .map(|candidate| {
@@ -1268,9 +1343,183 @@ fn an_importers_own_key_is_not_taken_for_a_dependency_node() {
     // A dependency holds every key the importer holds, at its own positions.
     let mut shadowing = ForeignNodes::default();
     for (at, node) in (0_u64..).zip(graph.semantic_graph().nodes()) {
-        shadowing.positions.insert(node.key(), ("dep".into(), at));
+        shadowing
+            .positions
+            .insert(node.key(), vec![("dep".into(), at)]);
     }
     assert_eq!(names(&shadowing), own, "the importer's own nodes win");
+}
+
+/// FR-322 Producing picks the least direct dependency identity, except when a
+/// component-scoped target is held by its own component package.
+#[trace("FR-530-AC-1", "FSpec-FR-322-AC-137", "FSpec-FR-491-AC-6")]
+#[test]
+fn dependency_positions_are_deterministic_and_component_context_aware() {
+    use filament_contract_model::CheckedNodePathSegment as Segment;
+
+    let key = NodeKey::new("shared", vec![], 0).expect("key");
+    let foreign = ForeignNodes {
+        positions: std::collections::HashMap::from([(
+            key.clone(),
+            vec![("test/z-owner".into(), 4), ("test/a-owner".into(), 2)],
+        )]),
+    };
+    assert_eq!(
+        foreign.position(&key, None),
+        Some(Segment::Dependency {
+            package: "test/a-owner".into(),
+            node: 2,
+        }),
+        "unscoped operands use the least UTF-8 dependency identity"
+    );
+    assert_eq!(
+        foreign.position(&key, Some("test/z-owner")),
+        Some(Segment::Dependency {
+            package: "test/z-owner".into(),
+            node: 4,
+        }),
+        "component targets use their own package when it holds the key"
+    );
+    assert_eq!(
+        foreign.position(&key, Some("test/missing")),
+        Some(Segment::Dependency {
+            package: "test/a-owner".into(),
+            node: 2,
+        }),
+        "a missing preferred owner falls back to the least direct dependency"
+    );
+}
+
+/// A component clause can name a function reached through its owner's
+/// dependency closure. The composing package interns that operand locally
+/// when neither its graph nor its direct dependencies hold the function.
+#[trace("FR-530-AC-1", "FSpec-FR-322-AC-137", "FSpec-FR-491-AC-6")]
+#[test]
+fn a_transitive_component_operand_is_interned_in_the_composing_graph() {
+    let base = dependency(
+        "test/base",
+        "function positive using v(x: Integer): Boolean pure { x > 0 }\n",
+    );
+    let middle_source = format!(
+        "{MODEL_HEADER}import \"test/base\" as B;\n\
+         temporal Uses using t over (p: M::Producer) clock \"model-steps\" \
+         on origin {{ always B::positive(p.sent_count) }}\n"
+    );
+    let middle = dependency_source("test/middle", &middle_source, &[&base]);
+    let consumer = dependency("test/consumer", CONSUMER);
+    let source = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
+         profile q = \"filament.value.complete/v1\";\n\
+         import \"test/middle\" as P;\n\
+         import \"test/consumer\" as Q;\n\
+         function marker using q(): Boolean pure {{ true }}\n\
+         compose Sys rule assume-guarantee {{ \
+           component Producer from P using M; \
+           component Consumer from Q using M; \
+           guarantee Producer::Uses; guarantee Consumer::Done; \
+         }}\n"
+    );
+    let package = compile_with(&source, &[&middle, &consumer])
+        .expect("the composition over the transitive function compiles");
+    let emission = emit_checked(&package).expect("the transitive operand is interned");
+    let model_bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
+    let models = fsl_semantics::model::intake::package_input([model_bytes.as_slice()])
+        .expect("the model package");
+    crate::checked_v2::read_import_view(
+        &package,
+        &emission,
+        LibraryName::new("pkg").expect("the root package identity"),
+        &models,
+        &mut crate::checked_v2::AdmittedPackages::default(),
+        crate::checked_v2::V2ReadLimits::fixture(),
+        crate::EmitLimits::fixture(),
+    )
+    .expect("the locally interned component operand is admitted");
+    let written = raw_wire(&emission);
+    let nodes = written["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("the emitted nodes");
+    let base_position = nodes
+        .iter()
+        .position(|node| node["node_id"]["package"] == "test/base")
+        .expect("the transitive function is written in the composing graph");
+    let composition = nodes
+        .iter()
+        .position(|node| node["semantic_form"] == "component_composition")
+        .expect("the composition node is written");
+    let row = written["semantic_graph"]["operand_rows"][composition]
+        .as_array()
+        .expect("the composition operand row");
+    assert!(
+        row.iter().any(|entry| {
+            entry["node"].as_u64().is_some_and(|index| {
+                nodes
+                    .get(usize::try_from(index).expect("node index"))
+                    .is_some_and(|node| node["node_id"]["package"] == "test/base")
+            })
+        }),
+        "the transitive function operand is a local graph index"
+    );
+    assert_ne!(base_position, composition);
+}
+
+/// A node's own identity resolves operand slots in its graph and never names
+/// an operand with a dependency position.
+#[trace("FSpec-FR-322-AC-137")]
+#[test]
+fn a_node_identity_does_not_use_dependency_positions_for_its_operands() {
+    use filament_contract_model::CheckedNodePathSegment as Segment;
+
+    let (_, package) =
+        package_from_text("function add using v(x: Integer): Integer pure { (x + 1) + 2 }\n");
+    let ids = StructuralIds::default();
+    let mut nodes = emitted_document_nodes(
+        &package,
+        |location| package.graph().region(location),
+        ceiling(),
+    )
+    .expect("the package nodes emit");
+    read_index_segments(&ids, &mut nodes, &mut [], &mut NoopEmitProbe)
+        .expect("the emitted graph rewrites to structural ids");
+    let node = nodes
+        .into_iter()
+        .find(|node| {
+            node.node_id
+                .path
+                .iter()
+                .any(|segment| matches!(segment, Segment::Node(_)))
+        })
+        .expect("an emitted node has an operand in its own identity");
+    let key = ids
+        .key_reader()
+        .key(&node.node_id)
+        .expect("the node's structural key");
+    let operand = key
+        .path
+        .iter()
+        .find_map(|segment| match segment {
+            filament_exact::PathSegment::Node(operand) => Some((**operand).clone()),
+            _ => None,
+        })
+        .expect("the node identity's operand");
+    let foreign = ForeignNodes {
+        positions: std::collections::HashMap::from([(
+            operand,
+            vec![("test/dependency".into(), 0)],
+        )]),
+    };
+    let refusal = write_index_segments(
+        &ids,
+        &mut [node],
+        &mut [],
+        &mut [],
+        &mut [],
+        &foreign,
+        &mut NoopEmitProbe,
+    )
+    .expect_err("the missing local identity operand must not become foreign");
+    assert!(matches!(refusal, EmitRefusal::OperandNotInGraph { .. }));
 }
 
 /// QSL-2894: a composing package names a dependency's nodes by the position

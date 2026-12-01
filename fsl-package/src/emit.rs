@@ -2209,6 +2209,7 @@ type Recorded<'g> = Vec<(CheckedOccurrence, RecordedLocation<'g>)>;
 /// Parameters and composition members retain their own source regions;
 /// expression sites use the expression-location converter. An unlocated
 /// member never takes its enclosing declaration's region.
+#[derive(Clone)]
 enum RecordedLocation<'g> {
     Expression(&'g Location),
     /// A source clause function's `declaration` occurrence (FR-569): where
@@ -2221,6 +2222,7 @@ enum RecordedLocation<'g> {
 /// One checked node, read for the wire.
 struct Candidate<'g> {
     node: &'g SemanticNode,
+    source_graph: Option<&'g CheckedGraph>,
     key: NodeKey,
     id: CheckedNodeId,
     tag: CheckedNodeTag,
@@ -2250,7 +2252,10 @@ impl Candidate<'_> {
             .binary_search_by_key(&ordinal, |(occurrence, _)| occurrence.ordinal)
             .ok()?;
         match &expression_occurrences[index].1 {
-            RecordedLocation::Expression(location) => regions(location),
+            RecordedLocation::Expression(location) => self
+                .source_graph
+                .and_then(|graph| graph.region(location))
+                .or_else(|| regions(location)),
             RecordedLocation::Declaration(..)
             | RecordedLocation::Parameter(_)
             | RecordedLocation::Captured(_) => None,
@@ -2339,6 +2344,7 @@ impl<'g> Candidate<'g> {
         dependencies.sort_unstable();
         Ok(Self {
             node,
+            source_graph: None,
             tag: ir_tag(node.node_tag()),
             key,
             id,
@@ -2398,6 +2404,7 @@ impl<'g> Candidate<'g> {
     /// checked under: the declaration index comes from the node's own
     /// `declaration` or `generated` occurrence, which `check` locates at the
     /// function's body. `None` for every other node.
+    #[implements("FSpec-FR-322-AC-137")]
     fn function_check_mode(
         &self,
         function_modes: &dyn Fn(
@@ -2427,8 +2434,17 @@ impl<'g> Candidate<'g> {
                 },
                 RecordedLocation::Parameter(_) | RecordedLocation::Captured(_) => None,
             });
-        let mode = function_modes(index, &self.key)
-            .ok_or_else(|| encoding("a function node has no recorded check mode"))?;
+        let mode = match self.source_graph {
+            Some(graph) => index
+                .and_then(|index| graph.function_check_mode(index))
+                .or_else(|| {
+                    graph
+                        .probabilistic_model()
+                        .reward_function_check_mode(&self.key)
+                }),
+            None => function_modes(index, &self.key),
+        }
+        .ok_or_else(|| encoding("a function node has no recorded check mode"))?;
         Ok(Some(match mode {
             Checked::Linked => filament_contract_model::CheckMode::Linked,
             Checked::Kernel => filament_contract_model::CheckMode::Kernel,
@@ -5624,6 +5640,7 @@ fn equality_unit_identity_for_type<'a>(
 
 /// The source map of the written nodes, in graph order, and the raw sources
 /// its regions name.
+#[implements("FSpec-FR-322-AC-137")]
 fn source_map(
     order: &[&Candidate<'_>],
     regions: &impl Fn(&Location) -> Option<SourceRegion>,
@@ -5635,7 +5652,10 @@ fn source_map(
             // FR-322 regions are non-empty half-open intervals: an empty
             // region places the occurrence nowhere.
             let region = match location {
-                RecordedLocation::Expression(location) => regions(location),
+                RecordedLocation::Expression(location) => candidate
+                    .source_graph
+                    .and_then(|graph| graph.region(location))
+                    .or_else(|| regions(location)),
                 RecordedLocation::Declaration(_, region) => Some(region.clone()),
                 RecordedLocation::Parameter(region) => region.clone(),
                 RecordedLocation::Captured(region) => Some(region.clone()),
@@ -8151,6 +8171,12 @@ struct Candidates<'g> {
     index: HashMap<NodeKey, usize>,
 }
 
+struct InternedNode<'g> {
+    node: &'g SemanticNode,
+    graph: &'g CheckedGraph,
+    occurrences: Recorded<'g>,
+}
+
 impl<'g> Candidates<'g> {
     fn new(order: Vec<Candidate<'g>>) -> Self {
         let index = (0..)
@@ -8174,12 +8200,14 @@ impl<'g> Candidates<'g> {
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-322-AC-137")]
 fn candidates_of<'g>(
     ids: &StructuralIds,
     foreign: &ForeignNodes,
     graph: &'g CheckedGraph,
     abstraction: Option<&'g AbstractionNodes>,
     declared_forms: &'g [(SemanticNode, Location)],
+    interned: &[InternedNode<'g>],
 ) -> Result<Candidates<'g>, EmitRefusal> {
     let mut recorded = recorded_occurrences(graph)?;
     let local: HashSet<NodeKey> = graph
@@ -8192,6 +8220,7 @@ fn candidates_of<'g>(
                 .map(|node| node.key())
         }))
         .chain(declared_forms.iter().map(|(node, _)| node.key()))
+        .chain(interned.iter().map(|interned| interned.node.key()))
         .collect();
     let mut candidates: Vec<Candidate<'g>> = graph
         .semantic_graph()
@@ -8201,6 +8230,18 @@ fn candidates_of<'g>(
             Candidate::of(ids, foreign, &local, node, occurrences)
         })
         .collect::<Result<_, _>>()?;
+    for interned in interned {
+        let mut candidate = Candidate::of(
+            ids,
+            foreign,
+            &local,
+            interned.node,
+            interned.occurrences.clone(),
+        )?;
+        candidate.source_graph = Some(interned.graph);
+        let at = candidates.partition_point(|existing| existing.key < candidate.key);
+        candidates.insert(at, candidate);
+    }
     let graph_keys: HashSet<NodeKey> = candidates.iter().map(|c| c.key.clone()).collect();
     // FSpec FR-451: the relation node has one `declaration` occurrence per
     // declaration it was read from; the nodes it names that the graph does not
@@ -8536,10 +8577,18 @@ fn emit_package_nodes(
         .map(|relation| graph.abstraction_nodes(relation))
         .transpose()
         .map_err(EmitRefusal::Abstraction)?;
-    let candidates = candidates_of(ids, &foreign, graph, abstraction.as_ref(), &declared_forms)?;
+    let interned = interned_component_operands(package, graph, abstraction.as_ref(), &foreign)?;
+    let candidates = candidates_of(
+        ids,
+        &foreign,
+        graph,
+        abstraction.as_ref(),
+        &declared_forms,
+        &interned,
+    )?;
     // Nodes the emitter writes beside the graph's own: each model root, and
     // each model-owned time unit node a `duration` window is typed by.
-    let external: HashSet<NodeKey> = graph
+    let mut external: HashSet<NodeKey> = graph
         .model_roots()
         .map(|(_, key)| key)
         .chain(graph.temporal_clauses().iter().flat_map(|temporal| {
@@ -8549,15 +8598,21 @@ fn emit_package_nodes(
                 .map(|nominal| nominal.key.clone())
         }))
         .collect();
-    let selected_models: BTreeSet<&str> = graph
+    let mut selected_models: BTreeSet<&str> = graph
         .model_roots()
         .map(|(selection, _)| selection.identity.as_str())
         .collect();
-    let selected_dimension_packages: BTreeSet<&str> = graph
+    let mut selected_dimension_packages: BTreeSet<&str> = graph
         .model_selections()
         .iter()
         .map(|selection| selection.identity.as_str())
         .collect();
+    collect_dependency_model_selections(
+        package,
+        &mut selected_models,
+        &mut selected_dimension_packages,
+        &mut external,
+    );
     let omitted = omissions(
         ids,
         &candidates,
@@ -12307,7 +12362,7 @@ fn holds_segment(
 /// that node.
 #[derive(Default)]
 struct ForeignNodes {
-    positions: HashMap<NodeKey, (Box<str>, u64)>,
+    positions: HashMap<NodeKey, Vec<(Box<str>, u64)>>,
 }
 
 impl ForeignNodes {
@@ -12337,7 +12392,9 @@ impl ForeignNodes {
             for (at, key) in (0_u64..).zip(graph.keys()) {
                 foreign
                     .positions
-                    .insert(key.clone(), (identity.as_str().into(), at));
+                    .entry(key.clone())
+                    .or_default()
+                    .push((identity.as_str().into(), at));
             }
         }
         Ok(foreign)
@@ -12349,14 +12406,296 @@ impl ForeignNodes {
     }
 
     /// The dependency position segment naming `key`.
-    fn position(&self, key: &NodeKey) -> Option<filament_contract_model::CheckedNodePathSegment> {
-        self.positions.get(key).map(|(package, node)| {
+    #[implements("FSpec-FR-322-AC-137")]
+    fn position(
+        &self,
+        key: &NodeKey,
+        preferred_package: Option<&str>,
+    ) -> Option<filament_contract_model::CheckedNodePathSegment> {
+        self.positions.get(key).and_then(|positions| {
+            let (package, node) = preferred_package
+                .and_then(|preferred| {
+                    positions
+                        .iter()
+                        .find(|(package, _)| package.as_ref() == preferred)
+                })
+                .or_else(|| {
+                    positions
+                        .iter()
+                        .min_by(|(left, _), (right, _)| left.as_bytes().cmp(right.as_bytes()))
+                })?;
             filament_contract_model::CheckedNodePathSegment::Dependency {
                 package: package.clone().into(),
                 node: *node,
             }
         })
     }
+}
+
+fn add_key_operands(key: &NodeKey, package: &str, operands: &mut BTreeMap<NodeKey, Box<str>>) {
+    for segment in &key.path {
+        if let PathSegment::Node(operand) = segment {
+            operands
+                .entry((**operand).clone())
+                .or_insert_with(|| package.into());
+            add_key_operands(operand, package, operands);
+        }
+    }
+}
+
+fn add_clause_operands(
+    clause: &fsl_semantics::check::ClauseEntry,
+    packages: &HashMap<&str, &str>,
+    operands: &mut BTreeMap<NodeKey, Box<str>>,
+) {
+    if let (Some(package), Some(key)) = (
+        packages.get(clause.component()).copied(),
+        clause.clause().admitted(),
+    ) {
+        add_key_operands(key, package, operands);
+    }
+}
+
+fn component_operand_requirements(graph: &CheckedGraph) -> BTreeMap<NodeKey, Box<str>> {
+    let mut operands = BTreeMap::new();
+    for composition in graph.compositions() {
+        let term = composition.term();
+        let packages: HashMap<&str, &str> = term
+            .components()
+            .iter()
+            .map(|component| (component.name(), component.package()))
+            .collect();
+        for component in term.components() {
+            if let Some(key) = component.subject().admitted() {
+                add_key_operands(key, component.package(), &mut operands);
+            }
+        }
+        for clause in term.guarantees() {
+            add_clause_operands(clause, &packages, &mut operands);
+        }
+        for premise in term.relies().iter().chain(term.liveness_dependencies()) {
+            add_clause_operands(premise.guarantee(), &packages, &mut operands);
+            add_clause_operands(premise.on(), &packages, &mut operands);
+        }
+    }
+    operands
+}
+
+fn find_in_dependency_closure<'g>(
+    package: &'g CheckedPackage,
+    key: &NodeKey,
+) -> Option<(&'g CheckedGraph, &'g SemanticNode)> {
+    for dependency in package.dependencies().values() {
+        let graph = dependency.graph();
+        if let Some(node) = graph.semantic_graph().node(key.clone()) {
+            return Some((graph, node));
+        }
+        if let Some(found) = find_in_dependency_closure(dependency, key) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn find_component_operand<'g>(
+    package: &'g CheckedPackage,
+    preferred_package: &str,
+    key: &NodeKey,
+) -> Option<(&'g CheckedGraph, &'g SemanticNode)> {
+    if let Some((_, dependency)) = package
+        .dependencies()
+        .iter()
+        .find(|(identity, _)| identity.as_str() == preferred_package)
+    {
+        if let Some(found) = find_in_dependency_closure(dependency, key) {
+            return Some(found);
+        }
+    }
+    find_in_dependency_closure(package, key)
+}
+
+#[implements("FSpec-FR-322-AC-137")]
+fn interned_component_operands<'g>(
+    package: &'g CheckedPackage,
+    graph: &'g CheckedGraph,
+    abstraction: Option<&'g AbstractionNodes>,
+    foreign: &ForeignNodes,
+) -> Result<Vec<InternedNode<'g>>, EmitRefusal> {
+    let mut local: HashSet<NodeKey> = graph
+        .semantic_graph()
+        .nodes()
+        .map(SemanticNode::key)
+        .chain(graph.model_roots().map(|(_, key)| key))
+        .chain(graph.temporal_clauses().iter().flat_map(|temporal| {
+            temporal
+                .clause()
+                .duration_window_model_nodes()
+                .map(|nominal| nominal.key.clone())
+        }))
+        .chain(abstraction.iter().flat_map(|nodes| {
+            std::iter::once(nodes.relation())
+                .chain(nodes.support())
+                .map(SemanticNode::key)
+        }))
+        .collect();
+    local.extend(
+        graph
+            .compositions()
+            .iter()
+            .map(|composition| composition.semantic_node().0.key()),
+    );
+    let mut pending = component_operand_requirements(graph);
+    let mut interned = BTreeMap::new();
+    while let Some((key, preferred_package)) = pending.pop_first() {
+        if local.contains(&key) || foreign.holds(&key) {
+            continue;
+        }
+        let Some((source_graph, node)) = find_component_operand(package, &preferred_package, &key)
+        else {
+            continue;
+        };
+        local.insert(key.clone());
+        add_key_operands(&key, &preferred_package, &mut pending);
+        let BodyNames {
+            dependencies,
+            annotations,
+            ..
+        } = BodyNames::of(node.body())?;
+        for name in dependencies.into_iter().chain(annotations) {
+            pending
+                .entry(name)
+                .or_insert_with(|| preferred_package.clone());
+        }
+        if let Some(nominal) = node.nominal_payload() {
+            match nominal {
+                NominalPayload::Enum(_) => {}
+                NominalPayload::Dimension(dimension) => {
+                    for (base, _) in dimension.terms() {
+                        pending
+                            .entry(base.clone())
+                            .or_insert_with(|| preferred_package.clone());
+                    }
+                }
+                NominalPayload::Unit(unit) => {
+                    pending
+                        .entry(unit.dimension().clone())
+                        .or_insert_with(|| preferred_package.clone());
+                    if let Some(target) = unit.target() {
+                        pending
+                            .entry(target.clone())
+                            .or_insert_with(|| preferred_package.clone());
+                    }
+                }
+                NominalPayload::DimensionEquivalence(equivalence) => {
+                    for dimension in equivalence.dimensions() {
+                        pending
+                            .entry(dimension.clone())
+                            .or_insert_with(|| preferred_package.clone());
+                    }
+                }
+            }
+        }
+        if let Some(semantic_type) = node.semantic_type() {
+            pending
+                .entry(semantic_type.clone())
+                .or_insert_with(|| preferred_package.clone());
+        }
+        if let Some(owner_model) = node.owner_model() {
+            pending
+                .entry(owner_model.clone())
+                .or_insert_with(|| preferred_package.clone());
+        }
+        interned.insert(key, (source_graph, node));
+    }
+    interned
+        .into_iter()
+        .map(|(key, (source_graph, node))| {
+            let mut occurrences = recorded_occurrences(source_graph)?
+                .remove(&key)
+                .unwrap_or_default();
+            if occurrences.is_empty() {
+                return Err(EmitRefusal::SourceMapInvariant);
+            }
+            Ok(InternedNode {
+                node,
+                graph: source_graph,
+                occurrences: std::mem::take(&mut occurrences),
+            })
+        })
+        .collect()
+}
+
+fn collect_dependency_model_selections<'g>(
+    package: &'g CheckedPackage,
+    selected: &mut BTreeSet<&'g str>,
+    dimensions: &mut BTreeSet<&'g str>,
+    external: &mut HashSet<NodeKey>,
+) {
+    let graph = package.graph();
+    external.extend(graph.model_roots().map(|(_, key)| key));
+    selected.extend(
+        graph
+            .model_roots()
+            .map(|(selection, _)| selection.identity.as_str()),
+    );
+    dimensions.extend(
+        graph
+            .model_selections()
+            .iter()
+            .map(|selection| selection.identity.as_str()),
+    );
+    for dependency in package.dependencies().values() {
+        collect_dependency_model_selections(dependency, selected, dimensions, external);
+    }
+}
+
+/// The package whose graph resolves each component-scoped subject or clause
+/// id written by a composition node.
+#[implements("FSpec-FR-322-AC-137")]
+fn component_target_packages(
+    ids: &mut fsl_semantics::check::wire_id::StructuralKeys,
+    node: &CheckedSemanticNodeV2,
+) -> Result<HashMap<NodeKey, Box<str>>, EmitRefusal> {
+    let CheckedTerm::ComponentComposition {
+        components,
+        guarantees,
+        relies,
+        liveness_dependencies,
+        ..
+    } = &node.body
+    else {
+        return Ok(HashMap::new());
+    };
+    let mut packages_by_component = HashMap::with_capacity(components.len());
+    let mut targets = HashMap::new();
+    for component in components {
+        packages_by_component.insert(component.name.as_ref(), component.package.as_ref());
+        targets.insert(
+            ids.key(&component.subject)
+                .map_err(|_| EmitRefusal::SourceMapInvariant)?,
+            component.package.clone(),
+        );
+    }
+    let mut add_clause =
+        |clause: &filament_contract_model::CheckedComponentClause| -> Result<(), EmitRefusal> {
+            let package = packages_by_component
+                .get(clause.component.as_ref())
+                .ok_or(EmitRefusal::SourceMapInvariant)?;
+            targets.insert(
+                ids.key(&clause.clause)
+                    .map_err(|_| EmitRefusal::SourceMapInvariant)?,
+                (*package).into(),
+            );
+            Ok(())
+        };
+    for clause in guarantees {
+        add_clause(clause)?;
+    }
+    for premise in relies.iter().chain(liveness_dependencies) {
+        add_clause(&premise.guarantee)?;
+        add_clause(&premise.on)?;
+    }
+    Ok(targets)
 }
 
 /// FR-322 "Operand index segments": rewrite every structural id the package
@@ -12372,7 +12711,7 @@ impl ForeignNodes {
 /// comparing two ids that share a deep operand chain costs the chain's depth.
 ///
 /// [`StructuralKeys`]: fsl_semantics::check::wire_id::StructuralKeys
-#[implements("FR-869-AC-11")]
+#[implements("FSpec-FR-322-AC-137", "FR-869-AC-11")]
 fn write_index_segments(
     ids: &StructuralIds,
     nodes: &mut [CheckedSemanticNodeV2],
@@ -12399,7 +12738,9 @@ fn write_index_segments(
         .collect();
     let wire_of = |keys: &mut fsl_semantics::check::wire_id::StructuralKeys,
                    holder: &CheckedNodeId,
-                   id: &CheckedNodeId|
+                   id: &CheckedNodeId,
+                   preferred_package: Option<&str>,
+                   allow_dependency_positions: bool|
      -> Result<CheckedNodeId, EmitRefusal> {
         let path = id
             .path
@@ -12410,7 +12751,11 @@ fn write_index_segments(
                     index
                         .get(&key)
                         .map(|at| Segment::Index(*at))
-                        .or_else(|| foreign.position(&key))
+                        .or_else(|| {
+                            allow_dependency_positions
+                                .then(|| foreign.position(&key, preferred_package))
+                                .flatten()
+                        })
                         .ok_or_else(|| EmitRefusal::OperandNotInGraph {
                             node: Box::new(holder.clone()),
                             operand: Box::new((**operand).clone()),
@@ -12433,6 +12778,7 @@ fn write_index_segments(
     let repeated_reference = probe.repeated_compile_index_rewrites();
     for (node, key) in nodes.iter_mut().zip(&graph_keys) {
         let holder = node.node_id.clone();
+        let target_packages = component_target_packages(&mut keys, node)?;
         if repeated_reference {
             #[cfg(feature = "test-support")]
             {
@@ -12453,7 +12799,14 @@ fn write_index_segments(
                                 .linear_work_units
                                 .saturating_add(2 + 2 * operand.path.len());
                         }
-                        let new = wire_of(&mut keys, &holder, id)?;
+                        let id_key = keys.key(id).map_err(invariant)?;
+                        let new = wire_of(
+                            &mut keys,
+                            &holder,
+                            id,
+                            target_packages.get(&id_key).map(|package| package.as_ref()),
+                            holder != *id,
+                        )?;
                         if seen.insert(keys.key(id).map_err(invariant)?) {
                             changes.push((id.clone(), new.clone()));
                         }
@@ -12511,7 +12864,20 @@ fn write_index_segments(
                         .linear_work_units
                         .saturating_add(2 + 2 * operand.path.len());
                 }
-                match wire_of(&mut keys, &holder, id) {
+                let id_key = match keys.key(id) {
+                    Ok(key) => key,
+                    Err(_) => {
+                        refusal = Some(EmitRefusal::SourceMapInvariant);
+                        return None;
+                    }
+                };
+                match wire_of(
+                    &mut keys,
+                    &holder,
+                    id,
+                    target_packages.get(&id_key).map(|package| package.as_ref()),
+                    holder != *id,
+                ) {
                     Ok(replacement) => {
                         #[cfg(feature = "test-support")]
                         {
