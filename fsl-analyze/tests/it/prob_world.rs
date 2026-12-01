@@ -310,22 +310,6 @@ pub(crate) struct World {
     source_universe: Option<PopulationUniverse>,
 }
 
-/// Require the independent workload, rather than the stochastic subject,
-/// to be the declaration that prevents whole-unit emission.
-pub(crate) fn assert_unemittable_workload(refusal: &fsl_package::EmitRefusal) {
-    assert!(
-        matches!(
-            refusal,
-            fsl_package::EmitRefusal::ProbabilisticModelNotEmitted {
-                declaration,
-                feature: fsl_semantics::check::ProbabilisticFeature::Workload,
-                ..
-            } if declaration == "Both"
-        ),
-        "the independent Both workload refuses emission: {refusal:?}"
-    );
-}
-
 /// The evaluation budget: ample for every fixture.
 pub(crate) const UNLIMITED: ScalarLimits = ScalarLimits {
     integer_bits: 1 << 20,
@@ -388,9 +372,10 @@ impl World {
         )
     }
 
-    /// `model` with an independent, S4-refused workload. The stochastic
-    /// model, its selected workload and its initial binding are unchanged.
-    pub(crate) fn with_unemittable_workload(model: &Model) -> Self {
+    /// `model` with a workload selected from an independent package. The
+    /// stochastic model, its selected workload and its initial binding are
+    /// unchanged.
+    pub(crate) fn with_mixed_workload(model: &Model) -> Self {
         Self::try_build_with_mode_and_evaluator(
             model,
             &[model.key],
@@ -557,21 +542,21 @@ impl World {
         value_profile: bool,
         mode: CheckMode,
         evaluator: &dyn RewardEvaluator,
-        unemittable_workload: bool,
+        mixed_workload: bool,
     ) -> Result<Self, Vec<SemanticCheckRefusal>> {
         let document = model.document(symmetric);
         let mut documents = vec![document.as_slice()];
-        if unemittable_workload {
+        if mixed_workload {
             documents.push(
                 include_bytes!("../../../fsl-conformance/cases/mixed-workload-package.json")
                     .as_slice(),
             );
         }
         let packages = package_input(documents).expect("the fixture model packages admit");
-        let (selection, supplement) = if unemittable_workload {
+        let (selection, supplement) = if mixed_workload {
             (
-                "model Unemittable = \"test/mixed-workload\";\n",
-                "workload Both on Unemittable { weight A::step = 1; weight B::step = 1; }\n",
+                "model Other = \"test/mixed-workload\";\n",
+                "workload Both on Other { weight A::step = 1; weight B::step = 1; }\n",
             )
         } else {
             ("", "")

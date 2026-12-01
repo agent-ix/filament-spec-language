@@ -111,7 +111,7 @@ const REPEAT_NO_PROGRESS: Input = input(
     include_bytes!("../cases/repeat-no-progress.native"),
 );
 
-/// FR-185-AC-12's still-unsupported workload over unrelated object types.
+/// FR-740-AC-9's workload over unrelated selected-package object type roots.
 const MIXED_WORKLOAD: Input = input(
     "mixed-workload.native",
     include_bytes!("../cases/mixed-workload.native"),
@@ -439,15 +439,15 @@ static MATRIX: &[MatrixCell] = &[
     not_applicable(Verb::Package, OutcomeKind::Refusal, CHECK_REFUSES),
     case(
         Verb::Package,
-        OutcomeKind::Unsupported,
+        OutcomeKind::Success,
         CaseInput::Package(FrontEndInput {
             unit: MIXED_WORKLOAD,
             packages: &[MIXED_WORKLOAD_PACKAGE],
             limit: FrontEndLimit::Default,
         }),
         Cancellation::None,
-        Category::Unsupported,
-        21,
+        Category::Success,
+        0,
     ),
     case(
         Verb::Package,

@@ -18,7 +18,7 @@ Scope: FR-193-AC-1 to FR-193-AC-3, FR-193-AC-5.
 
 Fixtures: `Service` and the `2 ms` claim, seed 7, `max_witnesses` 3; `Health` with the `<= 1/100` fault claim of FR-193-AC-3; `LongRun`.
 
-For step 4, supplement each `Service` and `Health` unit with the independent domain package `test/mixed-workload`, selected as `Unemittable`, and `workload Both on Unemittable { weight A::step = 1; weight B::step = 1; }`. That package declares unrelated object types `A` and `B`, each with an operation `step`, and no populations. Keep the original stochastic model, its `Steady` workload, claim, initial snapshot and universe unchanged. S4 emits `Both` with its selected package's `model_root` and exactly the `A::step` and `B::step` weights (FR-740-AC-9); the ordinary `Service` unit remains emittable under FR-185-AC-7.
+For step 4, supplement each `Service` and `Health` unit with the independent domain package `test/mixed-workload`, selected as `Other`, and `workload Both on Other { weight A::step = 1; weight B::step = 1; }`. That package declares unrelated object types `A` and `B`, each with an operation `step`, and no populations. Keep the original stochastic model, its `Steady` workload, claim, initial snapshot and universe unchanged. S4 emits `Both` with its selected package's `model_root` and exactly the `A::step` and `B::step` weights (FR-740-AC-9); the ordinary `Service` unit remains emittable under FR-185-AC-7.
 
 1. Run the claim and read the witnesses.
 2. Replay each witness; replay altered copies (value outside the support, changed seed, changed path probability).
