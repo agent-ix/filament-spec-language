@@ -3128,6 +3128,11 @@ const EACH_BASE: &str = "using inf on M under Even on each (b: M::Base) when (b 
 /// `binding` is the FR-181 reference to the key `m` with the admitted type
 /// `Msg`, with no other member.
 fn assert_admitted_msg_reference(binding: &Value) {
+    assert_valid(
+        &provider_definition("TypedValue"),
+        binding,
+        "the admitted reference",
+    );
     let members = binding.as_object().map(|object| {
         object
             .keys()
@@ -3295,4 +3300,46 @@ fn on_each_names_the_first_failing_key_over_several_initial_states() {
             .as_str(),
         "m"
     );
+}
+
+/// FR-741-AC-7: every reference a probability result writes as a counterexample
+/// or exact-entry binding or instance validates against FSpec's `TypedValue`
+/// reference arm, so its identity is lowercase hexadecimal and its universe a
+/// node id.
+#[trace("TC-2066", "FR-741-AC-7")]
+#[test]
+fn probability_result_references_validate_against_the_typed_value_schema() {
+    let typed_value = provider_definition("TypedValue");
+    let refuted_over = run_over_base(
+        "typed-over-refuted",
+        OVER_BASE,
+        "eventually[0,2] holds(b != b)",
+    );
+    let proved_over = run_over_base(
+        "typed-over-entry",
+        OVER_BASE,
+        "eventually[0,2] holds(b = b)",
+    );
+    let refuted_each = run_over_base("typed-each-refuted", EACH_BASE, "eventually holds(b != b)");
+    let proved_each = run_over_base("typed-each-entry", EACH_BASE, "eventually holds(b = b)");
+    let entry = |document: &Value| document["items"][0]["record"]["basis"]["entries"][0].clone();
+    let sites = [
+        (
+            "refuted over binding",
+            refuted_over["items"][0]["counterexample"]["binding"].clone(),
+        ),
+        ("exact over binding", entry(&proved_over)["binding"].clone()),
+        (
+            "refuted each instance",
+            refuted_each["items"][0]["counterexample"]["instance"].clone(),
+        ),
+        (
+            "exact each instance",
+            entry(&proved_each)["instance"].clone(),
+        ),
+    ];
+    for (site, reference) in sites {
+        assert_valid(&typed_value, &reference, site);
+        assert_eq!(reference["identity"], "6d", "{site}: {reference}");
+    }
 }
