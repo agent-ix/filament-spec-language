@@ -991,6 +991,17 @@ fn run_timed(
         Ok(FhResult::PrecisionBudget { lower, upper, .. }) => {
             return precision_budget(lower.rational(), upper.rational(), subject);
         }
+        // A product with an instance that never activates leaves dead ends the
+        // solver cannot value; the per-instance documents price such a claim.
+        Err(error)
+            if timed_steps_each
+                && !matches!(
+                    error,
+                    FhError::Cancelled(_) | FhError::PolicyIterationLimit | FhError::MaxWorkingBytes
+                ) =>
+        {
+            return not_yet();
+        }
         Err(error) => return bounded_solve_failure(error, &limits, subject),
     };
     let each = matches!(
@@ -1020,6 +1031,11 @@ fn run_timed(
         first_start
     };
     let Some(holds) = holds_at(start) else {
+        // A start with an instance that never activates has no window value on
+        // this route; the per-instance documents price such a claim (QSL-3680).
+        if timed_steps_each {
+            return not_yet();
+        }
         return broken();
     };
     // A holding `on each` timed Steps claim would need a Proved certificate
