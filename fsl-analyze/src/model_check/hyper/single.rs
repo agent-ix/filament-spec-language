@@ -224,6 +224,7 @@ struct Walked {
 struct Product<'x, 'a> {
     product: HyperProduct<'x, 'a>,
     graph: HyperGraph,
+    fingerprint_key_inputs: u64,
     /// Whether the search horizon cut the exploration short.
     horizon_cut: bool,
 }
@@ -815,6 +816,7 @@ impl<'a> Run<'_, 'a> {
             Box::new(Product {
                 product,
                 graph: exploration.graph,
+                fingerprint_key_inputs: exploration.fingerprint_key_inputs,
                 horizon_cut,
             }),
             end,
@@ -983,12 +985,23 @@ impl<'a> Decision<'_, '_, 'a> {
         match (undefined, trap) {
             (Some(at), Some((_, rank))) if at <= rank => self.undefined(ProductStateId(at)),
             (Some(at), None) => self.undefined(ProductStateId(at)),
-            (_, Some((initial, _))) => Ok(ExistentialOutcome::Trapped {
-                stem: ModelPath {
-                    initial: u32::try_from(initial).map_err(|_| fault("initial-index-fits-u32"))?,
-                    steps: Vec::new(),
-                },
-            }),
+            (_, Some((initial, _))) => {
+                if let Some(options) = self.run.request.fingerprint {
+                    Ok(ExistentialOutcome::FingerprintComplete {
+                        fingerprint_bits: options.bits.get(),
+                        fingerprint_seed: options.seed.bytes(),
+                        fingerprint_key_inputs: self.product.fingerprint_key_inputs,
+                    })
+                } else {
+                    Ok(ExistentialOutcome::Trapped {
+                        stem: ModelPath {
+                            initial: u32::try_from(initial)
+                                .map_err(|_| fault("initial-index-fits-u32"))?,
+                            steps: Vec::new(),
+                        },
+                    })
+                }
+            }
             (None, None) => Ok(match wanted.into_iter().collect::<Option<Vec<_>>>() {
                 Some(lassos) if self.open.is_empty() && *self.end == RunEnd::Completed => {
                     ExistentialOutcome::Witnessed { lassos }

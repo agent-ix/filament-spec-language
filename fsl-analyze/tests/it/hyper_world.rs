@@ -996,6 +996,32 @@ impl World {
         )
     }
 
+    /// The HP-5 run using the selected fingerprint identity.
+    pub(crate) fn run_single_fingerprinted(
+        &self,
+        limits: ModelCheckLimits,
+        fingerprint: FingerprintOptions,
+        seed: Option<u64>,
+    ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
+        let seams = self.seams();
+        let evaluator_clause = self.clause.evaluator_view();
+        check_single_existential(
+            SingleExistentialRequest {
+                fingerprint: Some(fingerprint),
+                spill_memory_ceiling_bytes: None,
+                clause: &self.clause,
+                evaluator_clause: &evaluator_clause,
+                subject: self.subject(),
+                letters: &seams,
+                limits,
+                max_depth: self.max_depth,
+                seed,
+                meter: UNLIMITED,
+            },
+            &Cancel::new(),
+        )
+    }
+
     /// The run of the clause storing its product states on `retained`.
     pub(crate) fn run_retaining(
         &self,

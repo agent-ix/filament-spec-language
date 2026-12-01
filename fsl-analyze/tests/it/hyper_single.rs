@@ -21,7 +21,9 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, CancelCause, Meter, Undefined};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_analyze::model_check::{HyperRefusal, ModelCheckRefusal};
+use fsl_analyze::model_check::{
+    FingerprintBits, FingerprintOptions, FingerprintSeed, HyperRefusal, ModelCheckRefusal,
+};
 use fsl_eval::hyper::{BodySense, HyperInputs, HyperLetters, HyperProduct, Property};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::StateKey;
@@ -669,6 +671,59 @@ fn an_unreachable_output_traps_the_first_initial_state() {
             }
         );
     }
+}
+
+/// FR-126-AC-33: an HP-5 clean no-witness search is inconclusive under
+/// fingerprint identity and reports its collision-bound inputs.
+#[trace("TC-3244", "FR-126-AC-33")]
+#[test]
+fn a_clean_fingerprinted_hp5_no_witness_run_is_inconclusive() {
+    let world = World::new(
+        Vault::Secure,
+        false,
+        &STARTS,
+        &clause("", "eventually holds(v.l @ b != v.l @ b)"),
+    );
+    let seed = FingerprintSeed::from_hex(&"22".repeat(32)).expect("valid seed");
+    let result = world
+        .run_single_fingerprinted(
+            unsampled(),
+            FingerprintOptions {
+                bits: FingerprintBits::Bits64,
+                seed,
+            },
+            None,
+        )
+        .expect("the fingerprint run completes");
+    let [instance] = result.instances.as_slice() else {
+        panic!("one object binding");
+    };
+    assert!(matches!(
+        instance.outcome,
+        ExistentialOutcome::FingerprintComplete {
+            fingerprint_bits: 64,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+        } if fingerprint_seed == [0x22; 32] && fingerprint_key_inputs > 0
+    ));
+    let settled = settle_instance(&world, instance, unsampled());
+    assert_eq!(settled.record.label, ResultLabel::Inconclusive);
+    assert_eq!(settled.record.basis, SettlementBasis::Unsettled);
+    assert_eq!(
+        settled.record.value,
+        TerminalValue::Inconclusive(InconclusiveCause::FingerprintCollisionBound {
+            fingerprint_bits: 64,
+            fingerprint_seed: [0x22; 32],
+            fingerprint_key_inputs: match instance.outcome {
+                ExistentialOutcome::FingerprintComplete {
+                    fingerprint_key_inputs,
+                    ..
+                } => fingerprint_key_inputs,
+                _ => unreachable!("the fingerprint outcome was checked above"),
+            },
+        })
+    );
+    assert!(settled.evidence.is_none());
 }
 
 /// The trap names the first initial state in subject order whose part is
