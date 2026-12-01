@@ -11,6 +11,7 @@
 //! it; a lasso position past the represented ones reads the environment its
 //! wrapped index names.
 
+
 use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::{Activation, FormulaNode, FormulaNodeId, TemporalProfile};
@@ -1587,8 +1588,17 @@ impl SampleStop {
         Self {
             stopped: letters.stopped.map(|stop| match stop {
                 HoldsStop::Refused { evaluation, .. } => HoldsStop::Refused { at, evaluation },
-                HoldsStop::RefusedUse { evaluation, slot, .. } => HoldsStop::RefusedUse { at, evaluation, slot },
-                original @ (HoldsStop::Failed(_) | HoldsStop::Use(_) | HoldsStop::FailedUse { .. } | HoldsStop::UseAt { .. }) => original,
+                HoldsStop::RefusedUse {
+                    evaluation, slot, ..
+                } => HoldsStop::RefusedUse {
+                    at,
+                    evaluation,
+                    slot,
+                },
+                original @ (HoldsStop::Failed(_)
+                | HoldsStop::Use(_)
+                | HoldsStop::FailedUse { .. }
+                | HoldsStop::UseAt { .. }) => original,
             }),
             undefined: letters.undefined.map(|first| FirstUndefined {
                 position: at,

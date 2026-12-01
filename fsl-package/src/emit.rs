@@ -9,6 +9,8 @@
 //! The emitter preserves graph order, occurrences, source regions, lock
 //! selections and omission causes. The IR encoder writes the envelope.
 
+use ix_trace_rs::{implements, string_edge};
+
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     sync::Arc,
@@ -58,7 +60,6 @@ use fsl_semantics::value::{
     ModelRole, NodeOwner, TemporalRole,
 };
 use fsl_semantics::CheckedGraph;
-use ix_trace_rs::{implements, string_edge};
 
 use super::{CheckedPackage, EmittedPackage};
 use crate::checked::EmitLimits;
@@ -7004,7 +7005,8 @@ fn replace_term_data_node(
     data: &mut filament_contract_model::CheckedTermDataV2,
     old: &CheckedNodeId,
     new: &CheckedNodeId,
-) {
+    use_budget: &mut UseEmissionBudget<'_>,
+) -> Result<(), EmitRefusal> {
     use filament_contract_model::{
         CheckedBodyLocationOrigin, CheckedResolvedEqualityUnitForm as UnitForm,
     };
@@ -7077,10 +7079,23 @@ fn replace_term_data_node(
         let CheckedBodyLocationOrigin::FunctionBody { function, .. } = &mut row.location.origin;
         fix(function);
     }
-    for row in data.use_locations.iter_mut().flatten() {
-        fix(&mut row.application);
-        fix(&mut row.root.declaration);
+    for (index, row) in data.use_locations.iter_mut().flatten().enumerate() {
+        let locus = fsl_semantics::check::SourceUseLocus::OutputRow(index);
+        use fsl_semantics::check::SourceUseBudget;
+        use use_locations::UseProducerBudget;
+        use_budget.charge(
+            filament_contract_model::NativeJoinChargeKind::Work,
+            1,
+            locus,
+        )?;
+        for id in [&mut row.application, &mut row.root.declaration] {
+            if id == old {
+                use_budget.node_copy(new, locus)?;
+                *id = new.clone();
+            }
+        }
     }
+    Ok(())
 }
 
 /// Replace producer-local temporary timed identities with their structural
@@ -7091,6 +7106,7 @@ fn rekey_timed_model_nodes(
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &mut [CheckedSourceMapEntry],
     term_data: &mut Option<filament_contract_model::CheckedTermDataV2>,
+    use_budget: &mut UseEmissionBudget<'_>,
 ) -> Result<Vec<(NodeKey, NodeKey)>, EmitRefusal> {
     let mut substitutions = Vec::new();
     let mut keys = ids.key_reader();
@@ -7122,6 +7138,7 @@ fn rekey_timed_model_nodes(
             source_map,
             term_data,
             &mut substitutions,
+            Some(&mut *use_budget),
         )?;
     }
     Err(EmitRefusal::TimedModelWriterInvariant(
@@ -7140,6 +7157,7 @@ fn apply_renames(
     source_map: &mut [CheckedSourceMapEntry],
     term_data: &mut Option<filament_contract_model::CheckedTermDataV2>,
     substitutions: &mut Vec<(NodeKey, NodeKey)>,
+    mut use_budget: Option<&mut UseEmissionBudget<'_>>,
 ) -> Result<(), EmitRefusal> {
     // Several changed operands may meet at one node (for example, a slot
     // domain and its presence predicate). Rebuild each target from its
@@ -7193,7 +7211,14 @@ fn apply_renames(
             }
         }
         if let Some(data) = term_data.as_mut() {
-            replace_term_data_node(data, &old, &new);
+            replace_term_data_node(
+                data,
+                &old,
+                &new,
+                use_budget
+                    .as_deref_mut()
+                    .ok_or(EmitRefusal::UseLocationInvariant { locus: None })?,
+            )?;
         }
     }
     Ok(())
@@ -7253,6 +7278,7 @@ fn settle_clock_predicates(
             source_map,
             &mut None,
             &mut substitutions,
+            None,
         )?;
     }
     order_dependencies(nodes, EmitRefusal::TimedModelWriterInvariant)?;
@@ -7748,7 +7774,13 @@ pub fn emit_timed_models(
         .checked_term_data()
         .map(|data| use_budget.copy_term_data(data))
         .transpose()?;
-    rekey_timed_model_nodes(ids, &mut nodes, &mut source_map, &mut checked_term_data)?;
+    rekey_timed_model_nodes(
+        ids,
+        &mut nodes,
+        &mut source_map,
+        &mut checked_term_data,
+        &mut use_budget,
+    )?;
     let inspection_source_map = inspection_source_map(ids, &source_map)?;
     write_index_segments(
         ids,
@@ -7763,7 +7795,12 @@ pub fn emit_timed_models(
     let (requirement_rows, path_condition_frames, renumbered, synthetics) =
         value_validity_requirements::carry_rows(base, &mut nodes, &mut source_map)?;
     if let Some(data) = &mut checked_term_data {
-        value_validity_requirements::ordinals::relabel_term_data(&renumbered, &synthetics, data)?;
+        value_validity_requirements::ordinals::relabel_term_data_with_budget(
+            &renumbered,
+            &synthetics,
+            data,
+            &mut use_budget,
+        )?;
     }
     let operand_rows = write_operand_slots(&mut nodes, limits)?;
     let semantic_graph = CheckedSemanticGraphV2 {
@@ -8824,6 +8861,7 @@ fn emit_package_nodes(
             &mut nodes,
             &mut source_map,
             &mut None,
+            &mut use_budget,
         )?);
         merge_equal_timed_nodes(&mut nodes, &mut source_map)?;
         // FSpec FR-322 "Aggregate order": the lists are written in declared
@@ -8837,6 +8875,7 @@ fn emit_package_nodes(
                 &mut nodes,
                 &mut source_map,
                 &mut None,
+                &mut use_budget,
             )?);
             merge_equal_timed_nodes(&mut nodes, &mut source_map)?;
         }
@@ -9069,8 +9108,6 @@ fn emit_package_nodes(
         &mut meter,
         &mut use_budget,
     )?;
-    let (use_work, use_storage) = use_budget.consumed();
-    probe.use_location_spend(use_work, use_storage);
     if value_validity.renumbering.renumbers() {
         let mut row_ids = emitted_node_ids.clone();
         row_ids.extend(
@@ -9081,7 +9118,7 @@ fn emit_package_nodes(
         if let Some(data) = &mut checked_term_data {
             value_validity
                 .renumbering
-                .relabel_term_data(&row_ids, data)?;
+                .relabel_term_data(&row_ids, data, &mut use_budget)?;
         }
         value_validity.renumbering.relabel_equality_rows(
             &row_ids,
@@ -9090,6 +9127,8 @@ fn emit_package_nodes(
             &source_map,
         );
     }
+    let (use_work, use_storage) = use_budget.consumed();
+    probe.use_location_spend(use_work, use_storage);
     probe.event(EmitProbeEvent::PhaseFinished(
         S4Phase::ProducerTemporalClaimTerm,
     ));

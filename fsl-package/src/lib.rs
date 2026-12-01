@@ -236,8 +236,9 @@ pub use evaluation_view::{
 };
 pub use export::{export_bindings, BoundItem, ExportRefusal, UnboundElement};
 #[cfg(feature = "std")]
-pub use filament_contract_model::{CheckedUseLocationSlot,
-    CheckedBindingNameKind, CheckedLiteralValue, CheckedNodeKind, CheckedTerm, ValueForm,
+pub use filament_contract_model::{
+    CheckedBindingNameKind, CheckedLiteralValue, CheckedNodeKind, CheckedTerm,
+    CheckedUseLocationSlot, ValueForm,
 };
 #[cfg(feature = "std")]
 pub use native_row::{NativeRowError, NativeRowErrorCode};

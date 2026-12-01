@@ -1405,12 +1405,13 @@ pub(super) fn finish(
         .transpose()?;
     if let Some(data) = &mut checked_term_data {
         for (old, new) in changes {
-            super::replace_term_data_node(data, old, new);
+            super::replace_term_data_node(data, old, new, use_budget)?;
         }
-        super::value_validity_requirements::ordinals::relabel_term_data(
+        super::value_validity_requirements::ordinals::relabel_term_data_with_budget(
             &renumbered,
             &synthetics,
             data,
+            use_budget,
         )?;
     }
     let operation_bodies = base.operation_body_rows().map(|rows| {

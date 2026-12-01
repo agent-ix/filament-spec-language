@@ -321,7 +321,9 @@ pub fn replay_frame(
         ClauseDisposition::EvaluateFault(fault) => return Err(ReplayRefusal::Fault(fault)),
         // `check_frame` reports only admission or evaluation: the compile,
         // selection and argument stages are behind it.
-        ClauseDisposition::Compile(_)
+        ClauseDisposition::UseSource { .. }
+        | ClauseDisposition::ConsumingSlot { .. }
+        | ClauseDisposition::Compile(_)
         | ClauseDisposition::UnknownLanguage { .. }
         | ClauseDisposition::ExtractionClauseCount { .. }
         | ClauseDisposition::MissingName { .. }

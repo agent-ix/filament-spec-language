@@ -669,7 +669,8 @@ impl From<ReplayRefusal> for AdmittedRefusal {
             // The compile path raises no replay-only refusal; one here is a
             // broken invariant, not a caller error. Each is named so that a
             // new variant forces a decision.
-            ReplayRefusal::Request(_)
+            ReplayRefusal::ConsumingUse { .. }
+            | ReplayRefusal::Request(_)
             | ReplayRefusal::Package(_)
             | ReplayRefusal::PackageWithIdentity { .. }
             | ReplayRefusal::PackageEvidence(_)

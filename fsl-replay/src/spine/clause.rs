@@ -902,8 +902,10 @@ impl ClauseDisposition {
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         use filament_semantic_value::catalog::Category;
         match self {
-            Self::UseSource { failure, .. } => Code::from_code(failure.catalog_code().code())
-                .map_or(Category::InternalFailure, |code| code.category()),
+            Self::UseSource { failure, .. } => {
+                fsl_foundation::Code::from_code(failure.catalog_code().code())
+                    .map_or(Category::InternalFailure, |code| code.category())
+            }
             Self::ConsumingSlot { original, .. } => original.category(),
             Self::Compile(refusal) => refusal.code().category(),
             Self::ArgumentRefusal(refusal) => refusal.category(),

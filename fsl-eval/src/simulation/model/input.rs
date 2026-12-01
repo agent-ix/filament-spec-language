@@ -4181,6 +4181,18 @@ mod tests {
         assert_ne!(clauses[0].claim(), clauses[1].claim());
         let objects = fsl_semantics::model::object_environment::ObjectEnvironment::default();
         let mut joins = fsl_package::NativeJoinBudget::new(0, 0);
+        let accounting = filament_exact::ScalarLimits {
+            integer_bits: 1_000_000,
+            decimal_digits: 1_000_000,
+            scale_expansion: 1_000_000,
+            text_input_bytes: 1_000_000,
+            text_scalars: 1_000_000,
+            normalized_scalars: 1_000_000,
+            unit_edges: 1_000_000,
+            value_occurrences: 1_000_000,
+            work_units: 1_000_000,
+            result_units: 1_000_000,
+        };
         let mut locations = Vec::new();
         for clause in clauses {
             let claim = OccurrenceKey::new(clause.identity(), clause.claim().clone());
@@ -4189,7 +4201,7 @@ mod tests {
                     clause: clause.identity(),
                     position,
                 };
-                let mut meter = Meter::new(filament_exact::ScalarLimits::default());
+                let mut meter = Meter::new(accounting);
                 let evaluation = checked
                     .evaluate_holds_for_use(
                         &atom,
@@ -4228,7 +4240,7 @@ mod tests {
             clause: clauses[1].identity(),
             position: 2,
         };
-        let mut meter = Meter::new(filament_exact::ScalarLimits::default());
+        let mut meter = Meter::new(accounting);
         assert!(
             matches!(
                 checked.evaluate_holds_for_use(

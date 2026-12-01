@@ -177,7 +177,9 @@ fn classify_clause_outcome(
             "replay",
             "state-clause-resolved-by-name",
         ))),
-        ClauseDisposition::Compile(_)
+        ClauseDisposition::UseSource { .. }
+        | ClauseDisposition::ConsumingSlot { .. }
+        | ClauseDisposition::Compile(_)
         | ClauseDisposition::UnknownLanguage { .. }
         | ClauseDisposition::ExtractionClauseCount { .. }
         | ClauseDisposition::NotAPredicate { .. }

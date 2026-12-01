@@ -226,31 +226,50 @@ pub(super) fn item<'a>(
             let mut backend_task_search = None;
             let mut backend_certificate = None;
             let output = super::reference_output::with_system_context(&system, cancel, |scope| {
-                backend_counterexample = counterexample.as_ref()
-                    .map(|wire| scope.retain_output(&serde_json::json!({
-                        "request_index": index.get(),
-                        "backend": crate::zone_check::manifest::BACKEND_ID,
-                        "counterexample": wire,
-                    }), fsl_replay::ReferenceOutputKind::TaskCounterexample))
+                backend_counterexample = counterexample
+                    .as_ref()
+                    .map(|wire| {
+                        scope.retain_output(
+                            &serde_json::json!({
+                                "request_index": index.get(),
+                                "backend": crate::zone_check::manifest::BACKEND_ID,
+                                "counterexample": wire,
+                            }),
+                            fsl_replay::ReferenceOutputKind::TaskCounterexample,
+                        )
+                    })
                     .transpose()?;
-                backend_task_search = task_search.as_ref()
-                    .map(|wire| scope.retain_output(wire, fsl_replay::ReferenceOutputKind::TaskSearch))
+                backend_task_search = task_search
+                    .as_ref()
+                    .map(|wire| {
+                        scope.retain_output(wire, fsl_replay::ReferenceOutputKind::TaskSearch)
+                    })
                     .transpose()?;
-                if matches!(proof.verdict, ProofVerdict::Checked(fsl_replay::ZoneCertificateVerdict::Accepted)) {
+                if matches!(
+                    proof.verdict,
+                    ProofVerdict::Checked(fsl_replay::ZoneCertificateVerdict::Accepted)
+                ) {
                     if let Some(certificate) = &proof.native_certificate {
                         let identity = fsl_replay::certificate_identity_wire(&claim, &model)
-                            .map_err(|_| fsl_replay::ReferenceOutputError::ZoneWire(
-                                fsl_replay::ZoneCertificateWireError::Unspelled))?;
-                        backend_certificate = Some(scope.retain_zone_certificate(certificate,
-                            identity, Some(product.source()))?);
+                            .map_err(|_| {
+                                fsl_replay::ReferenceOutputError::ZoneWire(
+                                    fsl_replay::ZoneCertificateWireError::Unspelled,
+                                )
+                            })?;
+                        backend_certificate = Some(scope.retain_zone_certificate(
+                            certificate,
+                            identity,
+                            Some(product.source()),
+                        )?);
                     }
                 }
                 Ok::<_, fsl_replay::ReferenceOutputError>(())
             });
             match output {
                 Ok(Some(Ok(()))) | Ok(None) => {}
-                Ok(Some(Err(cause))) | Err(cause) =>
-                    return EngineReport::Refused(Refusal::ReferenceOutput(Box::new(cause))),
+                Ok(Some(Err(cause))) | Err(cause) => {
+                    return EngineReport::Refused(Refusal::ReferenceOutput(Box::new(cause)))
+                }
             }
             EngineReport::TaskProduct(Box::new(TaskProductReport {
                 outcome,

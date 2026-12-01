@@ -259,7 +259,9 @@ pub fn replay_state_clause(
         // `check_clause` reports only admission or evaluation: the compile
         // and selection stages are behind it, and a clause run takes no
         // argument and checks no frame.
-        ClauseDisposition::Compile(_)
+        ClauseDisposition::UseSource { .. }
+        | ClauseDisposition::ConsumingSlot { .. }
+        | ClauseDisposition::Compile(_)
         | ClauseDisposition::UnknownLanguage { .. }
         | ClauseDisposition::ExtractionClauseCount { .. }
         | ClauseDisposition::NotAPredicate { .. }

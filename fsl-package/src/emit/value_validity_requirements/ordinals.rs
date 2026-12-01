@@ -96,7 +96,9 @@ impl Renumbering {
         &self,
         ids: &HashMap<NodeKey, CheckedNodeId>,
         data: &mut filament_contract_model::CheckedTermDataV2,
+        use_budget: &mut crate::emit::UseEmissionBudget<'_>,
     ) -> Result<(), EmitRefusal> {
+        use_budget.inspect_use_rows(data)?;
         let by_id = self.by_id(ids);
         relabel_term_data_inner(&by_id, &self.synthetics(ids), data)
     }
@@ -666,6 +668,17 @@ fn rewalk_slots(
         });
     }
     Some(slots)
+}
+
+/// Relabel retained rows under the same invocation producer allowance.
+pub(in crate::emit) fn relabel_term_data_with_budget(
+    by_id: &BTreeMap<CheckedNodeId, Mapping>,
+    synthetics: &Synthetics,
+    data: &mut filament_contract_model::CheckedTermDataV2,
+    use_budget: &mut crate::emit::UseEmissionBudget<'_>,
+) -> Result<(), EmitRefusal> {
+    use_budget.inspect_use_rows(data)?;
+    relabel_term_data(by_id, synthetics, data)
 }
 
 /// Move the checked-term rows that name a renumbered expression occurrence of

@@ -3135,6 +3135,11 @@ impl AnalyzeRecord {
         &self,
         package: Option<&CheckedPackage>,
     ) -> Option<Result<serde_json::Value, CounterexampleWireError>> {
+        // Keep the native report for audit, but an attribution/output refusal
+        // cannot publish a partially located counterexample as completed output.
+        if self.reference_output_error.is_some() {
+            return None;
+        }
         if let Some(wire) = &self.backend_counterexample {
             return Some(Ok(wire.form().clone()));
         }

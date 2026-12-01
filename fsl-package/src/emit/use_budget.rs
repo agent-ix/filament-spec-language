@@ -38,6 +38,21 @@ impl<'a> UseEmissionBudget<'a> {
         (consumed.work, consumed.storage)
     }
 
+    /// Prepay inspection of retained output rows before ordinal mutation.
+    pub(super) fn inspect_use_rows(
+        &mut self,
+        data: &filament_contract_model::CheckedTermDataV2,
+    ) -> Result<(), EmitRefusal> {
+        for index in 0..data.use_locations.as_ref().map_or(0, Vec::len) {
+            self.charge(
+                NativeJoinChargeKind::Work,
+                1,
+                SourceUseLocus::OutputRow(index),
+            )?;
+        }
+        Ok(())
+    }
+
     #[implements("FR-531-AC-68")]
     pub(super) fn copy_term_data(
         &mut self,
@@ -77,7 +92,7 @@ impl<'a> UseEmissionBudget<'a> {
             .try_reserve_exact(rows.len())
             .map_err(|_| EmitRefusal::UseLocationAllocation { requested, locus })?;
         for (index, row) in rows.iter().enumerate() {
-            let locus = SourceUseLocus::Record(index);
+            let locus = SourceUseLocus::OutputRow(index);
             self.charge(NativeJoinChargeKind::Work, 1, locus)?;
             self.node_copy(&row.root.declaration, locus)?;
             self.node_copy(&row.application, locus)?;
@@ -171,6 +186,7 @@ fn native_locus(locus: SourceUseLocus) -> NativeJoinLocus {
             SourceUseLocus::Edge(_) => "use_locations.edge",
             SourceUseLocus::Record(_) => "use_locations.record",
             SourceUseLocus::SourceMap(_) => "use_locations.source_map",
+            SourceUseLocus::OutputRow(_) => "use_locations.output_row",
         },
     }
 }

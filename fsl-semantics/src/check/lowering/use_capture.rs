@@ -20,6 +20,8 @@ pub enum SourceUseLocus {
     Record(usize),
     /// An original entry in the complete emitted source map.
     SourceMap(usize),
+    /// A canonical admitted output row copied or rewritten by the emitter.
+    OutputRow(usize),
 }
 
 /// The invocation's existing finite resource owner for source-use reads.
