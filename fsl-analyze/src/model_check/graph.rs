@@ -907,8 +907,8 @@ where
 
 #[cfg(test)]
 mod worker_capacity_tests {
-    use super::*;
     use super::super::fingerprint::FingerprintSeed;
+    use super::*;
     use fsl_eval::simulation::Expansion;
     use ix_trace_rs::trace;
 
