@@ -106,7 +106,7 @@ pub(crate) fn region_product(
 
 /// Each condition a row of the table tests, as EN-5 reads it.
 #[implements("FR-877-AC-7", "FR-877-AC-10", "FR-877-AC-15")]
-fn conditions(
+pub(crate) fn conditions(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,

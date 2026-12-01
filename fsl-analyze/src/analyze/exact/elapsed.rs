@@ -502,7 +502,10 @@ pub(super) fn run(
     let misses_bound = (at_least && *value > zero)
         || (at_least && *value == zero && solved.tight_activates)
         || (!at_least && *value < zero);
-    if misses_bound {
+    // A set `tamper` (test support) builds the certificate of the claim's own
+    // graph even where the bound fails, so a test can forge it and show the
+    // checker rejecting it (FR-1051-AC-17); unset, a missed bound is refuted.
+    if misses_bound && tamper.is_none() {
         let binding = match claim_binding(&system, claim) {
             Ok(binding) => binding,
             Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),

@@ -1757,6 +1757,7 @@ fn tight_zero(proof: Value) -> Value {
 /// activated state is rejected `InequalityFails` at the first one breadth-first,
 /// here the activated initial state.
 #[trace("TC-3151", "FR-1042-AC-28")]
+#[trace("FR-1051-AC-17")]
 #[test]
 fn a_strict_quantile_upper_of_zero_with_tight_activation_is_rejected() {
     let exact = proof(&quantile("0.9", ">= 2"));

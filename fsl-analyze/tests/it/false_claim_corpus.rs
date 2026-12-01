@@ -106,6 +106,7 @@ fn reference_refuses_an_uninterpreted_conjunct_even_after_false() {
 
 /// QSL-923's `step(0)` lasso keeps `l = 0`, so `not l = 1 and eventually
 /// l = 1` is false. The same hand valuation is used by both product copies.
+#[trace("FR-1051-AC-17")]
 #[test]
 fn qsl_923_reference_refutes_the_never_set_output_lasso() {
     use filament_exact::{
@@ -158,6 +159,7 @@ fn qsl_923_reference_refutes_the_never_set_output_lasso() {
 
 /// QSL-3324's three-unit race has no observation at the required time 2, so
 /// the nested `[2,2]` eventuality is false even though the path later reaches P.
+#[trace("FR-1051-AC-17")]
 #[test]
 fn qsl_3324_reference_does_not_invent_an_observation_during_a_race_delay() {
     use filament_exact::{
@@ -219,6 +221,7 @@ fn qsl_3324_reference_does_not_invent_an_observation_during_a_race_delay() {
 
 /// QSL-3444's strict witness waits to absolute time 1/2 for `first`, resets
 /// x, then reaches absolute time 6/5 with x=7/10 and y=6/5 for `third`.
+#[trace("FR-1051-AC-17")]
 #[test]
 fn qsl_3444_reference_evaluates_the_strict_two_clock_witness() {
     use filament_exact::{Integer, Rational};
@@ -267,38 +270,47 @@ fn qsl_3444_reference_evaluates_the_strict_two_clock_witness() {
     // the [0,4] ms window. The maximizing scheduler therefore has value 1.
 }
 
-/// QSL-3445 uses an interior first delay. Both outcomes then take 3/2 ms,
-/// giving zero mass at or below 1 ms, less than the claimed 0.4 quantile.
-#[trace("FR-1051-AC-17")]
+/// QSL-3445's `Skew` model, hand-derived. The definitional reference cannot
+/// fire this model: its operations guard on data (`phase`, `inflight`), which
+/// the reference refuses (`timed guard with data or quantified clock
+/// access`), so this test does not carry the FR-1051-AC-17 tag; it states the
+/// derivation the replayed witness test checks against analysis.
+///
+/// `first` at t = 1/2 ms. Lost: `left` needs `y >= 2`; `inflight` holds from
+/// 1/2 and `late` from 2, so the measure is 3/2. Kept: `start` needs `y >= 1`
+/// (1/2 after `first`, absolute time 1) and `right` needs `x >= 2` with `x`
+/// reset by `first`, so `late` holds from absolute time 5/2 and the measure
+/// from `start` is 5/2 - 1 = 3/2. Both exceed 1 ms: the mass at or below 1 ms is 0, below the 0.4
+/// quantile bound, and the claim is false.
 #[test]
-fn qsl_3445_reference_computes_zero_mass_for_the_elapsed_quantile_bound() {
+fn qsl_3445_hand_derivation_gives_zero_mass_for_the_elapsed_quantile_bound() {
     use filament_exact::{Integer, Rational};
     use fsl_definitional_reference::ReferenceMeasureOutcome;
 
-    let half = Rational::new(Integer::one(), Integer::from(2_i64)).unwrap();
-    let three_halves = Rational::new(Integer::from(3_i64), Integer::from(2_i64)).unwrap();
+    let rational = |n: i64, d: i64| {
+        Rational::new(Integer::from(n), Integer::from(d)).expect("nonzero rational denominator")
+    };
     let outcomes = [
         ReferenceMeasureOutcome {
-            measure: three_halves.clone(),
-            probability: half.clone(),
+            measure: rational(3, 2),
+            probability: rational(1, 2),
         },
         ReferenceMeasureOutcome {
-            measure: three_halves.clone(),
-            probability: half,
+            measure: rational(3, 2),
+            probability: rational(1, 2),
         },
     ];
     let mass = fsl_definitional_reference::measure_mass_at_most(
         &outcomes,
         &Rational::from_integer(Integer::one()),
     )
-    .expect("the two literal path weights sum exactly to one");
+    .expect("the two path weights sum exactly to one");
     assert_eq!(mass, Rational::from_integer(Integer::zero()));
-    // For first delay t in (0,1), lost gives M=2-t and not-lost gives
-    // M=t+1, so both exceed 1. The CDF is 0<0.4 and the claim is false.
 }
 
 /// QSL-3478's trapped phase has no transition to phase 2; its checked
 /// next-state clause yields a closed component containing only phase 1.
+#[trace("FR-1051-AC-17")]
 #[test]
 fn qsl_3478_reference_finds_no_path_from_the_trapped_phase() {
     use filament_exact::{
@@ -431,6 +443,7 @@ fn reference_interprets_checked_random_support_probability_and_reward() {
 /// QSL-3414's value-bounds route has initial value 0 and reaches a tight
 /// activation. On this finite checked fragment, each of the two literal
 /// supports has mass 1/2, so one-step activation has exact value 1/2.
+#[trace("FR-1051-AC-17")]
 #[test]
 fn qsl_3414_reference_builds_the_one_step_mdp_from_checked_support() {
     use filament_exact::{

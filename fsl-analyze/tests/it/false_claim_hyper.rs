@@ -35,6 +35,7 @@ fn world() -> World {
 
 /// Seed QSL-923, analysis half: the engine finds the lasso and refutes.
 #[trace("FR-1051")]
+#[trace("FR-1051-AC-17")]
 #[test]
 fn seed_qsl_923_analysis_does_not_prove_the_never_set_output_claim() {
     let world = world();
@@ -51,6 +52,7 @@ fn seed_qsl_923_analysis_does_not_prove_the_never_set_output_claim() {
 /// component with the witness "no state lies in acceptance set 0", is not
 /// accepted. The lasso's states lie in that set.
 #[trace("FR-1051")]
+#[trace("FR-1051-AC-17")]
 #[test]
 fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_rejected() {
     let world = world();
