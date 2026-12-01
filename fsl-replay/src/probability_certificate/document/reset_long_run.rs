@@ -802,9 +802,10 @@ impl<'a> Context<'a> {
         cancel: &'a Cancel,
         work: Option<&filament_exact::WorkScope>,
     ) -> Self {
-        let scope = work
-            .cloned()
-            .unwrap_or_else(|| filament_exact::WorkScope::new(limits.accounting));
+        let scope = work.map_or_else(
+            || filament_exact::WorkScope::new(limits.accounting),
+            |scope| scope.narrow(limits.accounting),
+        );
         Self {
             limits,
             cancel,
@@ -3336,6 +3337,153 @@ mod tests {
                 filament_exact::ChargePoint::GraphEdge
             ))
             .is_err());
+    }
+
+    #[trace("FR-921-AC-29")]
+    #[test]
+    fn document_scope_intersects_all_scalar_ceilings_without_widening_the_caller() {
+        use filament_exact::{Charge, ChargePoint, LimitKind, ScalarLimits, WorkScope};
+        let caller = ScalarLimits {
+            integer_bits: 100,
+            decimal_digits: 100,
+            scale_expansion: 100,
+            text_input_bytes: 100,
+            text_scalars: 50,
+            normalized_scalars: 100,
+            unit_edges: 100,
+            value_occurrences: 100,
+            work_units: 100,
+            result_units: 100,
+        };
+        let doc = ScalarLimits {
+            integer_bits: 60,
+            decimal_digits: 60,
+            scale_expansion: 60,
+            text_input_bytes: 60,
+            text_scalars: 60,
+            normalized_scalars: 60,
+            unit_edges: 60,
+            value_occurrences: 60,
+            work_units: 60,
+            result_units: 60,
+        };
+        let cancel = Cancel::new();
+        let scope = WorkScope::new(caller);
+        scope
+            .meter()
+            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(40_u64)))
+            .unwrap();
+        let mut limits = limits();
+        limits.accounting = doc;
+        let mut cx = Context::new(limits, &cancel, Some(&scope));
+        assert_eq!(
+            *cx.meter.limits(),
+            ScalarLimits {
+                text_scalars: 50,
+                ..doc
+            }
+        );
+        for (kind, bound) in [
+            (LimitKind::IntegerBits, 60),
+            (LimitKind::DecimalDigits, 60),
+            (LimitKind::ScaleExpansion, 60),
+            (LimitKind::TextInputBytes, 60),
+            (LimitKind::TextScalars, 50),
+            (LimitKind::NormalizedScalars, 60),
+            (LimitKind::UnitEdges, 60),
+            (LimitKind::ValueOccurrences, 60),
+        ] {
+            let error = cx
+                .meter
+                .charge(Charge::new(ChargePoint::GraphEdge).size(kind, bound + 1))
+                .unwrap_err();
+            assert_eq!(error.limit_kind, kind);
+            assert_eq!(error.limit, bound);
+            assert_eq!(error.next_charge, Integer::from(bound + 1));
+            assert_eq!(
+                scope.consumed_work(),
+                40,
+                "denied requests commit no counter"
+            );
+        }
+        assert_eq!(
+            *scope.meter().limits(),
+            caller,
+            "the parent remains independently bounded"
+        );
+    }
+
+    #[trace("FR-921-AC-29")]
+    #[test]
+    fn document_scope_keeps_work_prefix_and_worker_scalar_ceilings() {
+        use filament_exact::{Charge, ChargePoint, LimitKind, WorkScope};
+        let cancel = Cancel::new();
+        let mut limits = limits();
+        limits.accounting.work_units = 100;
+        limits.accounting.result_units = 100;
+        let scope = WorkScope::new(limits.accounting);
+        scope
+            .meter()
+            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(40_u64)))
+            .unwrap();
+        limits.accounting.work_units = 60;
+        limits.accounting.result_units = 60;
+        let mut cx = Context::new(limits, &cancel, Some(&scope));
+        let mut worker = cx.scope.meter();
+        cx.work(10).unwrap();
+        worker
+            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(10_u64)))
+            .unwrap();
+        assert_eq!(scope.consumed_work(), 60);
+        let Err(ProbabilityDocumentError::Accounting(error)) = cx.work(1) else {
+            panic!("a document ceiling60 after caller prefix40 permits only20 further units");
+        };
+        assert_eq!(error.limit_kind, LimitKind::WorkUnits);
+        assert_eq!(error.limit, 60);
+        assert_eq!(error.consumed, 60);
+        assert_eq!(error.next_charge, Integer::one());
+        let error = worker
+            .charge(Charge::new(ChargePoint::GraphEdge))
+            .unwrap_err();
+        assert_eq!(error.limit_kind, LimitKind::WorkUnits);
+        assert_eq!(error.limit, 60);
+        worker
+            .charge(
+                Charge::new(ChargePoint::GraphEdge)
+                    .work(Integer::zero())
+                    .results(60),
+            )
+            .unwrap();
+        let error = worker
+            .charge(
+                Charge::new(ChargePoint::GraphEdge)
+                    .work(Integer::zero())
+                    .results(1),
+            )
+            .unwrap_err();
+        assert_eq!(error.limit_kind, LimitKind::ResultUnits);
+        assert_eq!(error.limit, 60);
+        assert_eq!(error.consumed, 60);
+        assert_eq!(error.next_charge, Integer::one());
+        assert_eq!(worker.consumed(LimitKind::ResultUnits), 60);
+        assert_eq!(cx.meter.limits().result_units, 60);
+        assert_eq!(scope.consumed_work(), 60);
+
+        let mut caller = limits.accounting;
+        caller.work_units = 100;
+        let spent = WorkScope::new(caller);
+        spent
+            .meter()
+            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(70_u64)))
+            .unwrap();
+        let mut exhausted = Context::new(limits, &cancel, Some(&spent));
+        let Err(ProbabilityDocumentError::Accounting(error)) = exhausted.work(0) else {
+            panic!("a document ceiling below the existing prefix cannot restart accounting");
+        };
+        assert_eq!(error.limit_kind, LimitKind::WorkUnits);
+        assert_eq!(error.limit, 60);
+        assert_eq!(error.consumed, 70);
+        assert_eq!(spent.consumed_work(), 70);
     }
 
     #[trace("FR-921-AC-29")]
