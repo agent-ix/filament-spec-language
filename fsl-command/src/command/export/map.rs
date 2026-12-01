@@ -173,10 +173,10 @@ fn parameter_object_type(graph: &Graph<'_>, position: usize) -> Option<(String, 
 /// The first reference in `term`, in pre-order, whose target `object_type`
 /// holds: a model object type for [`parameter_object_type`].
 #[ix_trace_rs::implements("FR-356-AC-10")]
-fn object_reference<'a>(
-    term: &'a CheckedTerm,
+fn object_reference(
+    term: &CheckedTerm,
     object_type: impl Fn(&CheckedNodeId) -> bool,
-) -> Option<&'a CheckedNodeId> {
+) -> Option<&CheckedNodeId> {
     struct References<'a, F>(F, std::marker::PhantomData<&'a CheckedTerm>);
     impl<'a, F: Fn(&CheckedNodeId) -> bool> filament_walk::Walk for References<'a, F> {
         type Node = &'a CheckedTerm;
