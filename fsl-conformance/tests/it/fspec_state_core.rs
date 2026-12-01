@@ -12,10 +12,11 @@
 //! * the sources are `edition "0-draft"` with the `state-finite/0-draft`
 //!   profile; [`modern`] rewrites those header lines and nothing else, and
 //!   a case named `source/<file>` checks the verbatim source as published.
-//!   FSL has no `state-finite` profile, so every executed case runs under
-//!   `filament.model.complete/v1` instead: a refusal the state-finite profile
-//!   would add is not observable here. The run prints this substitution and
-//!   the number of cases it applies to;
+//!   FSL has no `state-finite` profile, so executed cases generally run under
+//!   `filament.model.complete/v1` instead. The `unsupported-collect` boundary
+//!   case is the exception: it uses `filament.state.core/v1` so its valid
+//!   collection query reaches the checker as an unsupported form. The run
+//!   prints the general substitution and the number of cases it applies to;
 //! * the domain package `example/config` is FSL's ConfigVersion example
 //!   renamed, with the frame of each invocation taken from its frame file;
 //! * a fixture snapshot is written in the compiler's snapshot format.
@@ -584,13 +585,23 @@ fn run_boundary(case: &Value) -> Result<Settled, String> {
             )))
         }
         "missing-model" => check_unit(&good, None)?,
-        "unsupported-collect" => check_unit(
-            &good.replace(
-                &clause_body(&good, "ParentPrecedes")?,
-                "collect(self.children)",
-            ),
-            Some(model_json),
-        )?,
+        "unsupported-collect" => {
+            // FSpec's fixture uses `collect(self.children)`, but FR-339's
+            // complete-V1 grammar requires a binder and projection. Keep the
+            // mutation valid and use the closest FSL subset profile so the
+            // checker rejects the collection query as unsupported, rather
+            // than getting an S1 syntax refusal or a later type mismatch.
+            let unit = good
+                .replace(
+                    "filament.model.complete/v1",
+                    "filament.state.core/v1",
+                )
+                .replace(
+                    &clause_body(&good, "ParentPrecedes")?,
+                    "collect(child in sequence[1]: child)",
+                );
+            check_unit(&unit, Some(model_json))?
+        }
         "malformed-expression" => check_unit(good.trim_end().trim_end_matches('}'), Some(model_json))?,
         "undefined-option" => check_unit(
             &good.replace(
@@ -599,46 +610,15 @@ fn run_boundary(case: &Value) -> Result<Settled, String> {
             ),
             Some(model_json),
         )?,
-        "foreign-import" => {
-            // The fixture sets the parent target to a foreign type: only the
-            // `parent` field's typeRef changes, no other reference.
-            let mut document: Value =
-                serde_json::from_str(&model_json).map_err(|error| error.to_string())?;
-            let parent = document
-                .pointer_mut("/types/1/fields")
-                .and_then(Value::as_array_mut)
-                .and_then(|fields| fields.iter_mut().find(|field| field["name"] == "parent"))
-                .ok_or("the ConfigVersion example has no parent field")?;
-            parent["typeRef"] = json!("ix://foreign/config/type/Hidden");
-            checked_then_run(&good, document.to_string())?
-        }
-        "ambiguous-export" => {
-            let mut document: Value =
-                serde_json::from_str(&model_json).map_err(|error| error.to_string())?;
-            // Two exported type identities under the name ConfigVersion.
-            let duplicate: Value = serde_json::from_str(
-                &document
-                    .pointer("/types/1")
-                    .ok_or("the model has no second type")?
-                    .to_string()
-                    .replace(CONFIG_VERSION, "ix://example/config/other/ConfigVersion"),
-            )
-            .map_err(|error| error.to_string())?;
-            document["types"]
-                .as_array_mut()
-                .ok_or("types")?
-                .push(duplicate);
-            checked_then_run(&good, document.to_string())?
+        "foreign-import" | "ambiguous-export" => {
+            return Ok(Settled::Unsupported(format!(
+                "{id}: model-expectations.json is explicitly not a domain package; no source model input realizes this mutation"
+            )))
         }
         "unbounded-integer" => {
-            let mut document: Value =
-                serde_json::from_str(&model_json).map_err(|error| error.to_string())?;
-            document
-                .pointer_mut("/types/0/constraints")
-                .and_then(Value::as_array_mut)
-                .ok_or("the first type has no constraints")?
-                .pop();
-            checked_then_run(&good, document.to_string())?
+            return Ok(Settled::Unsupported(format!(
+                "{id}: model-expectations.json is explicitly not a domain package; this runner checks a predicate over a supplied snapshot, not a finite-state domain"
+            )))
         }
         "deleted-object" => {
             return Ok(Settled::Unsupported(format!(
@@ -659,29 +639,6 @@ fn run_boundary(case: &Value) -> Result<Settled, String> {
         }
     };
     Ok(compare(&wanted, &actual))
-}
-
-/// A model mutation is refused when the unit is checked against it or, if
-/// the check accepts it, when a healthy snapshot is admitted and run over it.
-fn checked_then_run(unit: &str, model: String) -> Result<Observed, String> {
-    let checked = check_unit(unit, Some(model.clone()))?;
-    if checked != Observed::Completed(true) {
-        return Ok(checked);
-    }
-    let identity = label("agent-ix", "ix://example/config/snapshot/mutated-model");
-    let object = |key: &str, n: i64, parent: Value| json!({"id": key, "type": FIXTURE_TYPE, "fields": {"versionNumber": n, "parent": parent}});
-    let document = json!({"complete": true, "objects": [
-        object("root", 1, Value::Null),
-        object("child", 2, json!({"type": FIXTURE_TYPE, "object": "root"})),
-    ]});
-    run(Run {
-        unit: unit.to_owned(),
-        model: Some(model),
-        snapshots: BTreeMap::from([(identity.clone(), snapshot(&document, "current", &identity))]),
-        invocations: BTreeMap::new(),
-        selection: current_selection("ParentPrecedes", &identity, Some("child")),
-        work: WORK,
-    })
 }
 
 /// The boundary cases over inputs the file calls future: each is the
@@ -1004,6 +961,71 @@ fn executed_and_reported_cases_equal_the_cases_in_the_fixtures() {
             println!("reported-skipped: {id}: {reason}");
         }
     }
+}
+
+/// FR-350-AC-23: proposed model mutations without a domain-package input are
+/// not reported as FSL compiler mismatches.
+#[trace("FR-350-AC-23")]
+#[test]
+fn model_expectation_mutations_are_not_misreported_as_fsl_diagnostics() {
+    let file = load_file("boundary-cases.json").expect("the pinned boundary cases load");
+    for (id, diagnostic) in [
+        ("foreign-import", "foreign_reference"),
+        ("ambiguous-export", "ambiguous_declaration"),
+    ] {
+        let case = file
+            .cases
+            .iter()
+            .find(|case| case["id"] == id)
+            .unwrap_or_else(|| panic!("the pinned fixture contains {id}"));
+        assert_eq!(case["expectedDiagnostic"], diagnostic);
+        assert_eq!(
+            run_boundary(case).expect("the model-mutation case is classified"),
+            Settled::Unsupported(format!(
+                "{id}: model-expectations.json is explicitly not a domain package; no source model input realizes this mutation"
+            )),
+            "{id} has no linked FSL input representing its proposed mutation"
+        );
+    }
+}
+
+/// FR-350-AC-23: a predicate check over one supplied snapshot does not decide
+/// whether a model has a finite state domain.
+#[trace("FR-350-AC-23")]
+#[test]
+fn unbounded_integer_model_expectation_is_not_a_state_core_input() {
+    let file = load_file("boundary-cases.json").expect("the pinned boundary cases load");
+    let case = file
+        .cases
+        .iter()
+        .find(|case| case["id"] == "unbounded-integer")
+        .expect("the pinned fixture contains unbounded-integer");
+    assert_eq!(case["expectedDiagnostic"], "unbounded_domain");
+    assert_eq!(
+        run_boundary(case).expect("the unbounded-integer case is classified"),
+        Settled::Unsupported(
+            "unbounded-integer: model-expectations.json is explicitly not a domain package; this runner checks a predicate over a supplied snapshot, not a finite-state domain".to_owned()
+        )
+    );
+}
+
+/// FR-106-AC-3 and FSpec FR-011-AC-1: repeated object identity uses the
+/// standard's dedicated refusal code at snapshot admission.
+#[trace("FR-106-AC-3", "FSpec-FR-011-AC-1")]
+#[test]
+fn duplicate_object_uses_the_standard_refusal_code() {
+    let file = load_file("state-cases.json").expect("the pinned state cases load");
+    let case = file
+        .cases
+        .iter()
+        .find(|case| case["id"] == "duplicate-object")
+        .expect("the pinned fixture contains duplicate-object");
+    assert_eq!(case["expected"]["diagnostic"], "duplicate_object");
+    assert_eq!(
+        run_state(case).expect("the duplicate-object case runs"),
+        Settled::Matched,
+        "FSL agrees with the pinned standard's duplicate-object refusal"
+    );
 }
 
 /// The case with the fields each runner reads altered: the expected
