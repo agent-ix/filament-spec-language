@@ -135,13 +135,13 @@ pub(crate) fn parse_storm_output(output: &[u8]) -> Result<StormOutput, Failure> 
             }
         } else if let Some(result) = line.strip_prefix("Result (for initial states):") {
             let result = result.trim();
-            if !is_exact_value(result) {
+            let Some(exact) = exact_storm_value(result) else {
                 return Err(Failure::Exit(
                     Tool::Storm,
                     format!("result is not an exact rational: {result}"),
                 ));
-            }
-            if value.replace(result.to_owned()).is_some() {
+            };
+            if value.replace(exact.to_owned()).is_some() {
                 return Err(Failure::Exit(
                     Tool::Storm,
                     "duplicate result field".to_owned(),
@@ -254,16 +254,35 @@ fn is_exact_value(value: &str) -> bool {
         && parts.next().is_none()
 }
 
+/// Return the exact value from Storm's exact-mode value and optional decimal
+/// annotation. Approximation-only results and malformed annotations are not
+/// accepted as exact evidence.
+#[implements("FR-1051-AC-31")]
+fn exact_storm_value(value: &str) -> Option<&str> {
+    if is_exact_value(value) {
+        return Some(value);
+    }
+    let (exact, annotation) = value.split_once(" (approx. ")?;
+    let approximate = annotation.strip_suffix("). Exact solution.")?;
+    if !is_exact_value(exact) || !approximate.parse::<f64>().is_ok_and(f64::is_finite) {
+        return None;
+    }
+    Some(exact)
+}
+
 #[trace("FR-1051-AC-31")]
 #[test]
 fn storm_summary_requires_one_exact_value_and_both_counts() {
-    let output =
-        parse_storm_output(b"States: 5\nTransitions: 7\nResult (for initial states): 391/400\n")
-            .expect("the exact summary is recognized");
+    let output = parse_storm_output(
+        b"States: 5\nTransitions: 7\nResult (for initial states): 391/400 (approx. 0.9775). Exact solution.\n",
+    )
+    .expect("the exact summary with its decimal annotation is recognized");
     assert_eq!(output.value, "391/400");
     assert_eq!((output.states, output.transitions), (5, 7));
     for invalid in [
         b"States: 5\nTransitions: 7\nResult (for initial states): 0.5\n".as_slice(),
+        b"States: 5\nTransitions: 7\nResult (for initial states): 391/400 (approx. no-number). Exact solution.\n",
+        b"States: 5\nTransitions: 7\nResult (for initial states): 391/400 (approx. 0.9775). Approximate solution.\n",
         b"States: 5\nTransitions: 7\n",
         b"States: 5\nStates: 5\nTransitions: 7\nResult (for initial states): 1/2\n",
     ] {
