@@ -356,7 +356,7 @@ fn write_simulation(
     document.insert("simulation".to_owned(), settings.echo());
     let category = match settings.mode {
         SimulationMode::Enumerate => enumerate(
-            &system,
+            system,
             settings,
             limits,
             cancel,
@@ -364,7 +364,7 @@ fn write_simulation(
             scope.as_deref_mut(),
         )?,
         SimulationMode::Sample => sample(
-            &system,
+            system,
             settings,
             limits,
             cancel,

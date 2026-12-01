@@ -274,12 +274,14 @@ where
     check_statistical_inner(request, cancel, Some(adapter), None)
 }
 
+type StatisticalOutputObserver<'a> = dyn FnMut(&ModelSystem<'_>, &mut StatisticalOutcome) + 'a;
+
 #[implements("FR-191-AC-8")]
 fn check_statistical_inner(
     request: StatisticalRequest<'_>,
     cancel: &Cancel,
     worker_observer: Option<WorkerSampleObserver>,
-    output: Option<&mut dyn FnMut(&ModelSystem<'_>, &mut StatisticalOutcome)>,
+    output: Option<&mut StatisticalOutputObserver<'_>>,
 ) -> Result<StatisticalOutcome, StatisticalRefusal> {
     let StatisticalRequest {
         subject,

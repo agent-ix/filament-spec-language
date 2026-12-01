@@ -815,7 +815,7 @@ fn finish_measure_interval(
             method: fsl_replay::BoundsMethod::BackwardInduction { precision_bits },
         },
         subject,
-        &system,
+        system,
         cancel,
     )
     .unwrap_or_else(|rejected| *rejected)

@@ -393,8 +393,10 @@ pub(super) fn run_in_scope(
             checker.replay_witness_with_work_scope(&item, &witness, &limits, cancel, Some(&work)),
             claim,
             &system,
-            &witness,
-            &[],
+            ReplayWitness {
+                witness: &witness,
+                scheduler: &[],
+            },
             &limits,
             subject,
             cancel,
@@ -657,7 +659,7 @@ fn every_scheduler(
             claim_binding,
             None,
             subject,
-            &system,
+            system,
             cancel,
         );
     }
@@ -884,7 +886,16 @@ fn every_scheduler(
         Some(candidate.work_scope()),
     );
     finish_replay(
-        replayed, claim, system, &witness, &spelled, limits, subject, cancel,
+        replayed,
+        claim,
+        system,
+        ReplayWitness {
+            witness: &witness,
+            scheduler: &spelled,
+        },
+        limits,
+        subject,
+        cancel,
     )
 }
 
@@ -1075,8 +1086,10 @@ fn fair_randomized_refutation(
         ),
         claim,
         system,
-        &witness,
-        &spelled,
+        ReplayWitness {
+            witness: &witness,
+            scheduler: &spelled,
+        },
         limits,
         subject,
         cancel,

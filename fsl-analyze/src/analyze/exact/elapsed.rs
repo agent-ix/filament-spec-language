@@ -235,8 +235,10 @@ fn refute_symbolic(
         ),
         request.claim,
         request.system,
-        &witness,
-        &[],
+        ReplayWitness {
+            witness: &witness,
+            scheduler: &[],
+        },
         request.limits,
         request.subject,
         request.cancel,

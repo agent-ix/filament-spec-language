@@ -1636,8 +1636,10 @@ fn refute_window_subsystem(
         replayed,
         claim,
         system,
-        &witness,
-        &[],
+        ReplayWitness {
+            witness: &witness,
+            scheduler: &[],
+        },
         limits,
         subject,
         cancel,
@@ -5441,8 +5443,10 @@ fn replay_produced_witness(
         checker.replay_witness_with_work_scope(&item, &witness, limits, cancel, Some(work)),
         claim,
         system,
-        &witness,
-        &spelled_scheduler,
+        ReplayWitness {
+            witness: &witness,
+            scheduler: &spelled_scheduler,
+        },
         limits,
         subject,
         cancel,
@@ -5510,20 +5514,28 @@ fn refuted_output(
     )))
 }
 
+struct ReplayWitness<'a> {
+    witness: &'a ProbabilisticCounterexample,
+    scheduler: &'a [(
+        fsl_eval::simulation::StateKey,
+        fsl_eval::simulation::model::ScheduledIdentity,
+    )],
+}
+
 #[implements("FR-940-AC-61")]
 fn finish_replay(
     replayed: Result<ProbabilityWitnessReplay, ProbabilityWitnessError>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     system: &ModelSystem<'_>,
-    witness: &ProbabilisticCounterexample,
-    spelled_scheduler: &[(
-        fsl_eval::simulation::StateKey,
-        fsl_eval::simulation::model::ScheduledIdentity,
-    )],
+    evidence: ReplayWitness<'_>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     subject: SubjectLimits<'_>,
     cancel: &Cancel,
 ) -> EngineReport {
+    let ReplayWitness {
+        witness,
+        scheduler: spelled_scheduler,
+    } = evidence;
     match replayed {
         Ok(ProbabilityWitnessReplay::Reproduced(token)) => {
             let input = system.input();
@@ -6025,8 +6037,10 @@ fn replay_timed_paths(
         checker.replay_witness_with_work_scope(&item, &witness, limits, cancel, Some(work)),
         claim,
         system,
-        &witness,
-        &[],
+        ReplayWitness {
+            witness: &witness,
+            scheduler: &[],
+        },
         limits,
         subject,
         cancel,

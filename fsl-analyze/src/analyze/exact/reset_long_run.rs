@@ -289,8 +289,10 @@ pub(super) fn run(
             checker.replay_witness_with_work_scope(&item, &witness, &limits, cancel, Some(&work)),
             claim,
             &system,
-            &witness,
-            &[],
+            ReplayWitness {
+                witness: &witness,
+                scheduler: &[],
+            },
             &limits,
             subject,
             cancel,

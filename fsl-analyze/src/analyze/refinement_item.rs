@@ -95,14 +95,16 @@ pub(super) fn refinement_item<'a>(
             move |cancel| {
                 let retained = limits.engines.item_budget(limits.accounting, cancel);
                 run(
-                    refinement,
-                    package,
+                    RefinementTarget {
+                        refinement,
+                        package,
+                        claim: &output_claim,
+                    },
                     &concrete,
                     abstract_initial,
                     &form,
                     &retained,
                     cancel,
-                    &output_claim,
                 )
             },
         )
@@ -110,17 +112,26 @@ pub(super) fn refinement_item<'a>(
     )
 }
 
+struct RefinementTarget<'a> {
+    refinement: &'a dyn fsl_replay::RefinementRead,
+    package: &'a dyn fsl_replay::RefinementWorld,
+    claim: &'a OccurrenceKey,
+}
+
 /// FR-142/FR-143's run of `refinement` and FR-144's settlement of it.
 fn run(
-    refinement: &dyn fsl_replay::RefinementRead,
-    package: &dyn fsl_replay::RefinementWorld,
+    target: RefinementTarget<'_>,
     concrete: &ModelSimulationRequest<'_>,
     abstract_initial: AbstractInitial,
     form: &TemporalItem,
     retained: &Budget,
     cancel: &Cancel,
-    claim: &OccurrenceKey,
 ) -> EngineReport {
+    let RefinementTarget {
+        refinement,
+        package,
+        claim,
+    } = target;
     let checked = check_refinement(
         RefinementCheckRequest {
             refinement,
@@ -293,14 +304,16 @@ impl<'a> PackageRefinementSubject<'a> {
                     .engines
                     .item_budget(self.limits.accounting, cancel);
                 run(
-                    &self.refinement,
-                    self.input,
+                    RefinementTarget {
+                        refinement: &self.refinement,
+                        package: self.input,
+                        claim: &self.claim,
+                    },
                     &concrete,
                     AbstractInitial::from(self.form.abstract_initial.clone()),
                     &self.form,
                     &retained,
                     cancel,
-                    &self.claim,
                 )
             },
         )

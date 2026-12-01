@@ -20,6 +20,7 @@ use ix_trace_rs::implements;
 use super::{
     broken, build_refusal, check_subject, checked_report_in, document_failure, finish_replay,
     graph_failure, settled, EngineReport, ExactReport, ProductRefusal, ProductRequest, Refusal,
+    ReplayWitness,
 };
 
 #[implements(
@@ -143,8 +144,10 @@ pub(super) fn run(
                 Ok(replayed),
                 claim,
                 &system,
-                &witness,
-                &[],
+                ReplayWitness {
+                    witness: &witness,
+                    scheduler: &[],
+                },
                 &limits,
                 subject,
                 cancel,
