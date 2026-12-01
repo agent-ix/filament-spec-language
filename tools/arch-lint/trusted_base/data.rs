@@ -37,6 +37,9 @@ const CLASSES: Classes = Classes {
         ),
         ("outcome/counterexample.rs", "replay_task_product_trace"),
         ("outcome/counterexample.rs", "TaskProductTraceReplayRefusal"),
+        ("timed.rs", "clock_constraints"),
+        ("timed.rs", "follow_carries"),
+        ("timed.rs", "model_constants"),
     ],
     checker_crates: &["tools/fsl-probability-check"],
     settling_files: &[
@@ -545,11 +548,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
             "model_check/identity.rs",
             &["fsl-replay/src/model_check/identity.rs"],
         )],
-    ),
-    row(
-        "S-15",
-        Rule::SharedSemantics,
-        &[("timed.rs", &["fsl-replay/src/timed.rs"])],
     ),
     row(
         "P-6",
