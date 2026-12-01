@@ -980,6 +980,7 @@ fn a_fair_every_scheduler_refutation_replays_through_the_fairness_check() {
 /// in scheduler-row order with exact probabilities totaling one.
 #[trace("TC-364", "FR-413-AC-5")]
 #[trace("FSpec-TC-364", "FSpec-FR-413-AC-5")]
+#[trace("TC-471", "FR-120-AC-41")]
 #[test]
 fn a_fair_maximum_spells_randomized_scheduler_identity_alternatives() {
     let bool_type = prob_world::BOOLEAN.to_owned();
