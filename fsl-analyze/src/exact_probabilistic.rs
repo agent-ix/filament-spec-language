@@ -137,7 +137,7 @@ pub(crate) use digital::elapsed_region;
 pub(crate) use digital::model_constraints;
 pub(crate) use digital::symbolic_elapsed_claim;
 pub(crate) use digital::ELAPSED_REWARD;
-pub(crate) use digital::{is_window_claim, is_window_mean};
+pub(crate) use digital::{is_window_claim, is_window_mean, is_window_quantile};
 pub(crate) use fair::bottom_components;
 pub use fair::{
     decide_fair_bounded_event, decide_fair_expected_reward, decide_fair_long_run_mdp,

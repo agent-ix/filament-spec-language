@@ -831,6 +831,11 @@ pub(crate) fn is_window_mean(claim: &CheckedProbabilisticClaim) -> bool {
     window_form(claim).is_some_and(|form| form.mean)
 }
 
+/// Whether `claim` is an activation-conditioned quantile over a timed window.
+pub(crate) fn is_window_quantile(claim: &CheckedProbabilisticClaim) -> bool {
+    window_form(claim).is_some_and(|form| form.quantile)
+}
+
 /// The FR-196 monitor control of a window state.
 fn window_monitor(control: &WindowControl, remaining: u64) -> MonitorState {
     match control {

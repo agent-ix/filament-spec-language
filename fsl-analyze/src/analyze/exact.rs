@@ -2273,6 +2273,9 @@ fn run(
     ) {
         return run_timed(request, cancel, region, tamper, tamper_witness);
     }
+    if crate::exact_probabilistic::is_window_quantile(request.claim) {
+        return measure::run(request, cancel, tamper, tamper_witness);
+    }
     // FR-204 "Time-window measures": decided over the digital timed product
     // with the window clock, certified as `time-window-measure`.
     if crate::exact_probabilistic::is_window_claim(request.claim) {
