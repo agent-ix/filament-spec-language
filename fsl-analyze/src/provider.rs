@@ -1802,6 +1802,9 @@ fn read_contract(
         Err(ContractRefusal::Unsupported(form, reason)) => {
             found(ContractReport::Unsupported(form, reason))
         }
+        Err(ContractRefusal::CrossModelState(form, models)) => {
+            found(ContractReport::CrossModelState(form, models))
+        }
         Err(ContractRefusal::Admission) => EngineReport::Refused(Refusal::Failed(
             CatalogCode::new("invalid_runtime_input", "invalid-value"),
         )),

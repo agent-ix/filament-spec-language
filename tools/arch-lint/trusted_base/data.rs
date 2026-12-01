@@ -29,6 +29,7 @@ const CLASSES: Classes = Classes {
         "refinement/**",
         "model_check/refinement_replay.rs",
         "contract_check.rs",
+        "contract_check/**",
     ],
     checker_items: &[
         (

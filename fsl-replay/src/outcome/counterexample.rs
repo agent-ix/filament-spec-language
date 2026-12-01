@@ -42,6 +42,13 @@ pub enum CounterexampleWireError {
     /// The counterexample's member has no FR-286 spelling yet.
     #[error("the counterexample's {0} has no wire spelling")]
     Unspelled(&'static str),
+    /// A state lists the populations of a second model, which the record does
+    /// not carry (FSpec FR-485-AC-20).
+    #[error("the counterexample's state spans the models {models:?}")]
+    CrossModelState {
+        /// The context model's name, then the other model's.
+        models: Vec<String>,
+    },
 }
 
 /// The checked type and enum declarations used to spell probabilistic values.

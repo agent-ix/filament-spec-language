@@ -91,6 +91,10 @@ pub enum ContractOutcome {
 pub enum ContractRefusal {
     /// The form or an element it reads lies outside what the arm decides.
     Unsupported(ContractForm, ContractCheckUnsupported),
+    /// A state the counterexample records lists the populations of a second
+    /// model, which the record does not carry (FSpec FR-485-AC-20): the
+    /// context model's name, then the other model's.
+    CrossModelState(ContractForm, Vec<String>),
     /// The subject's model system does not admit.
     Admission,
     /// A broken invariant.
@@ -253,6 +257,15 @@ pub fn check_contract(
                     {
                         Some(reproduced) => {
                             let wire = target.wire(reproduced.counterexample());
+                            if let Err(fsl_replay::CounterexampleWireError::CrossModelState {
+                                models,
+                            }) = &wire
+                            {
+                                return Err(ContractRefusal::CrossModelState(
+                                    form,
+                                    models.clone(),
+                                ));
+                            }
                             ContractOutcome::Refuted(Box::new(reproduced), Box::new(wire))
                         }
                         None => ContractOutcome::ReplayParity,
@@ -486,6 +499,8 @@ pub(crate) enum ContractReport {
     Found(ContractOutcome),
     /// An arm `unsupported` outcome.
     Unsupported(ContractForm, ContractCheckUnsupported),
+    /// An arm `unsupported` outcome: a state spans two models.
+    CrossModelState(ContractForm, Vec<String>),
 }
 
 fn invalid_input() -> Refusal {
@@ -538,6 +553,9 @@ pub fn contract_item<'a>(
                 Err(ContractRefusal::Unsupported(form, reason)) => {
                     EngineReport::Contract(Box::new(ContractReport::Unsupported(form, reason)))
                 }
+                Err(ContractRefusal::CrossModelState(form, models)) => EngineReport::Contract(
+                    Box::new(ContractReport::CrossModelState(form, models)),
+                ),
                 Err(ContractRefusal::Admission) => EngineReport::Refused(Refusal::Failed(
                     CatalogCode::new("invalid_runtime_input", "invalid-value"),
                 )),
@@ -638,6 +656,9 @@ pub(crate) fn package_simulation_item<'a>(
                 Err(ContractRefusal::Unsupported(form, reason)) => {
                     EngineReport::Contract(Box::new(ContractReport::Unsupported(form, reason)))
                 }
+                Err(ContractRefusal::CrossModelState(form, models)) => EngineReport::Contract(
+                    Box::new(ContractReport::CrossModelState(form, models)),
+                ),
                 Err(ContractRefusal::Admission) => EngineReport::Refused(Refusal::Failed(
                     CatalogCode::new("invalid_runtime_input", "invalid-value"),
                 )),
@@ -672,6 +693,16 @@ pub(crate) fn settle(
                     index,
                     backend,
                     UnavailabilityCause::ContractCheck { form, reason },
+                ),
+                None,
+            );
+        }
+        ContractReport::CrossModelState(form, models) => {
+            return (
+                TerminalRecord::unsupported(
+                    index,
+                    backend,
+                    UnavailabilityCause::ContractCrossModelState { form, models },
                 ),
                 None,
             );

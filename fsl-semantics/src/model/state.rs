@@ -638,6 +638,17 @@ pub struct StatePopulation {
     pub symmetric: bool,
 }
 
+/// The populations and relationships of one selected model.
+#[derive(Clone, Debug)]
+pub struct StateModelMembers {
+    /// The model's name: its package identity.
+    pub name: String,
+    /// Its populations, in ascending declaration key.
+    pub populations: Vec<StatePopulation>,
+    /// Its relationships' declaration keys, in ascending order.
+    pub relationships: Vec<DeclarationKey>,
+}
+
 /// FR-106's re-derived model views and the checked type environment.
 #[derive(Debug)]
 pub struct StateModel {
@@ -1413,6 +1424,78 @@ impl StateModel {
         populations
     }
 
+    /// The populations and relationships of the selected model that declares
+    /// the object type `context` (FSpec FR-485 "State record"): populations in
+    /// ascending declaration key, then relationships in ascending declaration
+    /// key. The model's name is its package identity.
+    pub fn members_declaring(&self, context: &DeclarationKey) -> Option<StateModelMembers> {
+        let view = self.views.iter().find(|view| {
+            view.view.domain_package().records.iter().any(|record| {
+                matches!(record, DomainPackageRecord::ObjectType(object) if &object.key == context)
+            })
+        })?;
+        let mut populations = Vec::new();
+        let mut relationships = Vec::new();
+        for record in &view.view.domain_package().records {
+            match record {
+                DomainPackageRecord::Population(population) => populations.push(StatePopulation {
+                    key: population.key.clone(),
+                    member_types: population.member_types.clone(),
+                    symmetric: population.symmetric,
+                }),
+                DomainPackageRecord::Relationship(relationship) => {
+                    relationships.push(relationship.key.clone());
+                }
+                _ => {}
+            }
+        }
+        populations.sort_by(|left, right| left.key.cmp(&right.key));
+        relationships.sort();
+        Some(StateModelMembers {
+            name: view.view.domain_package().model_selection.identity.clone(),
+            populations,
+            relationships,
+        })
+    }
+
+    /// FSpec FR-485 "The context" of `simulation` ordinal 0: the first declared
+    /// member type of the first population, in population declaration order, of
+    /// the first selected model; with no population, the model's one root
+    /// object type.
+    pub fn initial_context(&self) -> Option<DeclarationKey> {
+        let view = self.views.first()?;
+        let records = &view.view.domain_package().records;
+        let mut populations: Vec<&DomainPackageRecord> = records
+            .iter()
+            .filter(|record| matches!(record, DomainPackageRecord::Population(_)))
+            .collect();
+        populations.sort_by(|left, right| left.key().cmp(right.key()));
+        if let Some(DomainPackageRecord::Population(first)) = populations.first() {
+            return first.member_types.first().cloned();
+        }
+        let mut objects = records.iter().filter_map(|record| match record {
+            DomainPackageRecord::ObjectType(object) => Some(object.key.clone()),
+            _ => None,
+        });
+        let root = objects.next()?;
+        objects.next().is_none().then_some(root)
+    }
+
+    /// The name of the selected model that declares the population or
+    /// relationship `key`.
+    pub fn model_name_declaring(&self, key: &DeclarationKey) -> Option<String> {
+        self.views
+            .iter()
+            .find(|view| {
+                view.view
+                    .domain_package()
+                    .records
+                    .iter()
+                    .any(|record| record.key() == key)
+            })
+            .map(|view| view.view.domain_package().model_selection.identity.clone())
+    }
+
     /// The effective identity of the declared type `key`.
     pub fn type_identity(&self, key: &DeclarationKey) -> Option<EffectiveId> {
         self.views
@@ -1494,6 +1577,22 @@ impl StateModel {
     /// The original operation member declared by `owner` under `name`.
     /// This borrows the retained normalized domain records; it creates no
     /// declaration, type identity or operation binding.
+    pub fn operation_by_key(
+        &self,
+        key: &DeclarationKey,
+    ) -> Option<&crate::model::domain_package::OperationMemberRecord> {
+        self.views
+            .iter()
+            .flat_map(|view| &view.view.domain_package().records)
+            .find_map(|record| match record {
+                DomainPackageRecord::OperationMember(operation) if &operation.key == key => {
+                    Some(operation)
+                }
+                _ => None,
+            })
+    }
+
+    /// The operation member declared under `owner` with the member `name`.
     pub fn operation_declaration(
         &self,
         owner: &DeclarationKey,

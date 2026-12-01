@@ -2539,6 +2539,60 @@ fn evaluate_arguments(
     Ok((evaluated, soft))
 }
 
+/// FSpec FR-485 "Counterexample": the abstract operation's arguments of the
+/// step row that maps `step`, in the abstract operation's parameter order,
+/// as the row's argument expressions take them at the concrete pre-state. A
+/// `_` argument is recorded and never quantified over: it takes the first
+/// value of its parameter's domain over the objects of the abstract
+/// pre-state. `None` when the row applies no abstract operation or an
+/// argument has no value.
+#[implements("FR-485-AC-21")]
+pub fn abstract_step_arguments(
+    refinement: &dyn RefinementRead,
+    (concrete_system, abstract_system): (&ModelSystem<'_>, &ModelSystem<'_>),
+    pre: &RefinementPosition,
+    step: &ConcreteStep<'_>,
+) -> Option<(DeclarationKey, Vec<Value>)> {
+    let transition = step.transition?;
+    let row = step_row(refinement, transition)?;
+    let StepTarget::Abstract { operation, .. } = row.target() else {
+        return None;
+    };
+    let resolved = concrete_system
+        .resolve_step(&pre.concrete, transition, step.post)
+        .ok()??;
+    let (arguments, _) =
+        evaluate_arguments(refinement, (concrete_system, abstract_system), pre, step, (row, &resolved))
+            .ok()?;
+    let arguments = arguments?;
+    let parameters = abstract_system.operation_parameter_types(operation)?;
+    let objects: Vec<ObjectReference> = pre
+        .abstract_states
+        .first()
+        .into_iter()
+        .flat_map(|state| state.populations.values().flatten())
+        .filter_map(|(key, object)| {
+            abstract_system
+                .object_reference(&object.type_identity, key)
+                .ok()
+        })
+        .collect();
+    let values = arguments
+        .supplied
+        .into_iter()
+        .zip(parameters)
+        .map(|(supplied, declared)| match supplied {
+            Some(value) => Some(value),
+            None => abstract_system
+                .domain_values(&declared, &objects)
+                .ok()?
+                .into_iter()
+                .next(),
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some((operation.clone(), values))
+}
+
 fn evaluate_node_arguments(
     refinement: &dyn RefinementRead,
     systems: (&ModelSystem<'_>, &ModelSystem<'_>),

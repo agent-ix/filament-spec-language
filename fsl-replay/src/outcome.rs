@@ -581,6 +581,9 @@ pub struct ItemCause {
     /// (FR-192).
     #[serde(skip_serializing_if = "Option::is_none")]
     refusal: Option<&'static str>,
+    /// A `cross-model-state` refusal's model names (FR-485-AC-20).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    models: Option<Vec<String>>,
     /// A `total-above-draw-range` cause's scaled total, as a decimal string
     /// (FR-189-AC-7).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -872,6 +875,7 @@ impl ItemCause {
             generator: None,
             sources: None,
             refusal: None,
+            models: None,
             total: None,
             bound: None,
             field: None,
@@ -1536,6 +1540,10 @@ impl OutcomeItem {
                     }
                     UnavailabilityCause::ContractCheck { reason, .. } => {
                         item.refusal = Some(reason.as_str());
+                    }
+                    UnavailabilityCause::ContractCrossModelState { models, .. } => {
+                        item.refusal = Some("cross-model-state");
+                        item.models = Some(models.clone());
                     }
                     UnavailabilityCause::ProtocolAnalysis(unsupported) => {
                         item.at = crate::protocol_analysis::node_text(&unsupported.node)

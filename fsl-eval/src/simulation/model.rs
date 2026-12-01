@@ -21,6 +21,11 @@ pub use clock_domain::ClockDomainRefusal;
 mod cells;
 mod constraint;
 mod contract;
+mod contract_state;
+pub use contract_state::{
+    population_name, respell_references, ContractStateError, ObjectShape, PopulationShape,
+    StateRecordShape,
+};
 mod contracts;
 mod domain;
 pub(crate) mod encode;
@@ -2611,32 +2616,6 @@ impl<'a> ModelSystem<'a> {
         cancel: &filament_exact::Cancel,
     ) -> Result<Vec<u8>, ModelKeyError> {
         encode::bounded::pending_bytes(scheduled, random, self.typing(), identity, budget, cancel)
-    }
-
-    /// FSpec FR-485 "Counterexample": the FR-181 typed `record` value of the
-    /// object `receiver` of `state`, named by its context's declaration
-    /// identity, its fields the object's fields. With no receiver the state
-    /// must hold exactly one object. `None` when no one object is named or it
-    /// has no canonical form.
-    pub fn contract_state_record(
-        &self,
-        state: &fsl_semantics::model::state::ModelState,
-        receiver: Option<&ObjectReference>,
-    ) -> Option<serde_json::Value> {
-        let mut objects = state.populations.values();
-        let object = match receiver {
-            Some(receiver) => objects.find_map(|keys| keys.get(receiver.object().as_str()))?,
-            None => {
-                let mut all = objects.flat_map(|keys| keys.values());
-                all.next().filter(|_| all.next().is_none())?
-            }
-        };
-        encode::canonical_json(&encode::object_enc(
-            &self.model,
-            object,
-            self.typing(),
-            &|_| None,
-        ))
     }
 
     /// The object a transition applies to, when it names one.

@@ -257,6 +257,7 @@ fn contract_counterexample_record(
         bound: false,
         executions: vec![ContractExecutionDocument {
             operation: Some(NodeId(anchor.clone())),
+            context_object: contract.context_object.clone(),
             pre_state: contract.pre_state.clone(),
             arguments: contract
                 .arguments
@@ -268,6 +269,7 @@ fn contract_counterexample_record(
                 .collect(),
             result: contract.result.clone(),
             post_state: contract.post_state.clone(),
+            abstract_arguments: None,
         }],
     }))
 }

@@ -26,6 +26,7 @@ mod clause_evaluation_root_only;
 mod compile_ieee_profile;
 mod compile_package_facade;
 mod compile_protocol_profile;
+mod contract_state_read;
 mod compile_text_literals;
 mod conditioned_product_key;
 mod declaration_only_unit;
