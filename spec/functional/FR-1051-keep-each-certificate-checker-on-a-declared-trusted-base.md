@@ -680,10 +680,19 @@ locked-run mapping of B-10 is on main (QSL-3494, FSL PR #4079); the simulation c
 removed (QSL-3551 for the source route, QSL-3625 for the package route). The corpus holds five seeds with a forged certificate (QSL-923, QSL-3324, QSL-3414, QSL-3444, QSL-3478) and one with only a reference and an analysis check (QSL-3445).
 AC-17 is NOT met for QSL-3445 and QSL-3468. QSL-3445 has no certificate to forge: the digital route declines its elapsed form (ADR-038) and the region route refutes it with a witness; the corpus holds only its reference value and an analysis check that it is not `proved`. QSL-3468 has no seed (the reason is recorded in QSL-3550). Of the 62 routes, 61 have a corpus entry; the AC-16 gate test stays ignored until the other 1 has one. R-29 (zone liveness) is covered by the strong-fairness certificate of FR-430-AC-4's `Blink` offered for its weakly fair twin (same product, same claim identity), rejected `WitnessFails` at component 0. R-37 (protocol components) has none: a certificate of a true neighbour over a different product is rejected `ShapeMismatch`, and no protocol fixture has two claims over one product that differ only by fairness (`tso_fairness`, `protocol_bounded_lasso` and `protocol_counted_steps` carry no claim with a `fair` member, and a protocol clause already carries scheduler fairness for each thread); it needs a decision either to author a protocol fixture with a nondeterministic choice in one thread, so that a claim-level `fair weak each` decides the claim, or to record the route as not forgeable.
 
-The agreement evidence (QSL-3502) is partly built: AC-27, AC-29, AC-30,
-AC-32 and AC-33 need no external tool. AC-28, AC-31, AC-34 and AC-35 are
-PLANNED: they wait for the pinned tools on a build host, and CI does not run
-the external criteria until a workflow job provides the tools.
+The agreement evidence (QSL-3502) is implemented: AC-27, AC-29, AC-30,
+AC-32 and AC-33 need no external tool; AC-28, AC-31, AC-34 and AC-35 run in a
+separate Cargo test target marked `test = false`, invoked by the explicit
+`make external-oracle` target. The candidate Titan host-job run used source
+commit `41ae8c7b4d837f211490da76a75d4a25b2c0db0d` from archive SHA-256
+`c7abdad645484418962e2aafebb0234f14c34858639e8047671bbe6a0549e49a`; it ran
+Storm 2.0.0 from OCI digest
+`sha256:99d5a50daba4b814f34667d7383a720c723cde71fe7d572022443ab7ffd67eaf` and
+TChecker source commit `fa36f8aa26bc642510d92b56def4b6220845a588` with
+`tck-reach` SHA-256
+`8c61124e1210582774c2c10c30e201e28c98896b6fb277251882833dfbb6cd4a`. The run
+record is on QSL-3502/SWM-666. The CI workflow remains unconfigured; the
+accepted verification route is the host job.
 
 ## Dependencies
 
