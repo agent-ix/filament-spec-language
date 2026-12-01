@@ -731,11 +731,11 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
     )
     .expect("the other unit reads back");
     assert_eq!(
-        ClauseIdentity::resolve_in(world.package(), read.admitted(), temporal_clause),
+        ClauseIdentity::resolve_in(world.package(), &read, temporal_clause),
         Ok(temporal_identity)
     );
     assert_eq!(
-        HyperIdentity::resolve_in(world.package(), read.admitted(), world.clause()),
+        HyperIdentity::resolve_in(world.package(), &read, world.clause()),
         Ok(hyper_identity)
     );
 }

@@ -290,3 +290,47 @@ fn since_and_triggered_stream_equal_the_batch_run() {
         }
     }
 }
+
+/// A stream restored from its state form after two positions reads the rest
+/// of the trace to the outcome the uninterrupted stream gives.
+#[test]
+#[trace("FR-820-AC-3", "TC-2320")]
+fn a_stream_restored_from_its_state_form_reads_on_as_the_original() {
+    for body in [
+        "eventually[0,2] holds(c.level = 2)",
+        "always (holds(c.level = 1) implies eventually holds(c.level = 2))",
+        "once[0,2] holds(c.level = 1)",
+        "holds(c.level = 0) since holds(c.level = 1)",
+    ] {
+        let fixture = fixture(INFINITE, "c: Counter", EACH, body);
+        for levels in sequences(4) {
+            let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+            let mut letters = Letters::new(&fixture, counters(&levels));
+            let mut whole = ClauseStream::open(&fixture.clause, &mut meter)
+                .expect("a position profile")
+                .expect("an unlimited meter");
+            let mut resumed = ClauseStream::open(&fixture.clause, &mut meter)
+                .expect("a position profile")
+                .expect("an unlimited meter");
+            for index in 0..4_u64 {
+                let at = TemporalPosition::new(index);
+                whole
+                    .push(&fixture.clause, &mut letters, at, &mut meter)
+                    .expect("an unlimited meter");
+                if index == 2 {
+                    let state = resumed.to_state().expect("a state form");
+                    resumed = ClauseStream::from_state(&fixture.clause, &state, &mut meter)
+                        .expect("the state form reads back");
+                }
+                resumed
+                    .push(&fixture.clause, &mut letters, at, &mut meter)
+                    .expect("an unlimited meter");
+            }
+            assert_eq!(
+                resumed.outcome(&mut meter),
+                whole.outcome(&mut meter),
+                "{body} over {levels:?}"
+            );
+        }
+    }
+}

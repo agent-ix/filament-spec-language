@@ -126,6 +126,47 @@ pub struct SourceRegion {
     end: u64,
 }
 
+/// A source region whose document labels remain borrowed from admitted input.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SourceRegionRef<'a> {
+    source: &'a RawSourceRef,
+    start: u64,
+    end: u64,
+}
+
+impl<'a> SourceRegionRef<'a> {
+    /// Borrow the region, refusing reversed offsets without copying labels.
+    #[implements("FR-107-AC-23")]
+    pub fn new(source: &'a RawSourceRef, start: u64, end: u64) -> Option<Self> {
+        (end >= start).then_some(Self { source, start, end })
+    }
+
+    /// The admitted document's original labels.
+    pub fn source(self) -> &'a RawSourceRef {
+        self.source
+    }
+
+    /// The inclusive start byte.
+    pub fn start(self) -> u64 {
+        self.start
+    }
+
+    /// The exclusive end byte.
+    pub fn end(self) -> u64 {
+        self.end
+    }
+
+    /// Copy the labels for existing callers that request an owned region.
+    #[implements("FR-001-AC-9")]
+    pub fn to_owned_region(self) -> SourceRegion {
+        SourceRegion {
+            source: self.source.clone(),
+            start: self.start,
+            end: self.end,
+        }
+    }
+}
+
 impl SourceRegion {
     /// The region `[start, end)` of `source`. Refuses `end < start`.
     pub fn new(source: RawSourceRef, start: u64, end: u64) -> Result<Self, InvalidProvenance> {

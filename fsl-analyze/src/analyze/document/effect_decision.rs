@@ -581,6 +581,19 @@ pub fn validate(
     read(bytes, &location(item, position, document, "")).map(|_| ())
 }
 
+/// `recommendation` (canonical JSON in the engine's spelling) as the document
+/// the counterexample writes: object identities in FSpec FR-181's lowercase
+/// hexadecimal, by the one shared writer.
+#[implements("FR-741-AC-7")]
+fn written_recommendation(recommendation: &[u8]) -> Result<Vec<u8>, super::AnalyzeDocumentError> {
+    let text =
+        std::str::from_utf8(recommendation).map_err(|_| super::AnalyzeDocumentError::Fault)?;
+    let written = fsl_replay::shared_wire::typed_value_wire(text)
+        .map_err(|_| super::AnalyzeDocumentError::Fault)?;
+    quire_canonical::to_vec(&written, quire_canonical::Limits::new(u64::MAX))
+        .map_err(|_| super::AnalyzeDocumentError::Fault)
+}
+
 impl SettledRun {
     /// Bind canonical receipts to actual occurrences in each item's native trace.
     /// Unsettled items without an eligible trace keep their original outcome.
@@ -639,7 +652,9 @@ impl SettledRun {
                     .recommendation_document()
                     .map_err(|_| super::AnalyzeDocumentError::Fault)?
                 {
-                    let count = occurrences.entry(record).or_default();
+                    let count = occurrences
+                        .entry(written_recommendation(&record)?)
+                        .or_default();
                     if counterexample
                         .lasso
                         .as_ref()

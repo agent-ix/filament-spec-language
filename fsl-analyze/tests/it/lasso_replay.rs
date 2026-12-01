@@ -35,6 +35,8 @@ use crate::counter::{
 use crate::liveness_support::{counter, fixture_in_mode, is_zero, Fixture};
 use crate::model_settle_support::{envelope_at, request};
 
+mod false_claim;
+
 const FORMULA: &str = "always eventually holds(c.value = 3)";
 
 fn is_three(value: i64) -> Option<bool> {

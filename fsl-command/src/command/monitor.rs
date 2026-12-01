@@ -581,7 +581,8 @@ fn read_routed(
     super::analyze::validate_items(Some(&items))?;
     let documents = super::analyze::read_documents(intake, &request.documents, Some(&items))?;
     let subject = super::analyze::read_subject(request.subject.take(), &documents)?;
-    let certification = super::analyze::read_certification(request.require_certified.take())?;
+    let certification =
+        super::analyze::read_certification_override(request.require_certified.take())?;
     Ok(Some(super::analyze::RoutedItems {
         certification,
         documents,

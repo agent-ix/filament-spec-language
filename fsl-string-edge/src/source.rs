@@ -3,9 +3,11 @@
 //! root's production Rust source (FR-064 "Inputs" and "Reusable consumer
 //! interface").
 use std::fs;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
-use ix_trace_rs::string_edge;
+use filament_walk::Children;
+use ix_trace_rs::{implements, string_edge};
 
 use crate::detector::has_cfg_test;
 use crate::error::{Error, Result};
@@ -79,8 +81,7 @@ pub(crate) fn load_root(
     roots: &[PathBuf],
 ) -> Result<Vec<(String, syn::File)>> {
     let mut relative_files = Vec::new();
-    let mut ancestors = vec![root.to_path_buf()];
-    walk(base, roots, root, root, &mut ancestors, &mut relative_files)?;
+    walk(base, roots, root, root, &mut relative_files)?;
     relative_files.sort();
     let mut parsed = Vec::with_capacity(relative_files.len());
     for relative in relative_files {
@@ -114,74 +115,169 @@ pub(crate) fn load_root(
 /// directory link the walk followed. `resolved_dir` is `dir` with its links
 /// resolved, as is every `ancestors` entry; a link that leaves `base` or
 /// leads back into an ancestor is an error, so the walk never follows a
-/// cycle. A filesystem-walk edge: converts directory-entry names into an
-/// include/exclude decision, not a family dispatch.
-#[string_edge]
+/// cycle. Each directory is read in full before its entries are walked, in
+/// the order the directory lists them.
+#[implements("FR-356-AC-10")]
 fn walk(
     base: &Path,
     roots: &[PathBuf],
     dir: &Path,
     resolved_dir: &Path,
-    ancestors: &mut Vec<PathBuf>,
     files: &mut Vec<String>,
 ) -> Result<()> {
-    let entries = fs::read_dir(dir).map_err(|source| Error::Read {
-        path: dir.to_path_buf(),
-        source,
-    })?;
-    for entry in entries {
-        let entry = entry.map_err(|source| Error::Read {
-            path: dir.to_path_buf(),
-            source,
-        })?;
-        let path = entry.path();
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        let metadata = fs::symlink_metadata(&path).map_err(|source| Error::Read {
-            path: path.clone(),
-            source,
-        })?;
-        let is_rust = path.extension().is_some_and(|extension| extension == "rs");
-        let (is_dir, resolved) = if metadata.is_symlink() {
-            match fs::canonicalize(&path) {
-                Ok(target) => {
-                    if !target.starts_with(base) {
-                        return Err(Error::LinkEscapesBase { path });
+    let mut sources = Sources {
+        base,
+        roots,
+        ancestors: Vec::new(),
+        files,
+    };
+    match filament_walk::walk(
+        &mut sources,
+        SourceDir::Dir {
+            dir: dir.to_path_buf(),
+            resolved_dir: resolved_dir.to_path_buf(),
+        },
+    ) {
+        ControlFlow::Continue(()) => Ok(()),
+        ControlFlow::Break(error) => Err(error),
+    }
+}
+
+/// One step of [`walk`]: read a directory, or continue its entries.
+enum SourceDir {
+    Dir {
+        dir: PathBuf,
+        resolved_dir: PathBuf,
+    },
+    Entries {
+        entries: std::vec::IntoIter<std::io::Result<fs::DirEntry>>,
+        dir: PathBuf,
+        resolved_dir: PathBuf,
+    },
+}
+
+struct Sources<'a> {
+    base: &'a Path,
+    roots: &'a [PathBuf],
+    /// The resolved directories open on the walk's current path.
+    ancestors: Vec<PathBuf>,
+    files: &'a mut Vec<String>,
+}
+
+impl Sources<'_> {
+    /// Walk `entries` of `dir` up to the next directory to descend. A
+    /// filesystem-walk edge: converts directory-entry names into an
+    /// include/exclude decision, not a family dispatch.
+    #[string_edge]
+    fn entries(
+        &mut self,
+        mut entries: std::vec::IntoIter<std::io::Result<fs::DirEntry>>,
+        dir: PathBuf,
+        resolved_dir: PathBuf,
+        children: &mut Children<'_, SourceDir>,
+    ) -> ControlFlow<Error> {
+        while let Some(entry) = entries.next() {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(source) => return ControlFlow::Break(Error::Read { path: dir, source }),
+            };
+            let path = entry.path();
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let metadata = match fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
+                Err(source) => return ControlFlow::Break(Error::Read { path, source }),
+            };
+            let is_rust = path.extension().is_some_and(|extension| extension == "rs");
+            let (is_dir, resolved) = if metadata.is_symlink() {
+                match fs::canonicalize(&path) {
+                    Ok(target) => {
+                        if !target.starts_with(self.base) {
+                            return ControlFlow::Break(Error::LinkEscapesBase { path });
+                        }
+                        // The target's source is already scanned under its own
+                        // root (or the target holds a selected root); following the link would report it twice.
+                        if self
+                            .roots
+                            .iter()
+                            .any(|root| target.starts_with(root) || root.starts_with(&target))
+                            && !self.ancestors.contains(&target)
+                        {
+                            return ControlFlow::Break(Error::LinkIntoRoot { path });
+                        }
+                        (target.is_dir(), Some(target))
                     }
-                    // The target's source is already scanned under its own
-                    // root (or the target holds a selected root); following the link would report it twice.
-                    if roots
-                        .iter()
-                        .any(|root| target.starts_with(root) || root.starts_with(&target))
-                        && !ancestors.contains(&target)
-                    {
-                        return Err(Error::LinkIntoRoot { path });
-                    }
-                    (target.is_dir(), Some(target))
+                    // A dangling link to a non-Rust name selects no source.
+                    Err(_) if !is_rust => continue,
+                    Err(source) => return ControlFlow::Break(Error::Read { path, source }),
                 }
-                // A dangling link to a non-Rust name selects no source.
-                Err(_) if !is_rust => continue,
-                Err(source) => return Err(Error::Read { path, source }),
+            } else {
+                (metadata.is_dir(), None)
+            };
+            if is_dir {
+                if name == "tests" {
+                    continue;
+                }
+                let resolved_child = resolved.unwrap_or_else(|| resolved_dir.join(&*name));
+                if self.ancestors.contains(&resolved_child) {
+                    return ControlFlow::Break(Error::LinkCycle { path });
+                }
+                children.push(SourceDir::Dir {
+                    dir: path,
+                    resolved_dir: resolved_child,
+                });
+                children.push(SourceDir::Entries {
+                    entries,
+                    dir,
+                    resolved_dir,
+                });
+                return ControlFlow::Continue(());
+            } else if is_rust {
+                self.files.push(relative_name(self.base, &path));
             }
-        } else {
-            (metadata.is_dir(), None)
-        };
-        if is_dir {
-            if name == "tests" {
-                continue;
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+impl filament_walk::Walk for Sources<'_> {
+    type Node = SourceDir;
+    /// Whether the node opened a directory.
+    type Frame = bool;
+    type Stop = Error;
+
+    fn enter(
+        &mut self,
+        node: SourceDir,
+        children: &mut Children<'_, SourceDir>,
+    ) -> ControlFlow<Error, bool> {
+        match node {
+            SourceDir::Dir { dir, resolved_dir } => {
+                let entries = match fs::read_dir(&dir) {
+                    Ok(entries) => entries.collect::<Vec<_>>(),
+                    Err(source) => return ControlFlow::Break(Error::Read { path: dir, source }),
+                };
+                self.ancestors.push(resolved_dir.clone());
+                self.entries(entries.into_iter(), dir, resolved_dir, children)?;
+                ControlFlow::Continue(true)
             }
-            let resolved_child = resolved.unwrap_or_else(|| resolved_dir.join(&*name));
-            if ancestors.contains(&resolved_child) {
-                return Err(Error::LinkCycle { path });
+            SourceDir::Entries {
+                entries,
+                dir,
+                resolved_dir,
+            } => {
+                self.entries(entries, dir, resolved_dir, children)?;
+                ControlFlow::Continue(false)
             }
-            ancestors.push(resolved_child.clone());
-            walk(base, roots, &path, &resolved_child, ancestors, files)?;
-            ancestors.pop();
-        } else if is_rust {
-            files.push(relative_name(base, &path));
         }
     }
-    Ok(())
+
+    fn exit(&mut self, opened: bool) -> ControlFlow<Error> {
+        if opened {
+            self.ancestors.pop();
+        }
+        ControlFlow::Continue(())
+    }
 }
 
 /// `path` (which lies under `base`) as a base-relative name with `/`
@@ -239,4 +335,49 @@ fn cfg_test_module_paths(files: &[(String, syn::File)]) -> Vec<PathBuf> {
 #[string_edge]
 fn is_module_root_stem(stem: &Path) -> bool {
     matches!(stem.to_str(), Some("mod" | "lib" | "main"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    /// FR-356-AC-10: a 2,000-level directory chain holding one `.rs` file,
+    /// with a dangling link beside it, is walked on a 64 KiB stack.
+    #[trace("TC-3246", "FR-356-AC-10")]
+    #[test]
+    fn a_2000_level_directory_chain_walks_on_a_64_kib_stack() {
+        let temp = tempfile::tempdir().expect("a temporary directory");
+        let base = fs::canonicalize(temp.path()).expect("the base resolves");
+        let mut leaf = base.clone();
+        let mut name = vec!["a"; 2_000];
+        for _ in 0..2_000 {
+            leaf.push("a");
+        }
+        fs::create_dir_all(&leaf).expect("create the directory chain");
+        fs::write(leaf.join("leaf.rs"), "").expect("write the leaf file");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(base.join("missing"), base.join("notes"))
+            .expect("link to nothing");
+        name.push("leaf.rs");
+        let walked = base.clone();
+        let found = std::thread::Builder::new()
+            .stack_size(64 * 1024)
+            .spawn(move || {
+                let mut files = Vec::new();
+                walk(
+                    &walked,
+                    std::slice::from_ref(&walked),
+                    &walked,
+                    &walked,
+                    &mut files,
+                )
+                .map(|()| files)
+                .map_err(|error| error.to_string())
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(found, Ok(vec![name.join("/")]));
+    }
 }

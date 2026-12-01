@@ -6,6 +6,7 @@ use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::protocol::{ProtocolClass, ProtocolFairness, ProtocolTransition};
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
@@ -268,6 +269,82 @@ pub struct ProtocolPathNode {
     pub candidate: std::sync::Arc<ProtocolCandidate>,
     /// Canonical identity of the destination candidate.
     pub candidate_key: Vec<u8>,
+}
+
+impl Drop for ProtocolPathNode {
+    /// A closure path is a chain of `previous` links, as long as the path.
+    /// Each link this node solely owns is unwrapped and emptied of its own
+    /// `previous` from a loop; a link another path still shares stops the
+    /// walk, since its other owner drops it later.
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        drop_previous_chain(self.previous.take(), |node| node.previous.take());
+    }
+}
+
+/// Drop the chain starting at `first` without recursion: `previous_of` takes
+/// the next link out of a node the walk uniquely owns.
+fn drop_previous_chain<N>(
+    first: Option<std::sync::Arc<N>>,
+    previous_of: impl Fn(&mut N) -> Option<std::sync::Arc<N>>,
+) {
+    let mut next = first;
+    while let Some(link) = next {
+        match std::sync::Arc::try_unwrap(link) {
+            Ok(mut node) => next = previous_of(&mut node),
+            Err(_shared) => break,
+        }
+    }
+}
+
+#[cfg(test)]
+mod deep_chain_tests {
+    use super::drop_previous_chain;
+    use ix_trace_rs::trace;
+    use std::sync::Arc;
+
+    /// The shape of a path node, without its protocol payload.
+    struct Link {
+        previous: Option<Arc<Link>>,
+    }
+
+    impl Drop for Link {
+        fn drop(&mut self) {
+            drop_previous_chain(self.previous.take(), |link| link.previous.take());
+        }
+    }
+
+    /// FR-356-AC-8: a 100,000-link chain drops on a 512 KiB stack, and a
+    /// link a second owner shares survives with its own chain.
+    #[trace("FR-356-AC-8")]
+    #[test]
+    fn a_deep_shared_predecessor_chain_drops_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut tail = None;
+                for _ in 0..100_000 {
+                    tail = Some(Arc::new(Link { previous: tail }));
+                }
+                let kept = tail
+                    .as_ref()
+                    .and_then(|link| link.previous.clone())
+                    .expect("two links");
+                drop(tail);
+                assert_eq!(Arc::strong_count(&kept), 1);
+                let mut depth = 0_u32;
+                let mut at = kept.previous.as_ref();
+                while let Some(link) = at {
+                    depth += 1;
+                    at = link.previous.as_ref();
+                }
+                assert_eq!(depth, 99_998);
+                drop(kept);
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the drop does not overflow the stack");
+    }
 }
 
 impl ProtocolPathRef {

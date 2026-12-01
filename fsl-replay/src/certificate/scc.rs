@@ -59,6 +59,7 @@ use filament_exact::Cancel;
 use fsl_eval::fairness::{
     is_live, Constraint, EdgeLabel, FairnessError, Graph, Identity, Obligation, Strength, Vertex,
 };
+use ix_trace_rs::implements;
 
 use crate::certificate::closure::{
     CertificateRejection, ClosureCertificate, ProductStateRef, TemporalCertificateCheck,
@@ -141,6 +142,28 @@ pub enum ComponentWitness<K = ProductStateRef> {
         /// The refinement's components, in topological order.
         sub: Vec<Component<K>>,
     },
+}
+
+/// Move the nested components of `witness` onto `out`.
+fn take_nested<K>(witness: &mut ComponentWitness<K>, out: &mut Vec<Component<K>>) {
+    if let ComponentWitness::UnfairVisibility { sub, .. }
+    | ComponentWitness::UnfairStrong { sub, .. } = witness
+    {
+        out.append(sub);
+    }
+}
+
+impl<K> Drop for ComponentWitness<K> {
+    /// Drops the nested components from a heap stack, so a refinement nested
+    /// deeply does not recurse (FR-356-AC-8).
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        let mut pending = Vec::new();
+        take_nested(self, &mut pending);
+        while let Some(mut component) = pending.pop() {
+            take_nested(&mut component.witness, &mut pending);
+        }
+    }
 }
 
 /// Why a [`ProductGraph`] refused a construction step: the checker's own

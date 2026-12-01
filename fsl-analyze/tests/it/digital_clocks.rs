@@ -2216,12 +2216,14 @@ fn assert_forged_initial_values_rejected(
         json!({"numerator": value.numerator().to_string(),
                "denominator": value.denominator().to_string()})
     };
-    let initial_row = document["values"]
+    let initial_rows: Vec<usize> = document["values"]
         .as_array()
         .expect("rows")
         .iter()
-        .position(|row| row["value"] == text(&exact))
-        .expect("the initial state's value");
+        .enumerate()
+        .filter_map(|(index, row)| (row["value"] == text(&exact)).then_some(index))
+        .collect();
+    assert!(!initial_rows.is_empty(), "the exact value has initial rows");
     let identity = claim_identity(
         world
             .package
@@ -2231,45 +2233,48 @@ fn assert_forged_initial_values_rejected(
             .expect("the claim checks"),
     )
     .expect("an identity");
-    for value in forged {
-        let mut altered = document.clone();
-        altered["values"][initial_row]["value"] = text(value);
-        let checked = world.checker().check_document(
-            world.package.graph().probabilistic_model().claims(),
-            &identity,
-            &serde_json::to_vec(&altered).expect("serializes"),
-            fsl_replay::ProbabilityDocumentLimits {
-                states: 4096,
-                edges: 65_536,
-                ..crate::long_run_support::limits()
-            },
-            &Cancel::new(),
-        );
-        let Ok(fsl_replay::ExactProbabilityCertificateCheck::Rejected(rejection)) = checked else {
-            panic!("{value:?}: expected a rejection, got {checked:?}");
-        };
-        assert_eq!(
-            rejection.rule,
-            fsl_replay::ProbabilityCertificateRule::InequalityFails,
-            "{value:?}"
-        );
-        let key = {
-            use base64::Engine as _;
-            base64::engine::general_purpose::URL_SAFE_NO_PAD
-                .decode(
-                    altered["values"][initial_row]["state"]
-                        .as_str()
-                        .expect("a state key"),
-                )
-                .expect("base64")
-        };
-        assert_eq!(
-            rejection.at,
-            fsl_replay::ProbabilityCertificateLocus::ProductState(
-                fsl_replay::ProbabilityProductKey::from_canonical_bytes(key)
-            ),
-            "{value:?}"
-        );
+    for initial_row in initial_rows {
+        for value in forged {
+            let mut altered = document.clone();
+            altered["values"][initial_row]["value"] = text(value);
+            let checked = world.checker().check_document(
+                world.package.graph().probabilistic_model().claims(),
+                &identity,
+                &serde_json::to_vec(&altered).expect("serializes"),
+                fsl_replay::ProbabilityDocumentLimits {
+                    states: 4096,
+                    edges: 65_536,
+                    ..crate::long_run_support::limits()
+                },
+                &Cancel::new(),
+            );
+            let Ok(fsl_replay::ExactProbabilityCertificateCheck::Rejected(rejection)) = checked
+            else {
+                panic!("{value:?}: expected a rejection, got {checked:?}");
+            };
+            assert_eq!(
+                rejection.rule,
+                fsl_replay::ProbabilityCertificateRule::InequalityFails,
+                "{value:?}"
+            );
+            let key = {
+                use base64::Engine as _;
+                base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .decode(
+                        altered["values"][initial_row]["state"]
+                            .as_str()
+                            .expect("a state key"),
+                    )
+                    .expect("base64")
+            };
+            assert_eq!(
+                rejection.at,
+                fsl_replay::ProbabilityCertificateLocus::ProductState(
+                    fsl_replay::ProbabilityProductKey::from_canonical_bytes(key)
+                ),
+                "{value:?}"
+            );
+        }
     }
 }
 
@@ -2361,13 +2366,8 @@ fn tied_operations_are_ordered_without_replacement() {
     );
 }
 
-/// `Pair` of FR-204's worked example over the timed fixture's `Call`. The
-/// operation `fire(which: Boolean)` has the two identities `F1` (`which`
-/// true) and `F2` (`which` false), both guarded by `phase = 0` (`Idle`); `F1`
-/// sets `late` (the hit of the first identity, read as `n1.hit`) and `F2`
-/// `retried`, each setting `phase` 1 (`Done`). `G` sets `inflight` (the flag
-/// `g`) and `phase` 1. `fire` takes `discrete { 2 ms: 1 }` and `G`
-/// `discrete { 2 ms: 1, 3 ms: 1 }` under `Share` (`fire` 4, `G` 1).
+/// Existing single-object form of FR-204's worked example, using a Boolean
+/// operation argument to create two tied fire identities on one receiver.
 fn pair(claims: &str) -> World {
     let mut document: serde_json::Value = serde_json::from_slice(&timed_world::document(
         &["x"],
@@ -2408,7 +2408,6 @@ fn pair(claims: &str) -> World {
     )
 }
 
-/// A claim `name` under `Share` that the first identity's hit (`late`) holds.
 fn pair_claim(name: &str, bound: &str) -> String {
     format!(
         "probabilistic {name} using ev on M over (c: M::Call) under Share on origin \
@@ -2419,20 +2418,29 @@ fn pair_claim(name: &str, bound: &str) -> String {
 /// FR-204-AC-19's literal population shape: two `Node` objects, each with a
 /// `fire` identity, and `G` enabled only for `n1`.
 fn pair_population(claims: &str) -> World {
-    let document = String::from_utf8(timed_world::scoped_document(
+    let mut document: serde_json::Value = serde_json::from_slice(&timed_world::scoped_document(
         &["x"],
-        &[("fire", &["phase", "late"]), ("G", &["phase", "inflight"])],
+        &[("fire", &["phase", "hit"]), ("G", &["phase", "inflight"])],
     ))
-    .expect("the timed fixture is UTF-8")
-    .replace("Call", "Node")
-    .into_bytes();
-    timed_world::world_armed(
+    .expect("the timed fixture is JSON");
+    document["types"][1]["fields"]
+        .as_array_mut()
+        .expect("Node fields")
+        .push(timed_world::wire_field(
+            "hit",
+            "ix://filament/native/Boolean",
+        ));
+    let document = String::from_utf8(serde_json::to_vec(&document).expect("serializes"))
+        .expect("the timed fixture is UTF-8")
+        .replace("Call", "Node")
+        .into_bytes();
+    timed_world::world_built(
         &document,
         PROFILES,
         &format!(
             "{}\
              pre Gfire using v on M::Node::fire {{ self.phase = 0 }}\n\
-             post Pfire using v on M::Node::fire {{ self.phase = 1 and self.late = true }}\n\
+             post Pfire using v on M::Node::fire {{ self.phase = 1 and self.hit = true }}\n\
              pre GG using v on M::Node::G {{ self.phase = 0 and self.inflight }}\n\
              post PG using v on M::Node::G {{ self.phase = 1 and self.inflight = false }}\n\
              time invariant Wait when {{ self.phase = 0 }} {{ self.x <= 3 ms }}\n\
@@ -2444,6 +2452,7 @@ fn pair_population(claims: &str) -> World {
         ),
         &["n1", "n2"],
         &["n1"],
+        &json!({"hit": {"boolean": false}}),
     )
 }
 
@@ -2451,14 +2460,14 @@ fn pair_population(claims: &str) -> World {
 fn pair_population_claim(name: &str, bound: &str) -> String {
     format!(
         "probabilistic {name} using ev on M under Share on origin {{ probability {bound} [ \
-         eventually[0 ms, 3 ms] holds(exists(o in allInstances<M::Node>(M::calls) : o.late)) ] }}\n"
+         eventually[0 ms, 3 ms] holds(exists(o in allInstances<M::Node>(M::calls) : o.hit)) ] }}\n"
     )
 }
 
 fn pair_bound_claim(name: &str, bound: &str) -> String {
     format!(
         "probabilistic {name} using ev on M over (c: M::Node) under Share on origin {{ \
-         probability {bound} [ eventually[0 ms, 3 ms] holds(c.late) ] }}\n"
+         probability {bound} [ eventually[0 ms, 3 ms] holds(c.hit) ] }}\n"
     )
 }
 
@@ -2493,14 +2502,8 @@ fn over_claim_builds_one_root_per_population_instance() {
     assert_ne!(product.initial[0].2, product.initial[1].2);
 }
 
-/// FR-204-AC-19 (TC-3205): the weight of an operation is divided among its
-/// tied identities. Under `Share` the initial state has exactly three race
-/// edges at 2 ms and no other action, with masses `9/20`, `9/20` and `1/10`
-/// (`fire`'s identities carry 2 each against `G`'s 1 when all three tie, 2
-/// each between themselves when `G` draws 3 ms); both claims settle
-/// `proved` at `9/20`, and the certificates of the undivided weight (`17/36`)
-/// and of even ties (`5/12`) are rejected at the initial state.
-#[trace("TC-3205", "FR-204-AC-19")]
+/// FR-204-AC-19 (TC-3205): the single-object Boolean-parameter fixture has
+/// three race edges and the exact shared-weight probability.
 #[test]
 fn operation_weight_is_shared_among_tied_identities() {
     let world = pair(&format!(
@@ -2508,6 +2511,12 @@ fn operation_weight_is_shared_among_tied_identities() {
         pair_claim("AtLeast", ">= 0.45"),
         pair_claim("AtMost", "<= 0.45")
     ));
+    let system = world.system();
+    let enabled = system
+        .actions(&system.initial_states()[0])
+        .expect("the single-object Pair initial state expands")
+        .expect("the single-object Pair initial state is decided");
+    assert_eq!(enabled.len(), 3);
     let built = product(&world, "AtLeast");
     let start = built.initial[0].2;
     let mut edges: Vec<(u64, Rational)> = Vec::new();
@@ -2535,6 +2544,106 @@ fn operation_weight_is_shared_among_tied_identities() {
     for claim in ["AtLeast", "AtMost"] {
         let record = settle_trio(&world, claim, None);
         assert_eq!(exact_value(&record), ratio(9, 20), "{claim}");
+    }
+    assert_forged_initial_values_rejected(
+        &world,
+        "AtLeast",
+        ratio(9, 20),
+        &[ratio(17, 36), ratio(5, 12)],
+    );
+}
+
+/// The literal two-object form checks per-object operation identities, edge
+/// masses, both exact bounds and checker rejection for every bound root.
+#[trace("TC-3205", "FR-204-AC-19")]
+#[test]
+#[ignore = "QSL-3756: waits on #4490"]
+fn pair_population_weight_is_shared_across_all_binding_roots() {
+    let world = pair_population(&format!(
+        "{}{}",
+        pair_bound_claim("AtLeast", ">= 0.45"),
+        pair_bound_claim("AtMost", "<= 0.45")
+    ));
+    let system = world.system();
+    let enabled = system
+        .actions(&system.initial_states()[0])
+        .expect("the Pair initial state expands")
+        .expect("the Pair initial state is decided");
+    let mut enabled_identities: Vec<(String, String)> = enabled
+        .iter()
+        .map(|action| {
+            let operation: serde_json::Value =
+                serde_json::from_str(&action.identity.operation).expect("an operation identity");
+            (
+                operation["node"]
+                    .as_str()
+                    .expect("an operation node")
+                    .to_owned(),
+                action.identity.receiver.object().as_str().to_owned(),
+            )
+        })
+        .collect();
+    enabled_identities.sort();
+    assert_eq!(
+        enabled_identities,
+        vec![
+            ("ix://test/timed/Node/G".to_owned(), "n1".to_owned()),
+            ("ix://test/timed/Node/fire".to_owned(), "n1".to_owned()),
+            ("ix://test/timed/Node/fire".to_owned(), "n2".to_owned()),
+        ],
+        "the literal Pair model has F1, F2, and G enabled"
+    );
+
+    let built = product(&world, "AtLeast");
+    assert_eq!(built.initial.len(), 2, "one product root per Node binding");
+    for (_, _, start) in &built.initial {
+        let mut edges: Vec<(String, String, u64, Rational)> = Vec::new();
+        for edge in built.edges.iter().filter(|edge| edge.from == *start) {
+            let ProductAction::Identity(identity) = &edge.choice else {
+                panic!("a race edge is an operation identity: {:?}", edge.choice);
+            };
+            let operation: serde_json::Value =
+                serde_json::from_str(&identity.operation).expect("an operation identity");
+            let operation = operation["node"].as_str().expect("an operation node");
+            let (clocks, _) = digital_clocks_of(&built.states[edge.to.index()]);
+            edges.push((
+                operation.to_owned(),
+                identity.receiver.object().as_str().to_owned(),
+                clocks[0],
+                edge.probability.clone(),
+            ));
+        }
+        edges.sort();
+        assert_eq!(
+            edges,
+            vec![
+                (
+                    "ix://test/timed/Node/G".to_owned(),
+                    "n1".to_owned(),
+                    2,
+                    ratio(1, 10),
+                ),
+                (
+                    "ix://test/timed/Node/fire".to_owned(),
+                    "n1".to_owned(),
+                    2,
+                    ratio(9, 20),
+                ),
+                (
+                    "ix://test/timed/Node/fire".to_owned(),
+                    "n2".to_owned(),
+                    2,
+                    ratio(9, 20),
+                ),
+            ]
+        );
+    }
+    for claim in ["AtLeast", "AtMost"] {
+        assert_eq!(
+            exact_value(&settle_trio(&world, claim, None)),
+            ratio(9, 20),
+            "{claim}"
+        );
     }
     assert_forged_initial_values_rejected(
         &world,

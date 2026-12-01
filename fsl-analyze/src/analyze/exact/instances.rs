@@ -30,6 +30,7 @@ use super::{
     "FR-875-AC-9",
     "FR-875-AC-10"
 )]
+#[implements("FR-204-AC-46")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -59,6 +60,26 @@ pub(super) fn run(
         Ok(system) => system,
         Err(failure) => return build_refusal(ProductRefusal::Admission(failure), subject),
     };
+    if matches!(
+        &claim.form,
+        fsl_semantics::check::ProbForm::LongRunFraction {
+            weight: Some(fsl_semantics::check::Weighting::Delay),
+            ..
+        }
+    ) {
+        return match super::on_each_instancing::on_each_has_instance(&system, claim, cancel) {
+            Ok(super::on_each_instancing::OnEachInstances::NoInitialState) => {
+                EngineReport::Exact(Box::new(ExactReport::NoInitialState))
+            }
+            Ok(super::on_each_instancing::OnEachInstances::NoInstance) => {
+                EngineReport::Exact(Box::new(ExactReport::NoInstance))
+            }
+            Ok(super::on_each_instancing::OnEachInstances::Some) => {
+                super::reset_long_run::unavailable(subject)
+            }
+            Err(error) => failure(error, &limits, subject),
+        };
+    }
     let checker = match checker {
         Some(Ok(checker)) => checker,
         Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
@@ -128,23 +149,42 @@ pub(super) fn run(
                 subject,
             )
         }
-        OnEachOutcome::Undefined { evidence } => finish_undefined(
-            &checker, &system, claim, &evidence, &limits, cancel, subject, &work,
-        ),
+        OnEachOutcome::Undefined { evidence } => finish_undefined(UndefinedWitnessContext {
+            checker: &checker,
+            system: &system,
+            claim,
+            witness: &evidence,
+            limits: &limits,
+            cancel,
+            subject,
+            work: &work,
+        }),
     }
 }
 
+struct UndefinedWitnessContext<'context, 'subject> {
+    checker: &'context ProbabilityCheckSubject<'subject>,
+    system: &'context ModelSystem<'subject>,
+    claim: &'context fsl_semantics::check::CheckedProbabilisticClaim,
+    witness: &'context ProbabilityUndefinedWitness,
+    limits: &'context crate::exact_probabilistic::ExactProbLimits,
+    cancel: &'context Cancel,
+    subject: SubjectLimits<'subject>,
+    work: &'context filament_exact::WorkScope,
+}
+
 #[implements("FR-875-AC-9", "FR-875-AC-10")]
-fn finish_undefined(
-    checker: &ProbabilityCheckSubject<'_>,
-    system: &ModelSystem<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
-    witness: &ProbabilityUndefinedWitness,
-    limits: &crate::exact_probabilistic::ExactProbLimits,
-    cancel: &Cancel,
-    subject: SubjectLimits<'_>,
-    work: &filament_exact::WorkScope,
-) -> EngineReport {
+fn finish_undefined(context: UndefinedWitnessContext<'_, '_>) -> EngineReport {
+    let UndefinedWitnessContext {
+        checker,
+        system,
+        claim,
+        witness,
+        limits,
+        cancel,
+        subject,
+        work,
+    } = context;
     let replayed = checker.replay_undefined_with_work_scope(
         &witness.path.item,
         witness,
@@ -197,7 +237,7 @@ fn finish_undefined(
         Ok(fsl_replay::ProbabilityWitnessReplay::Parity) => {
             EngineReport::Exact(Box::new(ExactReport::ReplayParity))
         }
-        Err(error) => super::undefined::failure(error, subject, limits),
+        Err(error) => super::undefined::failure(error, subject, limits, None),
     }
 }
 

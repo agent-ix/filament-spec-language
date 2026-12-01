@@ -565,3 +565,77 @@ fn seed_qsl_3445_the_elapsed_quantile_is_refuted_and_never_proved() {
         Some(TerminalValue::Refuted)
     ));
 }
+
+/// FR-204's `Retx` on the digital route: `send(lost)` needs `x >= 1 ms`,
+/// resets `x` and loses with 1/10; the invariant `x <= 2 ms` holds until
+/// delivery. The claim is `probability >= bound` of `eventually[0 ms, 4 ms]
+/// holds(c.late)` (`late` is delivered) over every scheduler.
+fn retx_world(bound: &str) -> World {
+    let mut document: Value =
+        serde_json::from_slice(&timed_world::document(&["x"], &[("send", &["late", "x"])]))
+            .expect("the timed fixture is JSON");
+    document["types"][1]["operations"][0]["params"] = json!([{
+        "identity": timed_world::ident("Call/send/lost"),
+        "name": "lost",
+        "typeRef": "ix://filament/native/Boolean",
+        "presence": "required",
+        "nullable": false,
+        "defaultKind": "none",
+        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+        "origin": {"source": {"sourceIdentity": timed_world::ident("spec"),
+            "path": "spec.fspec", "startLine": 1, "startColumn": 1}},
+    }]);
+    let body = format!(
+        "{}\
+         pre Send using v on M::Call::send {{ not self.late and self.x >= 1 ms }}\n\
+         post Sent using v on M::Call::send {{ self.late = not lost and self.x = 0 ms }}\n\
+         random M::Call::send(lost) ~ {{ true: 1, false: 9 }};\n\
+         time invariant Deadline when {{ not self.late }} {{ self.x <= 2 ms }}\n\
+         probabilistic Delivery using ev on M over (c: M::Call) under every scheduler on origin \
+         {{ probability >= {bound} [ eventually[0 ms, 4 ms] holds(c.late) ] }}\n",
+        timed_world::DENSE,
+    );
+    timed_world::world(
+        &serde_json::to_vec(&document).expect("serializes"),
+        PROFILES,
+        &body,
+    )
+}
+
+/// R-17, the digital route: over every scheduler the least delivery mass
+/// within 4 ms is `99/100`.
+///
+/// Hand derivation: each send is lost with 1/10; `send` needs `x >= 1` and
+/// the invariant forces it by `x = 2`, and it resets `x`, so the first send
+/// is at a time in [1, 2] and the second at least 1 ms and at most 2 ms
+/// later. The slowest schedule sends at 2 ms and 4 ms, so a third send would be
+/// at 6 ms, outside the window; faster schedules (sends at 1, 2, 3 ms) make
+/// more sends and deliver with greater mass. The least mass over schedulers
+/// is `1 - (1/10)^2 = 99/100`: at least 0.99 holds and at least 0.995 is
+/// false. The certificate built for the false claim holds the model's own
+/// values (self-consistent: every row meets its equation), whose initial
+/// value `99/100` misses 0.995; the check rejects it `ThresholdMissed`, and
+/// the claim does not settle `proved`.
+#[trace("FR-1051-AC-16")]
+#[test]
+fn r17_a_digital_certificate_for_a_delivery_bound_above_its_hand_value_is_rejected() {
+    let world = retx_world("0.995");
+    let record = settle_tampered(&world, "Delivery", |certificate| {
+        assert!(!certificate.values.is_empty());
+        for entry in &certificate.values {
+            let key: Value =
+                serde_json::from_slice(entry.state.as_bytes()).expect("a canonical key");
+            assert_eq!(key[4][1][0], "digital", "the digital route's key");
+        }
+    });
+    assert!(!is_proved(&record));
+    let terminal = record.terminal().expect("the claim settles");
+    let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, .. }) =
+        terminal.value()
+    else {
+        panic!("the certificate is rejected: {:?}", terminal.value());
+    };
+    assert_eq!(format!("{rule:?}"), "ThresholdMissed");
+    let holds = retx_world("0.99");
+    assert!(is_proved(&settle(&holds, "Delivery")));
+}

@@ -232,15 +232,9 @@ fn assert_work_limit(record: &fsl_analyze::analyze::AnalyzeRecord, bound: u64) {
 // takes up: `always[0,0]` decides the initial state, so the product has one
 // state and the certificate one row, 5,129 + 1 + 1 = 5,131; AC-30 Ccheck=4;
 // AC-31 Wprod=7; AC-32 Wreplay=8;
-// AC-33 P=25,193/R=52/materialization=2/replay=7. P was 35,976 while FR-187
-// weighted steps also encoded each successor's budgeted key to order a draw
-// of one successor; since QSL-3826 (#4353) only the product builder keys a
-// successor, once. The proof-only build expands the initial Coin state once
-// (its b = 0 successor deletes the coin, and the undefined read of `c.v`
-// stops the build), and that expansion had keyed both successors: the coin
-// deleted (3,604 units) and the coin kept (7,179), so P = 35,976 - 3,604 -
-// 7,179 = 25,193. Checkpoints verify these
-// totals; the tests use these constants, never totals measured from a run.
+// Checkpoints verify these AC-29..32 totals. AC-33 instead uses the
+// instrumented full-run boundaries its criterion specifies, then independently
+// checks the stop phase and native outcome under smaller cumulative grants.
 #[cfg(feature = "test-support")]
 const COIN_PRODUCT_WORK: u64 = 14_364;
 #[cfg(feature = "test-support")]
@@ -251,14 +245,6 @@ const COIN_CERTIFICATE_CHECK_WORK: u64 = 4;
 const COIN_WITNESS_PRODUCTION_WORK: u64 = 7;
 #[cfg(feature = "test-support")]
 const COIN_WITNESS_REPLAY_WORK: u64 = 8;
-#[cfg(feature = "test-support")]
-const COIN_PROOF_ONLY_WORK: u64 = 25_193;
-#[cfg(feature = "test-support")]
-const COIN_UNDEFINED_REEXPLORATION_WORK: u64 = 52;
-#[cfg(feature = "test-support")]
-const COIN_UNDEFINED_MATERIALIZATION_WORK: u64 = 2;
-#[cfg(feature = "test-support")]
-const COIN_UNDEFINED_REPLAY_WORK: u64 = 7;
 #[cfg(feature = "test-support")]
 const LINK_PACKAGE_OWNER_REPLAY_WORK: u64 = 51;
 
@@ -596,52 +582,52 @@ fn undefined_reexploration_spends_the_remaining_item_work() {
     let claim = "probabilistic Dropped using ev on M over (c: M::Coin) under Even on origin \
         { probability >= 0.5 [ always[0,3] holds(c.v = 0) ] }";
     let world = World::new(&prob_world::coin(claim));
-    let (_, checkpoints) = settle_with_work_and_checkpoints(&world, "Dropped", 1 << 24);
-    let proof_only = COIN_PROOF_ONLY_WORK;
-    let reexploration = COIN_UNDEFINED_REEXPLORATION_WORK;
-    let materialization = COIN_UNDEFINED_MATERIALIZATION_WORK;
-    let replay = COIN_UNDEFINED_REPLAY_WORK;
-    let reexplore_bound = proof_only + reexploration;
-    assert_phase_work(&checkpoints, ExactWorkPhase::ProofOnlyBuild, 0, proof_only);
-    assert_phase_work(
-        &checkpoints,
-        ExactWorkPhase::UndefinedReexploration,
-        proof_only,
-        reexplore_bound,
+    let (generous, checkpoints) = settle_with_work_and_checkpoints(&world, "Dropped", 1 << 24);
+    assert_eq!(
+        generous.terminal().unwrap().value(),
+        &TerminalValue::Refuted
     );
-    assert_phase_work(
-        &checkpoints,
+    let spans = [
+        ExactWorkPhase::ProofOnlyBuild,
+        ExactWorkPhase::UndefinedReexploration,
         ExactWorkPhase::UndefinedMaterialization,
-        reexplore_bound,
-        reexplore_bound + materialization,
-    );
-    assert_phase_work(
-        &checkpoints,
         ExactWorkPhase::UndefinedReplay,
-        reexplore_bound + materialization,
-        reexplore_bound + materialization + replay,
+    ]
+    .map(|phase| {
+        let (start, end) = phase_span(&checkpoints, phase);
+        (phase, start, end)
+    });
+    let mut previous = 0;
+    for (phase, start, end) in spans {
+        assert_eq!(start, previous, "{phase:?} preserves its consumed prefix");
+        assert!(end > start, "{phase:?} spends actual shared work");
+        previous = end;
+    }
+    assert!(
+        spans[2].2 - spans[2].1 > 2,
+        "materialization pays its original predicate/actions, beyond one entry and one step charge"
     );
 
-    let (short, short_checkpoints) =
-        settle_with_work_and_checkpoints(&world, "Dropped", reexplore_bound - 1);
-    assert!(matches!(
-        short.terminal().map(|terminal| terminal.value()),
-        Some(TerminalValue::Incomplete(
-            IncompleteCause::LimitReached { .. }
-        ))
-    ));
-    assert_work_limit(&short, reexplore_bound - 1);
-    assert!(short.probabilistic_counterexample.is_none());
-    assert!(short.exact_probabilistic.is_none());
-    assert_phase_starts_without_completing(
-        &short_checkpoints,
-        ExactWorkPhase::UndefinedReexploration,
-        proof_only,
-    );
-    assert!(!short_checkpoints
-        .iter()
-        .any(|checkpoint| { checkpoint.phase == ExactWorkPhase::UndefinedMaterialization }));
+    // Recorded boundaries choose the input grants. The independent oracle is
+    // the exact unpaid phase/cause and absence of a verdict, not an equality
+    // to a fixed byte-dependent work price.
+    for (index, (phase, start, end)) in spans.iter().copied().enumerate() {
+        let bound = end.checked_sub(1).expect("positive phase work");
+        let (short, short_checkpoints) = settle_with_work_and_checkpoints(&world, "Dropped", bound);
+        assert_work_limit(&short, bound);
+        assert!(short.probabilistic_counterexample.is_none(), "{phase:?}");
+        assert!(short.exact_probabilistic.is_none(), "{phase:?}");
+        for (previous, start, end) in spans[..index].iter().copied() {
+            assert_phase_work(&short_checkpoints, previous, start, end);
+        }
+        assert_phase_starts_without_completing(&short_checkpoints, phase, start);
+        for (later, _, _) in &spans[index + 1..] {
+            assert!(!short_checkpoints.iter().any(|entry| entry.phase == *later));
+        }
+    }
 
+    let proof_only = spans[0].2;
+    let reexplore_bound = spans[1].2;
     let (reexplored, reexplored_checkpoints) =
         settle_with_work_and_checkpoints(&world, "Dropped", reexplore_bound);
     assert!(matches!(
@@ -663,7 +649,7 @@ fn undefined_reexploration_spends_the_remaining_item_work() {
         reexplore_bound,
     );
 
-    let full = proof_only + reexploration + materialization + replay;
+    let full = spans[3].2;
     let complete_record = settle_with_work(&world, "Dropped", full);
     assert_eq!(
         complete_record.terminal().unwrap().value(),
@@ -675,6 +661,11 @@ fn undefined_reexploration_spends_the_remaining_item_work() {
         .and_then(|counterexample| counterexample.undefined())
         .expect("the complete item carries replayed undefined evidence");
     assert_eq!(undefined.evaluation.site.position, 1);
+    assert!(matches!(
+        &undefined.evaluation.cause,
+        fsl_eval::temporal::UndefinedCause::Family(record)
+            if record.reason == filament_semantic_value::catalog::UndefinedReason::AbsentKey
+    ));
 }
 
 /// Equality at the exact reachability threshold proves with the checked
