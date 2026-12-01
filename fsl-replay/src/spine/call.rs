@@ -943,6 +943,7 @@ pub fn run_with_profile_catalog_and_integer_division(
     clippy::too_many_arguments,
     reason = "the run inputs and optional request-owned catalog are explicit"
 )]
+#[implements("FR-640-AC-2")]
 fn run_with_optional_profile_catalog(
     source: SourceIdentity,
     package_name: String,
@@ -987,6 +988,7 @@ fn run_with_optional_profile_catalog(
     clippy::too_many_arguments,
     reason = "run's signature (FR-100) plus the one read of the compile's units"
 )]
+#[implements("FR-640-AC-2")]
 pub(crate) fn run_reading<T>(
     source: SourceIdentity,
     package_name: String,
@@ -1039,7 +1041,7 @@ pub(crate) enum CallEmissionPolicy {
     clippy::too_many_arguments,
     reason = "run's explicit source, package, evaluation, backend, catalog and law inputs"
 )]
-#[ix_trace_rs::implements("NFR-141-AC-10")]
+#[implements("NFR-141-AC-10", "FR-621-AC-31")]
 pub(crate) fn run_reading_with_integer_division<T>(
     source: SourceIdentity,
     package_name: String,
@@ -1168,6 +1170,7 @@ pub(crate) struct CallSources<'a> {
 /// package, emitted package and admitted model set.
 #[allow(clippy::too_many_arguments)]
 #[ix_trace_rs::string_edge]
+#[implements("FR-621-AC-31")]
 pub(crate) fn run_compiled(
     checked: &super::CheckedUnit,
     models: &super::AdmittedModels,

@@ -1161,6 +1161,7 @@ pub(super) fn engines_with(providers: Vec<Engine>, options: &ProviderOptions) ->
     Ok(engines)
 }
 
+#[implements("FR-621-AC-31")]
 fn run_input(
     intake: &mut super::Intake<'_>,
     input: AnalyzeInput,

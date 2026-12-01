@@ -4325,6 +4325,7 @@ enum SourceClockSelections {
     clippy::too_many_arguments,
     reason = "mirrors the existing wide signature; a parameter struct is a separate refactor"
 )]
+#[implements("FR-621-AC-31", "FR-640-AC-3")]
 fn check_sources<T>(
     request: &wire::CompileRequest,
     intake: &mut Intake<'_>,

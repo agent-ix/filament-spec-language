@@ -23,6 +23,7 @@ use fsl_package::{
     ClockSelectionDeclaration, ClockSelectionRefusal, EmitRefusal, TemporalClockSelection,
 };
 use fsl_semantics::check::TemporalProfile;
+use ix_trace_rs::implements;
 
 use super::{region, CheckedUnit, CompileRefusal, ParsedUnitSource};
 
@@ -175,6 +176,7 @@ impl RequestClocks {
     /// at the declaration's clock argument or finite hyper domain binder. A
     /// member is unused when no declaration of the program or of any library
     /// unit it compiles with (FR-099) takes its configuration from `clocks`.
+    #[implements("FR-640-AC-3")]
     pub fn package_selections(
         &self,
         checked: &CheckedUnit,
@@ -186,6 +188,7 @@ impl RequestClocks {
     /// The available selections for FR-621 item settlement. An absent
     /// configured selection is deferred to the item or artifact that needs
     /// it; supplied configurations retain the ordinary validation.
+    #[implements("FR-621-AC-31")]
     pub fn available_package_selections(
         &self,
         checked: &CheckedUnit,
@@ -194,6 +197,7 @@ impl RequestClocks {
         self.package_selections_with(checked, parsed, MissingSelections::Defer)
     }
 
+    #[implements("FR-621-AC-31", "FR-640-AC-3")]
     fn package_selections_with(
         &self,
         checked: &CheckedUnit,
@@ -302,6 +306,7 @@ impl RequestClocks {
     /// its declarations read the same `clocks` members as the program's.
     /// Whether a member is unused is decided over the whole request, by
     /// [`Self::package_selections`].
+    #[implements("FR-640-AC-9")]
     pub(crate) fn library_selections(
         &self,
         package: &pkg::CheckedPackage,
@@ -312,6 +317,7 @@ impl RequestClocks {
 
     /// The selections of `package`'s own declarations, recording in `used`
     /// each clock name a member served.
+    #[implements("FR-621-AC-31", "FR-640-AC-3")]
     fn selections(
         &self,
         package: &pkg::CheckedPackage,
