@@ -22,7 +22,9 @@ use fsl_semantics::library::bundle::{
     Definition, DefinitionCatalog, DefinitionRole, PackageLimits, ReaderAuthority,
 };
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::model::intake::{package_input, PackageInput};
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics::model::domain_package::DomainPackageRecord;
+use fsl_semantics::model::intake::{admit, package_input, read_records, PackageInput};
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -1472,60 +1474,6 @@ const UNPRODUCED: &[Unproduced] = &[
         },
     },
     Unproduced {
-        id: "model/namespace",
-        keys: &["QSL-3053"],
-        probe: Probe {
-            source: "",
-            detect: Detect::Form("model/namespace"),
-            expect: Expect::Unprobed,
-        },
-    },
-    Unproduced {
-        id: "model/systems_allocation",
-        keys: &["QSL-3053"],
-        probe: Probe {
-            source: "",
-            detect: Detect::Form("model/systems_allocation"),
-            expect: Expect::Unprobed,
-        },
-    },
-    Unproduced {
-        id: "model/systems_connection",
-        keys: &["QSL-3053"],
-        probe: Probe {
-            source: "",
-            detect: Detect::Form("model/systems_connection"),
-            expect: Expect::Unprobed,
-        },
-    },
-    Unproduced {
-        id: "model/systems_part",
-        keys: &["QSL-3053"],
-        probe: Probe {
-            source: "",
-            detect: Detect::Form("model/systems_part"),
-            expect: Expect::Unprobed,
-        },
-    },
-    Unproduced {
-        id: "model/systems_port",
-        keys: &["QSL-3053"],
-        probe: Probe {
-            source: "",
-            detect: Detect::Form("model/systems_port"),
-            expect: Expect::Unprobed,
-        },
-    },
-    Unproduced {
-        id: "model/value_type",
-        keys: &["QSL-3053"],
-        probe: Probe {
-            source: "",
-            detect: Detect::Form("model/value_type"),
-            expect: Expect::Unprobed,
-        },
-    },
-    Unproduced {
         id: "composite_type/alias",
         keys: &["QSL-3054"],
         probe: Probe {
@@ -1613,7 +1561,69 @@ fn produced() -> BTreeSet<String> {
     compiled_cases()
         .iter()
         .flat_map(|(_, package)| emitted_items(package))
+        .chain(model_unit_produced_forms().iter().cloned())
         .collect()
+}
+
+/// Forms emitted by the FR-710 public model-unit source route and admitted by
+/// the strict domain-package reader.
+fn model_unit_produced_forms() -> &'static BTreeSet<String> {
+    static FORMS: std::sync::OnceLock<BTreeSet<String>> = std::sync::OnceLock::new();
+    FORMS.get_or_init(|| {
+        let source = include_str!("../../cases/catalog-source/model-forms-domain.native");
+        let packages = package_input([source.as_bytes()]).expect("the model unit compiles");
+        let (_, document) = admit(
+            "catalog/model-forms",
+            &packages,
+            ModelNormalizationLimits::default().intake,
+        )
+        .expect("FR-154 admits the compiled model unit");
+        let records = read_records("catalog/model-forms", &document)
+            .expect("the strict reader admits each compiled model form");
+        let mut forms = BTreeSet::new();
+        for record in records {
+            match record {
+                DomainPackageRecord::Namespace(_) => {
+                    forms.insert("model/namespace".to_owned());
+                }
+                DomainPackageRecord::Component(_) => {
+                    forms.insert("model/systems_part".to_owned());
+                }
+                DomainPackageRecord::Endpoint(_) => {
+                    forms.insert("model/systems_port".to_owned());
+                }
+                DomainPackageRecord::Relationship(record) if record.declared_at.is_none() => {
+                    forms.insert("model/systems_connection".to_owned());
+                }
+                DomainPackageRecord::Allocation(_) => {
+                    forms.insert("model/systems_allocation".to_owned());
+                }
+                DomainPackageRecord::ScalarType(_) => {
+                    forms.insert("model/value_type".to_owned());
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(
+            forms,
+            BTreeSet::from([
+                "model/namespace".to_owned(),
+                "model/systems_allocation".to_owned(),
+                "model/systems_connection".to_owned(),
+                "model/systems_part".to_owned(),
+                "model/systems_port".to_owned(),
+                "model/value_type".to_owned(),
+            ]),
+            "the FR-710 model-unit source produces all six mapped forms",
+        );
+        forms
+    })
+}
+
+#[test]
+#[trace("FR-350-AC-24", "FR-710-AC-3", "FR-710-AC-11")]
+fn model_unit_forms_are_emitted_from_source_and_strictly_admitted() {
+    assert_eq!(model_unit_produced_forms().len(), 6);
 }
 
 /// Every item the unproduced list accounts for: each catalog operation
