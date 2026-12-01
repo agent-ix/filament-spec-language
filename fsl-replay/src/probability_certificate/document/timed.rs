@@ -9046,7 +9046,7 @@ mod window_walk_capacity_tests {
     /// The walk's own capacity, `WINDOW_CLOCKS` live clocks with distinct
     /// fractions, is represented; one clock more is refused (the caller
     /// returns `Unsupported`), whatever the producer's `max_clocks` admitted.
-    #[trace("FR-922-AC-10")]
+    #[trace("TC-2491", "FR-922-AC-10")]
     #[test]
     fn a_state_with_more_live_clocks_than_the_window_walk_holds_is_refused() {
         let ticks = window_subdivisions();
