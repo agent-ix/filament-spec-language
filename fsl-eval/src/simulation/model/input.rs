@@ -226,6 +226,11 @@ pub struct ModelCheckInput<'a> {
     /// emission, which a root lookup borrows; `None` where the run holds no
     /// such read.
     pub source_read: Option<fsl_package::SourceRead<'a>>,
+    normalized_models: Option<std::sync::Arc<Vec<fsl_semantics::model::intake::NormalizedModel>>>,
+    reference_budget: Option<(
+        std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    )>,
     /// Retain the constructor's owner so replay can reject mixed public tables.
     package_owner: Option<&'a PackageModelInput<'a>>,
     #[cfg(feature = "engine-probe")]
@@ -243,6 +248,31 @@ pub enum ProtocolDefinition<'a> {
 }
 
 impl<'a> ModelCheckInput<'a> {
+    /// Carry the invocation's original native-join ledger and identity ceiling
+    /// to every runtime cloned from this input. Resource metadata grants no
+    /// declaration or evaluator authority.
+    #[must_use]
+    pub fn with_reference_budget(
+        mut self,
+        budget: std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Self {
+        self.reference_budget = Some((budget, identity));
+        self
+    }
+
+    /// The same original ledger and identity policy supplied by the operation.
+    pub fn reference_budget(
+        &self,
+    ) -> Option<(
+        &std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    )> {
+        self.reference_budget
+            .as_ref()
+            .map(|(budget, identity)| (budget, *identity))
+    }
+
     /// Attach the caller's untimed model-check work probe to every system
     /// constructed from this input. Ordinary builds have no observer field.
     #[cfg(feature = "engine-probe")]
@@ -256,6 +286,7 @@ impl<'a> ModelCheckInput<'a> {
 
     /// The source route's input (FR-531): every table read from the source
     /// package's `CheckedGraph`, and the package itself as the evaluator.
+    #[implements("FR-940-AC-61")]
     pub fn source(package: &'a CheckedPackage) -> Self {
         let graph = package.graph();
         let scope = graph.scope();
@@ -312,6 +343,8 @@ impl<'a> ModelCheckInput<'a> {
             source: Some(package),
             admitted: None,
             source_read: None,
+            normalized_models: None,
+            reference_budget: None,
             package_owner: None,
             #[cfg(feature = "engine-probe")]
             work_observer: None,
@@ -391,9 +424,43 @@ impl<'a> ModelCheckInput<'a> {
 
     /// The packages an admission of this package's observations
     /// re-normalizes: [`Self::model_selections`] and [`Self::source_packages`].
+    #[implements("FR-940-AC-61")]
     pub fn model_inputs(&self) -> ModelSelections<'a> {
-        ModelSelections::new(self.model_selections, self.source_packages)
-            .with_clock_places(self.timed_models)
+        let selections = ModelSelections::new(self.model_selections, self.source_packages)
+            .with_clock_places(self.timed_models);
+        match self.clock_declarations {
+            Some(table) => selections.with_clock_declaration_table(table),
+            None => selections,
+        }
+    }
+
+    /// Prepare once before cloning an input for scoped systems or probability
+    /// workers. A source input needs no prebuilt owner or strict emission.
+    ///
+    /// # Errors
+    /// Preserves the ordinary normalization and original owner-meter refusal.
+    #[implements("FR-940-AC-61")]
+    pub fn prepare_normalized_models(
+        &mut self,
+        packages: &fsl_semantics::model::intake::PackageInput,
+        limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
+    ) -> Result<(), fsl_semantics::model::observation::AdmissionFailure> {
+        if self.normalized_models.is_none() {
+            self.normalized_models = Some(StateModel::prepare_normalized_models(
+                self.model_inputs(),
+                packages,
+                limits,
+            )?);
+        }
+        Ok(())
+    }
+
+    /// The same original owners shared by systems built from this input.
+    #[implements("FR-940-AC-61")]
+    pub fn normalized_models(
+        &self,
+    ) -> Option<&std::sync::Arc<Vec<fsl_semantics::model::intake::NormalizedModel>>> {
+        self.normalized_models.as_ref()
     }
 
     /// The timed model of the model alias `model`; `None` when several
@@ -420,6 +487,32 @@ impl<'a> ModelCheckInput<'a> {
     /// (the SMT encoding); `None` on the package route.
     pub fn source_package(&self) -> Option<&'a CheckedPackage> {
         self.source
+    }
+
+    /// The checked-source owner while this input's model/type authority and
+    /// evaluator still borrow its genuine tables. This checks authority for
+    /// reference conversion; it does not admit a byte package or a snapshot.
+    #[implements("FR-940-AC-61")]
+    pub fn reference_source_owner(&self) -> Option<&'a CheckedPackage> {
+        self.source.filter(|source| {
+            let graph = source.graph();
+            let scope = graph.scope();
+            self.admitted.is_none()
+                && self.package_owner.is_none()
+                && self.enum_members.is_none()
+                && std::ptr::eq(self.types, scope.types())
+                && std::ptr::eq(self.variant_types, scope.variant_types())
+                && std::ptr::eq(self.enums, scope.enums())
+                && std::ptr::eq(self.operations, scope.operations())
+                && std::ptr::eq(self.model_selections, graph.model_selections())
+                && std::ptr::eq(self.source_packages, graph.source_packages())
+                && std::ptr::eq(self.timed_models, graph.timed_models())
+                && std::ptr::eq(self.time_sources, graph.time_sources())
+                && self
+                    .clock_declarations
+                    .is_some_and(|table| std::ptr::eq(table, graph.clock_declaration_table()))
+                && std::ptr::addr_eq(self.evaluator, *source as &dyn ModelEvaluator)
+        })
     }
 
     /// The admitted package of the package route (FR-940); `None` on the
@@ -499,6 +592,12 @@ pub enum PendingPackageForm {
 /// Why the package route built no package form of a temporal clause (FR-940).
 #[derive(Debug, thiserror::Error)]
 pub enum PendingClauseForm {
+    /// Exact clause-use projection retains its original native or source refusal.
+    #[error(transparent)]
+    Use(fsl_package::BareClauseFormRefusal),
+    /// The retained invocation ledger cannot be borrowed after poisoning.
+    #[error("the original native join budget is unavailable")]
+    BudgetUnavailable,
     /// The clause's facts were not read from the package.
     #[error("the package form of the clause was not read: {0:?}")]
     Read(fsl_package::BareClauseRefusal),
@@ -518,7 +617,10 @@ impl PendingClauseForm {
             Self::Read(fsl_package::BareClauseRefusal::Pending { fact, node }) => {
                 Some((fact, node))
             }
-            Self::Read(fsl_package::BareClauseRefusal::Selection(_)) | Self::Build(_) => None,
+            Self::Read(fsl_package::BareClauseRefusal::Selection(_))
+            | Self::Build(_)
+            | Self::Use(_)
+            | Self::BudgetUnavailable => None,
         }
     }
 }
@@ -539,6 +641,7 @@ impl ProbabilisticParts {
     /// With `source_objects`, the unit's own object types are declared in the
     /// type environment and their rebuilt source packages are selected beside
     /// the domain packages (FSL FR-740 "Source objects").
+    #[implements("FR-940-AC-61")]
     fn read(
         package: &BarePackage<'_>,
         packages: &fsl_semantics::model::intake::PackageInput,
@@ -566,7 +669,7 @@ impl ProbabilisticParts {
                 .iter()
                 .map(|source| source.model_selection.clone()),
         );
-        let model = StateModel::new(
+        let model = StateModel::new_retaining(
             ModelSelections::new(&selections, &source.packages),
             world.types(),
             packages,
@@ -685,9 +788,23 @@ pub struct PackageModelInput<'p> {
     state_clauses: Vec<StateClauseEntry>,
     timed_models: Vec<TimedModel>,
     time_sources: Vec<ModelTimeSource>,
+    reference_budget: Option<(
+        std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    )>,
 }
 
 impl<'p> PackageModelInput<'p> {
+    /// Carry the already consumed invocation ledger into package runtimes.
+    #[must_use]
+    pub fn with_reference_budget(
+        mut self,
+        budget: std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Self {
+        self.reference_budget = Some((budget, identity));
+        self
+    }
     /// Borrow the world constructed by this input's original admission.
     /// No declaration, type environment or budget is rebuilt for mapping rows.
     pub fn refinement_world(&self) -> &fsl_package::BareWorld {
@@ -878,6 +995,7 @@ impl<'p> PackageModelInput<'p> {
             terminals,
             timed_models,
             time_sources,
+            reference_budget: None,
         })
     }
 
@@ -952,10 +1070,18 @@ impl<'p> PackageModelInput<'p> {
         PendingClauseForm,
     > {
         let clause = claim.node();
-        let mut form = self
-            .package
-            .temporal_clause_run_form(claim)
-            .map_err(PendingClauseForm::Read)?;
+        let mut form = if let Some((shared, _)) = self.reference_budget.as_ref() {
+            let mut budget = shared
+                .lock()
+                .map_err(|_| PendingClauseForm::BudgetUnavailable)?;
+            self.package
+                .temporal_clause_run_form_for_use(claim, &mut budget)
+                .map_err(PendingClauseForm::Use)?
+        } else {
+            self.package
+                .temporal_clause_run_form(claim)
+                .map_err(PendingClauseForm::Read)?
+        };
         let pending = |fact| -> Result<PendingClauseForm, PendingClauseForm> {
             let node = self
                 .package
@@ -1022,10 +1148,18 @@ impl<'p> PackageModelInput<'p> {
         ),
         PendingClauseForm,
     > {
-        let mut form = self
-            .package
-            .temporal_clause_run_form(claim)
-            .map_err(PendingClauseForm::Read)?;
+        let mut form = if let Some((shared, _)) = self.reference_budget.as_ref() {
+            let mut budget = shared
+                .lock()
+                .map_err(|_| PendingClauseForm::BudgetUnavailable)?;
+            self.package
+                .temporal_clause_run_form_for_use(claim, &mut budget)
+                .map_err(PendingClauseForm::Use)?
+        } else {
+            self.package
+                .temporal_clause_run_form(claim)
+                .map_err(PendingClauseForm::Read)?
+        };
         if let ValueType::Reference(object) = &form.over.1 {
             form.populations = self.model.overlapping_populations(object.clone());
         }
@@ -1197,6 +1331,7 @@ impl<'p> PackageModelInput<'p> {
         self.package
     }
 
+    #[implements("FR-940-AC-61")]
     fn owns_input(&self, input: &ModelCheckInput<'_>) -> bool {
         input.source.is_none()
             && input.source_read.is_none()
@@ -1211,8 +1346,14 @@ impl<'p> PackageModelInput<'p> {
                 .is_some_and(|members| std::ptr::eq(members, self.world.enum_members()))
             && std::ptr::eq(input.operations, &self.operations)
             && std::ptr::eq(input.model_selections, self.model_selections.as_slice())
+            && input
+                .normalized_models
+                .as_ref()
+                .zip(self.model.shared_normalized_models())
+                .is_some_and(|(actual, owned)| std::sync::Arc::ptr_eq(actual, owned))
             && input.source_packages.is_empty()
             && std::ptr::eq(input.timed_models, self.timed_models.as_slice())
+            && input.clock_declarations.is_none()
             && std::ptr::eq(input.time_sources, self.time_sources.as_slice())
             && std::ptr::eq(input.probabilistic, &self.probabilistic)
             && input
@@ -1247,6 +1388,7 @@ impl<'p> PackageModelInput<'p> {
     }
 
     /// The input this package lends.
+    #[implements("FR-940-AC-61")]
     pub fn input(&self) -> ModelCheckInput<'_> {
         ModelCheckInput {
             types: self.world.types(),
@@ -1285,6 +1427,8 @@ impl<'p> PackageModelInput<'p> {
             source: None,
             admitted: Some(self.package.package()),
             source_read: None,
+            normalized_models: self.model.shared_normalized_models().cloned(),
+            reference_budget: self.reference_budget.clone(),
             package_owner: Some(self),
             #[cfg(feature = "engine-probe")]
             work_observer: None,
@@ -1457,6 +1601,114 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         meter: &mut Meter,
     ) -> Result<Evaluation, CallFailure>;
+
+    /// Evaluate using the actual consuming claim and original native ledger.
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    fn evaluate_holds_for_use(
+        &self,
+        atom: &crate::value::HoldsAtom,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        let _ = (claim, native_budget);
+        self.evaluate_holds(atom, over, captures, objects, meter)
+            .map_err(crate::value::TemporalUseFailure::Call)
+    }
+
+    /// Evaluate using the actual consuming claim and original native ledger.
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    fn evaluate_package_capture_for_use(
+        &self,
+        clause: &NodeKey,
+        index: usize,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        let _ = (claim, native_budget);
+        self.evaluate_package_capture(clause, index, over, captures, objects, meter)
+            .map_err(crate::value::TemporalUseFailure::Call)
+    }
+
+    /// Evaluate using the actual consuming claim and original native ledger.
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    fn evaluate_model_holds_for_use(
+        &self,
+        atom: &crate::value::HoldsAtom,
+        over: Value,
+        absent_population: Option<&str>,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        reference_bindings: &crate::simulation::model::ReferenceBindings,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        let _ = (claim, native_budget);
+        self.evaluate_model_holds(
+            atom,
+            over,
+            absent_population,
+            captures,
+            objects,
+            reference_bindings,
+            meter,
+        )
+        .map_err(crate::value::TemporalUseFailure::Call)
+    }
+
+    /// Evaluate using the actual consuming claim and original native ledger.
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    fn evaluate_guard_for_use(
+        &self,
+        clause: &NodeKey,
+        over: Value,
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        let _ = (claim, native_budget);
+        self.evaluate_guard(clause, over, objects, meter)
+            .map_err(crate::value::TemporalUseFailure::Call)
+    }
+
+    /// Evaluate using the actual consuming claim and original native ledger.
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    fn evaluate_model_guard_for_use(
+        &self,
+        clause: &NodeKey,
+        over: Value,
+        absent_population: Option<&str>,
+        objects: &ObjectEnvironment,
+        reference_bindings: &crate::simulation::model::ReferenceBindings,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        let _ = (claim, native_budget);
+        self.evaluate_model_guard(
+            clause,
+            over,
+            absent_population,
+            objects,
+            reference_bindings,
+            meter,
+        )
+        .map_err(crate::value::TemporalUseFailure::Call)
+    }
 
     /// Reference literals reachable from the clause's projected conditions and guard.
     /// An unread condition retains its evaluator refusal when evaluated.
@@ -2176,6 +2428,132 @@ impl ModelEvaluator for CheckedPackage {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    fn evaluate_holds_for_use(
+        &self,
+        atom: &crate::value::HoldsAtom,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        CheckedPackageEvaluation::evaluate_holds_for_use(
+            self,
+            atom,
+            over,
+            captures,
+            objects,
+            meter,
+            claim,
+            native_budget,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    fn evaluate_package_capture_for_use(
+        &self,
+        clause: &NodeKey,
+        index: usize,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        CheckedPackageEvaluation::evaluate_package_capture_for_use(
+            self,
+            clause,
+            index,
+            over,
+            captures,
+            objects,
+            meter,
+            claim,
+            native_budget,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    fn evaluate_model_holds_for_use(
+        &self,
+        atom: &crate::value::HoldsAtom,
+        over: Value,
+        absent_population: Option<&str>,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        reference_bindings: &crate::simulation::model::ReferenceBindings,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        CheckedPackageEvaluation::evaluate_model_holds_for_use(
+            self,
+            atom,
+            over,
+            absent_population,
+            captures,
+            objects,
+            reference_bindings,
+            meter,
+            claim,
+            native_budget,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    fn evaluate_guard_for_use(
+        &self,
+        clause: &NodeKey,
+        over: Value,
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        CheckedPackageEvaluation::evaluate_guard_for_use(
+            self,
+            clause,
+            over,
+            objects,
+            meter,
+            claim,
+            native_budget,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    fn evaluate_model_guard_for_use(
+        &self,
+        clause: &NodeKey,
+        over: Value,
+        absent_population: Option<&str>,
+        objects: &ObjectEnvironment,
+        reference_bindings: &crate::simulation::model::ReferenceBindings,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        CheckedPackageEvaluation::evaluate_model_guard_for_use(
+            self,
+            clause,
+            over,
+            absent_population,
+            objects,
+            reference_bindings,
+            meter,
+            claim,
+            native_budget,
+        )
+    }
+
     fn temporal_reference_literals(
         &self,
         clause: &CheckedTemporalClause,
@@ -2820,6 +3198,132 @@ impl ModelEvaluator for BarePackage<'_> {
             objects,
             reference_bindings,
             meter,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    fn evaluate_holds_for_use(
+        &self,
+        atom: &crate::value::HoldsAtom,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        CheckedPackageEvaluation::evaluate_holds_for_use(
+            self,
+            atom,
+            over,
+            captures,
+            objects,
+            meter,
+            claim,
+            native_budget,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    fn evaluate_package_capture_for_use(
+        &self,
+        clause: &NodeKey,
+        index: usize,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        CheckedPackageEvaluation::evaluate_package_capture_for_use(
+            self,
+            clause,
+            index,
+            over,
+            captures,
+            objects,
+            meter,
+            claim,
+            native_budget,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    fn evaluate_model_holds_for_use(
+        &self,
+        atom: &crate::value::HoldsAtom,
+        over: Value,
+        absent_population: Option<&str>,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        reference_bindings: &crate::simulation::model::ReferenceBindings,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        CheckedPackageEvaluation::evaluate_model_holds_for_use(
+            self,
+            atom,
+            over,
+            absent_population,
+            captures,
+            objects,
+            reference_bindings,
+            meter,
+            claim,
+            native_budget,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    fn evaluate_guard_for_use(
+        &self,
+        clause: &NodeKey,
+        over: Value,
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        CheckedPackageEvaluation::evaluate_guard_for_use(
+            self,
+            clause,
+            over,
+            objects,
+            meter,
+            claim,
+            native_budget,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    fn evaluate_model_guard_for_use(
+        &self,
+        clause: &NodeKey,
+        over: Value,
+        absent_population: Option<&str>,
+        objects: &ObjectEnvironment,
+        reference_bindings: &crate::simulation::model::ReferenceBindings,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        CheckedPackageEvaluation::evaluate_model_guard_for_use(
+            self,
+            clause,
+            over,
+            absent_population,
+            objects,
+            reference_bindings,
+            meter,
+            claim,
+            native_budget,
         )
     }
 
@@ -3635,6 +4139,530 @@ fn source_predicate<'p>(
 mod tests {
     use super::{receiver_slots, ClauseBinder};
     use ix_trace_rs::trace;
+
+    fn owner_fixture(
+        profiles: &str,
+        extra: &str,
+    ) -> (
+        fsl_package::CheckedPackage,
+        fsl_semantics::model::intake::PackageInput,
+    ) {
+        use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+        use fsl_semantics::model::accounting::ModelNormalizationLimits;
+        let parser = fsl_cst::ParserContext::new();
+        let packages = fsl_semantics::model::intake::package_input([include_bytes!(
+            "../../../../examples/config-version/model.semantic-ir.json"
+        )
+        .as_slice()])
+        .unwrap();
+        let text = format!(
+            "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n{profiles}\nmodel M = \"example/config-version\";\n{extra}\ninvariant Valid using v on M::ConfigVersion at current {{ self.versionNumber >= 0 }}\n"
+        );
+        let parsed = fsl_cst::parse(
+            &parser,
+            fsl_foundation::SourceIdentity::new("test", "owner-retention"),
+            "owner-retention.native",
+            text.as_bytes(),
+            fsl_cst::Limits::default(),
+        )
+        .unwrap();
+        assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+        let unit = fsl_forms::build_unit(&parsed).unwrap();
+        let models = fsl_semantics::model::intake::admit_unit(
+            &unit.selections().models,
+            &packages,
+            ModelNormalizationLimits::default(),
+        )
+        .unwrap();
+        let graph = fsl_semantics::PackageDeclarations::assemble(
+            parsed.source().reference().clone(),
+            "owner-retention".to_owned(),
+            unit,
+            models,
+            Vec::new(),
+        )
+        .unwrap()
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &crate::value::S6aRewardEvaluator,
+        )
+        .unwrap();
+        (fsl_package::CheckedPackage::link(graph), packages)
+    }
+
+    #[trace("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    #[test]
+    fn actual_claim_context_keeps_equal_declarations_and_raw_formula_uses_distinct() {
+        use crate::value::{CheckedPackageEvaluation, HoldsAtom};
+        use filament_exact::{Meter, Origin, Role, Value};
+        use filament_semantic_value::provenance::OccurrenceKey;
+        let extra = "record Sample { ok: Boolean; }\n\
+            temporal First using ep over (s: Sample) clock \"events\" on origin { holds(1 + 1 = 2) and holds(1 + 1 = 2) }\n\
+            temporal Second using ep over (s: Sample) clock \"events\" on origin { holds(1 + 1 = 2) and holds(1 + 1 = 2) }\n";
+        let (checked, _) = owner_fixture(
+            "profile ep = \"filament.temporal.event-position.false-extension/v1\";",
+            extra,
+        );
+        let clauses = checked.graph().temporal_clauses();
+        assert_eq!(clauses.len(), 2);
+        assert_eq!(clauses[0].identity(), clauses[1].identity());
+        assert_ne!(clauses[0].claim(), clauses[1].claim());
+        let filament_exact::ValueType::Composite(declaration) = &clauses[0].clause().over().1
+        else {
+            panic!("the actual checked over parameter names Sample");
+        };
+        let over = checked
+            .graph()
+            .evaluator_scope()
+            .types()
+            .record(
+                declaration.clone(),
+                vec![(
+                    "ok",
+                    filament_exact::FieldValue::Present(Value::Boolean(false)),
+                )],
+            )
+            .expect("the original type owner admits the Sample fixture");
+        let objects = fsl_semantics::model::object_environment::ObjectEnvironment::default();
+        let mut joins = fsl_package::NativeJoinBudget::new(0, 0);
+        let accounting = filament_exact::ScalarLimits {
+            integer_bits: 1_000_000,
+            decimal_digits: 1_000_000,
+            scale_expansion: 1_000_000,
+            text_input_bytes: 1_000_000,
+            text_scalars: 1_000_000,
+            normalized_scalars: 1_000_000,
+            unit_edges: 1_000_000,
+            value_occurrences: 1_000_000,
+            work_units: 1_000_000,
+            result_units: 1_000_000,
+        };
+        let mut locations = Vec::new();
+        for clause in clauses {
+            let claim = OccurrenceKey::new(clause.identity(), clause.claim().clone());
+            for position in [1, 2] {
+                let atom = HoldsAtom {
+                    clause: clause.identity(),
+                    position,
+                };
+                let mut meter = Meter::new(accounting);
+                let evaluation = checked
+                    .evaluate_holds_for_use(
+                        &atom,
+                        over.clone(),
+                        &[],
+                        &objects,
+                        &mut meter,
+                        &claim,
+                        &mut joins,
+                    )
+                    .expect("the authentic source owner supplies its original body");
+                assert!(matches!(
+                    evaluation.outcome,
+                    filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
+                        Value::Boolean(true)
+                    ))
+                ));
+                // Completed evaluations carry no failure locus. Exercise the
+                // same use's first unpaid primitive to observe its real site.
+                let mut stopped_meter = Meter::new(filament_exact::ScalarLimits {
+                    work_units: 0,
+                    ..accounting
+                });
+                let stopped = checked
+                    .evaluate_holds_for_use(
+                        &atom,
+                        over.clone(),
+                        &[],
+                        &objects,
+                        &mut stopped_meter,
+                        &claim,
+                        &mut joins,
+                    )
+                    .expect("the source callback retains its original accounting stop");
+                assert!(matches!(
+                    stopped.outcome,
+                    filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Incomplete(_))
+                ));
+                locations.push(
+                    stopped.location.expect(
+                        "the first unpaid written primitive retains its actual source site",
+                    ),
+                );
+            }
+        }
+        for (index, location) in locations.iter().enumerate() {
+            assert!(
+                !locations[..index].contains(location),
+                "equal declarations and uses retain their own source location"
+            );
+        }
+        let wrong = OccurrenceKey::new(
+            clauses[1].identity(),
+            Origin::new(Role::new("claim"), u64::MAX),
+        );
+        let atom = HoldsAtom {
+            clause: clauses[1].identity(),
+            position: 2,
+        };
+        let mut meter = Meter::new(accounting);
+        assert!(
+            matches!(
+                checked.evaluate_holds_for_use(
+                    &atom,
+                    over.clone(),
+                    &[],
+                    &objects,
+                    &mut meter,
+                    &wrong,
+                    &mut joins,
+                ),
+                Err(crate::value::TemporalUseFailure::Call(_))
+            ),
+            "a foreign occurrence never falls back to the first equal declaration"
+        );
+    }
+
+    fn owner_request<'a>(
+        input: super::ModelCheckInput<'a>,
+        packages: &'a fsl_semantics::model::intake::PackageInput,
+        snapshots: &'a fsl_semantics::model::observation::DocumentProvision,
+    ) -> super::super::ModelSimulationRequest<'a> {
+        use fsl_semantics::model::observation::DocumentRef;
+        super::super::ModelSimulationRequest {
+            input,
+            packages,
+            normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            snapshots,
+            initial: vec![DocumentRef {
+                authority: "test".into(),
+                identity: "initial".into(),
+            }],
+            universes: vec![super::super::PopulationUniverse {
+                population: filament_checked::key::DeclarationKey {
+                    package: "example/config-version".into(),
+                    node: "ix://example/config-version/config_history".into(),
+                },
+                keys: vec!["雪🙂ab".into(), "created".into()],
+            }],
+            observation: fsl_semantics::model::observation::ObservationLimits::default(),
+            expansion: super::super::ExpansionLimits {
+                max_candidates: 10000,
+            },
+            meter: filament_exact::ScalarLimits {
+                integer_bits: 1_000_000,
+                decimal_digits: 1_000_000,
+                scale_expansion: 1_000_000,
+                text_input_bytes: 1_000_000,
+                text_scalars: 1_000_000,
+                normalized_scalars: 1_000_000,
+                unit_edges: 1_000_000,
+                value_occurrences: 1_000_000,
+                work_units: 1_000_000,
+                result_units: 1_000_000,
+            },
+            emit: fsl_package::EmitLimits::new(16_777_216),
+        }
+    }
+
+    fn owner_snapshots() -> fsl_semantics::model::observation::DocumentProvision {
+        use fsl_semantics::model::observation::DocumentRef;
+        let document = serde_json::json!({
+            "format": "filament.state.snapshot/v1",
+            "identity": {"authority": "test", "identity": "initial"},
+            "observation": "current", "anchor": {"kind": "initialization", "name": "start"},
+            "model": {"identity": "example/config-version"},
+            "populations": [{"population": "ix://example/config-version/config_history", "complete": true,
+                "objects": [{"key": "雪🙂ab", "type": "ix://example/config-version/ConfigVersion",
+                    "fields": {"versionNumber": {"integer": "1"}, "parent": {"absent": {}}}}]}]
+        });
+        std::collections::BTreeMap::from([(
+            DocumentRef {
+                authority: "test".into(),
+                identity: "initial".into(),
+            },
+            serde_json::to_vec(&document).unwrap(),
+        )])
+    }
+
+    fn assert_runtime_catalog_owner(
+        system: &super::super::ModelSystem<'_>,
+        catalog: &fsl_package::ReferenceCatalog<'_>,
+    ) {
+        use fsl_semantics::model::accounting::{NormalizationChargePoint, NormalizationLimitKind};
+        let owners = system.reference_normalized_models();
+        assert!(std::ptr::eq(owners, catalog.snapshot_models().unwrap()));
+        assert!(!catalog.declarations().is_empty());
+        for declaration in catalog.declarations() {
+            let owner = declaration.normalization_owner().unwrap();
+            assert!(owners.iter().any(|actual| std::ptr::eq(actual, owner)));
+            let (effective, universe) = system
+                .reference_model()
+                .reference_components(declaration.key())
+                .unwrap();
+            assert!(std::ptr::eq(effective, declaration.effective()));
+            assert!(std::ptr::eq(universe, declaration.universe()));
+            let before = owner.consumed(NormalizationLimitKind::WorkUnits);
+            declaration
+                .normalization_owner()
+                .unwrap()
+                .charge_reference_work(NormalizationChargePoint::ReferenceResult, 3)
+                .unwrap();
+            assert_eq!(
+                owner.consumed(NormalizationLimitKind::WorkUnits),
+                before + 3
+            );
+        }
+    }
+
+    #[trace("FR-940-AC-61")]
+    #[test]
+    fn source_and_admitted_runtime_catalogs_retain_original_preparation_owners() {
+        use super::super::ModelSystem;
+        use super::{ModelCheckInput, PackageModelInput};
+        let (checked, packages) = owner_fixture("", "");
+        let snapshots = owner_snapshots();
+        let input = ModelCheckInput::source(&checked);
+        assert!(input.normalized_models().is_none());
+        assert!(input.source_read.is_none());
+        let source = ModelSystem::new(owner_request(input, &packages, &snapshots)).unwrap();
+        assert!(source.input().reference_source_owner().is_some());
+        let mut joins = fsl_package::NativeJoinBudget::new(10_000_000, 10_000_000);
+        let source_catalog = fsl_package::ReferenceCatalog::from_checked_model(
+            &checked,
+            source.reference_model(),
+            &mut joins,
+        )
+        .unwrap();
+        assert_runtime_catalog_owner(&source, &source_catalog);
+        assert!(source_catalog.package().is_none());
+
+        let emission =
+            fsl_package::emit_checked(&checked, fsl_package::EmitLimits::new(16_777_216)).unwrap();
+        let read = fsl_package::read_evaluation_emission(
+            &checked,
+            &emission,
+            fsl_semantics::library::LibraryName::new(checked.graph().package_name().to_owned())
+                .unwrap(),
+            &packages,
+            fsl_package::V2ReadLimits::bounded(16_777_216),
+            fsl_package::EmitLimits::new(16_777_216),
+            fsl_package::SourceWitnessSupplier::new(&emission),
+        )
+        .unwrap();
+        let identities = emission.identity_rows(read.admitted(), &mut joins).unwrap();
+        let equality = emission
+            .equality_witness(read.admitted(), &mut joins)
+            .unwrap();
+        let identity_bytes = identities.to_bytes(read.admitted()).unwrap();
+        let equality_bytes = equality.to_bytes(read.admitted()).unwrap();
+        let identities =
+            fsl_package::ReadIdentityRows::read(&identity_bytes, read.admitted(), &mut joins)
+                .unwrap();
+        let equality =
+            fsl_package::ReadEqualityRows::read(&equality_bytes, read.admitted()).unwrap();
+        let bare = fsl_package::BarePackage::new(read.admitted())
+            .with_canonical_bytes(read.canonical_bytes())
+            .with_supply(
+                fsl_package::BareSupply {
+                    identities: &identities,
+                    equality: Some(&equality),
+                },
+                &mut joins,
+            )
+            .unwrap();
+        let prepared = PackageModelInput::of(
+            &bare,
+            &packages,
+            fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        )
+        .unwrap();
+        let input = prepared.input();
+        assert!(input.package_owner().is_some());
+        let owners = input.normalized_models().unwrap().clone();
+        assert!(std::sync::Arc::ptr_eq(
+            &owners,
+            prepared
+                .refinement_model()
+                .shared_normalized_models()
+                .unwrap()
+        ));
+        let admitted = ModelSystem::new(owner_request(input, &packages, &snapshots)).unwrap();
+        assert!(std::sync::Arc::ptr_eq(
+            &owners,
+            admitted.input().normalized_models().unwrap()
+        ));
+        let admitted_catalog = fsl_package::ReferenceCatalog::from_admitted_model(
+            read.admitted(),
+            admitted.reference_model(),
+            &mut joins,
+        )
+        .unwrap();
+        assert_runtime_catalog_owner(&admitted, &admitted_catalog);
+        assert!(std::ptr::eq(
+            admitted_catalog.package().unwrap(),
+            read.admitted()
+        ));
+        let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+        assert_eq!(
+            source
+                .state_key(&source.initial_states()[0], identity)
+                .unwrap(),
+            admitted
+                .state_key(&admitted.initial_states()[0], identity)
+                .unwrap()
+        );
+        assert!(source
+            .invariant_findings_at(&source.initial_states()[0])
+            .unwrap()
+            .is_empty());
+        assert!(admitted
+            .invariant_findings_at(&admitted.initial_states()[0])
+            .unwrap()
+            .is_empty());
+        let mut mixed = prepared.input();
+        mixed.types = source.input().types;
+        assert!(mixed.package_owner().is_none());
+        let mut mixed = source.input().clone();
+        mixed.types = admitted.input().types;
+        assert!(mixed.reference_source_owner().is_none());
+        let mut mixed = prepared.input();
+        mixed.normalized_models = source.input().normalized_models().cloned();
+        assert!(mixed.package_owner().is_none());
+    }
+
+    #[trace("FR-940-AC-61", "FR-621-AC-31")]
+    #[test]
+    fn source_runtime_owner_and_available_invariant_survive_graph_only_emission() {
+        let extra = "record Sample { ok: Boolean; }\ntemporal Unused using ep over (s: Sample) clock \"events\" on origin { always[0, 1] holds(s.ok) }\n";
+        let (checked, packages) = owner_fixture(
+            "profile ep = \"filament.temporal.event-position.false-extension/v1\";",
+            extra,
+        );
+        let fsl_package::AnalysisEmission::GraphOnly { graph, refusal } =
+            fsl_package::emit_checked_for_analysis(
+                &checked,
+                &[],
+                fsl_package::EmitLimits::new(16_777_216),
+            )
+        else {
+            panic!("only the unrelated temporal clock selection is unavailable")
+        };
+        assert_eq!(graph.unavailable().len(), 1);
+        let original_nodes = graph.graph().keys().to_vec();
+        let snapshots = owner_snapshots();
+        let system = super::super::ModelSystem::new(owner_request(
+            super::ModelCheckInput::source(&checked),
+            &packages,
+            &snapshots,
+        ))
+        .unwrap();
+        let mut joins = fsl_package::NativeJoinBudget::new(10_000_000, 10_000_000);
+        let catalog = fsl_package::ReferenceCatalog::from_checked_model(
+            &checked,
+            system.reference_model(),
+            &mut joins,
+        )
+        .unwrap();
+        assert_runtime_catalog_owner(&system, &catalog);
+        assert!(system.input().source_read.is_none());
+        assert!(system
+            .invariant_findings_at(&system.initial_states()[0])
+            .unwrap()
+            .is_empty());
+        assert_eq!(graph.graph().keys(), original_nodes);
+        assert_eq!(graph.unavailable().values().next().unwrap(), &refusal);
+    }
+
+    #[trace("FR-940-AC-61")]
+    #[test]
+    fn shared_prepared_owners_and_probability_work_do_not_authenticate_another_runtime_observation()
+    {
+        use super::super::ModelSystem;
+        let (checked, packages) = owner_fixture("", "");
+        let snapshots = owner_snapshots();
+        let mut input = super::ModelCheckInput::source(&checked);
+        input
+            .prepare_normalized_models(
+                &packages,
+                fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            )
+            .unwrap();
+        let owners = input.normalized_models().unwrap().clone();
+        let request = owner_request(input, &packages, &snapshots);
+        let scope = filament_exact::WorkScope::new(request.meter);
+        let cancel = filament_exact::Cancel::new();
+        let first =
+            ModelSystem::new_probability_worker(request.clone(), scope.clone(), &cancel).unwrap();
+        let second = ModelSystem::new_probability_worker(request, scope, &cancel).unwrap();
+        assert!(std::sync::Arc::ptr_eq(
+            &owners,
+            first.input().normalized_models().unwrap()
+        ));
+        assert!(std::sync::Arc::ptr_eq(
+            &owners,
+            second.input().normalized_models().unwrap()
+        ));
+        let observed = first.observe(first.initial_states()[0].state()).unwrap();
+        assert!(std::ptr::eq(
+            first.observation_environment(&observed).unwrap(),
+            observed.environment()
+        ));
+        assert!(second.observation_environment(&observed).is_none());
+        first.share_evaluation_meter(first.meter_limits());
+        assert!(first.observation_environment(&observed).is_some());
+        assert!(second.observation_environment(&observed).is_none());
+    }
+
+    #[trace("FR-940-AC-61")]
+    #[test]
+    fn prepared_source_runtime_keeps_implicit_source_package_and_checked_clock_data() {
+        let extra = "dimension Time; unit ms : Time = rational(1, 1); time Call dense unit ms;\nobject Call { x: Clock; }\n";
+        let (checked, packages) =
+            owner_fixture("profile t = \"filament.temporal.complete/v1\";", extra);
+        let mut input = super::ModelCheckInput::source(&checked);
+        assert!(!input.source_packages.is_empty());
+        assert!(!input.timed_models.is_empty());
+        input
+            .prepare_normalized_models(
+                &packages,
+                fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            )
+            .unwrap();
+        let owners = input.normalized_models().unwrap();
+        let source_package = &checked.graph().source_packages()[0];
+        let source_owner = owners
+            .iter()
+            .find(|owner| owner.view().model_selection() == &source_package.model_selection)
+            .unwrap();
+        let scoped = fsl_semantics::model::state::StateModel::from_prepared_models(
+            &[] as &[filament_checked::model::domain_package::DomainPackageRef],
+            input.types,
+            owners,
+        )
+        .unwrap();
+        assert!(std::sync::Arc::ptr_eq(
+            owners,
+            scoped.shared_normalized_models().unwrap()
+        ));
+        assert!(scoped
+            .object_type_identities_for_package(&source_package.model_selection.identity)
+            .is_some());
+        assert!(scoped
+            .object_type_identities_for_package("example/config-version")
+            .is_none());
+        assert!(source_owner
+            .view()
+            .type_identities()
+            .keys()
+            .any(|key| key.node.ends_with("/Call")));
+        assert!(std::ptr::eq(
+            input.clock_declarations.unwrap(),
+            checked.graph().clock_declaration_table()
+        ));
+        assert!(input.reference_source_owner().is_some());
+    }
 
     /// FR-940-AC-11, FR-156: a package term gives frame slots to the binders
     /// it reads and the next slots to the variables it introduces, so the

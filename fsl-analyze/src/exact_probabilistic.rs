@@ -174,7 +174,10 @@ pub use unbounded::{
     decide_until_threshold, ComponentValue, ExtRational, GainBias, LongRunResult, UnboundedError,
     UnboundedObjective, UnboundedOutcome, UnboundedResult,
 };
-pub(crate) use unbounded::{decide_delay_long_run_mdp, decide_long_run_mdp_with_meter};
+pub(crate) use unbounded::{
+    charge_refinement_work, decide_delay_long_run_mdp, decide_general_delay_long_run_mdp,
+    decide_long_run_mdp_with_meter, Graph,
+};
 pub use witness::{
     action_steps, entry_choice, induced_chain, policy_action, produce_witness, witness_scheduler,
     EntryChoice, ProducedPath, ProducedStep, ProducedWitness, WitnessError, WitnessScope,
@@ -758,6 +761,12 @@ pub enum ProductRefusal {
     /// (ADR-024 PM-3).
     #[error("not a Markov chain: {0:?}")]
     NotMarkov(Box<NotMarkov>),
+    /// The original NotMarkov cause with its actual runtime's backend spelling.
+    #[error("not a Markov chain: {0:?}")]
+    NotMarkovOutput(Box<NotMarkov>, fsl_replay::ReferenceOutput),
+    /// The original typed refusal while preparing backend reference evidence.
+    #[error(transparent)]
+    ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
     /// A contract conjunction was undecided at a state (FR-187). Boxed to
     /// keep `ProductRefusal`, and every `Result` carrying it, small.
     #[error("a successor is undecided: {0:?}")]

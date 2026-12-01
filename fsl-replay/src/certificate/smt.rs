@@ -28,12 +28,14 @@
 
 use std::cell::Cell;
 
-use filament_exact::Cancel;
+use filament_exact::{Cancel, NodeKey};
 use filament_semantic_value::catalog::InternalFault;
+use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::smt::{
     encode_refinement_query, encode_smt_query, RefinementCertificateRequest, RefinementQueryKind,
     SmtEncodingRefusal, SmtItem, SmtQueryKind,
 };
+use fsl_package::CheckedPackage;
 use fsl_semantics::check::{Activation, TemporalProfile};
 use ix_trace_rs::implements;
 
@@ -42,6 +44,9 @@ use super::closure::CertificateRejection;
 use super::zone_certificate::CertificateCheckLimits;
 use super::{CertificateLocus, CertificateRule, QueryPart};
 use crate::certificate::closure::CertificateRequest;
+use crate::certificate::subject::{
+    CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
+};
 use crate::model_check::item::ModelCheckItem;
 use crate::model_check::limits::ModelCheckLimit;
 use crate::proof_result::IncompleteCause;
@@ -251,6 +256,58 @@ struct Part<'c> {
     query: Option<Query>,
 }
 
+/// FR-314's refinement item as its check entry takes it (FR-1051 "No
+/// producer objects"): the checked package that declares the refinement,
+/// the refinement's node key (FSpec FR-375), and each subject's binding and
+/// limits as plain data. The checker reads both subjects' model input from
+/// `package` itself and builds FR-315's encoder request from them.
+pub struct RefinementSmtRequest<'a> {
+    /// The recompiled package that declares the refinement.
+    pub package: &'a CheckedPackage,
+    /// The refinement's node key.
+    pub refinement: NodeKey,
+    /// The concrete subject's binding.
+    pub concrete: SubjectBinding<'a>,
+    /// The limits the concrete subject's model system runs under.
+    pub concrete_limits: SubjectRunLimits,
+    /// The abstract subject's binding.
+    pub abstract_: SubjectBinding<'a>,
+    /// The limits the abstract subject's model system runs under.
+    pub abstract_limits: SubjectRunLimits,
+}
+
+impl<'a> RefinementSmtRequest<'a> {
+    /// Run `body` with FR-315's encoder request over the checker's own
+    /// subjects: each one's model input read from `package`. The encoder
+    /// reads no proof bound, so the subjects carry none.
+    pub(crate) fn with_certificate_request<T>(
+        &self,
+        body: impl FnOnce(&RefinementCertificateRequest<'_>) -> T,
+    ) -> T {
+        let subject =
+            |binding: &SubjectBinding<'a>, limits: SubjectRunLimits| -> ModelSubject<'a> {
+                CheckedSubject {
+                    package: SubjectPackage::Source {
+                        package: self.package,
+                        read: None,
+                    },
+                    binding: binding.clone(),
+                    limits,
+                    proof_bounds: Vec::new(),
+                }
+                .model_subject()
+            };
+        let concrete = subject(&self.concrete, self.concrete_limits);
+        let abstract_ = subject(&self.abstract_, self.abstract_limits);
+        body(&RefinementCertificateRequest {
+            package: self.package,
+            refinement: self.refinement.clone(),
+            concrete: &concrete,
+            abstract_: &abstract_,
+        })
+    }
+}
+
 /// Check `certificate` for the refinement item `request` (FR-314
 /// "Refinement certificates").
 ///
@@ -260,7 +317,7 @@ struct Part<'c> {
 /// or the proof command at which it fails.
 #[implements("FR-314-AC-4", "FR-314-AC-17")]
 pub fn check_refinement_smt_proof(
-    request: &RefinementCertificateRequest<'_>,
+    request: &RefinementSmtRequest<'_>,
     certificate: &RefinementSmtCertificate,
     limits: &CertificateCheckLimits,
     cancel: &Cancel,
@@ -271,7 +328,7 @@ pub fn check_refinement_smt_proof(
         edges: Cell::new(0),
         cancel,
     };
-    match check(request, certificate, &budget) {
+    match request.with_certificate_request(|inner| check(inner, certificate, &budget)) {
         Ok(check) => Ok(check),
         Err(Halt::Check(check)) => Ok(check),
         Err(Halt::Rejected(rejection)) => Err(rejection),

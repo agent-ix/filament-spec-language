@@ -8,6 +8,8 @@ use super::Query;
 use crate::{ClaimClock, ClockPlace, ProductAction, RegionClock, RegionKey};
 use ix_trace_rs::{implements, string_edge};
 
+pub(in crate::probability_certificate::document) mod long_run;
+
 type Error = ProbabilityDocumentError;
 type Distribution = Vec<(usize, Rational)>;
 type Identity = fsl_eval::simulation::model::ScheduledIdentity;
@@ -228,81 +230,15 @@ impl Context<'_, '_, '_> {
     /// Project an exact valuation, retaining the joint nonzero fraction order.
     #[implements("FR-877-AC-7", "FR-877-AC-10")]
     fn region(&self, values: &[Rational], caps: &[u64]) -> Result<CheckerRegion, Error> {
-        if values.len() != caps.len() {
-            return Err(Error::Unsupported);
-        }
-        let mut parts = Vec::new();
-        let mut ranks = Vec::new();
-        for (value, cap) in values.iter().zip(caps) {
-            let scaled = value.mul(&rational_units(self.scale, 1)?);
-            let (whole, rest) = scaled
-                .numerator()
-                .as_big()
-                .div_mod_floor(scaled.denominator().as_big());
-            let saturated = scaled > rational_units(cap.saturating_sub(1), 1)?;
-            let fraction = Rational::new(Integer::from_big(rest), scaled.denominator().clone())
-                .map_err(|_| Error::Unsupported)?;
-            if !saturated && !fraction.is_zero() {
-                ranks.push(fraction.clone());
-            }
-            parts.push((whole, fraction, saturated));
-        }
-        ranks.sort();
-        ranks.dedup();
-        let places = parts
-            .into_iter()
-            .map(|(whole, fraction, saturated)| {
-                if saturated {
-                    return Ok(ClockPlace::Saturated);
-                }
-                let whole = whole.to_u64().ok_or(Error::Unsupported)?;
-                if fraction.is_zero() {
-                    Ok(ClockPlace::Integer(whole))
-                } else {
-                    Ok(ClockPlace::Open {
-                        integer: whole,
-                        class: ranks
-                            .binary_search(&fraction)
-                            .ok()
-                            .and_then(|n| u32::try_from(n + 1).ok())
-                            .ok_or(Error::Unsupported)?,
-                    })
-                }
-            })
-            .collect::<Result<Vec<_>, Error>>()?;
-        CheckerRegion::from_places(caps, &places).ok_or(Error::Unsupported)
+        CheckerRegion::from_valuation(values, caps, self.scale).ok_or(Error::Unsupported)
     }
 
     #[implements("FR-877-AC-7", "FR-877-AC-10")]
     fn representative(&self, region: &CheckerRegion, caps: &[u64]) -> Result<Vec<Rational>, Error> {
-        let places = region.places();
-        let classes = places
-            .iter()
-            .filter_map(|p| match p {
-                ClockPlace::Open { class, .. } => Some(*class),
-                _ => None,
-            })
-            .max()
-            .unwrap_or(0);
-        let parts = BigInt::from(classes) + BigInt::one();
-        places
-            .iter()
-            .zip(caps)
-            .map(|(place, cap)| {
-                let numerator = match place {
-                    ClockPlace::Integer(whole) => BigInt::from(*whole) * &parts,
-                    ClockPlace::Open { integer, class } => {
-                        BigInt::from(*integer) * &parts + BigInt::from(*class)
-                    }
-                    ClockPlace::Saturated => BigInt::from(*cap) * &parts,
-                };
-                Rational::new(
-                    Integer::from_big(numerator),
-                    Integer::from_big(&parts * BigInt::from(self.scale)),
-                )
-                .map_err(|_| Error::Unsupported)
-            })
-            .collect()
+        if CheckerRegion::from_places(caps, &region.places()).as_ref() != Some(region) {
+            return Err(Error::Unsupported);
+        }
+        region.representative(self.scale).ok_or(Error::Unsupported)
     }
 
     #[implements("FR-877-AC-7", "FR-877-AC-10")]

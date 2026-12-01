@@ -289,6 +289,7 @@ impl BarePackage<'_> {
     }
 
     #[implements("FR-531-AC-62", "FR-106-AC-72")]
+    #[implements("FR-940-AC-30")]
     fn world_of(
         &self,
         source_objects: bool,
@@ -363,6 +364,23 @@ impl BarePackage<'_> {
                     record.record_key.clone(),
                     record.qualified_declaration.join("::"),
                     CompositeShape::Record(fields),
+                ),
+            ));
+        }
+        for row in identities.model_tuple_rows() {
+            let Some(tuple) = self
+                .model_tuples
+                .iter()
+                .find(|tuple| tuple.node_key() == &row.node_key)
+            else {
+                continue;
+            };
+            composites.push((
+                &row.structural_node,
+                CompositeDeclaration::new(
+                    tuple.node_key().clone(),
+                    tuple.original_identity(),
+                    CompositeShape::Tuple(tuple.positions().to_vec()),
                 ),
             ));
         }

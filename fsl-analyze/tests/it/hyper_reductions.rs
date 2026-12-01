@@ -208,7 +208,8 @@ fn a_state_constraint_reduces_and_holds_reduced() {
     let request = fsl_replay::ProductClosureRequest {
         package: &secure.package,
         clause: fsl_replay::ProductClosureClause::Hyper(&secure.clause),
-        subjects: &subjects,
+        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
         meter: crate::counter::UNLIMITED,
     };
     let settled = fsl_replay::settle_hyper_check(

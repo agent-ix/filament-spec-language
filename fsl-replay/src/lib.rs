@@ -62,8 +62,12 @@ mod admitted;
 mod reference_budget;
 pub use reference_budget::NormalizationReferenceBudget;
 mod reference_codec;
+pub use outcome::statistical_verdict_wire;
 pub use reference_codec::admit_native_value_bytes;
-pub use reference_codec::{ReferenceCodec, ReferenceCodecError, ReferenceFailure, ReferenceScope};
+pub use reference_codec::{
+    with_model_output_context, ReferenceCodec, ReferenceCodecError, ReferenceFailure,
+    ReferenceHelper, ReferenceOutput, ReferenceOutputError, ReferenceOutputKind, ReferenceScope,
+};
 mod application;
 mod axes;
 pub mod backends;
@@ -220,11 +224,13 @@ pub use certificate::simulation::{
 };
 pub use certificate::smt::{
     check_refinement_smt_proof, check_smt_proof, ProofFormat, RefinementSmtCertificate,
-    RefutedQuery, SmtProofBasis, SmtProofCertificate, SmtProofCheck, SmtProofOutcome,
+    RefinementSmtRequest, RefutedQuery, SmtProofBasis, SmtProofCertificate, SmtProofCheck,
+    SmtProofOutcome,
 };
 pub use certificate::state_graph::{
     check_state_graph, StateGraphCertificate, StateGraphCertificateRequest,
 };
+pub use certificate::subject::{CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits};
 pub use certificate::task_product::{
     same_source_transition, TaskArrivalKind, TaskArrivalPhase, TaskClockCeiling,
     TaskClosureEvidence, TaskClosureMethod, TaskDiagonalConstraint, TaskDiagonalOperator,
@@ -413,10 +419,10 @@ pub use model_check::replay::{
     StrongFairnessHint, TimedReplay,
 };
 pub use model_check::settle::{
-    settle_model_check, settle_model_check_over_stutter_closure, settle_protocol_check,
-    settle_smt_proof, settle_smt_proof_with_evidence, smt_query_digest, CertificateChecker,
-    Execution, ModelCheckRecord, RecordWarning, ResultLabel, SmtProofSettlement, Truth,
-    EXPLICIT_STATE, K_INDUCTION,
+    checked_subject, settle_model_check, settle_model_check_over_stutter_closure,
+    settle_protocol_check, settle_smt_proof, settle_smt_proof_with_evidence, smt_query_digest,
+    subject_binding, subject_run_limits, CertificateChecker, Execution, ModelCheckRecord,
+    RecordWarning, ResultLabel, SmtProofSettlement, Truth, EXPLICIT_STATE, K_INDUCTION,
 };
 pub use model_check::smt_query::{
     encode_smt_query, encode_temporal_smt_query, Refusal, SmtEncodingLimits, SmtEncodingRefusal,
@@ -524,12 +530,13 @@ pub use probability_certificate::{
     assemble_measure_probability_document, assemble_probability_proof_document,
     check_probability_certificate_package, check_probability_certificate_source,
     conditional_measure_probability_certificate, digital_key_clocks,
-    digital_probability_product_key, read_long_run_probability_certificate,
-    read_measure_probability_certificate, read_probability_certificate,
-    read_probability_proof_document, read_reset_long_run_probability_certificate,
-    read_value_bounds_measure_certificate, read_value_bounds_probability_certificate,
-    read_value_bounds_probability_proof_document, read_weighted_long_run_probability_certificate,
-    write_elapsed_quantile_subsystem, write_fair_probability_certificate,
+    digital_probability_product_key, read_general_long_run_probability_certificate,
+    read_long_run_probability_certificate, read_measure_probability_certificate,
+    read_probability_certificate, read_probability_proof_document,
+    read_reset_long_run_probability_certificate, read_value_bounds_measure_certificate,
+    read_value_bounds_probability_certificate, read_value_bounds_probability_proof_document,
+    read_weighted_long_run_probability_certificate, write_elapsed_quantile_subsystem,
+    write_fair_probability_certificate, write_general_long_run_probability_certificate,
     write_long_run_probability_certificate, write_measure_probability_certificate,
     write_probability_certificate, write_probability_proof_document,
     write_probability_proof_document_with_work_scope, write_reset_long_run_probability_certificate,
@@ -538,26 +545,28 @@ pub use probability_certificate::{
     ActivationPhase, BoundMembers, CertificateRole, ChainRefusal, ClaimBinding, ClaimClock,
     ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail,
     ExactProbabilityAcceptance, ExactProbabilityCertificate, ExactProbabilityCertificateCheck,
-    ExactProbabilityGraphError, ExactProbabilityValue, LongRunOptimization, LongRunPolicyChoice,
-    LongRunPolicyRow, LongRunProbabilityComponent, LongRunProbabilityDocument, MeasureObjective,
-    MeasurePayoffKind, MeasureProbabilityDocument, OnEachInstances, OnEachOutcome,
-    ProbabilisticCounterexample, ProbabilisticSchedulerChoice, ProbabilityBoundSide,
-    ProbabilityCertificateDocument, ProbabilityCertificateLocus, ProbabilityCertificatePart,
-    ProbabilityCertificateRejection, ProbabilityCertificateRule, ProbabilityDocumentError,
+    ExactProbabilityGraphError, ExactProbabilityValue, GeneralLongRunControl,
+    GeneralLongRunDocument, LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow,
+    LongRunProbabilityComponent, LongRunProbabilityDocument, MeasureObjective, MeasurePayoffKind,
+    MeasureProbabilityDocument, OnEachInstances, OnEachOutcome, ProbabilisticCounterexample,
+    ProbabilisticSchedulerChoice, ProbabilityBoundSide, ProbabilityCertificateDocument,
+    ProbabilityCertificateLocus, ProbabilityCertificatePart, ProbabilityCertificateRejection,
+    ProbabilityCertificateRule, ProbabilityConditional, ProbabilityDocumentError,
     ProbabilityDocumentIoLimits, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
     ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus, ProbabilityKeyAdmission,
-    ProbabilityObjective, ProbabilityPackageRequest, ProbabilityProductKey,
-    ProbabilityProofDocument, ProbabilityRewardObjective, ProbabilitySourceError,
-    ProbabilitySourceLimits, ProbabilitySourceRequest, ProbabilityStateEvent,
-    ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness, ProbabilityValueFreeAcceptance,
-    ProbabilityWitnessError, ProbabilityWitnessPath, ProbabilityWitnessReplay,
-    ProbabilityWitnessStep, ProofProfile, RegionClock, RegionKey, ReproducedProbabilityWitness,
-    ReproducedTimedChain, ResetLongRunAnchor, ResetLongRunControl, ResetLongRunDocument,
-    ResetLongRunInterval, ResetLongRunRealization, ResetLongRunScope, ResetLongRunSide,
-    SubsystemBoundKind, TimedChain, TimedChainBranch, TimedChainState, TimedProbabilityForm,
-    TimedProbabilityObjective, TimedProbabilityRoute, ValueBoundsMeasureCertificate,
-    ValueBoundsPolicyHint, ValueBoundsProbabilityCertificate, ValueBoundsProbabilityProofDocument,
-    WeightedLongRunProbabilityDocument, WorkloadFreeDelayRefusal,
+    ProbabilityLimitReading, ProbabilityObjective, ProbabilityPackageRequest,
+    ProbabilityProductKey, ProbabilityProofDocument, ProbabilityRewardObjective,
+    ProbabilitySourceError, ProbabilitySourceLimits, ProbabilitySourceRequest,
+    ProbabilityStateEvent, ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness,
+    ProbabilityValueFreeAcceptance, ProbabilityWitnessError, ProbabilityWitnessPath,
+    ProbabilityWitnessReplay, ProbabilityWitnessStep, ProofProfile, RegionClock, RegionKey,
+    ReproducedProbabilityWitness, ReproducedTimedChain, ResetLongRunAnchor, ResetLongRunControl,
+    ResetLongRunDocument, ResetLongRunInterval, ResetLongRunProjection, ResetLongRunRealization,
+    ResetLongRunScope, ResetLongRunSide, SubsystemBoundKind, TimedChain, TimedChainBranch,
+    TimedChainState, TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
+    ValueBoundsMeasureCertificate, ValueBoundsPolicyHint, ValueBoundsProbabilityCertificate,
+    ValueBoundsProbabilityProofDocument, WeightedLongRunProbabilityDocument,
+    WorkloadFreeDelayRefusal,
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{

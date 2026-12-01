@@ -159,7 +159,8 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
         &outcome,
         &ModelCheckLimits::default(),
         &SimulationCertificateRequest {
-            concrete: concrete.clone(),
+            concrete: fsl_analyze::analyze::checked_subject(&concrete, Vec::new())
+                .expect("the concrete input names its package"),
             refinement: RefinementRead::name(world.refinement()).to_owned(),
             abstract_initial: initials.clone().into(),
         },

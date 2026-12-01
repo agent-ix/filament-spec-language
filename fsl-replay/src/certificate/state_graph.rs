@@ -45,7 +45,6 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::{Cancel, ObjectReference, ValueType};
-use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     ModelSimState, ModelSystem, NoClaimInstances, PredicateReading, TerminalClass,
 };
@@ -56,6 +55,7 @@ use crate::certificate::check::{
     admit, expansion_halt, finish, poll, stopped, widen, Budgets, Checker, Halt, Step,
 };
 use crate::certificate::closure::{CertificateRejection, ClosureRefusal, TemporalCertificateCheck};
+use crate::certificate::subject::CheckedSubject;
 use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits};
 use crate::probability_certificate::is_model_state_key;
@@ -77,10 +77,12 @@ pub struct StateGraphCertificate {
 }
 
 /// What [`check_state_graph`] checks: the model subject, re-admitted by the
-/// checker, the claim and the instance's `over` binding.
+/// checker from its own model input (FR-1051 "No producer objects"), the
+/// claim and the instance's `over` binding.
 pub struct StateGraphCertificateRequest<'a> {
-    /// The model subject (FR-125).
-    pub subject: ModelSubject<'a>,
+    /// The model subject (FR-125): the package handle, binding, limits and
+    /// proof bounds; the checker reads the model input from the package.
+    pub subject: CheckedSubject<'a>,
     /// The checked claim.
     pub claim: &'a CheckedStateGraphClaim,
     /// The object the instance binds the claim's `over` parameter to; `None`
@@ -109,7 +111,7 @@ pub fn check_state_graph(
     if shape.is_err() {
         return finish(shape);
     }
-    let simulation = request.subject.simulation.clone();
+    let simulation = request.subject.simulation();
     let budgets = Budgets::of(&simulation);
     let system = admit(simulation, &request.subject.proof_bounds)?;
     if request.claim.over().is_none() && system.initial().is_empty() {

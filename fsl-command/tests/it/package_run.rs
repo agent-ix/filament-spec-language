@@ -46,6 +46,40 @@ fn compile_named(directory: &Path, unit: &str, package_name: &str) {
     std::fs::remove_file(directory.join("unit.native")).unwrap();
 }
 
+fn compile_temporal_package(directory: &Path) -> Value {
+    let unit = "language \"ix:native\" edition \"1-draft\";\n\
+        profile ep = \"filament.temporal.event-position.false-extension/v1\";\n\
+        model Config = \"example/config-version\";\n\
+        temporal Budgeted using ep over (c: Config::ConfigVersion) clock \"model-steps\" on origin {\n\
+          always[0,1] holds(c.versionNumber >= 0)\n\
+        }\n";
+    std::fs::write(directory.join("unit.native"), unit).unwrap();
+    std::fs::write(
+        directory.join("model.semantic-ir.json"),
+        crate::config_version_spine::spine::DOMAIN_PACKAGE,
+    )
+    .unwrap();
+    let request = json!({"format": "native-compile/1", "request": {
+        "models": [{"format": "semantic-ir/2.0.0", "source": {
+            "file": "model.semantic-ir.json", "authority": "agent-ix",
+            "identity": "example/config-version", "document": "ConfigVersion",
+            "formal_revision": 1}}],
+        "program": {"source": source("unit.native")},
+        "output": {"package": "package.json"},
+        "handoff": {"directory": "handoff", "package_name": "test:package-run-unit",
+            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}
+    }});
+    let path = directory.join("compile.json");
+    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    fsl_command::command::compile(&path).expect("the temporal package compiles");
+    let package: Value =
+        serde_json::from_slice(&std::fs::read(directory.join("package.json")).unwrap()).unwrap();
+    let bindings = package["temporal_bindings"].as_array().unwrap();
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0]["clock"]["kind"], "event_position");
+    bindings[0]["clock"].clone()
+}
+
 /// Runs `request` as a `native-run/1` request in `directory`: the exit code
 /// and the result or refusal document.
 fn run(directory: &Path, request: Value) -> (u8, Value) {
@@ -592,6 +626,61 @@ fn a_prepared_package_call_runs_through_its_executor() {
         "{}",
         result.value
     );
+}
+
+/// FR-531-AC-65/66/67: the production package-run route propagates its
+/// already-charged native ledger into the package model input before exact
+/// temporal source attribution reads the admitted use-location graph.
+#[test]
+#[trace("TC-1331", "FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67")]
+fn package_temporal_run_uses_the_prepared_caller_budget_for_source_attribution() {
+    let directory = tempfile::tempdir().unwrap();
+    let clock = compile_temporal_package(directory.path());
+    let snapshot = |identity: &str, version: &str| {
+        json!({"format": "filament.state.snapshot/v1",
+            "identity": {"authority": "agent-ix", "identity": identity},
+            "observation": "current",
+            "anchor": {"kind": "handler", "name": "validate"},
+            "model": {"identity": "example/config-version"},
+            "populations": [{"population": "ix://example/config-version/config_history",
+                "complete": true, "objects": [{"key": "child",
+                    "type": "ix://example/config-version/ConfigVersion",
+                    "fields": {"versionNumber": {"integer": version},
+                        "parent": {"absent": {}}}}]}]})
+    };
+    for (file, identity, version) in [
+        ("first.json", "test:package-run:first", "1"),
+        ("second.json", "test:package-run:second", "2"),
+    ] {
+        std::fs::write(
+            directory.path().join(file),
+            serde_json::to_vec(&snapshot(identity, version)).unwrap(),
+        )
+        .unwrap();
+    }
+    let (exit, value) = run(
+        directory.path(),
+        json!({"models": [{"format": "semantic-ir/2.0.0", "source": {
+            "file": "model.semantic-ir.json", "authority": "agent-ix",
+            "identity": "example/config-version", "document": "ConfigVersion",
+            "formal_revision": 1}}],
+            "package": {"directory": "handoff"},
+            "sources": [source("unit.native")],
+            "clause": {"selection": {"temporal": {
+                "name": "Budgeted",
+                "trace": {"progressed": {
+                    "positions": ["first", "second"],
+                    "progress": {"watermark": 1, "completeness": {"complete": {"through": 1}},
+                        "scope": "closed", "execution": "closed"},
+                    "lower_boundary": "authoritative-origin",
+                    "binding": {"profile": "filament.temporal.event-position.false-extension/v1",
+                        "clock": "model-steps", "parameters": clock}}},
+                "over": {"reference": {"population": "ix://example/config-version/config_history",
+                    "key": "child"}}}},
+                "observations": {"first": "first.json", "second": "second.json"}}}),
+    );
+    assert_eq!(exit, 0, "{value}");
+    assert!(value.to_string().contains("versionNumber >= 0"), "{value}");
 }
 
 /// FR-945-AC-2: a function the package does not declare refuses

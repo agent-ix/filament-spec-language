@@ -613,9 +613,9 @@ pub fn analyze(
 /// [`analyze`] over `analysis`, where an item of `components` is analyzed
 /// over its own checked package (FR-1044: a clause of a component of a
 /// composition) instead of the run's.
-#[implements("FR-281-AC-9", "FR-281-AC-20")]
+#[implements("FR-281-AC-9", "FR-281-AC-20", "FR-621-AC-31")]
 pub(crate) fn analyze_bound<'a>(
-    analysis: super::RunInput<'a>,
+    mut analysis: super::RunInput<'a>,
     binding: &super::SubjectBinding<'_>,
     provision: &SourceProvision,
     requested: &[NegotiatedItem],
@@ -631,8 +631,22 @@ pub(crate) fn analyze_bound<'a>(
         cancel,
         certification,
     } = execution;
-    let (package, input) = (analysis.package, &analysis.model);
     use fsl_foundation::diagnostic::{StageFailure, Staged};
+    analysis
+        .model
+        .prepare_normalized_models(binding.packages, limits.normalization)
+        .map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Binding(failure)))?;
+    let (reference_budget, reference_identity) = match analysis.model.reference_budget() {
+        Some((budget, identity)) => (std::sync::Arc::clone(budget), identity),
+        None => (
+            std::sync::Arc::new(std::sync::Mutex::new(limits.read.native_join_budget())),
+            super::reference_output::identity_limits(limits),
+        ),
+    };
+    analysis.model = analysis
+        .model
+        .with_reference_budget(reference_budget.clone(), reference_identity);
+    let (package, input) = (analysis.package, &analysis.model);
     // The compiled package is read back through the strict reader once,
     // before the binding is admitted and before any item runs: a reader
     // refusal (a domain package the binding leaves out, among them) is this
@@ -641,13 +655,14 @@ pub(crate) fn analyze_bound<'a>(
     // settle as they do without one.
     let mut own_refusal = None;
     let selections = super::clause_item::clock_selections(package, provision);
-    let read = match crate::provider::read_package_with_temporal_selections(
+    let (read, retained) = crate::provider::read_package_with_graph(
         package,
         binding.packages,
         limits.emit,
         limits.read,
         &selections,
-    ) {
+    );
+    let read = match read {
         Ok(read) => Some(read),
         Err(crate::provider::NotAdmitted::Refused(refusal)) => {
             return Err(StageFailure::Refused(super::AnalyzeRefusal::Package(
@@ -683,9 +698,23 @@ pub(crate) fn analyze_bound<'a>(
     let shared = read
         .as_ref()
         .map(|read| crate::provider::Shared::of(read, binding.packages, &selections));
-    let own = match &read {
-        Some(read) => super::DocumentGraphs::of_bytes(read.emission().package().bytes()),
-        None => Err(super::GraphUnavailable::of_not_admitted(own_refusal)),
+    let mut unavailable_nodes = BTreeMap::new();
+    let own = match (&read, retained) {
+        (Some(read), _) => super::DocumentGraphs::of_bytes(read.emission().package().bytes()),
+        (None, Some(retained)) => {
+            let (graph, unavailable) = retained.into_parts();
+            unavailable_nodes.insert(
+                None,
+                unavailable
+                    .into_iter()
+                    .map(|(node, cause)| {
+                        (node, super::GraphUnavailable::EmitRefused(Box::new(cause)))
+                    })
+                    .collect(),
+            );
+            Ok(graph)
+        }
+        (None, None) => Err(super::GraphUnavailable::of_not_admitted(own_refusal)),
     };
     let mut dependency_graphs = BTreeMap::new();
     for dependency in package.dependencies().values().chain(components.values()) {
@@ -693,12 +722,14 @@ pub(crate) fn analyze_bound<'a>(
         if dependency_graphs.contains_key(&name) {
             continue;
         }
-        let graph = match crate::provider::read_package(
+        let (read, retained) = crate::provider::read_package_with_graph(
             dependency,
             binding.packages,
             limits.emit,
             limits.read,
-        ) {
+            &[],
+        );
+        let graph = match read {
             Ok(read) => super::DocumentGraphs::of_bytes(read.emission().package().bytes()),
             Err(crate::provider::NotAdmitted::Refused(refusal)) => {
                 return Err(StageFailure::Refused(super::AnalyzeRefusal::Package(
@@ -710,30 +741,40 @@ pub(crate) fn analyze_bound<'a>(
                     super::AnalyzeRefusal::HostAllocationFailed(failure),
                 ));
             }
-            Err(crate::provider::NotAdmitted::Other(refusal)) => {
-                Err(super::GraphUnavailable::of_not_admitted(refusal))
-            }
+            Err(crate::provider::NotAdmitted::Other(refusal)) => match retained {
+                Some(retained) => {
+                    let (graph, unavailable) = retained.into_parts();
+                    unavailable_nodes.insert(
+                        Some(name.clone()),
+                        unavailable
+                            .into_iter()
+                            .map(|(node, cause)| {
+                                (node, super::GraphUnavailable::EmitRefused(Box::new(cause)))
+                            })
+                            .collect(),
+                    );
+                    Ok(graph)
+                }
+                None => Err(super::GraphUnavailable::of_not_admitted(refusal)),
+            },
         };
         dependency_graphs.insert(name, graph);
     }
-    // A package that does not emit has no graph and writes no held id, so its
-    // own graph is checked when an item needs it. A component an item is
-    // analyzed over always writes held ids, so one without a graph ends the
-    // run before any engine runs.
-    for component in components.values() {
-        if let Some(Err(cause)) = dependency_graphs.get(component.graph().package_name()) {
-            return Err(StageFailure::Refused(super::AnalyzeRefusal::Emission(
-                cause.clone(),
-            )));
-        }
-    }
+    // Graph availability is checked only when an item's result needs its
+    // indices; a missing graph of a component does not stop a sibling item.
     // The run's own items borrow that one read for their root lookups
     // (FR-940 "A refused read of the compiled package").
     let mut own_run: super::RunInput<'_> = analysis;
     own_run.model.source_read = shared.map(|shared| shared.read);
     let component_runs: BTreeMap<RequestIndex, super::RunInput<'_>> = components
         .iter()
-        .map(|(index, package)| (*index, super::RunInput::source(package)))
+        .map(|(index, package)| {
+            let mut input = super::RunInput::source(package);
+            input.model = input
+                .model
+                .with_reference_budget(reference_budget.clone(), reference_identity);
+            (*index, input)
+        })
         .collect();
     let items = requested
         .iter()
@@ -778,6 +819,7 @@ pub(crate) fn analyze_bound<'a>(
         graphs: super::DocumentGraphs {
             own,
             dependencies: dependency_graphs,
+            unavailable_nodes,
         },
     }))
 }
@@ -1843,7 +1885,7 @@ fn work<'a>(
         (expected, &negotiated.disposition)
     {
         if candidate.id().as_str() != expected {
-            built.work = Some(super::ItemWork::Engine(Box::new(move |_, _| {
+            built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _| {
                 super::EngineReport::Refused(super::Refusal::Unsupported(
                     fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
                 ))
@@ -1910,7 +1952,7 @@ pub(super) fn contract_checker_bound<'a>(
         return built;
     }
     if matches!(item.extent, ExtentClassification::Unbounded { .. }) {
-        built.work = Some(super::ItemWork::Engine(Box::new(move |_, _| {
+        built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _| {
             super::EngineReport::Refused(super::Refusal::RequiresBound)
         })));
     }

@@ -190,13 +190,14 @@ pub enum LivenessRefusal {
 ///
 /// [`ModelCheckRefusal`] as [`check_model`](super::check_model) returns it,
 /// and [`LivenessRefusal`] for a clause this engine does not decide yet.
-pub(super) fn check(
-    request: ModelCheckRequest<'_>,
+#[implements("FR-940-AC-61")]
+pub(super) fn check<'a>(
+    request: ModelCheckRequest<'a>,
     cancel: &Cancel,
     stutter_closure: bool,
     retained: &Budget,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
-) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+) -> Result<super::check::ModelCheckRun<'a>, ModelCheckRefusal> {
     let ModelCheckItem::Clause { clause, letters } = request.item else {
         return Err(fault("a-liveness-item-is-a-clause"));
     };
@@ -229,96 +230,102 @@ pub(super) fn check(
     let max_candidates = request.subject.simulation.expansion.max_candidates;
     let system = ModelSystem::new(request.subject.simulation.clone())
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
-    check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
-    let group = if request.reductions.is_empty() {
-        SymmetryGroup::default()
-    } else {
-        match precheck(
-            &request.reductions,
-            &request.item,
-            &system,
-            request.limits.limits.max_states,
-        )? {
-            Admitted::Group(group) => group,
-            Admitted::Settled(outcome) => return Ok(outcome),
-        }
-    };
-    // The instances are the keys of the universes of the populations that
-    // admit the clause's `over` type (FR-125 Instancing); under symmetry one
-    // per orbit, run under its stabiliser (FR-151 "Instances").
-    let claim = claim_bindings(&system, &clause.over().1)?;
-    let empty = claim.empty();
-    let instances = claim.into_instances();
-    refuse_capture_read(request.item)?;
-    let bindings: Vec<Binding> = if symmetric {
-        reduce::instance_groups(Some(&instances), &group)
-            .into_iter()
-            .filter_map(|instance| {
-                let representative = instance.representative?;
-                Some(Binding {
-                    applied: Some(AppliedReduction::Symmetry {
-                        groups: group.classes.clone(),
-                        orbit: instance.orbit,
-                        stabiliser: instance.group.classes.clone(),
-                    }),
-                    instance: representative,
-                    group: instance.group,
+    let outcome = (|| {
+        check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
+        let group = if request.reductions.is_empty() {
+            SymmetryGroup::default()
+        } else {
+            match precheck(
+                &request.reductions,
+                &request.item,
+                &system,
+                request.limits.limits.max_states,
+            )? {
+                Admitted::Group(group) => group,
+                Admitted::Settled(outcome) => return Ok(outcome),
+            }
+        };
+        // The instances are the keys of the universes of the populations that
+        // admit the clause's `over` type (FR-125 Instancing); under symmetry one
+        // per orbit, run under its stabiliser (FR-151 "Instances").
+        let claim = claim_bindings(&system, &clause.over().1)?;
+        let empty = claim.empty();
+        let instances = claim.into_instances();
+        refuse_capture_read(request.item)?;
+        let bindings: Vec<Binding> = if symmetric {
+            reduce::instance_groups(Some(&instances), &group)
+                .into_iter()
+                .filter_map(|instance| {
+                    let representative = instance.representative?;
+                    Some(Binding {
+                        applied: Some(AppliedReduction::Symmetry {
+                            groups: group.classes.clone(),
+                            orbit: instance.orbit,
+                            stabiliser: instance.group.classes.clone(),
+                        }),
+                        instance: representative,
+                        group: instance.group,
+                    })
                 })
-            })
-            .collect()
-    } else {
-        instances
-            .into_iter()
-            .map(|instance| Binding {
-                instance,
-                group: SymmetryGroup::default(),
-                applied: None,
-            })
-            .collect()
-    };
-    decide_bindings(
-        &system,
-        Bound {
-            clause,
-            letters,
-            fairness: clause.fairness(),
-            diagnostic_fairness: None,
-            bindings: &bindings,
-            memory_bound: None,
-            message_bound: None,
-            instance_bound: None,
-            constraint: request.reductions.constraint.as_deref(),
-            retained,
-            root_cancelled,
-            empty,
-            certify: Certify {
-                instances: &|| {
-                    request.item.instances_for(
-                        &request.subject,
-                        &system,
-                        request.temporal_clock_selections,
-                        cancel,
-                        SubjectKind::Ordinary,
-                        request.limits.max_automaton_states,
-                    )
+                .collect()
+        } else {
+            instances
+                .into_iter()
+                .map(|instance| Binding {
+                    instance,
+                    group: SymmetryGroup::default(),
+                    applied: None,
+                })
+                .collect()
+        };
+        decide_bindings(
+            &system,
+            Bound {
+                clause,
+                letters,
+                fairness: clause.fairness(),
+                diagnostic_fairness: None,
+                bindings: &bindings,
+                memory_bound: None,
+                message_bound: None,
+                instance_bound: None,
+                constraint: request.reductions.constraint.as_deref(),
+                retained,
+                root_cancelled,
+                empty,
+                certify: Certify {
+                    instances: &|| {
+                        request.item.instances_for(
+                            &request.subject,
+                            &system,
+                            request.temporal_clock_selections,
+                            cancel,
+                            SubjectKind::Ordinary,
+                            request.limits.max_automaton_states,
+                        )
+                    },
                 },
             },
-        },
-        RunRequest {
-            max_depth: request.max_depth,
-            workers: request.workers,
-            partial_order: request.reductions.partial_order,
-            stutter_closure,
-            limits: request.limits,
-            meter,
-            max_candidates,
-            #[cfg(feature = "engine-probe")]
-            probe,
-            #[cfg(not(feature = "engine-probe"))]
-            _probe: std::marker::PhantomData,
-        },
-        cancel,
-    )
+            RunRequest {
+                max_depth: request.max_depth,
+                workers: request.workers,
+                partial_order: request.reductions.partial_order,
+                stutter_closure,
+                limits: request.limits,
+                meter,
+                max_candidates,
+                #[cfg(feature = "engine-probe")]
+                probe,
+                #[cfg(not(feature = "engine-probe"))]
+                _probe: std::marker::PhantomData,
+            },
+            cancel,
+        )
+    })();
+    outcome.map(|outcome| super::check::ModelCheckRun {
+        outcome,
+        system: Some(system),
+    })
 }
 
 /// FR-126 and FR-212 for a liveness (TP-4) clause over a protocol subject

@@ -14,6 +14,66 @@ use super::{closed_object, member, WireDefect, WireDefectKind};
 pub struct RationalObject;
 
 impl RationalObject {
+    pub(crate) fn value_with(
+        rational: &Rational,
+        resources: &mut crate::ReferenceScope<'_, '_, '_, '_>,
+    ) -> Result<Value, crate::ReferenceCodecError> {
+        let mut map = serde_json::Map::new();
+        for (name, integer) in [
+            ("denominator", rational.denominator()),
+            ("numerator", rational.numerator()),
+        ] {
+            let text = resources.resource_member(name, |r| r.resource_decimal(integer))?;
+            resources.resource_put(&mut map, name, Value::String(text))?;
+        }
+        Ok(Value::Object(map))
+    }
+
+    pub(crate) fn read_with<E: From<crate::ReferenceCodecError>>(
+        value: &Value,
+        resources: &mut crate::ReferenceScope<'_, '_, '_, '_>,
+        shape: impl Fn(WireDefect) -> E,
+    ) -> Result<Rational, E> {
+        resources.resource_work(1)?;
+        if let Some(map) = value.as_object() {
+            for name in map.keys() {
+                let work = name
+                    .len()
+                    .checked_mul(Self::MEMBERS.len())
+                    .ok_or_else(|| resources.resource_overflow())?;
+                resources.resource_work(work)?;
+            }
+        }
+        let map = closed_object(value, &Self::MEMBERS, &[]).map_err(&shape)?;
+        let mut integer = |name: &str| {
+            resources.resource_member(name, |resources| {
+                let text = member(map, name).map_err(&shape)?.as_str().ok_or_else(|| {
+                    shape(WireDefect::new(
+                        format!("/{name}"),
+                        WireDefectKind::WrongKind,
+                    ))
+                })?;
+                resources.resource_integer(text)?.ok_or_else(|| {
+                    shape(WireDefect::new(format!("/{name}"), WireDefectKind::Invalid))
+                })
+            })
+        };
+        let numerator = integer("numerator")?;
+        let denominator = integer("denominator")?;
+        resources.resource_work(1)?;
+        if denominator.is_zero() || denominator.is_negative() {
+            return Err(shape(WireDefect::new("", WireDefectKind::Invalid)));
+        }
+        if !resources.resource_coprime(&numerator, &denominator)? {
+            return Err(shape(WireDefect::new("", WireDefectKind::Invalid)));
+        }
+        if denominator == Integer::one() {
+            Ok(Rational::from_integer(numerator))
+        } else {
+            Err(resources.resource_rational_unavailable().into())
+        }
+    }
+
     /// The object's members.
     pub const MEMBERS: [&'static str; 2] = ["denominator", "numerator"];
 

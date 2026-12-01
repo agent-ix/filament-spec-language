@@ -438,7 +438,9 @@ fn settle(disposition: ClauseDisposition) -> ClauseEvaluation {
                 coded(stage, category, code, "")
             }
         }
-        ClauseDisposition::UnknownLanguage { .. }
+        ClauseDisposition::UseSource { .. }
+        | ClauseDisposition::ConsumingSlot { .. }
+        | ClauseDisposition::UnknownLanguage { .. }
         | ClauseDisposition::ExtractionClauseCount { .. }
         | ClauseDisposition::NotAPredicate { .. }
         | ClauseDisposition::FrameViolation(_)

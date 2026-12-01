@@ -1067,6 +1067,21 @@ pub enum ModelBasedTestError {
     NotSimulated(#[from] crate::simulation::NotSimulated),
 }
 
+impl ModelBasedTestError {
+    /// The FR-331 tool-failure defect this stop settles as, when it is one:
+    /// FR-190 "Refusals" writes a run stopped by it as `failed`, never as a
+    /// refusal of the request. State-model and value-clause runs share it.
+    fn tool_failure_defect(&self) -> Option<ModelBasedTestDefect> {
+        match self {
+            Self::Shrink(ModelShrinkError::NotCounterexample) => {
+                Some(ModelBasedTestDefect::InvalidShrink)
+            }
+            Self::OracleDisagreement { .. } => Some(ModelBasedTestDefect::OracleDisagreement),
+            _ => None,
+        }
+    }
+}
+
 /// Run seeded model-based cases for the invariant named by clause.
 ///
 /// The model expansion evaluates invariant bodies through FR-181. A failing
@@ -1285,14 +1300,12 @@ fn run_model_based_test_with_system_and_admission(
             ));
         }
     }
-    let defect = match &outcome {
-        Err(ModelBasedTestError::Shrink(ModelShrinkError::NotCounterexample)) => {
-            ModelBasedTestDefect::InvalidShrink
-        }
-        Err(ModelBasedTestError::OracleDisagreement { .. }) => {
-            ModelBasedTestDefect::OracleDisagreement
-        }
-        _ => return outcome,
+    let Some(defect) = outcome
+        .as_ref()
+        .err()
+        .and_then(ModelBasedTestError::tool_failure_defect)
+    else {
+        return outcome;
     };
     let Some(name) = clause_name(system, identity) else {
         return outcome;
@@ -1750,6 +1763,38 @@ fn caseless_record(
     }
 }
 
+/// The record of a value-clause run a tool defect stopped: `failed` with the
+/// `tool-failure` cause, and no case.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the tool-failure record preserves the exact request limits"
+)]
+#[implements("FSpec-FR-190-AC-35")]
+fn value_tool_failure_record(
+    limits: ModelBasedRunLimits,
+    clause: String,
+    sampler: &DefinitionRef,
+    seed: u64,
+    max_cases: u64,
+    max_trace_length: usize,
+    max_value_bits: Option<u64>,
+    defect: ModelBasedTestDefect,
+) -> ModelBasedTestResult {
+    let mut record = caseless_record(
+        limits,
+        clause,
+        sampler,
+        seed,
+        max_cases,
+        max_trace_length,
+        max_value_bits,
+        ModelBasedTestEvidence::Failed,
+        ModelBasedTestCause::ToolFailure { defect },
+    );
+    record.state_model = false;
+    record
+}
+
 fn model_size_bounded_roots(
     system: &ModelSystem<'_>,
     max_value_bits: Option<u64>,
@@ -1879,6 +1924,19 @@ fn run_model_based_value_function_entry(
             ExpansionLimit::EvaluationMeter(incomplete.limit_kind),
             incomplete.limit,
         )),
+        Err(error) => match error.tool_failure_defect() {
+            Some(defect) => Ok(value_tool_failure_record(
+                limits,
+                name,
+                sampler,
+                seed,
+                max_cases,
+                trace_length,
+                max_value_bits,
+                defect,
+            )),
+            None => Err(error),
+        },
         result => result,
     }
 }
@@ -2581,21 +2639,23 @@ fn run_model_based_contract_clause(
         &stops,
     ) {
         Ok(partitions) => partitions,
-        Err(ModelBasedTestError::OracleDisagreement { .. }) => {
-            return tool_failure_record(
-                system,
-                &clause.name,
-                sampler,
-                seed,
-                max_cases,
-                max_trace_length,
-                max_value_bits,
-                position_limit,
-                reachability_limits,
-                ModelBasedTestDefect::OracleDisagreement,
-            );
-        }
-        Err(error) => return Err(error),
+        Err(error) => match error.tool_failure_defect() {
+            Some(defect) => {
+                return tool_failure_record(
+                    system,
+                    &clause.name,
+                    sampler,
+                    seed,
+                    max_cases,
+                    max_trace_length,
+                    max_value_bits,
+                    position_limit,
+                    reachability_limits,
+                    defect,
+                );
+            }
+            None => return Err(error),
+        },
     };
     run_model_based_with_oracle(
         system,
@@ -3287,11 +3347,13 @@ fn contract_result(
                     if !undefined {
                         detail.replace(Some(contract_evidence(
                             system,
-                            identity,
-                            &clause.context,
+                            ContractSite {
+                                identity,
+                                context: &clause.context,
+                                declaring,
+                                operation,
+                            },
                             trace,
-                            declaring,
-                            operation,
                             &case.transition,
                             state,
                             None,
@@ -3432,11 +3494,13 @@ fn contract_result(
                     if failure.is_none() {
                         detail.replace(Some(contract_evidence(
                             system,
-                            identity,
-                            &clause.context,
+                            ContractSite {
+                                identity,
+                                context: &clause.context,
+                                declaring,
+                                operation,
+                            },
                             trace,
-                            declaring,
-                            operation,
                             &step.transition,
                             &states[index],
                             Some(&states[index + 1]),
@@ -3463,21 +3527,33 @@ fn contract_result(
     })
 }
 
+/// A contract clause: its identity, and where it is declared: the context
+/// object type and the operation (declaring type and name) it constrains.
+struct ContractSite<'a> {
+    identity: &'a NodeKey,
+    context: &'a EffectiveId,
+    declaring: &'a EffectiveId,
+    operation: &'a str,
+}
+
 /// FSpec FR-485 "Counterexample" for the clause undefined at `pre`, applying
 /// `transition`: the states as FR-181 typed `record` values, the arguments
 /// beside their parameter declarations, and the typed result when a
 /// `post`-state was read.
 fn contract_evidence(
     system: &ModelSystem<'_>,
-    identity: &NodeKey,
-    context: &EffectiveId,
+    site: ContractSite<'_>,
     trace: &ModelTrace,
-    declaring: &EffectiveId,
-    operation: &str,
     transition: &ModelTransition,
     pre: &ModelSimState,
     post: Option<&ModelSimState>,
 ) -> Result<ModelBasedTraceEvidence, ModelBasedTestError> {
+    let ContractSite {
+        identity,
+        context,
+        declaring,
+        operation,
+    } = site;
     let receiver = ModelSystem::transition_receiver(transition);
     let context = system
         .declaration_key_of_type(context)

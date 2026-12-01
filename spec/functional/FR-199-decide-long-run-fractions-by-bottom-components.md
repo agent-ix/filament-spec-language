@@ -126,6 +126,20 @@ independent ratio and realization checks accept it. A zero-time timed
 alternative cannot acquire the named-reward fallback in place of the
 normative lock/progress reading.
 
+### Positive-progress finite elapsed graphs
+
+When optimizing a rebuilt finite elapsed graph, EN-5 SHALL exclude a recurrent
+policy with zero elapsed denominator from ratio candidates, without rejecting
+other positive-progress policies of the same MEC. It SHALL check every
+internal action's centered Bellman inequality and select a tight policy with
+positive elapsed in every reachable bottom class. A feasible bias whose tight
+actions admit no such policy SHALL NOT end the bias search. A maximal MEC
+whose internal actions all have zero elapsed SHALL offer only its exits in
+the quotient, with no invented stay payoff. The source independently owns
+lock classification; a closed zero-elapsed nonterminal graph supplies no
+positive-progress numerical solution. These rules do not change the
+unweighted or named-reward zero-weight fallback.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -138,6 +152,8 @@ normative lock/progress reading.
 | FR-199-AC-6 | The `Avail2` variant of AC-2, with reward `cost` equal to 1 on `tick`, 1 on `repair_fast`, and 3 on `repair_slow`, decides `long-run fraction holds(v.up) weighted by cost` over every scheduler: the minimum is `1000/1003` (always `repair_slow`) and the maximum is `1800/1801` (always `repair_fast`). Each bound has an independently checked weighted MEC certificate. | Test (TC-2177) |
 | FR-199-AC-7 | A unit-delay two-mode model with lower/upper readings and a history alternating true/false blocks of length 2^(2^k) has pathwise liminf 0 and limsup 1. Every history remains admitted; the two reading functions are defined, while convergent finite-chain results and the existing zero-reward fallback retain their values. | Test |
 | FR-199-AC-8 | An initial equal-probability branch to cycles with true/false durations (1,3) and (6,2) gives expected delay ratio 1/2, not the pooled 7/12. Each component transports gain equal to its ratio and a bias in the checked time unit. | Test |
+| FR-199-AC-9 | A finite two-state elapsed MEC with false t offering a zero move to true s or an elapsed-1 self-loop, and s offering a zero self-loop or an elapsed-1 move to t, has extrema 0 and 1. The minimum's first feasible bias h(t)=h(s)=0 has no proper tight route from s; the search continues to h(s)-h(t)=1 and selects the elapsed-positive route. The complementary maximum has the dual result, and a true state offering zero-self before elapsed-1-self selects positive progress at ratio 1. | Test |
+| FR-199-AC-10 | A zero-elapsed MEC with a zero self-loop and a leaky exit of probabilities 1/2 back to itself and 1/4 each to decided payoffs 0 and 1 has elapsed value 1/2 under both extrema, no recurrent ratio component, and a proper exit policy. With one exit no strategy search is needed, so a zero policy-iteration budget does not invent a search stop. Its positional minimum remains 0. A closed zero-elapsed nonterminal graph does not acquire a numerical lock payoff. | Test |
 
 ## Dependencies
 

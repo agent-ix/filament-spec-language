@@ -235,10 +235,13 @@ fn refute_symbolic(
         ),
         request.claim,
         request.system,
-        &witness,
-        &[],
+        ReplayWitness {
+            witness: &witness,
+            scheduler: &[],
+        },
         request.limits,
         request.subject,
+        request.cancel,
     )
 }
 
@@ -469,7 +472,15 @@ pub(super) fn run(
                 &work,
             )
         })();
-        return checked_report(checked, certificate, binding, None, subject);
+        return checked_report_in(
+            checked,
+            certificate,
+            binding,
+            None,
+            subject,
+            &system,
+            cancel,
+        );
     }
     if let Some(crate::exact_probabilistic::TimedRoute::RegionNotBuilt(cause)) = route {
         return settled(&ExactProbBuildIssue::RegionNotBuilt(cause), subject);
@@ -603,5 +614,13 @@ pub(super) fn run(
     } else {
         Extremum::Min
     };
-    checked_report(checked, certificate, binding, Some(extremum), subject)
+    checked_report_in(
+        checked,
+        certificate,
+        binding,
+        Some(extremum),
+        subject,
+        &system,
+        cancel,
+    )
 }

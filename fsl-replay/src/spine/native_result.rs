@@ -2397,6 +2397,7 @@ pub fn read_native_run_result_bounded(
 }
 
 impl Disposition {
+    #[implements("FR-531-AC-69")]
     #[implements("FR-267-AC-14")]
     fn of(
         value: &ClauseDisposition,
@@ -2406,7 +2407,14 @@ impl Disposition {
     ) -> Result<Self, NativeRunResultError> {
         let mut result = Self::new(value.stage(), Category::of(value.category()));
         result.truth = value.truth();
-        match value {
+        match value.semantic() {
+            ClauseDisposition::ConsumingSlot { .. } => {
+                unreachable!("semantic strips slot wrappers")
+            }
+            ClauseDisposition::UseSource { failure, .. } => {
+                let catalog = failure.catalog_code();
+                result.refusal = Some(RefusalRecord::new(catalog.code(), Some(catalog.cause())));
+            }
             ClauseDisposition::Compile(refusal) => {
                 let mut record = RefusalRecord::new(refusal.code().as_str(), refusal.cause());
                 record.locus = refusal.region().map(|region| {
@@ -2625,7 +2633,10 @@ impl Disposition {
                                     BTreeMap::new()
                                 }
                             },
-                            crate::reference_codec::ReferenceCodecError::IdentityCopy {
+                            crate::reference_codec::ReferenceCodecError::HelperUnavailable {
+                                ..
+                            }
+                            | crate::reference_codec::ReferenceCodecError::IdentityCopy {
                                 ..
                             }
                             | crate::reference_codec::ReferenceCodecError::Universe { .. }
@@ -2636,6 +2647,12 @@ impl Disposition {
                             }
                         };
                         let mut fields = fields;
+                        if let Some((helper, tracking)) =
+                            super::run_value::reference_helper_details(error)
+                        {
+                            fields.insert("helper", helper.to_owned());
+                            fields.insert("tracking", tracking.to_owned());
+                        }
                         fields.insert(
                             "path",
                             super::run_value::reference_error_pointer(error).to_owned(),

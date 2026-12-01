@@ -27,6 +27,7 @@ use serde_json::Value as Json;
 
 use filament_checked::key::DeclarationKey;
 use fsl_semantics::model::state::{ModelState, StateField, StateModel};
+use fsl_semantics::source::PlaceStep;
 use fsl_semantics::source::{EnumBinding, VariantTypeDeclaration};
 use ix_trace_rs::implements;
 
@@ -1075,6 +1076,19 @@ pub(crate) fn reference_enc(reference: &ObjectReference) -> Enc {
     projection::reference(reference)
 }
 
+pub(super) fn clock_place_enc(
+    object: &ObjectReference,
+    field: &DeclarationKey,
+    path: &[PlaceStep],
+    slots: &[usize],
+) -> Enc {
+    projection::clock_place(object, field, path, slots)
+}
+
+pub(super) fn clock_place_step_enc(step: &PlaceStep, slot: Option<usize>) -> Enc {
+    projection::clock_place_step(step, slot)
+}
+
 /// FR-181's reference triple as RFC 8785 text: the encoding FR-196 names for
 /// the `binding` member of a probability product key.
 ///
@@ -1096,6 +1110,14 @@ pub fn encode_reference<S: Sink + ?Sized>(
     writer: &mut Writer<'_, S>,
 ) -> Result<(), Error> {
     projection::write_reference(reference, writer)
+}
+
+/// Write the existing declaration record directly through the caller's writer.
+pub(crate) fn encode_declaration<S: Sink + ?Sized>(
+    key: &DeclarationKey,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), Error> {
+    projection::write_declaration(writer, DeclarationRecord::of_key(key))
 }
 
 /// The UnitId text: the RFC 8785 text of its structural identity record.

@@ -714,7 +714,13 @@ impl RunRefusal {
                 | fsl_package::SourceEnumCatalogError::MissingIdentityWitness => None,
             },
             Self::Reference(error) => {
-                object(json!({"path": super::run_value::reference_error_pointer(error)}))
+                let mut fields = json!({"path": super::run_value::reference_error_pointer(error)});
+                if let Some((helper, tracking)) = super::run_value::reference_helper_details(error)
+                {
+                    fields["helper"] = json!(helper);
+                    fields["tracking"] = json!(tracking);
+                }
+                object(fields)
             }
             Self::RelationshipRequest { member } => object(json!({"path": member})),
             Self::MissingDeclaration { function } | Self::UnsupportedResult { function } => {
@@ -939,6 +945,7 @@ pub fn run_with_profile_catalog_and_integer_division(
     clippy::too_many_arguments,
     reason = "the run inputs and optional request-owned catalog are explicit"
 )]
+#[implements("FR-640-AC-2")]
 fn run_with_optional_profile_catalog(
     source: SourceIdentity,
     package_name: String,
@@ -967,8 +974,9 @@ fn run_with_optional_profile_catalog(
         &PrepareLimits::default(),
         profile_catalog,
         integer_division,
+        CallEmissionPolicy::Complete,
         cancel,
-        |_, _, _| Ok(()),
+        |_, _, _, _| Ok(()),
     )
     .map(|(outcome, ())| outcome)
 }
@@ -982,6 +990,7 @@ fn run_with_optional_profile_catalog(
     clippy::too_many_arguments,
     reason = "run's signature (FR-100) plus the one read of the compile's units"
 )]
+#[implements("FR-640-AC-2")]
 pub(crate) fn run_reading<T>(
     source: SourceIdentity,
     package_name: String,
@@ -1012,16 +1021,32 @@ pub(crate) fn run_reading<T>(
         prepare,
         profile_catalog,
         None,
+        CallEmissionPolicy::Complete,
         cancel,
-        read,
+        |checked, emitted, models, _| {
+            let emitted = emitted.ok_or_else(|| {
+                Box::new(RunRefusal::Fault(InternalFault::new(
+                    "call",
+                    "complete-call-retains-emission",
+                )))
+            })?;
+            read(checked, emitted, models)
+        },
     )
+}
+
+/// Whether the caller needs a complete artifact before the source call.
+#[derive(Clone, Copy)]
+pub(crate) enum CallEmissionPolicy {
+    Complete,
+    Requirements,
 }
 
 #[allow(
     clippy::too_many_arguments,
     reason = "run's explicit source, package, evaluation, backend, catalog and law inputs"
 )]
-#[ix_trace_rs::implements("NFR-141-AC-10")]
+#[implements("NFR-141-AC-10", "FR-621-AC-31")]
 pub(crate) fn run_reading_with_integer_division<T>(
     source: SourceIdentity,
     package_name: String,
@@ -1036,8 +1061,14 @@ pub(crate) fn run_reading_with_integer_division<T>(
     prepare: &PrepareLimits,
     profile_catalog: Option<ProfileCatalogInput<'_>>,
     integer_division: Option<crate::AdmittedIntegerDivision>,
+    emission_policy: CallEmissionPolicy,
     cancel: &Cancel,
-    read: impl FnOnce(&CheckedUnit, &EmittedUnit, &AdmittedModels) -> Result<T, Box<RunRefusal>>,
+    read: impl FnOnce(
+        &CheckedUnit,
+        Option<&EmittedUnit>,
+        &AdmittedModels,
+        &[fsl_package::TemporalClockSelection],
+    ) -> Result<T, Box<RunRefusal>>,
 ) -> Result<(CallOutcome, T), Box<RunRefusal>> {
     let parser_context = fsl_cst::ParserContext::new();
     // FR-296: a backend the caller did not supply refuses before any stage.
@@ -1093,15 +1124,45 @@ pub(crate) fn run_reading_with_integer_division<T>(
     )
     .map_err(refusal)?
     .into_value();
-    let selections = call
-        .clocks
-        .package_selections(&checked, &[&parsed])
-        .map_err(|compile| Box::new(RunRefusal::Compile(compile)))?;
-    let emitted =
-        front_end::package_with_temporal_selections(&checked, &selections, limits.package, cancel)
-            .map_err(refusal)?
-            .into_value();
-    let outcome = run_compiled(
+    let selections = match emission_policy {
+        CallEmissionPolicy::Complete => call.clocks.package_selections(&checked, &[&parsed]),
+        CallEmissionPolicy::Requirements => call
+            .clocks
+            .available_package_selections(&checked, &[&parsed]),
+    }
+    .map_err(|compile| Box::new(RunRefusal::Compile(compile)))?;
+    let (emitted, unavailable) = match front_end::package_with_temporal_selections(
+        &checked,
+        &selections,
+        limits.package,
+        cancel,
+    ) {
+        Ok(emitted) => (Some(emitted.into_value()), None),
+        Err(StageFailure::Refused(compile))
+            if matches!(emission_policy, CallEmissionPolicy::Requirements)
+                && matches!(
+                    compile.as_ref(),
+                    CompileRefusal::Emit(
+                        fsl_package::EmitRefusal::MissingTemporalClockSelection { .. },
+                        _
+                    )
+                ) =>
+        {
+            (None, Some(compile))
+        }
+        Err(failure) => return Err(refusal(failure)),
+    };
+    let artifact = match (emitted.as_ref(), unavailable) {
+        (Some(emitted), _) => Ok(emitted),
+        (None, Some(refusal)) => Err(refusal),
+        (None, None) => {
+            return Err(Box::new(RunRefusal::Fault(InternalFault::new(
+                "call",
+                "emission-or-original-refusal",
+            ))))
+        }
+    };
+    let outcome = run_compiled_with_emission(
         &checked,
         &models,
         CallSources {
@@ -1110,13 +1171,13 @@ pub(crate) fn run_reading_with_integer_division<T>(
             model_limits: limits.model,
         },
         call,
-        &emitted,
+        artifact,
         objects,
         backends,
         prepare,
         cancel,
     )?;
-    let read = read(&checked, &emitted, &models)?;
+    let read = read(&checked, emitted.as_ref(), &models, &selections)?;
     Ok((outcome, read))
 }
 
@@ -1134,13 +1195,40 @@ pub(crate) struct CallSources<'a> {
 /// argument admission and evaluation accounting while reusing the checked
 /// package, emitted package and admitted model set.
 #[allow(clippy::too_many_arguments)]
-#[ix_trace_rs::string_edge]
+#[implements("FR-640-AC-2")]
 pub(crate) fn run_compiled(
     checked: &super::CheckedUnit,
     models: &super::AdmittedModels,
     sources: CallSources<'_>,
     call: &Call,
     emitted: &super::EmittedUnit,
+    objects: &ObjectEnvironment,
+    backends: &SuppliedBackends<'_>,
+    prepare: &PrepareLimits,
+    cancel: &Cancel,
+) -> Result<CallOutcome, Box<RunRefusal>> {
+    run_compiled_with_emission(
+        checked,
+        models,
+        sources,
+        call,
+        Ok(emitted),
+        objects,
+        backends,
+        prepare,
+        cancel,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[ix_trace_rs::string_edge]
+#[implements("FR-621-AC-31")]
+fn run_compiled_with_emission(
+    checked: &super::CheckedUnit,
+    models: &super::AdmittedModels,
+    sources: CallSources<'_>,
+    call: &Call,
+    emitted: Result<&super::EmittedUnit, Box<CompileRefusal>>,
     objects: &ObjectEnvironment,
     backends: &SuppliedBackends<'_>,
     prepare: &PrepareLimits,
@@ -1219,6 +1307,7 @@ pub(crate) fn run_compiled(
                 return Err(Box::new(RunRefusal::RelationshipRequest { member }));
             }
             let producer = selection.producer().clone();
+            let emitted = emitted.map_err(|refusal| Box::new(RunRefusal::Compile(refusal)))?;
             let package_selection = relationship_package_selection(emitted)?;
             let admission = selection.admit(
                 package_selection,

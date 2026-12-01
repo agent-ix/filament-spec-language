@@ -530,17 +530,29 @@ fn charge_call(meter: &mut Meter) -> Result<(), Stop> {
     Ok(meter.charge(Charge::new(ChargePoint::FunctionCall))?)
 }
 
+/// The declared population `node` reads directly: its objects, or all
+/// instances of a named population. Either way the elements are that
+/// population's members.
+fn declared_population<'a, N: NodeSource<'a>>(node: N) -> Option<&'a str> {
+    match node.kind() {
+        NodeKind::PopulationObjects { population } => Some(&population.node),
+        NodeKind::AllInstances { population }
+            if let NodeKind::NamedPopulation { population, .. } =
+                node.at(*population).kind() =>
+        {
+            Some(&population.node)
+        }
+        _ => None,
+    }
+}
+
 /// The source named by an undefined `only`, through any `where` filter.
 fn only_source_name<'a, N: NodeSource<'a>>(mut node: N) -> Result<&'a str, Halt> {
     loop {
+        if let Some(name) = declared_population(node) {
+            return Ok(name);
+        }
         match node.kind() {
-            NodeKind::PopulationObjects { population } => return Ok(&population.node),
-            NodeKind::AllInstances { population }
-                if let NodeKind::NamedPopulation { population, .. } =
-                    node.at(*population).kind() =>
-            {
-                return Ok(&population.node);
-            }
             NodeKind::Query {
                 visit: Visit::Filter,
                 source,
@@ -5526,22 +5538,21 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             _ => return Err(invariant("iteration-node-invalid")),
         };
         let population_origin = loop {
+            if let Some(declared) = declared_population(operand) {
+                let objects = self.objects_for(node)?;
+                break objects
+                    .population_node(declared)
+                    .filter(|key| objects.population_provenance(key).is_some())
+                    .map(|population| {
+                        ReferenceOrigins::from_occurrences(vec![
+                            fsl_semantics::model::object_environment::ReferenceOccurrence {
+                                path: Vec::new(),
+                                population: population.clone(),
+                            },
+                        ])
+                    });
+            }
             match operand.kind() {
-                NodeKind::PopulationObjects { population } => {
-                    let objects = self.objects_for(node)?;
-                    let origin = objects
-                        .population_node(&population.node)
-                        .filter(|key| objects.population_provenance(key).is_some())
-                        .map(|population| {
-                            ReferenceOrigins::from_occurrences(vec![
-                                fsl_semantics::model::object_environment::ReferenceOccurrence {
-                                    path: Vec::new(),
-                                    population: population.clone(),
-                                },
-                            ])
-                        });
-                    break origin;
-                }
                 NodeKind::Query {
                     visit: Visit::Filter,
                     source,
@@ -5701,7 +5712,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     /// FR-265: record `value` as the decision of the `and`, `or`,
     /// `implies` or `if` at `node`, on the claim's own level.
-    #[implements("FR-107-AC-21", "FR-265-AC-10")]
+    #[implements("FR-107-AC-21", "FR-265-AC-10", "FR-531-AC-71")]
     fn decide(&mut self, node: N, value: bool) {
         if matches!(
             node.kind(),
@@ -5715,6 +5726,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             if let Some(trail) = self.trail.as_mut() {
                 if let Some(location) = node.location() {
                     trail.decide(location, value);
+                } else if let Some(position) = node.runtime_position() {
+                    trail.decide_runtime(position, value);
                 }
             }
         }

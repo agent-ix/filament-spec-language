@@ -240,7 +240,12 @@ const COMMON: &[Setting] = &[
 
 /// What `analyze` consumes beyond [`COMMON`]: the replay read bound and the
 /// package emission bound.
-const ANALYZE_ONLY: &[Setting] = &[Setting::ReplayInputBytes, Setting::EmitOutputBytes];
+const ANALYZE_ONLY: &[Setting] = &[
+    Setting::ReplayInputBytes,
+    Setting::EmitOutputBytes,
+    Setting::EmitUseLocationWorkUnits,
+    Setting::EmitUseLocationStorage,
+];
 
 /// What `monitor` consumes beyond [`COMMON`].
 const MONITOR_ONLY: &[Setting] = &[
@@ -258,6 +263,8 @@ const MONITOR_ONLY: &[Setting] = &[
 const REPLAY_ONLY: &[Setting] = &[
     Setting::ReplayInputBytes,
     Setting::EmitOutputBytes,
+    Setting::EmitUseLocationWorkUnits,
+    Setting::EmitUseLocationStorage,
     Setting::ModelCheckMaxStates,
     Setting::ModelCheckMaxTransitions,
     Setting::ModelCheckMaxAutomatonStates,
@@ -346,7 +353,7 @@ impl CommandLimits {
                 LimitedOperation::Monitor => {
                     MONITOR_ONLY.contains(&setting)
                         || ENGINE_SETTINGS.contains(&setting)
-                        || setting == Setting::EmitOutputBytes
+                        || setting.is_emission_limit()
                 }
                 LimitedOperation::Replay => REPLAY_ONLY.contains(&setting),
             }
@@ -393,7 +400,7 @@ impl CommandLimits {
     ) -> Result<(), SettingUnavailable> {
         for setting in self.stage.keys() {
             if ENGINE_SETTINGS.contains(setting)
-                || *setting == Setting::EmitOutputBytes
+                || setting.is_emission_limit()
                 || (*setting == Setting::MonitorMaxActivations && !has_target)
             {
                 return Err(SettingUnavailable {
@@ -456,8 +463,10 @@ impl CommandLimits {
         limits.normalization = caller.spine.model;
         limits.replay = caller.replay;
         limits.read = caller.spine.imports;
-        if let Some(bound) = self.stage.get(&Setting::EmitOutputBytes) {
-            limits.emit = limits.emit.with_output_bytes(*bound);
+        for (setting, bound) in &self.stage {
+            if setting.is_emission_limit() {
+                limits.emit.set_bound(*setting, *bound);
+            }
         }
         // The model-check clause-root read-back runs under the caller's
         // `i2.*` bounds, carried beside `emit.output_bytes` (FR-255-AC-24).

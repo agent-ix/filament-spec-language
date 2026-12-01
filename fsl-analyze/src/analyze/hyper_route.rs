@@ -180,7 +180,8 @@ pub(super) fn hyper_item<'a>(
                 let certificate = fsl_replay::ProductClosureRequest {
                     package,
                     clause: fsl_replay::ProductClosureClause::Hyper(clause),
-                    subjects: &subjects,
+                    subjects: &super::subject_bindings(&subjects),
+                    limits: super::subject_run_limits(&simulation),
                     meter: limits.accounting,
                 };
                 let settled = settle_hyper_check(
@@ -219,7 +220,16 @@ pub(super) fn hyper_item<'a>(
                     },
                 );
                 match settled {
-                    Ok(record) => EngineReport::Hyper(Box::new(record)),
+                    Ok(record) => match super::reference_output::hyper(
+                        &record,
+                        clause.assembled_occurrence(),
+                        &owned,
+                        |_, alias| slot_of(alias),
+                        cancel,
+                    ) {
+                        Ok(wire) => EngineReport::Hyper(Box::new(record), wire),
+                        Err(cause) => EngineReport::Refused(cause),
+                    },
                     Err(_) => EngineReport::Refused(Refusal::Failed(BROKEN)),
                 }
             },
@@ -287,7 +297,8 @@ fn single(
     let request = fsl_replay::ProductClosureRequest {
         package,
         clause: fsl_replay::ProductClosureClause::Hyper(clause),
-        subjects: &subjects,
+        subjects: &super::subject_bindings(&subjects),
+        limits: super::subject_run_limits(&subjects[0].simulation),
         meter: limits.accounting,
     };
     let max_depth = match form.max_depth.map(u64::try_from).transpose() {
@@ -376,6 +387,9 @@ fn single(
             }
         };
         let report = super::GraphReport {
+            backend_instance: None,
+            backend_counterexample: None,
+            backend_evidence: None,
             record: settled.record,
             instance: named,
             exploration: instance.stats,
@@ -399,7 +413,7 @@ fn single(
         };
         return undecided(cause, &method, budgets.witness_samples);
     }
-    single_existential_item(reports)
+    super::reference_output::graph(system, single_existential_item(reports), cancel)
 }
 
 /// The item-level binding of `instance`: the clause's object parameter bound
@@ -635,7 +649,24 @@ fn run_relation(
         },
     );
     match settled {
-        Ok(record) => EngineReport::Hyper(Box::new(record)),
+        Ok(record) => match super::reference_output::hyper(
+            &record,
+            Some(relation.occurrence()),
+            &systems,
+            |variable, alias| {
+                relation
+                    .executions()
+                    .iter()
+                    .zip(relation.execution_aliases())
+                    .position(|((execution, _), expected_alias)| {
+                        execution == variable && expected_alias == alias
+                    })
+            },
+            cancel,
+        ) {
+            Ok(wire) => EngineReport::Hyper(Box::new(record), wire),
+            Err(cause) => EngineReport::Refused(cause),
+        },
         Err(_) => EngineReport::Refused(Refusal::Failed(BROKEN)),
     }
 }
@@ -810,7 +841,7 @@ impl ReplayEnvelope<'_, '_> {
             object_environment: None,
             declared_domains: Vec::new(),
             byte_provision: self.provision.wire_entries(),
-            documents: self.binding.replay_documents()?,
+            documents: super::replay_documents(self.binding)?,
         };
         let subject = ModelTraceSubject {
             timed: None,

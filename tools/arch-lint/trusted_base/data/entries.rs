@@ -228,7 +228,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     shared(
         "S-7",
         "fsl_eval::smt::refinement::RefinementCertificateRequest",
-        4,
+        5,
     ),
     shared("S-7", "fsl_eval::smt::refinement::RefinementQueryKind", 3),
     shared("S-7", "fsl_eval::smt::refusal::SmtEncodingRefusal", 6),
@@ -489,9 +489,15 @@ pub(super) const ENTRIES: &[Entry] = &[
         "fsl_replay::model_check::identity::StateGraphIdentity::resolve",
         1,
     ),
-    shared("S-15", "fsl_replay::timed::clock_constraints", 11),
-    shared("S-15", "fsl_replay::timed::follow_carries", 5),
+    shared("S-15", "fsl_replay::timed::clock_constraints", 10),
+    shared("S-15", "fsl_replay::timed::follow_carries", 4),
     shared("S-15", "fsl_replay::timed::model_constants", 4),
+    shared(
+        "S-15",
+        "fsl_replay::timed::clock_constraints_with_budget",
+        1,
+    ),
+    shared("S-15", "fsl_replay::timed::follow_carries_with_budget", 1),
     call(
         "P-2",
         "fsl_replay::probability_certificate::digital_probability_product_key",
@@ -1045,31 +1051,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     object(
         "O-9",
-        "fsl_replay::certificate::product::check_product_closure",
-        "ModelEvaluator",
-        1,
-    ),
-    object(
-        "O-9",
-        "fsl_replay::certificate::simulation::check_simulation_certificate",
-        "ModelEvaluator",
-        1,
-    ),
-    object(
-        "O-9",
-        "fsl_replay::certificate::smt::check_refinement_smt_proof",
-        "ModelEvaluator",
-        1,
-    ),
-    object(
-        "O-9",
         "fsl_replay::certificate::smt::check_smt_proof",
-        "ModelEvaluator",
-        1,
-    ),
-    object(
-        "O-9",
-        "fsl_replay::certificate::state_graph::check_state_graph",
         "ModelEvaluator",
         1,
     ),

@@ -9,6 +9,8 @@
 //! The emitter preserves graph order, occurrences, source regions, lock
 //! selections and omission causes. The IR encoder writes the envelope.
 
+use ix_trace_rs::implements;
+
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     marker::PhantomData,
@@ -61,7 +63,7 @@ use fsl_semantics::value::{
     ModelRole, NodeOwner, TemporalRole,
 };
 use fsl_semantics::CheckedGraph;
-use ix_trace_rs::{implements, string_edge};
+use ix_trace_rs::string_edge;
 
 use super::{CheckedPackage, EmittedPackage};
 use crate::checked::EmitLimits;
@@ -98,6 +100,7 @@ pub trait EmitProbe {
     fn repeated_compile_index_rewrites(&self) -> bool {
         false
     }
+    fn use_location_spend(&mut self, _work: u64, _storage: u64) {}
     fn event(&mut self, event: EmitProbeEvent<'_>);
 }
 
@@ -266,6 +269,58 @@ pub enum EmitRefusal {
     /// bytes.
     #[error("{0}")]
     OutputLimit(fsl_foundation::diagnostic::LimitExceeded),
+    /// The consuming-use producer stopped at its original caller allowance.
+    #[error("{limit} at {locus:?}")]
+    UseLocationLimit {
+        /// Original setting, configured bound and attempted cumulative count.
+        limit: fsl_foundation::diagnostic::LimitExceeded,
+        /// The exact nonowning producer position of the first unpaid operation.
+        locus: fsl_semantics::check::SourceUseLocus,
+        /// Original first unpaid amount; its resource is named by `limit`.
+        native_amount: u128,
+        /// Original native AuthorityRow operation, including a retained denial.
+        native_form: &'static str,
+    },
+    /// A paid producer reservation could not allocate its requested bytes.
+    #[error("use-location allocation of {requested} bytes failed at {locus:?}")]
+    UseLocationAllocation {
+        /// Full actual allocation request, in bytes.
+        requested: u128,
+        /// Original producer position.
+        locus: fsl_semantics::check::SourceUseLocus,
+    },
+    /// An opaque collection could not reserve the requested additional entries.
+    #[error(
+        "use-location reservation of {additional} additional entries failed at {locus:?}: {source}"
+    )]
+    UseLocationEntryAllocation {
+        /// Additional entry capacity requested from the collection owner.
+        additional: u128,
+        /// Original allocation error.
+        source: std::collections::TryReserveError,
+        /// Original producer position.
+        locus: fsl_semantics::check::SourceUseLocus,
+    },
+    /// The shared structural-key owner could not reserve its prepaid storage.
+    #[error("use-location structural-key allocation failed at {locus:?}: {source}")]
+    UseLocationKeyAllocation {
+        /// Original opaque owner error, without an invented byte request.
+        source: std::collections::TryReserveError,
+        /// Original producer position.
+        locus: fsl_semantics::check::SourceUseLocus,
+    },
+    /// A producer size cannot be represented on this platform.
+    #[error("use-location size overflow at {locus:?}")]
+    UseLocationSizeOverflow {
+        /// Original producer position.
+        locus: fsl_semantics::check::SourceUseLocus,
+    },
+    /// Compiler-retained capture facts disagree with their exact owner.
+    #[error("inconsistent use-location capture at {locus:?}")]
+    UseLocationInvariant {
+        /// Original position, absent only when the requested root is missing.
+        locus: Option<fsl_semantics::check::SourceUseLocus>,
+    },
     /// A protocol reference is bound to a key that is not the key of a node
     /// the emitter writes (FR-218 stale target): a reference binds a key,
     /// never a name, and a name is never looked up again.
@@ -740,6 +795,52 @@ fn locate_output_limit(refusal: EmitRefusal, graph: &CheckedGraph) -> EmitRefusa
 }
 
 impl EmitRefusal {
+    /// The original consuming-use owner charge and native nonowning locus.
+    #[implements("FR-531-AC-68")]
+    pub fn native_use_charge(
+        &self,
+    ) -> Option<(
+        filament_contract_model::NativeJoinDeniedCharge,
+        filament_contract_model::NativeJoinLocus,
+    )> {
+        let Self::UseLocationLimit {
+            limit,
+            native_amount,
+            native_form,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let kind = match limit.setting() {
+            fsl_foundation::Setting::EmitUseLocationWorkUnits => {
+                filament_contract_model::NativeJoinChargeKind::Work
+            }
+            fsl_foundation::Setting::EmitUseLocationStorage => {
+                filament_contract_model::NativeJoinChargeKind::Storage
+            }
+            _ => return None,
+        };
+        Some((
+            filament_contract_model::NativeJoinDeniedCharge {
+                kind,
+                amount: *native_amount,
+            },
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::AuthorityRow,
+                form: native_form,
+            },
+        ))
+    }
+
+    /// The original caller ceiling reached by this emission operation.
+    pub fn limit(&self) -> Option<&fsl_foundation::diagnostic::LimitExceeded> {
+        match self {
+            Self::OutputLimit(limit) | Self::UseLocationLimit { limit, .. } => Some(limit),
+            _ => None,
+        }
+    }
+
     /// The catalog code (FR-010).
     pub fn code(&self) -> Code {
         match self {
@@ -757,6 +858,12 @@ impl EmitRefusal {
             Self::Abstraction(_) => Code::UnsupportedProjection,
             Self::StaleProtocolReference { .. } => Code::MissingDeclaration,
             Self::Cancelled { .. } => Code::Cancelled,
+            Self::UseLocationAllocation { .. }
+            | Self::UseLocationEntryAllocation { .. }
+            | Self::UseLocationKeyAllocation { .. }
+            | Self::UseLocationSizeOverflow { .. } => Code::ResourceExhausted,
+            Self::UseLocationInvariant { .. } => Code::RuntimeInvariant,
+            Self::UseLocationLimit { .. } => Code::StageLimitExceeded,
             Self::ProbabilisticModelNotEmitted { .. } | Self::TimedModelNotEmitted { .. } => {
                 Code::UnsupportedConstruct
             }
@@ -841,6 +948,12 @@ impl EmitRefusal {
             | Self::UnrecordedProtocolTerm { .. } => None,
             Self::ProtocolResultInvariant => None,
             Self::OutputLimit(limit) => Some(limit.kind().catalog_cause()),
+            Self::UseLocationLimit { limit, .. } => Some(limit.kind().catalog_cause()),
+            Self::UseLocationAllocation { .. }
+            | Self::UseLocationEntryAllocation { .. }
+            | Self::UseLocationKeyAllocation { .. } => Some("allocation-failed"),
+            Self::UseLocationSizeOverflow { .. } => Some("size-overflow"),
+            Self::UseLocationInvariant { .. } => None,
         }
     }
 }
@@ -4844,6 +4957,7 @@ fn checked_equality_term_data(
         dispatch_tables: Vec::new(),
         probabilistic_claims: Vec::new(),
         body_locations: Vec::new(),
+        use_locations: None,
     }))
 }
 
@@ -5118,6 +5232,7 @@ fn checked_dispatch_tables(
     clippy::too_many_arguments,
     reason = "one internal combinator of the independently retained producer decision families"
 )]
+#[implements("FR-531-AC-65", "FR-531-AC-68")]
 fn checked_term_data(
     graph: &CheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
@@ -5131,7 +5246,10 @@ fn checked_term_data(
     nodes: &[CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
     source_keys: &SourceDeclarationKeys,
+    canonical_keys: &[NodeKey],
+    regions: &impl Fn(&Location) -> Option<SourceRegion>,
     meter: &mut OutputMeter,
+    use_budget: &mut impl use_locations::UseProducerBudget,
 ) -> Result<Option<filament_contract_model::CheckedTermDataV2>, EmitRefusal> {
     let mut term_data = checked_equality_term_data(
         graph,
@@ -5159,11 +5277,24 @@ fn checked_term_data(
         source_keys,
         meter,
     )?;
+    term_data.use_locations = Some(use_locations::checked_use_locations(
+        graph,
+        producer_node_ids,
+        use_locations::UseGraph {
+            nodes,
+            canonical_keys,
+            source_map,
+        },
+        regions,
+        meter,
+        use_budget,
+    )?);
     Ok((!term_data.equality_decisions.is_empty()
         || !term_data.protocol_locations.is_empty()
         || !term_data.dispatch_tables.is_empty()
         || !term_data.probabilistic_claims.is_empty()
-        || !term_data.body_locations.is_empty())
+        || !term_data.body_locations.is_empty()
+        || term_data.use_locations.is_some())
     .then_some(term_data))
 }
 
@@ -5939,6 +6070,7 @@ pub fn emit_checked_with_protocol_results_and_temporal_selections_and_cancel_wit
     emit_checked_protocol_results_impl(package, selections, cancel, limits, probe)
 }
 
+#[implements("FR-869-AC-10")]
 fn emit_checked_protocol_results_impl(
     package: &CheckedPackage,
     selections: &[TemporalClockSelection],
@@ -5955,7 +6087,8 @@ fn emit_checked_protocol_results_impl(
         &ir_decodes,
         selections,
         limits,
-        !graph.protocol_order().is_empty(),
+        !graph.protocol_order().is_empty() || probe.repeated_read_index_rewrite(),
+        None,
         probe,
     )
     .map_err(|refusal| locate_output_limit(refusal, graph))
@@ -6102,6 +6235,70 @@ pub fn emit_checked_with_temporal_selections_and_cancel(
         limits,
     )
     .map_err(|refusal| locate_output_limit(refusal, graph))
+}
+
+/// Emit an analysis request while retaining a complete canonical node graph
+/// when only configured temporal clock selections are missing (FR-621).
+/// The retained graph supports identity conversion and supplies no byte facts.
+#[implements("FR-621-AC-31")]
+pub fn emit_checked_for_analysis(
+    package: &CheckedPackage,
+    selections: &[TemporalClockSelection],
+    limits: EmitLimits,
+) -> crate::AnalysisEmission {
+    emit_checked_for_analysis_with_cancel(package, selections, &Cancel::new(), limits)
+}
+
+/// The analysis emission under the caller's cancellation handle.
+#[implements("FR-621-AC-31", "FR-277-AC-16")]
+pub fn emit_checked_for_analysis_with_cancel(
+    package: &CheckedPackage,
+    selections: &[TemporalClockSelection],
+    cancel: &Cancel,
+    limits: EmitLimits,
+) -> crate::AnalysisEmission {
+    if let Err(refusal) = require_protocol_results_for_refusals(package) {
+        return crate::AnalysisEmission::Refused(refusal);
+    }
+    let graph = package.graph();
+    let mut retained = AnalysisGraphCapture::default();
+    let result = emit_package_nodes(
+        package,
+        |location| graph.region(location),
+        |_| None,
+        cancel,
+        &ir_decodes,
+        selections,
+        limits,
+        false,
+        Some(&mut retained),
+        &mut NoopEmitProbe,
+    )
+    .map(|(emission, _)| emission)
+    .map_err(|refusal| locate_output_limit(refusal, graph));
+    let result = result.map_err(|refusal| {
+        if refusal.limit().is_some()
+            || matches!(refusal.code(), Code::Cancelled | Code::ResourceExhausted)
+        {
+            refusal
+        } else {
+            retained.refusal.unwrap_or(refusal)
+        }
+    });
+    match (result, retained.graph) {
+        (Ok(emission), _) => crate::AnalysisEmission::Complete(emission),
+        (Err(refusal @ EmitRefusal::MissingTemporalClockSelection { .. }), Some(graph)) => {
+            crate::AnalysisEmission::GraphOnly { graph, refusal }
+        }
+        (Err(refusal), _) => crate::AnalysisEmission::Refused(refusal),
+    }
+}
+
+#[derive(Default)]
+struct AnalysisGraphCapture {
+    graph: Option<crate::EmissionGraph>,
+    refusal: Option<EmitRefusal>,
+    unavailable: BTreeMap<NodeKey, EmitRefusal>,
 }
 
 /// [`emit_checked_with_temporal_selections_and_cancel`] for a library unit a
@@ -6895,11 +7092,13 @@ fn push_scalar_type(
 
 /// Replace every `NodeRef` of `data` equal to `old` with `new`: the identity
 /// map `rekey_timed_model_nodes` applies to the graph, applied to the sidecar.
+#[implements("FR-531-AC-65", "FR-531-AC-68")]
 fn replace_term_data_node(
     data: &mut filament_contract_model::CheckedTermDataV2,
     old: &CheckedNodeId,
     new: &CheckedNodeId,
-) {
+    use_budget: &mut UseEmissionBudget<'_>,
+) -> Result<(), EmitRefusal> {
     use filament_contract_model::{
         CheckedBodyLocationOrigin, CheckedResolvedEqualityUnitForm as UnitForm,
     };
@@ -6972,16 +7171,35 @@ fn replace_term_data_node(
         let CheckedBodyLocationOrigin::FunctionBody { function, .. } = &mut row.location.origin;
         fix(function);
     }
+    for (index, row) in data.use_locations.iter_mut().flatten().enumerate() {
+        let locus = fsl_semantics::check::SourceUseLocus::OutputRow(index);
+        use fsl_semantics::check::SourceUseBudget;
+        use use_locations::UseProducerBudget;
+        use_budget.charge(
+            filament_contract_model::NativeJoinChargeKind::Work,
+            1,
+            locus,
+        )?;
+        for id in [&mut row.application, &mut row.root.declaration] {
+            if id == old {
+                use_budget.node_copy(new, locus)?;
+                *id = new.clone();
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Replace producer-local temporary timed identities with their structural
 /// identities. Timed graph edges are acyclic, so each pass resolves another
 /// level of references until every node and source-map entry agrees.
+#[implements("FR-531-AC-68")]
 fn rekey_timed_model_nodes(
     ids: &StructuralIds,
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &mut [CheckedSourceMapEntry],
     term_data: &mut Option<filament_contract_model::CheckedTermDataV2>,
+    use_budget: &mut UseEmissionBudget<'_>,
 ) -> Result<Vec<(NodeKey, NodeKey)>, EmitRefusal> {
     let mut substitutions = Vec::new();
     let mut keys = ids.key_reader();
@@ -7013,6 +7231,7 @@ fn rekey_timed_model_nodes(
             source_map,
             term_data,
             &mut substitutions,
+            Some(&mut *use_budget),
         )?;
     }
     Err(EmitRefusal::TimedModelWriterInvariant(
@@ -7024,6 +7243,7 @@ fn rekey_timed_model_nodes(
 /// it. FR-322 "Operand index segments": a node whose own path holds a renamed
 /// node as an operand is renamed with it, so every operand stays a node of the
 /// graph.
+#[implements("FR-531-AC-68")]
 fn apply_renames(
     keys: &mut StructuralKeys,
     mut changes: Vec<(CheckedNodeId, CheckedNodeId)>,
@@ -7031,6 +7251,7 @@ fn apply_renames(
     source_map: &mut [CheckedSourceMapEntry],
     term_data: &mut Option<filament_contract_model::CheckedTermDataV2>,
     substitutions: &mut Vec<(NodeKey, NodeKey)>,
+    mut use_budget: Option<&mut UseEmissionBudget<'_>>,
 ) -> Result<(), EmitRefusal> {
     // Several changed operands may meet at one node (for example, a slot
     // domain and its presence predicate). Rebuild each target from its
@@ -7084,7 +7305,14 @@ fn apply_renames(
             }
         }
         if let Some(data) = term_data.as_mut() {
-            replace_term_data_node(data, &old, &new);
+            replace_term_data_node(
+                data,
+                &old,
+                &new,
+                use_budget
+                    .as_deref_mut()
+                    .ok_or(EmitRefusal::UseLocationInvariant { locus: None })?,
+            )?;
         }
     }
     Ok(())
@@ -7144,6 +7372,7 @@ fn settle_clock_predicates(
             source_map,
             &mut None,
             &mut substitutions,
+            None,
         )?;
     }
     order_dependencies(nodes, EmitRefusal::TimedModelWriterInvariant)?;
@@ -7613,8 +7842,19 @@ pub fn emit_timed_models(
     let mut source_map = base.source_map().to_vec();
     let mut probe = NoopEmitProbe;
     read_index_segments(ids, &mut nodes, &mut source_map, &mut probe)?;
-    let mut checked_term_data = base.checked_term_data().cloned();
-    rekey_timed_model_nodes(ids, &mut nodes, &mut source_map, &mut checked_term_data)?;
+    let use_cancel = Cancel::new();
+    let mut use_budget = UseEmissionBudget::new(limits, &use_cancel);
+    let mut checked_term_data = base
+        .checked_term_data()
+        .map(|data| use_budget.copy_term_data(data))
+        .transpose()?;
+    rekey_timed_model_nodes(
+        ids,
+        &mut nodes,
+        &mut source_map,
+        &mut checked_term_data,
+        &mut use_budget,
+    )?;
     let inspection_source_map = inspection_source_map(ids, &source_map)?;
     write_index_segments(
         ids,
@@ -7629,7 +7869,12 @@ pub fn emit_timed_models(
     let (requirement_rows, path_condition_frames, renumbered, synthetics) =
         value_validity_requirements::carry_rows(base, &mut nodes, &mut source_map)?;
     if let Some(data) = &mut checked_term_data {
-        value_validity_requirements::ordinals::relabel_term_data(&renumbered, &synthetics, data);
+        value_validity_requirements::ordinals::relabel_term_data_with_budget(
+            &renumbered,
+            &synthetics,
+            data,
+            &mut use_budget,
+        )?;
     }
     let operand_rows = write_operand_slots(&mut nodes, limits)?;
     let semantic_graph = CheckedSemanticGraphV2 {
@@ -8197,6 +8442,7 @@ fn emit_package_inner_with_probe(
         plan.temporal_selections,
         plan.limits,
         false,
+        None,
         probe,
     )
     .map(|(emission, _)| emission)
@@ -8221,6 +8467,7 @@ pub(crate) fn emitted_document_nodes(
         &[],
         limits,
         true,
+        None,
         &mut probe,
     )
     .map(|(_, nodes)| nodes)
@@ -8233,7 +8480,12 @@ pub(crate) fn emitted_document_nodes(
 /// `#[string_edge]`: the admitted timed nominal form selects the unit-node
 /// emission branch.
 #[string_edge]
-#[implements("FSpec-FR-322-AC-137", "FSpec-FR-322-AC-553")]
+#[implements(
+    "FSpec-FR-322-AC-137",
+    "FSpec-FR-322-AC-553",
+    "FR-621-AC-31",
+    "FR-277-AC-16"
+)]
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-940-AC-58")]
 fn emit_package_nodes(
@@ -8245,8 +8497,10 @@ fn emit_package_nodes(
     temporal_selections: &[TemporalClockSelection],
     limits: EmitLimits,
     keep_nodes: bool,
+    mut retained_graph: Option<&mut AnalysisGraphCapture>,
     probe: &mut dyn EmitProbe,
 ) -> Result<(Emission, Vec<CheckedSemanticNodeV2>), EmitRefusal> {
+    let mut use_budget = UseEmissionBudget::new(limits, cancel);
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::PreLockGraphTemporal));
     let ids_table = StructuralIds::default();
     let ids = &ids_table;
@@ -8741,6 +8995,7 @@ fn emit_package_nodes(
             &mut nodes,
             &mut source_map,
             &mut None,
+            &mut use_budget,
         )?);
         merge_equal_timed_nodes(&mut nodes, &mut source_map)?;
         // FSpec FR-322 "Aggregate order": the lists are written in declared
@@ -8754,6 +9009,7 @@ fn emit_package_nodes(
                 &mut nodes,
                 &mut source_map,
                 &mut None,
+                &mut use_budget,
             )?);
             merge_equal_timed_nodes(&mut nodes, &mut source_map)?;
         }
@@ -8917,7 +9173,7 @@ fn emit_package_nodes(
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::Inspection));
 
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::Index));
-    let emitted_node_ids = write_index_segments(
+    let (emitted_node_ids, canonical_keys) = write_index_segments(
         ids,
         &mut nodes,
         &mut source_map,
@@ -8947,19 +9203,24 @@ fn emit_package_nodes(
     ));
     let producer_node_ids =
         producer_node_ids_after_timed_rekey(&emitted_node_ids, &timed_substitutions)?;
-    let WrittenTemporalRows {
-        bindings: temporal_bindings,
-        names: temporal_clause_names,
-        keyed: temporal_binding_rows,
-        refs: temporal_clause_refs,
-    } = temporal_binding_rows(
+    let temporal_rows = temporal_binding_rows(
         graph,
         &emitted_node_ids,
         &producer_node_ids,
         &nodes,
         &source_map,
         temporal_selections,
-    )?;
+        retained_graph.as_deref_mut(),
+    );
+    let missing_selection = retained_graph
+        .as_ref()
+        .and_then(|retained| retained.refusal.clone());
+    let WrittenTemporalRows {
+        bindings: temporal_bindings,
+        names: temporal_clause_names,
+        keyed: temporal_binding_rows,
+        refs: temporal_clause_refs,
+    } = temporal_rows?;
     meter.charge(&temporal_bindings)?;
     meter.charge(&temporal_clause_names)?;
     let claim_names = claim_name_rows(
@@ -8992,7 +9253,10 @@ fn emit_package_nodes(
         &nodes,
         &source_map,
         &source_keys,
+        &canonical_keys,
+        &regions,
         &mut meter,
+        &mut use_budget,
     )?;
     if value_validity.renumbering.renumbers() {
         let mut row_ids = emitted_node_ids.clone();
@@ -9002,7 +9266,9 @@ fn emit_package_nodes(
                 .map(|(key, id)| (key.clone(), id.clone())),
         );
         if let Some(data) = &mut checked_term_data {
-            value_validity.renumbering.relabel_term_data(&row_ids, data);
+            value_validity
+                .renumbering
+                .relabel_term_data(&row_ids, data, &mut use_budget)?;
         }
         value_validity.renumbering.relabel_equality_rows(
             &row_ids,
@@ -9011,6 +9277,8 @@ fn emit_package_nodes(
             &source_map,
         );
     }
+    let (use_work, use_storage) = use_budget.consumed();
+    probe.use_location_spend(use_work, use_storage);
     probe.event(EmitProbeEvent::PhaseFinished(
         S4Phase::ProducerTemporalClaimTerm,
     ));
@@ -9115,6 +9383,40 @@ fn emit_package_nodes(
         .map(|node| correspondence_views_by_id.get(&node.node_id).copied())
         .collect::<Vec<_>>();
     let operand_rows = write_operand_slots_with_probe(&mut nodes, limits, probe)?;
+    // Requirement ordinals and operand rows are now final. An analysis-only
+    // graph keeps this complete order; no partial package bytes are encoded.
+    if let Some(refusal) = missing_selection {
+        if let Some(retained) = retained_graph {
+            let node_ids = nodes
+                .iter()
+                .map(|node| node.node_id.clone())
+                .collect::<Vec<_>>();
+            let wire = fsl_semantics::check::wire_id::WireGraph::with_operand_rows(
+                &node_ids,
+                &operand_rows,
+            )
+            .map_err(|_| EmitRefusal::SourceMapInvariant)?;
+            let mut final_unavailable = BTreeMap::new();
+            for (key, cause) in std::mem::take(&mut retained.unavailable) {
+                if let Some(id) = producer_node_ids.get(&key) {
+                    let canonical = wire.key(id).map_err(|_| EmitRefusal::SourceMapInvariant)?;
+                    final_unavailable.insert(canonical, cause.clone());
+                }
+                final_unavailable.insert(key, cause);
+            }
+            let indexed = crate::EmissionGraph::from_emitted_nodes(
+                wire,
+                final_unavailable,
+                &nodes,
+                cancel,
+                &mut use_budget,
+            );
+            let (work, storage) = use_budget.consumed();
+            probe.use_location_spend(work, storage);
+            retained.graph = Some(indexed?);
+        }
+        return Err(refusal);
+    }
     probe.event(EmitProbeEvent::PhaseFinished(
         S4Phase::SourceRequirementOperand,
     ));
@@ -11071,7 +11373,7 @@ struct WrittenTemporalRows {
     refs: Vec<TemporalClauseRef>,
 }
 
-#[implements("FR-640-AC-15")]
+#[implements("FR-640-AC-15", "FR-621-AC-31")]
 fn temporal_binding_rows(
     graph: &CheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
@@ -11079,6 +11381,7 @@ fn temporal_binding_rows(
     nodes: &[CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
     selections: &[TemporalClockSelection],
+    capture: Option<&mut AnalysisGraphCapture>,
 ) -> Result<WrittenTemporalRows, EmitRefusal> {
     use fsl_semantics::check::TemporalProfile;
 
@@ -11172,6 +11475,7 @@ fn temporal_binding_rows(
                 source,
                 span,
                 format!("bounded temporal rule `{}`", clause.name()),
+                temporal.identity(),
             ));
             continue;
         };
@@ -11264,6 +11568,7 @@ fn temporal_binding_rows(
                         hyper.name(),
                         quantifier.variable
                     ),
+                    occurrence.node().clone(),
                 ));
                 continue;
             };
@@ -11313,6 +11618,7 @@ fn temporal_binding_rows(
                 source,
                 span,
                 format!("bounded temporal rule `{}`", hyper.name()),
+                identity.clone(),
             ));
             continue;
         };
@@ -11362,7 +11668,17 @@ fn temporal_binding_rows(
             let Some(selection) = selected.remove(&key) else {
                 if profile != TemporalProfile::Timed {
                     let name = format!("await {}::{}", protocol.name, awaited.name);
-                    missing.push((MissingClockKind::Await, source.clone(), span, name));
+                    let node = keys
+                        .nodes
+                        .get(&awaited.node)
+                        .ok_or(EmitRefusal::SourceMapInvariant)?;
+                    missing.push((
+                        MissingClockKind::Await,
+                        source.clone(),
+                        span,
+                        name,
+                        node.clone(),
+                    ));
                 }
                 continue;
             };
@@ -11448,6 +11764,10 @@ fn temporal_binding_rows(
                         source.clone(),
                         span,
                         format!("compensate template `{}::{}`", protocol.name, template.name),
+                        (*key_of_id
+                            .get(&declaration)
+                            .ok_or(EmitRefusal::SourceMapInvariant)?)
+                        .clone(),
                     ));
                 }
                 continue;
@@ -11490,13 +11810,30 @@ fn temporal_binding_rows(
             span: fsl_foundation::Span { start, end },
         });
     }
-    missing.sort_by_key(|(kind, _, _, _)| *kind);
-    if let Some((_, source_ref, span, declaration)) = missing.into_iter().next() {
-        return Err(EmitRefusal::MissingTemporalClockSelection {
-            declaration,
-            source_ref,
-            span,
-        });
+    missing.sort_by_key(|(kind, _, _, _, _)| *kind);
+    let first = missing
+        .first()
+        .map(
+            |(_, source_ref, span, declaration, _)| EmitRefusal::MissingTemporalClockSelection {
+                declaration: declaration.clone(),
+                source_ref: source_ref.clone(),
+                span: *span,
+            },
+        );
+    if let Some(capture) = capture {
+        for (_, source_ref, span, declaration, node) in missing {
+            capture
+                .unavailable
+                .entry(node)
+                .or_insert(EmitRefusal::MissingTemporalClockSelection {
+                    declaration,
+                    source_ref,
+                    span,
+                });
+        }
+        capture.refusal = first;
+    } else if let Some(first) = first {
+        return Err(first);
     }
     keyed.rows.sort_by(|(left_key, left), (right_key, right)| {
         (left_key, left.occurrence).cmp(&(right_key, right.occurrence))
@@ -12045,7 +12382,7 @@ fn write_index_segments(
     schedulability_rows: &mut [filament_contract_model::CheckedSchedulabilityClaimRow],
     foreign: &ForeignNodes,
     probe: &mut dyn EmitProbe,
-) -> Result<HashMap<NodeKey, CheckedNodeId>, EmitRefusal> {
+) -> Result<(HashMap<NodeKey, CheckedNodeId>, Vec<NodeKey>), EmitRefusal> {
     use filament_contract_model::CheckedNodePathSegment as Segment;
     let is_operand = |segment: &Segment| matches!(segment, Segment::Node(_));
     // Retain the encoder's original operand keys. Rebuilding an independent
@@ -12238,7 +12575,7 @@ fn write_index_segments(
     }
     #[cfg(feature = "test-support")]
     probe.event(EmitProbeEvent::WriteIndexDiagnostics(diagnostics));
-    Ok(graph_wire)
+    Ok((graph_wire, graph_keys))
 }
 
 /// The inverse of [`write_index_segments`] over an admitted package's nodes:
@@ -12382,10 +12719,16 @@ pub use clock_selection::{
     clock_kind, is_model_binding_name, profile_clock_kind, ClockSelectionCause,
     ClockSelectionDeclaration, ClockSelectionRefusal,
 };
-mod body_locations;
+pub(crate) mod body_locations;
 mod id_map;
 mod identity_rows;
 mod location_paths;
+mod use_budget;
+mod use_locations;
+use use_budget::{source_use_refusal, UseEmissionBudget};
+pub(crate) use use_locations::{
+    heap_order as order_metadata, reserve_slot as reserve_metadata_slot, UseProducerBudget,
+};
 mod monitor_plan;
 pub(crate) mod protocol_locations;
 pub use monitor_plan::{declaration_less_function_id, emit_monitor_plan_over, MonitorPlanWire};

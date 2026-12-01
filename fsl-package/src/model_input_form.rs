@@ -26,9 +26,8 @@ pub enum UnreadModelForm {
     TimedModel,
     /// A hybrid model.
     Hybrid,
-    /// A variant or union type with no complete enumeration shape row, which
-    /// a value's canonical form names. A payload-free model enumeration is
-    /// read from its rows (FR-531) and is not one.
+    /// A variant without a complete model-enum shape or model-union row.
+    /// Each authenticated form is read from its rows (FR-531).
     Variant,
     /// A source `enum` declaration without its complete joined identity rows.
     Enumeration,
@@ -50,7 +49,7 @@ impl UnreadModelForm {
     }
 }
 
-#[implements("FR-940-AC-39")]
+#[implements("FR-940-AC-39", "FR-940-AC-30")]
 fn unread(package: &BarePackage<'_>, node: &CheckedSemanticNodeV2) -> Option<UnreadModelForm> {
     let kind = CheckedNodeTag::from_wire(&node.node_tag)
         .and_then(|tag| CheckedNodeKind::decode(tag, &node.semantic_form))?;
@@ -68,11 +67,16 @@ fn unread(package: &BarePackage<'_>, node: &CheckedSemanticNodeV2) -> Option<Unr
         CheckedNodeKind::Protocol(_) => None,
         CheckedNodeKind::Hybrid(_) => Some(UnreadModelForm::Hybrid),
         CheckedNodeKind::Model(ModelForm::VariantType) => {
-            // A payload-free enumeration is read from its complete shape
-            // row (FR-531); a variant with payloads has none.
-            let read = package
-                .supply()
-                .is_some_and(|supply| supply.identities.holds_model_enum(&node.node_id));
+            // Every admitted form is rebuilt from the same authenticated
+            // identity supply that the evaluator's world reads (FR-531).
+            let read = package.supply().is_some_and(|supply| {
+                supply.identities.holds_model_enum(&node.node_id)
+                    || supply
+                        .identities
+                        .model_unions()
+                        .iter()
+                        .any(|row| row.structural_node == node.node_id)
+            });
             (!read).then_some(UnreadModelForm::Variant)
         }
         // Source union declarations and their ordered payloads are rebuilt

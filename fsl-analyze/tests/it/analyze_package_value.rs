@@ -176,34 +176,17 @@ fn a_package_source_enum_beside_a_model_equals_the_source() {
     );
 }
 
-/// Source unions retain the model input's actual form-specific variant gate.
+/// Source unions use their already admitted payload form for value validity.
 #[trace("TC-2410", "FR-940-AC-13")]
 #[test]
-fn a_package_value_union_parameter_refusal_names_the_variant_gate() {
+fn a_package_value_union_parameter_equals_the_source() {
     let declarations = "union Shape { Empty, Circle(Boolean) }\nfunction Same using v(s: Shape): Boolean pure { s = s }\n";
-    let (_, _, package, _) = both(
+    let item = assert_parity(
         "package-value-union-shape",
         declarations,
-        &json!([{"claim":"Same","kind":"value-validity"}]),
+        json!([{"claim":"Same","kind":"value-validity"}]),
     );
-    assert_eq!(package["items"], json!([]), "{package}");
-    assert_eq!(
-        package["diagnostics"][0]["code"], "unsupported_construct",
-        "{package}"
-    );
-    assert_eq!(
-        package["diagnostics"][0]["cause"], "not-yet-implemented",
-        "{package}"
-    );
-    assert!(
-        package["diagnostics"][0]["message"]
-            .as_str()
-            .unwrap()
-            .contains(
-                "the package's variant form has no package form in the model-check input yet"
-            ),
-        "{package}"
-    );
+    assert_eq!(label(&item), "proved", "{item}");
 }
 
 /// FR-940-AC-13: value items mixed with a temporal clause keep the request's

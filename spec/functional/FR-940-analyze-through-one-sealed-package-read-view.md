@@ -63,8 +63,8 @@ exactly two types: `AdmittedPackageRead`, the strict reader's admitted
 read-back of an in-process `CheckedPackage`'s own S4 emission, and the
 `BarePackage` (FR-531) over a `CheckedPackageV2` the strict reader admitted
 from bytes. Both hold an admitted `CheckedPackageV2`; a `CheckedPackage`
-holds none (its emission is an optional `OnceLock<Emission>` of bytes), so it
-reaches analysis only through its admitted read-back. An analyze request that selects a `package` (FR-850)
+holds none (its emission is an optional `OnceLock<Emission>` of bytes), so its
+byte-table facts reach analysis only through its admitted read-back. An analyze request that selects a `package` (FR-850)
 analyzes its `BarePackage` through this view. A request that selects a
 `program` analyzes the compiled `CheckedPackage`: each fact of FR-531's table
 that an engine reads is read from the `AdmittedPackageRead` of its own S4
@@ -73,6 +73,10 @@ evaluator that FR-531's capability inventory lists as taking a
 source-checked clause, node or state clause reads that value from the
 compiled package's `CheckedGraph`. No value read from bytes becomes a
 `CheckedPackage`.
+FR-621's complete retained emission graph is the scoped source exception for
+identity conversion, exact declaration identity lookup and automatic untimed
+source witness replay. It supplies no `AnalysisView` or other byte-table
+facts; an item requiring an unavailable fact retains its typed cause.
 
 ### Decision: the selected package governs the package route, source analysis keeps its checked graph
 
@@ -160,6 +164,96 @@ view. The engines take `&dyn AnalysisView` or a type parameter bounded by it,
 and `FR-621`'s outcome document is unchanged.
 
 ## Behavior
+
+A selected payload-bearing model variant SHALL use its authenticated joined
+`model_unions` row as its package model-input form, as the tuple-payload case
+of AC-30 requires. A complete joined union row SHALL satisfy the variant
+form gate alongside the existing payload-free model-enumeration shape.
+Source unions retain their `composite_type/union` form and authenticated
+`source_unions` rows. A missing, foreign or inconsistent row SHALL retain native admission's refusal;
+no unjoined variant or source fallback is admitted by this reading.
+
+After the shared value target selects a finite union parameter domain from
+those authenticated declarations, package value-validity settlement SHALL
+enumerate that domain through the same value checker as the source route.
+It SHALL NOT reject the selected domain merely because it is a union.
+Unsupported payload domains retain the shared target's typed shape refusal.
+
+When a selected model tuple is used as a union payload, the package world SHALL
+retain the shared selected-type projection's witnessed tuple key and exact
+positional types under the invocation's native join allowance.
+
+The package evaluator SHALL use that joined key for tuple values.
+
+When an admitted tuple projection selects a declaration-order position, the
+package expression projector SHALL construct the existing tuple-projection
+evaluator node from that admitted position and the witnessed tuple key.
+
+The package world and expression projection SHALL NOT derive a replacement
+tuple identity from its shape or name.
+
+When locating projected function-body terms, the package projector SHALL
+follow FSpec FR-322's admitted body walk, including its container boundaries.
+An expression reached only inside a union payload remains unlocated because
+that body walk carries no row for it; a missing row for a term within the
+admitted body walk remains a fault, rather than an invented location.
+
+Source enum evaluation SHALL retain its declaration and member identities,
+authored ordered ranks and the source enum-member expression's runtime
+charges on both routes. Two declarations that use the same case spelling SHALL remain
+distinct. A one-short evaluation budget SHALL stop at the same first unpaid
+charge on both routes, with the same admitted prefix. Checked calls retain
+their actual checked root location (FR-090); byte calls retain the captured
+location when present and `None` where the bytes carry none (FR-531 "What the
+bytes do not carry"). Atomic enum-value bodies carry no function-body term
+row under FSpec FR-322, so this rule supplies no invented body origin.
+
+The model runtime SHALL retain the genuine normalized model owners produced
+at its original normalization boundary on the checked-source and
+admitted-package routes, including their effective views, declaration
+identities, reverse lookup, implicit source-package and clock declaration
+data, original normalization limits and cumulative meters.
+
+Prepared inputs, scoped model systems and their reference catalogs SHALL
+borrow or share those same owners, without repeated normalization,
+replacement authority rows, reset meters or fabricated snapshots.
+
+When a checked-source input supplies no prepared owner, the runtime SHALL
+prepare its owners during its ordinary runtime normalization. Re-admitting a
+selected domain package SHALL use the same full domain-package reader as
+compile-time intake, retaining original member names, declared units and
+other normalization provenance needed by selected identity rows. Rebuilding
+only its structural records SHALL NOT discard those admitted facts.
+
+Reference catalogs SHALL authenticate the actual runtime model's selected
+declarations against the checked-source producer or strictly admitted package,
+as appropriate. The checked-source route does not require successful strict
+emission of the entire package to retain model authority. A full canonical
+graph retained only for result identities remains graph authority, never
+admitted execution facts; available sibling items retain their ordinary
+results and an unavailable declaration retains its original typed cause.
+
+Reference restoration for model analysis SHALL select an observation produced
+by the consuming runtime. The shared reference codec SHALL authenticate that
+runtime and observation before using the observation's admitted object
+environment. Sharing prepared model owners or a probability work scope does
+not authenticate another runtime's observation. A codec with model identity
+authority alone remains available for encoding, but SHALL return a typed
+missing-observation refusal when asked to restore a reference.
+
+After validating the complete declaration, universe and native object identity,
+restoration SHALL require that complete reference to be present in the selected
+observation's admitted objects. A key permitted by a model universe, a matching
+object key under another type or universe, or presence only in another state
+does not establish membership. A later state may admit objects absent from the
+initial state; it is the selected observation, not a saved initial population,
+that governs restoration. Failure SHALL retain the offending member's pointer
+and a typed membership cause. This check SHALL use the caller's cumulative
+work/storage budget and original Cancel. Direct-call restoration SHALL retain
+FR-098's existing unresolved-reference policy where the genuine call
+environment explicitly selects it. Restoring an `over` binding additionally
+requires the original explicit population selection and that population's
+actual binding; membership SHALL NOT infer or replace that selection.
 
 - While a `package` is selected, every analysis engine, the default-item
   rule, the claim-name lookup, the subject binding and counterexample replay SHALL read
@@ -1025,6 +1119,11 @@ step.
 | FR-940-AC-56 | After the source file and package handoff `sources/` are removed, relation and refinement generated operation-contract package requests still settle with their source-route outcomes and process exits. Removing a required owner fact or presenting a malformed owner form yields a typed package refusal before the checker, never a source fallback or runtime-invariant fault. | Test |
 | FR-940-AC-57 | For each ineligible refinement form in FR-940-AC-55 (hidden field, history field and `any` row), source and package selections resolve the same declaration occurrence and settle the same typed not-step-simulatable result, `unsupported` with reason `no-contract-level-reading`, without running a check or recording a counterexample; the package node has only its declaration occurrence and no StepSimulationRecord. | Test |
 | FR-940-AC-58 | On FR-201's Link fixture with two sends, each scheduler's worst loss probability 1/5, an origin `eventually[0,2] holds(delivered)` document is accepted through source and package checker subjects at the hand value `1-(1/5)^2 = 24/25`; increasing every running horizon and its rank by one consistently in every key/row is rejected `Malformed` at `values` on both routes. FR-196-AC-5/TC-641's `always[0,3]` Coin deletion witness reproduces on both subjects at position 1 with mass 1/2 and the same pre-read monitor key; changing its first undefined position to 0 never reproduces. The admitted nested `eventually[0,100] always[0,10]` case retains horizon 110 and a hand value 1 on the deterministic phase-100-through-110 fixture. Temporal formula shapes outside the admitted bounded fragment and a missing or ambiguous profile retain typed pending refusals; the other source-decided claim forms named by AC-39 retain its package parity obligation. | Test |
+| FR-940-AC-59 | A Counter unit declares an ordered enum and an invariant that reads `1 div self.value`, compiled through `native-compile/1` with `check_mode: kernel`. At the initial counter value 0, a package-only EN-1 invariant item is `refuted` with cause `undefined-evaluation`, reason division-by-zero and reproduced replay, while an independent enum-valued Boolean function validity item is `proved`. The request exits 10 after the source file and handoff sources are removed; neither item becomes `unsupported` or an internal failure, and the Kernel artifact is not rechecked under Linked mode. | Test (TC-2958) |
+| FR-940-AC-60 | A checked unit declares the source tuple `Pair(Integer, Boolean)` and pure functions that construct `Pair(x, true)` and read positions 0 and 1. Calls over the checked source and the admitted handoff with `x = 1` return Integer 1 and Boolean true, respectively, with equal semantic charge logs. Both reads use the admitted positional operation and original tuple identity; neither package call refuses the tuple projection. | Test (TC-2958) |
+| FR-940-AC-61 | A genuine model fixture is prepared from checked source without a prebuilt owner and from its strictly admitted package. Each resulting runtime and reference catalog retains the same original normalized model payload, declaration-row and reverse-lookup pointers as its preparation owner, and charging reference work through one retained context advances that owner's cumulative meter as observed by another context without resetting its limits or counters. Scoped model systems reuse the corresponding selected owners; implicit source packages and checked clock declaration data remain available. Both routes preserve the ordinary positive state-graph, HP-1/refinement, probability and task results required by AC-11/17/18/23/24/39. A checked source unit with an available model item and an unrelated temporal declaration missing its clock selection still prepares the model item and its catalog without strict whole-package emission; the item retains its ordinary result, the temporal declaration retains its original typed refusal, and the full canonical identity graph retains its original node order under FR-621-AC-31. No owner is obtained through a dummy snapshot, repeated normalization, copied replacement rows, fresh meter or fabricated admission. | Test |
+| FR-940-AC-62 | On checked-source and admitted-package model routes, a reference restored against its consuming runtime's observation succeeds only for the complete admitted declaration/universe/object triple. Controls reject a universe-permitted but absent key, an equal key belonging to another type or universe, an object present only in another state, and an observation produced by another runtime even when both systems share prepared owners and probability work. A later observation admits an object created after the initial state. An identity-only model codec still encodes references but restoration returns the typed missing-observation cause; malformed declaration/universe/identity, work/storage denial and original cancellation retain their existing typed causes and nested pointers. Explicit `over` population selection remains required, and a genuine direct-call environment with FR-098 unresolved references retains that policy. | Test |
+| FR-940-AC-63 | A checked unit declares ordered enums `First { ZED, ALPHA, SHARED }` and `Second { SHARED, ALPHA }`. Source and admitted-package calls return `First::SHARED` and `Second::SHARED` with distinct member identities and ranks 2 and 0, respectively, and both routes decide `First::ZED < First::ALPHA` and `Second::SHARED < Second::ALPHA` true. Each constructor and ordering call returns equal values and semantic charge logs. For the constructor with source work consumption `U > 0`, both routes succeed at `U` and return the same typed incomplete outcome, first-unpaid charge and admitted charge prefix at `U - 1`. The denied checked call retains its actual root `Body { function: "pickFirst", index: 1 }` at the empty path in the Counter fixture; the byte call returns location `None` because its atomic enum-value body has no captured term row. Neither route's location is erased or fabricated to force equality. | Test (TC-2958) |
 
 ## Dependencies
 

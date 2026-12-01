@@ -444,7 +444,8 @@ fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
     let request = ProductClosureRequest {
         package: &world.package,
         clause: ProductClosureClause::Hyper(&world.clause),
-        subjects: &subjects,
+        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
         meter: UNLIMITED,
     };
     let record = settle_hyper_check(&forged, &limits, &[], Some(&request), &cancel, |_| {

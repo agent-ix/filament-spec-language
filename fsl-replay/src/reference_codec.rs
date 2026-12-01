@@ -4,7 +4,8 @@
 use crate::shared_wire::{identity_digits, identity_octets, TransitionIdentity};
 use crate::written_operation::{OperationIdentities, WrittenOperation};
 use filament_exact::{
-    Cancel, EffectiveId, IdentityCopyError, IntegerDecimalBudget, ObjectId, ObjectReference,
+    Cancel, EffectiveId, IdentityCopyError, Integer, IntegerDecimalBudget, ObjectId,
+    ObjectReference,
 };
 use filament_semantic_value::model_transition::{InvalidModelTransition, ModelTransition};
 use fsl_eval::model_subject::ModelInstance;
@@ -17,7 +18,14 @@ use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 use std::cell::RefCell;
 mod json;
+mod output;
+pub use output::{
+    with_model_output_context, ReferenceOutput, ReferenceOutputError, ReferenceOutputKind,
+};
 mod values;
+
+#[cfg(test)]
+mod resource_tests;
 
 #[cfg(test)]
 #[path = "../../examples/config-version/spine_unit.rs"]
@@ -36,6 +44,12 @@ pub enum ReferenceFailure {
     ForeignCatalog,
     /// The package admitted no matching object declaration.
     UnknownDeclaration,
+    /// Restoration requires an observation from the consuming model runtime.
+    MissingObservation,
+    /// The selected observation was produced by another runtime.
+    ForeignObservation,
+    /// The complete reference is absent from the selected admitted objects.
+    UnknownObject,
     /// The reference universe does not belong to its admitted object type.
     IncompatibleUniverse,
     /// Hex spelling or decoded native nonempty UTF-8 identity is invalid.
@@ -48,9 +62,26 @@ pub enum ReferenceFailure {
     DepthLimit,
 }
 
+/// A required owner helper absent from the nominated dependency cohort.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReferenceHelper {
+    /// Caller-reserved construction of a canonical non-integer rational.
+    RationalConstruction,
+}
+
 /// A typed boundary refusal with an RFC 6901 locus; resource causes are retained.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ReferenceCodecError {
+    /// A scalar was validated, but its owner lacks the required bounded helper.
+    #[error("reference helper {helper:?} unavailable at {pointer} ({tracking})")]
+    HelperUnavailable {
+        /// The unavailable owner operation.
+        helper: ReferenceHelper,
+        /// The provider tracking reference.
+        tracking: &'static str,
+        /// The scalar member that requires the helper.
+        pointer: String,
+    },
     /// The actual normalized declaration owner's cumulative work stopped.
     #[error("reference normalization stopped at {pointer}: {cause:?}")]
     Normalization {
@@ -113,6 +144,7 @@ pub enum ReferenceCodecError {
 pub struct ReferenceCodec<'c, 'm, 'r> {
     catalog: &'c ReferenceCatalog<'m>,
     runtime: ReferenceRuntime<'c, 'r>,
+    observation: Option<&'c fsl_eval::simulation::model::StateObservation>,
 }
 
 /// One carrier conversion borrowing the authentic codec and caller's resources.
@@ -121,14 +153,64 @@ pub struct ReferenceScope<'s, 'c, 'm, 'r> {
     codec: &'s ReferenceCodec<'c, 'm, 'r>,
     scope: Scope<'s, 'm>,
     limits: quire_canonical::Limits,
+    carrier_depth: usize,
 }
 
 impl ReferenceScope<'_, '_, '_, '_> {
-    pub(crate) fn at_pointer<T>(
+    pub(crate) fn resource_work(&mut self, units: usize) -> Result<(), ReferenceCodecError> {
+        self.scope.work(units)
+    }
+
+    pub(crate) fn resource_poll(&mut self) -> Result<(), ReferenceCodecError> {
+        self.scope.poll()
+    }
+
+    pub(crate) fn resource_reserve(&mut self, bytes: usize) -> Result<(), ReferenceCodecError> {
+        self.scope.reserve(bytes)
+    }
+
+    pub(crate) fn resource_text(&mut self, text: &str) -> Result<String, ReferenceCodecError> {
+        self.scope.text(text)
+    }
+
+    pub(crate) fn resource_put(
+        &mut self,
+        map: &mut Map<String, Value>,
+        name: &str,
+        value: Value,
+    ) -> Result<(), ReferenceCodecError> {
+        self.scope.put(map, name, value)
+    }
+
+    pub(crate) fn resource_json(&mut self, value: &Value) -> Result<Value, ReferenceCodecError> {
+        self.scope.json(value, 0)
+    }
+
+    pub(crate) fn resource_vec<T>(&mut self, len: usize) -> Result<Vec<T>, ReferenceCodecError> {
+        let bytes = len
+            .checked_mul(size_of::<T>())
+            .ok_or_else(|| self.scope.stopped(ModelKeyError::SizeOverflow))?;
+        self.scope.reserve(bytes)?;
+        let mut values = Vec::new();
+        values
+            .try_reserve_exact(len)
+            .map_err(|_| self.scope.allocation(bytes))?;
+        Ok(values)
+    }
+
+    pub(crate) fn resource_overflow(&mut self) -> ReferenceCodecError {
+        self.scope.stopped(ModelKeyError::SizeOverflow)
+    }
+
+    pub(crate) fn resource_allocation(&mut self, bytes: usize) -> ReferenceCodecError {
+        self.scope.allocation(bytes)
+    }
+
+    pub(crate) fn resource_at<T, E: From<ReferenceCodecError>>(
         &mut self,
         pointer: &str,
-        action: impl FnOnce(&mut Self) -> Result<T, ReferenceCodecError>,
-    ) -> Result<T, ReferenceCodecError> {
+        action: impl FnOnce(&mut Self) -> Result<T, E>,
+    ) -> Result<T, E> {
         let path = self.scope.text(pointer)?;
         let before = std::mem::replace(&mut self.scope.path, path);
         let result = action(self);
@@ -136,12 +218,228 @@ impl ReferenceScope<'_, '_, '_, '_> {
         result
     }
 
+    pub(crate) fn resource_member<T, E: From<ReferenceCodecError>>(
+        &mut self,
+        name: &str,
+        action: impl FnOnce(&mut Self) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let before = self.scope.enter_member(name)?;
+        let result = action(self);
+        if result.is_ok() {
+            self.scope.path.truncate(before);
+        }
+        result
+    }
+
+    pub(crate) fn resource_suffix<T, E: From<ReferenceCodecError>>(
+        &mut self,
+        pointer: &str,
+        action: impl FnOnce(&mut Self) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let before = self.scope.path.len();
+        self.scope.work(pointer.len())?;
+        self.scope.reserve(pointer.len())?;
+        self.scope
+            .path
+            .try_reserve_exact(pointer.len())
+            .map_err(|_| self.scope.allocation(pointer.len()))?;
+        self.scope.path.push_str(pointer);
+        let result = action(self);
+        if result.is_ok() {
+            self.scope.path.truncate(before);
+        }
+        result
+    }
+
+    pub(crate) fn resource_integer(
+        &mut self,
+        text: &str,
+    ) -> Result<Option<Integer>, ReferenceCodecError> {
+        self.scope.with_admission(|admission| {
+            // The owner's decimal parse touches at most ceil(10n/3)/32
+            // 32-bit limbs per digit, including its canonicality scan.
+            let limbs = text
+                .len()
+                .checked_mul(10)
+                .map(|bits| bits.div_ceil(3).div_ceil(32).max(1))
+                .ok_or(ModelKeyError::SizeOverflow)?;
+            admission.work(
+                text.len()
+                    .checked_mul(limbs)
+                    .ok_or(ModelKeyError::SizeOverflow)?,
+            )?;
+            let result = Integer::parse_reserved(text, &mut IntegerProvision(admission));
+            admission.poll()?;
+            match result {
+                Ok(integer) => Ok(Some(integer)),
+                Err(filament_exact::IntegerParseError::NonCanonical(_)) => Ok(None),
+                Err(filament_exact::IntegerParseError::Reserve(error)) => {
+                    Err(integer_reserve_error(error))
+                }
+            }
+        })
+    }
+
+    pub(crate) fn resource_decimal(
+        &mut self,
+        value: &Integer,
+    ) -> Result<String, ReferenceCodecError> {
+        self.scope.with_admission(|admission| {
+            let result = value
+                .try_to_decimal_string_with_budget(usize::MAX, &mut IntegerProvision(admission));
+            admission.poll()?;
+            result.map_err(|error| match error {
+                filament_exact::IntegerDecimalBudgetError::Denied => ModelKeyError::Denied,
+                filament_exact::IntegerDecimalBudgetError::Decimal(
+                    filament_exact::IntegerDecimalError::Allocation { requested },
+                ) => ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+                    requested,
+                }),
+                filament_exact::IntegerDecimalBudgetError::Decimal(_) => {
+                    ModelKeyError::SizeOverflow
+                }
+            })
+        })
+    }
+
+    pub(crate) fn resource_clock_name(
+        &mut self,
+        source: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
+        place: usize,
+    ) -> Result<String, ReferenceCodecError> {
+        let limits = self.limits;
+        let bytes = self.scope.with_admission(|admission| {
+            admission.encoded(limits, |writer| source.encode_clock_place(place, writer))
+        })?;
+        Ok(String::from_utf8(bytes).expect("canonical JSON is UTF-8"))
+    }
+
+    pub(crate) fn resource_coprime(
+        &mut self,
+        left: &Integer,
+        right: &Integer,
+    ) -> Result<bool, ReferenceCodecError> {
+        self.scope.with_admission(|admission| {
+            // Binary GCD has at most S halvings and S+1 comparisons for
+            // S operand bits; each visits at most the larger limb count.
+            let bits = left
+                .magnitude_bits()
+                .checked_add(right.magnitude_bits())
+                .and_then(|n| n.checked_mul(2))
+                .and_then(|n| n.checked_add(1))
+                .ok_or(ModelKeyError::SizeOverflow)?;
+            let limbs = left
+                .magnitude_bits()
+                .max(right.magnitude_bits())
+                .div_ceil(32)
+                .max(1);
+            let work = bits.checked_mul(limbs).ok_or(ModelKeyError::SizeOverflow)?;
+            admission.work(usize::try_from(work).map_err(|_| ModelKeyError::SizeOverflow)?)?;
+            let result = left.gcd_reserved(right, &mut IntegerProvision(admission));
+            admission.poll()?;
+            Ok(result.map_err(integer_reserve_error)? == Integer::one())
+        })
+    }
+
+    pub(crate) fn resource_add(
+        &mut self,
+        left: &Integer,
+        right: &Integer,
+    ) -> Result<Integer, ReferenceCodecError> {
+        self.scope.with_admission(|admission| {
+            let limbs = left
+                .magnitude_bits()
+                .max(right.magnitude_bits())
+                .div_ceil(32)
+                .max(1);
+            admission.work(
+                usize::try_from(limbs.checked_mul(4).ok_or(ModelKeyError::SizeOverflow)?)
+                    .map_err(|_| ModelKeyError::SizeOverflow)?,
+            )?;
+            let result = left.add_reserved(right, &mut IntegerProvision(admission));
+            admission.poll()?;
+            result.map_err(integer_reserve_error)
+        })
+    }
+
+    pub(crate) fn resource_half(&mut self, even: &Integer) -> Result<Integer, ReferenceCodecError> {
+        self.scope.with_admission(|admission| {
+            let limbs = even.magnitude_bits().div_ceil(32).max(1);
+            admission.work(
+                usize::try_from(limbs.checked_mul(4).ok_or(ModelKeyError::SizeOverflow)?)
+                    .map_err(|_| ModelKeyError::SizeOverflow)?,
+            )?;
+            let two = Integer::from(2_i64);
+            let by = filament_exact::NonZeroInteger::try_from(&two).expect("two is nonzero");
+            let result = even.exact_div_reserved(by, &mut IntegerProvision(admission));
+            admission.poll()?;
+            result.map_err(integer_reserve_error)
+        })
+    }
+
+    pub(crate) fn resource_compare(
+        &mut self,
+        left: &Integer,
+        right: &Integer,
+    ) -> Result<std::cmp::Ordering, ReferenceCodecError> {
+        let limbs = left
+            .magnitude_bits()
+            .max(right.magnitude_bits())
+            .div_ceil(32)
+            .max(1);
+        let units =
+            usize::try_from(limbs).map_err(|_| self.scope.stopped(ModelKeyError::SizeOverflow))?;
+        self.scope.work(units)?;
+        Ok(left.cmp(right))
+    }
+
+    pub(crate) fn resource_rational_unavailable(&mut self) -> ReferenceCodecError {
+        ReferenceCodecError::HelperUnavailable {
+            helper: ReferenceHelper::RationalConstruction,
+            tracking: "QSL-3916",
+            pointer: std::mem::take(&mut self.scope.path),
+        }
+    }
+
+    /// Finish only the outer carrier through the caller's canonical writer.
+    /// Nested builders retain the original work/storage budget without emitting
+    /// a second root. Reusing the scope starts another independent byte check.
+    #[implements("FR-277-AC-14")]
+    pub(crate) fn carrier<E: From<ReferenceCodecError>>(
+        &mut self,
+        build: impl FnOnce(&mut Self) -> Result<Value, E>,
+    ) -> Result<Value, E> {
+        let depth = self.carrier_depth;
+        self.carrier_depth = depth
+            .checked_add(1)
+            .ok_or_else(|| self.scope.stopped(ModelKeyError::SizeOverflow))?;
+        let result = build(self);
+        self.carrier_depth = depth;
+        let mut value = json::DeepJson(Some(result?));
+        if depth == 0 {
+            let limits = self.limits;
+            self.scope.with_admission(|admission| {
+                admission.canonical(value.0.as_ref().expect("completed carrier"), limits)
+            })?;
+        }
+        Ok(value.0.take().expect("completed carrier"))
+    }
+
     /// Encode both source-transition arms of a task template with one catalog.
     /// State keys and native template identities are never changed.
     ///
     /// # Errors
     /// Retains reference failures, resource denial and cancellation.
+    #[implements("FR-277-AC-14")]
     pub fn encode_task_template(
+        &mut self,
+        template: &crate::TaskTransitionTemplate,
+    ) -> Result<Value, ReferenceCodecError> {
+        self.carrier(|references| references.encode_task_template_in(template))
+    }
+
+    #[implements("FR-277-AC-14")]
+    fn encode_task_template_in(
         &mut self,
         template: &crate::TaskTransitionTemplate,
     ) -> Result<Value, ReferenceCodecError> {
@@ -288,11 +586,16 @@ impl ReferenceScope<'_, '_, '_, '_> {
     ///
     /// # Errors
     /// Retains the codec's typed identity, resource and cancellation failures.
+    #[implements("FR-277-AC-14")]
     pub fn encode_transition(
         &mut self,
         value: &ModelTransition,
     ) -> Result<Value, ReferenceCodecError> {
-        self.codec.encode_transition_in(value, &mut self.scope)
+        self.carrier(|references| {
+            references
+                .codec
+                .encode_transition_in(value, &mut references.scope)
+        })
     }
 
     /// Restore native canonical values before transition construction.
@@ -324,6 +627,14 @@ impl ReferenceScope<'_, '_, '_, '_> {
 enum ReferenceRuntime<'c, 'r> {
     Model(&'c ModelSystem<'r>),
     Call(&'c ObjectEnvironment),
+}
+
+#[derive(Clone, Copy)]
+enum ReferencePurpose {
+    Encode,
+    EncodeWire,
+    Restore,
+    InspectBackend,
 }
 
 struct Scope<'a, 'n> {
@@ -516,6 +827,15 @@ impl Scope<'_, '_> {
         name: &str,
         f: impl FnOnce(&mut Self) -> Result<T, ReferenceCodecError>,
     ) -> Result<T, ReferenceCodecError> {
+        let before = self.enter_member(name)?;
+        let result = f(self);
+        if result.is_ok() {
+            self.path.truncate(before);
+        }
+        result
+    }
+
+    fn enter_member(&mut self, name: &str) -> Result<usize, ReferenceCodecError> {
         let before = self.path.len();
         let additional = name
             .len()
@@ -535,11 +855,7 @@ impl Scope<'_, '_> {
                 c => self.path.push(c),
             }
         }
-        let result = f(self);
-        if result.is_ok() {
-            self.path.truncate(before);
-        }
-        result
+        Ok(before)
     }
 
     fn array(&mut self, len: usize) -> Result<Vec<Value>, ReferenceCodecError> {
@@ -760,6 +1076,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                 max_depth,
             },
             limits,
+            carrier_depth: 0,
         }
     }
     fn native_reference(
@@ -843,7 +1160,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
     fn value_with_children(
         &self,
         value: &Value,
-        restore: bool,
+        purpose: ReferencePurpose,
         _depth: usize,
         scope: &mut Scope<'_, 'm>,
         children: &mut impl Iterator<Item = Value>,
@@ -853,7 +1170,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             .and_then(Value::as_str)
             .ok_or_else(|| scope.fail(ReferenceFailure::MalformedWire))?;
         if kind == "reference" {
-            return self.reference(value, restore, scope);
+            return self.reference_for(value, purpose, scope);
         }
         let fields: &[&str] = match kind {
             "null" => &["type"],
@@ -973,6 +1290,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
     ///
     /// # Errors
     /// Refuses a foreign package/model even if its printed identities match.
+    #[implements("FR-940-AC-61")]
     pub fn new(
         catalog: &'c ReferenceCatalog<'m>,
         system: &'c ModelSystem<'r>,
@@ -980,12 +1298,12 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         let input = system.input();
         let package_matches = match catalog.source() {
             Some(source) => input
-                .source_package()
+                .reference_source_owner()
                 .is_some_and(|actual| std::ptr::eq(actual, source)),
-            None => input.admitted_package().is_some_and(|actual| {
+            None => input.package_owner().is_some_and(|actual| {
                 catalog
                     .package()
-                    .is_some_and(|package| std::ptr::eq(actual, package))
+                    .is_some_and(|package| std::ptr::eq(actual.package().package(), package))
             }),
         };
         if !package_matches
@@ -1001,7 +1319,34 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         Ok(Self {
             catalog,
             runtime: ReferenceRuntime::Model(system),
+            observation: None,
         })
+    }
+
+    /// Select the admitted observation that will consume restored references.
+    /// Model identity authority alone remains sufficient for encoding.
+    ///
+    /// # Errors
+    /// Refuses an observation produced by another runtime or a call codec.
+    #[implements("FR-940-AC-62")]
+    pub fn with_observation(
+        mut self,
+        observation: &'c fsl_eval::simulation::model::StateObservation,
+    ) -> Result<Self, ReferenceCodecError> {
+        let authentic = match &self.runtime {
+            ReferenceRuntime::Model(system) => {
+                system.observation_environment(observation).is_some()
+            }
+            ReferenceRuntime::Call(_) => false,
+        };
+        if !authentic {
+            return Err(ReferenceCodecError::Refused {
+                reason: ReferenceFailure::ForeignObservation,
+                pointer: String::new(),
+            });
+        }
+        self.observation = Some(observation);
+        Ok(self)
     }
 
     /// Use the original checked function-call package, model admission and
@@ -1061,7 +1406,49 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         Ok(Self {
             catalog,
             runtime: ReferenceRuntime::Call(objects),
+            observation: None,
         })
+    }
+
+    #[implements("FR-940-AC-62")]
+
+    fn restored_membership(
+        &self,
+        object: &str,
+        object_type: &Value,
+        universe: &Value,
+        scope: &mut Scope<'_, '_>,
+    ) -> Result<(), ReferenceCodecError> {
+        let objects = match &self.runtime {
+            ReferenceRuntime::Model(system) => {
+                let observation = self
+                    .observation
+                    .ok_or_else(|| scope.fail(ReferenceFailure::MissingObservation))?;
+                system
+                    .observation_environment(observation)
+                    .ok_or_else(|| scope.fail(ReferenceFailure::ForeignObservation))?
+            }
+            ReferenceRuntime::Call(objects) => {
+                if objects.references_are_unresolved() {
+                    return Ok(());
+                }
+                objects
+            }
+        };
+        for (member, _) in objects.objects().iter() {
+            scope.work(1)?;
+            if !scope.equal_text(member.object().as_str(), object)?
+                || !scope.effective_matches(object_type, member.object_type())?
+            {
+                continue;
+            }
+            let expected = scope
+                .with_admission(|admission| admission.node_json(member.universe().root_type()))?;
+            if scope.same_json(universe, &expected)? {
+                return Ok(());
+            }
+        }
+        Err(scope.fail(ReferenceFailure::UnknownObject))
     }
 
     fn reference(
@@ -1070,8 +1457,25 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         restore: bool,
         scope: &mut Scope<'_, 'm>,
     ) -> Result<Value, ReferenceCodecError> {
+        self.reference_for(
+            value,
+            if restore {
+                ReferencePurpose::Restore
+            } else {
+                ReferencePurpose::Encode
+            },
+            scope,
+        )
+    }
+
+    fn reference_for(
+        &self,
+        value: &Value,
+        purpose: ReferencePurpose,
+        scope: &mut Scope<'_, 'm>,
+    ) -> Result<Value, ReferenceCodecError> {
         let owner = scope.normalization_owner;
-        let result = self.reference_in(value, restore, scope);
+        let result = self.reference_in(value, purpose, scope);
         scope.normalization_owner = owner;
         result
     }
@@ -1079,15 +1483,21 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
     fn reference_in(
         &self,
         value: &Value,
-        restore: bool,
+        purpose: ReferencePurpose,
         scope: &mut Scope<'_, 'm>,
     ) -> Result<Value, ReferenceCodecError> {
+        let (backend_input, native_output, hex_input, membership) = match purpose {
+            ReferencePurpose::Encode => (false, false, false, false),
+            ReferencePurpose::EncodeWire => (false, false, true, false),
+            ReferencePurpose::Restore => (true, true, true, true),
+            ReferencePurpose::InspectBackend => (true, false, true, false),
+        };
         let map = scope.closed(value, &["type", "universe", "object_type", "identity"])?;
         if map["type"].as_str() != Some("reference") {
             return Err(scope.fail(ReferenceFailure::MalformedWire));
         }
         let declaration = scope.member("object_type", |s| {
-            let wire_node = if restore {
+            let wire_node = if backend_input {
                 Some(s.node(&map["object_type"], 0)?)
             } else {
                 if self.catalog.snapshot_models().is_none() {
@@ -1097,7 +1507,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             };
             for declaration in self.catalog.declarations() {
                 let previous = s.normalization_owner;
-                if !restore {
+                if !backend_input {
                     if let Some(owner) = declaration.normalization_owner() {
                         s.normalization_owner = Some(owner);
                         s.validate_effective(&map["object_type"])?;
@@ -1113,6 +1523,9 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                     s.effective_matches(&map["object_type"], declaration.effective())?
                 };
                 if matches {
+                    if let Some(owner) = declaration.normalization_owner() {
+                        s.normalization_owner = Some(owner);
+                    }
                     return Ok(declaration);
                 }
                 s.normalization_owner = previous;
@@ -1122,7 +1535,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         let universe = scope.member("universe", |s| s.node(&map["universe"], 0))?;
         let object = scope.member("identity", |s| {
             let text = s.string(&map["identity"])?;
-            if restore {
+            if hex_input {
                 s.hex_decode(text)
             } else {
                 if text.is_empty() {
@@ -1131,8 +1544,8 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                 s.text(text)
             }
         })?;
-        // Object admission validates the native universe/type combination;
-        // this does not assert enabledness or population membership.
+        // Native construction validates the universe/type combination;
+        // restoration additionally checks the consuming observation below.
         let native = self.native_reference(declaration, &object, scope)?;
         let expected = native.universe().root_type();
         // Shared NodeId codec receives a shape already bounded and charged by
@@ -1143,12 +1556,17 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                 Err(s.fail(ReferenceFailure::IncompatibleUniverse))
             });
         }
-        let object_type = if restore {
+        let object_type = if native_output {
             scope.effective_json(declaration.effective())?
         } else {
             scope.declaration_json(declaration)?
         };
-        let identity = if restore {
+        if membership {
+            scope.member("identity", |scope| {
+                self.restored_membership(&object, &object_type, &universe, scope)
+            })?;
+        }
+        let identity = if native_output {
             object
         } else {
             scope.member("identity", |s| s.hex_encode(&object))?
@@ -1498,6 +1916,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
     ///
     /// # Errors
     /// Refuses absent/wrong population, missing members and reference failures.
+    #[implements("FR-940-AC-62")]
     pub fn restore_over_binding(
         &self,
         value: &Value,
@@ -1546,6 +1965,47 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             .ok_or_else(|| scope.fail(ReferenceFailure::MalformedWire))?;
         if !scope.equal_text(object, &selected.key)? {
             return Err(scope.fail(ReferenceFailure::WrongPopulation));
+        }
+        if let ReferenceRuntime::Model(system) = &self.runtime {
+            let observation = self
+                .observation
+                .ok_or_else(|| scope.fail(ReferenceFailure::MissingObservation))?;
+            let objects = system
+                .observation_environment(observation)
+                .ok_or_else(|| scope.fail(ReferenceFailure::ForeignObservation))?;
+            let mut populations = system.populations().iter();
+            let mut present = false;
+            loop {
+                scope.work(1)?;
+                let Some(population) = populations.next() else {
+                    break;
+                };
+                let declaration = &population.key;
+                if !scope.equal_text(&declaration.package, &selected.population.package)?
+                    || !scope.equal_text(&declaration.node, &selected.population.node)?
+                {
+                    continue;
+                }
+                for member in objects.population_members(&declaration.node).unwrap_or(&[]) {
+                    scope.work(1)?;
+                    if !scope.equal_text(member.object().as_str(), object)?
+                        || !scope.effective_matches(&native["object_type"], member.object_type())?
+                    {
+                        continue;
+                    }
+                    let universe = scope.with_admission(|admission| {
+                        admission.node_json(member.universe().root_type())
+                    })?;
+                    if scope.same_json(&native["universe"], &universe)? {
+                        present = true;
+                        break;
+                    }
+                }
+                break;
+            }
+            if !present {
+                return Err(scope.fail(ReferenceFailure::WrongPopulation));
+            }
         }
         for member in binding.members().keys() {
             scope.work(1)?;
@@ -1805,6 +2265,42 @@ impl<'a> Admission<'a> {
 }
 
 struct Provision<'s, 'a>(&'s Admission<'a>);
+
+fn integer_reserve_error(error: filament_exact::IntegerReserveError) -> ModelKeyError {
+    match error {
+        filament_exact::IntegerReserveError::Denied => ModelKeyError::Denied,
+        filament_exact::IntegerReserveError::Allocation { requested } => {
+            ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation { requested })
+        }
+    }
+}
+
+struct IntegerProvision<'s, 'a>(&'s Admission<'a>);
+
+impl filament_exact::Reservation for IntegerProvision<'_, '_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
+        self.0.reserve(bytes).map_err(|error| {
+            if self.0.failure.borrow().is_none() {
+                *self.0.failure.borrow_mut() = Some(error);
+            }
+            filament_exact::ReservationDenied
+        })
+    }
+}
+
+impl IntegerDecimalBudget for IntegerProvision<'_, '_> {
+    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
+        let result = usize::try_from(units)
+            .map_err(|_| ModelKeyError::SizeOverflow)
+            .and_then(|units| self.0.work(units));
+        result.map_err(|error| {
+            if self.0.failure.borrow().is_none() {
+                *self.0.failure.borrow_mut() = Some(error);
+            }
+            filament_exact::ReservationDenied
+        })
+    }
+}
 impl quire_canonical::Reservation for Provision<'_, '_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), quire_canonical::ReservationDenied> {
         self.0.reserve(bytes).map_err(|error| {
@@ -2266,6 +2762,7 @@ mod tests {
     /// Trace: FSpec-FR-181
     #[trace("TC-471", "FR-120-AC-39")]
     #[test]
+    #[trace("FR-940-AC-62")]
     fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
         use super::{reference_fixture, ReferenceCodec};
         use filament_checked::key::DeclarationKey;
@@ -2296,6 +2793,37 @@ mod tests {
         use std::collections::BTreeMap;
 
         let mut document: Value = serde_json::from_str(reference_fixture::DOMAIN_PACKAGE).unwrap();
+        // Keep creation finite while exercising the genuine operation/frame
+        // path: an absent universe member becomes an admitted later object.
+        let mut bounded = false;
+        for declaration in document["types"].as_array_mut().unwrap() {
+            if declaration["identity"]
+                .as_str()
+                .is_some_and(|id| id.ends_with("/VersionNumber"))
+            {
+                for constraint in declaration["constraints"].as_array_mut().unwrap() {
+                    if constraint["keyword"] == "max" {
+                        constraint["operands"]["value"] = json!("2");
+                        bounded = true;
+                    }
+                }
+            }
+            if let Some(operations) = declaration
+                .get_mut("operations")
+                .and_then(Value::as_array_mut)
+            {
+                for operation in operations {
+                    operation["frame"]["creates"] = json!([format!(
+                        "ix://{}/ConfigVersion",
+                        reference_fixture::PACKAGE_IDENTITY
+                    )]);
+                }
+            }
+        }
+        assert!(
+            bounded,
+            "the real fixture's existing upper-bound owner is changed"
+        );
         let population = document["populations"][0]["identity"]
             .as_str()
             .unwrap()
@@ -2367,14 +2895,18 @@ mod tests {
                         package: type_key.package.clone(),
                         node: population.clone(),
                     },
-                    keys: vec!["a".to_owned(), object_key.to_owned()],
+                    keys: vec!["a".to_owned(), object_key.to_owned(), "created".to_owned()],
                 },
                 PopulationUniverse {
                     population: DeclarationKey {
                         package: type_key.package.clone(),
                         node: other_population.clone(),
                     },
-                    keys: vec!["a".to_owned(), object_key.to_owned()],
+                    // This runtime's second population is empty. Its genuine
+                    // alternate snapshot below still supplies the adverse
+                    // population binding, without adding irrelevant creation
+                    // combinations to the finite transition universe.
+                    keys: Vec::new(),
                 },
             ]
         };
@@ -2410,17 +2942,6 @@ mod tests {
         .expect("actual source model system");
         let emission = fsl_package::emit_checked(checked, EmitLimits::new(16_777_216))
             .expect("genuine source emission");
-        let emitted: Value = serde_json::from_slice(emission.package().bytes())
-            .expect("the captured emitted package is JSON");
-        let node6 = emitted["semantic_graph"]["nodes"]
-            .as_array()
-            .and_then(|nodes| nodes.get(6))
-            .expect("the captured emitted graph has node 6");
-        eprintln!(
-            "node6 kind={}/{}",
-            node6["node_tag"], node6["semantic_form"]
-        );
-        eprintln!("node6 owner={}", node6["owner"]);
         let read = fsl_package::read_evaluation_emission(
             checked,
             &emission,
@@ -2430,10 +2951,6 @@ mod tests {
             EmitLimits::new(16_777_216),
             fsl_package::SourceWitnessSupplier::new(&emission),
         );
-        match &read {
-            Ok(_) => eprintln!("reader refusing check=none (admitted)"),
-            Err(refusal) => eprintln!("reader refusing check={refusal:?}"),
-        }
         let read = read.expect("source emission and strict package admission");
         let mut joins = NativeJoinBudget::new(10_000_000, 10_000_000);
         let source_catalog =
@@ -2448,6 +2965,89 @@ mod tests {
         let wire = codec
             .encode_reference(&native, &mut budget, &cancel, 64)
             .unwrap();
+        assert!(matches!(
+            codec.restore_reference(&wire, &mut budget, &cancel, 64),
+            Err(ReferenceCodecError::Refused {
+                reason: ReferenceFailure::MissingObservation,
+                pointer,
+            }) if pointer == "/identity"
+        ));
+        let observation = system.observe(system.initial_states()[0].state()).unwrap();
+        let codec = codec.with_observation(&observation).unwrap();
+        use fsl_eval::simulation::TransitionSystem;
+        let check_created = |identity_codec: &ReferenceCodec<'_, '_, '_>,
+                             runtime: &ModelSystem<'_>| {
+            let native = runtime
+                .object_reference(&type_key, "created")
+                .expect("declared universe permits the future key");
+            let mut budget = Budget::new(16_000_000, 16_000_000);
+            let wire = identity_codec
+                .encode_reference(&native, &mut budget, &cancel, 64)
+                .unwrap();
+            let initial = runtime.initial();
+            let before = runtime.observe(initial[0].state()).unwrap();
+            let before_codec = ReferenceCodec::new(identity_codec.catalog, runtime)
+                .unwrap()
+                .with_observation(&before)
+                .unwrap();
+            assert!(matches!(
+                before_codec.restore_reference(&wire, &mut budget, &cancel, 64),
+                Err(ReferenceCodecError::Refused {
+                    reason: ReferenceFailure::UnknownObject,
+                    ..
+                })
+            ));
+            let after = runtime
+                .successors(&initial[0])
+                .expect("finite genuine creation frame expands")
+                .successors
+                .into_iter()
+                .map(|(_, state)| state)
+                .find(|state| {
+                    state.state().populations[&DeclarationKey {
+                        package: type_key.package.clone(),
+                        node: population.clone(),
+                    }]
+                        .contains_key("created")
+                })
+                .expect("the actual operation creates the key in a later state");
+            let after = runtime.observe(after.state()).unwrap();
+            let after_codec = ReferenceCodec::new(identity_codec.catalog, runtime)
+                .unwrap()
+                .with_observation(&after)
+                .unwrap();
+            assert_eq!(
+                after_codec
+                    .restore_reference(&wire, &mut budget, &cancel, 64)
+                    .unwrap(),
+                native
+            );
+            assert!(
+                matches!(
+                    before_codec.restore_reference(&wire, &mut budget, &cancel, 64),
+                    Err(ReferenceCodecError::Refused {
+                        reason: ReferenceFailure::UnknownObject,
+                        ..
+                    })
+                ),
+                "later membership does not leak into the earlier observation"
+            );
+        };
+        check_created(&codec, &system);
+
+        let absent = system
+            .object_reference(&type_key, "absent-from-snapshot")
+            .unwrap();
+        let absent_wire = codec
+            .encode_reference(&absent, &mut budget, &cancel, 64)
+            .unwrap();
+        assert!(matches!(
+            codec.restore_reference(&absent_wire, &mut budget, &cancel, 64),
+            Err(ReferenceCodecError::Refused {
+                reason: ReferenceFailure::UnknownObject,
+                pointer,
+            }) if pointer == "/identity"
+        ));
         assert_eq!(wire["identity"], "e99baaf09f99826162");
         let actual_node = read
             .admitted()
@@ -2714,6 +3314,29 @@ mod tests {
         .expect("other population's genuine snapshot admission");
         let other_binding = bind(&alternate_environment, &alternate_views, &other_population);
         assert_eq!(binding.universe(), other_binding.universe());
+        // A genuine binding from another admitted snapshot is not evidence
+        // that this consuming observation contains the same object there.
+        let other_selection = ModelInstance {
+            population: DeclarationKey {
+                package: type_key.package.clone(),
+                node: other_population.clone(),
+            },
+            key: object_key.to_owned(),
+        };
+        assert!(matches!(
+            codec.restore_over_binding(
+                &wire,
+                Some(&other_selection),
+                &other_binding,
+                &mut budget,
+                &cancel,
+                64
+            ),
+            Err(ReferenceCodecError::Refused {
+                reason: ReferenceFailure::WrongPopulation,
+                ..
+            })
+        ));
         assert_eq!(
             codec
                 .restore_over_binding(&wire, Some(&selection), &binding, &mut budget, &cancel, 64)
@@ -2780,7 +3403,23 @@ mod tests {
             &mut joins,
         )
         .expect("model-stage authenticated admitted catalog");
-        let admitted_codec = ReferenceCodec::new(&admitted_catalog, &package_system).unwrap();
+        let package_observation = package_system
+            .observe(package_system.initial_states()[0].state())
+            .unwrap();
+        assert!(matches!(
+            ReferenceCodec::new(&source_catalog, &system)
+                .unwrap()
+                .with_observation(&package_observation),
+            Err(ReferenceCodecError::Refused {
+                reason: ReferenceFailure::ForeignObservation,
+                ..
+            })
+        ));
+        let admitted_codec = ReferenceCodec::new(&admitted_catalog, &package_system)
+            .unwrap()
+            .with_observation(&package_observation)
+            .unwrap();
+        check_created(&admitted_codec, &package_system);
         assert_eq!(
             admitted_codec
                 .encode_reference(&native, &mut budget, &cancel, 64)
@@ -2793,6 +3432,13 @@ mod tests {
                 .unwrap(),
             native
         );
+        assert!(matches!(
+            admitted_codec.restore_reference(&absent_wire, &mut budget, &cancel, 64),
+            Err(ReferenceCodecError::Refused {
+                reason: ReferenceFailure::UnknownObject,
+                pointer,
+            }) if pointer == "/identity"
+        ));
         assert!(matches!(
             ReferenceCodec::new(&admitted_catalog, &system),
             Err(ReferenceCodecError::Refused {
@@ -2807,5 +3453,242 @@ mod tests {
             quire_canonical::to_vec(value, quire_canonical::Limits::new(100000)).unwrap(),
         )
         .unwrap()
+    }
+
+    pub(super) fn with_carrier_codec(check: impl FnOnce(&super::ReferenceCodec<'_, '_, '_>)) {
+        use fsl_semantics::model::intake::package_input;
+        use fsl_semantics::model::observation::{
+            admit_current_snapshot, DocumentRef, ObservationLimits,
+        };
+        use serde_json::json;
+
+        let packages = package_input([super::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
+            .expect("fixture model package");
+        let source = format!(
+            "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nmodel Config = {:?};\nfunction keep using v(x: Config::ConfigVersion): Config::ConfigVersion pure {{ x }}\n",
+            super::reference_fixture::PACKAGE_IDENTITY
+        );
+        let limits = crate::spine::SpineLimits::default();
+        let compiled = crate::spine::compose(
+            fsl_foundation::SourceIdentity::new("test", "carrier-resources"),
+            "carrier-resources.native",
+            source.as_bytes(),
+            &packages,
+            &crate::spine::DependencyInput::default(),
+            limits,
+        )
+        .expect("checked native model and function");
+        let selected = DocumentRef {
+            authority: "test".to_owned(),
+            identity: "carrier-current".to_owned(),
+        };
+        let snapshot = json!({
+            "format": "filament.state.snapshot/v1",
+            "identity": {"authority": selected.authority, "identity": selected.identity},
+            "observation": "current", "anchor": {"kind": "handler", "name": "read"},
+            "model": {"identity": super::reference_fixture::PACKAGE_IDENTITY},
+            "populations": [{"population": "ix://example/config-version/config_history",
+                "complete": true, "objects": [{"key": "carrier",
+                    "type": "ix://example/config-version/ConfigVersion",
+                    "fields": {"versionNumber": {"integer": "2"}, "parent": {"absent": {}}}}]}]
+        });
+        let provisions = std::collections::BTreeMap::from([(
+            selected.clone(),
+            serde_json::to_vec(&snapshot).unwrap(),
+        )]);
+        let checked = &compiled.package;
+        let models = compiled.models.selected_models();
+        let (objects, _) = admit_current_snapshot(
+            checked.graph().model_inputs(),
+            checked.graph().scope().types(),
+            &packages,
+            limits.model,
+            &provisions,
+            &selected,
+            ObservationLimits::default(),
+        )
+        .expect("authentic call object environment");
+        let mut joins = Budget::new(1_000_000, 1_000_000);
+        let catalog = fsl_package::ReferenceCatalog::from_checked_call(checked, models, &mut joins)
+            .expect("authentic checked-call catalog");
+        let codec = super::ReferenceCodec::for_checked_call(&catalog, checked, models, &objects)
+            .expect("catalog and environment agree");
+        check(&codec);
+    }
+
+    fn assert_complete_carrier_limit(
+        codec: &super::ReferenceCodec<'_, '_, '_>,
+        expected: &serde_json::Value,
+        mut encode: impl FnMut(
+            &mut super::ReferenceScope<'_, '_, '_, '_>,
+        ) -> Result<serde_json::Value, ReferenceCodecError>,
+    ) {
+        let bytes = quire_canonical::to_vec(expected, quire_canonical::Limits::new(u64::MAX))
+            .expect("independent complete wire oracle");
+        let size = u64::try_from(bytes.len()).unwrap();
+        let cancel = Cancel::new();
+        let mut exact = Budget::new(10_000_000, 10_000_000);
+        let mut scope = codec.scope(&mut exact, &cancel, 64, quire_canonical::Limits::new(size));
+        for _ in 0..2 {
+            let actual = encode(&mut scope).expect("the complete root fits exactly");
+            assert_eq!(actual, *expected);
+            assert_eq!(
+                quire_canonical::to_vec(&actual, quire_canonical::Limits::new(size)).unwrap(),
+                bytes,
+            );
+        }
+        drop(scope);
+        assert!(exact.storage_used > 0);
+        assert!(exact.work_left < 10_000_000);
+        let mut once = Budget::new(10_000_000, 10_000_000);
+        encode(&mut codec.scope(&mut once, &cancel, 64, quire_canonical::Limits::new(size)))
+            .expect("one independently returned carrier");
+        assert_eq!(exact.storage_used, 2 * once.storage_used);
+        assert_eq!(
+            10_000_000 - exact.work_left,
+            2 * (10_000_000 - once.work_left)
+        );
+        let mut short = Budget::new(10_000_000, 10_000_000);
+        let mut scope = codec.scope(
+            &mut short,
+            &cancel,
+            64,
+            quire_canonical::Limits::new(size - 1),
+        );
+        let error = encode(&mut scope).expect_err("whole-root bytes exceed N-1");
+        let ReferenceCodecError::Key {
+            source: ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Limit(limit)),
+            pointer,
+        } = error
+        else {
+            panic!("expected typed carrier byte limit, got {error:?}");
+        };
+        assert_eq!(
+            limit.setting(),
+            fsl_foundation::setting::Setting::IdentityInputBytes
+        );
+        assert_eq!(limit.configured_bound(), size - 1);
+        assert_eq!(limit.actual(), u128::from(size));
+        assert_eq!(pointer, "");
+    }
+
+    #[trace("FR-277-AC-14")]
+    #[test]
+    fn complete_carrier_bytes_bound_transitions_templates_and_scalar_certificates() {
+        use filament_exact::Rational;
+        use filament_semantic_value::model_transition::ModelTransition;
+        use serde_json::json;
+
+        with_carrier_codec(|codec| {
+            let transition = ModelTransition::new(
+                r#""tick""#.to_owned(),
+                None,
+                Vec::new(),
+                quire_canonical::Limits::new(100_000),
+            )
+            .unwrap();
+            let template = crate::TaskTransitionTemplate {
+                action: crate::TaskTransitionAction::Release,
+                task_set: "line\n雪".to_owned(),
+                task: "quoted\"task".to_owned(),
+                job_rank: 0,
+                slot: 0,
+                release: transition.clone(),
+                source_transition: Some(transition.clone()),
+                priority: Some(1),
+            };
+            let rational = || Rational::from_integer(Integer::one());
+            let product = crate::TaskProductCertificate::closed_no_release_product(vec![
+                crate::TaskQueueBound {
+                    task_set: template.task_set.clone(),
+                    task: template.task.clone(),
+                    arrival: crate::TaskArrivalKind::Periodic,
+                    interarrival: rational(),
+                    relative_deadline: rational(),
+                    max_jitter: Rational::from_integer(Integer::zero()),
+                    work_lower: rational(),
+                    work_upper: rational(),
+                    max_jobs: 1,
+                },
+            ])
+            .unwrap();
+            let mut certificate = crate::ZoneCertificate {
+                obligation: (),
+                scale: Integer::one(),
+                lu_bounds: crate::LuBounds {
+                    lower: Vec::new(),
+                    upper: Vec::new(),
+                },
+                nodes: vec![crate::CertNode {
+                    state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(
+                        b"null".to_vec(),
+                    ),
+                    automaton_state: 0,
+                    zone: crate::Zone::zero(1),
+                    locked: false,
+                    product: None,
+                }],
+                edges: Vec::new(),
+                initials: vec![0],
+                components: None,
+                non_zeno: None,
+                divergence: None,
+                admitted: None,
+                state_graph: None,
+                refinement: None,
+                task_product: None,
+            };
+            let identity = json!({"name": "identity\n雪\""});
+            let expected =
+                crate::certificate::task_product::source_transition_wire(&transition).unwrap();
+            assert_complete_carrier_limit(codec, &expected, |scope| {
+                scope.encode_transition(&transition)
+            });
+            assert_complete_carrier_limit(codec, &template.to_wire().unwrap(), |scope| {
+                scope.encode_task_template(&template)
+            });
+            assert_complete_carrier_limit(codec, &product.to_wire().unwrap(), |scope| {
+                product
+                    .to_wire_with_references(scope)
+                    .map_err(|error| match error {
+                        crate::TaskProductReferenceError::Reference(error) => error,
+                        error => panic!("valid product shape: {error:?}"),
+                    })
+            });
+            assert_complete_carrier_limit(
+                codec,
+                &certificate.to_wire(identity.clone()).unwrap(),
+                |scope| {
+                    certificate
+                        .to_wire_with_references(identity.clone(), None, scope)
+                        .map_err(|error| match error {
+                            crate::ZoneCertificateReferenceError::Reference(error) => error,
+                            error => panic!("valid scalar certificate: {error:?}"),
+                        })
+                },
+            );
+            certificate.task_product = Some(product);
+            certificate.edges = vec![crate::CertEdge {
+                from: 0,
+                to: 0,
+                transition: None,
+                task_transition: Some(template),
+                part: None,
+                horizon: None,
+                silent: None,
+            }];
+            assert_complete_carrier_limit(
+                codec,
+                &certificate.to_wire(identity.clone()).unwrap(),
+                |scope| {
+                    certificate
+                        .to_wire_with_references(identity.clone(), None, scope)
+                        .map_err(|error| match error {
+                            crate::ZoneCertificateReferenceError::Reference(error) => error,
+                            error => panic!("valid nested certificate: {error:?}"),
+                        })
+                },
+            );
+        });
     }
 }

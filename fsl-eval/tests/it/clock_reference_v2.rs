@@ -1206,11 +1206,10 @@ fn actual_clock_references_roundtrip_as_data_through_source_and_bare() {
     }
 }
 
-/// Keep the Source protocol-query expectations visible while FR-390's
-/// unkeyed frame source prevents the capture helper from reaching them.
+/// The Source protocol-query captures keep their expected results: a query
+/// binder inside a capture initializer is not a supplied frame source.
 #[trace("TC-464", "FR-106-AC-72", "FR-106-AC-76")]
 #[test]
-#[ignore = "QSL-3821: FR-390 selected protocol source has no keyed binder"]
 fn clock_reference_query_captures_keep_their_expected_results() {
     let checked = clock_reference_admission_fixture(false, QSlots::None);
     let package = CheckedPackage::link(checked.graph);

@@ -1144,6 +1144,18 @@ mod tests {
         let corpus_path = corpus_root.path().join("complete-v1.json");
         let mut corpus: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&corpus_path).unwrap()).unwrap();
+        // This fixture intentionally models only the original monitor vector.
+        // Additional published language vectors belong to the full corpus.
+        corpus["coverage"]["primary"]
+            .as_array_mut()
+            .expect("primary coverage rows")
+            .truncate(1);
+        corpus["vectors"]
+            .as_array_mut()
+            .expect("published vectors")
+            .truncate(1);
+        // The synthetic monitor subject has no recorded language runs.
+        corpus["results"] = serde_json::json!([]);
         corpus["coverage"]["primary"][0]["capability_id"] = serde_json::json!("CAP-F");
         corpus["coverage"]["primary"][0]["applicability"]["consumer_types"] =
             serde_json::json!(["monitor"]);
@@ -1308,9 +1320,19 @@ mod tests {
     #[trace("TC-875", "FR-350-AC-1", "FR-350-AC-5", "FR-350-AC-11")]
     #[test]
     fn a_fifty_thousand_deep_oracle_returns_failed_and_releases_its_report() {
+        // The parity part is stubbed and the lifecycle matrix is empty: the
+        // generated parity run and the lifecycle matrix each need more than
+        // 512 KiB of stack in a debug build and have no part in the oracle path.
+        let parity = |_corpus: &std::path::Path| {
+            Ok(crate::qualify::PartReport {
+                part: "parity",
+                result: crate::qualify::PartResult::Passed,
+                failures: Vec::new(),
+            })
+        };
         std::thread::Builder::new()
             .stack_size(512 * 1024)
-            .spawn(|| {
+            .spawn(move || {
                 let fspec = crate::published_fspec::directory("proposals/");
                 let mut nested = b"[".repeat(50_000);
                 nested.push(b'0');
@@ -1346,7 +1368,7 @@ mod tests {
                     let arguments = [
                         "--corpus".into(), corpus_root.as_os_str().to_owned(),
                     ];
-                    let execution = qualify(fspec.path(), &arguments)
+                    let execution = super::execute_with_parts_and_parity(fspec.path(), &arguments, Some(&[]), Some(&parity))
                         .expect("a mismatching deep oracle settles rather than aborting");
                     assert_eq!(execution.outcome.code, 1);
                     let report = unique_json::read(execution.outcome.stdout.as_bytes()).unwrap();
@@ -1359,7 +1381,7 @@ mod tests {
                     let expected = &report["capabilities"][0]["vectors"][0]["expected"];
                     let retained = if refusal { &expected["details"]["deep"] } else { &expected["value"] };
                     assert!(json_equal(&oracle, retained), "the complete oracle is retained in the report");
-                    let repeated = qualify(fspec.path(), &arguments)
+                    let repeated = super::execute_with_parts_and_parity(fspec.path(), &arguments, Some(&[]), Some(&parity))
                         .expect("the repeated complete qualification remains admitted");
                     assert_eq!(execution.outcome.stdout, repeated.outcome.stdout);
 
@@ -1372,7 +1394,7 @@ mod tests {
                         corpus_root.join("complete-v1.json"),
                         Deep::text_of(&corpus).unwrap(),
                     ).unwrap();
-                    let failure = match qualify(fspec.path(), &arguments) {
+                    let failure = match super::execute_with_parts_and_parity(fspec.path(), &arguments, Some(&[]), Some(&parity)) {
                         Err(failure) => failure,
                         Ok(_) => panic!("an invalid deep oracle refuses before execution"),
                     };

@@ -217,12 +217,6 @@ const TRACE_OUT_OF_RANGE: Input = input(
     include_bytes!("../cases/trace-out-of-range.json"),
 );
 
-const SERVICE_POPULATION: PopulationInput = PopulationInput {
-    package: "test/service",
-    node: "ix://test/service/servers",
-    keys: &["s"],
-};
-
 /// FR-280-AC-6: a universe naming a population the package does not declare.
 const UNDECLARED_POPULATION: PopulationInput = PopulationInput {
     package: "test/service",
@@ -266,6 +260,13 @@ const LINK_SUBJECT: SubjectInput = SubjectInput {
         node: "ix://test/link/msgs",
         keys: &["m"],
     },
+};
+
+/// The Link subject with a population from a different package. The checked
+/// package is admitted so analyze reaches the binding's wrong-role refusal.
+const LINK_UNDECLARED_SUBJECT: SubjectInput = SubjectInput {
+    population: UNDECLARED_POPULATION,
+    ..LINK_SUBJECT
 };
 
 const TWO: EngineItem = EngineItem::Statistical { claim: "Two" };
@@ -557,8 +558,8 @@ static MATRIX: &[MatrixCell] = &[
         Verb::Analyze,
         OutcomeKind::Refusal,
         CaseInput::Analyze(AnalyzeInput::Engine {
-            subject: service_subject(UNDECLARED_POPULATION),
-            item: TWO,
+            subject: LINK_UNDECLARED_SUBJECT,
+            item: EN5_ITEM,
             deadline: DeadlineSupply::Unbounded,
         }),
         Cancellation::None,
@@ -581,8 +582,8 @@ static MATRIX: &[MatrixCell] = &[
         Verb::Analyze,
         OutcomeKind::Timeout,
         CaseInput::Analyze(AnalyzeInput::Engine {
-            subject: service_subject(SERVICE_POPULATION),
-            item: TWO,
+            subject: LINK_SUBJECT,
+            item: EN5_ITEM,
             deadline: DeadlineSupply::Milliseconds(1),
         }),
         DEADLINE,
@@ -593,8 +594,8 @@ static MATRIX: &[MatrixCell] = &[
         Verb::Analyze,
         OutcomeKind::Cancellation,
         CaseInput::Analyze(AnalyzeInput::Engine {
-            subject: service_subject(SERVICE_POPULATION),
-            item: TWO,
+            subject: LINK_SUBJECT,
+            item: EN5_ITEM,
             deadline: DeadlineSupply::Unbounded,
         }),
         REQUESTED,

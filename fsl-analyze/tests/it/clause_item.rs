@@ -790,18 +790,14 @@ fn a_failed_replay_emission_settles_failed_with_the_package_emission_fault() {
     );
 }
 
-/// FR-621-AC-17: a run whose package has no admitted emission (the emit limit
-/// is reached) cannot write the node ids of an item it settled in the held
-/// form; the run reports the typed cause, never a result with a nested node
-/// id and never an untyped fault.
-#[trace("TC-3154", "FR-621-AC-17")]
+/// A missing emission changes only an item whose ids need its graph.
+#[trace("TC-3154", "FR-621-AC-17", "FR-621-AC-30")]
 #[test]
 fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
     use fsl_analyze::analyze::document::{
-        settle_run, AnalyzeDocumentError, AnalyzeRun, HeldIdentityError, ResolvedClaim,
-        ResolvedItem, SubjectSelection,
+        settle_run, AnalyzeRun, ResolvedClaim, ResolvedItem, SubjectSelection,
     };
-    use fsl_analyze::analyze::{ClaimItem, GraphUnavailable, ItemOptions};
+    use fsl_analyze::analyze::{ClaimItem, ItemOptions};
     use fsl_route::request::ExtentClassification;
     use fsl_semantics::check::Capability;
 
@@ -825,32 +821,47 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
     };
     let binding = world.binding(&["c"]);
     let subject = SubjectSelection::default_over(binding.snapshots);
-    let run = |limits: fsl_analyze::analyze::AnalyzeLimits| {
+    let run = |limits: fsl_analyze::analyze::AnalyzeLimits, graph_free_only: bool| {
+        let mut items = vec![ResolvedItem::Claim(Box::new(ResolvedClaim {
+            item: ClaimItem {
+                request_index: RequestIndex::new(0),
+                claim: claim.clone(),
+                kind: Capability::TemporalSatisfaction,
+                extent: ExtentClassification::Bounded,
+                backend: None,
+                candidates: set.candidates().to_vec(),
+                options: ItemOptions {
+                    required: true,
+                    ..ItemOptions::default()
+                },
+                form: None,
+            },
+            claim_name: "Bounded".to_owned(),
+            candidates: candidates.clone(),
+            subject: subject.clone(),
+            unrouted: false,
+        }))];
+        if graph_free_only {
+            items.clear();
+        }
+        items.push(ResolvedItem::Settled {
+            claim_name: Some("Missing".to_owned()),
+            record: Box::new(fsl_replay::TerminalRecord::disposition_invalid_request(
+                RequestIndex::new(items.len()),
+                filament_semantic_value::catalog::CatalogCode::new(
+                    "invalid_capability",
+                    "unknown-claim",
+                ),
+                serde_json::Map::from_iter([("name".to_owned(), json!("Missing"))]),
+            )),
+        });
         settle_run(
             AnalyzeRun {
                 selections: &[],
                 package: &world.package,
                 binding: world.binding(&["c"]),
                 provision: world.provision.clone(),
-                items: vec![ResolvedItem::Claim(Box::new(ResolvedClaim {
-                    item: ClaimItem {
-                        request_index: RequestIndex::new(0),
-                        claim: claim.clone(),
-                        kind: Capability::TemporalSatisfaction,
-                        extent: ExtentClassification::Bounded,
-                        backend: None,
-                        candidates: set.candidates().to_vec(),
-                        options: ItemOptions {
-                            required: true,
-                            ..ItemOptions::default()
-                        },
-                        form: None,
-                    },
-                    claim_name: "Bounded".to_owned(),
-                    candidates: candidates.clone(),
-                    subject: subject.clone(),
-                    unrouted: false,
-                }))],
+                items,
                 engines: &engines,
                 limits,
                 certification: Default::default(),
@@ -859,10 +870,10 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
             &Cancel::new(),
         )
     };
-    let settled = run(fsl_analyze::analyze::AnalyzeLimits::published(
+    let published = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    ))
-    .expect("a settled run");
+    );
+    let settled = run(published, false).expect("a settled run");
     crate::analyze_cli_support::assert_no_nested_node_ids(&settled.document);
     let limited = fsl_analyze::analyze::AnalyzeLimits {
         emit: fsl_package::EmitLimits::new(1),
@@ -870,26 +881,157 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         )
     };
-    match run(limited) {
-        Err(AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(
-            GraphUnavailable::EmitRefused(refusal),
-        ))) => {
-            // The emitter's own typed code and the limit kind's cause, never
-            // the `insufficient-next-charge` default.
-            assert_eq!(refusal.code(), fsl_foundation::Code::StageLimitExceeded);
-            assert!(
-                refusal
-                    .cause()
-                    .is_some_and(|cause| cause.ends_with("-exceeded")),
-                "{refusal:?}"
-            );
-        }
-        Err(AnalyzeDocumentError::Refused(_)) => {}
-        other => panic!(
-            "the typed cause is reported: {:?}",
-            other.map(|run| run.document)
+    assert_eq!(
+        run(limited, true).expect("graph-free limited run").document,
+        run(published, true)
+            .expect("graph-free published run")
+            .document
+    );
+    let limited = run(limited, false).expect("graph failure is local to its item");
+    let item = &limited.document["items"][0];
+    assert_eq!(item["claim_name"], "Bounded", "{item}");
+    assert_eq!(item["record"]["result"], "incomplete", "{item}");
+    assert_eq!(item["record"]["settled_by"], "disposition", "{item}");
+    assert_eq!(
+        item["record"]["diagnostic"]["code"], "stage_limit_exceeded",
+        "{item}"
+    );
+    assert!(
+        item["record"]["diagnostic"]["cause"]
+            .as_str()
+            .is_some_and(|cause| cause.ends_with("-exceeded")),
+        "{item}"
+    );
+    assert_eq!(limited.document["items"][1], settled.document["items"][1]);
+    assert_eq!(limited.document["last_stage"], "S6b");
+    assert_eq!(
+        limited.document["aggregate"]["gaps"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(limited.records[0].value().category(), Category::Incomplete);
+    assert_eq!(
+        limited.exit_code, 20,
+        "the sibling's refusal contributes its severity"
+    );
+    crate::analyze_cli_support::assert_no_nested_node_ids(&limited.document);
+    fsl_replay::read_outcome_document(&limited.to_bytes().expect("outcome bytes"))
+        .expect("item-local graph stops retain the strict outcome shape");
+}
+
+#[trace("TC-3154", "FR-621-AC-31")]
+#[trace("FR-640-AC-3")]
+#[test]
+fn an_unused_temporal_clock_selection_does_not_change_independent_items() {
+    use crate::analyze_cli_support::{analyze, bounded, counter_request, Workspace};
+
+    let ws = Workspace::new("item-local-temporal-selection");
+    let body = format!(
+        "{}\nrecord Sample {{ ok: Boolean; }}\n\
+        temporal Unused using ep over (s: Sample) clock \"events\" on origin {{\n\
+            always[0, 1] holds(s.ok)\n}}\n",
+        bounded()
+    );
+    let path = counter_request(
+        &ws,
+        &body,
+        json!([{"claim": "Bounded"}, {"claim": "Missing"},
+            {"claim": "Unused", "kind": "temporal-satisfaction"}]),
+    );
+    let unit = std::fs::read_to_string(ws.path("program.fsl")).expect("source");
+    ws.write("program.fsl", unit.replace(
+        "profile t0 = \"filament.temporal.infinite-trace/v1\";",
+        "profile t0 = \"filament.temporal.infinite-trace/v1\";\nprofile ep = \"filament.temporal.event-position.false-extension/v1\";",
+    ).as_bytes());
+    let without = analyze(&path);
+    let mut request: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("request JSON");
+    request["request"]["clocks"] =
+        json!({"events": {"kind": "event_position", "sequence_authority": "events"}});
+    let with = analyze(&ws.write("selected.json", request.to_string().as_bytes()));
+    for (name, clocks, cause) in [
+        (
+            "wrong-kind",
+            json!({"events": {"kind": "timestamped_event", "timestamp_unit": "ms"}}),
+            "clock-kind-mismatch",
         ),
+        (
+            "unused",
+            json!({"events": {"kind": "event_position", "sequence_authority": "events"},
+            "spare": {"kind": "event_position", "sequence_authority": "spare"}}),
+            "unused-clock-selection",
+        ),
+    ] {
+        let mut invalid = request.clone();
+        invalid["request"]["clocks"] = clocks;
+        let invalid = analyze(&ws.write(&format!("{name}.json"), invalid.to_string().as_bytes()));
+        assert_eq!(
+            invalid.document()["items"],
+            json!([]),
+            "{}",
+            invalid.document()
+        );
+        assert_eq!(
+            invalid.document()["diagnostics"][0]["cause"],
+            cause,
+            "{}",
+            invalid.document()
+        );
     }
+    let compile = json!({"format": "native-compile/1", "request": {
+        "models": request["request"]["models"], "program": request["request"]["program"]}});
+    let compile = fsl_command::command::compile(
+        &ws.write("compile-missing.json", compile.to_string().as_bytes()),
+    )
+    .expect_err("ordinary compile still requires the configured clock");
+    assert_eq!(
+        compile.value().expect("refusal")["details"]["cause"],
+        "missing-clock-selection"
+    );
+    assert_eq!(
+        with.item(0)["record"]["result"],
+        "proved",
+        "{}",
+        with.document()
+    );
+    assert_eq!(without.item(0), with.item(0), "{}", without.document());
+    assert_eq!(without.item(1), with.item(1));
+    let unavailable = without.item(2);
+    assert_eq!(unavailable["request_index"], 2);
+    assert_eq!(unavailable["claim_name"], "Unused");
+    assert_eq!(
+        unavailable["record"]["diagnostic"]["code"], "missing_declaration",
+        "{unavailable}"
+    );
+    assert_eq!(
+        unavailable["record"]["diagnostic"]["cause"], "missing-selection",
+        "{unavailable}"
+    );
+    let reason = unavailable["record"]["diagnostic"]["detail"]["reason"]
+        .as_str()
+        .expect("the original refusal message");
+    assert!(
+        reason.contains("Unused") && reason.contains("bytes"),
+        "{reason}"
+    );
+    assert!(!reason.contains("RawSourceRef"), "{reason}");
+    assert_eq!(without.document()["category"], "refusal");
+    assert_eq!(
+        without.exit, 20,
+        "the missing declarations contribute refusal"
+    );
+    assert_eq!(with.document()["category"], "internal-failure");
+    assert_eq!(
+        with.exit, 30,
+        "FR-285 maps the configured sibling's existing internal failure to 30"
+    );
+    crate::analyze_cli_support::assert_no_nested_node_ids(&without.document());
+    fsl_replay::read_outcome_document(
+        &serde_json::to_vec(&without.document()).expect("outcome bytes"),
+    )
+    .expect("mixed available and unavailable declarations retain the strict outcome shape");
 }
 
 /// FR-128-AC-15: over the Counter world, the closure lasso at the initial state
