@@ -1051,12 +1051,6 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     object(
         "O-9",
-        "fsl_replay::certificate::state_graph::check_state_graph",
-        "ModelEvaluator",
-        1,
-    ),
-    object(
-        "O-9",
         "fsl_replay::certificate::zone_certificate::check_free_delay_zone_certificate",
         "ModelEvaluator",
         1,

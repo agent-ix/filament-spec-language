@@ -715,6 +715,13 @@ pub fn subject_run_limits(
     }
 }
 
+/// [`checked_subject`] of a producer's model `subject`, with its proof bounds.
+pub fn checked_model_subject<'a>(
+    subject: &fsl_eval::model_subject::ModelSubject<'a>,
+) -> Option<fsl_replay::CheckedSubject<'a>> {
+    checked_subject(&subject.simulation, subject.proof_bounds.clone())
+}
+
 /// The checker's subject for a producer's `simulation` (FR-1051 "No
 /// producer objects", QSL-3501): the package its input names (the source
 /// package with the run's held read, or the package route's owner), its

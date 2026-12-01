@@ -1098,7 +1098,8 @@ fn check_state_graph_library(cases: &[Case]) {
         if !matches!(case.expect, Expect::Instances(_)) {
             let checked = fsl_replay::check_state_graph(
                 &StateGraphCertificateRequest {
-                    subject: library.subject(),
+                    subject: fsl_analyze::analyze::checked_model_subject(&library.subject())
+                        .expect("the subject names its package"),
                     claim,
                     over: Some(a_reference()),
                 },
@@ -1151,7 +1152,8 @@ fn check_state_graph_library(cases: &[Case]) {
             };
             let checked = fsl_replay::check_state_graph(
                 &StateGraphCertificateRequest {
-                    subject: library.subject(),
+                    subject: fsl_analyze::analyze::checked_model_subject(&library.subject())
+                        .expect("the subject names its package"),
                     claim,
                     over: instance.over.clone(),
                 },
