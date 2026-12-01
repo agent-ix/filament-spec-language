@@ -1095,9 +1095,16 @@ fn closure_round_trip(formula: &str, stem: usize) {
     let wire = fsl_replay::temporal_wire(&unbound, None, None).expect("the lasso is spelled");
     assert_eq!(wire["loop"][0]["transition"]["type"], "closure-stutter");
     assert_eq!(wire["loop"].as_array().map(Vec::len), Some(1));
-    let mut read = fsl_replay::read_temporal_counterexample::<
+    // The checked package's operations are the ones the lasso names.
+    let operations = fsl_replay::OperationIdentities::from_identity_texts(
+        unbound
+            .prefix
+            .iter()
+            .map(|step| step.transition.operation()),
+    );
+    let mut read = fsl_replay::read_temporal_counterexample_in::<
         filament_semantic_value::model_transition::ModelTransition,
-    >(&wire)
+    >(&wire, &operations)
     .expect("the auditor's reader reads the written lasso");
     assert_eq!(
         read, unbound,

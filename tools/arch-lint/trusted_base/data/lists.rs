@@ -74,6 +74,7 @@ pub(super) const B12: &[&str] = &[
     "fsl_replay::shared_wire::transition::TransitionIdentity::owned",
     "fsl_replay::shared_wire::transition::TransitionIdentity::read_within",
     "fsl_replay::written_operation::WrittenOperation::from_wire",
+    "fsl_replay::written_operation::OperationIdentities::from_identity_texts",
 ];
 
 /// The loop-proof types of `fsl_eval::simulation::protocol` (row S-9).

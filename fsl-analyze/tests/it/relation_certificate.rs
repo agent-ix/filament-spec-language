@@ -692,9 +692,14 @@ fn hp1_false_and_undefined_rejections_keep_complete_first_tuples() {
             assert_eq!(edge["pre_state"], state_locus(&expected.pre_state));
             assert_eq!(edge["post_state"], state_locus(&expected.post_state));
             assert_eq!(edge["transition"]["type"], "transition");
+            // FSpec FR-181: a declaration identity is written as its `node` URI.
+            let declared =
+                serde_json::from_str::<serde_json::Value>(expected.transition.operation())
+                    .ok()
+                    .and_then(|identity| identity["node"].as_str().map(str::to_owned));
             assert_eq!(
                 edge["transition"]["operation"],
-                expected.transition.operation()
+                declared.unwrap_or_else(|| expected.transition.operation().to_owned())
             );
             assert!(edge["result"].is_null());
         }

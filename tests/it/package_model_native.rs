@@ -328,7 +328,7 @@ fn replay_read_witness(
             else {
                 panic!("the prefix takes real operations")
             };
-            ModelStep {
+            Ok(ModelStep {
                 transition: operations.restore(transition.clone()).map_err(|_| {
                     fsl_replay::ReplayRefusal::ModelGraphEvidence {
                         pointer: "/transition/operation".to_owned(),
@@ -336,9 +336,9 @@ fn replay_read_witness(
                 })?,
                 post_state: step.post_state.key().clone(),
                 delay: None,
-            }
+            })
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, fsl_replay::ReplayRefusal>>()?;
     let loop_steps = carried.model_loop().collect::<Vec<_>>();
     assert_eq!(loop_steps.len(), 1);
     assert!(matches!(

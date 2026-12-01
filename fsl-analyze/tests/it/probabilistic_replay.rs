@@ -130,6 +130,13 @@ fn a_refuted_exact_probabilistic_item_is_spelled_and_its_path_set_replays() {
         .expect("every scheduler");
     // FR-120-AC-41: each scheduled identity writes its operation as the
     // `node` URI, one string.
+    for entry in entries {
+        assert_valid(
+            &provider_definition("TransitionIdentity"),
+            &entry["choice"],
+            "a scheduled identity",
+        );
+    }
     assert!(entries.iter().all(|entry| entry["state"]["key"].is_string()
         && matches!(
             entry["choice"]["operation"].as_str(),
