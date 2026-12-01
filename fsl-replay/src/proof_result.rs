@@ -4063,7 +4063,7 @@ mod tests {
                 crate::spine::default_accounting(0),
             ),
         ));
-        let mut cases: Vec<(&str, usize, usize)> = Vec::new();
+        let mut cases: Vec<(&str, u128, u128)> = Vec::new();
         let mut check = |name, before: &BackendProviderSource, after: &BackendProviderSource| {
             cases.push((
                 name,
