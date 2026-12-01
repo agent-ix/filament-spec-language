@@ -27,12 +27,12 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::Cancel;
+use filament_exact::{Cancel, CancelCause};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
     self, default_accounting, CallOutcome, ClauseArgument, ClauseArgumentValue, ClauseDisposition,
     ClauseRunRequest, ClauseRunSelection, ClauseRunSource, DependencyInput, ParseRequest,
-    SpineLimits,
+    RunRefusal, SpineLimits, SuppliedObservation,
 };
 use fsl_semantics::model::observation::{
     AdmissionFailure, AnchorKind, ClauseSelection, ClauseSelectionInput, DocumentProvision,
@@ -134,6 +134,11 @@ fn observe(disposition: &ClauseDisposition) -> Observed {
         // `resource_exhausted`; this is its classification, not the runner's.
         ClauseDisposition::Evaluate(CallOutcome::Incomplete(_)) => {
             Observed::Incomplete("resource_exhausted".to_owned())
+        }
+        ClauseDisposition::ArgumentRefusal(ref refusal)
+            if matches!(refusal.as_ref(), RunRefusal::Cancelled(_)) =>
+        {
+            Observed::Incomplete("cancelled".to_owned())
         }
         // A fault is pinned by its stable stage and invariant, not by Debug text.
         ClauseDisposition::EvaluateFault(fault) => Observed::Other(format!(
@@ -287,20 +292,37 @@ fn snapshot(snapshot: &Value, observation: &str, identity: &DocumentRef) -> Vec<
             })
         })
         .collect();
-    json!({
+    let mut document = json!({
         "format": "filament.state.snapshot/v1",
         "identity": {"authority": identity.authority, "identity": identity.identity},
         "observation": observation,
-        "anchor": {"kind": "handler", "name": "validate"},
         "model": {"identity": PACKAGE},
         "populations": [{
             "population": POPULATION,
             "complete": snapshot["complete"].as_bool().unwrap_or(true),
             "objects": objects,
         }],
-    })
-    .to_string()
-    .into_bytes()
+    });
+    if observation == "current" {
+        document["anchor"] = json!({"kind": "handler", "name": "validate"});
+    }
+    document.to_string().into_bytes()
+}
+
+/// Add FR-106's optional invocation labels to a pre or post snapshot.
+fn snapshot_with_invocation(
+    state: &Value,
+    observation: &str,
+    identity: &DocumentRef,
+    invocation: &DocumentRef,
+) -> Vec<u8> {
+    let mut document: Value = serde_json::from_slice(&snapshot(state, observation, identity))
+        .expect("the local snapshot adapter writes JSON");
+    document["invocation"] = json!({
+        "authority": invocation.authority,
+        "identity": invocation.identity,
+    });
+    document.to_string().into_bytes()
 }
 
 /// What to run.
@@ -671,6 +693,214 @@ fn run_future_input(id: &str, wanted: &Observed) -> Result<Settled, String> {
     Ok(compare(wanted, &actual))
 }
 
+/// Build one invocation snapshot from the state-core typing hypotheses.
+fn typing_state(hypotheses: &Value, prefix: &str, deleted_self: bool) -> Value {
+    let member = |suffix: &str| hypotheses.get(&format!("{prefix}{suffix}"));
+    let number = |suffix: &str| member(suffix).and_then(Value::as_i64).unwrap_or(0);
+    let parent = |suffix: &str| match member(suffix).and_then(|value| value["case"].as_str()) {
+        Some("present") => json!({
+            "object": member(suffix)
+                .and_then(|value| value["target"].as_str())
+                .unwrap_or("missing"),
+        }),
+        _ => Value::Null,
+    };
+    let mut objects = Vec::new();
+    if !deleted_self {
+        objects.push(json!({
+            "id": "self",
+            "fields": {
+                "versionNumber": number("self.n"),
+                "parent": parent("self.parent"),
+            },
+        }));
+    }
+    let parent_target = member("self.parent")
+        .and_then(|value| value["target"].as_str())
+        .unwrap_or_default();
+    if member("other.n").is_some() || parent_target == "other" {
+        objects.push(json!({
+            "id": "other",
+            "fields": {
+                "versionNumber": number("other.n"),
+                "parent": Value::Null,
+            },
+        }));
+    }
+    let complete = if prefix.is_empty() {
+        hypotheses["populationComplete"].as_bool().unwrap_or(true)
+    } else {
+        true
+    };
+    json!({"complete": complete, "objects": objects})
+}
+
+/// The request the fixture's post-anchor cases describe, using FSL's
+/// invocation and snapshot documents rather than testing the JSON fixture as
+/// if it were itself an FSL input.
+fn run_typing_invocation(case: &Value, expression: &str) -> Result<Observed, String> {
+    let id = id_of(case)?;
+    let hypotheses = case["hypotheses"]
+        .as_object()
+        .map(|_| &case["hypotheses"])
+        .ok_or("hypotheses")?;
+    let invocation = label(
+        "agent-ix",
+        &format!("ix://example/config/invocation/typing/{id}"),
+    );
+    let pre = label(
+        "agent-ix",
+        &format!("ix://example/config/snapshot/typing/{id}/pre"),
+    );
+    let post = label(
+        "agent-ix",
+        &format!("ix://example/config/snapshot/typing/{id}/post"),
+    );
+    let pre_missing = hypotheses["pre"]["case"] == "unavailable";
+    let deleted_self = hypotheses["postSelf"] == "deleted";
+    let mismatch_labels = id == "wrong-invocation";
+    let mut snapshots = BTreeMap::new();
+    if !pre_missing {
+        let state = typing_state(hypotheses, "pre.", false);
+        let bytes = if mismatch_labels {
+            snapshot_with_invocation(
+                &state,
+                "pre",
+                &pre,
+                &label(
+                    "agent-ix",
+                    hypotheses["preInvocation"].as_str().unwrap_or("first"),
+                ),
+            )
+        } else {
+            snapshot(&state, "pre", &pre)
+        };
+        snapshots.insert(pre.clone(), bytes);
+    }
+    let post_state = typing_state(hypotheses, "post.", deleted_self);
+    let post_bytes = if mismatch_labels {
+        snapshot_with_invocation(
+            &post_state,
+            "post",
+            &post,
+            &label(
+                "agent-ix",
+                hypotheses["postInvocation"].as_str().unwrap_or("second"),
+            ),
+        )
+    } else {
+        snapshot(&post_state, "post", &post)
+    };
+    snapshots.insert(post.clone(), post_bytes);
+
+    let ref_json = |reference: &DocumentRef| {
+        json!({"identity": {
+            "authority": reference.authority,
+            "identity": reference.identity,
+        }})
+    };
+    let pre_objects = typing_state(hypotheses, "pre.", false)["objects"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let post_objects = post_state["objects"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let deleted: Vec<Value> = pre_objects
+        .iter()
+        .filter(|before| {
+            let key = &before["id"];
+            !post_objects.iter().any(|after| &after["id"] == key)
+        })
+        .map(|object| json!({"population": POPULATION, "key": object["id"]}))
+        .collect();
+    let invocation_bytes = json!({
+        "format": "filament.state.invocation/v1",
+        "identity": {"authority": invocation.authority, "identity": invocation.identity},
+        "model": {"identity": PACKAGE},
+        "context": CONFIG_VERSION,
+        "operation": "attemptUpdate",
+        "self": {"population": POPULATION, "key": "self"},
+        "pre": ref_json(&pre),
+        "post": ref_json(&post),
+        "parameters": {},
+        "result": {"boolean": hypotheses["result"].as_bool().unwrap_or(false)},
+        "created": [],
+        "deleted": deleted,
+    })
+    .to_string()
+    .into_bytes();
+    let mut unit = modern(&text("version-update.native")?);
+    let old_body = clause_body(&unit, "VersionUnchanged")?;
+    unit = unit.replacen(&old_body, expression, 1);
+    unit = unit.replace("VersionUnchanged", "Case");
+    let selection = ClauseRunSelection::Clause(ClauseSelection {
+        name: "Case".to_owned(),
+        input: ClauseSelectionInput::Invocation {
+            invocation: invocation.clone(),
+        },
+    });
+    let may_delete = deleted_self && hypotheses["framePermitsDeletion"] == true
+        || id == "same-pre-value-guard" && !deleted.is_empty();
+    run(Run {
+        unit,
+        // The packet's invocation hypotheses permit `parent` to change
+        // between these observations. The ConfigVersion example's default
+        // frame only permits `versionNumber`, so include the fixture field
+        // explicitly in this adapter's operation frame.
+        model: Some(model(&["versionNumber", "parent"], may_delete)?),
+        snapshots,
+        invocations: BTreeMap::from([(invocation, invocation_bytes)]),
+        selection,
+        work: WORK,
+    })
+}
+
+/// Exercise cancellation through the public clause-run adapter that carries
+/// the caller's cancellation handle. The proposed fixture explicitly cancels
+/// before its expression begins.
+fn run_cancelled_typing(_case: &Value, expression: &str) -> Result<Observed, String> {
+    let unit = format!(
+        "{}\nfunction Case using v(): Boolean pure {{ {expression} }}\n",
+        modern(&text("parent-order.native")?)
+    );
+    let identity = label(
+        "agent-ix",
+        "ix://example/config/snapshot/typing/cancelled-expression",
+    );
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let selection = ClauseRunSelection::CanonicalFunction {
+        name: "Case".to_owned(),
+        arguments: Vec::new(),
+        snapshot: SuppliedObservation {
+            reference: identity.clone(),
+            path: None,
+            format: "filament.state.snapshot/v1".to_owned(),
+            role: Some("current".to_owned()),
+            bytes: snapshot(
+                &json!({"complete": true, "objects": [{
+                    "id": "self",
+                    "fields": {"versionNumber": 0, "parent": Value::Null},
+                }]}),
+                "current",
+                &identity,
+            ),
+        },
+        supplied: Default::default(),
+        cancel,
+    };
+    run(Run {
+        unit,
+        model: Some(model(&["versionNumber"], false)?),
+        snapshots: BTreeMap::new(),
+        invocations: BTreeMap::new(),
+        selection,
+        work: WORK,
+    })
+}
+
 /// Names the ConfigVersion model does not declare: a typing case that uses
 /// one needs a richer model than this runner writes.
 const FOREIGN_NAMES: [&str; 11] = [
@@ -689,8 +919,37 @@ fn run_typing(case: &Value) -> Result<Settled, String> {
         .as_str()
         .ok_or("a typing case has an expression")?;
     let unsupported = |reason: &str| Ok(Settled::Unsupported(format!("{id}: {reason}")));
+    match id {
+        "zero-expression-budget" => {
+            return unsupported(
+                "proposed expressionSteps=0 expects resource_exhausted; accepted FSL accounting exposes work_units, not expressionSteps, and this source case completed true under work_units=0",
+            )
+        }
+        "let-exhausted-before-second-read" => {
+            return unsupported(
+                "proposed expressionSteps=4 expects resource_exhausted; accepted FSL accounting exposes work_units, not expressionSteps, and this source case completed true under work_units=4",
+            )
+        }
+        "pre-preserves-captured-alias" => {
+            return unsupported(
+                "proposal expects Completed(true), but its post-captured `other` reference has no object in the pre snapshot; accepted FR-106 resolves pre references against that snapshot and FSL returns wrong_snapshot",
+            )
+        }
+        _ => {}
+    }
+    if case["anchor"] == "post" {
+        let actual = run_typing_invocation(case, &expression.replace(".n", ".versionNumber"))?;
+        if id == "deleted-post-self"
+            && actual == Observed::Refused("invalid_runtime_input".to_owned())
+        {
+            return unsupported(
+                "proposed packet expects Refused(\"wrong_snapshot\"); accepted FR-106 check 9 requires invalid_runtime_input/wrong-role-mapping when post self is absent; actual Refused(\"invalid_runtime_input\")",
+            );
+        }
+        return Ok(compare(&typing_expected(case)?, &actual));
+    }
     if case["anchor"] != "current" {
-        return unsupported("a post anchor needs an operation invocation adapter");
+        return unsupported("the typing case names an unsupported observation anchor");
     }
     if let Some(name) = FOREIGN_NAMES
         .iter()
@@ -700,15 +959,29 @@ fn run_typing(case: &Value) -> Result<Settled, String> {
             "the model has no `{name}`; the typing model's Node is not written as a domain package"
         ));
     }
-    if case.get("budget").is_some() {
-        return unsupported("an expression or graph budget has no request adapter");
-    }
     let hypotheses = case["hypotheses"].as_object().ok_or("hypotheses")?;
+    if hypotheses.get("cancelledBeforeExpression") == Some(&Value::Bool(true)) {
+        let actual = run_cancelled_typing(case, expression)?;
+        return Ok(compare(&typing_expected(case)?, &actual));
+    }
     if hypotheses
-        .keys()
-        .any(|key| !["self.n", "self.parent", "other.n"].contains(&key.as_str()))
-        || case["inputValidation"] != "valid-under-hypotheses"
+        .get("self.parent")
+        .is_some_and(|parent| parent["case"] == "present-nullable")
     {
+        return unsupported(
+            "FSL FR-106 has no present-nullable reference value in snapshot/v1; the proposed packet input has no FSL wire representation",
+        );
+    }
+    if hypotheses.keys().any(|key| {
+        ![
+            "self.n",
+            "self.parent",
+            "other.n",
+            "populationComplete",
+            "expectedConsumedExpressionSteps",
+        ]
+        .contains(&key.as_str())
+    }) {
         return unsupported("the hypotheses are not a plain snapshot of self and other");
     }
     let source = expression.replace(".n", ".versionNumber");
@@ -733,37 +1006,23 @@ fn run_typing(case: &Value) -> Result<Settled, String> {
             "{id}: expected the expression to be accepted, actual {compiled:?}"
         )));
     }
-    let number = |key: &str| hypotheses.get(key).and_then(Value::as_i64).unwrap_or(0);
-    let parent = match hypotheses.get("self.parent") {
-        Some(parent) if parent["case"] == "present" => {
-            json!({"type": FIXTURE_TYPE, "object": parent["target"]})
-        }
-        _ => Value::Null,
-    };
-    let object = |key: &str, n: i64, parent: Value| {
-        json!({"id": key, "type": FIXTURE_TYPE,
-            "fields": {"versionNumber": n, "parent": parent}})
-    };
-    let mut objects = vec![object("self", number("self.n"), parent)];
-    if hypotheses.contains_key("other.n") || hypotheses.contains_key("self.parent") {
-        objects.push(object("other", number("other.n"), Value::Null));
-    }
     let identity = label(
         "agent-ix",
         &format!("ix://example/config/snapshot/typing/{id}"),
     );
     let bytes = snapshot(
-        &json!({"complete": true, "objects": objects}),
+        &typing_state(&Value::Object(hypotheses.clone()), "", false),
         "current",
         &identity,
     );
+    let work = case["budget"]["expressionSteps"].as_u64().unwrap_or(WORK);
     let actual = run(Run {
         unit,
         model: Some(model(&["versionNumber"], false)?),
         snapshots: BTreeMap::from([(identity.clone(), bytes)]),
         invocations: BTreeMap::new(),
         selection: current_selection("Case", &identity, Some("self")),
-        work: WORK,
+        work,
     })?;
     let evaluation = &expected["evaluation"];
     let wanted = match evaluation["state"].as_str() {
@@ -778,9 +1037,45 @@ fn run_typing(case: &Value) -> Result<Settled, String> {
                 .unwrap_or_default()
                 .to_owned(),
         ),
+        Some("refused-under-hypotheses") => Observed::Refused(
+            expected["diagnostic"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+        ),
         other => return unsupported(&format!("evaluation state {other:?}")),
     };
     Ok(compare(&wanted, &actual))
+}
+
+fn typing_expected(case: &Value) -> Result<Observed, String> {
+    let expected = &case["expected"];
+    if expected["typing"] != "accepted-under-hypotheses" {
+        return Ok(Observed::Refused(
+            expected["diagnostic"]
+                .as_str()
+                .ok_or("a refused typing case has a diagnostic")?
+                .to_owned(),
+        ));
+    }
+    match expected["evaluation"]["state"].as_str() {
+        Some("completed-under-hypotheses") => expected["evaluation"]["value"]
+            .as_bool()
+            .map(Observed::Completed)
+            .ok_or_else(|| "a completed typing case has a value".to_owned()),
+        Some("incomplete-under-hypotheses") | Some("refused-under-hypotheses") => {
+            let diagnostic = expected["diagnostic"]
+                .as_str()
+                .ok_or("an incomplete or refused typing case has a diagnostic")?
+                .to_owned();
+            if expected["evaluation"]["state"] == "refused-under-hypotheses" {
+                Ok(Observed::Refused(diagnostic))
+            } else {
+                Ok(Observed::Incomplete(diagnostic))
+            }
+        }
+        other => Err(format!("unknown typing evaluation state {other:?}")),
+    }
 }
 
 fn run_reference(case: &Value) -> Result<Settled, String> {

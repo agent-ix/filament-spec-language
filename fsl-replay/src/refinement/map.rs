@@ -595,172 +595,273 @@ fn lift_nested_with_composites(
 
 type CompositeSystems<'a> = (&'a ModelSystem<'a>, &'a ModelSystem<'a>);
 
-fn lift_nested_inner(
+fn lift_nested_inner<'a>(
     reference: &mut ReferenceLifter<'_>,
-    declared: &ValueType,
+    declared: &'a ValueType,
     value: Value,
-    systems: Option<CompositeSystems<'_>>,
+    systems: Option<CompositeSystems<'a>>,
 ) -> Result<Value, Lifting> {
-    match (value, declared) {
-        (Value::Reference(found), declared) => {
-            let target = match declared {
-                ValueType::Reference(target) => Some(target),
-                _ => None,
-            };
-            reference(&found, target).map(Value::Reference)
-        }
-        (Value::Option(option), ValueType::Option(payload_type)) => {
-            let payload = option
-                .payload()
-                .map(|payload| lift_nested_inner(reference, payload_type, payload.clone(), systems))
-                .transpose()?;
-            Ok(filament_exact::OptionValue::from_admitted(
-                (**payload_type).clone(),
-                payload,
-            ))
-        }
-        (Value::Collection(collection), ValueType::Collection(declared)) => {
-            let elements = collection
-                .elements()
-                .iter()
-                .map(|element| {
-                    lift_nested_inner(reference, declared.element(), element.clone(), systems)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(filament_exact::from_admitted(
-                (**declared).clone(),
-                elements,
-            ))
-        }
-        (Value::Map(map), ValueType::Map(declared)) => {
-            let entries = map
-                .entries()
-                .iter()
-                .map(|(key, value)| {
-                    Ok((
-                        lift_nested_inner(reference, declared.key(), key.clone(), systems)?,
-                        lift_nested_inner(reference, declared.values(), value.clone(), systems)?,
-                    ))
-                })
-                .collect::<Result<Vec<_>, Lifting>>()?;
-            filament_exact::from_admitted_map((**declared).clone(), entries)
-                .map_err(|_| Lifting::Fault)
-        }
-        (Value::Composite(value), ValueType::Composite(declared)) => {
-            let Some((concrete_system, abstract_system)) = systems else {
-                return Err(Lifting::Fault);
-            };
-            let actual_shape = concrete_system
-                .composite_shape(value.declaration())
-                .ok_or(Lifting::Fault)?;
-            let target_shape = abstract_system
-                .composite_shape(declared)
-                .ok_or(Lifting::Fault)?;
-            match (actual_shape, target_shape) {
-                (CompositeShape::Record(actual), CompositeShape::Record(target)) => {
-                    if actual.len() != target.len() || value.slots().len() != actual.len() {
-                        return Err(Lifting::Fault);
-                    }
-                    let mut slots = Vec::with_capacity(target.len());
-                    for field in target {
-                        let (index, _) = actual
-                            .iter()
-                            .enumerate()
-                            .find(|(_, source)| source.name() == field.name())
-                            .ok_or(Lifting::Fault)?;
-                        let slot = value.slots().get(index).ok_or(Lifting::Fault)?;
-                        slots.push(match slot {
-                            FieldValue::Present(value) => FieldValue::Present(lift_nested_inner(
-                                reference,
-                                field.value_type(),
-                                value.clone(),
-                                systems,
-                            )?),
-                            FieldValue::Absent
-                                if field.presence() == filament_exact::Presence::Optional =>
-                            {
-                                FieldValue::Absent
-                            }
-                            FieldValue::Null
-                                if field.presence() == filament_exact::Presence::Optional =>
-                            {
-                                FieldValue::Null
-                            }
-                            _ => return Err(Lifting::Fault),
-                        });
-                    }
-                    Ok(filament_exact::from_admitted_slots(
-                        declared.clone(),
-                        slots.into_boxed_slice(),
-                    ))
-                }
-                (CompositeShape::Tuple(actual), CompositeShape::Tuple(target)) => {
-                    if actual.len() != target.len() || value.slots().len() != actual.len() {
-                        return Err(Lifting::Fault);
-                    }
-                    let slots = value
-                        .slots()
-                        .iter()
-                        .zip(target)
-                        .map(|(slot, ty)| match slot {
-                            FieldValue::Present(value) => {
-                                lift_nested_inner(reference, ty, value.clone(), systems)
-                                    .map(FieldValue::Present)
-                            }
-                            FieldValue::Absent | FieldValue::Null => Err(Lifting::Fault),
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    Ok(filament_exact::from_admitted_slots(
-                        declared.clone(),
-                        slots.into_boxed_slice(),
-                    ))
-                }
-                _ => Err(Lifting::Fault),
-            }
-        }
-        (Value::Union(value), ValueType::Composite(declared)) => {
-            let Some((concrete_system, abstract_system)) = systems else {
-                return Err(Lifting::Fault);
-            };
-            let CompositeShape::Union(actual) = concrete_system
-                .composite_shape(value.declaration())
-                .ok_or(Lifting::Fault)?
-            else {
-                return Err(Lifting::Fault);
-            };
-            let CompositeShape::Union(target) = abstract_system
-                .composite_shape(declared)
-                .ok_or(Lifting::Fault)?
-            else {
-                return Err(Lifting::Fault);
-            };
-            let identifier = value.member().identifier();
-            let source = actual
-                .iter()
-                .find(|member| member.identifier() == identifier)
-                .ok_or(Lifting::Fault)?;
-            let member = target
-                .iter()
-                .find(|member| member.identifier() == identifier)
-                .ok_or(Lifting::Fault)?;
-            if source.positions().len() != value.payload().len()
-                || member.positions().len() != source.positions().len()
-            {
-                return Err(Lifting::Fault);
-            }
-            let payload = value
-                .payload()
-                .iter()
-                .zip(member.positions())
-                .map(|(value, ty)| lift_nested_inner(reference, ty, value.clone(), systems))
-                .collect::<Result<Vec<_>, _>>()?;
-            let member = UnionMember::from_admitted(declared.clone(), identifier)
-                .map_err(|_| Lifting::Fault)?;
-            Ok(UnionValue::from_admitted(member, payload))
-        }
-        (Value::Option(_) | Value::Collection(_) | Value::Map(_), _) => Err(Lifting::Fault),
-        (plain, _) => Ok(plain),
+    /// One step of the lift, on an explicit heap stack so a value of any
+    /// depth runs on a small native stack. A `Lift` task pushes the lifted
+    /// value onto the results; every other task folds the values its
+    /// children left there into one.
+    enum Task<'a> {
+        Lift(Value, &'a ValueType),
+        Option(&'a ValueType),
+        Collection(&'a ValueType, usize),
+        Map(&'a ValueType, usize),
+        Record(filament_exact::NodeKey, Vec<Plan>),
+        Tuple(filament_exact::NodeKey, usize),
+        Union(filament_exact::NodeKey, String, usize),
     }
+    /// A record slot: lifted from the results, or kept as it is.
+    enum Plan {
+        Lifted,
+        Kept(FieldValue),
+    }
+    fn take(results: &mut Vec<Value>, count: usize) -> Vec<Value> {
+        let at = results.len().saturating_sub(count);
+        results.split_off(at)
+    }
+
+    let mut tasks = vec![Task::Lift(value, declared)];
+    let mut results: Vec<Value> = Vec::new();
+    while let Some(task) = tasks.pop() {
+        match task {
+            Task::Lift(value, declared) => match (value, declared) {
+                (Value::Reference(found), declared) => {
+                    let target = match declared {
+                        ValueType::Reference(target) => Some(target),
+                        _ => None,
+                    };
+                    results.push(reference(&found, target).map(Value::Reference)?);
+                }
+                (Value::Option(option), ValueType::Option(payload_type)) => {
+                    match option.payload() {
+                        None => results.push(filament_exact::OptionValue::from_admitted(
+                            (**payload_type).clone(),
+                            None,
+                        )),
+                        Some(payload) => {
+                            let payload_type: &'a ValueType = payload_type;
+                            tasks.push(Task::Option(declared));
+                            tasks.push(Task::Lift(payload.clone(), payload_type));
+                        }
+                    }
+                }
+                (Value::Collection(collection), ValueType::Collection(declared_collection)) => {
+                    let elements = collection.elements();
+                    let element_type: &'a ValueType = declared_collection.element();
+                    tasks.push(Task::Collection(declared, elements.len()));
+                    tasks.extend(
+                        elements
+                            .iter()
+                            .rev()
+                            .map(|element| Task::Lift(element.clone(), element_type)),
+                    );
+                }
+                (Value::Map(map), ValueType::Map(declared_map)) => {
+                    let entries = map.entries();
+                    let (key_type, value_type): (&'a ValueType, &'a ValueType) =
+                        (declared_map.key(), declared_map.values());
+                    tasks.push(Task::Map(declared, entries.len()));
+                    for (key, value) in entries.iter().rev() {
+                        tasks.push(Task::Lift(value.clone(), value_type));
+                        tasks.push(Task::Lift(key.clone(), key_type));
+                    }
+                }
+                (Value::Composite(value), ValueType::Composite(declared)) => {
+                    let Some((concrete_system, abstract_system)) = systems else {
+                        return Err(Lifting::Fault);
+                    };
+                    let actual_shape = concrete_system
+                        .composite_shape(value.declaration())
+                        .ok_or(Lifting::Fault)?;
+                    let target_shape = abstract_system
+                        .composite_shape(declared)
+                        .ok_or(Lifting::Fault)?;
+                    match (actual_shape, target_shape) {
+                        (CompositeShape::Record(actual), CompositeShape::Record(target)) => {
+                            if actual.len() != target.len() || value.slots().len() != actual.len() {
+                                return Err(Lifting::Fault);
+                            }
+                            let mut plans = Vec::with_capacity(target.len());
+                            let mut lifts = Vec::new();
+                            for field in target {
+                                let (index, _) = actual
+                                    .iter()
+                                    .enumerate()
+                                    .find(|(_, source)| source.name() == field.name())
+                                    .ok_or(Lifting::Fault)?;
+                                let slot = value.slots().get(index).ok_or(Lifting::Fault)?;
+                                match slot {
+                                    FieldValue::Present(held) => {
+                                        plans.push(Plan::Lifted);
+                                        lifts.push(Task::Lift(held.clone(), field.value_type()));
+                                    }
+                                    FieldValue::Absent
+                                        if field.presence()
+                                            == filament_exact::Presence::Optional =>
+                                    {
+                                        plans.push(Plan::Kept(FieldValue::Absent));
+                                    }
+                                    FieldValue::Null
+                                        if field.presence()
+                                            == filament_exact::Presence::Optional =>
+                                    {
+                                        plans.push(Plan::Kept(FieldValue::Null));
+                                    }
+                                    _ => return Err(Lifting::Fault),
+                                }
+                            }
+                            tasks.push(Task::Record(declared.clone(), plans));
+                            tasks.extend(lifts.into_iter().rev());
+                        }
+                        (CompositeShape::Tuple(actual), CompositeShape::Tuple(target)) => {
+                            if actual.len() != target.len() || value.slots().len() != actual.len() {
+                                return Err(Lifting::Fault);
+                            }
+                            let mut lifts = Vec::with_capacity(target.len());
+                            for (slot, ty) in value.slots().iter().zip(target) {
+                                match slot {
+                                    FieldValue::Present(held) => {
+                                        lifts.push(Task::Lift(held.clone(), ty));
+                                    }
+                                    FieldValue::Absent | FieldValue::Null => {
+                                        return Err(Lifting::Fault);
+                                    }
+                                }
+                            }
+                            tasks.push(Task::Tuple(declared.clone(), lifts.len()));
+                            tasks.extend(lifts.into_iter().rev());
+                        }
+                        _ => return Err(Lifting::Fault),
+                    }
+                }
+                (Value::Union(value), ValueType::Composite(declared)) => {
+                    let Some((concrete_system, abstract_system)) = systems else {
+                        return Err(Lifting::Fault);
+                    };
+                    let CompositeShape::Union(actual) = concrete_system
+                        .composite_shape(value.declaration())
+                        .ok_or(Lifting::Fault)?
+                    else {
+                        return Err(Lifting::Fault);
+                    };
+                    let CompositeShape::Union(target) = abstract_system
+                        .composite_shape(declared)
+                        .ok_or(Lifting::Fault)?
+                    else {
+                        return Err(Lifting::Fault);
+                    };
+                    let identifier = value.member().identifier();
+                    let source = actual
+                        .iter()
+                        .find(|member| member.identifier() == identifier)
+                        .ok_or(Lifting::Fault)?;
+                    let member = target
+                        .iter()
+                        .find(|member| member.identifier() == identifier)
+                        .ok_or(Lifting::Fault)?;
+                    if source.positions().len() != value.payload().len()
+                        || member.positions().len() != source.positions().len()
+                    {
+                        return Err(Lifting::Fault);
+                    }
+                    tasks.push(Task::Union(
+                        declared.clone(),
+                        identifier.to_owned(),
+                        value.payload().len(),
+                    ));
+                    tasks.extend(
+                        value
+                            .payload()
+                            .iter()
+                            .zip(member.positions())
+                            .rev()
+                            .map(|(held, ty)| Task::Lift(held.clone(), ty)),
+                    );
+                }
+                (Value::Option(_) | Value::Collection(_) | Value::Map(_), _) => {
+                    return Err(Lifting::Fault);
+                }
+                (plain, _) => results.push(plain),
+            },
+            Task::Option(declared) => {
+                let payload = results.pop().ok_or(Lifting::Fault)?;
+                let ValueType::Option(payload_type) = declared else {
+                    return Err(Lifting::Fault);
+                };
+                results.push(filament_exact::OptionValue::from_admitted(
+                    (**payload_type).clone(),
+                    Some(payload),
+                ));
+            }
+            Task::Collection(declared, count) => {
+                let elements = take(&mut results, count);
+                let ValueType::Collection(declared) = declared else {
+                    return Err(Lifting::Fault);
+                };
+                results.push(filament_exact::from_admitted(
+                    (**declared).clone(),
+                    elements,
+                ));
+            }
+            Task::Map(declared, count) => {
+                let lifted = take(&mut results, count * 2);
+                let mut entries = Vec::with_capacity(count);
+                let mut lifted = lifted.into_iter();
+                while let (Some(key), Some(value)) = (lifted.next(), lifted.next()) {
+                    entries.push((key, value));
+                }
+                let ValueType::Map(declared) = declared else {
+                    return Err(Lifting::Fault);
+                };
+                results.push(
+                    filament_exact::from_admitted_map((**declared).clone(), entries)
+                        .map_err(|_| Lifting::Fault)?,
+                );
+            }
+            Task::Record(declared, plans) => {
+                let mut lifted = take(
+                    &mut results,
+                    plans
+                        .iter()
+                        .filter(|plan| matches!(plan, Plan::Lifted))
+                        .count(),
+                )
+                .into_iter();
+                let mut slots = Vec::with_capacity(plans.len());
+                for plan in plans {
+                    slots.push(match plan {
+                        Plan::Lifted => FieldValue::Present(lifted.next().ok_or(Lifting::Fault)?),
+                        Plan::Kept(slot) => slot,
+                    });
+                }
+                results.push(filament_exact::from_admitted_slots(
+                    declared,
+                    slots.into_boxed_slice(),
+                ));
+            }
+            Task::Tuple(declared, count) => {
+                let slots: Vec<FieldValue> = take(&mut results, count)
+                    .into_iter()
+                    .map(FieldValue::Present)
+                    .collect();
+                results.push(filament_exact::from_admitted_slots(
+                    declared,
+                    slots.into_boxed_slice(),
+                ));
+            }
+            Task::Union(declared, identifier, count) => {
+                let payload = take(&mut results, count);
+                let member = UnionMember::from_admitted(declared, &identifier)
+                    .map_err(|_| Lifting::Fault)?;
+                results.push(UnionValue::from_admitted(member, payload));
+            }
+        }
+    }
+    results.pop().ok_or(Lifting::Fault)
 }
 
 /// What `field` takes from the row value `value` before lifting: a field
@@ -929,26 +1030,61 @@ fn lift_type(
     lift: &mut dyn FnMut(&EffectiveId) -> Result<EffectiveId, Lifting>,
     value_type: &ValueType,
 ) -> Result<ValueType, Lifting> {
-    match value_type {
-        ValueType::Reference(object) => lift(object).map(ValueType::Reference),
-        ValueType::Option(payload) => Ok(ValueType::option(lift_type(lift, payload)?)),
-        ValueType::Collection(collection) => {
-            Ok(ValueType::collection(filament_exact::CollectionType::new(
-                collection.kind(),
-                lift_type(lift, collection.element())?,
-                collection.bound(),
-            )))
-        }
-        ValueType::Map(map) => Ok(ValueType::Map(std::sync::Arc::new(
-            filament_exact::MapType::new(
-                lift_type(lift, map.key())?,
-                lift_type(lift, map.values())?,
-                map.bound(),
-            )
-            .map_err(|_| Lifting::Fault)?,
-        ))),
-        other => Ok(other.clone()),
+    /// The type is rebuilt from an explicit heap stack, so a type of any
+    /// depth runs on a small native stack.
+    enum Task<'a> {
+        Lift(&'a ValueType),
+        Rebuild(&'a ValueType),
     }
+    let mut tasks = vec![Task::Lift(value_type)];
+    let mut results: Vec<ValueType> = Vec::new();
+    while let Some(task) = tasks.pop() {
+        match task {
+            Task::Lift(value_type) => match value_type {
+                ValueType::Reference(object) => {
+                    results.push(lift(object).map(ValueType::Reference)?)
+                }
+                ValueType::Option(payload) => {
+                    tasks.push(Task::Rebuild(value_type));
+                    tasks.push(Task::Lift(payload));
+                }
+                ValueType::Collection(collection) => {
+                    tasks.push(Task::Rebuild(value_type));
+                    tasks.push(Task::Lift(collection.element()));
+                }
+                ValueType::Map(map) => {
+                    tasks.push(Task::Rebuild(value_type));
+                    tasks.push(Task::Lift(map.values()));
+                    tasks.push(Task::Lift(map.key()));
+                }
+                other => results.push(other.clone()),
+            },
+            Task::Rebuild(value_type) => match value_type {
+                ValueType::Option(_) => {
+                    let payload = results.pop().ok_or(Lifting::Fault)?;
+                    results.push(ValueType::option(payload));
+                }
+                ValueType::Collection(collection) => {
+                    let element = results.pop().ok_or(Lifting::Fault)?;
+                    results.push(ValueType::collection(filament_exact::CollectionType::new(
+                        collection.kind(),
+                        element,
+                        collection.bound(),
+                    )));
+                }
+                ValueType::Map(map) => {
+                    let values = results.pop().ok_or(Lifting::Fault)?;
+                    let key = results.pop().ok_or(Lifting::Fault)?;
+                    results.push(ValueType::Map(std::sync::Arc::new(
+                        filament_exact::MapType::new(key, values, map.bound())
+                            .map_err(|_| Lifting::Fault)?,
+                    )));
+                }
+                _ => return Err(Lifting::Fault),
+            },
+        }
+    }
+    results.pop().ok_or(Lifting::Fault)
 }
 
 #[cfg(test)]
@@ -1459,5 +1595,40 @@ mod tests {
             assert_eq!(choose_row(&rows, Some(&queue), &conforms), Ok("queue"));
             assert_eq!(choose_row(&rows, Some(&cell), &conforms), Ok("cell"));
         }
+    }
+}
+
+#[cfg(test)]
+mod deep_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    /// FR-356-AC-5: a type and a value nested 100,000 deep lift on a 512 KiB
+    /// stack.
+    #[trace("FR-356-AC-5")]
+    #[test]
+    fn deep_type_and_value_lift_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut declared = ValueType::Boolean;
+                let mut value = Value::Boolean(true);
+                for _ in 0..100_000 {
+                    value =
+                        filament_exact::OptionValue::from_admitted(declared.clone(), Some(value));
+                    declared = ValueType::option(declared);
+                }
+                let mut lift = |id: &EffectiveId| Ok(id.clone());
+                let lifted_type = lift_type(&mut lift, &declared).expect("the type lifts");
+                let mut reference =
+                    |found: &ObjectReference, _: Option<&EffectiveId>| Ok(found.clone());
+                let lifted =
+                    lift_nested(&mut reference, &declared, value).expect("the value lifts");
+                // Dropping a deep type is a derived recursion of its own.
+                std::mem::forget((declared, lifted_type, lifted));
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the lifts do not overflow the stack");
     }
 }

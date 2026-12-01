@@ -18,6 +18,8 @@
 
 mod certificate;
 mod class;
+#[cfg(test)]
+pub(crate) mod deep;
 mod eval;
 mod exact;
 mod expand;

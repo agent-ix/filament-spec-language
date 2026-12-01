@@ -218,7 +218,7 @@ fn finish_undefined(
         Ok(fsl_replay::ProbabilityWitnessReplay::Parity) => {
             EngineReport::Exact(Box::new(ExactReport::ReplayParity))
         }
-        Err(error) => super::undefined::failure(error, subject, limits),
+        Err(error) => super::undefined::failure(error, subject, limits, None),
     }
 }
 
