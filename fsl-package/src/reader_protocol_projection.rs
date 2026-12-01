@@ -3908,7 +3908,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         else {
             return Err(fault("reader-tuple-projection-has-admitted-position").into());
         };
-        let tuple_type = self.value_type(&declaration)?;
+        let tuple_type = self.value_type(declaration)?;
         let ValueType::Composite(declaration) = &tuple_type else {
             return Err(fault("reader-tuple-projection-has-declared-type").into());
         };

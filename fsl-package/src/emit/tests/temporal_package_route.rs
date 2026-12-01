@@ -978,15 +978,24 @@ fn consuming_producer_has_one_exact_caller_allowance_for_all_roots() {
             &mut Spend::default(),
         )
         .expect_err("the shared operation allowance denies");
-        let EmitRefusal::UseLocationLimit { limit, native, .. } = refusal else {
+        let (native, _) = refusal.native_use_charge().expect("original owner charge");
+        let EmitRefusal::UseLocationLimit { limit, .. } = refusal else {
             panic!("typed producer limit: {refusal:?}");
         };
         assert_eq!(limit.setting(), setting);
         assert_eq!(limit.configured_bound(), bound);
         assert!(limit.actual() > u128::from(bound));
         assert!(
-            native.denied().is_some(),
+            native.amount > 0,
             "original first unpaid charge is retained"
+        );
+        assert_eq!(
+            native.kind,
+            if setting == Setting::EmitUseLocationWorkUnits {
+                filament_contract_model::NativeJoinChargeKind::Work
+            } else {
+                filament_contract_model::NativeJoinChargeKind::Storage
+            }
         );
     }
     let defaults = EmitLimits::new(123);

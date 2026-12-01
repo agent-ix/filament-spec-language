@@ -150,6 +150,12 @@ impl<'a> UseEmissionBudget<'a> {
         let Some(denied) = native.denied() else {
             return EmitRefusal::UseLocationInvariant { locus: Some(locus) };
         };
+        let Some(original_locus) = native.locus() else {
+            return EmitRefusal::UseLocationInvariant { locus: Some(locus) };
+        };
+        if original_locus.source != NativeJoinLocusSource::AuthorityRow {
+            return EmitRefusal::UseLocationInvariant { locus: Some(locus) };
+        }
         let consumed = self.ledger.consumed();
         let (setting, bound, before) = match denied.kind {
             NativeJoinChargeKind::Work => (
@@ -169,7 +175,8 @@ impl<'a> UseEmissionBudget<'a> {
         EmitRefusal::UseLocationLimit {
             limit: fsl_foundation::diagnostic::LimitExceeded::new(setting, bound, actual),
             locus,
-            native,
+            native_amount: denied.amount,
+            native_form: original_locus.form,
         }
     }
 }
@@ -281,10 +288,11 @@ mod tests {
         let refusal = budget
             .charge(NativeJoinChargeKind::Work, 3, locus)
             .unwrap_err();
+        let (native, native_locus) = refusal.native_use_charge().unwrap();
         let EmitRefusal::UseLocationLimit {
             limit,
-            native,
             locus: actual,
+            ..
         } = refusal
         else {
             panic!("original typed limit");
@@ -292,7 +300,8 @@ mod tests {
         assert_eq!(actual, locus);
         assert_eq!(limit.configured_bound(), 5);
         assert_eq!(limit.actual(), 6);
-        assert_eq!(native.denied().unwrap().amount, 3);
+        assert_eq!(native.amount, 3);
+        assert_eq!(native_locus, super::native_locus(locus));
         assert_eq!(budget.consumed(), (3, 0));
         cancel.cancel(filament_exact::CancelCause::Deadline);
         assert!(matches!(

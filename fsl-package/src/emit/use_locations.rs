@@ -30,18 +30,28 @@ struct SourceEntry {
     original: usize,
 }
 
+/// The writer's one canonical graph correspondence and its source rows.
+pub(super) struct UseGraph<'a> {
+    pub nodes: &'a [filament_contract_model::CheckedSemanticNodeV2],
+    pub canonical_keys: &'a [NodeKey],
+    pub source_map: &'a [CheckedSourceMapEntry],
+}
+
 /// Materialize complete rows under the invocation's single producer allowance.
 #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67", "FR-531-AC-68")]
 pub(super) fn checked_use_locations(
     graph: &CheckedGraph,
     producer_node_ids: &HashMap<NodeKey, CheckedNodeId>,
-    nodes: &[filament_contract_model::CheckedSemanticNodeV2],
-    canonical_keys: &[NodeKey],
-    source_map: &[CheckedSourceMapEntry],
+    graph_rows: UseGraph<'_>,
     regions: &impl Fn(&Location) -> Option<SourceRegion>,
     output: &mut OutputMeter,
     budget: &mut impl UseProducerBudget,
 ) -> Result<Vec<CheckedUseSemanticLocation>, EmitRefusal> {
+    let UseGraph {
+        nodes,
+        canonical_keys,
+        source_map,
+    } = graph_rows;
     let mut rows = Vec::new();
     let mut structural_roots = Vec::new();
     let mut roots = graph.use_location_roots();

@@ -276,8 +276,10 @@ pub enum EmitRefusal {
         limit: fsl_foundation::diagnostic::LimitExceeded,
         /// The exact nonowning producer position of the first unpaid operation.
         locus: fsl_semantics::check::SourceUseLocus,
-        /// Original native-row denial, without display-text classification.
-        native: crate::NativeRowError,
+        /// Original first unpaid amount; its resource is named by `limit`.
+        native_amount: u128,
+        /// Original native AuthorityRow operation, including a retained denial.
+        native_form: &'static str,
     },
     /// A paid producer reservation could not allocate its requested bytes.
     #[error("use-location allocation of {requested} bytes failed at {locus:?}")]
@@ -793,6 +795,18 @@ fn locate_output_limit(refusal: EmitRefusal, graph: &CheckedGraph) -> EmitRefusa
 }
 
 impl EmitRefusal {
+    /// The original consuming-use owner charge and native nonowning locus.
+    #[implements("FR-531-AC-68")]
+    pub fn native_use_charge(&self) -> Option<(filament_contract_model::NativeJoinDeniedCharge, filament_contract_model::NativeJoinLocus)> {
+        let Self::UseLocationLimit { limit, native_amount, native_form, .. } = self else { return None; };
+        let kind = match limit.setting() {
+            fsl_foundation::Setting::EmitUseLocationWorkUnits => filament_contract_model::NativeJoinChargeKind::Work,
+            fsl_foundation::Setting::EmitUseLocationStorage => filament_contract_model::NativeJoinChargeKind::Storage,
+            _ => return None,
+        };
+        Some((filament_contract_model::NativeJoinDeniedCharge { kind, amount: *native_amount }, filament_contract_model::NativeJoinLocus { source: filament_contract_model::NativeJoinLocusSource::AuthorityRow, form: native_form }))
+    }
+
     /// The original caller ceiling reached by this emission operation.
     pub fn limit(&self) -> Option<&fsl_foundation::diagnostic::LimitExceeded> {
         match self {
@@ -5240,9 +5254,11 @@ fn checked_term_data(
     term_data.use_locations = Some(use_locations::checked_use_locations(
         graph,
         producer_node_ids,
-        nodes,
-        canonical_keys,
-        source_map,
+        use_locations::UseGraph {
+            nodes,
+            canonical_keys,
+            source_map,
+        },
         regions,
         meter,
         use_budget,

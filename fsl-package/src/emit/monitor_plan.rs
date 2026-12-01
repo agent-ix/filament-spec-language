@@ -744,9 +744,11 @@ fn emit_monitor_plan(
         base,
         retained,
         &all_changes,
-        nodes,
-        source_map,
-        inspection,
+        PlanGraph {
+            nodes,
+            source_map,
+            inspection_source_map: inspection,
+        },
         limits,
         &mut use_budget,
     )
@@ -1369,17 +1371,27 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// The rewritten graph and both source-map views passed to the final writer.
+pub(super) struct PlanGraph {
+    pub nodes: Vec<CheckedSemanticNodeV2>,
+    pub source_map: Vec<CheckedSourceMapEntry>,
+    pub inspection_source_map: fsl_foundation::source::provenance::PackageSourceMap,
+}
+
 #[implements("FSpec-FR-322-AC-309")]
 pub(super) fn finish(
     base: &CheckedPackageV2,
     retained: &Emission,
     changes: &[(CheckedNodeId, CheckedNodeId)],
-    mut nodes: Vec<CheckedSemanticNodeV2>,
-    mut source_map: Vec<CheckedSourceMapEntry>,
-    inspection_source_map: fsl_foundation::source::provenance::PackageSourceMap,
+    graph: PlanGraph,
     limits: crate::checked::EmitLimits,
     use_budget: &mut UseEmissionBudget<'_>,
 ) -> Result<Emission, EmitRefusal> {
+    let PlanGraph {
+        mut nodes,
+        mut source_map,
+        inspection_source_map,
+    } = graph;
     let lock = base.lock().clone();
     super::order_dependencies(&mut nodes, invariant)?;
     let (requirement_rows, path_condition_frames, renumbered, synthetics) =
@@ -1630,9 +1642,11 @@ mod tests {
             &base,
             &retained,
             &changes,
-            nodes,
-            source_map,
-            (*retained.source_map).clone(),
+            PlanGraph {
+                nodes,
+                source_map,
+                inspection_source_map: (*retained.source_map).clone(),
+            },
             limits,
             &mut UseEmissionBudget::new(limits, &filament_exact::Cancel::new()),
         )
@@ -1767,9 +1781,11 @@ mod tests {
             &base,
             &retained,
             &changes,
-            nodes,
-            source_map,
-            (*retained.source_map).clone(),
+            PlanGraph {
+                nodes,
+                source_map,
+                inspection_source_map: (*retained.source_map).clone(),
+            },
             limits,
             &mut UseEmissionBudget::new(limits, &filament_exact::Cancel::new()),
         )

@@ -113,14 +113,6 @@ pub enum UseSourceRefusal {
     /// The existing structural-key owner refused materialization.
     #[error(transparent)]
     Key(#[from] fsl_semantics::check::wire_id::StructuralKeyMaterializationError),
-    /// The IR cursor's exact failed advance and the original shared denial.
-    #[error("consuming-use cursor exhausted its delegated allowance: {original}")]
-    CursorDenied {
-        /// Original typed IR cause and first unpaid use-location locus.
-        original: filament_contract_model::CheckedUseLocationReadError,
-        /// The same failed charge recorded on the invocation's native ledger.
-        native: NativeRowError,
-    },
     /// Setup failed before IR exposed its successfully paid prefix.
     #[error("consuming-use reconstruction accounting is unavailable ({followup})")]
     SetupAccountingUnavailable {
@@ -135,17 +127,13 @@ impl UseSourceRefusal {
     pub fn catalog_cause(&self) -> &'static str {
         use fsl_semantics::check::wire_id::StructuralKeyMaterializationError as Key;
         match self {
-            Self::Native(error) | Self::CursorDenied { native: error, .. } => {
-                match error.denied() {
-                    Some(denied) => match denied.kind {
-                        filament_contract_model::NativeJoinChargeKind::Work => "exhausted_work",
-                        filament_contract_model::NativeJoinChargeKind::Storage => {
-                            "exhausted_storage"
-                        }
-                    },
-                    None => "invalid-value",
-                }
-            }
+            Self::Native(error) => match error.denied() {
+                Some(denied) => match denied.kind {
+                    filament_contract_model::NativeJoinChargeKind::Work => "exhausted_work",
+                    filament_contract_model::NativeJoinChargeKind::Storage => "exhausted_storage",
+                },
+                None => "invalid-value",
+            },
             Self::Key(Key::Budget { denied, .. }) => match denied.kind {
                 filament_contract_model::NativeJoinChargeKind::Work => "exhausted_work",
                 filament_contract_model::NativeJoinChargeKind::Storage => "exhausted_storage",
@@ -162,20 +150,18 @@ impl UseSourceRefusal {
         use fsl_foundation::Code;
         use fsl_semantics::check::wire_id::StructuralKeyMaterializationError as Key;
         let (code, cause) = match self {
-            Self::Native(error) | Self::CursorDenied { native: error, .. } => {
-                match error.denied() {
-                    Some(denied) => (
-                        Code::StageLimitExceeded,
-                        match denied.kind {
-                            filament_contract_model::NativeJoinChargeKind::Work => "exhausted_work",
-                            filament_contract_model::NativeJoinChargeKind::Storage => {
-                                "exhausted_storage"
-                            }
-                        },
-                    ),
-                    None => (Code::InvalidPackage, "invalid-value"),
-                }
-            }
+            Self::Native(error) => match error.denied() {
+                Some(denied) => (
+                    Code::StageLimitExceeded,
+                    match denied.kind {
+                        filament_contract_model::NativeJoinChargeKind::Work => "exhausted_work",
+                        filament_contract_model::NativeJoinChargeKind::Storage => {
+                            "exhausted_storage"
+                        }
+                    },
+                ),
+                None => (Code::InvalidPackage, "invalid-value"),
+            },
             Self::Key(Key::Budget { denied, .. }) => (
                 Code::StageLimitExceeded,
                 match denied.kind {

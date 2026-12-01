@@ -780,9 +780,11 @@ fn assert_correlation_reencodes(lowered: &Lowered, base: &CheckedPackageV2) {
         base,
         &retained,
         &[],
-        base.resolved_graph().nodes.clone(),
-        base.source_map().to_vec(),
-        (*retained.source_map).clone(),
+        super::super::monitor_plan::PlanGraph {
+            nodes: base.resolved_graph().nodes.clone(),
+            source_map: base.source_map().to_vec(),
+            inspection_source_map: (*retained.source_map).clone(),
+        },
         limits,
         &mut super::super::use_budget::UseEmissionBudget::new(
             limits,
