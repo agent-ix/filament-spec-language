@@ -66,7 +66,7 @@ fn missing(document: &Value) -> MissingMember {
         ExtensionRefusal::MissingMember {
             definition, member, ..
         } => {
-            assert_eq!(definition, reference("ext.a"));
+            assert_eq!(*definition, reference("ext.a"));
             member
         }
         other => panic!("expected missing-member, got {other:?}"),
