@@ -569,7 +569,7 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
     for (activation, captures, formula, undefined) in [
         ("on origin", "capture n: Int[0, 3] = c.value; ", "always holds(true)", false),
         ("on each (q: M::Counter) when (true)", "capture n: Int[0, 3] = q.value; ", "always holds(true)", false),
-        ("on each (q: M::Counter) when (true)", "capture first: Reference<M::Counter> = q; capture second: Reference<M::Counter> = first; capture n: Int[0, 3] = second.value; ", "always holds(true)", false),
+        ("on each (q: M::Counter) when (true)", "capture savedCounter: Reference<M::Counter> = q; capture copiedCounter: Reference<M::Counter> = savedCounter; capture n: Int[0, 3] = copiedCounter.value; ", "always holds(true)", false),
         ("on each (q: M::Counter) when (true)", "capture z: Boolean = (q(2 - c.value) = 0); ", "always holds(true)", true),
         ("on each (q: M::Counter) when (false)", "capture z: Boolean = (q(2 - c.value) = 0); ", "always holds(true)", false),
         ("on origin", "capture n: Integer = c.value; ", "always holds(c.value >= n)", false),
