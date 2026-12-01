@@ -685,11 +685,12 @@ fn wire_without_member(package: &CheckedPackageV2) -> Value {
             },
         )
         .collect();
+    let graph = package.graph().to_owned_wire();
     let bytes =
         filament_contract_model::encode_checked_package_v2_with_protocol_correlation_occurrences(
             package.name(),
             package.lock(),
-            package.graph(),
+            &graph,
             filament_contract_model::CheckedPackageSourceCorrespondenceRef {
                 source_map: package.source_map(),
                 refinement_step_rows: package.refinement_step_rows(),

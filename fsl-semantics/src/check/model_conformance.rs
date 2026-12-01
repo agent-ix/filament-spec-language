@@ -262,7 +262,7 @@ pub(crate) fn check(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
     use crate::model::accounting::{

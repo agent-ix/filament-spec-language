@@ -561,7 +561,7 @@ fn symmetry_reduction_quotients_state_graph_and_marks_the_proof_reduced() {
         .graph
         .edges
         .iter()
-        .any(|edge| edge.permutation != fsl_eval::simulation::Permutation::identity()));
+        .any(|edge| { !reduced.graph.permutation(edge).is_identity() }));
     let StateGraphOutcome::HoldsReduced {
         reductions,
         witnesses: Some(paths),
@@ -858,7 +858,11 @@ fn edge_names(run: &StateGraphRun, node: NodeIndex) -> Vec<String> {
         .outgoing(node)
         .map(|edge: &GraphEdge| {
             operation(&ModelStep {
-                transition: edge.transition.clone(),
+                transition: run
+                    .graph
+                    .transition(edge)
+                    .expect("retained edge has an interned transition")
+                    .clone(),
                 post_state: run.graph.nodes[edge.target.index()].key.clone(),
                 delay: None,
             })
@@ -1030,6 +1034,12 @@ fn each_worked_example_explores_once_to_its_graph() {
     assert_eq!((states.len(), edges), (9, 18));
     assert_eq!(result.graph.nodes.len(), 9);
     assert_eq!(result.graph.edges.len(), 18);
+    assert!(result.graph.transition_count() < result.graph.edges.len());
+    assert!(result
+        .graph
+        .edges
+        .iter()
+        .all(|edge| edge.permutation.is_none()));
     assert_eq!(result.graph.stats.nodes, 9);
     assert_eq!(result.graph.stats.edges, 18);
     assert!(result.graph.open.is_empty(), "{:?}", result.graph.open);
@@ -1158,6 +1168,9 @@ fn the_deadlock_item_and_the_subject_refusals() {
     let mut request = game.request(&["g"], vec![game.item("CanStillWin")], no_samples());
     request.deadlock_freedom = true;
     let result = run(request);
+    let mut foreign_edge = result.graph.edges[0].clone();
+    foreign_edge.transition = usize::MAX;
+    assert_eq!(result.graph.transition(&foreign_edge), None);
     let Some(ModelCheckOutcome::Violated { counterexample, .. }) = &result.deadlock else {
         panic!("a deadlock: {:?}", result.deadlock);
     };
@@ -1169,6 +1182,25 @@ fn the_deadlock_item_and_the_subject_refusals() {
     };
     let last = positions(&game, &["g"], &path).pop().expect("a state");
     assert_eq!(game.value(&last, "g", "phase"), 2);
+
+    let mut request = game.request(&["g"], Vec::new(), no_samples());
+    request.deadlock_freedom = true;
+    let path_only = run(request);
+    assert!(path_only.graph.edges.is_empty());
+    assert_eq!(path_only.graph.transition_count(), 3);
+    assert_eq!(path_only.graph.stats.edges, 3);
+    let Some(ModelCheckOutcome::Violated { counterexample, .. }) = &path_only.deadlock else {
+        panic!("a path-only deadlock: {:?}", path_only.deadlock);
+    };
+    assert_eq!(counterexample.kind, CounterexampleKind::Deadlock);
+    assert_eq!(names(&counterexample.prefix), ["play", "lose"]);
+
+    let cycling = game_world(false, true, "");
+    let mut request = cycling.request(&["g"], Vec::new(), no_samples());
+    request.deadlock_freedom = true;
+    let path_only = run(request);
+    assert_eq!(path_only.graph.stats.edges, 4);
+    assert_eq!(path_only.graph.transition_count(), 3);
 
     let empty = World::new(
         config_version(),

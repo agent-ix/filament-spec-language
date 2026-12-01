@@ -317,8 +317,8 @@ fn expr_of(nodes: &[FormulaNode], index: usize) -> Expr {
     let child = |id: FormulaNodeId| Box::new(expr_of(nodes, id.index()));
     match &nodes[index] {
         FormulaNode::Constant(value) => Expr::Const(*value),
-        FormulaNode::Holds { .. } => Expr::Atom(index),
-        FormulaNode::Aggregate { .. } => Expr::Unknown,
+        FormulaNode::Holds => Expr::Atom(index),
+        FormulaNode::Aggregate => Expr::Unknown,
         FormulaNode::Not(a) => Expr::Not(child(*a)),
         FormulaNode::And(a, b) => Expr::And(child(*a), child(*b)),
         FormulaNode::Or(a, b) => Expr::Or(child(*a), child(*b)),
@@ -433,7 +433,7 @@ pub fn spec_from_plan(plan: &TimedMonitorPlan) -> Result<EntrySpec, EntryRefusal
     let root_is_temporal = operator_parts(&arena[root]).is_some();
     Ok(EntrySpec {
         atoms: (0..arena.len())
-            .filter(|index| matches!(arena[*index], FormulaNode::Holds { .. }))
+            .filter(|index| matches!(arena[*index], FormulaNode::Holds))
             .collect(),
         nodes,
         root,

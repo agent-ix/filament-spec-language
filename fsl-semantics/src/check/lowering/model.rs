@@ -4166,7 +4166,7 @@ fn mismatch(location: &Location) -> SemanticCheckRefusal {
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests;
 
 /// How a selected model union case carries its payload, before any node is

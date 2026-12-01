@@ -242,6 +242,7 @@ fn beneath(member: &str, path: &str) -> Result<String> {
 /// restate the package's records refuses before any selected file is opened;
 /// then the package and the request's domain packages are read and the
 /// strict reader admits the package.
+#[implements("FR-1039-AC-1", "FR-1052-AC-17")]
 pub(super) fn prepare(
     directory: &Path,
     request: &wire::Request,
@@ -326,6 +327,10 @@ pub(super) fn prepare(
             relationship_navigation: admitted.relationship_navigation.clone(),
         });
     }
+    let certification = super::analyze::certification_from_profile_selections(
+        super::analyze::read_certification_override(request.require_certified.clone())?,
+        &admitted.package.lock().profile_selections,
+    );
     Ok(PreparedPackageRun {
         package: admitted.package,
         package_bytes: admitted.package_bytes,
@@ -337,7 +342,7 @@ pub(super) fn prepare(
         packages: admitted.packages,
         model_limits: admitted.model_limits,
         work: Work::Call(Box::new(spine_call), requirements),
-        certification: super::analyze::read_certification(request.require_certified.clone())?,
+        certification,
         item_limits: super::overrides::item_limits(overrides),
         selection: admitted.selection,
         models: admitted.models,
@@ -694,6 +699,7 @@ fn prepare_lowering(
 }
 
 /// Package routes cannot restate choices already held by the package.
+#[implements("FR-1039-AC-13")]
 pub(super) fn validate_request(request: &wire::Request) -> Result<()> {
     // FR-767: a package carries its recorded law, so a request-selected law
     // beside it refuses first, naming `integer_division`.
@@ -966,6 +972,7 @@ enum Selected {
 /// `unknown_wire`/`unsupported-wire` at `/request/package/contract_version`
 /// (FR-1039-AC-3, never `invalid_package`).
 #[ix_trace_rs::string_edge]
+#[implements("FR-1039-AC-3")]
 fn require_contract_version(bytes: &[u8]) -> Result<()> {
     #[derive(serde::Deserialize)]
     struct Contract {
@@ -997,6 +1004,7 @@ fn require_contract_version(bytes: &[u8]) -> Result<()> {
 /// `equality.json` is. A `{file}` selection with no `equality` over a package
 /// that holds an equality application refuses `invalid_package/missing-file`,
 /// and one over a package with none carries no rows.
+#[implements("FR-1039-AC-5")]
 fn read_equality_file(
     directory: &Path,
     intake: &mut super::Intake<'_>,
@@ -1069,6 +1077,7 @@ pub(super) fn execute_with_settle(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-945-AC-1")]
 fn execute_inner(
     prepared: PreparedPackageRun,
     settle: Option<&super::settle::Settle<'_>>,

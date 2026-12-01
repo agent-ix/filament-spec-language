@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::ops::ControlFlow;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -17,6 +18,8 @@ mod driver;
 
 const LARGE_EMIT_FILTER: &str =
     "emit::tests::protocol_locations::a_function_body_100000_deep_projects_on_a_small_stack";
+const LARGE_FAMILIES_FILTER: &str =
+    "emit::tests::deep_bodies::explicit_limit::two_100000_step_families_measure_complete_wire_and_native_work";
 const EMIT_SKIP: [&str; 2] = [
     "100000",
     "every_nested_form_emits_in_the_stratified_grammar_at_2_and_1000_levels",
@@ -97,6 +100,8 @@ enum LibRule {
 #[derive(Clone, Copy)]
 enum ItRule {
     Fixed(&'static str),
+    Exact(&'static str),
+    LibraryExact(&'static str),
     ChangedModule,
     AllModules(&'static str),
 }
@@ -271,6 +276,10 @@ const ROUTE_PARITY_CONSUMERS: &[ItFilter] = &[
 const EXACT_CONSUMERS: &[ItFilter] = &[
     PROBABILITY_CHECK_MODULES,
     ItFilter {
+        package: "fsl-probability-check",
+        rule: ItRule::Exact("certificate_kinds::value_bounds_certificates_are_accepted"),
+    },
+    ItFilter {
         package: "fsl-analyze",
         rule: ItRule::Fixed("probabilistic"),
     },
@@ -341,6 +350,26 @@ const PROTOCOL_STATE_KEY_CONSUMERS: &[ItFilter] = &[
     ItFilter {
         package: "fsl-analyze",
         rule: ItRule::Fixed("native_correlation"),
+    },
+];
+const MODEL_STATE_KEY_GUARD: &[ItFilter] = &[
+    ItFilter {
+        package: "fsl-analyze",
+        rule: ItRule::Fixed("protocol_bounded_lasso"),
+    },
+    ItFilter {
+        package: "fsl-analyze",
+        rule: ItRule::Fixed("race_freedom"),
+    },
+    ItFilter {
+        package: "fsl-analyze",
+        rule: ItRule::Fixed("native_correlation"),
+    },
+    ItFilter {
+        package: "fsl-analyze",
+        rule: ItRule::Exact(
+            "protocol_bounded_lasso::echo_cycle_keys_preserve_read_delivery_labels_and_pair_unread_steps",
+        ),
     },
 ];
 const FOUNDATION_CONSUMERS: &[ItFilter] = &[
@@ -505,6 +534,11 @@ const LARGE_INPUTS: &[LargeInput] = &[
     LargeInput {
         package: "fsl-package",
         filter: LARGE_EMIT_FILTER,
+        exact: true,
+    },
+    LargeInput {
+        package: "fsl-package",
+        filter: LARGE_FAMILIES_FILTER,
         exact: true,
     },
     LargeInput {
@@ -1122,10 +1156,35 @@ const RULES: &[Rule] = &[
         threads: None,
     },
     Rule {
+        prefix: "fsl-replay/src/lib.rs",
+        package: Some("fsl-replay"),
+        lib: None,
+        it_filters: &[ItFilter {
+            package: "xtask",
+            rule: ItRule::LibraryExact(
+                "canonical_types::tests::replay_origin_reexport_names_exact_owner_path",
+            ),
+        }],
+        large_input: &[],
+        note: None,
+        skips: &[],
+        threads: None,
+    },
+    Rule {
         prefix: "fsl-eval/src/simulation/",
         package: Some("fsl-eval"),
         lib: Some(LibRule::SourceModule),
         it_filters: PROTOCOL_STATE_KEY_CONSUMERS,
+        large_input: &[],
+        note: None,
+        skips: &[],
+        threads: None,
+    },
+    Rule {
+        prefix: "fsl-eval/src/simulation/model.rs",
+        package: Some("fsl-eval"),
+        lib: Some(LibRule::SourceModule),
+        it_filters: MODEL_STATE_KEY_GUARD,
         large_input: &[],
         note: None,
         skips: &[],
@@ -1224,8 +1283,15 @@ impl TestSelector {
             "-p".to_owned(),
             self.package.clone(),
         ];
-        if self.package == "fsl-semantics" && matches!(&self.target, TestTarget::Integration(_)) {
-            arguments.extend(["--features".to_owned(), "test-support".to_owned()]);
+        if self.package == "fsl-semantics" {
+            if let TestTarget::Integration(target) = &self.target {
+                let features = if target == "it_model_dispatch" {
+                    "test-support,allocation-counter-tests"
+                } else {
+                    "test-support"
+                };
+                arguments.extend(["--features".to_owned(), features.to_owned()]);
+            }
         }
         if !self.features.is_empty() {
             arguments.extend(["--features".to_owned(), self.features.join(",")]);
@@ -2209,6 +2275,12 @@ fn apply_it_filters(
             ItRule::Fixed(filter) => {
                 add_integration(workspace_root, recipe, it_filter.package, filter)?
             }
+            ItRule::Exact(filter) => {
+                add_exact_integration(workspace_root, recipe, it_filter.package, filter)?
+            }
+            ItRule::LibraryExact(filter) => {
+                add_library_exact(workspace_root, recipe, it_filter.package, filter)?
+            }
             ItRule::ChangedModule => {
                 let path = changed_path.ok_or_else(|| {
                     Error::MergeGateRecipe("changed-module rule requires a path".to_owned())
@@ -2228,6 +2300,15 @@ fn integration_roots(package: &str) -> Vec<(String, String)> {
             .iter()
             .map(|(target, path)| ((*target).to_owned(), (*path).to_owned()))
             .collect();
+    }
+    if package == "fsl-semantics" {
+        return vec![
+            ("it".to_owned(), "fsl-semantics/tests/it/main.rs".to_owned()),
+            (
+                "it_model_dispatch".to_owned(),
+                "fsl-semantics/tests/it/model_dispatch.rs".to_owned(),
+            ),
+        ];
     }
     if package == "fsl-bench" {
         return vec![(
@@ -2413,41 +2494,82 @@ fn include_argument(arguments: &[proc_macro2::TokenTree]) -> Option<Include> {
 }
 
 /// Collects the includes and named files of `stream`, at any macro depth.
-#[ix_trace_rs::string_edge]
+#[implements("FR-356-AC-10")]
 fn collect_references(stream: proc_macro2::TokenStream, references: &mut References) {
-    let tokens = stream.into_iter().collect::<Vec<_>>();
-    for (index, token) in tokens.iter().enumerate() {
-        if let Some(value) = string_literal(token) {
-            references.names.extend(
-                value
-                    .split(['/', '\\'])
-                    .filter(|part| part.contains('.') && !matches!(*part, "." | ".."))
-                    .map(str::to_owned),
-            );
-            let relative = value
-                .trim_start_matches("./")
-                .trim_start_matches('/')
-                .trim_end_matches('/');
-            if relative.contains('/')
-                && !relative.contains(char::is_whitespace)
-                && !relative
-                    .split('/')
-                    .any(|part| matches!(part, "" | "." | ".."))
-            {
-                references.directories.insert(relative.to_owned());
-            }
-        }
-        if let proc_macro2::TokenTree::Group(group) = token {
-            collect_references(group.stream(), references);
-        }
+    let ControlFlow::Continue(()) =
+        arch_lint::walk::token_levels(stream, (), &mut ReferenceLevels(references));
+}
+
+/// [`collect_references`] one token level at a time: each token's string
+/// step, then a group's own references, then the include checks at it.
+struct ReferenceLevels<'r>(&'r mut References);
+
+impl ReferenceLevels<'_> {
+    /// The includes a macro call starting at `index` names.
+    fn includes(&mut self, tokens: &[proc_macro2::TokenTree], index: usize) {
         for name in ["include", "include_str", "include_bytes"] {
             if let Some(group) = macro_call(&tokens[index..], name) {
                 let arguments = group.stream().into_iter().collect::<Vec<_>>();
                 if let Some(include) = include_argument(&arguments) {
-                    references.includes.push(include);
+                    self.0.includes.push(include);
                 }
             }
         }
+    }
+}
+
+impl arch_lint::walk::TokenLevels for ReferenceLevels<'_> {
+    type Mode = ();
+    type Stop = std::convert::Infallible;
+
+    #[ix_trace_rs::string_edge]
+    fn visit(
+        &mut self,
+        tokens: &[proc_macro2::TokenTree],
+        from: usize,
+        (): &(),
+    ) -> ControlFlow<Self::Stop, arch_lint::walk::Next<()>> {
+        for (index, token) in tokens.iter().enumerate().skip(from) {
+            if let Some(value) = string_literal(token) {
+                self.0.names.extend(
+                    value
+                        .split(['/', '\\'])
+                        .filter(|part| part.contains('.') && !matches!(*part, "." | ".."))
+                        .map(str::to_owned),
+                );
+                let relative = value
+                    .trim_start_matches("./")
+                    .trim_start_matches('/')
+                    .trim_end_matches('/');
+                if relative.contains('/')
+                    && !relative.contains(char::is_whitespace)
+                    && !relative
+                        .split('/')
+                        .any(|part| matches!(part, "" | "." | ".."))
+                {
+                    self.0.directories.insert(relative.to_owned());
+                }
+            }
+            if let proc_macro2::TokenTree::Group(_) = token {
+                return ControlFlow::Continue(arch_lint::walk::Next::Descend {
+                    index,
+                    mode: (),
+                    resume: index + 1,
+                });
+            }
+            self.includes(tokens, index);
+        }
+        ControlFlow::Continue(arch_lint::walk::Next::Done)
+    }
+
+    fn after(
+        &mut self,
+        tokens: &[proc_macro2::TokenTree],
+        index: usize,
+        (): &(),
+    ) -> ControlFlow<Self::Stop> {
+        self.includes(tokens, index);
+        ControlFlow::Continue(())
     }
 }
 
@@ -2533,7 +2655,7 @@ fn root_walk(workspace_root: &Path, root: &str) -> Result<Arc<RootWalk>> {
     let (syntax, references) = parse_integration_file(&path)?;
     let directory = path.parent().unwrap_or(workspace_root);
     let mut walk = ModuleWalk::default();
-    let tests = walk.items(&syntax.items, directory, directory)?;
+    let tests = walk.items(syntax.items, directory, directory)?;
     let root_walk = Arc::new(RootWalk {
         files: walk.files.into(),
         tests,
@@ -2636,45 +2758,68 @@ fn target_roots(metadata: &driver::Metadata) -> Result<Vec<TargetRoot>> {
 struct ModuleWalk {
     modules: Vec<String>,
     files: Vec<ModuleFile>,
+    /// The module files open on the walk's current path, so that a
+    /// `#[path]` cycle is refused instead of walked forever.
+    open: BTreeSet<PathBuf>,
+}
+
+/// One open module of a [`ModuleWalk`].
+struct WalkModule {
+    /// The directory a `#[path]` in the module is relative to.
+    path_base: PathBuf,
+    /// The directory a module file without one lives in.
+    child_base: PathBuf,
+    /// The module's tests so far, its child modules' included.
+    tests: Vec<String>,
+    /// The module's own file and what it references, for an out-of-line
+    /// module.
+    file: Option<(PathBuf, References)>,
+    /// The file the module is written in: its own file, or for an inline
+    /// module its parent's; `None` in the root file.
+    source: Option<PathBuf>,
 }
 
 impl ModuleWalk {
     /// Returns the tests of `items`. A `#[path]` among them is relative to
     /// `path_base`, and a module without one is a file under `child_base`.
+    #[implements("FR-356-AC-10")]
     fn items(
         &mut self,
-        items: &[syn::Item],
+        items: Vec<syn::Item>,
         path_base: &Path,
         child_base: &Path,
     ) -> Result<Vec<String>> {
+        let root = WalkModule {
+            path_base: path_base.to_path_buf(),
+            child_base: child_base.to_path_buf(),
+            tests: Vec::new(),
+            file: None,
+            source: None,
+        };
         let mut tests = Vec::new();
-        for item in items {
-            let syn::Item::Mod(module) = item else {
-                collect_test_names(std::slice::from_ref(item), &mut self.modules, &mut tests);
-                continue;
-            };
-            let name = module.ident.to_string();
-            self.modules.push(name.clone());
-            if let Some((_, nested)) = &module.content {
-                let directory = child_base.join(&name);
-                tests.extend(self.items(nested, &directory, &directory)?);
-            } else {
-                tests.extend(self.file(module, &name, path_base, child_base)?);
-            }
-            self.modules.pop();
+        let mut visitor = ModuleWalkVisitor {
+            walk: self,
+            tests: &mut tests,
+        };
+        match arch_lint::walk::walk_modules(root, items, &mut visitor) {
+            ControlFlow::Continue(()) => Ok(tests),
+            ControlFlow::Break(error) => Err(error),
         }
-        Ok(tests)
     }
 
-    /// Reads the file of the out-of-line `module`, records it and its child
-    /// files, and returns its tests.
+    /// Reads the file of the out-of-line `module`, declared in `declaring`
+    /// (`None` for the root file), and returns it as an open module with its
+    /// items. A file already open on the walk's path is refused: the
+    /// declaration closes a `#[path]` cycle.
+    #[implements("FR-356-AC-10")]
     fn file(
         &mut self,
         module: &syn::ItemMod,
         name: &str,
+        declaring: Option<&Path>,
         path_base: &Path,
         child_base: &Path,
-    ) -> Result<Vec<String>> {
+    ) -> Result<(WalkModule, Vec<syn::Item>)> {
         let explicit = module.attrs.iter().find_map(path_attribute);
         // A `#[path]` file and a `mod.rs` own their directory; any other
         // module file keeps its children in a directory named after it.
@@ -2690,6 +2835,17 @@ impl ModuleWalk {
             }
         };
         let file = normalize_components(&file);
+        if self.open.contains(&file) {
+            let declaring = declaring.map_or_else(
+                || "the root file".to_owned(),
+                |declaring| declaring.display().to_string(),
+            );
+            return Err(Error::MergeGateRecipe(format!(
+                "{declaring} declares module `{name}` as {}, which is already open on \
+                 its module path: a `#[path]` cycle",
+                file.display()
+            )));
+        }
         let (syntax, references) = parse_integration_file(&file)?;
         let directory = file.parent().map(Path::to_path_buf).unwrap_or_default();
         let children = if owns_directory {
@@ -2697,40 +2853,129 @@ impl ModuleWalk {
         } else {
             directory.join(name)
         };
-        let tests = self.items(&syntax.items, &directory, &children)?;
-        self.files.push(ModuleFile {
-            path: file,
-            name: self.modules.join("::"),
-            tests: tests.clone(),
-            references,
-        });
-        Ok(tests)
+        self.open.insert(file.clone());
+        Ok((
+            WalkModule {
+                path_base: directory,
+                child_base: children,
+                tests: Vec::new(),
+                source: Some(file.clone()),
+                file: Some((file, references)),
+            },
+            syntax.items,
+        ))
+    }
+}
+
+/// [`ModuleWalk::items`]'s visitor: `tests` receives the root's tests.
+struct ModuleWalkVisitor<'w, 't> {
+    walk: &'w mut ModuleWalk,
+    tests: &'t mut Vec<String>,
+}
+
+impl arch_lint::walk::ModuleVisitor for ModuleWalkVisitor<'_, '_> {
+    type Ctx = WalkModule;
+    type Stop = Error;
+
+    fn module(
+        &mut self,
+        module: &syn::ItemMod,
+        inline: bool,
+        parent: &mut WalkModule,
+    ) -> ControlFlow<Error, arch_lint::walk::Entry<WalkModule>> {
+        let name = module.ident.to_string();
+        self.walk.modules.push(name.clone());
+        if inline {
+            let directory = parent.child_base.join(&name);
+            return ControlFlow::Continue(arch_lint::walk::Entry::Inline(WalkModule {
+                path_base: directory.clone(),
+                child_base: directory,
+                tests: Vec::new(),
+                file: None,
+                source: parent.source.clone(),
+            }));
+        }
+        match self.walk.file(
+            module,
+            &name,
+            parent.source.as_deref(),
+            &parent.path_base,
+            &parent.child_base,
+        ) {
+            Ok((child, items)) => ControlFlow::Continue(arch_lint::walk::Entry::File(child, items)),
+            Err(error) => ControlFlow::Break(error),
+        }
+    }
+
+    fn item(&mut self, item: syn::Item, module: &mut WalkModule) -> ControlFlow<Error> {
+        collect_test_names(
+            std::slice::from_ref(&item),
+            &mut self.walk.modules,
+            &mut module.tests,
+        );
+        ControlFlow::Continue(())
+    }
+
+    fn exit_module(
+        &mut self,
+        module: WalkModule,
+        parent: Option<&mut WalkModule>,
+    ) -> ControlFlow<Error> {
+        let Some(parent) = parent else {
+            *self.tests = module.tests;
+            return ControlFlow::Continue(());
+        };
+        if let Some((path, references)) = module.file {
+            self.walk.open.remove(&path);
+            self.walk.files.push(ModuleFile {
+                path,
+                name: self.walk.modules.join("::"),
+                tests: module.tests.clone(),
+                references,
+            });
+        }
+        self.walk.modules.pop();
+        parent.tests.extend(module.tests);
+        ControlFlow::Continue(())
     }
 }
 
 /// The top-level modules of the binary rooted at `root` that hold a test, each
 /// with its tests.
 #[ix_trace_rs::string_edge]
+#[implements("FR-356-AC-10")]
 fn modules_in_root(
     workspace_root: &Path,
     package: &str,
     target: &str,
     root: &str,
 ) -> Result<Vec<(String, Vec<String>)>> {
-    let modules = integration_module_files(workspace_root, root)?
+    let root_walk = root_walk(workspace_root, root)?;
+    let mut modules = root_walk
+        .files
         .iter()
         .filter(|module| !module.name.contains("::") && !module.tests.is_empty())
         .map(|module| (module.name.clone(), module.tests.clone()))
         .collect::<Vec<_>>();
+    let root_tests = root_walk
+        .tests
+        .iter()
+        .filter(|test| !test.contains("::"))
+        .cloned()
+        .collect::<Vec<_>>();
+    if !root_tests.is_empty() {
+        modules.push((String::new(), root_tests));
+    }
     if modules.is_empty() {
         return Err(Error::MergeGateRecipe(format!(
-            "no named integration modules found in {} ({package} --test {target})",
+            "no selectable integration tests found in {} ({package} --test {target})",
             workspace_root.join(root).display()
         )));
     }
     Ok(modules)
 }
 
+#[implements("FR-356-AC-10")]
 fn add_target_modules(
     workspace_root: &Path,
     recipe: &mut Recipe,
@@ -2738,7 +2983,12 @@ fn add_target_modules(
     target: &str,
     root: &str,
 ) -> Result<()> {
-    for (module, _) in modules_in_root(workspace_root, package, target, root)? {
+    let modules = modules_in_root(workspace_root, package, target, root)?;
+    if modules.iter().any(|(module, _)| module.is_empty()) {
+        add_unfiltered_target(recipe, package, target);
+        return Ok(());
+    }
+    for (module, _) in modules {
         add_integration_target(recipe, package, target, module);
     }
     Ok(())
@@ -3026,6 +3276,11 @@ fn apply_crate_fallback(path: &str, workspace_root: &Path, recipe: &mut Recipe) 
             .insert(format!("no crate-level rule for {path}"));
         return Ok(());
     };
+    if path == "fsl-replay/src/lib.rs" {
+        if let Some(rule) = matching_rule(path) {
+            apply_it_filters(workspace_root, rule.it_filters, Some(path), recipe)?;
+        }
+    }
     if matches!(path, "src/lib.rs" | "src/main.rs" | "src/mod.rs") {
         add_named_library_modules(workspace_root, recipe, package)?;
         return Ok(());
@@ -3128,6 +3383,37 @@ fn add_library(recipe: &mut Recipe, package: &str, filter: String, no_match_is_n
     );
 }
 
+fn add_library_exact(
+    workspace_root: &Path,
+    recipe: &mut Recipe,
+    package: &str,
+    filter: &str,
+) -> Result<()> {
+    let root = library_root(package);
+    let root = root.to_string_lossy();
+    let walk = root_walk(workspace_root, &root)?;
+    if !walk.tests.iter().any(|test| test == filter) {
+        return Err(Error::MergeGateRecipe(format!(
+            "test filter {filter:?} matches no test in {package} library; refusing to print a recipe that would run nothing"
+        )));
+    }
+    add_target_filter(
+        recipe,
+        TestSelector {
+            package: package.to_owned(),
+            target: TestTarget::Library,
+            filter: Some(filter.to_owned()),
+            exact: true,
+            skip: Vec::new(),
+            timed: false,
+            threads: Some(4),
+            no_match_is_note: false,
+            features: Vec::new(),
+        },
+    );
+    Ok(())
+}
+
 fn add_package_replay_controls(recipe: &mut Recipe) {
     add_target_filter(
         recipe,
@@ -3211,7 +3497,64 @@ fn add_integration(
     Ok(())
 }
 
+fn add_exact_integration(
+    workspace_root: &Path,
+    recipe: &mut Recipe,
+    package: &str,
+    filter: &str,
+) -> Result<()> {
+    let targets = integration_targets_for_exact_filter(workspace_root, package, filter)?;
+    for target in targets {
+        add_target_filter(
+            recipe,
+            TestSelector {
+                package: package.to_owned(),
+                target: TestTarget::Integration(target),
+                filter: Some(filter.to_owned()),
+                exact: true,
+                skip: Vec::new(),
+                timed: false,
+                threads: Some(4),
+                no_match_is_note: false,
+                features: Vec::new(),
+            },
+        );
+    }
+    Ok(())
+}
+
+#[implements("FR-356-AC-10")]
 fn integration_targets_for_filter(
+    workspace_root: &Path,
+    package: &str,
+    filter: &str,
+) -> Result<Vec<String>> {
+    let mut targets = BTreeSet::new();
+    for (target, root) in integration_roots(package) {
+        if !workspace_root.join(&root).is_file() {
+            continue;
+        }
+        let root_tests_match = root_walk(workspace_root, &root)?
+            .tests
+            .iter()
+            .any(|test| !test.contains("::") && test.contains(filter));
+        if root_tests_match
+            || modules_in_root(workspace_root, package, &target, &root)?
+                .into_iter()
+                .any(|(_, tests)| tests.iter().any(|test| test.contains(filter)))
+        {
+            targets.insert(target);
+        }
+    }
+    if targets.is_empty() {
+        return Err(Error::MergeGateRecipe(format!(
+            "test filter {filter:?} matches no test in any {package} integration target; refusing to print a recipe that would run nothing"
+        )));
+    }
+    Ok(targets.into_iter().collect())
+}
+
+fn integration_targets_for_exact_filter(
     workspace_root: &Path,
     package: &str,
     filter: &str,
@@ -3223,14 +3566,14 @@ fn integration_targets_for_filter(
         }
         if modules_in_root(workspace_root, package, &target, &root)?
             .into_iter()
-            .any(|(_, tests)| tests.iter().any(|test| test.contains(filter)))
+            .any(|(_, tests)| tests.iter().any(|test| test == filter))
         {
             targets.insert(target);
         }
     }
     if targets.is_empty() {
         return Err(Error::MergeGateRecipe(format!(
-            "test filter {filter:?} matches no test in any {package} integration target; refusing to print a recipe that would run nothing"
+            "exact test filter {filter:?} matches no test in any {package} integration target; refusing to print a recipe that would run nothing"
         )));
     }
     Ok(targets.into_iter().collect())
@@ -3766,33 +4109,45 @@ fn module_name_filter(relative: &str, path: &str) -> Result<String> {
     Ok(format!("{}::", modules.join("::")))
 }
 
-#[ix_trace_rs::string_edge]
+/// Append the path below `modules` of every `#[test]` function in `items`
+/// and their inline modules to `names`.
+#[implements("FR-356-AC-10")]
 fn collect_test_names(items: &[syn::Item], modules: &mut Vec<String>, names: &mut Vec<String>) {
-    for item in items {
-        match item {
-            syn::Item::Fn(function)
+    struct Tests<'m, 'n> {
+        modules: &'m mut Vec<String>,
+        names: &'n mut Vec<String>,
+    }
+    impl<'a> arch_lint::walk::ModuleItems<'a> for Tests<'_, '_> {
+        #[ix_trace_rs::string_edge]
+        fn item(&mut self, item: &'a syn::Item) {
+            if let syn::Item::Fn(function) = item {
                 if function.attrs.iter().any(|attribute| {
                     attribute
                         .path()
                         .segments
                         .last()
                         .is_some_and(|segment| segment.ident == "test")
-                }) =>
-            {
-                let mut path = modules.clone();
-                path.push(function.sig.ident.to_string());
-                names.push(path.join("::"));
-            }
-            syn::Item::Mod(module) => {
-                if let Some((_, nested)) = &module.content {
-                    modules.push(module.ident.to_string());
-                    collect_test_names(nested, modules, names);
-                    modules.pop();
+                }) {
+                    let mut path = self.modules.clone();
+                    path.push(function.sig.ident.to_string());
+                    self.names.push(path.join("::"));
                 }
             }
-            _ => {}
+        }
+
+        fn module(&mut self, module: &'a syn::ItemMod) -> bool {
+            if module.content.is_none() {
+                return false;
+            }
+            self.modules.push(module.ident.to_string());
+            true
+        }
+
+        fn exit_module(&mut self, _: &'a syn::ItemMod) {
+            self.modules.pop();
         }
     }
+    arch_lint::walk::module_items(items, &mut Tests { modules, names });
 }
 
 #[implements("NFR-142-AC-9")]
@@ -4575,6 +4930,68 @@ mod tests {
         );
         assert_selects_owner(&recipe, "fsl-analyze", "analyze_composition_cli");
         assert_selects_owner(&recipe, "filament-spec-language", "bare_package");
+    }
+
+    #[test]
+    fn churn_regression_paths_select_their_exact_tagged_guards() {
+        assert!(
+            integration_targets_for_filter(
+                workspace_root(),
+                "fsl-analyze",
+                "echo_cycle_keys_preserve_read_delivery_labels",
+            )
+            .is_ok(),
+            "non-exact integration filters retain substring matching"
+        );
+        assert!(
+            integration_targets_for_exact_filter(
+                workspace_root(),
+                "fsl-analyze",
+                "echo_cycle_keys_preserve_read_delivery_labels",
+            )
+            .is_err(),
+            "an exact integration filter must reject a substring-only match"
+        );
+        let replay = plan(workspace_root(), &["fsl-replay/src/lib.rs"]);
+        assert!(replay.selectors.iter().any(|selector| {
+            selector.package == "xtask"
+                && selector.target == TestTarget::Library
+                && selector.filter.as_deref()
+                    == Some("canonical_types::tests::replay_origin_reexport_names_exact_owner_path")
+                && selector.exact
+        }));
+        assert!(
+            integration_runs(&replay, "fsl-command").contains(&pair("it", "dependency_handoff"))
+        );
+
+        let exact = plan(workspace_root(), &["fsl-analyze/src/analyze/exact.rs"]);
+        assert!(exact.selectors.iter().any(|selector| {
+            selector.package == "fsl-probability-check"
+                && selector.target == TestTarget::Integration("it".to_owned())
+                && selector.filter.as_deref()
+                    == Some("certificate_kinds::value_bounds_certificates_are_accepted")
+                && selector.exact
+        }));
+
+        let model = plan(workspace_root(), &["fsl-eval/src/simulation/model.rs"]);
+        assert!(model.selectors.iter().any(|selector| {
+            selector.package == "fsl-analyze"
+                && selector.target == TestTarget::Integration("it_model_check".to_owned())
+                && selector.filter.as_deref()
+                    == Some("protocol_bounded_lasso::echo_cycle_keys_preserve_read_delivery_labels_and_pair_unread_steps")
+                && selector.exact
+        }));
+        for filter in [
+            "protocol_bounded_lasso",
+            "race_freedom",
+            "native_correlation",
+        ] {
+            assert!(model
+                .selectors
+                .iter()
+                .any(|selector| selector.package == "fsl-analyze"
+                    && selector.filter.as_deref() == Some(filter)));
+        }
     }
 
     /// The `(target, filter)` pairs a recipe runs for `package`'s integration
@@ -5424,8 +5841,8 @@ mod tests {
             .chain(TIMED_CONSUMER);
         let filters = tables
             .filter_map(|it_filter| match it_filter.rule {
-                ItRule::Fixed(filter) => Some((it_filter.package, filter)),
-                ItRule::ChangedModule | ItRule::AllModules(_) => None,
+                ItRule::Fixed(filter) | ItRule::Exact(filter) => Some((it_filter.package, filter)),
+                ItRule::LibraryExact(_) | ItRule::ChangedModule | ItRule::AllModules(_) => None,
             })
             .collect::<BTreeSet<_>>();
         assert!(!filters.is_empty());
@@ -5477,6 +5894,12 @@ mod tests {
                 && item.filter.as_deref()
                     == Some("tc_736_a_100000_term_source_and_list_replay_to_the_proving_verdict")
                 && item.timed));
+        assert!(recipe.selectors.iter().any(|item| {
+            item.package == "fsl-package"
+                && item.filter.as_deref() == Some(LARGE_FAMILIES_FILTER)
+                && item.exact
+                && item.timed
+        }));
         assert!(recipe
             .selectors
             .iter()
@@ -6150,9 +6573,15 @@ mod tests {
                 && matches!(&selector.target, TestTarget::Integration(_))
         }) {
             let command = selector.command(false);
+            let expected = match &selector.target {
+                TestTarget::Integration(target) if target == "it_model_dispatch" => {
+                    "test-support,allocation-counter-tests"
+                }
+                _ => "test-support",
+            };
             let features = command
                 .windows(2)
-                .any(|pair| pair[0] == "--features" && pair[1] == "test-support");
+                .any(|pair| pair[0] == "--features" && pair[1] == expected);
             assert!(features, "{}", command.join(" "));
         }
 
@@ -6161,6 +6590,27 @@ mod tests {
             selector.package != "fsl-semantics"
                 || matches!(&selector.target, TestTarget::Integration(_))
                 || !selector.command(false).contains(&"--features".to_owned())
+        }));
+    }
+
+    #[test]
+    #[trace("FR-356-AC-10")]
+    fn semantics_model_dispatch_root_tests_are_selected_without_named_modules() {
+        let root = "fsl-semantics/tests/it/model_dispatch.rs";
+        let modules = modules_in_root(workspace_root(), "fsl-semantics", "it_model_dispatch", root)
+            .expect("root-level integration tests are a selectable scope");
+        assert!(modules.iter().any(|(module, tests)| {
+            module.is_empty()
+                && tests.iter().any(|test| {
+                    test == "d01_a_closed_diamond_links_every_subtype_to_its_unique_undominated_candidate"
+                })
+        }));
+
+        let recipe = plan(workspace_root(), &[root]);
+        assert!(recipe.selectors.iter().any(|selector| {
+            selector.package == "fsl-semantics"
+                && selector.target == TestTarget::Integration("it_model_dispatch".to_owned())
+                && selector.filter.is_none()
         }));
     }
 
@@ -6657,6 +7107,141 @@ mod tests {
                 .and_then(toml::Value::as_str)
                 == Some("run --locked -p xtask --"),
             "a fresh checkout must expose `cargo xtask`"
+        );
+    }
+
+    /// FR-356-AC-10: an `include!` inside 100,000 nested groups, lexed by
+    /// proc-macro2, is found on a 512 KiB stack.
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn an_include_under_100000_groups_is_found_on_a_small_stack() {
+        let includes = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let source = format!(
+                    "{}include!(\"x.rs\"){}",
+                    "(".repeat(100_000),
+                    ")".repeat(100_000)
+                );
+                let stream: proc_macro2::TokenStream = source.parse().expect("the groups lex");
+                let mut references = References::default();
+                collect_references(stream, &mut references);
+                references
+                    .includes
+                    .into_iter()
+                    .map(|include| include.path)
+                    .collect::<Vec<_>>()
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(includes, ["x.rs"]);
+    }
+
+    /// FR-356-AC-10: 2,000 nested inline modules whose innermost declares a
+    /// `#[path]` file that starts a chain of `mod a;` files, 2,000 files in
+    /// all, are walked on a 512 KiB stack: every file is recorded, children
+    /// before parents. With the chain's last file missing, the walk fails
+    /// at the file its last module declares.
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn a_2000_file_module_chain_walks_on_a_small_stack() {
+        const FILES: usize = 2_000;
+        let temp = tempfile::tempdir().expect("a temporary directory");
+        let base = temp.path().to_path_buf();
+        fs::write(base.join("root.rs"), "mod a;\n").expect("write the root file");
+        let mut directory = base.clone();
+        for index in 1..FILES {
+            let body = if index + 1 < FILES {
+                "mod a;\n"
+            } else {
+                "#[test]\nfn innermost() {}\n"
+            };
+            fs::write(directory.join("a.rs"), body).expect("write a chain file");
+            directory.push("a");
+            fs::create_dir_all(&directory).expect("create a chain directory");
+        }
+        let walk_from = move |base: PathBuf| {
+            std::thread::Builder::new()
+                .stack_size(512 * 1024)
+                .spawn(move || {
+                    let root: syn::ItemMod = syn::parse_str(&format!(
+                        "#[path = {:?}] mod a;",
+                        base.join("root.rs").display().to_string()
+                    ))
+                    .expect("the root declaration parses");
+                    let mut items = vec![syn::Item::Mod(root)];
+                    for _ in 0..FILES {
+                        let mut module: syn::ItemMod = syn::parse_quote!(
+                            mod m {}
+                        );
+                        module.content = Some((syn::token::Brace::default(), items));
+                        items = vec![syn::Item::Mod(module)];
+                    }
+                    let mut walk = ModuleWalk::default();
+                    walk.items(items, &base, &base)
+                        .map(|tests| {
+                            let depths: Vec<usize> = walk
+                                .files
+                                .iter()
+                                .map(|file| file.path.components().count())
+                                .collect();
+                            let chain = &depths[..depths.len().saturating_sub(1)];
+                            (
+                                walk.files.len(),
+                                chain.windows(2).all(|pair| pair[0] > pair[1]),
+                                walk.files
+                                    .last()
+                                    .is_some_and(|file| file.path.ends_with("root.rs")),
+                                tests.len(),
+                            )
+                        })
+                        .map_err(|error| error.to_string())
+                })
+                .expect("spawn the small-stack thread")
+                .join()
+                .expect("the small-stack thread finishes")
+        };
+        assert_eq!(walk_from(base.clone()), Ok((FILES, true, true, 1)));
+        let last = directory
+            .parent()
+            .expect("the last file's directory")
+            .join("a.rs");
+        fs::write(&last, "mod a;\n").expect("declare a missing module");
+        let error = walk_from(base).expect_err("the missing file fails the walk");
+        assert!(
+            error.starts_with("merge-gate-recipe: cannot read integration test file ")
+                && error.contains(&directory.join("a").join("mod.rs").display().to_string()),
+            "{error}"
+        );
+    }
+
+    /// A `#[path]` cycle across two files is refused, naming the file whose
+    /// declaration closes it, instead of being walked without end.
+    #[test]
+    #[trace("TC-3247", "FR-356-AC-10")]
+    fn a_two_file_path_cycle_is_refused_at_the_declaration_that_closes_it() {
+        let temp = tempfile::tempdir().expect("a temporary directory");
+        let base = temp.path().to_path_buf();
+        fs::write(base.join("a.rs"), "#[path = \"b.rs\"]\nmod b;\n").expect("write a.rs");
+        fs::write(base.join("b.rs"), "#[path = \"a.rs\"]\nmod a;\n").expect("write b.rs");
+        let root: syn::ItemMod = syn::parse_str(&format!(
+            "#[path = {:?}] mod a;",
+            base.join("a.rs").display().to_string()
+        ))
+        .expect("the root declaration parses");
+        let error = ModuleWalk::default()
+            .items(vec![syn::Item::Mod(root)], &base, &base)
+            .expect_err("the cycle is refused")
+            .to_string();
+        assert_eq!(
+            error,
+            format!(
+                "merge-gate-recipe: {} declares module `a` as {}, which is already open on \
+                 its module path: a `#[path]` cycle",
+                base.join("b.rs").display(),
+                base.join("a.rs").display()
+            )
         );
     }
 }

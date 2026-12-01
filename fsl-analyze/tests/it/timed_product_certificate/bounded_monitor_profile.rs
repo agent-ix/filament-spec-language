@@ -3,8 +3,8 @@
 
 use super::*;
 use fsl_analyze::exact_probabilistic::{
-    build_product, settle_product_refusal, DeadlineKind, DeadlinePhase, MonitorState,
-    ProductRefusal,
+    build_product, decide_bounded_event, DeadlineKind, DeadlinePhase, FhResult, MonitorState,
+    ProbBuild,
 };
 
 /// FR-204-AC-14: a false initial observation refutes bounded Always with an
@@ -39,7 +39,11 @@ fn an_initial_always_violation_has_an_empty_replayed_witness() {
     assert_eq!(&evidence.initial_key, expected_initial_key, "{evidence:#?}");
     assert_eq!(evidence.paths.len(), 1, "{evidence:#?}");
     assert!(evidence.paths[0].steps.is_empty(), "{evidence:#?}");
-    assert_eq!(reproduced.mass(), &ratio(1, 1), "{evidence:#?}");
+    assert_eq!(
+        reproduced.mass().expect("replayed path-set mass"),
+        &ratio(1, 1),
+        "{evidence:#?}"
+    );
 }
 
 #[trace("FR-186-AC-7")]
@@ -104,9 +108,15 @@ fn repro_a_drawn_delay_decides_a_refuted_event() {
     assert!(is_refuted(&record), "{record:#?}");
 }
 
+/// Hand value (FSpec FR-416 "Pointwise meaning", FR-204 R1-R3; QSL-3324 B1,
+/// re-derived, not product output): the invariant always applies, so no
+/// behaviour ends; `step` is drawn at 1 ms after each reset, so the positions
+/// are 0 at 0 ms (`late` false) and one `step` at each of 1, 2, 3, … ms
+/// (`late` true). At position 0 `always[0, 0]` reads position 0 and fails; at
+/// the step at 1 ms (in `[0, 1]`) it reads that step alone and holds. Value 1
+/// on the only behaviour.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: a window form that is not a deadline event reads the window monitor; incomplete until it is built"]
 fn nested_punctual_always_consumes_the_initial_position() {
     let claims = "\
         probabilistic InitialNested using ev on M over (c: M::Call) under every scheduler on origin { probability >= 0.99 [ eventually[0 ms, 1 ms] always[0 ms, 0 ms] holds(c.late) ] }\n";
@@ -126,9 +136,14 @@ fn nested_punctual_always_consumes_the_initial_position() {
     assert!(accepted(&world, "InitialNested", &document(&record)));
 }
 
+/// Hand value (FR-416, FR-204 R1-R3; B1 re-derivation): `first` and `second`
+/// fire at 0 ms, then phase 2 has no step and the invariant `x <= 0 ms`, a
+/// time-lock at 0 ms whose stutters are its one last position (FR-416
+/// "Time-locks"). Positions: 0 (`late` false), `first` (true), `second`
+/// (false), all at 0 ms. Every `i` in `[0, 1]` has `second` at or after it
+/// at 0 ms, so `always[0, 0] late` fails at each: value 0.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: a window form that is not a deadline event reads the window monitor; incomplete until it is built"]
 fn nested_punctual_always_rejects_a_true_hop_before_a_false_same_time_hop() {
     let claims = "\
         probabilistic HopNested using ev on M over (c: M::Call) under every scheduler on origin { probability <= 0.01 [ eventually[0 ms, 1 ms] always[0 ms, 0 ms] holds(c.late) ] }\n";
@@ -355,9 +370,13 @@ fn bounded_always_does_not_accept_its_true_initial_observation() {
     assert_eq!(proved_value(&record), ratio(0, 1), "{record:#?}");
 }
 
+/// Hand value (FR-416, FR-204 R1-R3; B1 re-derivation): `rise` and `fall`
+/// fire at 0 ms; phase 2 has no step and a bounded delay, a time-lock with no
+/// later position. Positions: 0 (false), `rise` (true), `fall` (false), all
+/// at 0 ms, and `fall` follows every one of them at 0 ms, so
+/// `always[0, 0] late` fails at each: value 0, and `>= 0.99` is refuted.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: a window form that is not a deadline event reads the window monitor; incomplete until it is built"]
 fn nested_always_does_not_use_a_transient_true_atom_as_its_witness() {
     let claims = "\
         probabilistic NestedAfterChange using ev on M over (c: M::Call) under every scheduler on origin { probability <= 0.01 [ eventually[0 ms, 4 ms] always[0 ms, 0 ms] holds(c.late) ] }\n\
@@ -389,12 +408,24 @@ fn nested_always_does_not_use_a_transient_true_atom_as_its_witness() {
     assert!(is_refuted(&refuted), "{refuted:#?}");
 }
 
+/// Hand values (FR-416, FR-204 R1-R3; B1 re-derivation). `late` is true
+/// initially; `rise` fires at 1 ms and `fall` right after it at 1 ms; phase 2
+/// has no step and a bounded delay, a time-lock at 1 ms with no later
+/// position (FR-416 "Time-locks", "How claims read a time-lock"). Positions:
+/// 0 at 0 ms (true), `rise` at 1 ms (true), `fall` at 1 ms (false).
+/// - `always[0, 0] always[1, 1] late` reads position 0 only, whose targets at
+///   1 ms include `fall`: value 0. This is the same-time check the test is
+///   named for.
+/// - `eventually[0, 4] always[1, 1] late`: at `rise` (1 ms, in `[0, 4]`) no
+///   position is at 2 ms, so the inner `always` holds vacuously: value 1.
+///   QSL-3324 B1 disagrees here with the value 0 this test asserted before:
+///   that value does not read the vacuous later positions.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: a window form that is not a deadline event reads the window monitor; incomplete until it is built"]
 fn nested_positive_offset_always_checks_all_same_time_target_observations() {
     let claims = "\
-        probabilistic NestedPositiveOffset using ev on M over (c: M::Call) under every scheduler on origin { probability <= 0.01 [ eventually[0 ms, 4 ms] always[1 ms, 1 ms] holds(c.late) ] }\n";
+        probabilistic NestedPositiveOffset using ev on M over (c: M::Call) under every scheduler on origin { probability <= 0.01 [ always[0 ms, 0 ms] always[1 ms, 1 ms] holds(c.late) ] }\n\
+        probabilistic NestedVacuousLater using ev on M over (c: M::Call) under every scheduler on origin { probability >= 0.99 [ eventually[0 ms, 4 ms] always[1 ms, 1 ms] holds(c.late) ] }\n";
     let package_document = timed_world::document(
         &["x"],
         &[
@@ -420,17 +451,27 @@ fn nested_positive_offset_always_checks_all_same_time_target_observations() {
         &body,
         &json!({ "late": { "boolean": true } }),
     );
-    let record = settle(&world, "NestedPositiveOffset");
-    assert_eq!(proved_value(&record), ratio(0, 1), "{record:#?}");
-    assert!(accepted(&world, "NestedPositiveOffset", &document(&record)));
+    for (claim, value) in [
+        ("NestedPositiveOffset", ratio(0, 1)),
+        ("NestedVacuousLater", ratio(1, 1)),
+    ] {
+        let record = settle(&world, claim);
+        assert_eq!(proved_value(&record), value, "{claim}: {record:#?}");
+        assert!(accepted(&world, claim, &document(&record)), "{claim}");
+    }
 }
 
 /// A dual nested window needs one true observation at each target time: a
 /// later false hop at that time does not retract it, and every target time of
 /// the outer window is checked.
+///
+/// Hand values (FR-416, FR-204 R1-R3; B1 re-derivation): positions 0 at 0 ms
+/// (false), `rise` at 1 ms (true), `fall` at 1 ms (false), then a time-lock
+/// with no later position. `FirstTarget`: only position 0 is at 0 ms, and
+/// `rise` is at 1 ms with `late`: value 1. `SecondTarget`: `rise` is in
+/// `[0, 1]` and no position is at 2 ms: value 0.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: a window form that is not a deadline event reads the window monitor; incomplete until it is built"]
 fn nested_eventually_inside_always_checks_every_target_time() {
     let claims = "\
         probabilistic FirstTarget using ev on M over (c: M::Call) under every scheduler on origin { probability >= 0.99 [ always[0 ms, 0 ms] eventually[1 ms, 1 ms] holds(c.late) ] }\n\
@@ -445,9 +486,13 @@ fn nested_eventually_inside_always_checks_every_target_time() {
 
 /// At zero offset the last position at a timestamp can witness only itself,
 /// so an earlier true hop does not satisfy a dual nested window.
+///
+/// Hand value (FR-416, FR-204 R1-R3; B1 re-derivation): positions 0, `rise`
+/// (true) and `fall` (false), all at 0 ms, then a time-lock whose stutters
+/// are `fall` itself. At `fall` the only position at or after it at 0 ms is
+/// `fall`: value 0.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: a window form that is not a deadline event reads the window monitor; incomplete until it is built"]
 fn nested_zero_offset_eventually_is_decided_by_the_last_same_time_hop() {
     let claims = "\
         probabilistic LastHop using ev on M over (c: M::Call) under every scheduler on origin { probability <= 0.01 [ always[0 ms, 0 ms] eventually[0 ms, 0 ms] holds(c.late) ] }\n";
@@ -487,7 +532,7 @@ fn rise_and_fall(rise_ms: u64, fall_ms: u64, invariants: &str, claims: &str) -> 
 
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: a window form that is not a deadline event reads the window monitor; incomplete until it is built"]
+#[ignore = "QSL-3608 Block C: an until window over two given (drawn) delays settles Incomplete(RouteUnavailableRegionMdp); un-ignore as part of QSL-3608 acceptance"]
 fn until_preserves_a_false_left_observation_before_same_time_right_target() {
     let claims = "\
         probabilistic OrderedUntil using ev on M over (c: M::Call) under every scheduler on origin { probability <= 0.01 [ holds(c.late) until[1 ms, 4 ms] holds(c.inflight) ] }\n";
@@ -659,7 +704,7 @@ fn assert_window_refutations(world: &World) {
 /// without a position there.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: a window form that is not a deadline event reads the window monitor; incomplete until it is built"]
+#[ignore = "QSL-3495 6.4: windows under a workload scheduler are not built (region_built)"]
 fn a_free_delay_instant_is_not_a_predicate_position() {
     for scheduler in ["under every scheduler", "under One"] {
         let world = empty_window_world(scheduler, " and self.x >= 3 ms", "");
@@ -668,11 +713,122 @@ fn a_free_delay_instant_is_not_a_predicate_position() {
     }
 }
 
+/// The free-delay half of the test above under every scheduler, which the
+/// window monitor builds; the workload half waits on QSL-3495 6.4.
+#[trace("FR-204-AC-21")]
+#[test]
+fn a_free_delay_instant_is_not_a_predicate_position_under_every_scheduler() {
+    let world = empty_window_world("under every scheduler", " and self.x >= 3 ms", "");
+    assert_window_proofs(&world);
+    assert_window_refutations(&world);
+}
+
+/// Raises the `Phase` bound of a wire document to `max`.
+fn widen_phase(value: &mut Value, max: &str) {
+    match value {
+        Value::Object(map) => {
+            if map.get("keyword") == Some(&json!("max")) {
+                if let Some(operand) = map.get_mut("operands").and_then(|o| o.get_mut("value")) {
+                    *operand = json!(max);
+                }
+            }
+            for member in map.values_mut() {
+                widen_phase(member, max);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| widen_phase(item, max)),
+        _ => {}
+    }
+}
+
+/// `count` clocks reset one after another by `count` steps, each held to 1 ms
+/// by an invariant, under the nested window claim `Win`
+/// (`probability <= 0.5`, value 0 as `late` never rises). After the last
+/// step the clocks hold `count` distinct fractional parts.
+fn clock_chain(count: usize) -> World {
+    let names: Vec<String> = (0..count).map(|index| format!("c{index}")).collect();
+    let clocks: Vec<&str> = names.iter().map(String::as_str).collect();
+    let members: Vec<Vec<&str>> = clocks.iter().map(|clock| vec!["phase", *clock]).collect();
+    let operations: Vec<(String, &[&str])> = members
+        .iter()
+        .enumerate()
+        .map(|(index, members)| (format!("s{index}"), members.as_slice()))
+        .collect();
+    let operations: Vec<(&str, &[&str])> = operations
+        .iter()
+        .map(|(name, members)| (name.as_str(), *members))
+        .collect();
+    let mut document: Value =
+        serde_json::from_slice(&timed_world::document(&clocks, &operations)).expect("a document");
+    widen_phase(&mut document, "12");
+    let mut body = String::from(timed_world::DENSE);
+    for (index, clock) in clocks.iter().enumerate() {
+        body.push_str(&format!(
+            "pre P{index} using v on M::Call::s{index} {{ self.phase = {index} }}\n\
+             post Q{index} using v on M::Call::s{index} {{ self.phase = {} and self.{clock} = 0 ms }}\n",
+            index + 1,
+        ));
+    }
+    let bounds: Vec<String> = clocks
+        .iter()
+        .map(|clock| format!("self.{clock} <= 1 ms"))
+        .collect();
+    body.push_str(&format!(
+        "time invariant Cap when {{ true }} {{ {} }}\n\
+         probabilistic Win using ev on M over (c: M::Call) under every scheduler on origin \
+         {{ probability <= 0.5 [ eventually[0 ms, 1 ms] always[0 ms, 1 ms] holds(c.late) ] }}\n",
+        bounds.join(" and "),
+    ));
+    timed_world::world(
+        &serde_json::to_vec(&document).expect("a document"),
+        super::PROFILES,
+        &body,
+    )
+}
+
+/// `Win` of [`clock_chain`] over `count` clocks with `exact_prob.max_clocks`
+/// raised to 40.
+fn settle_chain(count: usize) -> AnalyzeRecord {
+    let world = clock_chain(count);
+    let mut item = request(&world, "Win");
+    item.limits.max_clocks = 40;
+    let engines = Engines::fsl().expect("the linked engines are admitted");
+    analyze_items(
+        &engines,
+        vec![exact_probabilistic_item(RequestIndex::new(0), item)],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0)
+}
+
+/// FR-922-AC-10: the checker's window walk holds `WINDOW_CLOCKS` = 10 live
+/// clocks and refuses a state with more distinct fractions, so with
+/// `exact_prob.max_clocks` raised past it a window claim the producer builds
+/// over ten clocks, each reset at a time of its own (ten fractions and the
+/// claim's obligation), settles without a verdict; over nine clocks the same
+/// claim settles `proved`, value 0.
+#[trace("TC-2491", "FR-922-AC-10")]
+#[test]
+fn a_window_claim_over_more_clocks_than_the_walk_holds_settles_without_a_verdict() {
+    let few = settle_chain(9);
+    assert_eq!(proved_value(&few), ratio(0, 1), "{few:#?}");
+    let many = settle_chain(10);
+    let value = many.terminal().map(|terminal| terminal.value());
+    assert!(
+        !matches!(
+            value,
+            Some(TerminalValue::Proved { .. } | TerminalValue::Refuted)
+        ),
+        "no verdict above the walk's capacity: {value:?}"
+    );
+}
+
 /// A drawn delay of 3 ms passes the window in one race edge, under every
 /// scheduler and under a workload.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: a window form that is not a deadline event reads the window monitor; incomplete until it is built"]
+#[ignore = "QSL-3608 Block C: a window over a given (drawn) delay under every scheduler settles Incomplete(RouteUnavailableRegionMdp); under a workload this is QSL-3495 6.4"]
 fn a_drawn_delay_instant_is_not_a_predicate_position() {
     let delay = "delay M::Call::step ~ discrete { 3 ms: 1 };\n";
     for scheduler in ["under every scheduler", "under One"] {
@@ -689,6 +845,35 @@ fn a_region_delay_instant_is_not_a_predicate_position() {
     assert_window_refutations(&world);
 }
 
+/// The original free-delay characterization now has a checked exact ratio.
+#[trace("FR-204-AC-41", "FR-921-AC-24")]
+#[test]
+fn a_free_delay_weighted_long_run_fraction_has_a_replayed_exact_refutation() {
+    let claims = "\
+        probabilistic DelayLongRun using inf on M over (c: M::Call) under every scheduler on origin { long_run_fraction holds(c.phase = 0) weighted by delay <= rational(3, 5) }\n";
+    let package_document = timed_world::document(
+        &["x"],
+        &[("up", &["phase", "x"]), ("down", &["phase", "x"])],
+    );
+    let body = format!(
+        "{}\
+         pre Up using v on M::Call::up {{ self.phase = 0 and self.x > 1 ms }}\n\
+         post Upped using v on M::Call::up {{ self.phase = 1 and self.x = 0 ms }}\n\
+         pre Down using v on M::Call::down {{ self.phase = 1 and self.x >= 1 ms }}\n\
+         post Downed using v on M::Call::down {{ self.phase = 0 and self.x = 0 ms }}\n\
+         time invariant UpTime when {{ self.phase = 0 }} {{ self.x <= 3 ms }}\n\
+         time invariant DownTime when {{ self.phase = 1 }} {{ self.x <= 1 ms }}\n\
+         {claims}",
+        timed_world::DENSE,
+    );
+    let world = timed_world::world(&package_document, PROFILES, &body);
+    let record = settle(&world, "DelayLongRun");
+
+    assert!(is_refuted(&record), "{record:#?}");
+    assert!(record.region_cause.is_none());
+    assert_eq!(refuted_ratio_value(&record), ratio(3, 4));
+}
+
 /// QSL-3324: a strict guard `x > 2 ms` puts `step` at some `t` in (2, 3] ms,
 /// and nothing moves before it, so the positions are 0 (`late` false), `t`
 /// and the idle observations after `t` (`late` true). Only position 0 is
@@ -697,122 +882,75 @@ fn a_region_delay_instant_is_not_a_predicate_position() {
 /// holds(not c.late)` is 0 on every behaviour (FSpec FR-416 "Pointwise
 /// meaning"; FR-196: a delay is no predicate position).
 ///
-/// The grid walk reads the nested monitor at the 2 ms tick inside the delay,
-/// so it cannot give that value (on main before the guard it proved `>= 0.99`
-/// with value 1 and a certificate the checker accepted). Until the window
-/// monitor is built both sides leave the claim off the walk
-/// (`ClaimForm::NestedWindow`), and EN-5 settles it `incomplete` with no
-/// verdict. Interim: the window monitor (QSL-3820) removes the guard and
-/// changes this test to `Low` refuted and `High` proved with value 0.
-#[trace("FR-921-AC-5")]
+/// The region route reads it with the FR-196 window monitor, which reads
+/// positions only, so the grid tick at 2 ms inside the delay is no position:
+/// `>= 0.99` is refuted and `<= 0.01` proved with value 0, both certified.
+/// A certificate stating the value 1 (the reading of a position at the 2 ms
+/// instant) at every state is rejected by the checker's own window monitor.
+#[trace("FR-921-AC-5", "FR-204-AC-21")]
 #[trace("FSpec-FR-331-AC-74")]
 #[test]
-fn qsl_3324_interim_guard_holds_a_strict_nested_window_off_the_grid_walk() {
+fn a_strict_nested_window_reads_no_position_inside_a_delay() {
     let formula = "always[0 ms, 0 ms] eventually[2 ms, 2 ms] holds(not c.late)";
     let claims = claim_under("Low", "under every scheduler", ">= 0.99", formula)
         + &claim_under("High", "under every scheduler", "<= 0.01", formula);
     let world = one_step(" and self.x > 2 ms", "", &claims);
-    for claim in ["Low", "High"] {
-        let record = settle(&world, claim);
-        let checked = record
-            .terminal()
-            .and_then(|terminal| terminal.exact_certificate_document())
-            .map(|bytes| {
-                check(
-                    &world,
-                    claim,
-                    &serde_json::from_slice(bytes).expect("a JSON document"),
-                )
-            });
-        assert!(
-            matches!(
-                record.terminal().map(|terminal| terminal.value()),
-                Some(TerminalValue::Incomplete(
-                    IncompleteCause::RouteUnavailableRegionMdp
-                ))
-            ),
-            "{claim}: the true value is 0; checker on its certificate: {checked:?}; {record:#?}"
-        );
-        assert_eq!(
-            record.region_cause,
-            Some(fsl_eval::simulation::model::RegionCause::OtherFormula),
-            "{claim}"
-        );
-        assert!(record.exact_probabilistic.is_none(), "{claim}");
-        let route = world.checker().timed_certificate_route(
-            world
-                .package
-                .graph()
-                .probabilistic_model()
-                .claim(claim)
-                .expect("the claim checks"),
-            fsl_replay::ProbabilityDocumentLimits {
-                bytes: 1_000_000,
-                storage_bytes: 16_000_000,
-                states: 4096,
-                edges: 65_536,
-                scalar_bits: 128,
-                accounting: fsl_replay::AccountingLimits::default().0,
-            },
-            &Cancel::new(),
-        );
-        assert!(
-            matches!(route, Err(ProbabilityDocumentError::ObjectiveMismatch)),
-            "{claim}: {route:?}"
-        );
+    let low = settle(&world, "Low");
+    assert!(is_refuted(&low), "{low:#?}");
+    let high = settle(&world, "High");
+    assert_eq!(proved_value(&high), ratio(0, 1), "{high:#?}");
+    assert!(accepted(&world, "High", &document(&high)));
+    for record in [&low, &high] {
+        assert_eq!(record.region_cause, None, "{record:#?}");
     }
+    let mut forged = document(&high);
+    for row in forged["values"].as_array_mut().expect("certificate values") {
+        row["value"] = json!({ "numerator": "1", "denominator": "1" });
+    }
+    assert!(
+        !matches!(
+            check(&world, "High", &forged),
+            Ok(ExactProbabilityCertificateCheck::Accepted(_))
+        ),
+        "a strict nested window's stated value 1 is not accepted"
+    );
 }
 
-/// The public builder reads no admission table, so it refuses the nested
-/// window itself, strict or closed: a grid product of the claim above would
-/// give its caller the value 1 for a true value of 0 (QSL-3820 builds it).
+/// FR-922-AC-9: the public builder reads no admission table and builds the
+/// nested window above with FR-196's window monitor, strict or closed. By
+/// hand (FSpec FR-416): `step` runs after 2 ms (anywhere in (2, 3] ms under
+/// the strict guard, at exactly 3 ms under the closed one), so position 0 is
+/// the only position at 0 ms and none is at 2 ms; the minimum is 0, never the
+/// 1 a reading at the 2 ms instant inside the delay would give.
 #[trace("TC-2491", "FR-922-AC-9")]
 #[test]
-fn the_public_builder_refuses_a_nested_window() {
+fn the_public_builder_gives_a_nested_window_its_pointwise_value() {
     let formula = "always[0 ms, 0 ms] eventually[2 ms, 2 ms] holds(not c.late)";
     let claims = claim_under("Low", "under every scheduler", ">= 0.99", formula);
     for guard in [" and self.x > 2 ms", " and self.x >= 3 ms"] {
         let world = one_step(guard, "", &claims);
         let built = build_product(request(&world, "Low"), &Cancel::new());
-        let Err(refusal @ ProductRefusal::NestedWindowNotBuilt) = built else {
+        let Ok(ProbBuild::Built(product)) = built else {
             panic!("{guard}: {built:?}");
         };
-        let meter = filament_exact::ScalarLimits {
-            integer_bits: 64,
-            decimal_digits: 64,
-            scale_expansion: 64,
-            text_input_bytes: 64,
-            text_scalars: 64,
-            normalized_scalars: 64,
-            unit_edges: 64,
-            value_occurrences: 64,
-            work_units: 4_096,
-            result_units: 64,
-        };
-        let subject = fsl_replay::statistical::SubjectLimits {
-            expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 2 },
-            meter: &meter,
-        };
-        let settled = settle_product_refusal(refusal, subject).expect("the refusal settles");
-        assert_eq!(
-            settled.value(),
-            &TerminalValue::Incomplete(IncompleteCause::RouteUnavailableRegionMdp),
-            "{guard}"
+        let decided = decide_bounded_event(
+            &product,
+            &fsl_semantics::check::Bound::AtLeast(ratio(99, 100)),
+            &ExactProbLimits::default(),
+            &Cancel::new(),
         );
-        assert_eq!(
-            settled.region_cause(),
-            Some(fsl_eval::simulation::model::RegionCause::OtherFormula),
-            "{guard}"
-        );
+        let Ok(FhResult::Exact { values, .. }) = decided else {
+            panic!("{guard}: {decided:?}");
+        };
+        assert_eq!(values[product.initial[0].2.index()], ratio(0, 1), "{guard}");
     }
 }
 
-/// The certificate main emitted for the claim above before the guard, value 1
-/// for a true value of 0, which the checker then accepted. The checker's graph
-/// reads the nested monitor inside delays too, so only its route reading
-/// refuses it. The certificate states 1/1 at every state, the initial one
-/// included.
-#[trace("FR-921-AC-5")]
+/// The certificate main emitted for the claim above before the window
+/// monitor, value 1 for a true value of 0, which the checker then accepted:
+/// grid-walk keys with a nested deadline monitor. The checker reads the claim
+/// with its own window monitor on the region route and does not accept it.
+#[trace("FR-921-AC-5", "FR-204-AC-21")]
 #[test]
 fn the_checker_refuses_the_false_nested_window_certificate() {
     let formula = "always[0 ms, 0 ms] eventually[2 ms, 2 ms] holds(not c.late)";
@@ -828,22 +966,9 @@ fn the_checker_refuses_the_false_nested_window_certificate() {
         !values.is_empty() && values.iter().all(|entry| entry["value"] == one),
         "the false certificate states 1/1: {values:?}"
     );
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("Low")
-        .expect("the claim checks");
-    let route = world
-        .checker()
-        .timed_certificate_route(claim, limits(), &Cancel::new());
-    assert!(
-        matches!(route, Err(ProbabilityDocumentError::ObjectiveMismatch)),
-        "{route:?}"
-    );
     let checked = check(&world, "Low", &certificate);
     assert!(
-        matches!(checked, Err(ProbabilityDocumentError::ObjectiveMismatch)),
+        !matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
         "{checked:?}"
     );
 }
@@ -973,7 +1098,7 @@ fn a_workload_refutation_through_a_resolution_replays() {
 /// `b`.
 #[trace("FR-204-AC-5", "FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: a window form that is not a deadline event reads the window monitor; incomplete until it is built"]
+#[ignore = "QSL-3495 6.4: windows under a workload scheduler are not built (region_built)"]
 fn a_workload_refutes_a_window_through_the_step_inside_it() {
     let claims = claim_under(
         "Always",
@@ -1008,6 +1133,93 @@ fn a_workload_refutes_a_window_through_the_step_inside_it() {
             assert!(is_refuted(&record), "{claim} {delay}: {record:#?}");
         }
     }
+}
+
+// --- QSL-3324: the ticket's `Step` claims (FR-204-AC-21, A5 split) ----------
+//
+// Hand values (FR-204 "Worked example: pointwise values", `Step`; re-derived
+// for B1 from FR-204 R1-R3 and FSpec FR-416, not product output): `step` is
+// guarded by `phase = 0 and x >= 3 ms` under the invariant `x <= 3 ms`, so it
+// fires at exactly 3 ms, and its post-state is quiescent. The positions are 0
+// at 0 ms (`late` false), the `step` at 3 ms (`late` true) and stutters after
+// 3 ms (`late` true). No position is in `[1, 2]` ms and none is at 2 ms.
+
+/// `Step` with `claims` over every scheduler, `guard` and `delay` as
+/// [`one_step`] takes them.
+fn ticket_step(guard: &str, delay: &str, claims: &[(&str, &str, &str)]) -> World {
+    let claims = claims
+        .iter()
+        .map(|(name, bound, formula)| claim_under(name, "under every scheduler", bound, formula))
+        .collect::<String>();
+    one_step(guard, delay, &claims)
+}
+
+/// `eventually[1, 2] not late` has no position in its window (value 0) and
+/// `always[1, 2] late` holds vacuously (value 1). Both are single windows with
+/// a lower end above 0, which the window monitor serves once step 6's
+/// `SingleWindow` admits them (QSL-3495).
+#[trace("FR-204-AC-21")]
+#[test]
+fn a_delay_without_a_step_is_not_a_predicate_position() {
+    let world = ticket_step(
+        " and self.x >= 3 ms",
+        "",
+        &[
+            (
+                "Empty",
+                "<= 0.01",
+                "eventually[1 ms, 2 ms] holds(not c.late)",
+            ),
+            ("Vacuous", ">= 0.99", "always[1 ms, 2 ms] holds(c.late)"),
+        ],
+    );
+    for (claim, value) in [("Empty", ratio(0, 1)), ("Vacuous", ratio(1, 1))] {
+        let record = settle(&world, claim);
+        assert_eq!(proved_value(&record), value, "{claim}: {record:#?}");
+        assert!(accepted(&world, claim, &document(&record)), "{claim}");
+    }
+}
+
+/// `always[0, 0] eventually[2, 2] not late`: position 0 is the only position
+/// at 0 ms and no position is at 2 ms, so the inner `eventually` fails at
+/// position 0: value 0.
+#[trace("FR-204-AC-21")]
+#[test]
+fn a_nested_target_time_with_no_position_is_false() {
+    let world = ticket_step(
+        " and self.x >= 3 ms",
+        "",
+        &[(
+            "NoTarget",
+            "<= 0.01",
+            "always[0 ms, 0 ms] eventually[2 ms, 2 ms] holds(not c.late)",
+        )],
+    );
+    let record = settle(&world, "NoTarget");
+    assert_eq!(proved_value(&record), ratio(0, 1), "{record:#?}");
+    assert!(accepted(&world, "NoTarget", &document(&record)));
+}
+
+/// The drawn variant: `step` guarded by `phase = 0` only, its delay drawn at
+/// 3 ms with probability 1, inside the `[0, 3]` the invariant leaves, so the
+/// positions are the same. `late` is false at position 0, the only position
+/// at 0 ms, and no position is at 2 ms: `always[0, 0] eventually[2, 2] late`
+/// has value 0.
+#[trace("FR-204-AC-21")]
+#[test]
+fn a_drawn_delay_past_a_nested_target_time_does_not_satisfy_it() {
+    let world = ticket_step(
+        "",
+        "delay M::Call::step ~ discrete { 3 ms: 1 };\n",
+        &[(
+            "Drawn",
+            "<= 0.01",
+            "always[0 ms, 0 ms] eventually[2 ms, 2 ms] holds(c.late)",
+        )],
+    );
+    let record = settle(&world, "Drawn");
+    assert_eq!(proved_value(&record), ratio(0, 1), "{record:#?}");
+    assert!(accepted(&world, "Drawn", &document(&record)));
 }
 
 /// Each `(claim, value)` of `claims` settles `proved` with that exact value,
@@ -1054,7 +1266,6 @@ fn low_and_high(prefix: &str, low: &str, high: &str, formula: &str) -> String {
 /// 9999/10000`.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: a single window above 0 waits on the FR-196 window monitor (B7); incomplete until then"]
 fn lower_bound_eventually_and_until_are_met_by_a_delivery_by_four_ms() {
     let claims = low_and_high(
         "LowerEventually",
@@ -1097,7 +1308,6 @@ fn lower_bound_eventually_and_until_are_met_by_a_delivery_by_four_ms() {
 /// `1 - (1/10)^5 = 99999/100000`.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: the FR-196 window monitor is not wired (B7); nested windows settle incomplete until then"]
 fn non_punctual_nested_always_reads_the_next_attempt_in_its_window() {
     let claims = low_and_high(
         "NestedWindow",
@@ -1139,7 +1349,6 @@ fn non_punctual_nested_always_reads_the_next_attempt_in_its_window() {
 ///   after a loss, `1/10 * 999/1000`, which is lower.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3693: Boolean combinations of windows are not admitted on the region route (route.rs OtherFormula); incomplete until then"]
 fn a_conjunction_of_windows_needs_a_delivery_after_one_and_by_four_ms() {
     let claims = low_and_high(
         "Conjunction",
@@ -1153,6 +1362,55 @@ fn a_conjunction_of_windows_needs_a_delivery_after_one_and_by_four_ms() {
         &[
             ("ConjunctionLow", ratio(9, 100)),
             ("ConjunctionHigh", ratio(999, 1000)),
+        ],
+    );
+}
+
+/// `Retx` as above; `eventually[1 ms, 4 ms] D or always[0 ms, 1 ms] not D` is
+/// read at position 0.
+///
+/// - The left disjunct holds exactly when `T <= 4` (item 1 above).
+/// - The right one holds exactly when `T > 1` (the attempt at exactly 1 ms is
+///   not the delivery), as in the conjunction.
+///
+/// `T <= 4` or `T > 1` holds for every `T`, including a run that never
+/// delivers, so the minimum over every scheduler is `1`, and so is the maximum
+/// (a probability is at most `1`; an upper threshold of `1` is refused as
+/// qualitative, so only the minimum is claimed). The conjunction of the same
+/// two windows has minimum `9/100`, so the combinator is read, not an operand.
+#[trace("FR-204-AC-21")]
+#[test]
+fn a_disjunction_of_windows_holds_whatever_the_delivery_time() {
+    let claims = claim_under(
+        "DisjunctionLow",
+        "under every scheduler",
+        ">= 0.999",
+        "eventually[1 ms, 4 ms] holds(c.late) or always[0 ms, 1 ms] holds(not c.late)",
+    );
+    let world = retx(GUARD, true, "", &claims);
+    assert_proved_values(&world, &[("DisjunctionLow", ratio(1, 1))]);
+}
+
+/// `Retx` as above; `eventually[1 ms, 4 ms] D or eventually[0 ms, 0 ms] D`:
+/// position 0 is the only position at 0 ms and `D` is false there, so the
+/// right disjunct is false on every behaviour and the disjunction has the
+/// value of the left window alone: minimum `99/100`, maximum `9999/10000`
+/// (at least two and at most four attempts by 4 ms, each lost with `1/10`).
+#[trace("FR-204-AC-21")]
+#[test]
+fn a_disjunction_with_a_false_window_has_the_value_of_the_other() {
+    let claims = low_and_high(
+        "FalseArm",
+        "0.99",
+        "0.9999",
+        "eventually[1 ms, 4 ms] holds(c.late) or eventually[0 ms, 0 ms] holds(c.late)",
+    );
+    let world = retx(GUARD, true, "", &claims);
+    assert_proved_values(
+        &world,
+        &[
+            ("FalseArmLow", ratio(99, 100)),
+            ("FalseArmHigh", ratio(9999, 10000)),
         ],
     );
 }
@@ -1216,7 +1474,6 @@ fn nested_timed_window_checks_with_horizon_110() {
 /// `fall_ms = 10`, the closed end 110 being read.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: the FR-196 window monitor is not wired (B7); nested windows settle incomplete until then"]
 fn nested_window_with_horizon_110_reads_its_closed_end() {
     for (fall_ms, holds) in [(11, true), (10, false)] {
         let world = horizon_110_world(fall_ms);

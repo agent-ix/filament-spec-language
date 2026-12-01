@@ -1,0 +1,4 @@
+language "ix:native" edition "1-draft";
+domain "catalog/persistence";
+object Node { amount: Integer; }
+store Nodes persists Node { operation write_record(entry: Reference<Node>); }

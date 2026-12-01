@@ -927,6 +927,39 @@ impl ModelSystem<'_> {
             }))
     }
 
+    #[implements("FR-187-AC-1", "FR-187-AC-2", "FR-204-AC-43")]
+    pub(super) fn actions_with_timed_context<'s>(
+        &'s self,
+        state: &'s ModelSimState,
+        post_presence: super::walk::PostPresence<'s>,
+        clock_selectors: &'s super::domain::ClockSelectorMaxima,
+        cancel: &filament_exact::Cancel,
+        key_policy: Option<&'s dyn super::key_budget::KeyPolicy>,
+    ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
+        let expansion = super::walk::expand_enabled_with_context(
+            self,
+            state,
+            Some(post_presence),
+            Some(clock_selectors),
+            None,
+            Some(cancel),
+            key_policy,
+        )?;
+        Ok(self
+            .actions_from_expansion(
+                state,
+                Some(cancel),
+                key_policy,
+                SuccessorOrdering::Canonical,
+                expansion,
+            )?
+            .map(|mut actions| {
+                actions
+                    .retain(|action| action.draws.iter().any(|draw| !draw.successors.is_empty()));
+                actions
+            }))
+    }
+
     /// [`Self::actions`] with every enabled scheduled identity, those with no
     /// post-state for any draw included: a state with none is terminal
     /// (FR-124), and a drawn vector with no post-state is [`NotMarkov`].
@@ -945,9 +978,8 @@ impl ModelSystem<'_> {
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
         successor_ordering: SuccessorOrdering,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
-        // No post-state presences: a postcondition's `present(self.v)`
-        // read fails closed with `place-presence-unrecorded`. Dense timed
-        // models route only to EN-6, so nothing reaches it here today.
+        // The ordinary model entry has no authenticated timed frame context.
+        // TimedSystem supplies that context through actions_with_timed_context.
         let (expansion, enabled) = match (cancel, key_policy) {
             (Some(cancel), Some(policy)) => {
                 super::walk::expand_enabled_with_key_policy(self, state, cancel, policy)?
@@ -955,6 +987,24 @@ impl ModelSystem<'_> {
             (Some(cancel), None) => super::walk::expand_enabled_with_cancel(self, state, cancel)?,
             (None, _) => expand_enabled(self, state, None)?,
         };
+        self.actions_from_expansion(
+            state,
+            cancel,
+            key_policy,
+            successor_ordering,
+            (expansion, enabled),
+        )
+    }
+
+    #[implements("FR-187-AC-3", "FR-187-AC-7", "FR-187-AC-8")]
+    fn actions_from_expansion(
+        &self,
+        state: &ModelSimState,
+        cancel: Option<&filament_exact::Cancel>,
+        key_policy: Option<&dyn super::key_budget::KeyPolicy>,
+        successor_ordering: SuccessorOrdering,
+        (expansion, enabled): (super::ModelExpansion, Vec<super::frames::EnabledVector>),
+    ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
         if cancel.is_some_and(|cancel| cancel.tripped().is_some()) {
             return Err(exhausted(ExpansionLimit::EvaluationMeter(
                 filament_exact::LimitKind::WorkUnits,

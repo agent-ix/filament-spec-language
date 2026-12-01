@@ -148,7 +148,8 @@ fn undefined(evaluation: UndefinedEvaluation) -> StepVerdict {
 fn visible_part(refinement: &dyn RefinementRead, state: &ModelState) -> ModelState {
     let mut visible = state.clone();
     for objects in visible.populations.values_mut() {
-        for object in objects.values_mut() {
+        for object in std::sync::Arc::make_mut(objects).values_mut() {
+            let object = std::sync::Arc::make_mut(object);
             let hidden = refinement
                 .objects()
                 .find(|row| row.abstract_type() == &object.type_identity)
@@ -2570,7 +2571,12 @@ pub fn abstract_step_arguments(
         .abstract_states
         .first()
         .into_iter()
-        .flat_map(|state| state.populations.values().flatten())
+        .flat_map(|state| {
+            state
+                .populations
+                .values()
+                .flat_map(|objects| objects.iter())
+        })
         .filter_map(|(key, object)| {
             abstract_system
                 .object_reference(&object.type_identity, key)
@@ -2709,7 +2715,7 @@ fn completions(
         .visible
         .populations
         .values()
-        .flatten()
+        .flat_map(|objects| objects.iter())
         .filter_map(|(key, object)| system.object_reference(&object.type_identity, key).ok())
         .collect();
     let mut domains: Vec<Vec<Option<Value>>> = Vec::with_capacity(mapped.hidden.len());
@@ -2718,7 +2724,7 @@ fn completions(
             .visible
             .populations
             .get(&slot.object.population)
-            .and_then(|objects| objects.get(&slot.object.key))
+            .and_then(|objects| objects.get(slot.object.key.as_str()))
         else {
             return Err(fault("a-hidden-slot-names-an-object"));
         };
@@ -2759,11 +2765,7 @@ fn completions(
             let Some(Some(value)) = domain.get(*digit) else {
                 continue;
             };
-            if let Some(object) = state
-                .populations
-                .get_mut(&slot.object.population)
-                .and_then(|objects| objects.get_mut(&slot.object.key))
-            {
+            if let Some(object) = state.object_mut(&slot.object.population, &slot.object.key) {
                 object.fields.insert(slot.field.clone(), value.clone());
             }
         }

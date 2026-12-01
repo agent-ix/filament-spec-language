@@ -20,7 +20,7 @@
 
 use filament_checked::node::NodeKind;
 mod cause;
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests;
 
 pub use cause::{ObligationCause, ObligationOwner, ObligationStage, ReadClass};

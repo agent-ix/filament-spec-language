@@ -16,16 +16,31 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
+#[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
 #[implements("FR-202-AC-24", "FR-202-AC-25")]
 #[implements("FR-199-AC-3")]
 #[implements("FR-199-AC-4")]
 #[implements("FR-199-AC-5")]
 #[implements("FR-199-AC-6")]
 pub(super) fn run(
+    request: ProductRequest<'_>,
+    cancel: &Cancel,
+    tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
+    tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+) -> EngineReport {
+    let work = filament_exact::WorkScope::new(request.subject.simulation.meter);
+    run_in_scope(request, cancel, tamper, tamper_witness, work)
+}
+
+/// Preserve the item's consumed work when a source scan discovers an
+/// undefined read that needs the existing concrete-path replay owner.
+#[implements("FR-203-AC-29", "FR-203-AC-33")]
+pub(super) fn run_in_scope(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    work: filament_exact::WorkScope,
 ) -> EngineReport {
     let claim = request.claim;
     let ProbForm::LongRunFraction { bound, weight, .. } = &claim.form else {
@@ -53,7 +68,6 @@ pub(super) fn run(
         return not_yet();
     }
     let simulation = request.subject.simulation.clone();
-    let work = filament_exact::WorkScope::new(simulation.meter);
     let Some(package) = simulation.source_package() else {
         return not_yet();
     };
@@ -62,22 +76,17 @@ pub(super) fn run(
         expansion: simulation.expansion,
         meter: &simulation.meter,
     };
-    let system = match ModelSystem::new_with_cancel(simulation.clone(), cancel) {
+    let system = match admit_in_scope(simulation.clone(), work.clone(), cancel) {
         Ok(system) => system,
-        Err(error) => {
-            return match cancel.tripped() {
-                Some(cause) => settled(&ExactProbBuildIssue::Cancelled(cause), subject),
-                None => EngineReport::Refused(admission(&error)),
-            };
-        }
+        Err(error) => return build_refusal(error, subject),
     };
     let item = match claim_subject::claim_identity(claim) {
         Ok(item) => item,
-        Err(error) => return graph_failure(error, &limits, subject),
+        Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
     };
     let binding = match claim_binding(&system, claim) {
         Ok(binding) => binding,
-        Err(error) => return graph_failure(error, &limits, subject),
+        Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
     };
     let io = ProbabilityDocumentIoLimits {
         bytes: limits.document.bytes,
@@ -99,7 +108,7 @@ pub(super) fn run(
     // a timed product; use the scoped retaining builder for this undefined-only
     // pass. An untimed every-scheduler weighted claim is decided below (FR-199).
     let timed_subject =
-        fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject.alias).is_ok();
+        fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject).is_ok();
     if delay_weight || (every && weight.is_some() && timed_subject) {
         return match build_retaining_monitor_in_scope(request, work.clone(), cancel) {
             Ok((ProbBuild::Undefined(path), monitor)) => undefined::run(
@@ -204,7 +213,8 @@ pub(super) fn run(
         return not_yet();
     }
     if let Some(weight) = weight {
-        if let Err(error) = admit_weights(&product, weight, document_limits, &mut candidate) {
+        let rewards = product.edges.iter().map(|edge| edge.rewards.as_slice());
+        if let Err(error) = admit_weights(rewards, weight, document_limits, &mut candidate) {
             return document_failure(error, subject);
         }
     }
@@ -462,14 +472,15 @@ struct EveryScheduler<'a> {
 /// stationary scheduler, written with the long-run evidence of the chain it
 /// induces and settled only after FR-202 replay reproduces it (FR-412-AC-27).
 #[implements("FR-199-AC-6")]
+#[implements("FR-203-AC-29")]
 fn every_scheduler(
     request: EveryScheduler<'_>,
     candidate: &mut CandidateBudget<'_>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
 ) -> EngineReport {
     use crate::exact_probabilistic::{
-        decide_fair_long_run_mdp_with_meter, decide_long_run_mdp, deterministic_policy_is_fair,
-        induced_chain, policy_action, FairProductError, LongRunResult, ProbStateId, ProductAction,
+        decide_fair_long_run_mdp_with_meter, deterministic_policy_is_fair, induced_chain,
+        policy_action, FairProductError, LongRunResult, ProbStateId, ProductAction,
     };
     let EveryScheduler {
         system,
@@ -505,7 +516,15 @@ fn every_scheduler(
         _ => None,
     };
     let (values, policy, solution, fair_witness) = if claim.fairness.is_empty() {
-        match decide_long_run_mdp(product, predicate, weight, objective, limits, cancel) {
+        match crate::exact_probabilistic::decide_long_run_mdp_with_meter(
+            product,
+            predicate,
+            weight,
+            objective,
+            limits,
+            cancel,
+            &mut candidate.meter,
+        ) {
             Ok(solution) => (
                 solution.values.clone(),
                 solution.policy.clone(),
@@ -1043,16 +1062,20 @@ fn fair_randomized_refutation(
     )
 }
 
-fn admit_weights(
-    product: &ProbProduct,
+/// Admit the weight `name` on each product edge's rewards: one unit for each
+/// edge, then the reward's own charges.
+#[implements("FR-203-AC-38")]
+fn admit_weights<'e>(
+    edges: impl Iterator<Item = &'e [(filament_exact::Identifier, filament_exact::Value)]>,
     name: &filament_exact::Identifier,
     limits: ProbabilityDocumentLimits,
     budget: &mut CandidateBudget<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     use filament_exact::{IntegerDecimalBudget, Value};
-    for edge in &product.edges {
+    for rewards in edges {
+        super::model_graph::tick(budget.cancel, &mut budget.meter)?;
         let mut admission = budget.admission();
-        for (reward, value) in &edge.rewards {
+        for (reward, value) in rewards {
             IntegerDecimalBudget::work(&mut admission, reward.as_str().len() as u64 + 1).map_err(
                 |_| admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
             )?;
@@ -1296,4 +1319,40 @@ fn components(
         budget.cancel,
     )?;
     Ok(components)
+}
+
+#[cfg(test)]
+mod charge_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    /// Three product edges carrying no reward: one unit each and nothing for
+    /// the reward owner.
+    #[trace("FR-203-AC-38")]
+    #[test]
+    fn weight_admission_charges_each_product_edge() {
+        let name = filament_exact::Identifier::new("cost").expect("an identifier");
+        let run = |units: u64| {
+            let mut accounting = fsl_replay::AccountingLimits::default().0;
+            accounting.work_units = units;
+            let limits = ProbabilityDocumentLimits {
+                bytes: 1_000,
+                storage_bytes: 1_000,
+                states: 16,
+                edges: 16,
+                scalar_bits: 128,
+                accounting,
+            };
+            let cancel = Cancel::new();
+            let work = filament_exact::WorkScope::new(accounting);
+            let mut budget = CandidateBudget::new(limits, &work, &cancel);
+            admit_weights(std::iter::repeat_n(&[][..], 3), &name, limits, &mut budget)
+        };
+        assert_eq!(run(3), Ok(()));
+        let short = run(2);
+        assert!(
+            matches!(short, Err(ProbabilityDocumentError::Accounting(_))),
+            "{short:?}"
+        );
+    }
 }

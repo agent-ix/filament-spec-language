@@ -670,7 +670,7 @@ struct FunctionRunData {
     /// FR-960: the call's `requirements`; `None` settles no item.
     requirements: Option<requirements::Requirements>,
     /// FR-1052: which of those items' proofs settle `proved`.
-    certification: CertificationPolicy,
+    certification_override: Option<CertificationPolicy>,
     /// The limits its requirement items settle under.
     item_limits: fsl_analyze::analyze::AnalyzeLimits,
 }
@@ -697,8 +697,8 @@ impl PreparedFunctionRun {
         self.data.requirements.as_ref()
     }
 
-    pub(in crate::command) fn certification(&self) -> CertificationPolicy {
-        self.data.certification
+    pub(in crate::command) fn certification_override(&self) -> Option<CertificationPolicy> {
+        self.data.certification_override
     }
 
     /// Transfer the prepared typed values without executing a stage.
@@ -1538,6 +1538,7 @@ impl RunError {
     }
 
     #[ix_trace_rs::string_edge]
+    #[implements("FR-621-AC-17", "FR-254-AC-17")]
     fn refusal_document(&self, operation: fsl_replay::Operation) -> fsl_replay::OutcomeDocument {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
 
@@ -1781,6 +1782,7 @@ impl RunError {
                     match &self.cause {
                         RunCause::IntegerDivisionLaw { .. } => Some("unsupported-selection"),
                         RunCause::UnknownExtensionCapability(_) => Some("unknown-feature"),
+                        RunCause::AnalyzeEmission(cause) => cause.cause(),
                         _ => None,
                     },
                     self.cause.code().as_str(),
@@ -5421,7 +5423,7 @@ fn read_integer_division(
         })
 }
 
-#[implements("FR-960-AC-3")]
+#[implements("FR-960-AC-3", "FR-1052-AC-17")]
 fn prepare_complete_run(
     intake: &mut Intake<'_>,
     request: &wire::Request,
@@ -5618,7 +5620,9 @@ fn prepare_complete_run(
             call: spine_call,
             integer_division,
             requirements,
-            certification: analyze::read_certification(request.require_certified.clone())?,
+            certification_override: analyze::read_certification_override(
+                request.require_certified.clone(),
+            )?,
             item_limits: overrides::item_limits(overrides),
         }),
     }))
@@ -5858,7 +5862,10 @@ fn execute_prepared(prepared: PreparedRun, settle: &settle::Settle<'_>) -> Resul
                     &prepared.packages,
                     prepared.item_limits,
                     settle,
-                    prepared.certification,
+                    analyze::certification_for_profile(
+                        prepared.certification_override,
+                        checked.package().graph().assurance_profile_selected(),
+                    ),
                 )
             },
         )
@@ -6121,7 +6128,7 @@ mod tests {
     /// the run with the emission cause and a category that is no internal
     /// failure; an id with no held form stays an analyze fault.
     #[test]
-    #[trace("TC-3154", "FR-621-AC-17")]
+    #[trace("TC-3154", "FR-621-AC-17", "FR-254-AC-17")]
     fn a_package_without_a_graph_ends_the_run_with_the_typed_emission_cause() {
         use fsl_analyze::analyze::document::HeldIdentityError;
         use fsl_analyze::analyze::GraphUnavailable;
@@ -6139,6 +6146,23 @@ mod tests {
             RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(_))
         ));
         assert_eq!(cause.code(), Code::StageLimitExceeded);
+        let clock = RunError {
+            cause: identity_cause(HeldIdentityError::NoGraph(GraphUnavailable::EmitRefused(
+                Box::new(fsl_package::clock_claim_unnamed()),
+            ))),
+            sources: crate::Sources::default(),
+        };
+        let outcome: serde_json::Value = serde_json::from_slice(
+            &clock
+                .outcome_document(fsl_replay::Operation::Analyze)
+                .to_bytes()
+                .expect("the typed clock refusal serializes"),
+        )
+        .expect("the refusal is an outcome document");
+        assert_eq!(outcome["diagnostics"][0]["code"], "unsupported_construct");
+        assert_eq!(outcome["diagnostics"][0]["cause"], "not-yet-implemented");
+        assert_eq!(outcome["items"], serde_json::json!([]));
+        assert!(outcome["result"].is_null());
         assert_ne!(
             cause.category(),
             filament_semantic_value::catalog::Category::InternalFailure

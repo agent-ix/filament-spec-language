@@ -262,7 +262,7 @@ fn a_map_slot_selector_is_the_key_node_of_the_map_type() {
     };
     let mut selectors = std::collections::BTreeMap::new();
     for place in &places {
-        let preimage = crate::check::lowering::tests::view::preimage(
+        let preimage = crate::check::lowering::test_support::view::preimage(
             graph.node(place.clone()).expect("a place node"),
         );
         let path = member(&preimage["body"], "path");

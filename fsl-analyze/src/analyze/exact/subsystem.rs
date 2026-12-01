@@ -32,6 +32,7 @@ struct Evidence {
 
 #[implements("FR-203-AC-31")]
 #[implements("FR-203-AC-32")]
+#[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn refute(
     system: &ModelSystem<'_>,
@@ -318,7 +319,7 @@ pub(super) fn refute(
     }
     let item = match claim_subject::claim_identity(claim) {
         Ok(item) => item,
-        Err(error) => return graph_failure(error, limits, subject),
+        Err(error) => return graph_failure_at_claim(error, limits, subject, Some(claim)),
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
     let base = match subsystem_base(
@@ -431,7 +432,7 @@ fn claim_objective(scheduler: &ProbScheduler, bound: &Bound) -> ProbabilityObjec
 /// the accepting stopped states, and for an `until` or `always` event its
 /// failures; an expected reward names its declared reward and unit. The
 /// checker derives the same base from its own graph and compares them.
-#[implements("FR-203-AC-31")]
+#[implements("FR-203-AC-31", "FR-203-AC-38")]
 #[allow(clippy::too_many_arguments)]
 fn subsystem_base(
     system: &ModelSystem<'_>,
@@ -553,6 +554,7 @@ fn step(budget: &mut CandidateBudget<'_>) -> Result<(), ProbabilityDocumentError
 }
 
 /// The states the chain reaches from `start`, stopping at targets.
+#[implements("FR-203-AC-38")]
 fn reached(
     chain: &ProbProduct,
     start: ProbStateId,
@@ -580,6 +582,7 @@ fn reached(
 
 /// Shortest positive-probability distance to a `goal` state over `through`,
 /// by one breadth-first search over predecessor edges.
+#[implements("FR-203-AC-38")]
 fn distances(
     chain: &ProbProduct,
     goal: &[bool],
@@ -824,4 +827,107 @@ fn reward_bound(
         values,
         ranks: None,
     }))
+}
+
+#[cfg(test)]
+mod charge_tests {
+    use super::*;
+    use crate::exact_probabilistic::{ProbEdge, ProbKey, ProductKind};
+    use filament_exact::{Cancel, Integer, Rational};
+    use ix_trace_rs::trace;
+
+    /// `s0 -> {s1, s2}` (both positive), `s1 -> s3`, and `s3 -> s1` with
+    /// probability zero.
+    fn chain() -> ProbProduct {
+        let state = |model| ProbKey {
+            binding: None,
+            model: vec![model],
+            monitor: None,
+            accumulator: None,
+            pending: None,
+            certificate_state: None,
+        };
+        let mut product = ProbProduct {
+            states: (0..4).map(state).collect(),
+            kind: ProductKind::Dtmc,
+            edges: Vec::new(),
+            initial: Vec::new(),
+            decided: Vec::new(),
+            labels: vec![Vec::new(); 4],
+            fairness_operations: Vec::new(),
+            fairness: Vec::new(),
+        };
+        let ids: Vec<_> = product.ids().collect();
+        let edge = |from: usize, to: usize, probability: i64| ProbEdge {
+            from: ids[from],
+            choice: ProductAction::TerminalStutter,
+            action: None,
+            draw: None,
+            to: ids[to],
+            probability: Rational::from_integer(Integer::from(probability)),
+            elapsed: Rational::from_integer(Integer::from(0_i64)),
+            rewards: Vec::new(),
+        };
+        product.edges = vec![edge(0, 1, 1), edge(0, 2, 1), edge(1, 3, 1), edge(3, 1, 0)];
+        product
+    }
+
+    /// Run `pass` under `units` work units.
+    fn run<T>(
+        units: u64,
+        pass: impl FnOnce(&ProbProduct, &mut CandidateBudget<'_>) -> Result<T, ProbabilityDocumentError>,
+    ) -> Result<T, ProbabilityDocumentError> {
+        let mut accounting = fsl_replay::AccountingLimits::default().0;
+        accounting.work_units = units;
+        let limits = ProbabilityDocumentLimits {
+            bytes: 1_000,
+            storage_bytes: 1_000,
+            states: 16,
+            edges: 16,
+            scalar_bits: 128,
+            accounting,
+        };
+        let cancel = Cancel::new();
+        let work = filament_exact::WorkScope::new(accounting);
+        let mut budget = CandidateBudget::new(limits, &work, &cancel);
+        pass(&chain(), &mut budget)
+    }
+
+    fn stops_one_short<T: std::fmt::Debug>(
+        units: u64,
+        pass: impl Fn(&ProbProduct, &mut CandidateBudget<'_>) -> Result<T, ProbabilityDocumentError>,
+    ) {
+        assert!(run(units, &pass).is_ok(), "{units} units");
+        let short = run(units - 1, &pass);
+        assert!(
+            matches!(short, Err(ProbabilityDocumentError::Accounting(_))),
+            "{} units: {short:?}",
+            units - 1
+        );
+    }
+
+    /// `reached` from `s0` stopping at the target `s2`: the four states
+    /// `s0`, `s2`, `s1`, `s3` are taken up and the edges of `s0` (2), `s1`
+    /// (1) and `s3` (1) followed, 8 units; the target's edges are not.
+    #[trace("FR-203-AC-38")]
+    #[test]
+    fn the_witness_walk_charges_each_state_and_followed_edge() {
+        stops_one_short(8, |product, budget| {
+            let start = product.ids().next().expect("a start state");
+            let target = [false, false, true, false];
+            reached(product, start, &target, budget)
+        });
+    }
+
+    /// `distances` to the goal `s2`: the four edges are read first, then
+    /// `s2` is taken up and its one predecessor `s0` followed, then `s0` is
+    /// taken up with no predecessor, 4 + 2 + 1 = 7 units.
+    #[trace("FR-203-AC-38")]
+    #[test]
+    fn the_distance_search_charges_each_edge_state_and_predecessor() {
+        stops_one_short(7, |product, budget| {
+            let goal = [false, false, true, false];
+            distances(product, &goal, &[true; 4], budget)
+        });
+    }
 }

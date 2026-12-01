@@ -79,7 +79,9 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
         let witness = &routed;
         let item = &item;
         let mass = |replay: Result<ProbabilityWitnessReplay, _>| match replay {
-            Ok(ProbabilityWitnessReplay::Reproduced(token)) => token.mass().clone(),
+            Ok(ProbabilityWitnessReplay::Reproduced(token)) => {
+                token.mass().expect("replayed path-set mass").clone()
+            }
             other => panic!("{route}: the horizon-zero refutation reproduces: {other:?}"),
         };
         assert_eq!(
@@ -233,7 +235,11 @@ fn an_exact_eventuality_refutation_replays_through_the_subject_on_both_routes() 
         };
         // The exact probability is 391/400 (the claim's own fixture), under
         // 99/100.
-        assert_eq!(token.mass(), found.mass(), "{route}");
+        assert_eq!(
+            token.mass().expect("replayed path-set mass"),
+            found.mass().expect("replayed path-set mass"),
+            "{route}"
+        );
         let mut other = witness.clone();
         other.item = fsl_package::ObligationIdentity::new(
             witness.item.node().clone(),

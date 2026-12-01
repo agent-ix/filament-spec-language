@@ -21,12 +21,11 @@
 //! depend on this crate, never the other way.
 
 pub mod check;
+pub use check::evaluator;
 pub use check::{clock_reference_target, PackageDeclarations};
-pub use check::{
-    CheckedBody, CheckedExpression, CheckedNode, FormedUnits, FslCheckedGraph as CheckedGraph,
-};
+pub use check::{CheckedExpression, CheckedNode, FormedUnits, FslCheckedGraph as CheckedGraph};
 pub use check::{RewardEvaluationFailure, RewardEvaluator};
-pub mod evaluator;
+pub use source::CheckedBody;
 pub mod family;
 pub mod library;
 pub mod model;
@@ -60,7 +59,7 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 
 // Private declared-type tests must reach Typer; the owner's allocator keeps
 // denial thread-local so other library tests continue using System normally.
-#[cfg(test)]
+#[cfg(all(test, not(feature = "allocation-counter-tests")))]
 #[global_allocator]
 static TEST_ALLOCATOR: fsv_failing_allocator::FailingAllocator =
     fsv_failing_allocator::FailingAllocator;

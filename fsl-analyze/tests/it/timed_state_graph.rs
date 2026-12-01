@@ -2247,7 +2247,11 @@ fn a_digital_probability_binding_names_the_admitted_member_type() {
         } else {
             &item["counterexample"]["binding"]
         };
-        assert_eq!(*binding, the_admitted_derived(), "{item}");
+        assert_eq!(
+            *binding,
+            crate::model_instances::with_identity(the_admitted_derived(), "63"),
+            "{item}"
+        );
     }
 }
 /// A timed RPC unit with one undefined source. `U-P` makes the claim target

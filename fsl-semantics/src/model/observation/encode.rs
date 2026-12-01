@@ -396,7 +396,7 @@ fn native_json(native: &super::NativeObject) -> serde_json::Value {
     Json::Object(object)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
     use filament_exact::{CollectionType, Decimal, DecimalType, Integer, RoundingMode, ValueType};

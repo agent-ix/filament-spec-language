@@ -281,7 +281,7 @@ pub(super) fn check_event(
     {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
-    let Some((_, watch)) = super::bounded_event(claim, scale) else {
+    let Some((_, watch)) = super::bounded_event(claim, scale, super::window_subdivisions()) else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
     let binding = claim_binding(system, claim)
@@ -488,7 +488,7 @@ pub(super) fn replay(
     if !claim.fairness.is_empty() {
         return Err(unsupported());
     }
-    let timed = TimedSystem::new(system, &claim.subject.alias).map_err(|_| unsupported())?;
+    let timed = TimedSystem::for_subject(system, &claim.subject).map_err(|_| unsupported())?;
     let route = super::admission::certificate_route(
         system,
         &timed,
@@ -562,6 +562,9 @@ pub(super) fn replay(
         &BTreeMap::new(),
         &payoff,
         &sequences,
+        // Every scheduler picks the tied identities, so no two runs of one
+        // policy share their keys.
+        &mut |_, _| Ok(false),
         limits.max_rational_bits,
         cancel,
     )?
@@ -577,6 +580,7 @@ pub(super) fn replay(
         route,
         grid: scale,
         bound: time_units(&query.within, scale).ok_or_else(unsupported)?,
+        window_horizon: None,
         steps: None,
     };
     if !super::run::paths_run(&subject, witness, &kept, cancel, &mut meter)

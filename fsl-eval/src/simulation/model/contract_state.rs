@@ -115,6 +115,7 @@ impl<'a> ModelSystem<'a> {
             .populations
             .values()
             .find_map(|objects| objects.get(object.object().as_str()))
+            .map(|held| &**held)
     }
 
     /// FSpec FR-485 "State record" of `state` for an execution whose context
@@ -151,7 +152,9 @@ impl<'a> ModelSystem<'a> {
         let first_part: Vec<Json> = {
             let held = if members.populations.is_empty() {
                 let mut all = state.populations.values().flat_map(|objects| objects.values());
-                all.next().filter(|_| all.next().is_none())
+                all.next()
+                    .filter(|_| all.next().is_none())
+                    .map(|held| &**held)
             } else {
                 object.and_then(|object| Self::state_object(state, object))
             };
@@ -168,7 +171,7 @@ impl<'a> ModelSystem<'a> {
         for population in &members.populations {
             let mut entries = Vec::new();
             if let Some(objects) = state.populations.get(&population.key) {
-                for (identity, held) in objects {
+                for (identity, held) in objects.iter() {
                     let reference = self
                         .model
                         .object_reference(&held.type_identity, identity)

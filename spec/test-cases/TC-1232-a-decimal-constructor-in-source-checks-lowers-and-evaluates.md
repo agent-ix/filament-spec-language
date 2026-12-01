@@ -34,7 +34,8 @@ FR-091-AC-58 and FR-093-AC-38 to FR-093-AC-42, FR-093-AC-45 and FR-093-AC-52 to 
    FR-093-AC-40, and the constructors that are members by value although their
    written coefficient or scale lies outside the type's bounds.
 5. Compile and run the divisions of FR-093-AC-41, and the refusals of
-   FR-093-AC-54 and FR-093-AC-55.
+   FR-093-AC-54 and FR-093-AC-55, including the exact-zero guard on a decimal
+   parameter divisor.
 6. Compile and run the conversions of FR-093-AC-42 and FR-093-AC-56, and the
    negated constructors of FR-093-AC-57.
 7. Check the constructors of FR-093-AC-38, AC-45, AC-52 and AC-53: scales
@@ -57,8 +58,9 @@ FR-091-AC-58 and FR-093-AC-38 to FR-093-AC-42, FR-093-AC-45 and FR-093-AC-52 to 
    the value as written.
 5. `x / decimal(4, 0)` is one `filament.op.decimal.div` node and evaluates to
    coefficient 150 and scale 2; the zero constructors, the parameter divisor,
-   the conditional divisor and the negated literal divisor refuse
-   `undefined_expression`/`unproved-nonzero`.
+   the conditional divisor, the negated literal divisor and the parameter
+   divisor guarded by `b != decimal(0, 2)` refuse
+   `undefined_expression`/`unproved-nonzero` at their divisions.
 6. The conversions check, lower and evaluate to the listed values; the `exact`
    conversion of 2/3 refuses `inexact_decimal`/`nonzero-discarded-digit`; the
    negated constructors check as their values.

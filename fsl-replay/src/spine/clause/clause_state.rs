@@ -372,6 +372,18 @@ pub fn pending_report() -> ClauseRunReport {
     }
 }
 
+/// The stream's state bytes as the JSON the clause state document embeds.
+fn stream_json(bytes: &[u8]) -> Option<Json> {
+    let mut reader = serde_json::Deserializer::from_slice(bytes);
+    reader.disable_recursion_limit();
+    serde::Deserialize::deserialize(&mut reader).ok()
+}
+
+/// The state bytes of the stream the clause state document embeds as JSON.
+fn stream_bytes(state: &Json) -> Option<Vec<u8>> {
+    serde_json::to_vec(state).ok()
+}
+
 /// The state form of FR-100's incomplete record.
 pub fn incomplete_json(incomplete: &filament_exact::Incomplete) -> Json {
     json!({
@@ -1900,6 +1912,7 @@ impl<'a> ClauseState<'a> {
         let stream = match (&self.stream, self.exhausted.is_some()) {
             (Some(stream), false) => stream
                 .to_state()
+                .and_then(|bytes| stream_json(&bytes))
                 .ok_or_else(|| fault("stream-has-a-state-form"))?,
             (None, _) | (Some(_), true) => Json::Null,
         };
@@ -2124,12 +2137,15 @@ impl<'a> ClauseState<'a> {
             state.stream = match &object["stream"] {
                 Json::Null => None,
                 carried => Some(
-                    ClauseStream::from_state(
-                        &clause.clause().evaluator_view(),
-                        carried,
-                        &mut meter,
-                    )
-                    .ok_or_else(mismatch)?,
+                    stream_bytes(carried)
+                        .and_then(|bytes| {
+                            ClauseStream::from_state(
+                                &clause.clause().evaluator_view(),
+                                &bytes,
+                                &mut meter,
+                            )
+                        })
+                        .ok_or_else(mismatch)?,
                 ),
             };
             if let Some(stream) = state.stream.as_mut() {
@@ -2173,12 +2189,11 @@ impl<'a> ClauseState<'a> {
                 state.evaluated = Some((state.seen.len(), None));
                 return Ok(state);
             }
-            let mut stream = ClauseStream::from_state(
-                &clause.clause().evaluator_view(),
-                &object["stream"],
-                &mut meter,
-            )
-            .ok_or_else(mismatch)?;
+            let mut stream = stream_bytes(&object["stream"])
+                .and_then(|bytes| {
+                    ClauseStream::from_state(&clause.clause().evaluator_view(), &bytes, &mut meter)
+                })
+                .ok_or_else(mismatch)?;
             if let Some(index) = object["stop"].as_u64() {
                 let position = state
                     .seen

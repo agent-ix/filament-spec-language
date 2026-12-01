@@ -6801,6 +6801,7 @@ fn state_graph_claims(
 /// declaration of the unit; a second declaration for one alias refuses at
 /// itself, naming every declaration of the alias. A `when` predicate's
 /// `self` is the one object type the model's populations range over.
+#[implements("FR-480-AC-22")]
 fn terminal_declarations(
     forms: Vec<TerminalDeclarationForm>,
     resolve: &Resolve<'_>,
@@ -6845,16 +6846,22 @@ fn terminal_declarations(
             ));
             continue;
         };
+        // Two units may bind one alias to two packages, so a second
+        // declaration is one for the same alias on the same package
+        // (FR-480-AC-22).
+        let same_model = |other: &TerminalDeclarationForm| {
+            other.model.name == form.model.name
+                && spellings
+                    .selection(source_owners.get(&other.name.name), &other.model.name)
+                    .map(|other| &other.identity)
+                    == package.map(|package| &package.identity)
+        };
         let spans: Vec<Span> = forms
             .iter()
-            .filter(|other| other.model.name == form.model.name)
+            .filter(|other| same_model(other))
             .map(|other| other.span)
             .collect();
-        if forms
-            .iter()
-            .take(index)
-            .any(|earlier| earlier.model.name == form.model.name)
-        {
+        if forms.iter().take(index).any(same_model) {
             errors.push(error(
                 AssemblyCause::AmbiguousTerminal {
                     model: alias.to_owned(),
@@ -7426,8 +7433,8 @@ fn aggregate_parts(
         .chain(std::iter::once((AggregatePart::Threshold, &atom.threshold)))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod dimensionless_tests;

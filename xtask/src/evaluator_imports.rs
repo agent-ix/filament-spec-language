@@ -4,6 +4,7 @@
 use std::fmt;
 use std::path::Path;
 
+use arch_lint::walk::UseLeafKind;
 use ix_trace_rs::implements;
 use proc_macro2::Span;
 use syn::spanned::Spanned;
@@ -77,6 +78,7 @@ struct ImportVisitor {
 
 impl ImportVisitor {
     #[implements("FR-400-AC-2")]
+    #[ix_trace_rs::string_edge]
     fn record(&mut self, span: Span, path: &[String]) {
         let is_checker_path = path
             .first()
@@ -123,33 +125,25 @@ impl ImportVisitor {
     }
 
     #[implements("FR-400-AC-2")]
-    fn record_use_tree(&mut self, tree: &UseTree, prefix: &mut Vec<String>) {
-        match tree {
-            UseTree::Path(path) => {
-                prefix.push(path.ident.to_string());
-                self.record_use_tree(&path.tree, prefix);
-                prefix.pop();
-            }
-            UseTree::Name(name) => {
-                prefix.push(name.ident.to_string());
-                self.record(tree.span(), prefix);
-                prefix.pop();
-            }
-            UseTree::Rename(rename) => {
-                prefix.push(rename.ident.to_string());
-                self.record(tree.span(), prefix);
-                prefix.pop();
-            }
-            UseTree::Glob(_) => {
-                prefix.push("*".to_owned());
-                self.record(tree.span(), prefix);
-                prefix.pop();
-            }
-            UseTree::Group(group) => {
-                for tree in &group.items {
-                    self.record_use_tree(tree, prefix);
+    #[implements("FR-356-AC-10")]
+    fn record_use_tree(&mut self, tree: &UseTree) {
+        for leaf in arch_lint::walk::use_leaves(tree) {
+            let mut path: Vec<String> = leaf.prefix.iter().map(ToString::to_string).collect();
+            let span = match leaf.kind {
+                UseLeafKind::Name(name) => {
+                    path.push(name.ident.to_string());
+                    name.span()
                 }
-            }
+                UseLeafKind::Rename(rename) => {
+                    path.push(rename.ident.to_string());
+                    rename.span()
+                }
+                UseLeafKind::Glob(glob) => {
+                    path.push("*".to_owned());
+                    glob.span()
+                }
+            };
+            self.record(span, &path);
         }
     }
 }
@@ -172,7 +166,7 @@ impl<'ast> Visit<'ast> for ImportVisitor {
     #[implements("FR-400-AC-2")]
     fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
         if !has_cfg_test(&node.attrs) {
-            self.record_use_tree(&node.tree, &mut Vec::new());
+            self.record_use_tree(&node.tree);
         }
     }
 

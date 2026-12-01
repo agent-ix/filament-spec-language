@@ -6,7 +6,7 @@ use super::super::region::CheckerRegion;
 use super::super::*;
 use super::Query;
 use crate::{ClaimClock, ClockPlace, ProductAction, RegionClock, RegionKey};
-use ix_trace_rs::implements;
+use ix_trace_rs::{implements, string_edge};
 
 type Error = ProbabilityDocumentError;
 type Distribution = Vec<(usize, Rational)>;
@@ -1151,6 +1151,17 @@ impl Context<'_, '_, '_> {
                     self.storage,
                     &mut captured,
                     &mut queue,
+                    &|state| {
+                        digital_key(
+                            self.system,
+                            self.timed,
+                            self.binding.as_ref(),
+                            state,
+                            &self.caps,
+                            self.scale,
+                            self.window,
+                        )
+                    },
                 )?;
                 if choices.len() != names.len() {
                     return Err(Error::Malformed);
@@ -1242,6 +1253,17 @@ impl Context<'_, '_, '_> {
                         self.storage,
                         &mut captured,
                         &mut queue,
+                        &|state| {
+                            digital_key(
+                                self.system,
+                                self.timed,
+                                self.binding.as_ref(),
+                                state,
+                                &self.caps,
+                                self.scale,
+                                self.window,
+                            )
+                        },
                     )?;
                     if !choice.is_empty() {
                         kernels.push((names, choice));
@@ -1740,9 +1762,9 @@ fn quotient(
         });
         component_flags.push(Some(stay));
     }
-    for at in 0..graph.positions.len() {
-        if of[at] == usize::MAX {
-            of[at] = nodes.len();
+    for (at, quotient) in of.iter_mut().enumerate() {
+        if *quotient == usize::MAX {
+            *quotient = nodes.len();
             nodes.push(QuotientNode {
                 members: vec![at],
                 reward: graph.rewards[at].as_ref().map(|r| r.0.clone()),
@@ -2000,6 +2022,7 @@ fn build<'a, 'm, 's>(
     Ok((ctx, graph, quotient))
 }
 
+#[string_edge]
 #[implements(
     "FR-877-AC-1",
     "FR-877-AC-3",
@@ -2205,6 +2228,7 @@ pub(super) fn check(
     ))
 }
 
+#[string_edge]
 #[implements("FR-877-AC-14", "FR-877-AC-18")]
 #[implements("FR-877-AC-19")]
 pub(in super::super) fn replay_subsystem(
@@ -2223,7 +2247,7 @@ pub(in super::super) fn replay_subsystem(
         return Err(WitnessError::Refused);
     }
     let subsystem = witness.subsystem.as_ref().ok_or(WitnessError::Refused)?;
-    let timed = TimedSystem::new(system, &claim.subject.alias).map_err(|_| Error::Unsupported)?;
+    let timed = TimedSystem::for_subject(system, &claim.subject).map_err(|_| Error::Unsupported)?;
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
     let mut meter = document_limits.accounting_meter_in_scope(cancel, work);
     let mut storage = 0;
@@ -3006,9 +3030,10 @@ mod tests {
             ("ClosedHalf", [ratio(1, 2), one()]),
             ("StrictHalf", [zero(), ratio(1, 2)]),
         ] {
-            let claim = system
-                .input()
-                .probabilistic
+            let claim = world
+                .package
+                .graph()
+                .probabilistic_model()
                 .claims()
                 .iter()
                 .find(|claim| claim.name == name)

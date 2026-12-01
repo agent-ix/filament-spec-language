@@ -2330,10 +2330,12 @@ pub fn read_native_run_result_bounded(
 }
 
 impl Disposition {
+    #[implements("FR-267-AC-14")]
     fn of(
         value: &ClauseDisposition,
         counterexample: Option<&crate::ClauseRunCounterexample>,
         selection: Option<&super::ClauseRunSelection>,
+        refused_at: Option<u64>,
     ) -> Result<Self, NativeRunResultError> {
         let mut result = Self::new(value.stage(), Category::of(value.category()));
         result.truth = value.truth();
@@ -2849,6 +2851,15 @@ impl Disposition {
                 result.outcome = Some(outcome);
             }
         }
+        // FR-267-AC-14: a refused `holds` condition is a temporal row with
+        // its position; the same refusal record remains in `outcome`.
+        if let (Some(position), ClauseDisposition::Evaluate(CallOutcome::Refused(_))) =
+            (refused_at, value)
+        {
+            result.temporal = Some(serde_json::to_value(
+                temporal::TemporalWire::ConditionRefused { position },
+            )?);
+        }
         Ok(result)
     }
 }
@@ -3311,6 +3322,7 @@ fn write_document(
             &report.disposition,
             report.counterexample.as_ref(),
             selection,
+            report.refused_at,
         )?,
         usage: Usage {
             admission: AdmissionUsage {

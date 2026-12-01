@@ -10,7 +10,7 @@ use filament_exact::Cancel;
 
 use crate::fairness::constraint::{Constraint, Obligation, Strength};
 use crate::fairness::error::FairnessError;
-use crate::fairness::graph::{EdgeLabel, Graph, Identity, Vertex};
+use crate::fairness::graph::{EdgeLabel, GraphView, Identity, Vertex};
 use crate::fairness::scc::{is_live, live_components};
 
 /// What the filter found for one component, in the order it tests: the first
@@ -137,8 +137,8 @@ impl Analysis {
 ///
 /// [`FairnessError::UnknownVertex`] when `within` names a vertex not in the
 /// graph; [`FairnessError::Cancelled`] when `cancel` is cancelled.
-pub fn analyze(
-    graph: &Graph,
+pub fn analyze<G: GraphView>(
+    graph: &G,
     within: &BTreeSet<Vertex>,
     constraints: &[Constraint],
     cancel: &Cancel,
@@ -154,13 +154,13 @@ pub fn analyze(
 /// One run of the filter. Each level reads the subgraph induced by its
 /// vertices with the edges taking `removed` left out: the loads that
 /// enclosing visibility refinements removed.
-struct Filter<'a> {
-    graph: &'a Graph,
+struct Filter<'a, G: GraphView> {
+    graph: &'a G,
     constraints: &'a [Constraint],
     cancel: &'a Cancel,
 }
 
-impl Filter<'_> {
+impl<G: GraphView> Filter<'_, G> {
     fn analyze(
         &self,
         within: &BTreeSet<Vertex>,
@@ -334,8 +334,8 @@ impl Filter<'_> {
         takes: impl Fn(EdgeLabel) -> bool,
     ) -> bool {
         members.iter().any(|vertex| {
-            self.graph.edges_from(*vertex).iter().any(|edge| {
-                members.contains(&edge.target) && is_live(edge, removed) && takes(edge.label)
+            self.graph.edges_from(*vertex).any(|edge| {
+                members.contains(&edge.target) && is_live(&edge, removed) && takes(edge.label)
             })
         })
     }

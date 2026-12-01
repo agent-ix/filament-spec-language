@@ -166,9 +166,14 @@ impl Solution {
             let action = selected
                 .get(&state)
                 .ok_or_else(|| fault("elapsed-complete-path-choice"))?;
-            for edge in product.outgoing(ProbStateId(state)).iter().filter(|edge| {
-                !edge.probability.is_zero() && super::super::same_action(&edge.choice, action)
-            }) {
+            for (position, edge) in product
+                .outgoing(ProbStateId(state))
+                .iter()
+                .enumerate()
+                .filter(|(_, edge)| {
+                    !edge.probability.is_zero() && super::super::same_action(&edge.choice, action)
+                })
+            {
                 budget.step()?;
                 let mut bytes = step_storage(
                     &edge.choice,
@@ -224,6 +229,7 @@ impl Solution {
                     probability: edge.probability.clone(),
                     elapsed: edge.elapsed.clone(),
                     to: edge.to,
+                    edge: position,
                     rewards: edge.rewards.clone(),
                 });
                 queue
@@ -883,7 +889,7 @@ mod tests {
             .probabilistic_model()
             .claim("Probe")
             .expect("claim");
-        let timed = TimedSystem::new(&system, &claim.subject.alias).expect("named dense time");
+        let timed = TimedSystem::for_subject(&system, &claim.subject).expect("named dense time");
         let mut limits = ExactProbLimits::default();
         limits.model.limits.max_states = 16_384;
         limits.model.limits.max_transitions = 131_072;

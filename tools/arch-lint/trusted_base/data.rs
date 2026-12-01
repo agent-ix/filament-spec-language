@@ -12,6 +12,7 @@ const CLASSES: Classes = Classes {
     checker_files: &[
         "probability_certificate.rs",
         "probability_certificate/**",
+        "probability_certificate_wire.rs",
         "certificate.rs",
         "certificate/**",
         "hybrid_replay.rs",
@@ -416,17 +417,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         &[
             ("fsl_eval::automaton", &["fsl_eval::automaton"]),
             ("model_check::item", &["fsl_replay::model_check::item"]),
-        ],
-    ),
-    row(
-        "S-2",
-        Rule::SharedSemantics,
-        &[
-            ("fsl_eval::probabilistic", &[]),
-            (
-                "advance_nested_timed_deadline",
-                &["fsl_eval::probabilistic::advance_nested_timed_deadline"],
-            ),
         ],
     ),
     row(

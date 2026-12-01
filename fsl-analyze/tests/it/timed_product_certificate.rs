@@ -31,9 +31,12 @@ mod elapsed_region;
 mod region_idle;
 mod region_successor;
 mod region_walks;
+mod reset_long_run;
 mod tie_elapsed;
+mod window_witness;
 mod witness_delays;
 mod witness_run;
+mod witness_ties;
 
 const PROFILES: &str = "profile ev = \"filament.temporal.timed/v1\";\n\
      profile inf = \"filament.temporal.infinite-trace/v1\";\n";
@@ -257,6 +260,32 @@ pub(crate) fn is_refuted(record: &AnalyzeRecord) -> bool {
         record.terminal().map(|terminal| terminal.value()),
         Some(TerminalValue::Refuted)
     )
+}
+
+/// The exact initial value in an independently replayed reset-ratio subsystem.
+fn refuted_ratio_value(record: &AnalyzeRecord) -> Rational {
+    let replayed = record
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("an independently replayed refutation");
+    // Subsystem coverage is the whole probability space; its ratio is a
+    // separate value row and is not the path-set probability mass.
+    assert_eq!(replayed.mass(), Some(&ratio(1, 1)));
+    let evidence = replayed.found.evidence();
+    let document = fsl_replay::read_reset_long_run_probability_certificate(
+        evidence.subsystem.as_ref().expect("subsystem").as_bytes(),
+        limits(),
+        &Cancel::new(),
+    )
+    .expect("the reproduced typed certificate");
+    document
+        .certificate
+        .values
+        .iter()
+        .find(|row| row.state == evidence.initial_key)
+        .expect("the checked actual initial row")
+        .value
+        .clone()
 }
 
 /// The `timed-product/v1` document a proof retains.
@@ -1095,6 +1124,7 @@ fn every_scheduler_discrete_delay_refutes() {
         .as_ref()
         .expect("the refutation carries its witness")
         .mass()
+        .expect("replayed path-set mass")
         .clone();
     assert_eq!(mass, ratio(871, 160_000));
 }
@@ -1117,7 +1147,10 @@ fn deadline_at_995_refutes_with_two_losses_at_the_horizon() {
         .probabilistic_counterexample
         .as_ref()
         .expect("the refutation has reproduced path evidence");
-    assert_eq!(counterexample.mass(), &ratio(1, 100));
+    assert_eq!(
+        counterexample.mass().expect("replayed path-set mass"),
+        &ratio(1, 100)
+    );
     let evidence = counterexample.evidence();
     assert_eq!(evidence.paths.len(), 1);
     let path = &evidence.paths[0];
@@ -1229,7 +1262,7 @@ fn a_timed_witness_with_another_binding_is_refused() {
     let Ok(ProbabilityWitnessReplay::Reproduced(token)) = replayed else {
         panic!("the produced witness reproduces: {replayed:?}");
     };
-    assert_eq!(token.mass(), &ratio(1, 1));
+    assert_eq!(token.mass().expect("replayed path-set mass"), &ratio(1, 1));
     let mut named = witness.clone();
     named.instance = named.binding.clone();
     for (name, altered) in [
@@ -1383,7 +1416,10 @@ fn a_forged_decided_target_is_neither_counted_nor_reported() {
                     .post_key = other;
             });
             if let Some(reproduced) = forged.probabilistic_counterexample.as_ref() {
-                assert_eq!(reproduced.mass(), honest_witness.mass());
+                assert_eq!(
+                    reproduced.mass().expect("replayed path-set mass"),
+                    honest_witness.mass().expect("producer path-set mass")
+                );
                 assert!(reproduced.evidence().paths.len() <= paths);
                 dropped_one |= reproduced.evidence().paths.len() < paths;
             }
@@ -1559,6 +1595,7 @@ fn a_workload_refutes_a_timed_deadline_with_its_exact_mass() {
         .as_ref()
         .expect("the refutation carries its witness")
         .mass()
+        .expect("replayed path-set mass")
         .clone();
     assert_eq!(mass, ratio(21, 40));
 }
@@ -1631,6 +1668,7 @@ fn witness_mass(record: &AnalyzeRecord) -> Rational {
         .as_ref()
         .expect("the refutation carries its witness")
         .mass()
+        .expect("replayed path-set mass")
         .clone()
 }
 
@@ -2222,6 +2260,7 @@ fn elapsed_quantile_tight_search_refutes() {
         .as_ref()
         .expect("the refutation carries its witness")
         .mass()
+        .expect("replayed path-set mass")
         .clone();
     assert_eq!(mass, ratio(9, 10));
 }
@@ -2240,6 +2279,7 @@ fn elapsed_quantile_at_most_refutation_carries_its_replayed_mass() {
         .as_ref()
         .expect("the refutation carries its witness")
         .mass()
+        .expect("replayed path-set mass")
         .clone();
     assert_eq!(mass, ratio(1, 1));
 }
@@ -3183,7 +3223,10 @@ fn an_every_scheduler_race_without_ties_is_one_choice() {
         .probabilistic_counterexample
         .as_ref()
         .expect("the refutation carries its replayed witness");
-    assert_eq!(counterexample.mass(), &ratio(1, 4));
+    assert_eq!(
+        counterexample.mass().expect("replayed path-set mass"),
+        &ratio(1, 4)
+    );
     assert_eq!(counterexample.evidence().paths.len(), 1);
 }
 

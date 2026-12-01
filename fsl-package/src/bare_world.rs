@@ -97,18 +97,22 @@ impl BareWorld {
 /// Whether a value of `value_type` can hold an object reference: a
 /// reference, or an option, collection or map of one.
 fn holds_reference(value_type: &ValueType) -> bool {
-    match value_type {
-        ValueType::Reference(_) => true,
-        ValueType::Option(inner) => holds_reference(inner),
-        ValueType::Collection(collection) => holds_reference(collection.element()),
-        ValueType::Map(map) => holds_reference(map.values()),
-        _ => false,
+    let mut current = value_type;
+    loop {
+        current = match current {
+            ValueType::Reference(_) => return true,
+            ValueType::Option(inner) => inner,
+            ValueType::Collection(collection) => collection.element(),
+            ValueType::Map(map) => map.values(),
+            _ => return false,
+        };
     }
 }
 
 /// The selected source-record row carries clock members outside the Exact
 /// type graph. Rebuild only the Clock reference data type those rows encode.
 #[implements("FR-106-AC-72")]
+#[ix_trace_rs::string_edge]
 fn source_clock_value_type(
     member_type: &str,
     layers: &[filament_contract_model::SelectedClockCollectionLayer],
@@ -548,5 +552,57 @@ impl BarePackage<'_> {
                 .map_err(|_| fault("bare-composites-are-a-closed-environment")),
             None => Ok(world),
         }
+    }
+}
+
+#[cfg(test)]
+mod stack_safety {
+    use super::holds_reference;
+    use crate::term_scan::deep::{on_small_stack, DEPTH};
+    use filament_exact::{CardinalityBound, CollectionKind, CollectionType, ValueType};
+
+    /// The recursive form this module replaced.
+    fn recursive_reference(value_type: &ValueType) -> bool {
+        match value_type {
+            ValueType::Reference(_) => true,
+            ValueType::Option(inner) => recursive_reference(inner),
+            ValueType::Collection(collection) => recursive_reference(collection.element()),
+            ValueType::Map(map) => recursive_reference(map.values()),
+            _ => false,
+        }
+    }
+
+    fn wrapped(depth: usize, innermost: ValueType) -> ValueType {
+        (0..depth).fold(innermost, |inner, level| match level % 2 {
+            0 => ValueType::Option(std::sync::Arc::new(inner)),
+            _ => ValueType::collection(CollectionType::new(
+                CollectionKind::Sequence,
+                inner,
+                CardinalityBound::new(0, 3).ok(),
+            )),
+        })
+    }
+
+    #[test]
+    fn holds_reference_matches_the_recursive_form() {
+        for depth in 0..6 {
+            for innermost in [ValueType::Boolean, ValueType::String] {
+                let value = wrapped(depth, innermost);
+                assert_eq!(holds_reference(&value), recursive_reference(&value));
+                assert!(!holds_reference(&value));
+            }
+        }
+    }
+
+    /// A 100,000-deep option and collection nest is read on a 512 KiB stack.
+    /// `ValueType` belongs to `filament-exact`, whose own drop recurses, so
+    /// the test leaks the value instead of dropping it.
+    #[test]
+    fn holds_reference_walks_a_deep_type_on_a_small_stack() {
+        on_small_stack(|| {
+            let value = wrapped(DEPTH, ValueType::Boolean);
+            assert!(!holds_reference(&value));
+            std::mem::forget(value);
+        });
     }
 }

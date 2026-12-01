@@ -80,6 +80,7 @@ mod checked_dispatch;
 mod claims;
 mod composition;
 mod dispatch_link;
+pub mod evaluator;
 pub mod footprint;
 mod guarantee;
 mod numeric_conversion;
@@ -119,6 +120,7 @@ mod identity;
 mod model_conformance;
 mod model_gate;
 mod model_spelling;
+pub(crate) use model_spelling::PackageTable;
 mod navigation;
 // The nested expression forms of TC-415, shared by this crate's tests and the
 // package emitter's tests, so only `test-support` exposes them.
@@ -135,7 +137,7 @@ pub mod union_fixture;
 pub mod imports;
 #[cfg(not(any(test, feature = "test-support")))]
 pub(crate) mod imports;
-mod ir;
+pub(crate) mod ir;
 mod key_order;
 pub use key_order::node_keys_within;
 mod layer;
@@ -305,6 +307,7 @@ pub use lowering::{
     model_root_key, AdmittedModel, ForeignView, ModelClause, SemanticGraph, SemanticNode,
     SourceCollection, SourceEnumDeclaration, SourceEnumMember,
 };
+pub use node_key::quantity_spelling;
 pub use node_key::{
     AbstractionTerm, ExtensionClauseTerm, ExtensionTerm, FrameEntry, ObjectEntry, PopulationEntry,
 };
@@ -499,10 +502,10 @@ pub use family::fixtures::{
     root_location, scope_with, SCALAR_LIMITS_UNLIMITED,
 };
 pub use ir::{
-    CheckedBody, CheckedNode, EqualityConversionEdgeIdentity, EqualityDimensionIdentity,
-    EqualityDimensionRole, EqualityDimensionTermIdentity, EqualityOperandTypeFact,
-    EqualityOperandTypeIdentity, EqualityProducerData, EqualityProducerIdentity,
-    EqualityUnitIdentityFact, EqualityUnitOperandRole, EqualityUnitTypeFact, Node, NodeId, Slot,
+    CheckedNode, EqualityConversionEdgeIdentity, EqualityDimensionIdentity, EqualityDimensionRole,
+    EqualityDimensionTermIdentity, EqualityOperandTypeFact, EqualityOperandTypeIdentity,
+    EqualityProducerData, EqualityProducerIdentity, EqualityUnitIdentityFact,
+    EqualityUnitOperandRole, EqualityUnitTypeFact, Node, NodeId, Slot,
 };
 
 pub(crate) use assemble::dense_model_data_environment;
@@ -587,7 +590,7 @@ pub use ir::{
 };
 pub use model_conformance::ModelConformanceFailure;
 pub use navigation::{EndDeclaration, RelationshipDeclaration, Relationships};
-pub use profile::TemporalProfile;
+pub use profile::{AssuranceProfile, TemporalProfile};
 pub use protocol_clause::{
     CausalEdge, CheckedAttempt, CheckedAwait, CheckedControl, CheckedControlTree,
     CheckedJoinPolicy, CheckedOperationNodes, CheckedOutstanding, CheckedOwner, CheckedParallel,
@@ -663,7 +666,7 @@ struct CheckedFunction {
     /// (`lowering`), independent of this function's position in the
     /// package's function list.
     identity: filament_exact::NodeKey,
-    body: CheckedBody,
+    body: ir::CheckedBody,
     slots: usize,
     /// Compound units the body's checked typing formed; evaluation needs
     /// these identities to read compound conversion sources and targets.
@@ -1095,6 +1098,8 @@ pub struct FslCheckedGraph {
     /// FR-110: the header-selectable layers the unit's header profiles
     /// resolve to, ascending.
     header_layers: Vec<crate::value::layer::HeaderLayer>,
+    /// Whether the checked source selected FR-1052's certified assurance profile.
+    assurance_profile_selected: bool,
     /// The synthetic domain packages the unit's `object` declarations build
     /// (FR-569), which view admission normalizes in place of a document.
     source_packages: Vec<crate::model::domain_package::DomainPackage>,
@@ -1144,7 +1149,7 @@ pub struct FslCheckedGraph {
     abstractions: Vec<fsl_forms::AbstractionDeclarationForm>,
     /// FR-304: what each `model` alias exports, for the names an
     /// `abstraction` declaration writes.
-    model_names: BTreeMap<String, abstraction::ModelNames>,
+    model_names: PackageTable<abstraction::ModelNames>,
     /// FR-304: the relation the `abstraction` declarations check to, when
     /// the unit holds any.
     abstraction: Option<CheckedAbstractionRelation>,
@@ -1231,16 +1236,16 @@ pub struct FslCheckedGraph {
     operation_frames: Vec<CheckedOperationFrame>,
     /// Each `model` alias's object types, by artifact id: the table
     /// [`Self::field_domain`] resolves a field selection's alias and type in.
-    model_objects: BTreeMap<String, BTreeMap<Identifier, filament_checked::key::DeclarationKey>>,
+    model_objects: ModelTypeTable,
     /// FR-115, FR-121: each `model` alias's operation owners (object types,
     /// processes and state machines), by artifact id: the table
     /// [`Self::resolve_operation`] resolves an operation selection's alias
     /// and owner in.
-    model_owners: BTreeMap<String, BTreeMap<Identifier, filament_checked::key::DeclarationKey>>,
+    model_owners: ModelTypeTable,
     /// FR-116, FR-121: each `model` alias's top-level declarations that are
     /// not operation owners, by artifact id: the nodes that cannot declare
     /// operations a frame names.
-    model_non_owners: BTreeMap<String, std::collections::BTreeSet<Identifier>>,
+    model_non_owners: PackageTable<std::collections::BTreeSet<Identifier>>,
     /// FR-115: every admitted operation owner's effective identity, by its
     /// declaration key.
     owner_types: BTreeMap<filament_checked::key::DeclarationKey, filament_exact::EffectiveId>,
@@ -1256,7 +1261,7 @@ pub struct FslCheckedGraph {
     /// artifact id, each with its canonical member type and ordinal, as
     /// [`AdmittedModel::population_domains`] orders them: the table
     /// [`Self::population_domain`] resolves a population in.
-    model_populations: BTreeMap<String, BTreeMap<Identifier, state_clause::PopulationDomain>>,
+    model_populations: PackageTable<BTreeMap<Identifier, state_clause::PopulationDomain>>,
     /// FR-380: every `bound` declaration, ascending by label.
     population_bounds: Vec<CheckedPopulationBound>,
     /// FR-304: every admitted population's declaration key, with its
@@ -1338,6 +1343,7 @@ impl DebugWith for FslCheckedGraph {
             model_roots,
             model_root_locations,
             header_layers,
+            assurance_profile_selected,
             source_packages,
             source_object_identity_fields,
             extension_selections,
@@ -1477,6 +1483,7 @@ impl DebugWith for FslCheckedGraph {
             .field("model_roots", &NodeList(model_roots.iter(), table))
             .field("model_root_locations", model_root_locations)
             .field("header_layers", &header_layers)
+            .field("assurance_profile_selected", &assurance_profile_selected)
             .field("source_packages", &source_packages)
             .field(
                 "source_object_identity_fields",
@@ -1588,23 +1595,23 @@ pub struct TemporalClauseNode {
     formula_nodes: Vec<filament_exact::NodeKey>,
     /// Each `holds` atom's checked condition and its slot count, by the
     /// atom's formula node index.
-    conditions: BTreeMap<usize, (CheckedBody, usize)>,
+    conditions: BTreeMap<usize, (ir::CheckedBody, usize)>,
     /// Each aggregate atom's checked expressions and slot counts.
     aggregates: BTreeMap<usize, CheckedAggregateConditions>,
     /// An `on each ... when (g)` activation's checked guard and its slot
     /// count.
-    guard: Option<(CheckedBody, usize)>,
+    guard: Option<(ir::CheckedBody, usize)>,
     /// Each capture's checked initializer and its slot count, in source
     /// order.
-    captures: Vec<(CheckedBody, usize)>,
+    captures: Vec<(ir::CheckedBody, usize)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 struct CheckedAggregateConditions {
-    value: Option<(CheckedBody, usize)>,
-    filter: Option<(CheckedBody, usize)>,
-    predicate: Option<(CheckedBody, usize)>,
-    threshold: (CheckedBody, usize),
+    value: Option<(ir::CheckedBody, usize)>,
+    filter: Option<(ir::CheckedBody, usize)>,
+    predicate: Option<(ir::CheckedBody, usize)>,
+    threshold: (ir::CheckedBody, usize),
 }
 
 /// Borrowed checked expressions of one temporal aggregate.
@@ -1823,7 +1830,7 @@ pub struct CheckedExpression {
     /// The exact checked graph that established this expression's typing.
     graph_identity: CheckedGraphIdentity,
     parameters: Vec<(String, ValueType)>,
-    root: CheckedBody,
+    root: ir::CheckedBody,
     slots: usize,
     /// Compound units the expression's checked typing formed.
     formed_units: FormedUnits,
@@ -1870,7 +1877,7 @@ impl CheckedExpression {
     }
 
     /// The checked expression's whole node arena.
-    pub fn body(&self) -> &CheckedBody {
+    pub fn body(&self) -> &ir::CheckedBody {
         &self.root
     }
 
@@ -3414,13 +3421,11 @@ impl PackageDeclarations {
             .select_declared_ieee_profile(&signatures, has_ieee_literal)
             .map_err(|refusal| vec![refusal])?;
         let signatures = Signatures::new(signatures);
-        let plan_populations = NamedScope::of(&self.models, &scope, None);
         let checked_syntheses = synthesis::check_forms(
             &self.synthesis_forms,
             synthesis::SynthesisCheckContext {
                 scope: &scope,
                 signatures: &signatures,
-                named: &plan_populations,
                 source: &self.source,
                 source_owners: &self.source_owners,
                 package_name: &self.package_name,
@@ -4265,7 +4270,7 @@ impl PackageDeclarations {
         // declaration, claim or requirement record; its body is kept for
         // evaluation per value.
         let mut type_invariants = Vec::with_capacity(self.type_invariants.len());
-        let function_bodies: Vec<&CheckedBody> =
+        let function_bodies: Vec<&ir::CheckedBody> =
             drafts.iter().map(|(_, body, _)| &body.body).collect();
         for invariant in &self.type_invariants {
             let location = invariant.location();
@@ -4394,33 +4399,47 @@ impl PackageDeclarations {
                 }
             }
         }
+        // FR-480-AC-22: a record per package under an alias, since two units
+        // may bind one alias to two packages.
         for (alias, kind) in &self.alias_names {
-            if *kind == AliasKind::Model
-                && !terminals.iter().any(|terminal| terminal.model == *alias)
-            {
-                let Some(package) = models
+            if *kind != AliasKind::Model {
+                continue;
+            }
+            let mut packages: Vec<&String> = models
+                .iter()
+                .filter(|model| model.alias() == Some(alias.as_str()))
+                .map(|model| &model.selection().identity)
+                .collect();
+            packages.sort();
+            packages.dedup();
+            if packages.is_empty() && !terminals.iter().any(|terminal| terminal.model == *alias) {
+                refusals.push(SemanticCheckRefusal {
+                    location: Location::root(Origin::Expression),
+                    cause: Box::new(CheckCause::InternalFault(Box::new(
+                        KeyFault::MissingAdmittedModel(alias.clone()),
+                    ))),
+                });
+                return Err(refusals);
+            }
+            for package in packages {
+                if terminals
                     .iter()
-                    .find(|model| model.alias() == Some(alias.as_str()))
-                    .map(|model| model.selection().identity.clone())
-                else {
-                    refusals.push(SemanticCheckRefusal {
-                        location: Location::root(Origin::Expression),
-                        cause: Box::new(CheckCause::InternalFault(Box::new(
-                            KeyFault::MissingAdmittedModel(alias.clone()),
-                        ))),
-                    });
-                    return Err(refusals);
-                };
+                    .any(|terminal| terminal.model == *alias && terminal.package == *package)
+                {
+                    continue;
+                }
                 terminals.push(CheckedTerminal {
                     model: alias.clone(),
-                    package,
+                    package: package.clone(),
                     name: None,
                     declaration: TerminalDeclaration::None,
                     occurrence: None,
                 });
             }
         }
-        terminals.sort_by(|left, right| left.model.cmp(&right.model));
+        terminals.sort_by(|left, right| {
+            (&left.model, &left.package).cmp(&(&right.model, &right.package))
+        });
         // FR-230: each timed model's guard parts, time invariants and
         // `urgent when` predicates, each typed as a Boolean over the state.
         let mut timed_models = {
@@ -5843,7 +5862,7 @@ impl PackageDeclarations {
             .map(|(signature, body, _)| termination::TerminationSubject {
                 name: &signature.name,
                 parameters: &signature.parameters,
-                measure: body.measure.as_ref().map(CheckedBody::root),
+                measure: body.measure.as_ref().map(ir::CheckedBody::root),
                 calls: &body.calls,
             })
             .collect();
@@ -6127,7 +6146,7 @@ impl PackageDeclarations {
                         result: &signature.result,
                         body: body.body.root(),
                         body_slots: &body.slot_names,
-                        measure: body.measure.as_ref().map(CheckedBody::root),
+                        measure: body.measure.as_ref().map(ir::CheckedBody::root),
                         measure_slots: &body.measure_slot_names,
                         population_targets: population_targets
                             .get(index)
@@ -7116,6 +7135,24 @@ impl PackageDeclarations {
                     None
                 }
             };
+        // FSpec FR-322 "Clock-reading predicate expression": each timed
+        // model lists the constraints the claims name on its clocks.
+        for claimed in lowering.claim_constraints() {
+            if !timed_models
+                .iter_mut()
+                .any(|model| model.add_claim_constraint(claimed))
+            {
+                refusals.push(SemanticCheckRefusal {
+                    location: root(Origin::Expression),
+                    cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
+                        filament_semantic_value::catalog::InternalFault::new(
+                            "S3",
+                            "clock-predicate-constraint-names-a-timed-clock",
+                        ),
+                    )))),
+                });
+            }
+        }
         // FR-447, FSpec FR-481: each checked hybrid model, then each claim
         // over one, after every function their terms may call.
         let mut lowered_hybrids = Vec::with_capacity(checked_hybrid_models.len());
@@ -7201,10 +7238,9 @@ impl PackageDeclarations {
         // every function its predicate may call.
         let mut lowered_terminals = Vec::with_capacity(terminals.len());
         for (index, declaration) in self.terminals.iter().enumerate() {
-            let Some(checked) = terminals
-                .iter()
-                .find(|checked| checked.model == declaration.model)
-            else {
+            let Some(checked) = terminals.iter().find(|checked| {
+                checked.model == declaration.model && checked.package == declaration.package
+            }) else {
                 continue;
             };
             match lowering.terminal(&lowering::TerminalInput {
@@ -7213,7 +7249,11 @@ impl PackageDeclarations {
                 package: &declaration.package,
                 declaration: &checked.declaration,
             }) {
-                Ok(key) => lowered_terminals.push((index, declaration.model.clone(), key)),
+                Ok(key) => lowered_terminals.push((
+                    index,
+                    (declaration.model.clone(), declaration.package.clone()),
+                    key,
+                )),
                 Err(refusal) => {
                     refusals.push(refusal);
                     if cancel.tripped().is_some() {
@@ -7924,7 +7964,7 @@ impl PackageDeclarations {
         }
         // FR-411: each terminal node's `claim` occurrence, the key a reader of
         // the emitted package finds the declaration's node by.
-        for (index, model, key) in &lowered_terminals {
+        for (index, (model, package), key) in &lowered_terminals {
             let location = lowering::terminal_location(*index, lowering::TerminalSite::Claim);
             let claim = occurrences
                 .first_origin(key, family::OccurrenceRole::Claim, |at| *at == location)
@@ -7936,7 +7976,10 @@ impl PackageDeclarations {
                         ))),
                     }]
                 })?;
-            if let Some(checked) = terminals.iter_mut().find(|checked| checked.model == *model) {
+            if let Some(checked) = terminals
+                .iter_mut()
+                .find(|checked| checked.model == *model && checked.package == *package)
+            {
                 checked.occurrence =
                     Some(OccurrenceKey::new(claims::wire(key.clone()), claim.clone()));
             }
@@ -8825,6 +8868,9 @@ impl PackageDeclarations {
             .verification_plans
             .iter()
             .map(|plan| {
+                // FR-480-AC-21: a domain `N::T` is the `T` of the package the
+                // plan's own unit binds `N` to.
+                let unit = self.source_owners.get(&plan.name.name);
                 plan.steps
                     .iter()
                     .map(|step| {
@@ -8834,7 +8880,8 @@ impl PackageDeclarations {
                             .split_once("::")
                             .unwrap_or(("", step.domain.name.as_str()));
                         let object = Identifier::new(object.to_owned()).ok()?;
-                        model_objects.get(alias)?.get(&object).cloned()
+                        let package = scope.model_spellings().package_identity(unit, alias);
+                        model_objects.read(alias, package)?.get(&object).cloned()
                     })
                     .collect()
             })
@@ -8848,6 +8895,9 @@ impl PackageDeclarations {
         let evaluator_dispatch_tables = evaluator_dispatch_tables(&dispatch_tables);
         let evaluator_task_sets = crate::evaluator::task_sets(&checked_task_sets);
         let evaluator_probabilistic = crate::evaluator::probabilistic_model(&probabilistic_model);
+        let assurance_profile_selected = self.profile_selections.iter().any(|profile| {
+            profile::AssuranceProfile::from_identity(&profile.selection.identity).is_some()
+        });
         let mut graph = FslCheckedGraph {
             graph_identity: CheckedGraphIdentity::fresh(),
             source,
@@ -8896,6 +8946,7 @@ impl PackageDeclarations {
             model_roots,
             model_root_locations,
             header_layers,
+            assurance_profile_selected,
             source_packages,
             source_object_identity_fields,
             extension_selections,
@@ -9396,7 +9447,8 @@ fn model_owner_tables(models: &[AdmittedModel]) -> (ModelTypeTable, TypeIdentiti
     type_tables(models, |model| Box::new(model.operation_owners()))
 }
 
-type ModelTypeTable = BTreeMap<String, BTreeMap<Identifier, filament_checked::key::DeclarationKey>>;
+pub(crate) type ModelTypeTable =
+    PackageTable<BTreeMap<Identifier, filament_checked::key::DeclarationKey>>;
 type TypeIdentities = BTreeMap<filament_checked::key::DeclarationKey, filament_exact::EffectiveId>;
 
 /// The tables of the declarations `select` picks from each admitted model.
@@ -9413,7 +9465,7 @@ fn type_tables<'m>(
             > + 'm,
     >,
 ) -> (ModelTypeTable, TypeIdentities) {
-    let mut by_alias = BTreeMap::new();
+    let mut by_alias = ModelTypeTable::default();
     let mut identities = BTreeMap::new();
     for model in models {
         let mut objects = BTreeMap::new();
@@ -9426,12 +9478,14 @@ fn type_tables<'m>(
                 objects.insert(artifact, key.clone());
             }
         }
-        // The source models of a package's several units share one alias (FR-569), so
-        // their declarations join under it instead of the last unit's replacing the rest.
+        // The source models of a package's several units each carry their own
+        // identity but are one model under one alias (FR-569), so the table
+        // joins their declarations under one key instead of the last unit's
+        // replacing the rest. Two units may bind one alias to two packages
+        // (FR-480-AC-20): each package keeps its own declarations.
         if let Some(alias) = model.alias() {
             by_alias
-                .entry(alias.to_owned())
-                .or_insert_with(BTreeMap::new)
+                .entry(alias, &model.selection().identity)
                 .extend(objects);
         }
     }
@@ -9442,21 +9496,21 @@ fn type_tables<'m>(
 /// operation owners, by artifact id.
 fn model_non_owner_tables(
     models: &[AdmittedModel],
-) -> BTreeMap<String, std::collections::BTreeSet<Identifier>> {
-    models
-        .iter()
-        .filter_map(|model| {
-            let alias = model.alias()?;
-            let names = model
-                .non_owner_declarations()
-                .filter_map(|key| {
-                    crate::model::intake::type_identity_segment(&key.package, &key.node)
-                        .and_then(|artifact| Identifier::new(artifact).ok())
-                })
-                .collect();
-            Some((alias.to_owned(), names))
-        })
-        .collect()
+) -> PackageTable<std::collections::BTreeSet<Identifier>> {
+    let mut table: PackageTable<std::collections::BTreeSet<Identifier>> = PackageTable::default();
+    for model in models {
+        let Some(alias) = model.alias() else {
+            continue;
+        };
+        let names = model.non_owner_declarations().filter_map(|key| {
+            crate::model::intake::type_identity_segment(&key.package, &key.node)
+                .and_then(|artifact| Identifier::new(artifact).ok())
+        });
+        table
+            .entry(alias, &model.selection().identity)
+            .extend(names);
+    }
+    table
 }
 
 /// ADR-012 §15.7: each `model` alias's population declarations by artifact
@@ -9465,34 +9519,38 @@ fn model_non_owner_tables(
 /// iterator a requirement record's population domain comes from.
 fn model_population_tables(
     models: &[AdmittedModel],
-) -> BTreeMap<String, BTreeMap<Identifier, state_clause::PopulationDomain>> {
-    models
-        .iter()
-        .filter_map(|model| {
-            let populations = model
-                .population_domains()
-                .filter_map(|(ordinal, population, object)| {
-                    let artifact = crate::model::intake::type_identity_segment(
-                        &population.key.package,
-                        &population.key.node,
-                    )
-                    .and_then(|artifact| Identifier::new(artifact).ok())?;
-                    let maximum = model
-                        .population_bound(&population.key)
-                        .map(|bound| bound.maximum);
-                    Some((
-                        artifact,
-                        state_clause::PopulationDomain {
-                            object,
-                            ordinal,
-                            maximum,
-                        },
-                    ))
-                })
-                .collect();
-            Some((model.alias()?.to_owned(), populations))
-        })
-        .collect()
+) -> PackageTable<BTreeMap<Identifier, state_clause::PopulationDomain>> {
+    let mut table: PackageTable<BTreeMap<Identifier, state_clause::PopulationDomain>> =
+        PackageTable::default();
+    for model in models {
+        let Some(alias) = model.alias() else {
+            continue;
+        };
+        let populations = model
+            .population_domains()
+            .filter_map(|(ordinal, population, object)| {
+                let artifact = crate::model::intake::type_identity_segment(
+                    &population.key.package,
+                    &population.key.node,
+                )
+                .and_then(|artifact| Identifier::new(artifact).ok())?;
+                let maximum = model
+                    .population_bound(&population.key)
+                    .map(|bound| bound.maximum);
+                Some((
+                    artifact,
+                    state_clause::PopulationDomain {
+                        object,
+                        ordinal,
+                        maximum,
+                    },
+                ))
+            });
+        table
+            .entry(alias, &model.selection().identity)
+            .extend(populations);
+    }
+    table
 }
 
 /// One `bound` declaration as checked (FR-380): the population it bounds
@@ -10171,10 +10229,13 @@ impl FslCheckedGraph {
     /// `model` names it as [`ModelTimeSource::model`] and
     /// [`CheckedTerminal::model`] do: the alias of the `model` declaration
     /// that selects it, or the package identity when no alias names it.
-    /// `None` for a name no selection carries.
+    /// `None` for a name no selection carries, and for an alias two units
+    /// bind to two packages, which names none (FR-480 "Selections and
+    /// imports"): a caller that holds a package identity reads it from its
+    /// own record, such as [`ProbabilisticOperation::key`].
     pub fn model_package_identity(&self, model: &str) -> Option<&str> {
         self.model_names
-            .get(model)
+            .read(model, None)
             .map(abstraction::ModelNames::package)
             .or_else(|| {
                 self.model_selections
@@ -10205,6 +10266,12 @@ impl FslCheckedGraph {
     /// `requires` closure of these.
     pub fn header_layers(&self) -> &[crate::value::layer::HeaderLayer] {
         &self.header_layers
+    }
+
+    /// Whether the source selected `filament.assurance.certified/v1`.
+    #[implements("FR-1052-AC-17")]
+    pub fn assurance_profile_selected(&self) -> bool {
+        self.assurance_profile_selected
     }
 
     /// FR-110 "Extension selection": the extension definitions the unit
@@ -10245,6 +10312,14 @@ impl FslCheckedGraph {
     /// the `package` of every structural node id of the graph.
     pub fn package_name(&self) -> &str {
         &self.package_name
+    }
+
+    /// The actual checked graphs of this package's admitted direct imports.
+    #[implements("FR-109-AC-16")]
+    pub fn imported_graphs(&self) -> impl Iterator<Item = &Self> {
+        self.scope()
+            .imported_packages()
+            .map(|import| import.graph.as_ref())
     }
 
     /// FR-753: the source-ordered verification plans that passed this
@@ -10642,19 +10717,46 @@ impl FslCheckedGraph {
         &self.timed_models
     }
 
-    /// FR-230: the checked timed model of the model alias `model`.
+    /// FR-230: the checked timed model of the model alias `model`; `None`
+    /// when several packages are timed under it (use
+    /// [`Self::timed_model_in`]).
     pub fn timed_model(&self, model: &str) -> Option<&TimedModel> {
+        let mut found = self
+            .timed_models
+            .iter()
+            .filter(|timed| timed.model() == model);
+        let only = found.next()?;
+        found.next().is_none().then_some(only)
+    }
+
+    /// FR-230, FR-480-AC-22: the checked timed model of the model alias
+    /// `model` on the package `package`.
+    #[implements("FR-480-AC-22")]
+    pub fn timed_model_in(&self, model: &str, package: &str) -> Option<&TimedModel> {
         self.timed_models
             .iter()
-            .find(|timed| timed.model() == model)
+            .find(|timed| timed.model() == model && timed.model_node().package() == package)
     }
 
     /// FR-124: the intended terminal states of the model `alias`; `None` when
-    /// no selected model has that alias.
+    /// no selected model has that alias, or when several packages are
+    /// selected under it (use [`Self::terminal_in`]).
     pub fn terminal(&self, alias: &str) -> Option<&CheckedTerminal> {
+        let mut found = self
+            .terminals
+            .iter()
+            .filter(|terminal| terminal.model == alias);
+        let only = found.next()?;
+        found.next().is_none().then_some(only)
+    }
+
+    /// FR-124, FR-480-AC-22: the intended terminal states of the model
+    /// `alias` on the package `package`.
+    #[implements("FR-480-AC-22")]
+    pub fn terminal_in(&self, alias: &str, package: &str) -> Option<&CheckedTerminal> {
         self.terminals
             .iter()
-            .find(|terminal| terminal.model == alias)
+            .find(|terminal| terminal.model == alias && terminal.package == package)
     }
 
     /// FR-135 to FR-137: every checked refinement, in declaration order.
@@ -10799,7 +10901,7 @@ impl FslCheckedGraph {
         object: &Identifier,
         operation: &Identifier,
     ) -> Option<OperationSelection> {
-        let object = self.model_owners.get(model.as_str())?.get(object)?;
+        let object = self.model_owners.read(model.as_str(), None)?.get(object)?;
         Some(OperationSelection {
             object: object.clone(),
             operation: operation.clone(),
@@ -10813,7 +10915,10 @@ impl FslCheckedGraph {
         object: &Identifier,
         operation: &Identifier,
     ) -> Option<OperationSelection> {
-        let object = self.model_owners.get(source_model::ALIAS)?.get(object)?;
+        let object = self
+            .model_owners
+            .read(source_model::ALIAS, None)?
+            .get(object)?;
         Some(OperationSelection {
             object: object.clone(),
             operation: operation.clone(),
@@ -10856,7 +10961,7 @@ impl FslCheckedGraph {
     /// `malformed-declaration`.
     pub fn names_non_owner_declaration(&self, model: &Identifier, object: &Identifier) -> bool {
         self.model_non_owners
-            .get(model.as_str())
+            .read(model.as_str(), None)
             .is_some_and(|names| names.contains(object))
     }
 
@@ -10872,7 +10977,7 @@ impl FslCheckedGraph {
         declaring: filament_exact::EffectiveId,
     ) -> Option<&Identifier> {
         self.model_owners
-            .get(model.as_str())?
+            .read(model.as_str(), None)?
             .iter()
             .find_map(|(artifact, declaration)| {
                 (self.owner_types.get(declaration) == Some(&declaring)).then_some(artifact)
@@ -10941,7 +11046,7 @@ impl FslCheckedGraph {
     > {
         let Some(context) = self
             .model_objects
-            .get(model.as_str())
+            .read(model.as_str(), None)
             .and_then(|objects| objects.get(object))
             .and_then(|declaration| self.object_types.get(declaration))
         else {
@@ -10988,7 +11093,7 @@ impl FslCheckedGraph {
     > {
         let Some(domain) = self
             .model_populations
-            .get(model.as_str())
+            .read(model.as_str(), None)
             .and_then(|populations| populations.get(population))
         else {
             return Ok(None);
@@ -11547,7 +11652,7 @@ fn register_protocol_sites(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use filament_exact::{Origin, Role};
     use ix_trace_rs::trace;

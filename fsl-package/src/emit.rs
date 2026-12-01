@@ -11,6 +11,8 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
+    marker::PhantomData,
+    rc::Rc,
     sync::Arc,
 };
 
@@ -43,14 +45,15 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::node_table::{scoped, DebugTable, DebugWith, With};
 use fsl_foundation::source::provenance::{PackageSourceMap, RawSourceRef, SourceRegion};
 use fsl_foundation::Code;
+use fsl_semantics::check::quantity_spelling;
 use fsl_semantics::check::wire_id::{StructuralIds, StructuralKeys};
 use fsl_semantics::check::{
-    AbstractionNodeRefusal, AbstractionNodes, Arrival, BindingValue, BodyTerm, CheckedRefinement,
-    CheckedScheduleClaim, CheckedTaskSets, FrameDeletesScoped, FrameModifies, FrameScope,
-    FrameTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue, MeasureEntry, MemberTerm,
-    NodeRef, NodeTag, OperationLaw, Operator, Owner, ScheduleClaim, SchedulingPolicy, SemanticNode,
-    SuppliesEntry, TemporalProfile, TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm,
-    Wcet,
+    AbstractionNodeRefusal, AbstractionNodes, Arrival, Binding, BindingValue, BodyTerm,
+    CheckedRefinement, CheckedScheduleClaim, CheckedTaskSets, FrameDeletesScoped, FrameModifies,
+    FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue, MeasureEntry,
+    MemberTerm, NodeRef, NodeTag, OperationLaw, Operator, Owner, ScheduleClaim, SchedulingPolicy,
+    SemanticNode, SuppliesEntry, TemporalProfile, TimeNominalForm, TimeNominalOrigin, TupleMember,
+    TupleTerm, Wcet,
 };
 use fsl_semantics::value::nominal_payload::NominalPayload;
 use fsl_semantics::value::{
@@ -2358,7 +2361,7 @@ impl<'g> Candidate<'g> {
                         .map_err(encoding)?;
                     let label = serde_json::to_string(&value);
                     fsl_foundation::node_wire::discard_node_json(value);
-                    Ok::<Box<str>, EmitRefusal>(label.map_err(encoding)?.into())
+                    Ok::<std::sync::Arc<str>, EmitRefusal>(label.map_err(encoding)?.into())
                 })
                 .transpose()?,
             declaration: node.declaration().map(|segments| CheckedDeclaration {
@@ -2790,40 +2793,92 @@ fn tuple_term(ids: &StructuralIds, tuple: &TupleTerm) -> Result<CheckedTerm, Emi
     })
 }
 
-fn member_term(ids: &StructuralIds, member: &MemberTerm) -> Result<CheckedTerm, EmitRefusal> {
-    Ok(match member {
-        MemberTerm::Leaf(leaf) => leaf_term(ids, leaf)?,
-        MemberTerm::Group(group) => group_term(ids, group)?,
-        MemberTerm::Binding(binding) => {
-            let value = match &binding.value {
-                BindingValue::Leaf(leaf) => leaf_term(ids, leaf)?,
-                BindingValue::Group(group) => group_term(ids, group)?,
-                BindingValue::Tuple(tuple) => tuple_term(ids, tuple)?,
-                BindingValue::Aggregate(aggregate) => CheckedTerm::Aggregate {
-                    members: aggregate
-                        .members
-                        .iter()
-                        .map(|value| member_term(ids, value))
-                        .collect::<Result<_, _>>()?,
-                    temporal_profile: None,
-                },
-                BindingValue::ExecutionPoint(_) => {
-                    return Err(encoding(
-                        "execution point appears outside operation-anchor body",
-                    ));
-                }
-            };
-            CheckedTerm::Binding {
-                name: binding.name.as_str().into(),
-                binder: binding
-                    .binder
-                    .as_ref()
-                    .map(|binder| admitted_id(ids, binder))
-                    .transpose()?,
-                value: Box::new(value),
+/// Builds a [`MemberTerm`]'s checked term bottom-up. Only a binding whose
+/// value is an aggregate has nested members; every other member is a leaf of
+/// the walk.
+struct MemberFold<'i, 't> {
+    ids: &'i StructuralIds,
+    members: PhantomData<&'t MemberTerm>,
+}
+
+impl<'t> fsl_foundation::walk::Fold for MemberFold<'_, 't> {
+    type Node = &'t MemberTerm;
+    /// The binding whose aggregate value the open node is building.
+    type Frame = &'t Binding<BindingValue>;
+    type Out = CheckedTerm;
+    type Err = EmitRefusal;
+
+    fn enter(
+        &mut self,
+        member: &'t MemberTerm,
+        kids: &mut fsl_foundation::walk::Kids<'_, '_, &'t MemberTerm>,
+    ) -> Result<fsl_foundation::walk::Entered<Self::Frame, CheckedTerm>, EmitRefusal> {
+        use fsl_foundation::walk::Entered;
+        let ids = self.ids;
+        Ok(match member {
+            MemberTerm::Leaf(leaf) => Entered::Done(leaf_term(ids, leaf)?),
+            MemberTerm::Group(group) => Entered::Done(group_term(ids, group)?),
+            MemberTerm::Binding(binding) => {
+                let value = match &binding.value {
+                    BindingValue::Leaf(leaf) => leaf_term(ids, leaf)?,
+                    BindingValue::Group(group) => group_term(ids, group)?,
+                    BindingValue::Tuple(tuple) => tuple_term(ids, tuple)?,
+                    BindingValue::Aggregate(aggregate) => {
+                        kids.extend(aggregate.members.iter());
+                        return Ok(Entered::Open(binding));
+                    }
+                    BindingValue::ExecutionPoint(_) => {
+                        return Err(encoding(
+                            "execution point appears outside operation-anchor body",
+                        ));
+                    }
+                };
+                Entered::Done(checked_binding(ids, binding, value)?)
             }
-        }
+        })
+    }
+
+    fn exit(
+        &mut self,
+        binding: &'t Binding<BindingValue>,
+        members: &mut [CheckedTerm],
+    ) -> Result<CheckedTerm, EmitRefusal> {
+        let aggregate = CheckedTerm::Aggregate {
+            members: members
+                .iter_mut()
+                .map(|member| core::mem::replace(member, CheckedTerm::aggregate(Vec::new())))
+                .collect(),
+            temporal_profile: None,
+        };
+        checked_binding(self.ids, binding, aggregate)
+    }
+}
+
+/// `binding` as a checked binding of the already built `value`.
+fn checked_binding(
+    ids: &StructuralIds,
+    binding: &Binding<BindingValue>,
+    value: CheckedTerm,
+) -> Result<CheckedTerm, EmitRefusal> {
+    Ok(CheckedTerm::Binding {
+        name: binding.name.as_str().into(),
+        binder: binding
+            .binder
+            .as_ref()
+            .map(|binder| admitted_id(ids, binder))
+            .transpose()?,
+        value: Box::new(value),
     })
+}
+
+fn member_term(ids: &StructuralIds, member: &MemberTerm) -> Result<CheckedTerm, EmitRefusal> {
+    fsl_foundation::walk::fold(
+        &mut MemberFold {
+            ids,
+            members: PhantomData,
+        },
+        member,
+    )
 }
 
 fn literal_value(value: &LiteralValue) -> Result<(LiteralKind, serde_json::Value), EmitRefusal> {
@@ -2848,6 +2903,7 @@ fn literal_value(value: &LiteralValue) -> Result<(LiteralKind, serde_json::Value
             (LiteralKind::Float64Bits, json!(format!("{value:016x}")))
         }
         LiteralValue::Quantity(value) => (LiteralKind::Quantity, json!(rational(value))),
+        LiteralValue::ClockBound(value) => (LiteralKind::Quantity, json!(quantity_spelling(value))),
         LiteralValue::Text(value) => (LiteralKind::Text, json!(value)),
         LiteralValue::String(value) => (LiteralKind::String, json!(value)),
         LiteralValue::Reference(value) => (LiteralKind::Reference, json!(value)),
@@ -4892,61 +4948,69 @@ fn rewrite_source_keys_in_clock_place(
 ) -> Result<(), EmitRefusal> {
     #[ix_trace_rs::string_edge]
     fn rewrite_term(
-        term: &mut CheckedTerm,
+        root: &mut CheckedTerm,
         source_keys: &SourceDeclarationKeys,
-        declaring: Option<&str>,
-        binding: Option<&str>,
     ) -> Result<(), EmitRefusal> {
-        match term {
-            CheckedTerm::Literal {
-                value_kind: LiteralKind::Text,
-                value,
-                ..
-            } => {
-                if let Some(text) = value.as_str() {
-                    let rewritten = match (binding, declaring) {
-                        (Some("member_identity"), Some(declaring)) => source_keys
-                            .member(declaring, text)
-                            .map_err(|_| EmitRefusal::SourceMapInvariant)?,
-                        _ => source_keys.text(text),
-                    };
-                    if rewritten != text {
-                        *value = CheckedJson::from_serializable(&rewritten)
-                            .map_err(|_| EmitRefusal::SourceMapInvariant)?;
-                    }
-                }
-            }
-            CheckedTerm::Aggregate { members, .. } => {
-                let row_declaring = members.iter().find_map(|member| match member {
-                    CheckedTerm::Binding { name, value, .. }
-                        if name.as_ref() == "declaring_type" =>
-                    {
-                        match value.as_ref() {
-                            CheckedTerm::Literal {
-                                value_kind: LiteralKind::Text,
-                                value,
-                                ..
-                            } => value.as_str().map(str::to_owned),
-                            _ => None,
+        // Each pending term carries the row's declaring type and the name of
+        // the binding it is the value of, as the recursive form passed them.
+        type Pending<'a> = (&'a mut CheckedTerm, Option<Rc<str>>, Option<&'a str>);
+        let mut pending: Vec<Pending<'_>> = vec![(root, None, None)];
+        while let Some((term, declaring, binding)) = pending.pop() {
+            match term {
+                CheckedTerm::Literal {
+                    value_kind: LiteralKind::Text,
+                    value,
+                    ..
+                } => {
+                    if let Some(text) = value.as_str() {
+                        let rewritten = match (binding, declaring.as_deref()) {
+                            (Some("member_identity"), Some(declaring)) => source_keys
+                                .member(declaring, text)
+                                .map_err(|_| EmitRefusal::SourceMapInvariant)?,
+                            _ => source_keys.text(text),
+                        };
+                        if rewritten != text {
+                            *value = CheckedJson::from_serializable(&rewritten)
+                                .map_err(|_| EmitRefusal::SourceMapInvariant)?;
                         }
                     }
-                    _ => None,
-                });
-                let declaring = row_declaring.as_deref().or(declaring);
-                for member in members {
-                    rewrite_term(member, source_keys, declaring, binding)?;
                 }
+                CheckedTerm::Aggregate { members, .. } => {
+                    let row_declaring = members.iter().find_map(|member| match member {
+                        CheckedTerm::Binding { name, value, .. }
+                            if name.as_ref() == "declaring_type" =>
+                        {
+                            match value.as_ref() {
+                                CheckedTerm::Literal {
+                                    value_kind: LiteralKind::Text,
+                                    value,
+                                    ..
+                                } => value.as_str().map(Rc::<str>::from),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    });
+                    let declaring = row_declaring.or(declaring);
+                    pending.extend(
+                        members
+                            .iter_mut()
+                            .rev()
+                            .map(|member| (member, declaring.clone(), binding)),
+                    );
+                }
+                CheckedTerm::Binding { name, value, .. } => {
+                    let name: &str = AsRef::as_ref(&*name);
+                    pending.push((value, declaring, Some(name)));
+                }
+                _ => {}
             }
-            CheckedTerm::Binding { name, value, .. } => {
-                rewrite_term(value, source_keys, declaring, Some(name.as_ref()))?;
-            }
-            _ => {}
         }
         Ok(())
     }
 
     if node.semantic_form.as_ref() == "clock_place" {
-        rewrite_term(&mut node.body, source_keys, None, None)?;
+        rewrite_term(&mut node.body, source_keys)?;
     }
     Ok(())
 }
@@ -5083,7 +5147,7 @@ fn checked_term_data(
     term_data.protocol_locations =
         protocol_locations::checked_protocol_locations(graph, producer_node_ids)?;
     meter.charge(&term_data.protocol_locations)?;
-    term_data.probabilistic_claims = checked_probabilistic_claims(graph, emitted_node_ids)?;
+    term_data.probabilistic_claims = checked_probabilistic_claims(graph, producer_node_ids)?;
     meter.charge(&term_data.probabilistic_claims)?;
     // Location rows retain original S3 application keys, just as equality
     // does. Resolve them through the actual timed substitutions, without
@@ -5109,7 +5173,7 @@ fn checked_term_data(
 /// read from the claim's name, span or form.
 fn checked_probabilistic_claims(
     graph: &CheckedGraph,
-    emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
+    producer_node_ids: &HashMap<NodeKey, CheckedNodeId>,
 ) -> Result<Vec<filament_contract_model::CheckedProbabilisticClaim>, EmitRefusal> {
     let claims = graph.probabilistic_model().claims();
     let mut rows = Vec::with_capacity(claims.len());
@@ -5118,7 +5182,7 @@ fn checked_probabilistic_claims(
             claim: claim.name.clone(),
         };
         let occurrence = claim.occurrence().ok_or_else(unkeyed)?;
-        let declaration = emitted_node_ids
+        let declaration = producer_node_ids
             .get(occurrence.node())
             .cloned()
             .ok_or_else(unkeyed)?;
@@ -6080,11 +6144,6 @@ fn span_region(span: fsl_foundation::Span) -> (u64, u64) {
     (span.start as u64, span.end as u64)
 }
 
-/// `value` as a reduced `numerator/denominator` quantity spelling.
-fn quantity_spelling(value: &filament_exact::Rational) -> String {
-    format!("{}/{}", value.numerator(), value.denominator())
-}
-
 fn claim_binding(name: &str, value: CheckedTerm) -> CheckedTerm {
     CheckedTerm::Binding {
         name: name.into(),
@@ -6405,9 +6464,7 @@ fn append_schedulability_claims(
                         .filter(|release| release.task_set() == claim.task_set)
                         .map(|release| {
                             let operation = release.operation();
-                            let selected_model_identity = graph
-                                .model_package_identity(operation.model())
-                                .ok_or(EmitRefusal::SourceMapInvariant)?;
+                            let selected_model_identity = operation.key().package.as_str();
                             let declaring_key = operation
                                 .declaring_key()
                                 .and_then(|key| {
@@ -6458,9 +6515,7 @@ fn append_schedulability_claims(
                         .filter(|mode| mode.task_set() == claim.task_set)
                         .map(|mode| {
                             let operation = mode.operation();
-                            let selected_model_identity = graph
-                                .model_package_identity(operation.model())
-                                .ok_or(EmitRefusal::SourceMapInvariant)?;
+                            let selected_model_identity = operation.key().package.as_str();
                             let declaring_key = operation
                                 .declaring_key()
                                 .and_then(|key| {
@@ -6563,6 +6618,64 @@ fn occur(
         .or_default()
         .push(region);
     metadata.node_id.clone()
+}
+
+/// FSpec FR-322 "Clock-reading predicate expression": the root lists every
+/// `clock_constraint` a claim's `clock_predicate` names. S3 wrote the node,
+/// so it is emitted with the graph and only listed here; one equal to a
+/// guard's or invariant's constraint is listed once, by that constraint, and
+/// the two nodes merge once their ids are final.
+#[implements("FR-254-AC-14")]
+fn list_claim_constraints(
+    ids: &StructuralIds,
+    model: &mut CheckedTimedModel,
+    claimed: &[(fsl_semantics::check::ConstraintNodes, NodeKey)],
+    unit: &CheckedNodeId,
+) -> Result<(), EmitRefusal> {
+    use fsl_semantics::check::ConstraintTargetNodes;
+    for (written, node) in claimed {
+        let ConstraintTargetNodes::Place {
+            clock,
+            owner,
+            slots,
+        } = &written.target
+        else {
+            return Err(EmitRefusal::TimedModelWriterInvariant(
+                "a claim constraint names a clock place",
+            ));
+        };
+        let target = CheckedConstraintTarget::Place {
+            place: model
+                .clock_places
+                .get(clock.index())
+                .map(|place| place.metadata.node_id.clone())
+                .ok_or(EmitRefusal::TimedModelWriterInvariant(
+                    "a clause names a clock with no place",
+                ))?,
+            owner: node_id(ids, owner),
+            slots: slots.iter().map(|key| node_id(ids, key)).collect(),
+        };
+        let comparison = clock_comparison(written.comparison);
+        let bound = quantity_spelling(&written.bound);
+        if model.constraints.iter().any(|held| {
+            held.target == target && held.comparison == comparison && held.bound == bound
+        }) {
+            continue;
+        }
+        let mut metadata = clause_metadata(node_id(ids, node));
+        metadata.occurrences.push(CheckedOccurrence {
+            role: CheckedOccurrenceRole::Expression,
+            ordinal: 0,
+        });
+        model.constraints.push(CheckedClockConstraint {
+            metadata,
+            target,
+            comparison,
+            bound,
+            bound_type: unit.clone(),
+        });
+    }
+    Ok(())
 }
 
 /// FSpec FR-322 "Clause nodes": the `clock_constraint`, `clock_guard`,
@@ -6901,68 +7014,148 @@ fn rekey_timed_model_nodes(
         if changes.is_empty() {
             return Ok(substitutions);
         }
-        // FR-322 "Operand index segments": a node whose own path holds a
-        // rekeyed node as an operand is rekeyed with it, so every operand
-        // stays a node of the graph.
-        // Several changed operands may meet at one node (for example, a
-        // slot domain and its presence predicate). Rebuild each target from
-        // its original candidate so no first rewrite hides a later operand.
-        let seeds = changes.clone();
-        let mut settled = false;
-        for _ in 0..=nodes.len() {
-            let previous = changes.clone();
-            for node in nodes.iter() {
-                let mut rekeyed = seeds
-                    .iter()
-                    .find(|(old, _)| *old == node.node_id)
-                    .map(|(_, new)| new)
-                    .unwrap_or(&node.node_id)
-                    .clone();
-                for (old, new) in &previous {
-                    if let Some(replacement) = with_operand(&rekeyed, old, new) {
-                        rekeyed = replacement;
-                    }
-                }
-                if rekeyed != node.node_id {
-                    match changes.iter_mut().find(|(old, _)| *old == node.node_id) {
-                        Some((_, target)) => *target = rekeyed,
-                        None => changes.push((node.node_id.clone(), rekeyed)),
-                    }
-                }
-            }
-            if changes == previous {
-                settled = true;
-                break;
-            }
-        }
-        if !settled {
-            return Err(EmitRefusal::TimedModelWriterInvariant(
-                "timed-node operand propagation did not converge",
-            ));
-        }
-        for (old, new) in changes {
-            substitutions.push((
-                keys.key(&old)
-                    .map_err(|_| EmitRefusal::SourceMapInvariant)?,
-                keys.key(&new)
-                    .map_err(|_| EmitRefusal::SourceMapInvariant)?,
-            ));
-            for node in nodes.iter_mut() {
-                node.replace_node_id(&old, &new);
-            }
-            for entry in source_map.iter_mut() {
-                if entry.node_id == old {
-                    entry.node_id = new.clone();
-                }
-            }
-            if let Some(data) = term_data.as_mut() {
-                replace_term_data_node(data, &old, &new);
-            }
-        }
+        apply_renames(
+            &mut keys,
+            changes,
+            nodes,
+            source_map,
+            term_data,
+            &mut substitutions,
+        )?;
     }
     Err(EmitRefusal::TimedModelWriterInvariant(
         "timed-node identity propagation did not converge",
     ))
+}
+
+/// Rename each node of `changes` (old id, new id) wherever the graph names
+/// it. FR-322 "Operand index segments": a node whose own path holds a renamed
+/// node as an operand is renamed with it, so every operand stays a node of the
+/// graph.
+fn apply_renames(
+    keys: &mut StructuralKeys,
+    mut changes: Vec<(CheckedNodeId, CheckedNodeId)>,
+    nodes: &mut [CheckedSemanticNodeV2],
+    source_map: &mut [CheckedSourceMapEntry],
+    term_data: &mut Option<filament_contract_model::CheckedTermDataV2>,
+    substitutions: &mut Vec<(NodeKey, NodeKey)>,
+) -> Result<(), EmitRefusal> {
+    // Several changed operands may meet at one node (for example, a slot
+    // domain and its presence predicate). Rebuild each target from its
+    // original candidate so no first rewrite hides a later operand.
+    let seeds = changes.clone();
+    let mut settled = false;
+    for _ in 0..=nodes.len() {
+        let previous = changes.clone();
+        for node in nodes.iter() {
+            let mut rekeyed = seeds
+                .iter()
+                .find(|(old, _)| *old == node.node_id)
+                .map(|(_, new)| new)
+                .unwrap_or(&node.node_id)
+                .clone();
+            for (old, new) in &previous {
+                if let Some(replacement) = with_operand(&rekeyed, old, new) {
+                    rekeyed = replacement;
+                }
+            }
+            if rekeyed != node.node_id {
+                match changes.iter_mut().find(|(old, _)| *old == node.node_id) {
+                    Some((_, target)) => *target = rekeyed,
+                    None => changes.push((node.node_id.clone(), rekeyed)),
+                }
+            }
+        }
+        if changes == previous {
+            settled = true;
+            break;
+        }
+    }
+    if !settled {
+        return Err(EmitRefusal::TimedModelWriterInvariant(
+            "timed-node operand propagation did not converge",
+        ));
+    }
+    for (old, new) in changes {
+        substitutions.push((
+            keys.key(&old)
+                .map_err(|_| EmitRefusal::SourceMapInvariant)?,
+            keys.key(&new)
+                .map_err(|_| EmitRefusal::SourceMapInvariant)?,
+        ));
+        for node in nodes.iter_mut() {
+            node.replace_node_id(&old, &new);
+        }
+        for entry in source_map.iter_mut() {
+            if entry.node_id == old {
+                entry.node_id = new.clone();
+            }
+        }
+        if let Some(data) = term_data.as_mut() {
+            replace_term_data_node(data, &old, &new);
+        }
+    }
+    Ok(())
+}
+
+/// FSpec FR-322 "Clock-reading predicate expression": put each
+/// `clock_predicate`'s constraints and parts in their declared order, which
+/// reads final constraint ids, and give the node the id its ordered body
+/// derives (FR-322 "Structural identity"). Returns the keys renamed.
+#[implements("FR-254-AC-14")]
+fn settle_clock_predicates(
+    ids: &StructuralIds,
+    nodes: &mut [CheckedSemanticNodeV2],
+    source_map: &mut [CheckedSourceMapEntry],
+) -> Result<Vec<(NodeKey, NodeKey)>, EmitRefusal> {
+    let settled =
+        timed_order::order_clock_predicates(nodes, source_map).map_err(EmitRefusal::TimedOrder)?;
+    let mut keys = ids.key_reader();
+    let mut changes = Vec::with_capacity(settled.len());
+    for (at, parts) in settled {
+        let node = nodes.get_mut(at).ok_or(EmitRefusal::SourceMapInvariant)?;
+        node.dependencies = body_reference_targets(&node.body);
+        let mut operands = vec![PathSegment::Text("parts".to_owned())];
+        for (index, part) in parts.iter().enumerate() {
+            if index > 0 {
+                operands.push(PathSegment::Text("next_part".to_owned()));
+            }
+            for (member, reference) in part.iter().enumerate() {
+                match member {
+                    0 => operands.push(PathSegment::Text("predicate".to_owned())),
+                    1 => operands.push(PathSegment::Text("constraints".to_owned())),
+                    _ => {}
+                }
+                operands.push(PathSegment::Node(admitted_key(&mut keys, reference)?));
+            }
+        }
+        let key = fsl_semantics::check::derived_node_key(
+            node.node_id.package.as_ref(),
+            NodeTag::Expression,
+            &node.semantic_form,
+            operands,
+            // A predicate is its content; S3's ordinal follows lowering order.
+            0,
+        )
+        .map_err(encoding)?;
+        let new = node_id(ids, &key);
+        if new != node.node_id {
+            changes.push((node.node_id.clone(), new));
+        }
+    }
+    let mut substitutions = Vec::new();
+    if !changes.is_empty() {
+        apply_renames(
+            &mut keys,
+            changes,
+            nodes,
+            source_map,
+            &mut None,
+            &mut substitutions,
+        )?;
+    }
+    order_dependencies(nodes, EmitRefusal::TimedModelWriterInvariant)?;
+    Ok(substitutions)
 }
 
 /// FSpec FR-322: a node's `dependencies` ascend by the structural keys of
@@ -7054,7 +7247,14 @@ fn timed_model_node_id(
         ));
     }
     let package = node.node_id.package.as_ref();
-    let ordinal = node.node_id.ordinal;
+    // A claim's `clock_constraint` is emitted under the key S3 gave it, whose
+    // ordinal follows lowering order. A constraint is its content (FSpec
+    // FR-322 "Clause nodes"), so it takes no ordinal.
+    let ordinal = if node.semantic_form.as_ref() == "clock_constraint" {
+        0
+    } else {
+        node.node_id.ordinal
+    };
     let key = if let Some(declaration) = &node.declaration {
         let path = declaration
             .qualified_name
@@ -7085,32 +7285,31 @@ fn timed_body_operands(
     term: &CheckedTerm,
     operands: &mut Vec<PathSegment>,
 ) -> Result<(), EmitRefusal> {
-    match term {
-        CheckedTerm::Aggregate { members, .. } => {
-            for member in members {
-                timed_body_operands(keys, member, operands)?;
+    let mut pending = vec![term];
+    while let Some(term) = pending.pop() {
+        match term {
+            CheckedTerm::Aggregate { members, .. } => pending.extend(members.iter().rev()),
+            CheckedTerm::Binding { name, value, .. } => {
+                operands.push(PathSegment::Text(name.as_ref().to_owned()));
+                pending.push(value);
             }
-        }
-        CheckedTerm::Binding { name, value, .. } => {
-            operands.push(PathSegment::Text(name.as_ref().to_owned()));
-            timed_body_operands(keys, value, operands)?;
-        }
-        CheckedTerm::Reference { target } => {
-            operands.push(PathSegment::Node(admitted_key(keys, target)?));
-        }
-        CheckedTerm::Literal { type_id, value, .. } => {
-            operands.push(PathSegment::Node(admitted_key(keys, type_id)?));
-            let text = value
-                .as_str()
-                .map(str::to_owned)
-                .or_else(|| value.number_text().map(str::to_owned))
-                .ok_or(EmitRefusal::LiteralEncoding)?;
-            operands.push(PathSegment::Text(text));
-        }
-        _ => {
-            return Err(EmitRefusal::TimedModelWriterInvariant(
-                "timed body has a term outside the closed path grammar",
-            ));
+            CheckedTerm::Reference { target } => {
+                operands.push(PathSegment::Node(admitted_key(keys, target)?));
+            }
+            CheckedTerm::Literal { type_id, value, .. } => {
+                operands.push(PathSegment::Node(admitted_key(keys, type_id)?));
+                let text = value
+                    .as_str()
+                    .map(str::to_owned)
+                    .or_else(|| value.number_text().map(str::to_owned))
+                    .ok_or(EmitRefusal::LiteralEncoding)?;
+                operands.push(PathSegment::Text(text));
+            }
+            _ => {
+                return Err(EmitRefusal::TimedModelWriterInvariant(
+                    "timed body has a term outside the closed path grammar",
+                ));
+            }
         }
     }
     Ok(())
@@ -7322,27 +7521,9 @@ fn body_reference_targets(body: &CheckedTerm) -> Vec<CheckedNodeId> {
 
 /// The checked primitive type used by an existing literal of `kind`.
 fn literal_type(nodes: &[CheckedSemanticNodeV2], kind: &str) -> Option<CheckedNodeId> {
-    fn visit(term: &CheckedTerm, kind: &str) -> Option<CheckedNodeId> {
-        match term {
-            CheckedTerm::Literal {
-                type_id,
-                value_kind,
-                ..
-            } if value_kind.as_wire() == kind => Some(type_id.clone()),
-            CheckedTerm::Aggregate { members, .. } => {
-                members.iter().find_map(|member| visit(member, kind))
-            }
-            CheckedTerm::Binding { value, .. } => visit(value, kind),
-            CheckedTerm::Application { arguments, .. } => {
-                arguments.iter().find_map(|argument| visit(argument, kind))
-            }
-            CheckedTerm::ExtensionForm { clauses, .. } => {
-                clauses.iter().find_map(|clause| visit(clause, kind))
-            }
-            _ => None,
-        }
-    }
-    nodes.iter().find_map(|node| visit(&node.body, kind))
+    nodes
+        .iter()
+        .find_map(|node| crate::term_scan::first_literal_type(&node.body, kind))
 }
 
 /// The checked timed models `source` times. Two units may bind one model
@@ -7461,7 +7642,7 @@ pub fn emit_timed_models(
     }
     let operand_rows = write_operand_slots(&mut nodes, limits)?;
     let semantic_graph = CheckedSemanticGraphV2 {
-        graph_version: base.graph().graph_version.clone(),
+        graph_version: base.graph().graph_version().into(),
         nodes,
         operand_rows,
     };
@@ -7969,6 +8150,7 @@ struct EmitPackagePlan<'a> {
     limits: EmitLimits,
 }
 
+#[implements("FR-1052-AC-17")]
 fn emit_package_inner_with_probe(
     package: &CheckedPackage,
     regions: impl Fn(&Location) -> Option<SourceRegion>,
@@ -8264,6 +8446,21 @@ fn emit_package_nodes(
                 .map(|key| node_id(ids, key))
                 .map_err(encoding)
             };
+            // Two units may bind one alias to two packages, each timing its own
+            // model: the roots share one declared name, so the ordinal among
+            // the sources of that alias tells them apart. The first (and, with
+            // one package, the only) root keeps ordinal 0.
+            let root_ordinal = graph.time_sources()[..index]
+                .iter()
+                .filter(|earlier| earlier.model == source.model)
+                .count() as u64;
+            let root_id = fsl_semantics::check::structural_node_key(
+                graph.package_name(),
+                vec![PathSegment::Text(format!("timed-pending-root-{index}"))],
+                root_ordinal,
+            )
+            .map(|key| node_id(ids, key))
+            .map_err(encoding)?;
             let unit_source = source
                 .declared_in
                 .clone()
@@ -8271,7 +8468,7 @@ fn emit_package_nodes(
             let mut model = CheckedTimedModel::from_checked_time_source(
                 source,
                 placeholder("source")?,
-                placeholder("root")?,
+                root_id,
                 CheckedNodeOwner::Source {
                     authority: unit_source.authority().into(),
                     identity: unit_source.identity().into(),
@@ -8430,6 +8627,7 @@ fn emit_package_nodes(
                 }
             }
             model.urgencies = urgencies;
+            let unit_node = model.source.unit.clone();
             // FSpec FR-322 "Clause nodes": the guards, resets, invariants
             // and constraints S3 lowered, each located at its own source.
             if let Some(clauses) = timed_models_of(graph, source)
@@ -8451,6 +8649,9 @@ fn emit_package_nodes(
                     &placeholder,
                     &mut regions_of,
                 )?;
+            }
+            if let Some(timed) = timed_models_of(graph, source).next() {
+                list_claim_constraints(ids, &mut model, timed.claim_constraints(), &unit_node)?;
             }
             if !model.clock_places.is_empty() {
                 push_scalar_type(
@@ -8526,6 +8727,7 @@ fn emit_package_nodes(
             )?);
             merge_equal_timed_nodes(&mut nodes, &mut source_map)?;
         }
+        timed_substitutions.extend(settle_clock_predicates(ids, &mut nodes, &mut source_map)?);
         #[cfg(test)]
         probe.event(EmitProbeEvent::TypedGraph(&nodes, &source_map));
     }
@@ -8567,7 +8769,13 @@ fn emit_package_nodes(
     )?;
     normalize_model_declaration_occurrences(&mut nodes, &mut source_map)?;
     probabilistic::append_probabilistic_nodes(ids, graph, &mut nodes, &mut source_map)?;
-    probabilistic::write_claim_bodies(ids, graph, &mut nodes, &mut source_map)?;
+    probabilistic::write_claim_bodies(
+        ids,
+        graph,
+        &timed_substitutions,
+        &mut nodes,
+        &mut source_map,
+    )?;
     let mut schedulability_claim_rows = append_schedulability_claims(
         ids,
         graph,
@@ -8647,6 +8855,20 @@ fn emit_package_nodes(
     let root = DefinitionRole::Root.identity();
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::PreLockGraphTemporal));
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::Lock));
+    if graph.assurance_profile_selected() {
+        let selection = CheckedSelection {
+            role: CheckedSelectionRole::AssuranceProfile,
+            definition: CheckedArtifactRef {
+                authority: "agent-ix".into(),
+                identity: fsl_semantics::check::AssuranceProfile::Certified
+                    .identity()
+                    .into(),
+            },
+        };
+        if !profile_selections.contains(&selection) {
+            profile_selections.push(selection);
+        }
+    }
     let lock = CheckedPackageLockV2 {
         sources: sources.into_iter().collect(),
         edition: edition.clone(),
@@ -8891,7 +9113,7 @@ fn emit_package_nodes(
     });
     let retained_nodes = RetainedNodes::of_nodes(&nodes);
     let graph_node_count = nodes.len();
-    let nodes = nodes
+    let mut nodes = nodes
         .into_iter()
         .zip(streaming_views)
         .map(|(node, view)| {
@@ -8928,6 +9150,8 @@ fn emit_package_nodes(
             })
         })
         .collect::<Result<Vec<_>, EmitRefusal>>()?;
+    // The collection reuses the typed nodes' larger allocation.
+    nodes.shrink_to_fit();
     let semantic_graph = CheckedSemanticGraphV2 {
         graph_version: GRAPH_V2.into(),
         nodes,
@@ -9262,7 +9486,7 @@ fn model_union_rows(
                     original_type,
                 } => Payload::Data {
                     node: emitted
-                        .get(&node)
+                        .get(node)
                         .cloned()
                         .ok_or(EmitRefusal::SourceMapInvariant)?,
                     original_type: original_type.clone(),
@@ -9553,7 +9777,7 @@ fn source_object_rows(
                 .ok_or(EmitRefusal::SourceMapInvariant)?;
             let optional = record.presence == filament_exact::Presence::Optional;
             let collections = collection_layers(&record.multiplicity);
-            let rendering = fsl_semantics::check::clock_field_member_type(&record);
+            let rendering = fsl_semantics::check::clock_field_member_type(record);
             let mut member = SelectedSourceObjectMember::clock(name, rendering);
             member.collections = collections;
             member.optional = optional;
@@ -11761,7 +11985,7 @@ impl ForeignNodes {
     fn position(&self, key: &NodeKey) -> Option<filament_contract_model::CheckedNodePathSegment> {
         self.positions.get(key).map(|(package, node)| {
             filament_contract_model::CheckedNodePathSegment::Dependency {
-                package: package.clone(),
+                package: package.clone().into(),
                 node: *node,
             }
         })

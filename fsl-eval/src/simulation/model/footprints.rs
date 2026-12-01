@@ -947,7 +947,7 @@ impl<'a> ModelSystem<'a> {
             .state()
             .populations
             .get(&instance.population)
-            .and_then(|objects| objects.get(&instance.key))
+            .and_then(|objects| objects.get(instance.key.as_str()))
             .and_then(|object| {
                 self.model
                     .object_reference(&object.type_identity, &instance.key)

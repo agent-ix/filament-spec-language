@@ -407,15 +407,15 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
     )
     .expect("the temporal clause resolves");
     assert_eq!(
-        ClauseIdentity::resolve_in(package, read.admitted(), temporal),
+        ClauseIdentity::resolve_in(package, &read, temporal),
         Ok(clause_read_back.clone())
     );
     assert_eq!(
-        StateGraphIdentity::resolve_in(read.admitted(), claim),
+        StateGraphIdentity::resolve_in(&read, claim),
         StateGraphIdentity::resolve(package, world.packages(), claim, &selections, &cancel, emit,)
     );
     assert_eq!(
-        HyperIdentity::resolve_in(package, read.admitted(), hyper),
+        HyperIdentity::resolve_in(package, &read, hyper),
         HyperIdentity::resolve(package, world.packages(), hyper, &selections, &cancel, emit,)
     );
 

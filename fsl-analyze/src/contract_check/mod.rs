@@ -37,7 +37,7 @@ use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::contract_check::{
     CaseVerdict, ContractCase, ContractCheckUnsupported, ContractClaim, ContractCounterexample,
-    ContractForm, ContractSelection, ContractSimulationInput, ContractTarget,
+    ContractForm, ContractSelection, ContractSimulationInput, ContractSubject, ContractTarget,
     ReproducedContractViolation,
 };
 use fsl_replay::{Cancel, DeclineCode, ProofRefusalCause, SubjectRefusal};
@@ -185,7 +185,7 @@ pub fn check_contract(
     }
     let (concrete, abstract_system) = open(&request, package, simulation)?;
     let target = match if let Some(simulation) = simulation {
-        ContractTarget::new_simulation(
+        simulation_target(
             request.claim.clone(),
             simulation,
             &concrete,
@@ -319,7 +319,7 @@ pub(crate) fn read_received(
     };
     let (concrete, abstract_system) = open(&request, package, simulation)?;
     let target = match if let Some(simulation) = simulation {
-        ContractTarget::new_simulation(
+        simulation_target(
             request.claim.clone(),
             simulation,
             &concrete,
@@ -768,4 +768,40 @@ pub(crate) fn settle(
             None => IncompleteCause::ResourceExhausted,
         }),
     }
+}
+
+/// The target of an executable refinement simulation over its route-owned
+/// typed input, or why the arm does not decide it.
+#[implements("FR-940-AC-54")]
+fn simulation_target<'s, 'a>(
+    claim: ContractClaim,
+    simulation: &'s dyn ContractSimulationInput,
+    concrete: &'s ModelSystem<'a>,
+    abstract_system: Option<&'s ModelSystem<'a>>,
+) -> Result<Result<ContractTarget<'s, 'a>, ContractCheckUnsupported>, InternalFault> {
+    if let Some(reason) = claim.refusal() {
+        return Ok(Err(reason));
+    }
+    if !matches!(&claim.target, ContractSubject::Simulation { .. }) {
+        return Err(InternalFault::new(
+            "contract-check",
+            "simulation-input-names-simulation-claim",
+        ));
+    }
+    if !simulation.proof_eligible() {
+        return Ok(Err(ContractCheckUnsupported::NoContractLevelReading));
+    }
+    if abstract_system.is_none() {
+        return Err(InternalFault::new(
+            "contract-check",
+            "a-simulation-item-has-its-abstract-system",
+        ));
+    }
+    Ok(Ok(ContractTarget {
+        claim,
+        package: None,
+        simulation: Some(simulation),
+        concrete,
+        abstract_system,
+    }))
 }

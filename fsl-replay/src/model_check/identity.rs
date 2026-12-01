@@ -21,9 +21,9 @@ use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_package::{
     emit_checked_with_temporal_selections_and_cancel, read_import_view, resolve_clause_root,
-    resolve_hyper_root, resolve_state_graph_root, AdmittedPackages, CheckedPackage,
-    CheckedPackageV2, ClauseRootUnresolved, EmitRefusal, ImportViewRefusal, TemporalClockSelection,
-    V2ReadLimits,
+    resolve_hyper_root, resolve_state_graph_root, AdmittedPackageRead, AdmittedPackages,
+    CheckedPackage, CheckedPackageV2, ClauseRootUnresolved, EmitRefusal, ImportViewRefusal,
+    TemporalClockSelection, V2ReadLimits,
 };
 use fsl_semantics::check::{
     CheckedHyperClause, CheckedStateGraphClaim, CheckedTemporalClause, TemporalClauseNode,
@@ -144,10 +144,10 @@ impl ClauseIdentity {
     #[implements("FR-337-AC-5")]
     pub fn resolve_in(
         package: &CheckedPackage,
-        read: &CheckedPackageV2,
+        read: &AdmittedPackageRead<'_>,
         clause: &CheckedTemporalClause,
     ) -> Result<Self, ClauseRootRefusal> {
-        Self::resolve_reading(package, clause, || Ok(StrictRead::Held(read)))
+        Self::resolve_reading(package, clause, || Ok(StrictRead::Held(read.admitted())))
     }
 
     /// The identity for a run over `simulation`: [`Self::resolve_in`] over the
@@ -360,10 +360,10 @@ impl StateGraphIdentity {
     /// does not find the claim's triple.
     #[implements("FR-410-AC-3")]
     pub fn resolve_in(
-        read: &CheckedPackageV2,
+        read: &AdmittedPackageRead<'_>,
         claim: &CheckedStateGraphClaim,
     ) -> Result<Self, ClauseRootRefusal> {
-        Self::resolve_reading(claim, || Ok(StrictRead::Held(read)))
+        Self::resolve_reading(claim, || Ok(StrictRead::Held(read.admitted())))
     }
 
     /// The identity for a run over `simulation`, as
@@ -451,10 +451,10 @@ impl HyperIdentity {
     #[implements("FR-488-AC-14")]
     pub fn resolve_in(
         package: &CheckedPackage,
-        read: &CheckedPackageV2,
+        read: &AdmittedPackageRead<'_>,
         clause: &CheckedHyperClause,
     ) -> Result<Self, ClauseRootRefusal> {
-        Self::resolve_reading(package, clause, || Ok(StrictRead::Held(read)))
+        Self::resolve_reading(package, clause, || Ok(StrictRead::Held(read.admitted())))
     }
 
     fn resolve_reading<'a>(

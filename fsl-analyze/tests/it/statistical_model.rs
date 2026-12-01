@@ -6,6 +6,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Condvar, Mutex};
+use std::{collections::HashMap, thread::ThreadId};
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Cancel, Integer, Rational, Value};
@@ -1054,6 +1055,96 @@ fn model_route_overlaps_four_owned_sample_evaluators() {
     );
 }
 
+/// FR-191-AC-8: parallel model workers are reused across ordered sample batches.
+#[trace("FR-191-AC-8", "TC-1417")]
+#[test]
+fn parallel_model_workers_are_reused_across_sample_batches() {
+    let world = service();
+    let starts_by_worker = Arc::new(Mutex::new(HashMap::<ThreadId, usize>::new()));
+    let observed_starts = Arc::clone(&starts_by_worker);
+    let outcome = fsl_analyze::statistical::check_statistical_with_worker_observer(
+        StatisticalRequest {
+            subject: world.subject(),
+            claim: world.claim("P95"),
+            method: StatisticalMethod::Sprt,
+            seed: 7,
+            workers: 4,
+            sampler: sampler(),
+            limits: StatisticalLimits {
+                max_samples: 100,
+                ..StatisticalLimits::default()
+            },
+            max_witnesses: 0,
+            symmetry: Vec::new(),
+            timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+        },
+        &Cancel::new(),
+        move |_, event| {
+            if matches!(event, fsl_analyze::statistical::ModelSampleEvent::Started) {
+                let mut starts = observed_starts.lock().expect("sample observer lock");
+                *starts.entry(std::thread::current().id()).or_default() += 1;
+            }
+        },
+    )
+    .expect("the four-worker model run is admitted");
+
+    assert!(matches!(
+        outcome,
+        StatisticalOutcome::Completed(_) | StatisticalOutcome::Stopped { .. }
+    ));
+    let starts = starts_by_worker.lock().expect("sample observer lock");
+    assert_eq!(starts.len(), 4, "all four persistent workers sampled");
+    assert!(
+        starts.values().any(|count| *count > 1),
+        "at least one worker must handle samples from multiple batches: {starts:?}"
+    );
+}
+
+/// FR-191-AC-8: a worker panic disconnects only that worker and ends the
+/// ordered batch instead of waiting for the remaining workers' senders.
+#[trace("FR-191-AC-8", "TC-1417")]
+#[test]
+fn model_worker_panic_terminates_the_ordered_batch() {
+    let (finished, result) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let world = service();
+        let outcome = fsl_analyze::statistical::check_statistical_with_worker_observer(
+            StatisticalRequest {
+                subject: world.subject(),
+                claim: world.claim("P95"),
+                method: StatisticalMethod::Sprt,
+                seed: 7,
+                workers: 4,
+                sampler: sampler(),
+                limits: StatisticalLimits {
+                    max_samples: 16,
+                    ..StatisticalLimits::default()
+                },
+                max_witnesses: 0,
+                symmetry: Vec::new(),
+                timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            },
+            &Cancel::new(),
+            |trace, event| {
+                if trace == 0
+                    && matches!(event, fsl_analyze::statistical::ModelSampleEvent::Started)
+                {
+                    panic!("injected model worker panic before result delivery");
+                }
+            },
+        );
+        let _ = finished.send(outcome);
+    });
+
+    let outcome = result
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("a panicked worker must not block ordered result collection");
+    assert!(
+        matches!(outcome, Ok(StatisticalOutcome::Stopped { .. })),
+        "worker loss stops sampling with a result: {outcome:?}"
+    );
+}
+
 /// FR-191-AC-8: model-worker cancellation returns exactly the acknowledged
 /// logical prefix, independent of the number of started workers.
 #[trace("FR-191-AC-8", "TC-1417")]
@@ -1210,9 +1301,9 @@ fn concurrent_cancellation_discards_unmerged_higher_traces() {
 #[trace("TC-626", "FR-191-AC-3")]
 #[test]
 fn source_seed_changes_leave_the_p95_obligation_identity_unchanged() {
-    let first = source_p95_item("fr191-ac3-seed-seven", &["s"], "sprt", 7);
-    let repeated = source_p95_item("fr191-ac3-repeat-seven", &["s"], "sprt", 7);
-    let reseeded = source_p95_item("fr191-ac3-seed-eight", &["s"], "sprt", 8);
+    let first = source_p95_item("fr191-ac3-seed-seven", &["s"], "sprt", 7, "0.01");
+    let repeated = source_p95_item("fr191-ac3-repeat-seven", &["s"], "sprt", 7, "0.01");
+    let reseeded = source_p95_item("fr191-ac3-seed-eight", &["s"], "sprt", 8, "0.01");
 
     assert_eq!(first["record"]["result"], "measured", "{first}");
     assert_eq!(repeated["record"]["result"], "measured", "{repeated}");
@@ -1328,8 +1419,10 @@ fn sampled_two_test_provenance_keeps_bindings_and_method() {
 #[trace("TC-626", "FR-191-AC-4")]
 #[test]
 fn source_two_test_p95_provenance_keeps_identity_across_methods() {
-    let okamoto = source_p95_item("fr191-ac4-okamoto", &["a", "b"], "okamoto", 7);
-    let sprt = source_p95_item("fr191-ac4-sprt", &["a", "b"], "sprt", 7);
+    // AC-4 constrains provenance, not the confidence width or sample count.
+    // The 1/40 band around 19/20 stays strictly inside (0, 1).
+    let okamoto = source_p95_item("fr191-ac4-okamoto", &["a", "b"], "okamoto", 7, "0.025");
+    let sprt = source_p95_item("fr191-ac4-sprt", &["a", "b"], "sprt", 7, "0.025");
 
     assert_eq!(okamoto["record"]["result"], "measured", "{okamoto}");
     assert_eq!(sprt["record"]["result"], "measured", "{sprt}");
@@ -1343,9 +1436,8 @@ fn source_two_test_p95_provenance_keeps_identity_across_methods() {
             .as_array()
             .expect("the source verdict records test provenance");
         assert_eq!(tests.len(), 2, "{result}");
-        // FSpec FR-181 writes a reference's identity as the lowercase hex of
-        // its bytes: `a` is `61`, `b` is `62`.
-        for (index, key) in ["61", "62"].into_iter().enumerate() {
+        // FSpec FR-181 spells reference identities as lowercase UTF-8 hex.
+        for (index, identity) in ["61", "62"].into_iter().enumerate() {
             let test = &tests[index];
             assert_eq!(
                 test["index"],
@@ -1353,7 +1445,7 @@ fn source_two_test_p95_provenance_keeps_identity_across_methods() {
                 "{test}"
             );
             assert_eq!(test["initial_state"], 0, "{test}");
-            assert_eq!(test["binding"]["identity"], key, "{test}");
+            assert_eq!(test["binding"]["identity"], identity, "{test}");
             assert_eq!(test["first_trace_index"], index.to_string(), "{test}");
             let first = test["first_trace_index"]
                 .as_str()
@@ -1532,8 +1624,15 @@ fn service() -> World {
 
 /// Runs the actual EN-4 source route over the service model with one binding
 /// test for each live server key, returning the emitted P95 item.
-fn source_p95_item(name: &str, keys: &[&str], method: &str, seed: u64) -> serde_json::Value {
-    let model = prob_world::service(&p95("P95", 5));
+fn source_p95_item(
+    name: &str,
+    keys: &[&str],
+    method: &str,
+    seed: u64,
+    indifference: &str,
+) -> serde_json::Value {
+    let claim = p95("P95", 5).replace("indifference 0.01", &format!("indifference {indifference}"));
+    let model = prob_world::service(&claim);
     let (unit, package) = model.unit_and_receiver_scoped_document();
     let snapshot = json!({
         "format": "filament.state.snapshot/v1",
@@ -1557,11 +1656,13 @@ fn source_p95_item(name: &str, keys: &[&str], method: &str, seed: u64) -> serde_
         &unit,
         &package,
         &[snapshot.to_string().into_bytes()],
+        // The source fixtures check completed provenance under their explicit
+        // confidence settings, with a finite work budget for real sampling.
         json!({"items": [{"claim": "P95", "probabilistic": {
             "evidence": "statistical",
             "method": {"type": method},
             "seed": seed.to_string(),
-        }}]}),
+        }}], "limits": {"accounting": {"work_units": 100_000_000}}}),
     );
     let document = analyze_source(&request).document();
     let [item] = document["items"]
@@ -5496,7 +5597,7 @@ mod time_window_exact {
             record
                 .probabilistic_counterexample
                 .as_ref()
-                .map(|witness| ratio(1, 1).sub(witness.mass()))
+                .map(|witness| ratio(1, 1).sub(witness.mass().expect("replayed path-set mass")))
         };
         (word, value)
     }
@@ -5825,6 +5926,129 @@ mod time_window_exact {
                 }
             )),
             "{record:#?}"
+        );
+    }
+
+    /// QSL-3842's unchanged model and default limits must stop the positive-
+    /// reward `finish` loop at the default product byte budget before the
+    /// process cap is exhausted.
+    #[trace("TC-3248", "FR-1053-AC-2")]
+    #[test]
+    #[ignore = "QSL-3842: digital product byte-meter implementation is pending"]
+    fn default_limits_stop_the_positive_reward_timed_loop_before_memory_exhaustion() {
+        let world = timed_world_with(
+            &[
+                ("send", &["phase"]),
+                ("reply", &["phase"]),
+                ("finish", &["phase"]),
+            ],
+            &format!(
+                "pre Send using v on M::Call::send {{ self.phase = 0 }}\n\
+                 post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
+                 delay M::Call::send ~ discrete {{ 2 ms: 1 }};\n\
+                 pre Reply using v on M::Call::reply {{ self.phase = 1 }}\n\
+                 post Replied using v on M::Call::reply {{ self.phase = 2 }}\n\
+                 delay M::Call::reply ~ discrete {{ 0 ms: 1 }};\n\
+                 pre Finish using v on M::Call::finish {{ self.phase >= 1 }}\n\
+                 post Finished using v on M::Call::finish {{ self.phase = 2 }}\n\
+                 delay M::Call::finish ~ discrete {{ 0 ms: 1 }};\n\
+                 {COSTS}reward cost on M::Call::finish = 1;\n\
+                 workload Even on M {{ weight Call::send = 1; weight Call::reply = 1; \
+                 weight Call::finish = 1; }}\n\
+                 probabilistic Probe using ev on M over (c: M::Call) \\
+                 under every scheduler on origin with alpha 0.4, beta 0.4, \\
+                 indifference 0.05 {{ mean of (fraction holds(c.phase = 1) \\
+                 over [0, 5 ms] weighted by cost) <= 0.58 }}\n"
+            ),
+        );
+
+        let record = settle(&world);
+        assert!(
+            matches!(
+                record.terminal().map(|terminal| terminal.value()),
+                Some(&TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::ExactProbMaxStates,
+                    value: 1_073_741_824,
+                    required: None,
+                }))
+            ),
+            "the product stops with the default byte ceiling instead of OOM/no record: {record:#?}"
+        );
+        let item = record
+            .outcome_item(&world.package)
+            .expect("a terminal outcome item")
+            .expect("the outcome item spells");
+        let wire = serde_json::to_value(item).expect("the outcome serializes");
+        assert_eq!(wire["cause"]["limit"], "max_states", "{wire:#?}");
+        assert_eq!(wire["cause"]["value"], 1_073_741_824, "{wire:#?}");
+        assert_eq!(
+            wire["cause"]["setting"], "exact_prob.max_product_working_bytes",
+            "{wire:#?}"
+        );
+    }
+
+    /// FR-1053-AC-1: state-count exhaustion keeps the existing typed
+    /// `ExactProbMaxStates` cause and reports the configured state count as
+    /// `value` with its corresponding setting. The request override case is
+    /// specified in TC-3248 for the implementation change that adds the new
+    /// request field.
+    #[trace("TC-3248", "FR-1053-AC-1")]
+    #[test]
+    #[ignore = "QSL-3842: byte-meter request setting and cause detail await implementation"]
+    fn state_count_exhaustion_reports_its_configured_limit() {
+        let world = timed_world_with(
+            &[
+                ("send", &["phase"]),
+                ("reply", &["phase"]),
+                ("finish", &["phase"]),
+            ],
+            &format!(
+                "pre Send using v on M::Call::send {{ self.phase = 0 }}\n\
+                 post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
+                 delay M::Call::send ~ discrete {{ 2 ms: 1 }};\n\
+                 pre Reply using v on M::Call::reply {{ self.phase = 1 }}\n\
+                 post Replied using v on M::Call::reply {{ self.phase = 2 }}\n\
+                 delay M::Call::reply ~ discrete {{ 0 ms: 1 }};\n\
+                 pre Finish using v on M::Call::finish {{ self.phase >= 1 }}\n\
+                 post Finished using v on M::Call::finish {{ self.phase = 2 }}\n\
+                 delay M::Call::finish ~ discrete {{ 0 ms: 1 }};\n\
+                 {COSTS}reward cost on M::Call::finish = 1;\n\
+                 workload Even on M {{ weight Call::send = 1; weight Call::reply = 1; \\
+                 weight Call::finish = 1; }}\n\
+                 probabilistic Probe using ev on M over (c: M::Call) \\
+                 under every scheduler on origin with alpha 0.4, beta 0.4, \\
+                 indifference 0.05 {{ mean of (fraction holds(c.phase = 1) \\
+                 over [0, 5 ms] weighted by cost) <= 0.58 }}\n"
+            ),
+        );
+
+        let mut limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
+        limits.model.limits.max_states = 64;
+        let record = analyze(fsl_analyze::analyze::exact_probabilistic_item(
+            fsl_foundation::RequestIndex::new(0),
+            request_with(&world, limits),
+        ));
+        assert!(
+            matches!(
+                record.terminal().map(|terminal| terminal.value()),
+                Some(&TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::ExactProbMaxStates,
+                    value: 64,
+                    required: None,
+                }))
+            ),
+            "the product stops at the configured state count: {record:#?}"
+        );
+        let item = record
+            .outcome_item(&world.package)
+            .expect("a terminal outcome item")
+            .expect("the outcome item spells");
+        let wire = serde_json::to_value(item).expect("the outcome serializes");
+        assert_eq!(wire["cause"]["limit"], "max_states", "{wire:#?}");
+        assert_eq!(wire["cause"]["value"], 64, "{wire:#?}");
+        assert_eq!(
+            wire["cause"]["setting"], "exact_prob.max_states",
+            "{wire:#?}"
         );
     }
 
@@ -6159,6 +6383,7 @@ mod time_window_exact {
             .as_ref()
             .unwrap_or_else(|| panic!("a witness: {record:#?}"))
             .mass()
+            .expect("replayed path-set mass")
             .clone()
     }
 

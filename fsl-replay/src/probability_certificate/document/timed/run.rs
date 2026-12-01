@@ -28,6 +28,8 @@ pub(super) struct RunSubject<'a, 'm, 's> {
     /// The checker graph's key scale, and its claim clock's bound there.
     pub(super) grid: u64,
     pub(super) bound: u64,
+    /// A time-window clock, when this path is priced by a window product.
+    pub(super) window_horizon: Option<u64>,
     /// A discrete-step measure, when this route checks one directly.
     pub(super) steps: Option<StepsWatch<'a>>,
 }
@@ -118,6 +120,9 @@ impl Reached {
 /// The members of one digital or region product key.
 struct Keyed {
     members: Vec<JsonValue>,
+    /// Whether the monitor member is FR-196's `["window",residual]`, whose
+    /// obligation clocks rank their fractions together with the model clocks.
+    window: bool,
     monitor: Option<JsonValue>,
 }
 
@@ -126,12 +131,50 @@ impl Keyed {
     fn read(key: &ProbabilityProductKey) -> Option<Self> {
         let root: JsonValue = serde_json::from_slice(key.as_bytes()).ok()?;
         let members = root.get(4)?.get(1)?.as_array()?.clone();
+        let window = root
+            .get(5)
+            .and_then(|monitor| monitor.get(0))
+            .and_then(JsonValue::as_str)
+            == Some("window");
         (members.len() > STATE_MEMBERS
             && matches!(members.first()?.as_str()?, "digital" | "region"))
         .then_some(Self {
             members,
+            window,
             monitor: root.get(5).cloned(),
         })
+    }
+
+    /// The state members up to the model clocks, with every model clock's
+    /// fraction position ranked among the model clocks alone. A window key
+    /// ranks them together with its obligation clocks and holds no claim
+    /// clock; the run's state key holds neither obligation clocks nor a
+    /// window, and the order of the model clocks' fractions is the same in
+    /// both.
+    fn model_ranked(&self) -> Vec<JsonValue> {
+        let mut members = self.members[..STATE_MEMBERS - 1].to_vec();
+        let Some(clocks) = members.get_mut(4).and_then(JsonValue::as_array_mut) else {
+            return members;
+        };
+        let rank = |clock: &JsonValue| {
+            clock
+                .get(3)
+                .and_then(JsonValue::as_str)
+                .and_then(|text| text.parse::<u64>().ok())
+                .unwrap_or(0)
+        };
+        let held: std::collections::BTreeSet<u64> =
+            clocks.iter().map(rank).filter(|class| *class > 0).collect();
+        for clock in clocks.iter_mut() {
+            let class = rank(clock);
+            if class > 0 {
+                let compact = held.range(..=class).count();
+                if let Some(slot) = clock.get_mut(3) {
+                    *slot = JsonValue::String(compact.to_string());
+                }
+            }
+        }
+        members
     }
 
     fn tail(&self) -> Option<&str> {
@@ -156,6 +199,7 @@ impl Keyed {
     /// member says it runs: a deadline clock never resets, an elapsed
     /// measure's starts at zero where the key first holds it. `None` for an
     /// elapsed clock the key has stopped holding.
+    #[implements("FR-204-AC-38")]
     fn claim_after(&self, before: Option<&Rational>, elapsed: &Rational) -> Option<ClaimClockAt> {
         if self.claim().is_none() {
             return Some(ClaimClockAt(None));
@@ -165,11 +209,13 @@ impl Keyed {
             ("deadline", _) => Some(ClaimClockAt(advanced)),
             ("elapsed", true) => Some(ClaimClockAt(Some(advanced.unwrap_or_else(zero)))),
             ("elapsed", false) if before.is_none() => Some(ClaimClockAt(None)),
+            ("window", true) => Some(ClaimClockAt(Some(advanced.unwrap_or_else(zero)))),
             _ => None,
         }
     }
 
     #[implements("FR-204-AC-30", "FR-204-AC-38")]
+    #[ix_trace_rs::string_edge]
     fn steps_phase(&self) -> Option<Phase> {
         let [kind, count, status] = self.monitor.as_ref()?.as_array()?.as_slice() else {
             return None;
@@ -282,6 +328,7 @@ fn schedules(
 
 /// What `step` states it does, when its choice, action, transition, draw,
 /// delay and post-key tail agree with each other as one product edge does.
+#[ix_trace_rs::string_edge]
 fn operations(
     subject: &RunSubject<'_, '_, '_>,
     step: &super::super::super::ProbabilityWitnessStep,
@@ -527,10 +574,30 @@ fn holds(
     let Some(reached_key) = key.as_ref().and_then(Keyed::read) else {
         return Ok(false);
     };
-    Ok(
+    if let Some(horizon) = subject.window_horizon {
+        let Some(elapsed) = reached
+            .claim
+            .as_ref()
+            .and_then(|clock| time_units(clock, subject.grid))
+        else {
+            return Ok(false);
+        };
+        let Some(cap) = horizon.checked_add(1) else {
+            return Ok(false);
+        };
+        let window = json!(["window", horizon.to_string(), elapsed.min(cap).to_string()]);
+        return Ok(reached_key.members[..5] == post.members[..5]
+            && post.members.get(5) == Some(&window)
+            && reached_key.members[6] == post.members[6]);
+    }
+    // A window key's model clocks are compared on their own ranks: the
+    // obligation clocks are the checker graph's, whose key the step reaches.
+    let members_match = if post.window {
+        reached_key.model_ranked() == post.model_ranked()
+    } else {
         reached_key.members[..STATE_MEMBERS] == post.members[..STATE_MEMBERS]
-            && (!subject.steps.is_some() || reached_key.monitor == post.monitor),
-    )
+    };
+    Ok(members_match && (subject.steps.is_none() || reached_key.monitor == post.monitor))
 }
 
 /// One state part way through a step's instant.
@@ -779,6 +846,29 @@ fn follow(
     Ok(matching)
 }
 
+/// Whether no execution is a run of both `left` and `right`: at some step both
+/// state an operation, transition or draw and the two differ. [`paths_run`]
+/// holds each stated one to the run's first operation at the step, so a path
+/// that tells itself apart by a value its run does not take is not a run. A
+/// value one path leaves out tells nothing apart, and the delay, the choice's
+/// spelling and the post-state do not.
+#[implements("FR-204-AC-38")]
+pub(super) fn apart(
+    left: &super::super::super::ProbabilityWitnessPath,
+    right: &super::super::super::ProbabilityWitnessPath,
+) -> bool {
+    fn differ<T>(left: &Option<T>, right: &Option<T>, same: impl Fn(&T, &T) -> bool) -> bool {
+        matches!((left, right), (Some(left), Some(right)) if !same(left, right))
+    }
+    left.steps.iter().zip(&right.steps).any(|(left, right)| {
+        differ(&left.action, &right.action, PartialEq::eq)
+            || differ(&left.transition, &right.transition, PartialEq::eq)
+            || differ(&left.draw, &right.draw, |left, right| {
+                same_values(left, right)
+            })
+    })
+}
+
 /// Whether every path of `witness` named by `kept` is a run of the subject
 /// with the delays it states, taking the operations and reaching the
 /// post-states its steps record. A delay the invariants or an operation's
@@ -812,7 +902,10 @@ pub(super) fn paths_run(
     };
     // A deadline clock starts at zero; an elapsed one only where the key
     // holds it.
-    let claim = (key.claim_kind() == Some("deadline") || key.claim_active()).then(zero);
+    let claim = (key.claim_kind() == Some("deadline")
+        || key.claim_kind() == Some("window")
+        || key.claim_active())
+    .then(zero);
     let first = Reached {
         discrete: discrete_of(subject.system, first.discrete(), cancel, meter)?,
         timed: first,

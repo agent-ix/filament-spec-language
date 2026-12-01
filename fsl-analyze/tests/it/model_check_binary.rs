@@ -19,6 +19,10 @@ mod derived_request;
 mod derived_request_support;
 mod digitisation;
 mod example_units;
+mod external_oracle_rows;
+mod external_oracle_timed;
+#[expect(dead_code, reason = "QSL-3535 uses the hybrid plan fixture helpers")]
+mod hybrid_requests;
 mod hyper_world;
 mod lasso_replay;
 mod lasso_support;
@@ -121,6 +125,8 @@ mod simulation_findings;
 mod state_graph;
 mod state_graph_certificate;
 mod state_graph_settle;
+#[path = "../support/state_space_catalogue.rs"]
+mod state_space_catalogue;
 mod step_simulation;
 mod strong_fairness;
 mod strong_hint;
@@ -140,6 +146,7 @@ mod tso_fairness;
 mod ue6_routes;
 mod undefined_guard_refutes;
 mod universe_obligation;
+mod false_claim_zone;
 mod zone_certificate;
 mod zone_clock_collections;
 mod zone_live_certificate;

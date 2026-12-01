@@ -28,6 +28,8 @@ use crate::relation_claims_support::{
     step_with_result_document, subjects, DETERMINISTIC,
 };
 
+mod false_claim;
+
 struct Fixture {
     package: CheckedPackage,
     relation: CheckedModelRelation,

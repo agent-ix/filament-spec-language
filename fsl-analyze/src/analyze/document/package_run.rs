@@ -55,6 +55,8 @@ use super::super::{
 };
 use operation_contract::PackageOperationContractInput;
 mod operation_contract;
+#[cfg(feature = "test-support")]
+pub use operation_contract::simulation_extents;
 mod probability;
 mod schedule;
 

@@ -455,14 +455,15 @@ impl core::fmt::Debug for CheckedPackage {
 /// length drops on a constant native stack (ADR-030 D-1): the derived drop
 /// would recurse once per link.
 impl Drop for CheckedPackage {
+    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         let mut pending = Vec::new();
         self.release_into(&mut pending);
-        while let Some(package) = pending.pop() {
+        fsl_foundation::walk::drop_owned(pending, |package, pending| {
             if let Ok(mut owned) = Arc::try_unwrap(package) {
-                owned.release_into(&mut pending);
+                owned.release_into(pending);
             }
-        }
+        });
     }
 }
 
@@ -894,8 +895,11 @@ impl EmittedPackage {
         lock: &filament_contract_model::CheckedPackageLockV2,
         encode: impl FnOnce(&str) -> Result<Vec<u8>, E>,
     ) -> Result<Self, E> {
+        let mut bytes = encode(name)?;
+        // The encoder grows its buffer; the package keeps only the bytes.
+        bytes.shrink_to_fit();
         Ok(Self {
-            bytes: Arc::new(encode(name)?),
+            bytes: Arc::new(bytes),
             identity: filament_contract_model::ContractSourceV1 {
                 name: name.into(),
                 lock: lock.clone(),

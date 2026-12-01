@@ -271,7 +271,7 @@ fn bound_findings(
                 .state()
                 .populations
                 .get(&row.population)
-                .and_then(|objects| objects.get(&row.key))
+                .and_then(|objects| objects.get(row.key.as_str()))
                 .and_then(|object| object.fields.get(&bound.member))
                 .and_then(|value| bound.violation(value, system.types))
                 .is_some();

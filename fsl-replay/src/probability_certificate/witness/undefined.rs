@@ -20,7 +20,7 @@ pub struct ProbabilityUndefinedWitness {
 /// The undefined replay of a system the checker itself built (a subject): the
 /// package-identity guard of the free entry is redundant there. The witness
 /// and item pairing guard stays: a witness for another item is a real mixup.
-#[implements("FR-202-AC-47", "FR-203-AC-33")]
+#[implements("FR-202-AC-47", "FR-203-AC-33", "FR-875-AC-9", "FR-875-AC-10")]
 #[allow(clippy::too_many_arguments)]
 pub(in crate::probability_certificate) fn replay_undefined_owned(
     claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
@@ -33,13 +33,32 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     poll_cancel(cancel)?;
     let evidence = &witness.path;
-    if evidence.subsystem.is_some() || evidence.instance.is_some() {
+    if evidence.subsystem.is_some() {
         return Err(ProbabilityWitnessError::Refused);
     }
     if item != &evidence.item {
         return Err(ProbabilityWitnessError::Refused);
     }
     let claim = bind_claim(claims, item, cancel)?;
+    if evidence.instance.is_some() {
+        if !matches!(
+            claim.activation,
+            fsl_semantics::check::ClaimActivation::Each { .. }
+        ) {
+            return Err(ProbabilityWitnessError::Refused);
+        }
+        return super::super::document::replay_on_each_undefined_witness_with_work_scope(
+            system,
+            claims,
+            item,
+            witness,
+            ProbabilityDocumentLimits::for_exact(limits, system.meter_limits()),
+            limits.max_witness_paths,
+            cancel,
+            work,
+        )
+        .map_err(Into::into);
+    }
     if super::undefined_timed::is_timed_key(&witness.product_state) {
         return super::undefined_timed::replay(system, claim, witness, limits, cancel, work);
     }
@@ -47,7 +66,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
         return super::measure::replay_undefined(system, claim, witness, limits, cancel, work);
     }
     if !matches!(
-        TimedSystem::new(system, &claim.subject.alias),
+        TimedSystem::for_subject(system, &claim.subject),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     ) {
         return Err(ExactProbabilityGraphError::UnsupportedClaimForm.into());
@@ -263,7 +282,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                         check_bits(&mass, limits.max_rational_bits)?;
                         let token = ReproducedProbabilityWitness {
                             evidence: evidence.clone(),
-                            mass,
+                            mass: Some(mass),
                             undefined: Some(Box::new(witness.clone())),
                         };
                         poll_cancel(cancel)?;
@@ -490,7 +509,7 @@ fn contract_witness(
     Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
         ReproducedProbabilityWitness {
             evidence: carried.evidence.clone(),
-            mass: carried.mass,
+            mass: Some(carried.mass),
             undefined: Some(Box::new(carried.witness.clone())),
         },
     )))

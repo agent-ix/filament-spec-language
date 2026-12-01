@@ -87,22 +87,45 @@ pub trait RetainedTransitionSystem: TransitionSystem {
 }
 
 impl RetainedTransitionSystem for ModelSystem<'_> {
-    type Reconstruction = Vec<u8>;
+    type Reconstruction = ModelReconstruction;
 
+    #[implements("FR-101-AC-21")]
     fn reconstruction(
         &self,
         state: &ModelSimState,
     ) -> Result<Self::Reconstruction, quire_canonical::Error> {
-        encode(&self.key(state), IdentityLimits::default())
+        if let Some(payload) = self.packed_state(state) {
+            return Ok(ModelReconstruction::Packed(payload));
+        }
+        encode(&self.key(state), IdentityLimits::default()).map(ModelReconstruction::CanonicalKey)
     }
 
+    #[implements("FR-101-AC-21")]
     fn restore(
         &self,
         reconstruction: &Self::Reconstruction,
     ) -> Result<Self::State, StateRebuildError> {
-        self.restore_state_key_for_reconstruction(reconstruction, IdentityLimits::default())
-            .map_err(|error| StateRebuildError::Restore(error.to_string()))
+        match reconstruction {
+            ModelReconstruction::Packed(payload) => self
+                .restore_packed_state(payload)
+                .ok_or_else(|| {
+                    StateRebuildError::Restore("packed model restore is unavailable".into())
+                })?
+                .map_err(|stop| StateRebuildError::Restore(format!("{:?}", stop.cause))),
+            ModelReconstruction::CanonicalKey(key) => self
+                .restore_state_key_for_reconstruction(key, IdentityLimits::default())
+                .map_err(|error| StateRebuildError::Restore(error.to_string())),
+        }
     }
+}
+
+/// Compact reconstruction retained by the generic explorer for model states.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ModelReconstruction {
+    /// Typed finite layout or canonical-byte fallback from the model system.
+    Packed(fsl_eval::simulation::PackedPayload),
+    /// Fallback when the model has no in-process snapshot hook.
+    CanonicalKey(Vec<u8>),
 }
 
 impl<M> RetainedTransitionSystem for ProtocolSystem<'_, M>
@@ -138,12 +161,13 @@ pub struct RetainedEdge<T> {
     /// Source state handle.
     pub source: ProductStateId,
     /// Actual transition identity, never a formatted display surrogate.
-    pub transition: T,
+    pub transition: usize,
     /// Coalesced target state handle.
     pub target: ProductStateId,
     /// The permutation `π` the target was canonicalised by: the target is
     /// `π(t(source))` (ADR-021 AQ-1). The identity under the trivial group.
-    pub permutation: Permutation,
+    pub permutation: Option<Permutation>,
+    _transition: std::marker::PhantomData<fn() -> T>,
 }
 
 /// A discovered state with its canonical identity.
@@ -170,6 +194,8 @@ pub struct RetainedState<S, F, R> {
 pub struct RetainedGraph<S, T, F, R> {
     pub(super) states: Vec<RetainedState<S, F, R>>,
     pub(super) edges: Vec<RetainedEdge<T>>,
+    /// Distinct transition identities referenced by retained edges.
+    transitions: Vec<T>,
     pub(super) outgoing: Vec<Vec<usize>>,
     initial: Vec<ProductStateId>,
 }
@@ -182,6 +208,20 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
     /// Edges in exploration order, including repeated edges.
     pub fn edges(&self) -> &[RetainedEdge<T>] {
         &self.edges
+    }
+    /// Distinct transition identities referenced by retained edges.
+    pub fn transitions(&self) -> &[T] {
+        &self.transitions
+    }
+    /// The transition identity interned for a retained edge.
+    pub fn transition(&self, edge: &RetainedEdge<T>) -> Option<&T> {
+        self.transitions.get(edge.transition)
+    }
+    /// The target permutation, or identity when symmetry is trivial.
+    pub fn permutation(&self, edge: &RetainedEdge<T>) -> Permutation {
+        edge.permutation
+            .clone()
+            .unwrap_or_else(Permutation::identity)
     }
     /// Distinct admitted initial states, in canonical key order.
     pub fn initial(&self) -> &[ProductStateId] {
@@ -198,6 +238,11 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
             .into_iter()
             .flatten()
             .filter_map(|index| self.edges.get(*index))
+    }
+
+    /// Retained edge indices out of `id`, in canonical successor order.
+    pub(crate) fn outgoing_indices(&self, id: ProductStateId) -> &[usize] {
+        self.outgoing.get(id.0).map_or(&[], Vec::as_slice)
     }
 
     /// Rebuild a node's model state without repeating its expansion.
@@ -551,9 +596,11 @@ where
     let mut graph = RetainedGraph {
         states: Vec::new(),
         edges: Vec::new(),
+        transitions: Vec::new(),
         outgoing: Vec::new(),
         initial: Vec::new(),
     };
+    let mut transition_ids = BTreeMap::<Vec<u8>, Vec<usize>>::new();
     let mut initial = Vec::new();
     for state in system.initial_iter() {
         let state = state.map_err(|error| RetainError::Initial(error.into()))?;
@@ -576,7 +623,7 @@ where
         .iter()
         .map(|(key, _)| StateKey::from_canonical_bytes(key.clone()))
         .collect();
-    let mut known = BTreeMap::new();
+    let mut known = super::state_key_index::StateKeyIndex::new();
     let too_many_initial = initial.len() > limits.max_states;
     for (key, state) in initial.into_iter().take(limits.max_states) {
         if let Err(cause) = admit(&state, key.len()) {
@@ -589,7 +636,7 @@ where
         }
         let reconstruction = system.reconstruction(&state)?;
         let id = graph.insert(state, reconstruction, key.clone(), 0, None);
-        known.insert(key, id);
+        known.insert(&key, id.0, |at| &graph.states[at].key);
         graph.initial.push(id);
     }
     if too_many_initial {
@@ -682,7 +729,12 @@ where
         if let Some(ample) = ample {
             let candidates: Vec<_> = successors
                 .iter()
-                .map(|(_, key, transition, ..)| (transition, !known.contains_key(key)))
+                .map(|(_, key, transition, ..)| {
+                    (
+                        transition,
+                        !known.contains_key(key, |at| &graph.states[at].key),
+                    )
+                })
                 .collect();
             let choice = ample.choose(&source_state, &expansion.findings, &candidates);
             match choice {
@@ -699,7 +751,7 @@ where
                 }
             }
         }
-        for (_, key, transition, state, permutation) in successors {
+        for (order, key, transition, state, permutation) in successors {
             if transitions >= limits.max_transitions {
                 break 'run Outcome::Bounded {
                     stats: graph.stats(transitions),
@@ -708,8 +760,8 @@ where
                 };
             }
             transitions += 1;
-            let target = if let Some(id) = known.get(&key) {
-                *id
+            let target = if let Some(id) = known.get(&key, |at| &graph.states[at].key) {
+                ProductStateId(id)
             } else {
                 if graph.states.len() >= limits.max_states {
                     let mut frontier = graph.frontier(source, &queue);
@@ -738,22 +790,49 @@ where
                     depth.saturating_add(1),
                     Some(parent),
                 );
-                known.insert(key, id);
+                known.insert(&key, id.0, |at| &graph.states[at].key);
                 queue.push_back(id);
                 id
             };
+            let transition_id =
+                intern_transition(&mut graph, &mut transition_ids, &transition, &order)?;
             graph.outgoing[source.0].push(graph.edges.len());
             graph.edges.push(RetainedEdge {
                 source,
-                transition,
+                transition: transition_id,
                 target,
-                permutation,
+                permutation: (!group.is_trivial()).then_some(permutation),
+                _transition: std::marker::PhantomData,
             });
         }
         graph.states[source.0].findings = expansion.findings;
         graph.states[source.0].expanded = true;
     };
     Ok(GraphExploration { graph, outcome })
+}
+
+fn intern_transition<S, T, F, R>(
+    graph: &mut RetainedGraph<S, T, F, R>,
+    ids: &mut BTreeMap<Vec<u8>, Vec<usize>>,
+    transition: &T,
+    key: &[u8],
+) -> Result<usize, quire_canonical::Error>
+where
+    T: Clone + Eq + Encode,
+{
+    if let Some(candidates) = ids.get(key) {
+        if let Some(id) = candidates
+            .iter()
+            .copied()
+            .find(|id| graph.transitions[*id] == *transition)
+        {
+            return Ok(id);
+        }
+    }
+    let id = graph.transitions.len();
+    graph.transitions.push(transition.clone());
+    ids.entry(key.to_vec()).or_default().push(id);
+    Ok(id)
 }
 
 #[cfg(test)]
