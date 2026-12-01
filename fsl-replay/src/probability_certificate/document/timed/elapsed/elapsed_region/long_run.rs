@@ -620,6 +620,8 @@ pub(super) struct SourceGraph {
     edges: usize,
     pending_nodes: VecDeque<ProbabilityProductKey>,
     law_cells: BTreeMap<ProbabilityProductKey, law_cell::LawCell>,
+    /// Immutable complete Fire inventory for each authenticated original Ready.
+    ready_plans: BTreeMap<ProbabilityProductKey, Vec<ProbabilityProductKey>>,
     #[cfg(test)]
     key_attempts: usize,
     #[cfg(test)]
@@ -1502,6 +1504,7 @@ fn enumerate_every(
         edges: 0,
         pending_nodes: VecDeque::new(),
         law_cells: BTreeMap::new(),
+        ready_plans: BTreeMap::new(),
         #[cfg(test)]
         key_attempts: 0,
         #[cfg(test)]
@@ -2193,6 +2196,30 @@ mod tests {
         };
         let graph = enumerate_every_free(&timed, claim, 1, &[2], &mut budget).unwrap();
         assert_eq!(graph.roots.len(), 1);
+        let indexed = graph
+            .ready_plans
+            .values()
+            .flatten()
+            .collect::<BTreeSet<_>>();
+        assert!(
+            indexed.iter().copied().eq(graph.law_cells.keys()),
+            "the immutable Ready inventory retains every authenticated Fire law exactly once"
+        );
+        for (ready, fires) in &graph.ready_plans {
+            for fire in fires {
+                let GeneralLongRunControl::Fire {
+                    ready: original,
+                    given,
+                    tie,
+                    ..
+                } = &graph.nodes[fire].control
+                else {
+                    panic!("authenticated Fire")
+                };
+                assert_eq!(original, ready);
+                assert!(given.is_empty() && !tie.is_empty());
+            }
+        }
         let mut noop_changes = 0;
         let mut idle_changes = 0;
         let mut held_wait = false;

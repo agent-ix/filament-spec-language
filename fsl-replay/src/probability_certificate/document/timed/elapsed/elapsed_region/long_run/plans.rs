@@ -345,7 +345,7 @@ pub(super) fn fire_at_current(
     scale: u64,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
-    let ready = graph.nodes.get(ready_key).ok_or_else(unavailable)?.clone();
+    let ready = graph.nodes.get(ready_key).ok_or_else(unavailable)?;
     if !matches!(ready.control, super::GeneralLongRunControl::Ready { .. })
         || ready.binding != current.binding
         || ready.activation != current.activation
@@ -353,40 +353,80 @@ pub(super) fn fire_at_current(
     {
         return Err(unavailable());
     }
-    for plan in enumerate(&ready.frame, &[], timed, caps, scale, budget)? {
-        if plan.frame.region != current.frame.region || plan.frame.corner != current.frame.corner {
+    if !graph.ready_plans.contains_key(ready_key) {
+        let plans = enumerate(&ready.frame, &[], timed, caps, scale, budget)?;
+        budget.retain(
+            ready_key
+                .as_bytes()
+                .len()
+                .saturating_add(128)
+                .saturating_add(
+                    plans
+                        .len()
+                        .saturating_mul(std::mem::size_of::<crate::ProbabilityProductKey>()),
+                ),
+        )?;
+        let mut fires = Vec::with_capacity(plans.len());
+        // targets() used the same lawful wait primitives that expand Free.
+        // Every registered target will therefore receive its original Free
+        // edge. Authentication is performed once for the whole Ready law,
+        // before any candidate cell is reused by a later accounting point.
+        for plan in plans {
+            let fire = graph.admit(
+                timed,
+                caps,
+                scale,
+                super::SourceNode {
+                    frame: plan.frame,
+                    control: super::GeneralLongRunControl::Fire {
+                        held: current.control.held(),
+                        ready: ready_key.clone(),
+                        given: Vec::new(),
+                        tie: plan.tie,
+                    },
+                    binding: current.binding.clone(),
+                    activation: current.activation.clone(),
+                    pending: None,
+                    tail: super::DigitalTail::Running,
+                    payload: super::Payload::Fire(plan.choices),
+                    actions: Vec::new(),
+                },
+                budget,
+            )?;
+            if !graph.law_cells.contains_key(&fire) {
+                budget.retain(
+                    fire.as_bytes()
+                        .len()
+                        .saturating_add(std::mem::size_of::<law_cell::LawCell>())
+                        .saturating_add(128),
+                )?;
+                graph.law_cells.insert(fire.clone(), plan.cell);
+            }
+            budget.retain(fire.as_bytes().len())?;
+            fires.push(fire);
+        }
+        graph.ready_plans.insert(ready_key.clone(), fires);
+    }
+    let count = graph
+        .ready_plans
+        .get(ready_key)
+        .ok_or_else(unavailable)?
+        .len();
+    for index in 0..count {
+        budget.work(1)?;
+        let fire = graph
+            .ready_plans
+            .get(ready_key)
+            .and_then(|keys| keys.get(index))
+            .ok_or_else(unavailable)?;
+        let target = graph.nodes.get(fire).ok_or_else(unavailable)?;
+        if target.frame.region != current.frame.region
+            || target.frame.corner != current.frame.corner
+        {
             continue;
         }
-        let fire = graph.admit(
-            timed,
-            caps,
-            scale,
-            super::SourceNode {
-                frame: current.frame.clone(),
-                control: super::GeneralLongRunControl::Fire {
-                    held: current.control.held(),
-                    ready: ready_key.clone(),
-                    given: Vec::new(),
-                    tie: plan.tie,
-                },
-                binding: current.binding.clone(),
-                activation: current.activation.clone(),
-                pending: None,
-                tail: super::DigitalTail::Running,
-                payload: super::Payload::Fire(plan.choices),
-                actions: Vec::new(),
-            },
-            budget,
-        )?;
-        if !graph.law_cells.contains_key(&fire) {
-            budget.retain(
-                fire.as_bytes()
-                    .len()
-                    .saturating_add(std::mem::size_of::<law_cell::LawCell>())
-                    .saturating_add(128),
-            )?;
-            graph.law_cells.insert(fire.clone(), plan.cell);
-        }
+        budget.retain(fire.as_bytes().len().saturating_mul(2))?;
+        let fire = fire.clone();
         graph.deterministic(
             current_key,
             crate::ProductAction::PostState(fire.clone()),
