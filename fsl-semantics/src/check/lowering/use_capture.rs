@@ -394,6 +394,9 @@ pub struct SourceUseRoots<'g> {
     fused: bool,
 }
 
+type RootSelection<'g, E> =
+    Result<Option<(SourceUseRoot<'g>, Option<usize>)>, SourceUseRefusal<E>>;
+
 impl<'g> SourceUseRoots<'g> {
     /// Read the next exact root using the same invocation allowance.
     #[implements("FR-531-AC-65", "FR-531-AC-67")]
@@ -408,7 +411,7 @@ impl<'g> SourceUseRoots<'g> {
     fn next_selected<B: SourceUseBudget>(
         &mut self,
         budget: &mut B,
-    ) -> Result<Option<(SourceUseRoot<'g>, Option<usize>)>, SourceUseRefusal<B::Error>> {
+    ) -> RootSelection<'g, B::Error> {
         if self.fused {
             return Ok(None);
         }
@@ -422,7 +425,7 @@ impl<'g> SourceUseRoots<'g> {
     fn advance<B: SourceUseBudget>(
         &mut self,
         budget: &mut B,
-    ) -> Result<Option<(SourceUseRoot<'g>, Option<usize>)>, SourceUseRefusal<B::Error>> {
+    ) -> RootSelection<'g, B::Error> {
         while let Some(owner) = self.captures.owners.get(self.owner) {
             let locus = SourceUseLocus::Root(self.owner);
             charge(budget, NativeJoinChargeKind::Work, 1, locus)?;

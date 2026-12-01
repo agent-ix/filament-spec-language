@@ -40,6 +40,8 @@ use crate::check::node_key::{
 use crate::check::refusal::SemanticCheckRefusal;
 use crate::value::member::FairnessTarget;
 
+type CapturedConjuncts = (GroupTerm, Vec<(UseSlot, Option<usize>)>);
+
 /// One checked hyper clause over `behaviours`, as lowering reads it.
 pub(crate) struct HyperClauseInput<'a> {
     /// The clause's index among the unit's hyper clauses over `behaviours`.
@@ -691,7 +693,7 @@ impl Lowering<'_> {
     fn conjuncts(
         &mut self,
         input: &HyperClauseInput<'_>,
-    ) -> Result<(GroupTerm, Vec<(UseSlot, Option<usize>)>), SemanticCheckRefusal> {
+    ) -> Result<CapturedConjuncts, SemanticCheckRefusal> {
         let clause = input.clause;
         let mut members = Vec::new();
         let mut captured = Vec::new();

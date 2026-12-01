@@ -33,6 +33,8 @@ use filament_semantic_value::location::{
 use ix_trace_rs::implements;
 
 use super::use_capture::{CapturedLeaf, FormulaPart};
+
+type CapturedAggregate = (MemberTerm, Vec<(FormulaPart, Option<usize>)>);
 use super::{fault, require_admitted, Binder, Binders, Lowering};
 use crate::check::family::OccurrenceRole;
 use crate::check::ir::CheckedNode;
@@ -672,7 +674,7 @@ impl Lowering<'_> {
         aggregate: &FormulaAggregate<'_>,
         scope: &[Binder],
         location: &Location,
-    ) -> Result<(MemberTerm, Vec<(FormulaPart, Option<usize>)>), SemanticCheckRefusal> {
+    ) -> Result<CapturedAggregate, SemanticCheckRefusal> {
         let term = aggregate.term;
         let mut parts = Vec::new();
         let mut members = vec![("kind", self.text_literal(term.kind.spelling(), location)?)];
