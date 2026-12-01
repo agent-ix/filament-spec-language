@@ -16,7 +16,7 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::Meter;
 use fsl_eval::automaton::{
     translate, translate_counted, translate_negation, Atom, AtomSymmetry, AutomatonError,
-    AutomatonKind, Gba, Letter, Monitor, PropertyAutomaton, StateId,
+    AutomatonKind, Gba, GbaBuilder, Guard, Letter, Monitor, PropertyAutomaton, StateId,
 };
 use fsl_eval::temporal::{
     evaluate, AtomReading, LetterStop, TemporalLetters, TemporalOutcome, TemporalPosition,
@@ -1208,6 +1208,218 @@ fn random_form(rng: &mut Rng, leaves: usize) -> Form {
         7 => until(a, b),
         _ => Form::Release(Box::new(a), Box::new(b)),
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum DifferentialRoot {
+    Always,
+    Eventually,
+    Until,
+    Release,
+    Next,
+    Once,
+    Historically,
+    Since,
+    Triggered,
+}
+
+impl DifferentialRoot {
+    const ALL: [Self; 9] = [
+        Self::Always,
+        Self::Eventually,
+        Self::Until,
+        Self::Release,
+        Self::Next,
+        Self::Once,
+        Self::Historically,
+        Self::Since,
+        Self::Triggered,
+    ];
+
+    fn text(self, rng: &mut Rng) -> String {
+        let interval = match rng.below(3) {
+            0 => "[0,1]",
+            1 => "[0,2]",
+            _ => "[1,2]",
+        };
+        let left = random_past_text(rng, 2);
+        let right = random_past_text(rng, 2);
+        match self {
+            Self::Always => format!("always ({})", random_mixed_text(rng, 2)),
+            Self::Eventually => format!("eventually ({})", random_mixed_text(rng, 2)),
+            Self::Until => format!("({left}) until ({})", random_mixed_text(rng, 2)),
+            Self::Release => format!("({}) release ({right})", random_mixed_text(rng, 2)),
+            Self::Next => format!("eventually[1,1] ({})", random_mixed_text(rng, 2)),
+            Self::Once => format!("once{interval} ({})", random_past_text(rng, 2)),
+            Self::Historically => {
+                format!("historically{interval} ({})", random_past_text(rng, 2))
+            }
+            Self::Since => format!("({left}) since{interval} ({right})"),
+            Self::Triggered => format!("({left}) triggered{interval} ({right})"),
+        }
+    }
+}
+
+fn random_leaf_text(rng: &mut Rng) -> String {
+    format!("holds(a{})", rng.below(4))
+}
+
+/// Past-only formulas keep every past operator's operands in the fragment the
+/// translator admits; future operators may contain these formulas outside.
+fn random_past_text(rng: &mut Rng, depth: usize) -> String {
+    if depth == 0 {
+        return random_leaf_text(rng);
+    }
+    match rng.below(7) {
+        0 => format!("not ({})", random_past_text(rng, depth - 1)),
+        1 => format!(
+            "({}) and ({})",
+            random_past_text(rng, depth - 1),
+            random_past_text(rng, depth - 1)
+        ),
+        2 => format!(
+            "({}) or ({})",
+            random_past_text(rng, depth - 1),
+            random_past_text(rng, depth - 1)
+        ),
+        3 => format!("once[0,2] ({})", random_past_text(rng, depth - 1)),
+        4 => format!("historically[1,2] ({})", random_past_text(rng, depth - 1)),
+        5 => format!(
+            "({}) since[0,2] ({})",
+            random_past_text(rng, depth - 1),
+            random_past_text(rng, depth - 1)
+        ),
+        _ => format!(
+            "({}) triggered[1,2] ({})",
+            random_past_text(rng, depth - 1),
+            random_past_text(rng, depth - 1)
+        ),
+    }
+}
+
+fn random_mixed_text(rng: &mut Rng, depth: usize) -> String {
+    if depth == 0 {
+        return random_leaf_text(rng);
+    }
+    match rng.below(9) {
+        0 => format!("always ({})", random_mixed_text(rng, depth - 1)),
+        1 => format!("eventually ({})", random_mixed_text(rng, depth - 1)),
+        2 => format!(
+            "({}) until ({})",
+            random_mixed_text(rng, depth - 1),
+            random_mixed_text(rng, depth - 1)
+        ),
+        3 => format!(
+            "({}) release ({})",
+            random_mixed_text(rng, depth - 1),
+            random_mixed_text(rng, depth - 1)
+        ),
+        4 => format!("eventually[1,1] ({})", random_mixed_text(rng, depth - 1)),
+        5 => format!("not ({})", random_mixed_text(rng, depth - 1)),
+        6 => format!(
+            "({}) and ({})",
+            random_mixed_text(rng, depth - 1),
+            random_past_text(rng, 1)
+        ),
+        7 => format!(
+            "({}) or ({})",
+            random_mixed_text(rng, depth - 1),
+            random_past_text(rng, 1)
+        ),
+        _ => random_past_text(rng, 2),
+    }
+}
+
+fn random_lasso(rng: &mut Rng, atoms: usize) -> (Vec<Letter>, usize) {
+    let length = 1 + rng.below(7);
+    let prefix = rng.below(length);
+    let mask = (1u64 << atoms) - 1;
+    let word = (0..length)
+        .map(|_| Letter::from_bits((rng.0.rotate_left(17) ^ (rng.below(1 << atoms) as u64)) & mask))
+        .collect();
+    (word, prefix)
+}
+
+/// The direct evaluator and the translated automaton agree across seeded
+/// untimed formulas and lassos, including past operators and loop shapes.
+#[test]
+fn randomized_untimed_lassos_match_the_temporal_evaluator() {
+    const SEED: u64 = 0x7c15_9e37_79b9_4a21;
+    let mut rng = Rng(SEED);
+    let mut comparisons = 0;
+    for root in DifferentialRoot::ALL {
+        for formula_index in 0..2 {
+            let body = root.text(&mut rng);
+            let subject = infinite(&body);
+            let atoms = subject.property.atoms().len();
+            assert!(
+                atoms > 0 && atoms <= 16,
+                "{body}: unexpected atom count {atoms}"
+            );
+
+            let mut lassos = Vec::with_capacity(64);
+            // Empty prefix, length-one loop, and a loop entry repeating a
+            // letter in the prefix are each present for every formula.
+            lassos.push((vec![Letter::from_bits(rng.below(1 << atoms) as u64); 3], 0));
+            lassos.push((vec![Letter::from_bits(rng.below(1 << atoms) as u64)], 0));
+            let repeated = Letter::from_bits(rng.below(1 << atoms) as u64);
+            lassos.push((
+                vec![
+                    repeated,
+                    Letter::from_bits(rng.below(1 << atoms) as u64),
+                    repeated,
+                    Letter::from_bits(rng.below(1 << atoms) as u64),
+                ],
+                2,
+            ));
+            while lassos.len() < 64 {
+                lassos.push(random_lasso(&mut rng, atoms));
+            }
+
+            for (word, prefix) in lassos {
+                let trace = TemporalTrace::Lasso {
+                    prefix: prefix as u64,
+                    loop_len: (word.len() - prefix) as u64,
+                };
+                let holds = evaluator_holds(&subject, &word, trace);
+                let expected_acceptance =
+                    holds != (subject.property.kind() == AutomatonKind::Liveness);
+                let actual_acceptance = accepts(&subject.gba, &word, prefix);
+                assert_eq!(
+                    actual_acceptance,
+                    expected_acceptance,
+                    "seed={SEED:#x}, root={root:?}, formula_index={formula_index}, \
+                     formula={body:?}, lasso={:?}, prefix={prefix}, holds={holds}",
+                    bits(&word)
+                );
+                comparisons += 1;
+            }
+        }
+    }
+    assert!(comparisons >= 1_000, "only {comparisons} comparisons ran");
+}
+
+/// The differential assertion detects a deliberately mutated, all-accepting
+/// translation for a safety formula with a false lasso.
+#[test]
+fn randomized_lasso_oracle_rejects_an_all_accepting_mutation() {
+    let subject = infinite("always holds(a0)");
+    let word = [Letter::from_bits(0)];
+    let mut mutated = GbaBuilder::new();
+    mutated
+        .add_transition(Gba::INITIAL, Guard::always(), Gba::INITIAL)
+        .expect("the initial state exists");
+    let mutated = mutated.build();
+    let expected_acceptance = evaluator_holds(
+        &subject,
+        &word,
+        TemporalTrace::Lasso {
+            prefix: 0,
+            loop_len: 1,
+        },
+    );
+    assert!(!expected_acceptance, "the false atom makes always false");
+    assert_ne!(accepts(&mutated, &word, 0), expected_acceptance);
 }
 
 /// The automaton of random bodies over `or`, `and`, `not`, `until`,
