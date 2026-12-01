@@ -2545,9 +2545,8 @@ fn evaluate_arguments(
 /// as the row's argument expressions take them at the concrete pre-state. A
 /// `_` argument is recorded and never quantified over: it takes the first
 /// value of its parameter's domain over the objects of the abstract
-/// pre-state, which for a pre-state that does not map are the abstract
-/// objects its concrete objects lift to by key. `None` when the row applies
-/// no abstract operation or an argument has no value.
+/// pre-state. `None` when the row applies no abstract operation or an
+/// argument has no value.
 #[implements("FSpec-FR-485-AC-21")]
 pub fn abstract_step_arguments(
     refinement: &dyn RefinementRead,
@@ -2573,44 +2572,22 @@ pub fn abstract_step_arguments(
     .ok()?;
     let arguments = arguments?;
     let parameters = abstract_system.operation_parameter_types(operation)?;
-    let objects: Vec<ObjectReference> = match pre.abstract_states.first() {
-        Some(state) => state
-            .populations
-            .values()
-            .flat_map(|objects| objects.iter())
-            .filter_map(|(key, object)| {
-                abstract_system
-                    .object_reference(&object.type_identity, key)
-                    .ok()
-            })
-            .collect(),
-        // A pre-state that does not map has no abstract state, but its
-        // abstract objects are still those of the concrete pre-state: a
-        // concrete reference denotes the abstract object with the same key
-        // (FSpec FR-375 "Typing and reference lifting"), which no field row
-        // is needed to name.
-        None => pre
-            .concrete
-            .populations
-            .values()
-            .flat_map(|objects| objects.iter())
-            .filter_map(|(key, object)| {
-                let reference = concrete_system
-                    .object_reference(&object.type_identity, key)
-                    .ok()?;
-                match lift_value(
-                    refinement,
-                    concrete_system,
-                    abstract_system,
-                    None,
-                    Value::Reference(reference),
-                ) {
-                    Ok(Value::Reference(lifted)) => Some(lifted),
-                    _ => None,
-                }
-            })
-            .collect(),
-    };
+    let objects: Vec<ObjectReference> = pre
+        .abstract_states
+        .first()
+        .into_iter()
+        .flat_map(|state| {
+            state
+                .populations
+                .values()
+                .flat_map(|objects| objects.iter())
+        })
+        .filter_map(|(key, object)| {
+            abstract_system
+                .object_reference(&object.type_identity, key)
+                .ok()
+        })
+        .collect();
     let values = arguments
         .supplied
         .into_iter()
