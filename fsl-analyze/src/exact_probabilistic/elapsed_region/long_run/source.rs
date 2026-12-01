@@ -94,7 +94,9 @@ impl Source {
                 .find(|mapping| &mapping.operation == constraint.operation())
                 .ok_or(crate::exact_probabilistic::FairProductError::MissingOperation)?;
             let mut identities = BTreeSet::new();
-            if !constraint.is_whole() {
+            let whole = constraint.granularity()
+                == filament_semantic_value::fairness::FairnessGranularity::Whole;
+            if !whole {
                 for enabled in &self.enabled {
                     for identity in enabled {
                         charge_refinement_work(meter, cancel)?;
@@ -104,7 +106,7 @@ impl Source {
                     }
                 }
             }
-            let targets: Vec<Option<&ModelTransition>> = if constraint.is_whole() {
+            let targets: Vec<Option<&ModelTransition>> = if whole {
                 vec![None]
             } else {
                 identities.into_iter().map(Some).collect()

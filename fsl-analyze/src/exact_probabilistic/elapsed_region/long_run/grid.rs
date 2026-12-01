@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original authored constants and carry-closed region caps.
 
+use filament_checked::model::probabilistic::DelayDistribution;
 use filament_exact::{IntegerDecimalBudget, Rational, Reservation};
 use fsl_eval::simulation::model::{ModelKeyError, TimedSystem};
 use fsl_replay::{
     ExactProbLimits, ModelCheckLimit, ProbabilityDocumentError, ProbabilityKeyAdmission,
 };
-use fsl_semantics::check::{CheckedProbabilisticClaim, DelayDistribution, ProbForm, Weighting};
+use fsl_semantics::check::{CheckedProbabilisticClaim, ProbForm, Weighting};
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -26,12 +27,13 @@ fn limit(limit: ModelCheckLimit, value: u64) -> Error {
     .into()
 }
 
-fn denied(budget: &ProbabilityKeyAdmission<'_>) -> ProbabilityDocumentError {
+fn denied(budget: &mut ProbabilityKeyAdmission<'_>) -> ProbabilityDocumentError {
     budget.refusal(ModelKeyError::Denied)
 }
 
-/// Model constraints include every authored enabledness predicate. P and the
-/// original activation guard add their own clock atoms before carry closure.
+/// Model constraints include every authored enabledness predicate.
+/// P adds its clock atoms before carry closure. S3 admits activation guards
+/// only as data predicates, so they contribute no additional clock atoms.
 /// Resets and every Given support contribute denominators, including disabled
 /// nested Fresh constructors, without inventing additional clock boundaries.
 #[implements("FR-196-AC-27", "FR-196-AC-30", "FR-204-AC-45", "FR-924-AC-10")]
@@ -59,18 +61,16 @@ pub(super) fn derive(
     let mut constraints = timed
         .compared_constraints_with_budget(budget, cancel)
         .map_err(|error| budget.refusal(error))?;
-    for predicate in std::iter::once(predicate).chain(claim.activation.guard()) {
-        for part in predicate.clock_parts().into_iter().flatten() {
-            budget.work(1).map_err(|_| denied(budget))?;
-            budget
-                .reserve(
-                    part.clocks().len().saturating_mul(std::mem::size_of::<
-                        &fsl_semantics::check::ClockConstraint,
-                    >()),
-                )
-                .map_err(|_| denied(budget))?;
-            constraints.extend(part.clocks());
-        }
+    for part in predicate.clock_parts().into_iter().flatten() {
+        budget.work(1).map_err(|_| denied(budget))?;
+        budget
+            .reserve(
+                part.clocks()
+                    .len()
+                    .saturating_mul(std::mem::size_of::<&fsl_semantics::check::ClockConstraint>()),
+            )
+            .map_err(|_| denied(budget))?;
+        constraints.extend(part.clocks());
     }
     let resets = crate::exact_probabilistic::reset_long_run::source_reset_values_with_budget(
         timed,
@@ -136,7 +136,7 @@ pub(super) fn derive(
         if atom.bound().numerator().is_negative() {
             continue;
         }
-        let value = super::super::units(atom.bound(), scale)
+        let value = super::super::super::units(atom.bound(), scale)
             .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
         let target = largest
             .get_mut(atom.clock().index())

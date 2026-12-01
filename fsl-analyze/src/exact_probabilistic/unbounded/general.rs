@@ -41,9 +41,11 @@ pub(crate) fn decide_general_delay_long_run_mdp(
             }
             *entry = true;
         }
-        let rebuilt = maximal_end_components_from_with_work(&graph, child.clone(), &mut || {
-            charge_refinement_work(meter, cancel)
-        })?;
+        let rebuilt = maximal_end_components_from_with_work(
+            &graph,
+            child.iter().copied().collect(),
+            &mut || charge_refinement_work(meter, cancel),
+        )?;
         if rebuilt.len() != 1
             || rebuilt[0].len() != child.len()
             || !child.iter().all(|state| rebuilt[0].contains(state))
