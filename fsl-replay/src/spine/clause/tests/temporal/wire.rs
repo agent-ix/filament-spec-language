@@ -336,6 +336,50 @@ fn each_temporal_report_writes_its_row_and_each_edit_refuses() {
     );
 }
 
+/// FR-267-AC-14 and FR-330-AC-7: the refused `InUnit(c.value)` condition is
+/// written at the position where its evaluation refused, with the original
+/// refusal record, and the strict reader requires that position.
+#[trace("TC-1160", "FR-267-AC-14", "FR-330-AC-7")]
+#[test]
+fn refused_holds_condition_writes_and_reads_its_position() {
+    let report = report(finite(Unit::Refusing, "RefusedAfterTrue", &[0, 1, 2]));
+    assert_eq!(report.refused_at, Some(1));
+
+    let value = document(&report);
+    assert_eq!(
+        temporal(&value),
+        &json!({"kind": "condition-refused", "position": 1})
+    );
+    assert_eq!(value["disposition"]["category"], "refusal");
+    assert_eq!(value["disposition"]["outcome"]["kind"], "refused");
+    assert_eq!(
+        value["disposition"]["outcome"]["code"],
+        "integer_out_of_domain"
+    );
+    assert_eq!(value["disposition"]["outcome"]["cause"], "outside-domain");
+    assert_eq!(
+        value["disposition"]["outcome"]["fields"]["expected"],
+        "Int[0, 0]"
+    );
+    assert!(value["disposition"]["outcome"]["locus"].is_object());
+
+    let record = read(&value).expect("condition-refused reads");
+    assert!(matches!(
+        record.temporal(),
+        Some(TemporalRecord::ConditionRefused { position: 1 })
+    ));
+
+    refuses(
+        &edited(&value, |value| {
+            value["disposition"]["temporal"]
+                .as_object_mut()
+                .expect("temporal object")
+                .remove("position");
+        }),
+        "position",
+    );
+}
+
 /// FR-267-AC-16: the undefined reason `insufficient-data` and the incomplete
 /// limit `max_window_values` are read in their own rows only.
 #[trace("TC-1160", "FR-267-AC-16")]

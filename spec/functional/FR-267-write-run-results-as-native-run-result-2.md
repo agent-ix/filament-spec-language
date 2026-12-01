@@ -434,13 +434,9 @@ FR-093-AC-5/6's closed, complete scope with no activation.
 | `window-limit-reached` | `WindowLimitReached` | `limit`, `value`, `setting` | `incomplete`, absent, `unavailable` | `{"kind": "incomplete", "limit": "max_window_values"}` |
 | `progress-limit-reached` | FR-502's covered-position limit | `limit`, `value`, `setting` | `incomplete`, absent, `unavailable` | absent |
 | `progress-contradicted` | FR-502's progress contradiction | `dimension`, `clock`, `retained`, `asserted` | `refusal`, absent, `unavailable` | FR-100's `refused` form with the record's `code` (`invalid_runtime_input`), `cause` (`invalid-value`) and `fields` |
-| `condition-refused` | a `holds` condition refused (FR-327 "Refused condition"), other than `CheckedInvariant` (not written yet; see below) | `position` | the record code's category, absent, `unavailable` | FR-100's `refused` form with the record's `code`, `cause`, `fields` and `locus` |
+| `condition-refused` | a `holds` condition refused (FR-327 "Refused condition"), other than `CheckedInvariant` | `position` | the record code's category, absent, `unavailable` | FR-100's `refused` form with the record's `code`, `cause`, `fields` and `locus` |
 | `trace-refused` | a `TemporalRefusal` other than `Fault` and other than an FR-645 trace refusal (an empty finite trace or an empty lasso loop is written as FR-645's refusal record, with no `temporal` row) | `variant`, and the variant's members below | the refusal code's category, absent, `unavailable` | `{"kind": "refused", "code": ..., "cause": ...}`, the refusal's catalog code |
 
-- The writer does not write the `condition-refused` row yet: the report
-  holds a refused `holds` condition as FR-109's stage `evaluate` refusal,
-  without its trace position, so the document carries FR-100's `refused`
-  outcome and no `temporal`. QSL-1612 adds the position and the row.
 - `activation-incomplete` and `progress-limit-reached` write no `outcome`:
   FR-100's `incomplete` outcome names an S6a budget counter (`limit`), and
   neither stop is one. An unresolved guard spent no budget, and the
