@@ -926,7 +926,8 @@ fn an_unused_temporal_clock_selection_does_not_change_independent_items() {
     let path = counter_request(
         &ws,
         &body,
-        json!([{"claim": "Bounded"}, {"claim": "Missing"}]),
+        json!([{"claim": "Bounded"}, {"claim": "Missing"},
+            {"claim": "Unused", "kind": "temporal-satisfaction"}]),
     );
     let unit = std::fs::read_to_string(ws.path("program.fsl")).expect("source");
     ws.write("program.fsl", unit.replace(
@@ -945,7 +946,13 @@ fn an_unused_temporal_clock_selection_does_not_change_independent_items() {
         "{}",
         with.document()
     );
-    assert_eq!(without.document()["items"], with.document()["items"]);
+    assert_eq!(without.item(0), with.item(0));
+    assert_eq!(without.item(1), with.item(1));
+    let unavailable = without.item(2);
+    assert_eq!(unavailable["request_index"], 2);
+    assert_eq!(unavailable["claim_name"], "Unused");
+    assert_eq!(unavailable["record"]["diagnostic"]["code"], "missing_declaration", "{unavailable}");
+    assert_eq!(unavailable["record"]["diagnostic"]["cause"], "missing-selection", "{unavailable}");
     assert_eq!(without.exit, with.exit);
     crate::analyze_cli_support::assert_no_nested_node_ids(&without.document());
 }
