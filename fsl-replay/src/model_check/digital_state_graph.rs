@@ -280,7 +280,7 @@ fn model_constants<'a>(timed: &'a TimedSystem<'_, '_>) -> Vec<&'a Rational> {
     let mut next = 0;
     while let Some(part) = parts.get(next).copied() {
         next += 1;
-        constants.extend(part.clocks().map(|constraint| constraint.bound()));
+        constants.extend(part.clocks().iter().map(|constraint| constraint.bound()));
         parts.extend(part.families().iter().flat_map(|family| family.parts()));
     }
     constants.extend(
