@@ -1042,9 +1042,10 @@ fn both_routes_give_the_evaluator_the_same_formula() {
                 .iter()
                 .find(|node| node.clause().name() == name)
                 .expect("the source clause of that name");
+            let formula = source.clause().formula().evaluator_view();
             assert_eq!(
                 left.facts.formula().work(),
-                ClauseWork::of(source.clause().formula()),
+                ClauseWork::of(&formula),
                 "the package's formula measures what the checked formula does"
             );
             assert!(left.facts.formula().shapes().is_ok());
