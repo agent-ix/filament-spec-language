@@ -755,7 +755,7 @@ fn law_at(
     Ok(Some(result))
 }
 
-fn data_prefix(full: &ModelTransition, data: &ModelTransition) -> bool {
+pub(crate) fn data_prefix(full: &ModelTransition, data: &ModelTransition) -> bool {
     full.operation() == data.operation()
         && full.receiver() == data.receiver()
         && full.arguments().starts_with(data.arguments())
@@ -789,7 +789,7 @@ fn scheduled_identities(
 }
 
 #[implements("FR-196-AC-25")]
-fn selected_draw(
+pub(crate) fn selected_draw(
     system: &ModelSystem<'_>,
     data: &ModelTransition,
     selected: &ModelTransition,
