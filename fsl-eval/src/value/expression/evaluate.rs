@@ -6390,7 +6390,7 @@ mod tests {
     #[test]
     fn observed_unlocated_body_refuses_attribution_without_changing_native_evaluation() {
         use super::super::ConsequentObservationLimits;
-        use fsl_semantics::check::CheckedBody;
+        use fsl_semantics::CheckedBody;
         let package = fsl_package::CheckedPackage::link(
             {
                 let mut declarations = PackageDeclarations::new(
