@@ -337,17 +337,27 @@ impl DeclarationRegions {
     /// node `Typer`'s depth stop failed at); a `ProtocolAnchor`, `Temporal` or `ProtocolObligation` cause
     /// (FR-113, FR-326, FR-381) carries its own span directly, since a protocol has no
     /// expression tree for a `Location` path to walk. A `/` operand type
-    /// mismatch uses its retained operator token; other refusals use the
-    /// expression their `location` names.
+    /// mismatch uses its retained operator token, except for carried quantities
+    /// whose refusal names the whole expression (FR-497); other refusals use
+    /// the expression their `location` names.
     #[implements("FR-495-AC-6", "FR-495-AC-9")]
     pub fn refusal_region(&self, refusal: &SemanticCheckRefusal) -> Option<SourceRegion> {
         match refusal.cause.as_ref() {
             CheckCause::OperandTypeMismatch {
                 operator: fsl_forms::BinaryOperator::Divide,
-                ..
-            } => self
-                .region_with(&refusal.location, ExpressionSpans::operator_span_at)
-                .or_else(|| self.region(&refusal.location)),
+                left_type,
+                right_type,
+            } if !matches!(
+                left_type.as_ref(),
+                filament_exact::ValueType::CarriedQuantity(_)
+            ) && !matches!(
+                right_type.as_ref(),
+                filament_exact::ValueType::CarriedQuantity(_)
+            ) =>
+            {
+                self.region_with(&refusal.location, ExpressionSpans::operator_span_at)
+                    .or_else(|| self.region(&refusal.location))
+            }
             CheckCause::LayerEquality {
                 span: Some(span), ..
             } => region(&self.source, self.embedding.as_deref(), *span),
