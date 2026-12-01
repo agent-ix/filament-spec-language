@@ -39,7 +39,11 @@ fn an_initial_always_violation_has_an_empty_replayed_witness() {
     assert_eq!(&evidence.initial_key, expected_initial_key, "{evidence:#?}");
     assert_eq!(evidence.paths.len(), 1, "{evidence:#?}");
     assert!(evidence.paths[0].steps.is_empty(), "{evidence:#?}");
-    assert_eq!(reproduced.mass(), &ratio(1, 1), "{evidence:#?}");
+    assert_eq!(
+        reproduced.mass().expect("replayed path-set mass"),
+        &ratio(1, 1),
+        "{evidence:#?}"
+    );
 }
 
 #[trace("FR-186-AC-7")]

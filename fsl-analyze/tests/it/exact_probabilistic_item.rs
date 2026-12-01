@@ -1356,7 +1356,10 @@ fn an_undefined_evaluation_settles_refuted_whatever_the_threshold() {
         let undefined = counterexample.undefined().expect("undefined evidence");
         assert_eq!(undefined.evaluation.site.position, 1);
         assert_eq!(undefined.path.paths[0].steps.len(), 1);
-        assert_eq!(counterexample.mass(), &ratio(1, 2));
+        assert_eq!(
+            counterexample.mass().expect("replayed path-set mass"),
+            &ratio(1, 2)
+        );
         assert_eq!(
             counterexample.wire.as_ref().unwrap()["evidence"]["undefined"]["cause"],
             "absent-key"
@@ -1384,6 +1387,36 @@ fn undefined_evidence(world: &World, claim: &str) -> fsl_replay::ProbabilityUnde
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(witness.product_state.as_bytes())
     );
     witness.clone()
+}
+
+/// An on-each undefined read has no path-set mass to report.
+#[trace("FR-875-AC-9")]
+#[test]
+fn probabilistic_on_each_undefined_reproduction_has_no_path_set_mass() {
+    use fsl_replay::ProbabilityWitnessReplay;
+
+    let claim = "function q using v(x: Integer): Integer pure { 1 div x }\n\
+        probabilistic Open using inf on M under Even \
+        on each (k: M::Msg) when (q(k.attempts) > 0) \
+        { probability >= rational(9, 10) [ eventually holds(k.delivered) ] }";
+    let world = World::new_with_mode(
+        &prob_world::link(claim),
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    let witness = undefined_evidence(&world, "Open");
+    let subject = world.checker();
+    let limits = world.request("Open", ModelCheckLimits::default()).limits;
+    let replayed = subject
+        .replay_undefined(&witness.path.item, &witness, &limits, &Cancel::new())
+        .expect("the checked subject reproduces the on-each undefined read");
+    let ProbabilityWitnessReplay::Reproduced(token) = replayed else {
+        panic!("the on-each undefined read reproduces: {replayed:?}");
+    };
+    assert!(token.undefined().is_some());
+    assert!(
+        token.mass().is_none(),
+        "undefined evidence has no path-set mass"
+    );
 }
 
 #[trace(
@@ -1542,7 +1575,7 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
     let Ok(ProbabilityWitnessReplay::Reproduced(token)) = replay(&workload) else {
         panic!("workload permits the returning key");
     };
-    assert_eq!(token.mass(), &ratio(1, 4));
+    assert_eq!(token.mass().expect("replayed path-set mass"), &ratio(1, 4));
     let mut repeated = workload;
     repeated.path.item = every.path.item.clone();
     repeated.path.scheduler = every.path.scheduler.clone();
@@ -1967,7 +2000,7 @@ fn defined_always_items_keep_their_prior_unsupported_disposition() {
     let fsl_replay::ProbabilityWitnessReplay::Reproduced(token) = replayed else {
         panic!("the counterexample reproduces the refutation");
     };
-    assert_eq!(token.mass(), &ratio(1, 1));
+    assert_eq!(token.mass().expect("replayed path-set mass"), &ratio(1, 1));
     assert_same_horizon_zero_witness(&system, token.evidence(), witness);
 }
 
@@ -2144,7 +2177,7 @@ fn external_always_path_set_remains_unsupported() {
     let fsl_replay::ProbabilityWitnessReplay::Reproduced(token) = replay else {
         panic!("the initial accepting cylinder refutes the upper bound");
     };
-    assert_eq!(token.mass(), &ratio(1, 1));
+    assert_eq!(token.mass().expect("replayed path-set mass"), &ratio(1, 1));
     assert_same_horizon_zero_witness(&system, token.evidence(), &witness);
 }
 

@@ -459,7 +459,7 @@ fn open<'s, 'a, 'c>(
         == Some(TemporalProfile::Timed)
     {
         Some(
-            TimedSystem::new(system, &claim.subject.alias)
+            TimedSystem::for_subject(system, &claim.subject)
                 .map_err(|_| fault("timed-claim-subject-is-admitted"))?,
         )
     } else {
@@ -505,6 +505,7 @@ fn open<'s, 'a, 'c>(
 /// metadata. Initial states and bindings are shared logical inputs; rebuilding
 /// them for each worker would charge the same setup work once per worker.
 #[implements("FR-191-AC-8")]
+#[allow(clippy::too_many_arguments)] // each argument is a distinct shared input; a struct would add churn
 fn open_worker<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
     claim: &'c CheckedProbabilisticClaim,
@@ -514,7 +515,7 @@ fn open_worker<'s, 'a, 'c>(
     cancel: &'s Cancel,
     initial: Vec<ModelSimState>,
     bindings: Vec<Binding>,
-    sample_truths: Arc<Mutex<BTreeMap<(usize, Vec<u8>), Vec<PredicateReading>>>>,
+    sample_truths: SampleTruths,
 ) -> Result<Shared<'s, 'a, 'c>, StatisticalRefusal> {
     let ProbScheduler::Workload(name) = &claim.scheduler else {
         return Err(fault("a-statistical-claim-is-under-a-workload"));
@@ -662,6 +663,9 @@ fn orbit_representatives(
         .filter_map(|position| tests.get(position).cloned())
         .collect())
 }
+
+/// Cached predicate readings keyed by binding index and canonical state bytes.
+type SampleTruths = Arc<Mutex<BTreeMap<(usize, Vec<u8>), Vec<PredicateReading>>>>;
 
 /// A test's `over` binding, and the reference its predicates read.
 type Binding = (Option<ModelInstance>, Option<ObjectReference>);
@@ -1130,7 +1134,7 @@ struct Shared<'s, 'a, 'c> {
     /// One sample cache for the run, shared by parallel model workers. The
     /// ordered work admission is acquired before this lock, so a later ticket
     /// cannot block the earlier ticket that may populate its cache entry.
-    sample_truths: Arc<Mutex<BTreeMap<(usize, Vec<u8>), Vec<PredicateReading>>>>,
+    sample_truths: SampleTruths,
     cancel: &'s Cancel,
 }
 
@@ -1887,8 +1891,8 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                             ticket.take();
                         }
                         let _ = receive(traces[local], Err(broken()));
-                        for worker in local + 1..sent_count {
-                            if let Ok(response) = pool.results[worker].recv() {
+                        for results in &pool.results[local + 1..sent_count] {
+                            if let Ok(response) = results.recv() {
                                 let _ = response.acknowledge.send(false);
                             }
                         }
@@ -1902,8 +1906,8 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                         ticket.take();
                     }
                     let _ = receive(traces[local], Err(broken()));
-                    for worker in local + 1..sent_count {
-                        if let Ok(response) = pool.results[worker].recv() {
+                    for results in &pool.results[local + 1..sent_count] {
+                        if let Ok(response) = results.recv() {
                             let _ = response.acknowledge.send(false);
                         }
                     }
@@ -1917,8 +1921,8 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                     for ticket in &mut tickets[local + 1..] {
                         ticket.take();
                     }
-                    for worker in local + 1..sent_count {
-                        if let Ok(response) = pool.results[worker].recv() {
+                    for results in &pool.results[local + 1..sent_count] {
+                        if let Ok(response) = results.recv() {
                             let _ = response.acknowledge.send(false);
                         }
                     }

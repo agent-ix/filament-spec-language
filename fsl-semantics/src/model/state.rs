@@ -1651,7 +1651,7 @@ impl StateModel {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod retained_owner_tests {
     use super::*;
     use crate::model::accounting::{NormalizationChargePoint, NormalizationLimitKind};
@@ -1996,7 +1996,7 @@ mod retained_owner_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod shared_state_tests {
     use super::{ModelState, StateObject};
     use filament_checked::key::DeclarationKey;

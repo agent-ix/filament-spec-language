@@ -664,7 +664,7 @@ impl FslCheckedGraph {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use filament_semantic_value::checking::CheckMode;
     use fsl_forms::{

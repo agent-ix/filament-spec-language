@@ -2916,7 +2916,7 @@ pub fn check_clauses(
         .collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests;
 
 /// One formula node of a temporal clause as a checked package carries it
@@ -3468,7 +3468,7 @@ impl CheckedTemporalClause {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod package_property_budget_tests {
     use super::*;
 
@@ -3939,7 +3939,7 @@ mod package_property_budget_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod evaluator_projection_tests {
     use super::*;
     use ix_trace_rs::trace;

@@ -5,7 +5,7 @@
 use ix_trace_rs::trace;
 use num_bigint::BigInt;
 
-use super::{Bound, Dbm, DbmError};
+use super::{Bound, ConstraintEffect, Dbm, DbmError};
 
 fn le(value: i64) -> Bound {
     Bound::le(BigInt::from(value))
@@ -74,6 +74,44 @@ fn tc_693_zero_up_constrain_reset_give_the_stated_zones() {
     assert!(!at.is_empty());
     assert_eq!(at.bound(Y, 0), Ok(&le(3)));
     assert_eq!(at.bound(0, Y), Ok(&le(-3)));
+}
+
+#[trace("TC-693", "FR-238-AC-2")]
+#[test]
+fn read_only_cut_classification_preserves_strict_boundaries_and_index_errors() {
+    let zone = x_equals_y_up_to_three();
+    let before = rows(&zone);
+    assert!(matches!(
+        zone.constraint_effect(Y, 0, &le(4)),
+        Ok(ConstraintEffect::Implied)
+    ));
+    assert!(matches!(
+        zone.constraint_effect(0, Y, &le(-3)),
+        Ok(ConstraintEffect::Tightens)
+    ));
+    assert!(matches!(
+        zone.constraint_effect(0, Y, &lt(-3)),
+        Ok(ConstraintEffect::Empty)
+    ));
+    assert!(matches!(
+        zone.constraint_effect(3, 0, &le(0)),
+        Err(DbmError::ClockOutOfRange { clock: 3, dim: 3 })
+    ));
+    assert_eq!(rows(&zone), before);
+
+    let mut empty = zone;
+    empty.constrain(0, Y, lt(-3)).expect("empties the zone");
+    let before = rows(&empty);
+    assert!(matches!(
+        empty.constraint_effect(Y, 0, &le(0)),
+        Ok(ConstraintEffect::Implied)
+    ));
+    empty.constrain(Y, 0, le(0)).expect("already empty");
+    assert!(matches!(
+        empty.constraint_effect(0, 3, &le(0)),
+        Err(DbmError::ClockOutOfRange { clock: 3, dim: 3 })
+    ));
+    assert_eq!(rows(&empty), before);
 }
 
 #[trace("TC-685", "FR-230-AC-20")]

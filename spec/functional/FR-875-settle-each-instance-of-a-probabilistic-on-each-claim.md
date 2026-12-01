@@ -128,11 +128,13 @@ message never activates and does not count against the claim.
   evaluation; the empty-instance `no-instance` result takes precedence. For
   an unsupported profile form, at least one actual instance is present in the
   acceptance cases below, so `unsupported` is not `no-instance`.
-- An in-profile on-each claim whose guard or target read is undefined at a
-  reachable state of an instance's phase graph likewise settles `unsupported`
-  with the FR-272 diagnostic `unsupported_construct`/`not-yet-implemented`
-  (no `cause`) until QSL-3003, which builds FR-741's undefined-path refutation
-  for it.
+- An in-profile on-each claim whose activation guard or eventuality target is
+  undefined at a reachable state of an instance's phase graph settles
+  `refuted`, category `violation`, with FR-202's undefined-path witness and
+  cause `undefined-evaluation`. Its `binding.instance` names the instance
+  whose read is undefined. When several instances have such a read, the first
+  instance in key order is selected. The witness is emitted only after
+  independent replay reproduces the read against the checked subject.
 - An in-profile on-each refutation that needs more than `max_witness_paths`
   path sets (FR-202 would then emit subsystem evidence) settles `incomplete`
   instead, not `unsupported`, with `LimitReached` whose `limit` is
@@ -154,6 +156,8 @@ message never activates and does not count against the claim.
 | FR-875-AC-6 | With a nonempty `Link` snapshot whose on-each instance has a cyclic continuation graph, the item settles `unsupported` with `unsupported_construct`/`not-yet-implemented`, no `cause`, numeric value or certificate; it is not reported as unsupported for activation or as `no-instance`. | Test (TC-3211) |
 | FR-875-AC-7 | With a nonempty `Link` snapshot, on-each `always`, `until`, bounded eventuality, expected-reward, long-run-fraction, measure and quantile claims each settle `unsupported` with `unsupported_construct`/`not-yet-implemented`, no `cause`, numeric value or certificate; none is reported as unsupported for activation or as `no-instance`. | Test (TC-3211) |
 | FR-875-AC-8 | With a nonempty `Link` snapshot, an on-each eventuality over a timed subject and one with an authored fairness set each settle `unsupported` with `unsupported_construct`/`not-yet-implemented`, no `cause`, numeric value or certificate; neither is reported as unsupported for activation or as `no-instance`. | Test (TC-3211) |
+| FR-875-AC-9 | With `Link`'s start snapshot holding one undelivered message `m`, an in-profile exact eventuality whose `on each` activation guard `1 div k.attempts > 0` is undefined at the initial reachable state settles `refuted`, category `violation`, with cause `undefined-evaluation`/`division-by-zero`. The exact outcome document carries FR-202's `undefined-path` counterexample; `counterexample.instance` names `m`; no certificate or numeric value is written. The evidence reproduces against the checked subject. | Test |
+| FR-875-AC-10 | With `Link`'s start snapshot holding one undelivered message `m`, an in-profile exact eventuality with guard `not k.delivered` and target `1 div k.attempts > 0` has an undefined target at its initial reachable active state and settles as AC-9. The wire identifies the containing claim occurrence; `counterexample.instance` names `m`; no certificate or numeric value is written. | Test |
 
 ## Dependencies
 

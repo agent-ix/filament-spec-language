@@ -289,7 +289,7 @@ impl SourceGraph {
 
     #[implements("FR-877-AC-12", "FR-877-AC-17")]
     fn build(builder: &Builder<'_, '_, '_>) -> super::Step<Self> {
-        let timed = TimedSystem::new(builder.system, &builder.claim.subject.alias)
+        let timed = TimedSystem::for_subject(builder.system, &builder.claim.subject)
             .map_err(|_| Halt::from(fault("elapsed-source-timed-system")))?;
         // Continuation is genuinely dense even for a digitally admitted
         // objective. Its private progress clock needs the joint rank cells,

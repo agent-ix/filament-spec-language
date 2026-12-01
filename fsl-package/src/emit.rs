@@ -43,6 +43,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::node_table::{scoped, DebugTable, DebugWith, With};
 use fsl_foundation::source::provenance::{PackageSourceMap, RawSourceRef, SourceRegion};
 use fsl_foundation::Code;
+use fsl_semantics::check::quantity_spelling;
 use fsl_semantics::check::wire_id::{StructuralIds, StructuralKeys};
 use fsl_semantics::check::{
     AbstractionNodeRefusal, AbstractionNodes, Arrival, BindingValue, BodyTerm, CheckedRefinement,
@@ -2848,10 +2849,7 @@ fn literal_value(value: &LiteralValue) -> Result<(LiteralKind, serde_json::Value
             (LiteralKind::Float64Bits, json!(format!("{value:016x}")))
         }
         LiteralValue::Quantity(value) => (LiteralKind::Quantity, json!(rational(value))),
-        LiteralValue::ClockBound(value) => (
-            LiteralKind::Quantity,
-            json!(format!("{}/{}", value.numerator(), value.denominator())),
-        ),
+        LiteralValue::ClockBound(value) => (LiteralKind::Quantity, json!(quantity_spelling(value))),
         LiteralValue::Text(value) => (LiteralKind::Text, json!(value)),
         LiteralValue::String(value) => (LiteralKind::String, json!(value)),
         LiteralValue::Reference(value) => (LiteralKind::Reference, json!(value)),
@@ -6084,11 +6082,6 @@ fn span_region(span: fsl_foundation::Span) -> (u64, u64) {
     (span.start as u64, span.end as u64)
 }
 
-/// `value` as a reduced `numerator/denominator` quantity spelling.
-fn quantity_spelling(value: &filament_exact::Rational) -> String {
-    format!("{}/{}", value.numerator(), value.denominator())
-}
-
 fn claim_binding(name: &str, value: CheckedTerm) -> CheckedTerm {
     CheckedTerm::Binding {
         name: name.into(),
@@ -6409,9 +6402,7 @@ fn append_schedulability_claims(
                         .filter(|release| release.task_set() == claim.task_set)
                         .map(|release| {
                             let operation = release.operation();
-                            let selected_model_identity = graph
-                                .model_package_identity(operation.model())
-                                .ok_or(EmitRefusal::SourceMapInvariant)?;
+                            let selected_model_identity = operation.key().package.as_str();
                             let declaring_key = operation
                                 .declaring_key()
                                 .and_then(|key| {
@@ -6462,9 +6453,7 @@ fn append_schedulability_claims(
                         .filter(|mode| mode.task_set() == claim.task_set)
                         .map(|mode| {
                             let operation = mode.operation();
-                            let selected_model_identity = graph
-                                .model_package_identity(operation.model())
-                                .ok_or(EmitRefusal::SourceMapInvariant)?;
+                            let selected_model_identity = operation.key().package.as_str();
                             let declaring_key = operation
                                 .declaring_key()
                                 .and_then(|key| {
@@ -8413,6 +8402,21 @@ fn emit_package_nodes(
                 .map(|key| node_id(ids, key))
                 .map_err(encoding)
             };
+            // Two units may bind one alias to two packages, each timing its own
+            // model: the roots share one declared name, so the ordinal among
+            // the sources of that alias tells them apart. The first (and, with
+            // one package, the only) root keeps ordinal 0.
+            let root_ordinal = graph.time_sources()[..index]
+                .iter()
+                .filter(|earlier| earlier.model == source.model)
+                .count() as u64;
+            let root_id = fsl_semantics::check::structural_node_key(
+                graph.package_name(),
+                vec![PathSegment::Text(format!("timed-pending-root-{index}"))],
+                root_ordinal,
+            )
+            .map(|key| node_id(ids, key))
+            .map_err(encoding)?;
             let unit_source = source
                 .declared_in
                 .clone()
@@ -8420,7 +8424,7 @@ fn emit_package_nodes(
             let mut model = CheckedTimedModel::from_checked_time_source(
                 source,
                 placeholder("source")?,
-                placeholder("root")?,
+                root_id,
                 CheckedNodeOwner::Source {
                     authority: unit_source.authority().into(),
                     identity: unit_source.identity().into(),

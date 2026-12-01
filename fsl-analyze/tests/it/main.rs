@@ -2,6 +2,7 @@
 //! Analyze API, CLI, and package integration tests.
 
 mod analysis_view;
+mod alias_identity;
 mod analyze;
 mod analyze_cli;
 mod analyze_cli_support;

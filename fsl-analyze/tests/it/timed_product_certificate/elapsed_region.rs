@@ -119,7 +119,11 @@ fn refutation(world: &World, claim: &str, mass: Rational) -> ProbabilisticCounte
         .probabilistic_counterexample
         .as_ref()
         .expect("the checker retained a reproduced refutation");
-    assert_eq!(*reproduced.mass(), mass, "{claim}");
+    assert_eq!(
+        *reproduced.mass().expect("replayed path-set mass"),
+        mass,
+        "{claim}"
+    );
     reproduced.evidence().clone()
 }
 
@@ -2092,7 +2096,10 @@ fn elapsed_region_finite_tree_storage_limit_falls_back_to_checked_compact_subsys
             .probabilistic_counterexample
             .as_ref()
             .expect("the compact refutation was independently reproduced");
-        assert_eq!(*reproduced.mass(), ratio(1, 1));
+        assert_eq!(
+            *reproduced.mass().expect("replayed path-set mass"),
+            ratio(1, 1)
+        );
         let witness = reproduced.evidence();
         assert!(
             witness.paths.is_empty(),
@@ -2112,7 +2119,7 @@ fn elapsed_region_finite_tree_storage_limit_falls_back_to_checked_compact_subsys
                 .replay_witness(&witness.item, witness, &exact_limits, &Cancel::new());
         match checked {
             Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(token)) => {
-                assert_eq!(*token.mass(), ratio(1, 1));
+                assert_eq!(*token.mass().expect("replayed path-set mass"), ratio(1, 1));
             }
             other => {
                 panic!("max_witness_paths={max_paths}: compact evidence must replay within the same limits: {other:?}")

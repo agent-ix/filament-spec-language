@@ -539,7 +539,7 @@ pub(super) fn replay(
     Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
         ReproducedProbabilityWitness {
             evidence: witness.clone(),
-            mass,
+            mass: Some(mass),
             undefined: None,
         },
     )))
@@ -582,7 +582,7 @@ fn finish_undefined(
     Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
         ReproducedProbabilityWitness {
             evidence: evidence.clone(),
-            mass,
+            mass: Some(mass),
             undefined: Some(Box::new(witness.clone())),
         },
     )))
@@ -1052,7 +1052,7 @@ pub(super) fn replay_subsystem(
             Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
                 ReproducedProbabilityWitness {
                     evidence,
-                    mass: rational(1),
+                    mass: Some(rational(1)),
                     undefined: None,
                 },
             )))

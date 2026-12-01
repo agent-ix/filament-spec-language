@@ -371,7 +371,7 @@ impl<'c, 'a> Checker<'c, 'a> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use filament_exact::{TextProfile, TextProvenance, TextType};
     use fsl_forms::StringLiteral;

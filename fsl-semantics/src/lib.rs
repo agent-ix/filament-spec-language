@@ -60,7 +60,7 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 
 // Private declared-type tests must reach Typer; the owner's allocator keeps
 // denial thread-local so other library tests continue using System normally.
-#[cfg(test)]
+#[cfg(all(test, not(feature = "allocation-counter-tests")))]
 #[global_allocator]
 static TEST_ALLOCATOR: fsv_failing_allocator::FailingAllocator =
     fsv_failing_allocator::FailingAllocator;

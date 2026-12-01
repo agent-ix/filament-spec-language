@@ -677,7 +677,10 @@ fn window_reward(
         .rewards()
         .iter()
         .find(|reward| {
-            reward.name() == name.as_str() && reward.operation().model() == claim.subject.alias
+            reward.name() == name.as_str()
+                && claim
+                    .subject
+                    .owns_operation(reward.operation().model(), reward.operation().key())
         })
         .ok_or_else(|| fault("window-reward-is-declared"))?;
     let unit = match declared.value_type() {
@@ -1024,10 +1027,11 @@ fn admit(
     claim: &CheckedProbabilisticClaim,
 ) -> Result<(), ProductRefusal> {
     let delays = system.input().probabilistic.delays();
-    for delay in delays
-        .iter()
-        .filter(|delay| delay.operation().model() == claim.subject.alias.as_str())
-    {
+    for delay in delays.iter().filter(|delay| {
+        claim
+            .subject
+            .owns_operation(delay.operation().model(), delay.operation().key())
+    }) {
         let admitted = matches!(delay.distribution(), DelayDistribution::Discrete(_));
         if !admitted {
             let operation = delay.operation();
@@ -1343,12 +1347,11 @@ fn free_elapsed_claim(system: &ModelSystem<'_>, claim: &CheckedProbabilisticClai
             measure: BoundedMeasure::Elapsed { .. },
             ..
         }
-    ) && system
-        .input()
-        .probabilistic
-        .delays()
-        .iter()
-        .all(|delay| delay.operation().model() != claim.subject.alias.as_str())
+    ) && system.input().probabilistic.delays().iter().all(|delay| {
+        !claim
+            .subject
+            .owns_operation(delay.operation().model(), delay.operation().key())
+    })
 }
 
 /// Whether the form is a plain deadline monitor: one `eventually`, `until` or
@@ -4137,7 +4140,12 @@ impl<'c> Builder<'_, '_, 'c> {
                 .probabilistic
                 .delays()
                 .iter()
-                .all(|delay| delay.operation().model() != self.claim.subject.alias.as_str())
+                .all(|delay| {
+                    !self
+                        .claim
+                        .subject
+                        .owns_operation(delay.operation().model(), delay.operation().key())
+                })
         {
             self.running_delays(at, state, local, planned)?;
             for action in enabled {

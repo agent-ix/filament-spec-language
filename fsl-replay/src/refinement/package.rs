@@ -388,8 +388,7 @@ impl<'a> PackageRefinement<'a> {
                     let arguments = arguments
                         .iter()
                         .zip(&abstract_operation.parameters)
-                        .enumerate()
-                        .map(|(_, (argument, _))| match argument {
+                        .map(|(argument, _)| match argument {
                             filament_contract_model::RefinementStepArgument::Term(term) => {
                                 Ok(Some(Expression {
                                     world,

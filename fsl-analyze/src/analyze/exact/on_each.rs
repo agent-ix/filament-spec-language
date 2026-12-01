@@ -169,7 +169,7 @@ fn admit<'a>(
         || TemporalProfile::from_identity(claim.profile.identity())
             != Some(TemporalProfile::InfiniteTrace)
         || !matches!(
-            TimedSystem::new(system, &claim.subject.alias),
+            TimedSystem::for_subject(system, &claim.subject),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {

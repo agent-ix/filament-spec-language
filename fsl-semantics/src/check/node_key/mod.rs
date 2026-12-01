@@ -1665,6 +1665,14 @@ fn map_member(
     }
 }
 
+/// A quantity literal's `n/d` spelling, the denominator written even when it
+/// is 1: the form a [`LiteralValue::ClockBound`] and a claim's quantity
+/// literals take.
+#[must_use]
+pub fn quantity_spelling(value: &Rational) -> String {
+    format!("{}/{}", value.numerator(), value.denominator())
+}
+
 /// A literal's `value_kind` and `value`, typed together so the two cannot
 /// disagree. FR-092 fixes each spelling.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -2105,5 +2113,5 @@ pub use guarantee::{
     EnvironmentEntry, ImplementationGuaranteeTerm, MeasureEntry, ProgressEntry, SuppliesEntry,
 };
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod ref_tests;
