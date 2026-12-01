@@ -263,7 +263,7 @@ mod tests {
 
         let outcome = release_check_with(&repository, "v9.9.9", |repository, commit| {
             let temp = clean_clone::test_tempdir();
-            clean_clone::run_at_in(repository.as_os_str(), commit, false, temp.path())
+            clean_clone::run_at_in_for_test(repository.as_os_str(), commit, false, temp.path())
         });
 
         assert_eq!(outcome.code, 0, "{}", outcome.stdout);
@@ -379,7 +379,7 @@ mod tests {
 
         let outcome = release_check_with(&repository, "v9.9.9", |repository, commit| {
             let temp = clean_clone::test_tempdir();
-            clean_clone::run_at_in(repository.as_os_str(), commit, false, temp.path())
+            clean_clone::run_at_in_for_test(repository.as_os_str(), commit, false, temp.path())
         });
 
         assert_eq!(outcome.code, 1, "{}", outcome.stdout);
@@ -419,7 +419,7 @@ mod tests {
 
         let outcome = tag_release_with(&repository, "v9.9.9", |repository, commit| {
             let temp = clean_clone::test_tempdir();
-            clean_clone::run_at_in(repository.as_os_str(), commit, true, temp.path())
+            clean_clone::run_at_in_for_test(repository.as_os_str(), commit, true, temp.path())
         });
 
         assert_ne!(outcome.code, 0, "{}", outcome.stdout);
@@ -462,7 +462,7 @@ mod tests {
 
         let outcome = tag_release_with(&repository, "v9.9.9", |repository, commit| {
             let temp = clean_clone::test_tempdir();
-            clean_clone::run_at_in(repository.as_os_str(), commit, true, temp.path())
+            clean_clone::run_at_in_for_test(repository.as_os_str(), commit, true, temp.path())
         });
 
         assert_eq!(outcome.code, 0, "{}", outcome.stdout);

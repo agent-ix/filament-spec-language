@@ -66,6 +66,16 @@ pub(crate) fn test_tempdir() -> tempfile::TempDir {
     panic!("no system temporary directory without an ancestor Cargo config")
 }
 
+#[cfg(test)]
+pub(crate) fn run_at_in_for_test(
+    repo: &std::ffi::OsStr,
+    rev: &str,
+    include_examples: bool,
+    tmp_root: &Path,
+) -> Outcome {
+    run_at_in(repo, rev, include_examples, tmp_root)
+}
+
 #[implements("NFR-017-AC-1", "NFR-017-AC-3", "NFR-017-AC-4")]
 fn run_at_in(
     repo: &std::ffi::OsStr,
