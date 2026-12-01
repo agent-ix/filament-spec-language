@@ -49,6 +49,15 @@ pub enum WireIdError {
         /// The graph's node count.
         len: usize,
     },
+    /// A node-held id spells a path segment its holder does not hold: an index
+    /// segment names a node of the document's graph, which only a
+    /// document-held id spells (FSpec FR-322), so a node-held id holding one is
+    /// refused, whether or not the index is in range.
+    #[error("path segment {slot} of a node-held id is not an operand of its holder")]
+    NotHeldHere {
+        /// The position of the segment in the id's path.
+        slot: usize,
+    },
     /// Graph node `node` reaches itself through own-path index segments.
     #[error("graph node {node} reaches itself through its own path's index segments")]
     Cycle {
@@ -660,6 +669,13 @@ fn held_error(
             package: package.to_string(),
             node,
         },
+        // A node-held id holds operand slots only: an index segment, in range
+        // or not, is the document's form and not the holder's.
+        HeldIdRefusal::NotHeldHere { slot }
+            if row.is_some() && matches!(at(slot), Some(CheckedNodePathSegment::Index(_))) =>
+        {
+            WireIdError::NotHeldHere { slot }
+        }
         HeldIdRefusal::NotHeldHere { slot } | HeldIdRefusal::OutOfRange { slot } => {
             match at(slot) {
                 Some(CheckedNodePathSegment::Index(index)) => {
@@ -1854,6 +1870,28 @@ mod tests {
         assert_eq!(
             WireGraph::with_operand_rows(&ids, &[]).unwrap_err(),
             WireIdError::OperandRowCount { nodes: 3, rows: 0 }
+        );
+    }
+
+    /// An index segment of a node-held id is refused as not held there
+    /// (FSpec FR-322), with an in-range index too: `key_in_row` names the real
+    /// cause, not an out-of-range index.
+    #[test]
+    fn a_node_held_id_with_an_index_segment_is_not_held_here() {
+        let keys = chain(2);
+        let by_index = wire_ids(&keys);
+        let mut ids = by_index.clone();
+        ids[1].path.pop();
+        ids[1].path.push(CheckedNodePathSegment::Operand(0));
+        ids[2].path.pop();
+        ids[2].path.push(CheckedNodePathSegment::Operand(0));
+        let row = |index| vec![CheckedOperandEntry::Node(index)];
+        let graph = WireGraph::with_operand_rows(&ids, &[vec![], row(0), row(1)]).unwrap();
+        let slot = by_index[1].path.len() - 1;
+        assert_eq!(by_index[1].path[slot], CheckedNodePathSegment::Index(0));
+        assert_eq!(
+            graph.key_in_row(1, &by_index[1]).unwrap_err(),
+            WireIdError::NotHeldHere { slot }
         );
     }
 
