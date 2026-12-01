@@ -5,7 +5,7 @@
 //! attempt's `ordering` and the `fence` control (FR-220), and a refinement
 //! declaration's `step` rows (FR-136, FR-214). Each test reads the CST nodes
 //! the parser produced; the checks those forms feed belong to later slices.
-use fsl_cst::{CompleteCode, Limits, ParsedSource, Production};
+use fsl_cst::{CompleteCode, CstElement, CstNode, Limits, LosslessCst, ParsedSource, Production};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 
@@ -48,6 +48,55 @@ fn texts<'t>(text: &'t str, parsed: &ParsedSource, production: Production) -> Ve
             &text[start..end]
         })
         .collect()
+}
+
+fn protocol_clauses(parsed: &ParsedSource) -> Vec<&CstNode> {
+    parsed
+        .cst()
+        .nodes()
+        .iter()
+        .filter(|node| node.production() == Production::ProtocolClause)
+        .collect()
+}
+
+fn same_cst_node(
+    left_cst: &LosslessCst,
+    left: &CstNode,
+    right_cst: &LosslessCst,
+    right: &CstNode,
+) -> bool {
+    if left.production() != right.production() || left.children().len() != right.children().len() {
+        return false;
+    }
+
+    left.children()
+        .iter()
+        .zip(right.children())
+        .all(
+            |(left_child, right_child)| match (left_child, right_child) {
+                (CstElement::Node(left_index), CstElement::Node(right_index)) => {
+                    let Some(left_node) = left_cst.nodes().get(*left_index) else {
+                        return false;
+                    };
+                    let Some(right_node) = right_cst.nodes().get(*right_index) else {
+                        return false;
+                    };
+                    same_cst_node(left_cst, left_node, right_cst, right_node)
+                }
+                (CstElement::Token(left_index), CstElement::Token(right_index)) => {
+                    let Some(left_token) = left_cst.tokens().get(*left_index) else {
+                        return false;
+                    };
+                    let Some(right_token) = right_cst.tokens().get(*right_index) else {
+                        return false;
+                    };
+                    left_token.class() == right_token.class()
+                        && left_token.kind() == right_token.kind()
+                        && left_token.spelling() == right_token.spelling()
+                }
+                _ => false,
+            },
+        )
 }
 
 /// A protocol around `run`, with `members` between its roles and `run`.
@@ -120,18 +169,37 @@ fn a_missing_protocol_close_recovers_before_the_next_protocol() {
     let x = protocol("on origin", "", "sequence Main { }");
     let z = protocol("on origin", "", "sequence Main { }");
     let broken_x = x.trim_end_matches('}');
+    let x_start = source(&format!("{w}\n")).len();
+    let x_span = Span {
+        start: x_start,
+        end: x_start + broken_x.trim_end().len(),
+    };
     let combined = source(&format!("{w}\n{broken_x}\n{z}"));
     let parsed = parse(&combined);
     assert_eq!(parsed.diagnostics().len(), 1, "{:#?}", parsed.diagnostics());
     assert_eq!(parsed.diagnostics()[0].code, CompleteCode::InvalidSyntax);
+    assert_eq!(
+        parsed.diagnostics()[0].byte_span(),
+        Some(x_span),
+        "the recovery diagnostic belongs to the malformed second declaration"
+    );
     assert_eq!(parsed.cst().recoveries().len(), 1);
     assert_eq!(parsed.cst().recoveries()[0].expected, "}");
 
-    let clauses = texts(&combined, &parsed, Production::ProtocolClause);
+    let clean_declarations = format!("{w}\n{z}");
+    let clean = parse_admitted(&clean_declarations).1;
+    let clauses = protocol_clauses(&parsed);
+    let clean_clauses = protocol_clauses(&clean);
     assert_eq!(clauses.len(), 3);
-    assert_eq!(clauses[0], w);
-    assert!(clauses[1].starts_with("protocol Flow"));
-    assert!(clauses[2].ends_with(&z[z.find("protocol").unwrap()..]));
+    assert_eq!(clean_clauses.len(), 2);
+    assert!(
+        same_cst_node(parsed.cst(), clauses[0], clean.cst(), clean_clauses[0]),
+        "the first protocol CST matches the clean-control CST"
+    );
+    assert!(
+        same_cst_node(parsed.cst(), clauses[2], clean.cst(), clean_clauses[1]),
+        "the third protocol CST matches the clean-control CST"
+    );
 }
 
 /// FR-503-AC-2 (TC-1298 row 2): a non-protocol declaration's unclosed body
