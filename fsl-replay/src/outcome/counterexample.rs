@@ -977,13 +977,13 @@ impl Spelling for TaskProductTransition {
 }
 
 impl Spelling for ProtocolTransition {
-    #[implements("FR-286-AC-41", "FR-741-AC-7")]
+    #[implements("FR-741-AC-7")]
     fn transition(&self) -> Result<Json, CounterexampleWireError> {
         let unspelled = || CounterexampleWireError::Unspelled("protocol transition");
         protocol_transition_wire(self).ok_or_else(unspelled)
     }
 
-    #[implements("FR-286-AC-41", "FR-741-AC-7")]
+    #[implements("FR-741-AC-7")]
     fn send_record(&self) -> Result<Option<Json>, CounterexampleWireError> {
         ProtocolTransition::send_record(self)
             .map(|record| {
