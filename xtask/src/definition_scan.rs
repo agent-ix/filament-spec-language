@@ -48,24 +48,36 @@ fn line_of<T: syn::spanned::Spanned>(node: &T) -> u32 {
     node.span().start().line as u32
 }
 #[implements("FR-356-AC-10")]
+#[implements("FR-068-AC-6")]
+#[implements("FR-272-AC-6")]
 pub(crate) fn has_cfg_test(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|attr| {
         if !attr.path().is_ident("cfg") {
             return false;
         }
-        match attr.parse_args::<syn::Meta>() {
-            Ok(syn::Meta::Path(path)) => path.is_ident("test"),
-            Ok(syn::Meta::List(list)) if list.path.is_ident("all") => list
-                .parse_args_with(
-                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
-                )
-                .is_ok_and(|metas| {
-                    metas
-                        .iter()
-                        .any(|meta| matches!(meta, syn::Meta::Path(path) if path.is_ident("test")))
-                }),
-            Ok(_) | Err(_) => false,
+        fn is_test_only(meta: &syn::Meta) -> bool {
+            match meta {
+                syn::Meta::Path(path) => path.is_ident("test"),
+                syn::Meta::List(list) => {
+                    let Ok(nested) = list.parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                    ) else {
+                        return false;
+                    };
+                    if list.path.is_ident("cfg") {
+                        nested.len() == 1 && nested.first().is_some_and(is_test_only)
+                    } else if list.path.is_ident("all") {
+                        nested.iter().any(is_test_only)
+                    } else if list.path.is_ident("any") {
+                        !nested.is_empty() && nested.iter().all(is_test_only)
+                    } else {
+                        false
+                    }
+                }
+                syn::Meta::NameValue(_) => false,
+            }
         }
+        is_test_only(&attr.meta)
     })
 }
 
