@@ -361,7 +361,7 @@ fn store_buffering_package() -> Vec<u8> {
 /// FR-628-AC-1 (TC-1391): source compilation reaches the state-graph engine;
 /// the four-state Counter graph proves reachability of value 3 and refutes
 /// reachability of a value above its declared bound with a replayed witness.
-#[trace("TC-1391", "FR-628-AC-1")]
+#[trace("TC-1588")]
 #[test]
 fn source_analyze_state_graph_cell() {
     let source = format!(
@@ -403,7 +403,7 @@ fn source_analyze_state_graph_cell() {
 /// FR-631-AC-1 (TC-1391): the source hyper route proves equality over every
 /// pair of traces and refutes an always-zero property with both trace
 /// witnesses. The Counter transitions make the compared values diverge.
-#[trace("TC-1391", "FR-631-AC-1")]
+#[trace("TC-1591")]
 #[test]
 fn source_analyze_hyper_cell() {
     let source = format!(
@@ -455,7 +455,7 @@ fn source_analyze_hyper_cell() {
 /// FR-632-AC-1 (TC-1391): source analysis routes a dense-time claim through
 /// EN-6 and returns a certified zone verdict. The ill-typed temporal body is
 /// rejected at compilation before a zone search begins.
-#[trace("TC-1391", "FR-632-AC-1")]
+#[trace("TC-1592")]
 #[test]
 fn source_analyze_zones_cell() {
     let source = format!(
@@ -513,7 +513,7 @@ fn source_analyze_zones_cell() {
 
 /// FR-629-AC-1 (TC-1589): source analysis proves the store-buffering claim
 /// under SC and refutes it under TSO with a replayed counterexample.
-#[trace("TC-1589", "FR-629-AC-1")]
+#[trace("TC-1589")]
 #[test]
 fn source_analyze_tso_cell() {
     let header = std::str::from_utf8(include_bytes!("../../cases/counter-step.native"))
