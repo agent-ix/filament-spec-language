@@ -666,7 +666,7 @@ impl CompositionContext<'_> {
 mod tests {
     use super::super::admitted_fixture::{AdmittedCompositionFixture, CompositionCase};
     use super::*;
-    use serde_json::{json, Value};
+    use serde_json::Value;
 
     #[ix_trace_rs::trace("FSpec-FR-491-AC-9")]
     #[test]
@@ -684,6 +684,7 @@ mod tests {
         let subjects = declaration
             .slots
             .iter()
+            .filter(|slot| slot.role == SlotRole::ComponentGuarantee)
             .filter_map(|slot| match &slot.key {
                 SlotKey::Item(item) => item.temporal.as_ref().map(|temporal| {
                     serde_json::from_str::<Value>(&temporal.subject).expect("canonical subject")
@@ -694,24 +695,72 @@ mod tests {
 
         assert_eq!(
             subjects.len(),
-            2,
-            "both component guarantees are item-backed"
+            4,
+            "all four authored component guarantees are item-backed"
         );
-        assert!(subjects
+        let source_slots = composition.slots();
+        let expected_assumptions = source_slots
             .iter()
-            .any(|subject| { subject.get("assumptions") == Some(&json!([0])) }));
-        assert!(subjects
+            .filter_map(|slot| {
+                let Some(CompositionSlotKey::ComponentGuarantee(key)) = slot.key.as_ref() else {
+                    return None;
+                };
+                (slot.role == SemRole::ComponentGuarantee).then(|| {
+                    let mut indices = key
+                        .peers
+                        .iter()
+                        .map(|peer| {
+                            let peer_slot = source_slots
+                                .iter()
+                                .find(|candidate| {
+                                    candidate.role == SemRole::ComponentGuarantee
+                                        && candidate.guarantee.as_ref() == Some(peer)
+                                })
+                                .expect("each full peer identity has a derived slot");
+                            u64::try_from(peer_slot.index).expect("slot index fits u64")
+                        })
+                        .collect::<Vec<_>>();
+                    indices.sort_unstable();
+                    indices
+                })
+            })
+            .collect::<Vec<_>>();
+        let actual_assumptions = subjects
             .iter()
-            .any(|subject| !subject.as_object().unwrap().contains_key("assumptions")));
-        assert!(subjects
+            .map(|subject| {
+                subject
+                    .get("assumptions")
+                    .and_then(Value::as_array)
+                    .map(|indices| {
+                        indices
+                            .iter()
+                            .map(|index| index.as_u64().expect("assumption index is an integer"))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(actual_assumptions, expected_assumptions);
+        assert!(actual_assumptions
             .iter()
-            .all(|subject| { subject.get("assumptions").is_none_or(Value::is_array) }));
+            .any(|assumptions| !assumptions.is_empty()));
+        assert!(actual_assumptions
+            .iter()
+            .any(|assumptions| assumptions.is_empty()));
+        assert!(actual_assumptions
+            .iter()
+            .all(|assumptions| assumptions.windows(2).all(|pair| pair[0] < pair[1])));
     }
 
     #[ix_trace_rs::trace("FSpec-FR-491-AC-9")]
     #[test]
     fn assumption_slots_keep_distinct_peers_with_the_same_node_key() {
-        let node = NodeKey::new("shared", vec![], 0).expect("node");
+        let node = NodeKey::new(
+            "shared",
+            vec![filament_exact::PathSegment::Text("peer".into())],
+            0,
+        )
+        .expect("node");
         let peer_a = ClauseRef {
             component: "A".to_owned(),
             name: "G".to_owned(),

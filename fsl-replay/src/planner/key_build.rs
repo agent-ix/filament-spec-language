@@ -258,49 +258,6 @@ pub(super) fn node_display_text(
     String::from_utf8(projection.output.bytes).map_err(|_| KeyWireError.into())
 }
 
-struct NodeProjection<'w, 's, 'b, S: Sink + ?Sized> {
-    writer: &'w mut Writer<'s, S>,
-    scope: &'w Scope<'b>,
-}
-impl<S: Sink + ?Sized> NodeIdentitySink for NodeProjection<'_, '_, '_, S> {
-    type Error = quire_canonical::Error;
-    fn visit(&mut self) -> Result<(), Self::Error> {
-        self.scope.work(1)
-    }
-    fn begin_object(&mut self) -> Result<(), Self::Error> {
-        self.writer.begin_object()
-    }
-    fn name(&mut self, name: &'static str) -> Result<(), Self::Error> {
-        self.scope.text(name)?;
-        self.writer.name(name)
-    }
-    fn ordinal(&mut self, ordinal: u64) -> Result<(), Self::Error> {
-        self.scope.work(1)?;
-        self.writer.integer(i128::from(ordinal))
-    }
-    fn text(&mut self, text: &str) -> Result<(), Self::Error> {
-        self.scope.text(text)?;
-        self.writer.string(text)
-    }
-    fn begin_array(&mut self) -> Result<(), Self::Error> {
-        self.writer.begin_array()
-    }
-    fn end_array(&mut self) -> Result<(), Self::Error> {
-        self.writer.end_array()
-    }
-    fn end_object(&mut self) -> Result<(), Self::Error> {
-        self.writer.end_object()
-    }
-    fn push_path<'a>(
-        &mut self,
-        stack: &mut Vec<NodePathIter<'a>>,
-        path: NodePathIter<'a>,
-    ) -> Result<(), Self::Error> {
-        self.writer.reserve_list(stack, 1)?;
-        stack.push(path);
-        Ok(())
-    }
-}
 struct Subject<'a, 'b> {
     identity: &'a str,
     assumptions: &'a [u64],

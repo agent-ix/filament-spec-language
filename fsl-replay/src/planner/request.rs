@@ -16,7 +16,7 @@ use filament_exact::NodeKey;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::wire_id::WireGraph;
-use fsl_semantics::check::{ComponentPackages, CompositionSlot, CompositionSlotKey};
+use fsl_semantics::check::{ComponentPackages, CompositionSlot};
 use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 
