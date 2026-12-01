@@ -146,6 +146,7 @@ pub fn run_trace_subject_clause(
     sources.push(checked.source().clone());
     sources.extend(checked.libraries().iter().cloned());
     let run = CompiledRun {
+        consequent_limits: None,
         packages: &request.packages,
         model_limits: request.limits.model,
         provisions: Provisions {
@@ -205,6 +206,7 @@ pub struct PackageTraceSubjectRequest<'a> {
 pub fn run_package_trace_subject(request: &PackageTraceSubjectRequest<'_>) -> ClauseRunReport {
     let empty = DocumentProvision::default();
     let run = CompiledRun {
+        consequent_limits: None,
         packages: request.packages,
         model_limits: request.model_limits,
         provisions: Provisions {

@@ -74,8 +74,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 pub(crate) use clause_set::evaluate_with_meter_factory as evaluate_clause_set;
+mod consequent;
 pub use clause_set::{ClauseSetEntry, ClauseSetEvaluation, ClauseSetOutcome};
 pub use closure::{PackageClosure, PackageTask};
+pub use consequent::{
+    ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentObservation,
+    ConsequentObservationLimits, ConsequentObservationRefusal, ConsequentState, ObservedConsequent,
+};
 pub use evaluate::{convert_text_value, refusal_record};
 pub use family::{InvalidQualifiedName, QualifiedName};
 pub use protocol_slot::{
@@ -1965,6 +1970,29 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         clause: &QualifiedName,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
         meter: &mut Meter,
+    ) -> Result<ClauseEvaluation, CallFailure> {
+        self.evaluate_clause_with_observation(clause, observations, meter, None)
+    }
+
+    /// Evaluate once with explicit additional native consequent observation.
+    /// Observation denial never changes semantic evaluation or its meter.
+    fn evaluate_clause_observed(
+        &self,
+        clause: &QualifiedName,
+        observations: &fsl_semantics::model::observation::AdmittedObservations,
+        meter: &mut Meter,
+        limits: ConsequentObservationLimits,
+    ) -> Result<ClauseEvaluation, CallFailure> {
+        self.evaluate_clause_with_observation(clause, observations, meter, Some(limits))
+    }
+
+    /// Shared implementation of the ordinary and observed clause entries.
+    fn evaluate_clause_with_observation(
+        &self,
+        clause: &QualifiedName,
+        observations: &fsl_semantics::model::observation::AdmittedObservations,
+        meter: &mut Meter,
+        limits: Option<ConsequentObservationLimits>,
     ) -> Result<ClauseEvaluation, CallFailure>;
 
     /// FR-107 "Clause sets": evaluate `clauses`, the state clauses of one
@@ -3369,13 +3397,15 @@ impl CheckedPackageEvaluation for CheckedPackage {
         .map_err(CallFailure::Fault)
     }
 
-    fn evaluate_clause(
+    fn evaluate_clause_with_observation(
         &self,
         clause: &QualifiedName,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
         meter: &mut Meter,
+        limits: Option<ConsequentObservationLimits>,
     ) -> Result<ClauseEvaluation, CallFailure> {
-        let setup = ClauseSetup::of(self, clause, observations)?;
+        let mut setup = ClauseSetup::of(self, clause, observations)?;
+        setup.trail.consequents = limits.map(ConsequentObservation::new);
         let identity = setup.declaration.identity();
         // FR-380-AC-7: an observation listing more objects of a bounded
         // population the clause ranges over than its maximum refuses before

@@ -10300,6 +10300,13 @@ impl FslCheckedGraph {
         &self.package_name
     }
 
+    /// The actual checked graphs of this package's admitted direct imports.
+    pub fn imported_graphs(&self) -> impl Iterator<Item = &Self> {
+        self.scope()
+            .imported_packages()
+            .map(|import| import.graph.as_ref())
+    }
+
     /// FR-753: the source-ordered verification plans that passed this
     /// package's S3 name, applicability, bound and cycle checks.
     pub fn verification_plans(&self) -> &[fsl_forms::VerificationPlanForm] {

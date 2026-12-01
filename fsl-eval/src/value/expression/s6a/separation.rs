@@ -90,6 +90,15 @@ pub struct ClauseEvaluation {
 }
 
 impl ClauseEvaluation {
+    /// The requested native consequent observation; absent for ordinary runs.
+    pub fn consequent_observation(&self) -> Option<&super::super::ConsequentObservation> {
+        self.trail.consequents.as_ref()
+    }
+
+    /// Transfer the optional observation to its output adapter.
+    pub fn take_consequent_observation(&mut self) -> Option<super::super::ConsequentObservation> {
+        self.trail.consequents.take()
+    }
     pub(crate) fn new(
         evaluation: Evaluation,
         trail: Trail,
@@ -288,6 +297,7 @@ impl Provenance {
 /// What the S6a evaluator records while it evaluates a state clause.
 #[derive(Debug)]
 pub(crate) struct Trail {
+    pub(crate) consequents: Option<super::super::ConsequentObservation>,
     /// The clause's own observation: `current` for an invariant, `post`
     /// for a postcondition, `pre` for a precondition.
     pub(crate) observation: ObservationIdentity,
@@ -323,6 +333,7 @@ pub(crate) struct Trail {
 impl Trail {
     pub(crate) fn new(observation: ObservationIdentity, pre: Option<ObservationIdentity>) -> Self {
         Self {
+            consequents: None,
             observation,
             pre,
             receiver: None,

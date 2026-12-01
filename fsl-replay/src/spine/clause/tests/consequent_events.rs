@@ -5,6 +5,7 @@
 
 use super::refinement::current_report;
 use super::*;
+use crate::spine::{run_clause_observed, ConsequentContextKind, ConsequentObservationLimits};
 use crate::spine::{
     ClauseRunReport, ConsequentEventRefusal, ConsequentSourceEvent, ConsequentSourceEvents,
     ConsequentState,
@@ -249,5 +250,339 @@ fn runs_without_a_boolean_truth_report_unavailable_events() {
     assert_eq!(
         function.consequent_source_events,
         ConsequentSourceEvents::Unavailable
+    );
+}
+
+fn observation_limits() -> ConsequentObservationLimits {
+    ConsequentObservationLimits {
+        retained_bytes: 1_000_000,
+        work_units: 100_000,
+    }
+}
+
+fn same_usage(actual: &crate::spine::ClauseRunUsage, expected: &crate::spine::ClauseRunUsage) {
+    assert_eq!(actual.admission_consumed, expected.admission_consumed);
+    assert_eq!(actual.evaluation_consumed, expected.evaluation_consumed);
+    assert_eq!(
+        (
+            actual.evaluation_admissions,
+            actual.temporal_visits,
+            actual.trace_positions,
+            actual.ledger_positions
+        ),
+        (
+            expected.evaluation_admissions,
+            expected.temporal_visits,
+            expected.trace_positions,
+            expected.ledger_positions
+        )
+    );
+}
+
+fn run_observed(body: &str) -> ClauseRunReport {
+    let chain = &[("a", Some("b")), ("b", None)];
+    let ordinary = run_clause(request_with_body(body, chain)).expect("ordinary report");
+    let report = run_clause_observed(request_with_body(body, chain), observation_limits())
+        .expect("observed report");
+    assert_eq!(
+        report.disposition.truth(),
+        ordinary.disposition.truth(),
+        "{body}"
+    );
+    same_usage(&report.usage, &ordinary.usage);
+    assert_eq!(
+        report.witness, ordinary.witness,
+        "observation changes no witness: {body}"
+    );
+    report
+}
+
+#[trace("TC-1269", "FR-109-AC-15", "FR-107-AC-21")]
+#[test]
+fn observed_binder_families_report_actual_element_decisions() {
+    use ConsequentState::{Entered, Skipped};
+    let cases: &[(&str, &[ConsequentState])] = &[
+        (
+            "forall(n in seq(i in 0 .. 3: i): n < 2 implies true)",
+            &[Entered, Entered, Skipped, Skipped],
+        ),
+        (
+            "exists(n in seq(i in 0 .. 3: i): n < 2 implies false)",
+            &[Entered, Entered, Skipped],
+        ),
+        (
+            "forall(b in map(n in seq(i in 0 .. 3: i): n < 2 implies true): b)",
+            &[Entered, Entered, Skipped, Skipped],
+        ),
+        (
+            "forall(n in filter(n in seq(i in 0 .. 3: i): n < 2 implies true): true)",
+            &[Entered, Entered, Skipped, Skipped],
+        ),
+        (
+            "forall(b in seq(n in 0 .. 3: n < 2 implies true): b)",
+            &[Entered, Entered, Skipped, Skipped],
+        ),
+        (
+            "fold<Boolean>(acc, n in seq(i in 0 .. 3: i): n < 2 implies acc, identity: true)",
+            &[Entered, Entered, Skipped, Skipped],
+        ),
+    ];
+    for (body, expected) in cases {
+        let report = run_observed(body);
+        assert_eq!(
+            states(&report),
+            *expected,
+            "{body}: {:?}",
+            report.disposition
+        );
+        for (index, event) in produced(&report).iter().enumerate() {
+            assert_eq!(event.index, index);
+            let context = event.context.as_ref().expect("actual binder context");
+            assert!(
+                matches!(context.arena[context.index].kind, ConsequentContextKind::Element { index: position } if position == u64::try_from(index).unwrap())
+            );
+            assert!(event.occurrence.is_some());
+        }
+    }
+}
+
+#[trace("TC-1269", "FR-109-AC-15", "FR-107-AC-21")]
+#[test]
+fn observed_empty_early_exit_duplicate_and_nested_elements_are_distinct() {
+    use ConsequentState::{Entered, NotReached, Skipped};
+    let empty = run_observed("forall(n in seq(i in 1 .. 0: i): true implies false)");
+    assert!(produced(&empty).is_empty());
+    let stopped = run_observed("forall(n in seq(i in 0 .. 3: i): true implies false)");
+    assert_eq!(states(&stopped), [Entered]);
+    let repeated = run_observed("forall(n in seq(i in 0 .. 3: 0): n = 0 implies true)");
+    assert_eq!(states(&repeated), [Entered; 4]);
+    let contexts: Vec<_> = produced(&repeated)
+        .iter()
+        .map(|event| event.context.as_ref().unwrap().index)
+        .collect();
+    assert_eq!(
+        contexts
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        4
+    );
+    let branch = run_observed("forall(n in seq(i in 0 .. 1: i): if n = 0 then (true implies true) else (false implies true))");
+    assert_eq!(states(&branch), [Entered, NotReached, NotReached, Skipped]);
+    let nested = run_observed(
+        "forall(n in seq(i in 0 .. 1: i): forall(m in seq(j in 0 .. 1: j): n = m implies true))",
+    );
+    assert_eq!(states(&nested), [Entered, Skipped, Skipped, Entered]);
+    for event in produced(&nested) {
+        let context = event.context.as_ref().unwrap();
+        assert!(
+            context.arena[context.index].parent.is_some(),
+            "inner context retains its actual parent"
+        );
+    }
+}
+
+#[trace("TC-1269", "FR-109-AC-16", "FR-107-AC-22")]
+#[test]
+fn observed_calls_repeat_actual_function_body_contexts() {
+    let body = "forall(n in M::all_nodes: hasNext(n) and hasNext(n))";
+    let mut request = request_with_body(body, &[("a", Some("b")), ("b", None)]);
+    let text = unit_and_packages().0.replace(NO_CYCLE_BODY, body).replace(
+        "{ present(deref(n).next) }",
+        "{ present(deref(n).next) implies true }",
+    );
+    request.source = ClauseRunSource::Program {
+        identity: source(),
+        path: "clause-run.native".to_owned(),
+        bytes: text.into_bytes(),
+    };
+    let report = run_clause_observed(request, observation_limits()).expect("report");
+    assert_eq!(
+        states(&report),
+        [
+            ConsequentState::Entered,
+            ConsequentState::Entered,
+            ConsequentState::Skipped,
+            ConsequentState::Skipped
+        ]
+    );
+    let contexts: Vec<_> = produced(&report)
+        .iter()
+        .map(|event| {
+            let context = event.context.as_ref().expect("call context");
+            assert!(matches!(
+                &context.arena[context.index].kind,
+                ConsequentContextKind::Call { .. }
+            ));
+            assert!(
+                context.arena[context.index].parent.is_some(),
+                "called under element"
+            );
+            context.index
+        })
+        .collect();
+    assert_eq!(
+        contexts
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        4
+    );
+    assert_eq!(
+        produced(&report)[0].implication,
+        produced(&report)[3].implication
+    );
+}
+
+#[trace("TC-1269", "FR-109-AC-17", "FR-107-AC-23")]
+#[test]
+fn observed_limits_refuse_whole_expansion_and_preserve_legacy_small_budget() {
+    let body = "forall(n in seq(i in 0 .. 3: i): false implies (true implies true))";
+    let chain = &[("a", None)];
+    let ordinary = run_clause(request_with_body(body, chain)).expect("report");
+    for limits in [
+        ConsequentObservationLimits {
+            retained_bytes: 0,
+            work_units: 100_000,
+        },
+        ConsequentObservationLimits {
+            retained_bytes: 1_000_000,
+            work_units: 0,
+        },
+        ConsequentObservationLimits {
+            retained_bytes: 1_000_000,
+            work_units: 8,
+        },
+    ] {
+        let report = run_clause_observed(request_with_body(body, chain), limits).expect("report");
+        assert_eq!(
+            report.consequent_source_events,
+            ConsequentSourceEvents::Refused(ConsequentEventRefusal::ObservationLimit)
+        );
+        same_usage(&report.usage, &ordinary.usage);
+        assert_eq!(report.disposition.truth(), ordinary.disposition.truth());
+        assert_eq!(report.witness, ordinary.witness);
+    }
+    let skipped = std::iter::repeat_n("(true implies true)", 100)
+        .collect::<Vec<_>>()
+        .join(" and ");
+    for body in [
+        format!("false and ({skipped})"),
+        "false and forall(n in M::all_nodes: hasNext(n) implies true)".to_owned(),
+        "forall(n in M::all_nodes: true) and (false implies true)".to_owned(),
+    ] {
+        let ordinary = run_clause(request_with_body(&body, chain)).expect("report");
+        let work = ordinary
+            .usage
+            .evaluation_consumed
+            .iter()
+            .find(|(kind, _)| *kind == filament_exact::LimitKind::WorkUnits)
+            .unwrap()
+            .1;
+        let mut request = request_with_body(&body, chain);
+        request.accounting.work_units = work;
+        let observed = run_clause_observed(
+            request,
+            ConsequentObservationLimits {
+                retained_bytes: 0,
+                work_units: 0,
+            },
+        )
+        .expect("report");
+        assert_eq!(
+            observed.consequent_source_events, ordinary.consequent_source_events,
+            "{body}"
+        );
+        same_usage(&observed.usage, &ordinary.usage);
+        assert_eq!(observed.disposition.truth(), ordinary.disposition.truth());
+    }
+}
+
+#[trace("TC-1269", "FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
+#[test]
+fn observed_source_and_admitted_package_share_native_recording() {
+    let body = "forall(n in seq(i in 0 .. 2: i): n = 0 implies true)";
+    let request = request_with_body(body, &[("a", None)]);
+    let text = unit_and_packages().0.replace(NO_CYCLE_BODY, body);
+    let compiled = compose(
+        source(),
+        "clause-run.native",
+        text.as_bytes(),
+        &request.packages,
+        &DependencyInput::default(),
+        SpineLimits::default(),
+    )
+    .expect("compile");
+    let package = &compiled.package;
+    let clause = package.graph().state_clause("NoCycle").expect("clause");
+    let observations = no_cycle_observations(
+        clause.identity(),
+        node_environment(package.graph().scope().types(), clause.context(), &["a"]),
+        node_reference(clause.context(), "a"),
+    );
+    let name = QualifiedName::unqualified("NoCycle").unwrap();
+    let mut native_meter = Meter::new(default_accounting(100_000));
+    let native = package
+        .evaluate_clause_observed(
+            &name,
+            &observations,
+            &mut native_meter,
+            observation_limits(),
+        )
+        .expect("source evaluation");
+    let limits = fsl_package::V2ReadLimits::fixture();
+    let read = fsl_package::read_evaluation_package(
+        package,
+        LibraryName::new("observed-consequents").unwrap(),
+        &compiled.models,
+        limits,
+        EmitLimits::fixture(),
+    )
+    .expect("read package");
+    let rows = read
+        .emission()
+        .identity_rows(read.admitted(), &mut limits.native_join_budget())
+        .expect("admitted identity rows");
+    let bare = fsl_package::BarePackage::new(read.admitted())
+        .with_supply(
+            fsl_package::BareSupply {
+                identities: &rows,
+                equality: None,
+            },
+            &mut limits.native_join_budget(),
+        )
+        .expect("bare view");
+    let mut bare_meter = Meter::new(default_accounting(100_000));
+    let bare = bare
+        .evaluate_clause_observed(&name, &observations, &mut bare_meter, observation_limits())
+        .expect("package evaluation");
+    let native_observation = native
+        .consequent_observation()
+        .expect("enabled source observation");
+    let bare_observation = bare
+        .consequent_observation()
+        .expect("enabled package observation");
+    assert_eq!(
+        native_observation.events().expect("complete source events"),
+        bare_observation.events().expect("complete package events")
+    );
+    assert_eq!(native_observation.contexts(), bare_observation.contexts());
+    assert_eq!(
+        native_meter.admitted_charges(),
+        bare_meter.admitted_charges()
+    );
+    assert!(boolean_outcome(native.evaluation));
+    assert!(boolean_outcome(bare.evaluation));
+    let mut ordinary_meter = Meter::new(default_accounting(100_000));
+    let ordinary = package
+        .evaluate_clause(&name, &observations, &mut ordinary_meter)
+        .expect("ordinary evaluation");
+    assert!(
+        ordinary.consequent_observation().is_none(),
+        "ordinary mode retains no extra recording"
+    );
+    assert_eq!(
+        native_meter.admitted_charges(),
+        ordinary_meter.admitted_charges()
     );
 }

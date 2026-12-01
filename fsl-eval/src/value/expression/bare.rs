@@ -686,6 +686,17 @@ pub(crate) fn evaluate_state_clause_with_types(
     types: &filament_semantic_value::declaration::TypeEnvironment,
     meter: &mut Meter,
 ) -> Result<ClauseEvaluation, CallFailure> {
+    evaluate_state_clause_observed(package, name, observations, types, meter, None)
+}
+
+fn evaluate_state_clause_observed(
+    package: &BarePackage<'_>,
+    name: &QualifiedName,
+    observations: &fsl_semantics::model::observation::AdmittedObservations,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    meter: &mut Meter,
+    limits: Option<super::ConsequentObservationLimits>,
+) -> Result<ClauseEvaluation, CallFailure> {
     use fsl_semantics::model::clause_observation::Observation;
     let clause = state_clause(package, name, observations)?;
     let world = package
@@ -715,9 +726,10 @@ pub(crate) fn evaluate_state_clause_with_types(
         pre,
         bindings,
         reference_origins,
-        trail,
+        mut trail,
         receiver_path,
     } = super::bind_clause(clause.observation(), &names, binds_result, observations)?;
+    trail.consequents = limits.map(super::ConsequentObservation::new);
     let reads: BTreeMap<filament_semantic_value::location::ExpressionLocation, Observation> =
         clause
             .projection()
@@ -1443,13 +1455,18 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         Err(unmet(self, SOURCE_CHECKED_FORM))
     }
 
-    fn evaluate_clause(
+    fn evaluate_clause_with_observation(
         &self,
         clause: &QualifiedName,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
         meter: &mut Meter,
+        limits: Option<super::ConsequentObservationLimits>,
     ) -> Result<ClauseEvaluation, CallFailure> {
-        evaluate_state_clause(self, clause, observations, meter)
+        if limits.is_none() {
+            return evaluate_state_clause(self, clause, observations, meter);
+        }
+        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        evaluate_state_clause_observed(self, clause, observations, world.types(), meter, limits)
     }
 
     fn evaluate_clause_set(
