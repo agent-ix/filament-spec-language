@@ -341,7 +341,7 @@ pub enum ExtensionRefusal {
     #[error("extension {definition:?} is missing {member}")]
     MissingMember {
         /// The definition.
-        definition: DefinitionRef,
+        definition: Box<DefinitionRef>,
         /// What is missing.
         member: MissingMember,
         /// RFC 6901 pointer into the exact definition bytes.
@@ -411,7 +411,7 @@ impl DefinitionCatalog {
             let (productions, entry_keywords) =
                 read_productions(definition).map_err(|missing| {
                     ExtensionRefusal::MissingMember {
-                        definition: definition.exact().clone(),
+                        definition: Box::new(definition.exact().clone()),
                         member: missing.member,
                         input_pointer: missing.input_pointer,
                     }
@@ -427,7 +427,7 @@ impl DefinitionCatalog {
                     }
                 } else {
                     ExtensionRefusal::MissingMember {
-                        definition: definition.exact().clone(),
+                        definition: Box::new(definition.exact().clone()),
                         member: MissingMember::SchemaShape(message),
                         input_pointer,
                     }
