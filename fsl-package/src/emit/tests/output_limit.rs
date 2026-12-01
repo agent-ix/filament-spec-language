@@ -294,9 +294,10 @@ fn a_package_with_body_location_rows_is_emitted_at_its_exact_length() {
 
 /// QSL-2849: the source map is written verbatim, so a bound below its bytes
 /// refuses before any typed row is built. Allocations are counted, not time: a
-/// refusal the source map causes (bound N/10) allocates under two thirds of what a
-/// refusal at the final encode (bound `N - 1`) does; the first unpaid byte is
-/// exactly `bound + 1` in both.
+/// refusal the source map causes (bound N/10) allocates within 1% of a refusal
+/// at bound 1, so nothing after the source-map charge ran, and the work it skips
+/// (the gap to a refusal at the final encode, bound `N - 1`) is more than a
+/// quarter of its own cost; the first unpaid byte is exactly `bound + 1` in all.
 #[trace("TC-738", "FR-264-AC-9")]
 #[test]
 fn a_bound_below_the_source_map_refuses_before_the_typed_rows_are_built() {
