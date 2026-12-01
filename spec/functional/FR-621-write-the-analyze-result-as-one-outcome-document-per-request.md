@@ -197,13 +197,20 @@ leaves the graph unavailable.
 
 Construction of the retained declaration-identity indexes SHALL use the same
 caller-owned emission metadata work/storage ledger and original Cancel as
-the consuming-use producer (FR-531). Node and occurrence inspection, index
-ordering/search, retained entries and copied role text SHALL be admitted
-before their work or allocation. Spend SHALL remain cumulative with the
+the consuming-use producer (FR-531). Node and occurrence inspection,
+construction-time index ordering and wrapper searches, retained entries and
+copied role text SHALL be admitted before their work or allocation. Spend SHALL remain cumulative with the
 preceding emission work, without a replacement allowance. A resource refusal
 while constructing these indexes SHALL retain its own typed setting, bound,
 attempted count and original locus; an earlier missing-clock refusal SHALL
 NOT replace it, and no partial identity graph SHALL be published (FR-277).
+
+This emission metadata ledger bounds production of the completed table. Its
+subsequent borrowed exact-kind/occurrence query operates only on that finite,
+immutable index, allocating or copying no row or key payload. The query does
+not receive, resume or replace the completed emission ledger; it retains the
+exact-match result contract below and admits no additional graph, package or
+evaluation facts.
 
 The same retained emission MAY supply a typed declaration-identity table for
 source analysis and its certificate identity lookups: each temporal,
