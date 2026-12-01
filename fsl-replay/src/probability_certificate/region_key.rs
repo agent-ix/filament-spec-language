@@ -38,7 +38,8 @@ pub enum ClockPlace {
 /// One model clock in a region key.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RegionClock {
-    /// The checked declaring type, field and receiver tuple.
+    /// The legacy declaring-type/field/receiver triple, or the original
+    /// authenticated `clock_place` object under the General projection.
     pub identity: Value,
     /// The clock's cap: its largest compared constant plus one, in base units.
     pub cap: u64,
@@ -50,6 +51,13 @@ pub struct RegionClock {
 /// change. At most one entry is encodable today.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ClaimClock {
+    /// Elapsed time since the current General plan; its cap is `bound + 1`.
+    Commit {
+        /// Least current Given delay, or zero for an all-free plan.
+        bound: u64,
+        /// The COMMIT clock's joint region place.
+        place: ClockPlace,
+    },
     /// The never-reset deadline clock; its cap is `limit + 1`.
     Deadline {
         /// The closed deadline bound in base units.
@@ -70,6 +78,7 @@ pub enum ClaimClock {
 impl ClaimClock {
     fn cap(self) -> Option<u64> {
         match self {
+            Self::Commit { bound, .. } => bound.checked_add(1),
             Self::Deadline { limit, .. } => limit.checked_add(1),
             Self::Elapsed { window, .. } => window.checked_add(1),
         }
@@ -77,6 +86,7 @@ impl ClaimClock {
 
     fn place(self) -> Option<ClockPlace> {
         match self {
+            Self::Commit { place, .. } => Some(place),
             Self::Deadline { place, .. } => Some(place),
             Self::Elapsed { place, .. } => place,
         }
@@ -86,7 +96,7 @@ impl ClaimClock {
 /// The vertex of the closure of a region a boundary-region key names.
 ///
 /// The coordinates follow the clock entries in input order: the model clocks
-/// as listed in [`RegionKey::clocks`], then a deadline claim clock. Each is a
+/// as listed in [`RegionKey::clocks`], then a deadline or COMMIT claim clock. Each is a
 /// count of `ticks_per_unit` ticks per base unit (1 once the corner is a
 /// vertex in base units); the key writes the counts as decimal strings.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -139,30 +149,205 @@ fn place_is_valid(place: ClockPlace, cap: u64) -> bool {
     }
 }
 
+/// Recognize the family discriminator, including malformed unknown stages so
+/// they cannot bypass its closed admission through the legacy region encoder.
+fn general_monitor(value: &Value) -> bool {
+    value.as_array().is_some_and(|parts| {
+        parts.first().and_then(Value::as_str) == Some("delay-long-run")
+            && parts
+                .get(1)
+                .and_then(Value::as_str)
+                .is_some_and(|stage| stage.starts_with("region-"))
+    })
+}
+
+/// The original timed owner's resolved clock-place syntax. Declaration and
+/// liveness authentication remain the independent source reconstruction's.
+#[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
+fn clock_place_form(value: &Value) -> bool {
+    let Some(parts) = value.as_object() else {
+        return false;
+    };
+    if parts.len() != 4
+        || value["type"].as_str() != Some("clock_place")
+        || !value["object"].as_object().is_some_and(|object| {
+            object.len() == 4
+                && object.get("type").and_then(Value::as_str) == Some("reference")
+                && object.get("identity").is_some_and(Value::is_string)
+                && object.get("object_type").is_some_and(Value::is_object)
+                && object.get("universe").is_some_and(Value::is_object)
+        })
+        || !value["field"].as_object().is_some_and(|field| {
+            field.len() == 2
+                && field.get("node").is_some_and(Value::is_string)
+                && field.get("package").is_some_and(Value::is_string)
+        })
+    {
+        return false;
+    }
+    value["path"].as_array().is_some_and(|path| {
+        path.iter().all(|step| {
+            step.as_object().is_some_and(|members| members.len() == 2)
+                && match step["type"].as_str() {
+                    Some("field") => step["name"].is_string(),
+                    Some("union") => step["case"].is_string(),
+                    Some("slot") => natural(&step["index"]).is_some(),
+                    _ => false,
+                }
+        })
+    })
+}
+
+fn natural(value: &Value) -> Option<u64> {
+    let text = value.as_str()?;
+    let number = text.parse::<u64>().ok()?;
+    (number.to_string() == text).then_some(number)
+}
+
+#[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
+fn read_place(integer: &Value, class: &Value, cap: u64) -> Option<ClockPlace> {
+    let integer = natural(integer)?;
+    let class = u32::try_from(natural(class)?).ok()?;
+    match (integer, class) {
+        (integer, 0) if integer == cap => Some(ClockPlace::Saturated),
+        (integer, 0) => Some(ClockPlace::Integer(integer)),
+        (integer, class) => Some(ClockPlace::Open { integer, class }),
+    }
+}
+
+/// Read General boundary geometry through this same region owner. This is
+/// structural admission only; the source owns places, caps and legal vertices.
+#[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
+pub(crate) fn admit_general_model(model: &Value) -> Result<(), ExactProbabilityGraphError> {
+    let invalid = ExactProbabilityGraphError::InvalidDigitalKey;
+    let parts = model.as_array().ok_or(invalid)?;
+    let [kind, discrete, unit, scale, clocks, claim, tail, corner] = parts.as_slice() else {
+        return Err(invalid);
+    };
+    if kind.as_str() != Some("boundary-region") {
+        return Err(invalid);
+    }
+    let mut parsed = Vec::new();
+    let mut previous = None;
+    for clock in clocks.as_array().ok_or(invalid)? {
+        let clock = clock.as_array().ok_or(invalid)?;
+        let [identity, integer, cap, class] = clock.as_slice() else {
+            return Err(invalid);
+        };
+        let bytes = canonical_json(identity)?;
+        if previous.as_ref().is_some_and(|last| last >= &bytes) {
+            return Err(invalid);
+        }
+        previous = Some(bytes);
+        let cap = natural(cap).ok_or(invalid)?;
+        parsed.push(RegionClock {
+            identity: identity.clone(),
+            cap,
+            place: read_place(integer, class, cap).ok_or(invalid)?,
+        });
+    }
+    let claim_clocks = if claim.is_null() {
+        Vec::new()
+    } else {
+        let claim = claim.as_array().ok_or(invalid)?;
+        let [tag, bound, integer, class] = claim.as_slice() else {
+            return Err(invalid);
+        };
+        if tag.as_str() != Some("commit") {
+            return Err(invalid);
+        }
+        let bound = natural(bound).ok_or(invalid)?;
+        vec![ClaimClock::Commit {
+            bound,
+            place: read_place(integer, class, bound.checked_add(1).ok_or(invalid)?)
+                .ok_or(invalid)?,
+        }]
+    };
+    let tail = match tail.as_str() {
+        Some("running") => DigitalTail::Running,
+        Some("idle-ready") => DigitalTail::IdleReady,
+        Some("idle-delayed") => DigitalTail::IdleDelayed,
+        Some("idle-entry") => DigitalTail::IdleEntry,
+        _ => return Err(invalid),
+    };
+    RegionKey {
+        binding: None,
+        discrete: discrete.clone(),
+        unit: unit.clone(),
+        scale: natural(scale).ok_or(invalid)?,
+        clocks: parsed,
+        claim_clocks,
+        tail,
+        monitor: None,
+        accumulator: None,
+        pending: None,
+        corner: Some(Corner {
+            coordinates: corner
+                .as_array()
+                .ok_or(invalid)?
+                .iter()
+                .map(|coordinate| natural(coordinate).ok_or(invalid))
+                .collect::<Result<_, _>>()?,
+            ticks_per_unit: 1,
+        }),
+    }
+    .validate_structure(true)
+}
+
 impl RegionKey {
     /// Check the key's structure: places within caps, classes `1..=K` with no
     /// gap over every open place (under a window monitor, over the open places
     /// and the obligation clocks together, which its reader checks),
-    /// identities are 3-element arrays and are
-    /// distinct, at most one claim clock, and a corner of the right shape.
+    /// identities are distinct legacy triples or General clock-place objects,
+    /// at most one claim clock, and a corner of the right shape. General uses
+    /// only COMMIT and an integral LCD corner; other families retain their roles.
     ///
     /// Structural only. Whether a corner is a vertex of the closure of the
     /// region is geometry, which each side tests against its own region.
-    #[implements("FR-920-AC-2")]
+    #[implements("FR-920-AC-2", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
     pub fn validate(&self) -> Result<(), ExactProbabilityGraphError> {
+        let general = self.monitor.as_ref().is_some_and(general_monitor);
+        if general {
+            super::GeneralLongRunControl::validate_monitor(
+                self.monitor
+                    .as_ref()
+                    .ok_or(ExactProbabilityGraphError::InvalidDigitalKey)?,
+            )
+            .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
+        }
+        self.validate_structure(general)
+    }
+
+    #[implements("FR-920-AC-2", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    fn validate_structure(&self, general: bool) -> Result<(), ExactProbabilityGraphError> {
         let invalid = ExactProbabilityGraphError::InvalidDigitalKey;
-        if self.scale == 0 || self.claim_clocks.len() > 1 {
+        if self.scale == 0
+            || self.claim_clocks.len() > 1
+            || general
+                && (self.accumulator.is_some()
+                    || self
+                        .corner
+                        .as_ref()
+                        .is_none_or(|corner| corner.ticks_per_unit != 1))
+            || self
+                .claim_clocks
+                .iter()
+                .any(|claim| general != matches!(claim, ClaimClock::Commit { .. }))
+        {
             return Err(invalid);
         }
         let mut classes = Vec::new();
         let mut identities = Vec::with_capacity(self.clocks.len());
         for clock in &self.clocks {
-            if clock
-                .identity
-                .as_array()
-                .is_none_or(|parts| parts.len() != 3)
-                || !place_is_valid(clock.place, clock.cap)
-            {
+            let identity_valid = if general {
+                clock_place_form(&clock.identity)
+            } else {
+                clock
+                    .identity
+                    .as_array()
+                    .is_some_and(|parts| parts.len() == 3)
+            };
+            if !identity_valid || !place_is_valid(clock.place, clock.cap) {
                 return Err(invalid);
             }
             identities.push(canonical_json(&clock.identity)?);
@@ -209,7 +394,12 @@ impl RegionKey {
                 + self
                     .claim_clocks
                     .iter()
-                    .filter(|claim| matches!(claim, ClaimClock::Deadline { .. }))
+                    .filter(|claim| {
+                        matches!(
+                            claim,
+                            ClaimClock::Deadline { .. } | ClaimClock::Commit { .. }
+                        )
+                    })
                     .count();
             if deadline || corner.ticks_per_unit == 0 || corner.coordinates.len() != entries {
                 return Err(invalid);
@@ -217,7 +407,12 @@ impl RegionKey {
             let caps = self.clocks.iter().map(|clock| Some(clock.cap)).chain(
                 self.claim_clocks
                     .iter()
-                    .filter(|claim| matches!(claim, ClaimClock::Deadline { .. }))
+                    .filter(|claim| {
+                        matches!(
+                            claim,
+                            ClaimClock::Deadline { .. } | ClaimClock::Commit { .. }
+                        )
+                    })
                     .map(|claim| claim.cap()),
             );
             for (coordinate, cap) in corner.coordinates.iter().zip(caps) {
@@ -233,7 +428,7 @@ impl RegionKey {
     }
 
     /// Validate, then write the FR-920 canonical ProductKey.
-    #[implements("FR-920-AC-2")]
+    #[implements("FR-920-AC-2", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
     pub fn encode(&self) -> Result<ProbabilityProductKey, ExactProbabilityGraphError> {
         self.validate()?;
         let encode_place = |place: ClockPlace, cap: u64| match place {
@@ -264,6 +459,15 @@ impl RegionKey {
         let invalid = ExactProbabilityGraphError::InvalidDigitalKey;
         let claim = match self.claim_clocks.first() {
             None => Value::Null,
+            Some(ClaimClock::Commit { bound, place }) => {
+                let (integer, class) = encode_place(*place, bound.checked_add(1).ok_or(invalid)?);
+                json!([
+                    "commit",
+                    bound.to_string(),
+                    integer.to_string(),
+                    class.to_string()
+                ])
+            }
             Some(ClaimClock::Deadline { limit, place }) => {
                 let (integer, class) = encode_place(*place, limit.checked_add(1).ok_or(invalid)?);
                 json!([
@@ -301,7 +505,7 @@ impl RegionKey {
         ];
         if let Some(corner) = &self.corner {
             // The corner lists coordinates in the order of the clock entries
-            // as written: the clocks as sorted, then the deadline.
+            // as written: the clocks as sorted, then the deadline or COMMIT.
             let mut coordinates = order
                 .iter()
                 .map(|(_, index)| corner.coordinates[*index].to_string())
@@ -323,7 +527,12 @@ impl RegionKey {
             self.accumulator,
             self.pending
         ]);
-        canonical_json(&product).map(ProbabilityProductKey)
+        let key = ProbabilityProductKey(canonical_json(&product)?);
+        if self.monitor.as_ref().is_some_and(general_monitor) {
+            super::GeneralLongRunControl::validate_key(&key)
+                .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
+        }
+        Ok(key)
     }
 }
 
@@ -365,6 +574,24 @@ mod tests {
             }],
             ..base()
         }
+    }
+
+    #[trace("FR-920-AC-1", "FR-920-AC-2", "FR-920-AC-11")]
+    #[test]
+    fn legacy_region_clock_and_deadline_bytes_remain_unchanged() {
+        let mut key = with_clock(ClockPlace::Integer(1), 3);
+        key.claim_clocks = vec![ClaimClock::Deadline {
+            limit: 2,
+            place: ClockPlace::Integer(0),
+        }];
+        key.corner = Some(Corner {
+            coordinates: vec![1, 0],
+            ticks_per_unit: 1,
+        });
+        assert_eq!(
+            text(&key),
+            r#"["filament.probability-product-key/v1",null,null,null,["filament.simulation.state-key/v1",["boundary-region",[],["unit","second"],"1",[[["Type","x",["u","object"]],"1","3","0"]],["deadline","2","0","0"],"running",["1","0"]]],["measure",null,"active"],null,null]"#
+        );
     }
 
     #[trace("FR-920-AC-1")]

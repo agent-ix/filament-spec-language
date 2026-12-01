@@ -25,7 +25,9 @@ pub(in crate::probability_certificate) use instances::{
     replay_on_each_undefined_witness_with_work_scope,
 };
 pub use instances::{OnEachInstances, OnEachOutcome};
+mod general_long_run;
 mod key;
+pub use general_long_run::GeneralLongRunControl;
 mod mdp;
 mod scheduler_choice;
 #[cfg(feature = "test-support")]

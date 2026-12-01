@@ -2,6 +2,7 @@
 //! FR-196 embeds the parsed model and monitor keys, not their transports.
 
 use super::*;
+use ix_trace_rs::implements;
 use quire_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use std::cell::RefCell;
 
@@ -305,7 +306,13 @@ pub(super) fn model_form(node: NodeRef<'_>) -> bool {
     clippy::needless_bool,
     reason = "False exits the whole validator; it is not an absent-deadline value."
 )]
+#[implements("FR-920-AC-1", "FR-920-AC-2")]
 fn timed_model_form(parts: Vec<NodeRef<'_>>) -> bool {
+    timed_model_form_for(parts, false)
+}
+
+#[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
+fn timed_model_form_for(parts: Vec<NodeRef<'_>>, general: bool) -> bool {
     let boundary = matches!(
         parts.first().map(|part| part.node()),
         Some(Node::String("boundary-region"))
@@ -341,7 +348,11 @@ fn timed_model_form(parts: Vec<NodeRef<'_>>) -> bool {
         };
         let clock = clock.collect::<Vec<_>>();
         if clock.len() != if region { 4 } else { 3 }
-            || !matches!(clock[0].node(), Node::Array(identity) if identity.len() == 3)
+            || if general {
+                !matches!(clock[0].node(), Node::Object(_))
+            } else {
+                !matches!(clock[0].node(), Node::Array(identity) if identity.len() == 3)
+            }
         {
             return false;
         }
@@ -369,11 +380,20 @@ fn timed_model_form(parts: Vec<NodeRef<'_>>) -> bool {
                 deadline.first().map(|part| part.node()),
                 Some(Node::String("window"))
             );
+            let commit = general
+                && matches!(
+                    deadline.first().map(|part| part.node()),
+                    Some(Node::String("commit"))
+                );
             if window && region {
                 return false;
             }
             if deadline.len() != if region { 4 } else { 3 }
-                || !(elapsed || window || matches!(deadline[0].node(), Node::String("deadline")))
+                || if general {
+                    !commit
+                } else {
+                    !(elapsed || window || matches!(deadline[0].node(), Node::String("deadline")))
+                }
                 || canonical_count(deadline[1]).is_none()
                 || canonical_count(deadline[2]).is_none()
                     && !(elapsed && matches!(deadline[2].node(), Node::Null))
@@ -402,6 +422,98 @@ fn timed_model_form(parts: Vec<NodeRef<'_>>) -> bool {
         parts[6].node(),
         Node::String("running" | "idle-ready" | "idle-delayed" | "idle-entry")
     )
+}
+
+/// Explicit General-family admission. Ordinary and reset document paths keep
+/// their original model and monitor grammar.
+#[implements("FR-920-AC-11", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
+pub(super) fn admit_general_parts(
+    parts: &[NodeRef<'_>],
+    limits: ProbabilityDocumentLimits,
+) -> Result<(), ProbabilityDocumentError> {
+    let malformed = ProbabilityDocumentError::Malformed;
+    if parts.len() != 8 {
+        return Err(malformed);
+    }
+    admit_activation(parts, true)?;
+    if !matches!(parts[6].node(), Node::Null) {
+        return Err(malformed);
+    }
+    let Node::Array(model) = parts[4].node() else {
+        return Err(malformed);
+    };
+    let model = model.collect::<Vec<_>>();
+    let [tag, body] = model.as_slice() else {
+        return Err(malformed);
+    };
+    let Node::Array(timed) = body.node() else {
+        return Err(malformed);
+    };
+    if !matches!(tag.node(), Node::String("filament.simulation.state-key/v1"))
+        || !timed_model_form_for(timed.collect(), true)
+    {
+        return Err(malformed);
+    }
+    let value = |node: NodeRef<'_>| {
+        let bytes = quire_canonical::to_vec(&node, quire_canonical::Limits::new(limits.bytes))
+            .map_err(|_| ProbabilityDocumentError::Malformed)?;
+        serde_json::from_slice::<Value>(&bytes).map_err(|_| ProbabilityDocumentError::Malformed)
+    };
+    super::super::region_key::admit_general_model(&value(*body)?)
+        .map_err(|_| ProbabilityDocumentError::Malformed)?;
+    let control = super::GeneralLongRunControl::from_json(&value(parts[5])?, limits)?;
+    if matches!(parts[3].node(), Node::String("waiting")) && control.held() {
+        return Err(malformed);
+    }
+    match (&control, parts[7].node()) {
+        (super::GeneralLongRunControl::Operation { identity, .. }, Node::Array(pending)) => {
+            let pending = pending.collect::<Vec<_>>();
+            let [tag, schedule, random] = pending.as_slice() else {
+                return Err(malformed);
+            };
+            if !matches!(tag.node(), Node::String("drawn"))
+                || !matches!(random.node(), Node::Array(_))
+            {
+                return Err(malformed);
+            }
+            let bytes =
+                quire_canonical::to_vec(schedule, quire_canonical::Limits::new(limits.bytes))
+                    .map_err(|_| ProbabilityDocumentError::Malformed)?;
+            if crate::Schedule::read_canonical(&bytes)
+                .map_err(|_| ProbabilityDocumentError::Malformed)?
+                != **identity
+            {
+                return Err(malformed);
+            }
+        }
+        (super::GeneralLongRunControl::Operation { .. }, _) => return Err(malformed),
+        (_, Node::Null) => {}
+        (super::GeneralLongRunControl::Tied { remaining, .. }, Node::Array(pending)) => {
+            let pending = pending.collect::<Vec<_>>();
+            let [tag, schedules] = pending.as_slice() else {
+                return Err(malformed);
+            };
+            let Node::Array(schedules) = schedules.node() else {
+                return Err(malformed);
+            };
+            if !matches!(tag.node(), Node::String("tied")) || schedules.len() != remaining.len() {
+                return Err(malformed);
+            }
+            for (schedule, expected) in schedules.zip(remaining) {
+                let bytes =
+                    quire_canonical::to_vec(&schedule, quire_canonical::Limits::new(limits.bytes))
+                        .map_err(|_| ProbabilityDocumentError::Malformed)?;
+                if crate::Schedule::read_canonical(&bytes)
+                    .map_err(|_| ProbabilityDocumentError::Malformed)?
+                    != *expected
+                {
+                    return Err(malformed);
+                }
+            }
+        }
+        _ => return Err(malformed),
+    }
+    Ok(())
 }
 
 fn canonical_count(node: NodeRef<'_>) -> Option<u64> {
@@ -487,10 +599,17 @@ pub(crate) fn activated_product_key(
     Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
 }
 
+#[implements("FR-196-AC-14", "FR-920-AC-1", "FR-920-AC-2")]
 pub(super) fn admit_parts(
     parts: &[NodeRef<'_>],
     on_each: bool,
 ) -> Result<(), ProbabilityDocumentError> {
+    admit_activation(parts, on_each)?;
+    admit_ordinary_parts(parts)
+}
+
+#[implements("FR-196-AC-14", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
+fn admit_activation(parts: &[NodeRef<'_>], on_each: bool) -> Result<(), ProbabilityDocumentError> {
     let instance = !matches!(parts[2].node(), Node::Null);
     let phase = matches!(parts[3].node(), Node::String("waiting" | "active"));
     if instance != phase
@@ -499,6 +618,11 @@ pub(super) fn admit_parts(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
+    Ok(())
+}
+
+#[implements("FR-196-AC-14", "FR-920-AC-1", "FR-920-AC-2")]
+fn admit_ordinary_parts(parts: &[NodeRef<'_>]) -> Result<(), ProbabilityDocumentError> {
     let Node::Array(mut model) = parts[4].node() else {
         return Err(ProbabilityDocumentError::Malformed);
     };

@@ -15,6 +15,7 @@
 //! admits a `FreeDelays` body against the race the checker rederived, and
 //! every refusal is `invalid_runtime_input`/`invalid-value`.
 
+use ix_trace_rs::implements;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
@@ -74,6 +75,21 @@ impl Ord for Schedule {
 }
 
 impl Schedule {
+    /// Read the existing raw Schedule triple from its complete canonical octets.
+    /// This checks syntax and canonical identity order, not source membership.
+    ///
+    /// # Errors
+    /// A malformed triple or noncanonical JSON encoding.
+    #[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    pub fn read_canonical(bytes: &[u8]) -> Result<Self, ProductActionRefusal> {
+        let document = read_document(bytes).ok_or(ProductActionRefusal::NotCanonical)?;
+        let schedule = Self::from_node(document.root())?;
+        if schedule.as_bytes() != bytes {
+            return Err(ProductActionRefusal::NotCanonical);
+        }
+        Ok(schedule)
+    }
+
     /// The canonical schedule of `identity`, from FR-181's transition
     /// identity of the identity in `system`.
     ///
