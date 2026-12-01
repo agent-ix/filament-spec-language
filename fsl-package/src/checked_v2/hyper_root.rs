@@ -90,6 +90,21 @@ fn body_id(node: &CheckedSemanticNodeV2) -> Option<&CheckedNodeId> {
     })
 }
 
+pub(crate) fn emitted_wrapper(
+    graph: &WireGraph,
+    holder: usize,
+    node: &CheckedSemanticNodeV2,
+) -> Result<Option<NodeKey>, InternalFault> {
+    if !is_hyper(node) {
+        return Ok(None);
+    }
+    body_id(node).map(|body| graph.key_in_row(holder, body).map_err(|_| NODE_ID_FAULT)).transpose()
+}
+
+pub(crate) fn emitted_identity(node: &CheckedSemanticNodeV2) -> Option<crate::EmissionIdentity> {
+    is_hyper(node).then(|| crate::EmissionIdentity::new(crate::EmissionIdentityKind::Hyper, None))
+}
+
 /// The node ids of the body wrappers of every hyper clause of `package`:
 /// `temporal`/`temporal_clause` nodes that are no clause of their own.
 pub(super) fn wrappers(package: &CheckedPackageV2) -> BTreeSet<CheckedNodeId> {

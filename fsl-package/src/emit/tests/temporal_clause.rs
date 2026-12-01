@@ -567,7 +567,10 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
     let source_text = unit(
         EVENT,
         &format!(
-            "{}{}\nfunction Twice using v(x: Int[0, 2]): Int[0, 4] pure {{ x + x }}\n",
+            "{}{}\nprofile u = \"filament.temporal.infinite-trace/v1\";\n\
+             temporal Independent using u over (c: Config::ConfigVersion) clock \"model-steps\" on origin {{ always holds(c.versionNumber >= 0) }}\n\
+             possible Reach using v over (c: Config::ConfigVersion) {{ true }}\n\
+             function Twice using v(x: Int[0, 2]): Int[0, 4] pure {{ x + x }}\n",
             declared("First", "eventually[0,1] holds(c.versionNumber = 2)"),
             declared("Second", "always[0,1] holds(c.versionNumber >= 0)")
         ),
@@ -576,17 +579,18 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
     let declarations: Vec<_> = graph
         .temporal_clauses()
         .iter()
+        .filter(|node| fixture_clock(node.clause().profile()).is_some())
         .map(|node| node.identity())
         .collect();
     let selections: Vec<_> = graph
         .temporal_clauses()
         .iter()
-        .map(|node| {
-            crate::TemporalClockSelection::new(
+        .filter_map(|node| {
+            Some(crate::TemporalClockSelection::new(
                 graph.source().clone(),
                 node.clause().span(),
-                fixture_clock(node.clause().profile()).expect("configured event clock"),
-            )
+                fixture_clock(node.clause().profile())?,
+            ))
         })
         .collect();
     let package = CheckedPackage::link(graph);
@@ -623,6 +627,45 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
         complete.keys(),
         "no node is removed, reindexed or assigned an earlier requirement ordinal"
     );
+    let admitted = crate::read_checked_package_v2(
+        emission.package().bytes(),
+        library(),
+        V2ReadLimits::fixture(),
+        &evidence(&wire(&emission)),
+    )
+    .expect("the complete package is strictly admitted")
+    .into_value()
+    .admitted;
+    let mut available = 0;
+    let mut unavailable = 0;
+    for root in crate::clause_roots(&admitted).expect("temporal roots") {
+        match partial.identity(crate::EmissionIdentityKind::Temporal, root.occurrence()) {
+            Ok(Some(identity)) => {
+                assert_eq!(identity.over(), root.over());
+                available += 1;
+            }
+            Err(refusal) => {
+                assert!(matches!(refusal, crate::EmitRefusal::MissingTemporalClockSelection { .. }));
+                unavailable += 1;
+            }
+            Ok(None) => panic!("an exact emitted temporal declaration must be found"),
+        }
+        assert!(partial.identity(crate::EmissionIdentityKind::StateGraph, root.occurrence()).unwrap().is_none());
+    }
+    assert_eq!((available, unavailable), (1, 2));
+    let roots = crate::state_graph_roots(&admitted).expect("state-graph roots");
+    assert_eq!(roots.len(), 1);
+    for root in roots {
+        let identity = partial.identity(crate::EmissionIdentityKind::StateGraph, root.occurrence()).unwrap().expect("retained state-graph root");
+        assert_eq!(identity.over(), root.over());
+        let unknown = filament_semantic_value::provenance::OccurrenceKey::new(root.occurrence().node().clone(), Origin::new(filament_exact::Role::new("claim"), u64::MAX));
+        assert!(partial.identity(crate::EmissionIdentityKind::StateGraph, &unknown).unwrap().is_none());
+        let wrong_role = filament_semantic_value::provenance::OccurrenceKey::new(root.occurrence().node().clone(), Origin::new(filament_exact::Role::new("expression"), 0));
+        assert!(partial.identity(crate::EmissionIdentityKind::StateGraph, &wrong_role).unwrap().is_none());
+    }
+    let cancel = filament_exact::Cancel::new();
+    cancel.cancel(filament_exact::CancelCause::Requested);
+    assert!(matches!(crate::emit_checked_for_analysis_with_cancel(&package, &[], &cancel, crate::EmitLimits::fixture()), crate::AnalysisEmission::Refused(crate::EmitRefusal::Cancelled { cause: filament_exact::CancelCause::Requested })));
     assert!(matches!(
         crate::emit_checked_for_analysis(&package, &[], crate::EmitLimits::new(1)),
         crate::AnalysisEmission::Refused(crate::EmitRefusal::OutputLimit(_))

@@ -6054,6 +6054,16 @@ pub fn emit_checked_for_analysis(
     selections: &[TemporalClockSelection],
     limits: EmitLimits,
 ) -> crate::AnalysisEmission {
+    emit_checked_for_analysis_with_cancel(package, selections, &Cancel::new(), limits)
+}
+
+/// The analysis emission under the caller's cancellation handle.
+pub fn emit_checked_for_analysis_with_cancel(
+    package: &CheckedPackage,
+    selections: &[TemporalClockSelection],
+    cancel: &Cancel,
+    limits: EmitLimits,
+) -> crate::AnalysisEmission {
     if let Err(refusal) = require_protocol_results_for_refusals(package) {
         return crate::AnalysisEmission::Refused(refusal);
     }
@@ -6063,7 +6073,7 @@ pub fn emit_checked_for_analysis(
         package,
         |location| graph.region(location),
         |_| None,
-        &Cancel::new(),
+        cancel,
         &ir_decodes,
         selections,
         limits,
@@ -6073,7 +6083,13 @@ pub fn emit_checked_for_analysis(
     )
     .map(|(emission, _)| emission)
     .map_err(|refusal| locate_output_limit(refusal, graph));
-    let result = result.map_err(|refusal| retained.refusal.unwrap_or(refusal));
+    let result = result.map_err(|refusal| {
+        if matches!(refusal, EmitRefusal::Cancelled { .. }) {
+            refusal
+        } else {
+            retained.refusal.unwrap_or(refusal)
+        }
+    });
     match (result, retained.graph) {
         (Ok(emission), _) => crate::AnalysisEmission::Complete(emission),
         (Err(refusal @ EmitRefusal::MissingTemporalClockSelection { .. }), Some(graph)) => {
@@ -9097,10 +9113,9 @@ fn emit_package_nodes(
                 }
                 final_unavailable.insert(key, cause);
             }
-            retained.graph = Some(crate::EmissionGraph {
-                graph: wire,
-                unavailable: final_unavailable,
-            });
+            retained.graph = Some(crate::EmissionGraph::from_emitted_nodes(
+                wire, final_unavailable, &nodes, cancel,
+            )?);
         }
         return Err(refusal);
     }

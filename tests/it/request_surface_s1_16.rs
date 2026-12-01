@@ -674,9 +674,9 @@ fn an_unused_temporal_declaration_does_not_change_verification_steps() {
     const PLAN: &str = "invariant Never using v on Config::ConfigVersion at current { false }\n\
         possible Ready using v over (c: Config::ConfigVersion) { true }\n\
         verify Release using v {\n\
-          check safe claim Never method model_check bound 1;\n\
-          check ready claim Ready method model_check bound 1;\n\
-          check timely claim Ready method model_check depends [safe];\n\
+          check safe claim Never method model_check domain Config::ConfigVersion bound 1;\n\
+          check ready claim Ready method model_check domain Config::ConfigVersion bound 1;\n\
+          check timely claim Ready method model_check domain Config::ConfigVersion depends [safe];\n\
         }\n";
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();

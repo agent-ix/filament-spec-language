@@ -24,7 +24,7 @@ use filament_contract_model::CheckedNodeId;
 use filament_exact::{NodeKey, Origin, Role};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::check::wire_id::WireGraph;
+use fsl_semantics::check::wire_id::{WireGraph, WireIdError};
 
 use super::ClauseRootUnresolved;
 
@@ -140,12 +140,12 @@ fn kind_of(node: &CheckedSemanticNodeV2) -> Option<StateGraphKind> {
 }
 
 fn reference(
-    graph: &WireGraph,
     node: &CheckedSemanticNodeV2,
     name: &str,
+    resolve: &impl Fn(&CheckedNodeId) -> Result<NodeKey, WireIdError>,
 ) -> Result<Option<NodeKey>, InternalFault> {
     match slot(node, name) {
-        Some(Slot::Reference(id)) => graph.key(id).map(Some).map_err(|_| BODY_FAULT),
+        Some(Slot::Reference(id)) => resolve(id).map(Some).map_err(|_| BODY_FAULT),
         Some(Slot::Empty) => Ok(None),
         Some(Slot::Other) | None => Err(BODY_FAULT),
     }
@@ -158,6 +158,15 @@ fn root(
     id: &NodeKey,
     ordinal: u64,
 ) -> Result<StateGraphRoot, InternalFault> {
+    root_reading(node, id, ordinal, &|id| graph.key(id))
+}
+
+fn root_reading(
+    node: &CheckedSemanticNodeV2,
+    id: &NodeKey,
+    ordinal: u64,
+    resolve: &impl Fn(&CheckedNodeId) -> Result<NodeKey, WireIdError>,
+) -> Result<StateGraphRoot, InternalFault> {
     Ok(StateGraphRoot {
         occurrence: OccurrenceKey::new(
             id.clone(),
@@ -167,10 +176,26 @@ fn root(
             ),
         ),
         kind: kind_of(node).ok_or(BODY_FAULT)?,
-        over: reference(graph, node, "over")?,
-        from: reference(graph, node, "from")?,
-        target: reference(graph, node, "target")?.ok_or(BODY_FAULT)?,
+        over: reference(node, "over", resolve)?,
+        from: reference(node, "from", resolve)?,
+        target: reference(node, "target", resolve)?.ok_or(BODY_FAULT)?,
     })
+}
+
+pub(crate) fn emitted_identity(
+    graph: &WireGraph,
+    holder: usize,
+    node: &CheckedSemanticNodeV2,
+) -> Result<Option<crate::EmissionIdentity>, InternalFault> {
+    if !is_state_graph(node) {
+        return Ok(None);
+    }
+    let Some(occurrence) = node.occurrences.iter().find(|occurrence| occurrence.role == CheckedOccurrenceRole::Claim) else {
+        return Ok(None);
+    };
+    let id = graph.keys().get(holder).ok_or(NODE_ID_FAULT)?;
+    let root = root_reading(node, id, occurrence.ordinal, &|id| graph.key_in_row(holder, id))?;
+    Ok(Some(crate::EmissionIdentity::new(crate::EmissionIdentityKind::StateGraph, root.over().cloned())))
 }
 
 /// Every declaration of every state-graph claim of `package`: one
