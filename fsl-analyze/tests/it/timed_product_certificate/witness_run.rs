@@ -182,7 +182,10 @@ fn steps_late_activation() -> World {
          delay M::Call::reply ~ discrete {{ 0 ms: 1 }};\n\
          probabilistic LateActivation using ev on M over (c: M::Call) under every scheduler \
            on each (q: M::Call) when (q.phase = 1) {{ probability >= 0.5 [ steps from \
-           holds(c.phase = 1) until holds(c.phase = 3) within 5 ms <= 1 ] }}\n",
+           holds(c.phase = 1) until holds(c.phase = 3) within 5 ms <= 1 ] }}\n\
+         probabilistic LateActivationFits using ev on M over (c: M::Call) under every scheduler \
+           on each (q: M::Call) when (q.phase = 1) {{ probability >= 0.5 [ steps from \
+           holds(c.phase = 1) until holds(c.phase = 3) within 5 ms <= 2 ] }}\n",
         timed_world::DENSE,
     );
     timed_world::world_holding(
@@ -845,6 +848,24 @@ fn timed_steps_replay_starts_when_a_per_instance_guard_becomes_true() {
             measure_key(&step.post_key) == (StepCountKey::AboveBound, "complete".to_owned())
         })
     }));
+}
+
+/// SR-002 FND-001: the step that activates the instance (`arm`) and the prefix
+/// before it do not count toward the bounded Steps measure. `send` and `reply`
+/// are the two counted steps, so a bound of 2 holds where a bound of 1 is
+/// refused; replay still validates the prefix from the instance's initial key.
+#[trace("FR-204-AC-41", "FR-875-AC-11")]
+#[test]
+fn timed_steps_do_not_count_the_steps_before_a_per_instance_activation() {
+    let world = steps_late_activation();
+    let record = settle(&world, "LateActivationFits");
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Proved { .. })
+        ),
+        "{record:#?}"
+    );
 }
 
 #[trace("TC-639", "FR-204-AC-38")]

@@ -93,8 +93,13 @@ impl StepsWatch<'_> {
                     value <= self.threshold
                 })
             }
-            StepsPhase::Censored { .. } | StepsPhase::FinishedUnactivated { .. } => Some(false),
-            _ => None,
+            // A run that ends open ends at a time-lock, which pays the censored
+            // value; the graph prices only the keys that are locked.
+            StepsPhase::Censored { .. }
+            | StepsPhase::FinishedUnactivated { .. }
+            | StepsPhase::Active { .. }
+            | StepsPhase::Waiting { .. } => Some(false),
+            StepsPhase::NotActivated => None,
         }
     }
 
@@ -105,7 +110,7 @@ impl StepsWatch<'_> {
             return None;
         }
         match monitor.get(2)?.as_str()? {
-            "censored" | "unactivated" => Some(false),
+            "censored" | "unactivated" | "active" | "inactive" => Some(false),
             "complete" => {
                 let [kind, _, amount] = key.accumulator.as_ref()?.as_array()?.as_slice() else {
                     return None;
