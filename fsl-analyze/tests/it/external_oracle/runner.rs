@@ -268,7 +268,7 @@ fn exact_storm_value(value: &str) -> Option<&str> {
     let (exact, annotation) = value.split_once(" (approx. ")?;
     let approximate = annotation
         .strip_suffix("). Exact solution.")
-        .unwrap_or(annotation);
+        .or_else(|| annotation.strip_suffix(')'))?;
     if !is_exact_value(exact) || !approximate.parse::<f64>().is_ok_and(f64::is_finite) {
         return None;
     }
@@ -286,9 +286,9 @@ fn storm_summary_requires_one_exact_value_and_both_counts() {
     assert_eq!((output.states, output.transitions), (5, 7));
     assert_eq!(
         parse_storm_output(
-            b"States: 6\nTransitions: 8\nResult (for initial states): 11/24 (approx. 0.4583333333\n"
+            b"States: 6\nTransitions: 8\nResult (for initial states): 11/24 (approx. 0.4583333333)\n"
         )
-        .expect("Storm's exact rational with an open approximation annotation is recognized")
+        .expect("Storm's exact rational with its unmarked approximation is recognized")
         .value,
         "11/24"
     );
@@ -297,7 +297,8 @@ fn storm_summary_requires_one_exact_value_and_both_counts() {
         b"States: 5\nTransitions: 7\nResult (for initial states): 391/400 (approx. no-number). Exact solution.\n",
         b"States: 5\nTransitions: 7\nResult (for initial states): 391/400 (approx. 0.9775). Approximate solution.\n",
         b"States: 5\nTransitions: 7\nResult (for initial states): 391/400 (approx. 0.9775) trailing\n",
-        b"States: 5\nTransitions: 7\nResult (for initial states): 11/24 (approx. 0.4583333333 extra\n",
+        b"States: 6\nTransitions: 8\nResult (for initial states): 11/24 (approx. 0.4583333333\n",
+        b"States: 6\nTransitions: 8\nResult (for initial states): 11/24 (approx. 0.4583333333) trailing\n",
         b"States: 5\nTransitions: 7\n",
         b"States: 5\nStates: 5\nTransitions: 7\nResult (for initial states): 1/2\n",
     ] {
