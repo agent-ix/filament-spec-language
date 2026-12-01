@@ -301,9 +301,8 @@ not caught by mutation; the false-claim corpus is the evidence against them.
   producer's request, keeps both `dyn` types; it is not a checker request. The first QSL-3501 group is P-1, P-2's
   untimed key builders, P-3, P-4, P-5, O-1 and O-7; it is a later commit of
   the block or a stacked follow-on and does not hold the must-fix commits.
-  P-2's timed items (`digital_probability_product_key`,
-  `digital_key_clocks`) are removed by QSL-3656, after QSL-3489 and
-  QSL-3324; the region key builder left P-2 with QSL-3495. The EN-5 part of S-1 is removed by
+  P-2's timed items (digital and region key encoders and digital clock
+  decoding) are removed by QSL-3656, after QSL-3489 and QSL-3324. The EN-5 part of S-1 is removed by
   QSL-3654. Every other S, P and O row is removed later,
   each group by its own dated ticket. S-2 is removed by QSL-3324, outside
   the block.
@@ -355,7 +354,6 @@ item a row already records raises the count and fails the check (AC-23).
 | S-13 | Shared semantics | `model_check/counterexample.rs` | Counterexample positions and loop (the trace position, the closure loop, step-site pointers) and the choice of the first undefined finding, derived by the same functions for the producer's writers and for counterexample replay | QSL-3501 |
 | S-14 | Shared semantics | `model_check/identity.rs` | Clause, state-graph and hyper identity derivation (`ClauseIdentity::of_admitted`, `StateGraphIdentity::resolve`, `HyperIdentity::resolve`), named by counterexample and graph replay and by `fsl-analyze` and settling code | QSL-3501 |
 | S-15 | Shared semantics | `timed.rs` | The clock-constraint walk (`clock_constraints`, `follow_carries`) named by the zone, EN-5 timed and graph-replay checkers, and the clock-constant ceiling (`model_constants`), derived by the same function for digital state-graph exploration and timed counterexample replay; recorded 2026-11-28 | QSL-3656 |
-| P-2 | Producer call into checker | `probability_certificate.rs`, `probability_certificate/key_admission.rs`, `probability_certificate/document/timed.rs` | Timed product-key encoding (digital keys), digital clock decoding and key accounting, called by `fsl-analyze` digital analysis; the untimed key builders were removed by QSL-3501, and `fsl-analyze` encodes untimed keys itself | QSL-3656 (timed items) |
 | P-6 | Producer call into checker | `refinement/**`, `refinement.rs` | The refinement step judge, subject admission and system opening, the abstract protocol system (stepping, keys, fairness), the protocol step view and the refinement liveness check and abstract classes, called by `fsl-analyze` refinement, contract and protocol analysis. | QSL-3501 |
 | P-7 | Producer call into checker | `model_check/replay.rs` | The protocol and model trace evaluators and the behaviour valuations of counterexample replay, called by `fsl-analyze` finite protocol replay to decide and by the spine's clause evaluation (`spine/clause/**`) | QSL-3501 |
 | P-8 | Producer call into checker | `certificate/closed_form/task_set.rs` | Closed-form subject admission and priority order, used by `fsl-analyze` schedulability analysis | QSL-3501 |
@@ -669,8 +667,8 @@ The first QSL-3501 group is built: P-1, P-2's untimed key builders, P-3, P-4,
 P-5, O-1 and O-7 (66 entries) are removed, and the rows P-1, P-3, P-4, P-5,
 O-1 and O-7 with them; EN-5 is checked through `ProbabilityCheckSubject`.
 S-5's post-spec growth (five entries) is removed (QSL-3659), and so is P-6's
-and P-12's (five entries, QSL-3751). P-2 keeps its
-two timed items (the region key builder left P-2 with QSL-3495) and S-1
+and P-12's (five entries, QSL-3751). QSL-3656 removes P-2's remaining timed
+key encoding and decoding entries. S-1
 its 27 entries, with their counts. The
 restructuring that removes S-1 and S-3 to S-14, P-6 to P-14, O-2 to O-6, O-8
 and O-9 (QSL-3501, in row groups; see "Removal order and call-site counts"),
