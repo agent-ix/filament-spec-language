@@ -40,7 +40,7 @@ use ix_trace_rs::implements;
 
 use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::{DomainPackage, OperationEffect};
-use crate::model::intake::{admit_selections, read_records, PackageInput};
+use crate::model::intake::{admit_selections, read_domain_package, PackageInput};
 use crate::model::intake::{
     normalize_model_with_provenance, NormalizedModel, NormalizedModelProvenance, UnitIntakeCause,
 };
@@ -2266,9 +2266,8 @@ fn model_views_retaining<'a>(
                 let Some((package_ref, document)) = admitted.into_iter().next() else {
                     return Err(fault("model-reconsistent-admission"));
                 };
-                let records = read_records(&package_ref.identity, &document)
-                    .map_err(|_| fault("model-reconsistent-records"))?;
-                DomainPackage::new(package_ref, records)
+                read_domain_package(package_ref, &document)
+                    .map_err(|_| fault("model-reconsistent-records"))?
             }
         };
         if source.is_some() {
