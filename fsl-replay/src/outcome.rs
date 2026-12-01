@@ -4553,13 +4553,12 @@ mod tests {
     #[trace("TC-3244", "FR-127-AC-20")]
     fn fingerprint_collision_cause_reports_its_selected_parameters() {
         let seed = [0xab; 32];
-        let cause = ReportedInconclusiveCause::Cause(
-            InconclusiveCause::FingerprintCollisionBound {
+        let cause =
+            ReportedInconclusiveCause::Cause(InconclusiveCause::FingerprintCollisionBound {
                 fingerprint_bits: 64,
                 fingerprint_seed: seed,
                 fingerprint_key_inputs: 19,
-            },
-        );
+            });
 
         let written = serde_json::to_value(ItemCause::inconclusive(&cause))
             .expect("the fingerprint cause serializes");
