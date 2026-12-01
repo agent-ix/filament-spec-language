@@ -32,6 +32,7 @@ struct Evidence {
 
 #[implements("FR-203-AC-31")]
 #[implements("FR-203-AC-32")]
+#[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn refute(
     system: &ModelSystem<'_>,
@@ -318,7 +319,7 @@ pub(super) fn refute(
     }
     let item = match claim_subject::claim_identity(claim) {
         Ok(item) => item,
-        Err(error) => return graph_failure(error, limits, subject),
+        Err(error) => return graph_failure_at_claim(error, limits, subject, Some(claim)),
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
     let base = match subsystem_base(
