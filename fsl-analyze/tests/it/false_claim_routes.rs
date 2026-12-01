@@ -462,6 +462,54 @@ const CORPUS: &[Entry] = &[
         asserts: "replay_finite_hyper_refutation",
         forged: true,
     },
+    Entry {
+        route: "R-34",
+        ticket: "QSL-3550",
+        file: "tests/it/component_certificate.rs",
+        test: "r34_a_weak_fairness_certificate_retargeted_to_the_unfair_claim_is_rejected",
+        asserts: "CertificateRule::WitnessFails",
+        forged: true,
+    },
+    Entry {
+        route: "R-40",
+        ticket: "QSL-3550",
+        file: "tests/it/package_hyper_analysis.rs",
+        test: "universal_package_proof_matches_source_without_source",
+        asserts: "CertificateRule::SuccessorMissing",
+        forged: true,
+    },
+    Entry {
+        route: "R-42",
+        ticket: "QSL-3550",
+        file: "../fsl-replay/tests/it/vault_world/tp4/false_claim.rs",
+        test: "r42_a_refutation_template_built_onto_a_false_bounded_query_is_rejected",
+        asserts: "ProofStepInvalid",
+        forged: true,
+    },
+    Entry {
+        route: "R-43",
+        ticket: "QSL-3550",
+        file: "../fsl-replay/tests/it/refinement_smt/false_claim.rs",
+        test: "r43_a_commit_refutation_carried_under_the_query_of_a_false_refinement_is_rejected",
+        asserts: "ProofStepInvalid",
+        forged: true,
+    },
+    Entry {
+        route: "R-50",
+        ticket: "QSL-3550",
+        file: "tests/it/lasso_replay/false_claim.rs",
+        test: "r50_a_lasso_forged_for_a_true_claim_is_not_reproduced_from_the_package_bytes",
+        asserts: "DisagreementCause::Verdicts",
+        forged: true,
+    },
+    Entry {
+        route: "R-61",
+        ticket: "QSL-3550",
+        file: "tests/it/refinement_protocol/false_claim.rs",
+        test: "r61_an_assumption_lasso_offered_for_the_established_refinement_is_not_reproduced",
+        asserts: "DisagreementCause::Verdicts",
+        forged: true,
+    },
 ];
 
 fn spec() -> String {
@@ -548,7 +596,7 @@ fn the_routes_table_names_sixty_two_routes_and_the_corpus_names_only_them() {
     assert_eq!(named.len(), CORPUS.len(), "a route has one corpus entry");
     assert_eq!(
         CORPUS.iter().filter(|entry| entry.forged).count(),
-        52,
+        58,
         "every entry forges a certificate or a witness except R-26 and R-28, which are decided violated"
     );
 }
@@ -557,7 +605,7 @@ fn the_routes_table_names_sixty_two_routes_and_the_corpus_names_only_them() {
 /// fails naming each route without one.
 #[trace("FR-1051")]
 #[test]
-#[ignore = "QSL-3550: 8 of the 62 routes have no corpus entry yet (see the FR-1051 Status)"]
+#[ignore = "QSL-3550: 2 of the 62 routes have no corpus entry yet (see the FR-1051 Status)"]
 fn every_route_of_the_routes_table_has_a_corpus_entry() {
     let covered: BTreeSet<String> = CORPUS.iter().map(|entry| entry.route.to_owned()).collect();
     let missing: Vec<String> = table_routes()

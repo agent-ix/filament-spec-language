@@ -11,7 +11,12 @@ use crate::analyze_cli_support::{
 
 fn universal_parity(bound: u64, expected: &str) {
     let ws = Workspace::new(&format!("package-universal-{expected}"));
-    let unit = format!("hyper Equal using t0 over behaviours (c: M::Counter) forall trace a of M forall trace b of M {{ always holds(c.value @ a <= {bound} and c.value @ b <= {bound}) }}");
+    let tight = if expected == "proved" {
+        format!("\nhyper Tight using t0 over behaviours (c: M::Counter) forall trace a of M forall trace b of M {{ always holds(c.value @ a <= {0} and c.value @ b <= {0}) }}", bound - 1)
+    } else {
+        String::new()
+    };
+    let unit = format!("hyper Equal using t0 over behaviours (c: M::Counter) forall trace a of M forall trace b of M {{ always holds(c.value @ a <= {bound} and c.value @ b <= {bound}) }}{tight}");
     let items = json!([{"claim": "Equal"}]);
     let source = analyze(&counter_request(&ws, &unit, items.clone()));
     assert_eq!(label(&source.item(0)), expected, "{}", source.document());
@@ -63,7 +68,34 @@ fn universal_parity(bound: u64, expected: &str) {
         rebuilt.form(),
         Some(&fsl_semantics::check::HyperForm::Universal)
     );
-    check_universal_atoms_and_certificate(&ws, &bare, &models, &rebuilt, expected == "proved");
+    let tight = (expected == "proved").then(|| {
+        let selected = bare.claim_name("Tight").expect("named tight claim");
+        let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
+            bare.node_key(&selected.declaration)
+                .expect("structural claim key"),
+            filament_exact::Origin::new(
+                filament_exact::Role::new("claim"),
+                selected.occurrence.ordinal,
+            ),
+        );
+        let form = bare
+            .hyper_clause_form(&occurrence)
+            .expect("the tight claim's form is readable");
+        fsl_semantics::check::CheckedHyperClause::of_package_form(
+            form,
+            bare.world().expect("package world").types(),
+            1_000_000,
+        )
+        .expect("the source-free constructor accepts Tight")
+    });
+    check_universal_atoms_and_certificate(
+        &ws,
+        &bare,
+        &models,
+        &rebuilt,
+        expected == "proved",
+        tight.as_ref(),
+    );
     ws.write("program.fsl", b"not a native unit");
     std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
         .expect("remove retained sources");
@@ -237,6 +269,7 @@ fn check_universal_atoms_and_certificate<'a>(
     packages: &'a fsl_semantics::model::intake::PackageInput,
     clause: &fsl_semantics::check::CheckedHyperClause,
     holds: bool,
+    tight: Option<&fsl_semantics::check::CheckedHyperClause>,
 ) {
     use crate::counter::UNLIMITED;
     use filament_exact::{Cancel, Meter, ValueType};
@@ -449,10 +482,43 @@ fn check_universal_atoms_and_certificate<'a>(
             ),
             "removing a retained product state cannot prove the claim"
         );
+        if let Some(tight) = tight {
+            // FR-1051-AC-16, route R-40: `Equal` (every value at most 3) holds
+            // and `Tight` (every value at most 2) is violated, since the
+            // counter reaches 3. The certificate of `Equal`, whose product
+            // never reaches the acceptance set, is offered for `Tight`: the
+            // product the checker rebuilds for `Tight` leaves the certificate's
+            // closure (its states are at most 3, the automaton of `Tight`
+            // moves to acceptance at value 3), so the check rejects it
+            // `SuccessorMissing`.
+            let forged_request = PackageHyperClosureRequest::new(
+                bare,
+                tight.assembled_occurrence().expect("occurrence"),
+                &subjects,
+                UNLIMITED,
+                10_000,
+            )
+            .expect("the checker rebuilds the tight package clause");
+            let checked = check_package_hyper_closure(
+                &forged_request,
+                &certificate,
+                &ModelCheckLimits::default(),
+                &Cancel::new(),
+            );
+            assert!(
+                matches!(
+                    &checked,
+                    Ok(ProductClosureCheck::Rejected(rejection))
+                        if rejection.rule == fsl_replay::CertificateRule::SuccessorMissing
+                ),
+                "{checked:?}"
+            );
+        }
     }
 }
 
 #[trace("FR-940-AC-17", "FR-940-AC-18", "FR-176-AC-1")]
+#[trace("FR-1051-AC-16")]
 #[test]
 fn universal_package_proof_matches_source_without_source() {
     universal_parity(3, "proved");
