@@ -67,7 +67,7 @@ pub(crate) fn check_storm_version(output: &[u8], pinned: &str) -> Result<(), Fai
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
-        .map(|line| {
+        .filter_map(|line| {
             let mut fields = line.split_whitespace();
             let first = fields.next().unwrap_or_default();
             let version = if first == "Storm" {
@@ -83,8 +83,7 @@ pub(crate) fn check_storm_version(output: &[u8], pinned: &str) -> Result<(), Fai
             version
                 .map(|version| version.strip_prefix('v').unwrap_or(version))
                 .and_then(|version| semver::Version::parse(version).ok())
-        })
-        .flatten();
+        });
     let Some(actual) = versions.next() else {
         return Err(Failure::Exit(
             Tool::Storm,
