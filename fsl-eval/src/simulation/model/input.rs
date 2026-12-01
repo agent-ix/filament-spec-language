@@ -1573,8 +1573,17 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         meter: &mut Meter,
         consuming: Option<(&OccurrenceKey, &mut fsl_package::NativeJoinBudget)>,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
-        let _ = (clause, index, over, absent_population, captures, objects,
-            reference_bindings, meter, consuming);
+        let _ = (
+            clause,
+            index,
+            over,
+            absent_population,
+            captures,
+            objects,
+            reference_bindings,
+            meter,
+            consuming,
+        );
         Err(CallFailure::Fault(SOURCE_FORM).into())
     }
 
@@ -3994,8 +4003,18 @@ impl ModelEvaluator for BarePackage<'_> {
         meter: &mut Meter,
         consuming: Option<(&OccurrenceKey, &mut fsl_package::NativeJoinBudget)>,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
-        crate::value::evaluate_bare_model_capture(self, clause, index, over,
-            absent_population, captures, objects, reference_bindings, meter, consuming)
+        crate::value::evaluate_bare_model_capture(
+            self,
+            clause,
+            index,
+            over,
+            absent_population,
+            captures,
+            objects,
+            reference_bindings,
+            meter,
+            consuming,
+        )
     }
 
     #[implements("FR-337-AC-14")]
@@ -4005,9 +4024,12 @@ impl ModelEvaluator for BarePackage<'_> {
         clause: &NodeKey,
         index: usize,
     ) -> Result<BodyReads, FootprintRefusal> {
-        let term = self.project_capture(clause, index)
+        let term = self
+            .project_capture(clause, index)
             .map_err(|failure| selection_refusal("capture", failure))?;
-        let world = self.world().map_err(|_| unresolved_package("package world"))?;
+        let world = self
+            .world()
+            .map_err(|_| unresolved_package("package world"))?;
         let receivers = receiver_slots(term.binders(), |_| true);
         crate::value::package_guard_reads(term.projection(), world.types(), model, &receivers)
     }
@@ -4023,7 +4045,8 @@ impl ModelEvaluator for BarePackage<'_> {
             if !matches!(node, filament_checked::model::temporal::FormulaNode::Holds) {
                 continue;
             }
-            let term = self.project_holds(key, position)
+            let term = self
+                .project_holds(key, position)
                 .map_err(|failure| selection_refusal("holds", failure))?;
             for (_, binder) in term.binders() {
                 if let ClauseBinder::Capture(index) = binder {

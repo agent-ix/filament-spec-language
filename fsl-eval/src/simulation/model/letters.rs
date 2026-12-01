@@ -338,8 +338,9 @@ impl<'a> ModelSystem<'a> {
         };
         let first_capture_read = match node {
             ClauseSource::Source(node) => node.captured_read(),
-            ClauseSource::Package { clause, key, .. } if clause.captures().len() > 0 =>
-                self.evaluator().package_captured_read(&clause.evaluator_view(), key)?,
+            ClauseSource::Package { clause, key, .. } if clause.captures().len() > 0 => self
+                .evaluator()
+                .package_captured_read(&clause.evaluator_view(), key)?,
             ClauseSource::Package { .. } => None,
         };
         Ok(ClauseLetters {
@@ -555,48 +556,61 @@ impl ClauseLetters<'_, '_> {
                 ClauseSource::Package { key, use_claim, .. } => {
                     let shared = self.system.input().reference_budget();
                     let mut budget = if use_claim.is_some() {
-                        Some(shared.ok_or_else(|| fault("original-native-join-budget-is-retained"))?
-                            .0.lock().map_err(|_| fault("native-join-budget-lock"))?)
-                    } else { None };
-                    self.system.evaluator().evaluate_model_capture(
-                        key, index, Value::Reference(object.clone()),
-                        bound.is_none().then_some(instance.population.node.as_str()),
-                        &values, &observed.observation.environment,
-                        &self.reference_bindings, meter,
-                        use_claim.zip(budget.as_deref_mut()),
-                    ).map_err(|failure| self.use_stop(failure))?
+                        Some(
+                            shared
+                                .ok_or_else(|| fault("original-native-join-budget-is-retained"))?
+                                .0
+                                .lock()
+                                .map_err(|_| fault("native-join-budget-lock"))?,
+                        )
+                    } else {
+                        None
+                    };
+                    self.system
+                        .evaluator()
+                        .evaluate_model_capture(
+                            key,
+                            index,
+                            Value::Reference(object.clone()),
+                            bound.is_none().then_some(instance.population.node.as_str()),
+                            &values,
+                            &observed.observation.environment,
+                            &self.reference_bindings,
+                            meter,
+                            use_claim.zip(budget.as_deref_mut()),
+                        )
+                        .map_err(|failure| self.use_stop(failure))?
                 }
                 ClauseSource::Source(node) => {
                     let (body, slots) = node
-                .capture(index)
-                .ok_or_else(|| fault("engine-reads-the-typed-captures-of-a-clause"))?;
-            let capture = Condition { body, slots };
-            let mut arguments = vec![Value::Reference(object.clone()); binders];
-            arguments.extend(values.iter().cloned());
-            let absent = bound
-                .is_none()
-                .then(|| ((0..binders).collect(), instance.population.node.clone()));
-            if let Some(package) = self.system.source_package() {
-                crate::value::evaluate_capture_with_reference_bindings(
-                    package,
-                    &capture,
-                    &observed.observation.environment,
-                    arguments,
-                    absent,
-                    Some(&self.reference_bindings),
-                    meter,
-                )
-            } else {
-                self.system.evaluator().evaluate_capture(
-                    &capture,
-                    &observed.observation.environment,
-                    arguments,
-                    absent,
-                    meter,
-                )
-            }
-            .map_err(AtomStop::Fault)?
-
+                        .capture(index)
+                        .ok_or_else(|| fault("engine-reads-the-typed-captures-of-a-clause"))?;
+                    let capture = Condition { body, slots };
+                    let mut arguments = vec![Value::Reference(object.clone()); binders];
+                    arguments.extend(values.iter().cloned());
+                    let absent = bound
+                        .is_none()
+                        .then(|| ((0..binders).collect(), instance.population.node.clone()));
+                    if let Some(package) = self.system.source_package() {
+                        crate::value::evaluate_capture_with_reference_bindings(
+                            package,
+                            &capture,
+                            &observed.observation.environment,
+                            arguments,
+                            absent,
+                            Some(&self.reference_bindings),
+                            meter,
+                        )
+                    } else {
+                        self.system.evaluator().evaluate_capture(
+                            &capture,
+                            &observed.observation.environment,
+                            arguments,
+                            absent,
+                            meter,
+                        )
+                    }
+                    .map_err(AtomStop::Fault)?
                 }
             };
             if let FamilyOutcome::Evaluated(Outcome::Completed(value)) = &evaluation.outcome {
@@ -764,7 +778,6 @@ impl ClauseLetters<'_, '_> {
 /// captures: the package form reads no capture initializer yet (the
 /// evaluation faults at it too), so a reduction that needs its reads is not
 /// applied to it.
-
 
 /// A broken invariant of the letters.
 fn fault(invariant: &'static str) -> AtomStop {

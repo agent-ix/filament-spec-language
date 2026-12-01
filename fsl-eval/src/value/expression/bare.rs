@@ -51,25 +51,43 @@ pub(crate) fn evaluate_model_capture(
     meter: &mut Meter,
     consuming: Option<(&OccurrenceKey, &mut fsl_package::NativeJoinBudget)>,
 ) -> Result<Evaluation, super::TemporalUseFailure> {
-    let world = package.world().map_err(|failure| refusal(package, failure))?;
+    let world = package
+        .world()
+        .map_err(|failure| refusal(package, failure))?;
     let term = if let Some((claim, budget)) = consuming {
         if clause != claim.node() {
             return Err(CallFailure::Fault(InternalFault::new(
-                "FR-940", "consuming-claim-matches-clause")).into());
+                "FR-940",
+                "consuming-claim-matches-clause",
+            ))
+            .into());
         }
-        package.project_capture_for_use(claim, index, budget)
+        package
+            .project_capture_for_use(claim, index, budget)
             .map_err(|failure| match failure {
-                fsl_package::BareUseProjectionRefusal::Selection(failure) =>
-                    super::TemporalUseFailure::Call(refusal(package, failure)),
-                fsl_package::BareUseProjectionRefusal::Use(failure) =>
-                    super::TemporalUseFailure::Use(failure),
+                fsl_package::BareUseProjectionRefusal::Selection(failure) => {
+                    super::TemporalUseFailure::Call(refusal(package, failure))
+                }
+                fsl_package::BareUseProjectionRefusal::Use(failure) => {
+                    super::TemporalUseFailure::Use(failure)
+                }
             })?
     } else {
-        package.project_capture(clause, index)
+        package
+            .project_capture(clause, index)
             .map_err(|failure| refusal(package, failure))?
     };
-    evaluate_model_term(&world, &term, &over, absent_population, captures,
-        objects, reference_bindings, meter).map_err(super::TemporalUseFailure::Call)
+    evaluate_model_term(
+        &world,
+        &term,
+        &over,
+        absent_population,
+        captures,
+        objects,
+        reference_bindings,
+        meter,
+    )
+    .map_err(super::TemporalUseFailure::Call)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -86,13 +104,15 @@ fn evaluate_model_term(
 ) -> Result<Evaluation, CallFailure> {
     let arguments = clause_arguments(term, over, captures)?;
     let reads = BTreeMap::new();
-    let mut machine = Machine::with_world(
-        World::Bytes(world), objects, None, Some(&reads), meter, &[],
-    ).with_reference_bindings(reference_bindings);
+    let mut machine =
+        Machine::with_world(World::Bytes(world), objects, None, Some(&reads), meter, &[])
+            .with_reference_bindings(reference_bindings);
     if let Some(population) = absent_population {
         let Value::Reference(key) = over else {
             return Err(CallFailure::Fault(InternalFault::new(
-                "FR-125", "absent-model-over-is-reference")));
+                "FR-125",
+                "absent-model-over-is-reference",
+            )));
         };
         for (slot, binder) in term.binders() {
             if matches!(binder, ClauseBinder::Over | ClauseBinder::Trigger) {
@@ -100,8 +120,13 @@ fn evaluate_model_term(
             }
         }
     }
-    machine.run(ReaderNode::root(term.projection()),
-        term.projection().frame_slots(), arguments).map_err(CallFailure::Fault)
+    machine
+        .run(
+            ReaderNode::root(term.projection()),
+            term.projection().frame_slots(),
+            arguments,
+        )
+        .map_err(CallFailure::Fault)
 }
 
 /// Evaluate a reader projection over the local frame with the shared
@@ -1349,8 +1374,16 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         let term = self
             .project_holds(&atom.clause, atom.position)
             .map_err(|failure| refusal(self, failure))?;
-        evaluate_model_term(&world, &term, &over, absent_population, captures,
-            objects, reference_bindings, meter)
+        evaluate_model_term(
+            &world,
+            &term,
+            &over,
+            absent_population,
+            captures,
+            objects,
+            reference_bindings,
+            meter,
+        )
     }
 
     fn evaluate_holds_traced(
@@ -1444,8 +1477,16 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             .ok_or_else(|| {
                 CallFailure::Fault(InternalFault::new("S6a", "guard-resolved-by-clause"))
             })?;
-        evaluate_model_term(&world, &term, &over, absent_population, &[],
-            objects, reference_bindings, meter)
+        evaluate_model_term(
+            &world,
+            &term,
+            &over,
+            absent_population,
+            &[],
+            objects,
+            reference_bindings,
+            meter,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1562,8 +1603,17 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
                     super::TemporalUseFailure::Use(failure)
                 }
             })?;
-        evaluate_model_term(&world, &term, &over, absent_population, captures,
-            objects, reference_bindings, meter).map_err(super::TemporalUseFailure::Call)
+        evaluate_model_term(
+            &world,
+            &term,
+            &over,
+            absent_population,
+            captures,
+            objects,
+            reference_bindings,
+            meter,
+        )
+        .map_err(super::TemporalUseFailure::Call)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1711,8 +1761,17 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             .ok_or_else(|| {
                 CallFailure::Fault(InternalFault::new("S6a", "guard-resolved-by-clause"))
             })?;
-        evaluate_model_term(&world, &term, &over, absent_population, &[],
-            objects, reference_bindings, meter).map_err(super::TemporalUseFailure::Call)
+        evaluate_model_term(
+            &world,
+            &term,
+            &over,
+            absent_population,
+            &[],
+            objects,
+            reference_bindings,
+            meter,
+        )
+        .map_err(super::TemporalUseFailure::Call)
     }
 
     fn evaluate_hyper_holds(

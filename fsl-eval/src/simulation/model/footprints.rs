@@ -894,8 +894,10 @@ impl<'a> ModelSystem<'a> {
         clause: &NodeKey,
         index: usize,
     ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-        let BodyReads { reads: mut symbolic, literals } = self.evaluator()
-            .capture_reads(&self.model, clause, index)?;
+        let BodyReads {
+            reads: mut symbolic,
+            literals,
+        } = self.evaluator().capture_reads(&self.model, clause, index)?;
         self.add_literal_memberships(&literals, &mut symbolic);
         Ok(symbolic)
     }
