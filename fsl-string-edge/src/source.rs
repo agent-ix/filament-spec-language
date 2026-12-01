@@ -435,9 +435,10 @@ mod tests {
         }
         fs::create_dir_all(&leaf).expect("create the directory chain");
         fs::write(leaf.join("leaf.rs"), "").expect("write the leaf file");
+        // A relative target keeps the link short whatever the base's length:
+        // XFS caps a link's target at 1,024 bytes.
         #[cfg(unix)]
-        std::os::unix::fs::symlink(base.join("missing"), base.join("notes"))
-            .expect("link to nothing");
+        std::os::unix::fs::symlink("missing", base.join("notes")).expect("link to nothing");
         name.push("leaf.rs");
         let walked = base.clone();
         let found = std::thread::Builder::new()
