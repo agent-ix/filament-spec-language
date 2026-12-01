@@ -55,29 +55,70 @@ pub(crate) fn has_cfg_test(attrs: &[syn::Attribute]) -> bool {
         if !attr.path().is_ident("cfg") {
             return false;
         }
-        fn is_test_only(meta: &syn::Meta) -> bool {
-            match meta {
-                syn::Meta::Path(path) => path.is_ident("test"),
-                syn::Meta::List(list) => {
-                    let Ok(nested) = list.parse_args_with(
-                        syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
-                    ) else {
-                        return false;
-                    };
-                    if list.path.is_ident("cfg") {
-                        nested.len() == 1 && nested.first().is_some_and(is_test_only)
-                    } else if list.path.is_ident("all") {
-                        nested.iter().any(is_test_only)
-                    } else if list.path.is_ident("any") {
-                        !nested.is_empty() && nested.iter().all(is_test_only)
-                    } else {
-                        false
+        let Ok(predicate) = attr.parse_args::<syn::Meta>() else {
+            return false;
+        };
+        #[derive(Clone, Copy)]
+        enum Operator {
+            All,
+            Any,
+        }
+
+        enum Task {
+            Visit(syn::Meta),
+            Combine { operator: Operator, children: usize },
+        }
+
+        fn is_test_only(predicate: syn::Meta) -> bool {
+            let mut tasks = vec![Task::Visit(predicate)];
+            let mut results = Vec::new();
+
+            while let Some(task) = tasks.pop() {
+                match task {
+                    Task::Visit(syn::Meta::Path(path)) => results.push(path.is_ident("test")),
+                    Task::Visit(syn::Meta::NameValue(_)) => results.push(false),
+                    Task::Visit(syn::Meta::List(list)) => {
+                        let operator = if list.path.is_ident("all") {
+                            Operator::All
+                        } else if list.path.is_ident("any") {
+                            Operator::Any
+                        } else {
+                            results.push(false);
+                            continue;
+                        };
+                        let Ok(nested) = list.parse_args_with(
+                            syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                        ) else {
+                            results.push(false);
+                            continue;
+                        };
+                        let children = nested.len();
+                        tasks.push(Task::Combine { operator, children });
+                        tasks.extend(nested.into_iter().rev().map(Task::Visit));
+                    }
+                    Task::Combine { operator, children } => {
+                        if children == 0 {
+                            results.push(false);
+                            continue;
+                        }
+                        let Some(start) = results.len().checked_sub(children) else {
+                            results.push(false);
+                            continue;
+                        };
+                        let nested = results.split_off(start);
+                        let test_only = match operator {
+                            Operator::All => nested.into_iter().any(|test_only| test_only),
+                            Operator::Any => nested.into_iter().all(|test_only| test_only),
+                        };
+                        results.push(test_only);
                     }
                 }
-                syn::Meta::NameValue(_) => false,
             }
+
+            results.pop().unwrap_or(false)
         }
-        is_test_only(&attr.meta)
+
+        is_test_only(predicate)
     })
 }
 
@@ -299,6 +340,22 @@ mod tests {
             .parent()
             .expect("xtask has a parent directory")
             .to_path_buf()
+    }
+
+    #[trace("FR-356-AC-10", "FR-068-AC-6", "FR-272-AC-6")]
+    #[test]
+    fn deeply_nested_cfg_all_is_test_only_without_recursive_descent() {
+        let depth = 8_192;
+        let source = format!(
+            "#[cfg({}test{})]\nmod test_only {{}}\n",
+            "all(".repeat(depth),
+            ")".repeat(depth)
+        );
+        let parsed = syn::parse_file(&source).expect("deep cfg attribute parses");
+        let syn::Item::Mod(module) = parsed.items.first().expect("module exists") else {
+            panic!("the fixture contains a module");
+        };
+        assert!(has_cfg_test(&module.attrs));
     }
 
     /// Whether `tree` names `leaf` (as itself or as the source of a rename).
