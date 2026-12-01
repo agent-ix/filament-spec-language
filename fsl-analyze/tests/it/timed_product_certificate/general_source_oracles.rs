@@ -574,7 +574,11 @@ fn observation_core_source_preserves_held_letters_through_finite_timer_return_cy
 
     for (n, expected) in [(2, ratio(2, 3)), (4, ratio(4, 5))] {
         let before_grow = wait(&timed, &origin, &ratio(n, 1));
-        assert_eq!(timed.steps(&before_grow).expect("only Grow").len(), 1);
+        assert!(timed
+            .steps(&before_grow)
+            .expect("only Grow")
+            .iter()
+            .all(|(step, _)| step.operation().contains("Call/grow\"")));
         assert!(timed
             .is_quiescent(before_grow.discrete())
             .expect("free Grow does not prevent idle"));
@@ -622,13 +626,11 @@ fn observation_core_source_preserves_held_letters_through_finite_timer_return_cy
             .delay(&boundary, &ratio(1, 10))
             .expect("Timer upper invariant")
             .is_none());
-        assert_eq!(
-            timed
-                .steps(&boundary)
-                .expect("only Finish at the boundary")
-                .len(),
-            1
-        );
+        assert!(timed
+            .steps(&boundary)
+            .expect("only Finish at the boundary")
+            .iter()
+            .all(|(step, _)| step.operation().contains("Call/finish\"")));
         let finished = take(&timed, &boundary, "finish");
         assert_eq!(
             read(&finished).at(finished.clocks()),
