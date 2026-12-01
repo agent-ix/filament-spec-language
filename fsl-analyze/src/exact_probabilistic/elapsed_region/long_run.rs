@@ -109,7 +109,10 @@ fn check_scalar(actual: u64, bound: u64) -> Result<(), ProbabilityDocumentError>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::{Cancel, NodeKey, PathSegment};
+    use filament_exact::{
+        Cancel, EffectiveId, NodeKey, ObjectId, ObjectReference, OriginalDeclarationKey,
+        PathSegment, UniverseId,
+    };
     use fsl_replay::{DigitalTail, RegionKey, Schedule};
     use ix_trace_rs::trace;
     use serde_json::json;
@@ -145,9 +148,19 @@ mod tests {
         }
         .encode()
         .expect("complete original ready key");
+        let receiver = ObjectReference::new(
+            UniverseId::new(unit),
+            EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "receiver")),
+            ObjectId::new("receiver").unwrap(),
+        );
+        let receiver: serde_json::Value = serde_json::from_str(
+            &fsl_eval::simulation::model::reference_canonical_text(&receiver).unwrap(),
+        )
+        .unwrap();
         let schedule = |name| {
             Schedule::read_canonical(
-                &serde_json::to_vec(&json!([{"package":"fixture","node":name},null,[]])).unwrap(),
+                &serde_json::to_vec(&json!([{"package":"fixture","node":name},receiver,[]]))
+                    .unwrap(),
             )
             .expect("existing Schedule owner")
         };
