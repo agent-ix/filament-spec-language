@@ -32,6 +32,7 @@ use fsl_eval::simulation::model::{
     UndecidedSuccessor, LOCKED_RUN_TERMINAL,
 };
 use fsl_eval::simulation::StateKey;
+use fsl_foundation::walk::{drop_children, fold, Entered, Fold, Kids};
 use fsl_replay::{
     digital_probability_product_key, ClaimClock, ClockPlace, Corner, DigitalClockKey,
     DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail, ModelCheckLimit,
@@ -335,68 +336,191 @@ enum WindowShape {
     Release(Bounds, Box<WindowShape>, Box<WindowShape>),
 }
 
+impl Drop for WindowShape {
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        drop_children(self, |shape, out| {
+            let mut take = |child: &mut Box<Self>| {
+                out.push(std::mem::replace(&mut **child, Self::Constant(false)));
+            };
+            match shape {
+                Self::Constant(_) | Self::Atom(_) => {}
+                Self::Not(operand) | Self::Eventually(_, operand) | Self::Always(_, operand) => {
+                    take(operand);
+                }
+                Self::And(left, right)
+                | Self::Or(left, right)
+                | Self::Implies(left, right)
+                | Self::Until(_, left, right)
+                | Self::Release(_, left, right) => {
+                    take(left);
+                    take(right);
+                }
+            }
+        });
+    }
+}
+
 impl WindowShape {
-    /// Every interval end, for the scale.
+    /// Every interval end, for the scale, in pre-order: an operator's ends,
+    /// then its left operand's, then its right one's. The operands wait on an
+    /// explicit stack, so a shape of any depth is read in constant native
+    /// stack.
     fn constants<'s>(&'s self, found: &mut Vec<&'s Rational>) {
-        match self {
-            Self::Constant(_) | Self::Atom(_) => {}
-            Self::Not(operand) => operand.constants(found),
-            Self::And(left, right) | Self::Or(left, right) | Self::Implies(left, right) => {
-                left.constants(found);
-                right.constants(found);
-            }
-            Self::Eventually(bounds, operand) | Self::Always(bounds, operand) => {
-                found.push(&bounds.lower);
-                found.push(&bounds.upper);
-                operand.constants(found);
-            }
-            Self::Until(bounds, left, right) | Self::Release(bounds, left, right) => {
-                found.push(&bounds.lower);
-                found.push(&bounds.upper);
-                left.constants(found);
-                right.constants(found);
+        let mut pending = vec![self];
+        while let Some(shape) = pending.pop() {
+            match shape {
+                Self::Constant(_) | Self::Atom(_) => {}
+                Self::Not(operand) => pending.push(operand),
+                Self::And(left, right) | Self::Or(left, right) | Self::Implies(left, right) => {
+                    pending.extend([&**right, &**left]);
+                }
+                Self::Eventually(bounds, operand) | Self::Always(bounds, operand) => {
+                    found.extend([&bounds.lower, &bounds.upper]);
+                    pending.push(operand);
+                }
+                Self::Until(bounds, left, right) | Self::Release(bounds, left, right) => {
+                    found.extend([&bounds.lower, &bounds.upper]);
+                    pending.extend([&**right, &**left]);
+                }
             }
         }
     }
 
     /// The window monitor's source formula, each interval end in units of
-    /// `scale` (FR-196 "Timed window monitor key": scaled units).
+    /// `scale` (FR-196 "Timed window monitor key": scaled units); `None`
+    /// when an end is not a whole number of units.
     #[implements("FR-204-AC-21")]
     fn source(&self, scale: u64) -> Option<residual::Source> {
-        let window = |bounds: &Bounds| {
-            Some(residual::Window {
-                lower: units(&bounds.lower, scale)?,
-                lower_closed: bounds.lower_closed,
-                upper: units(&bounds.upper, scale)?,
-                upper_closed: bounds.upper_closed,
-            })
-        };
-        let boxed = |shape: &Self| shape.source(scale).map(Box::new);
-        Some(match self {
-            Self::Constant(value) => residual::Source::Constant(*value),
-            // The predicates EN-5 reads at a position read no clock.
-            Self::Atom(atom) => residual::Source::Atom {
-                atom: *atom,
-                clocked: false,
+        fold(
+            &mut ShapeSource {
+                scale,
+                shapes: std::marker::PhantomData,
             },
-            Self::Not(operand) => residual::Source::Not(boxed(operand)?),
-            Self::And(left, right) => residual::Source::And(boxed(left)?, boxed(right)?),
-            Self::Or(left, right) => residual::Source::Or(boxed(left)?, boxed(right)?),
-            Self::Implies(left, right) => residual::Source::Implies(boxed(left)?, boxed(right)?),
-            Self::Eventually(bounds, operand) => {
-                residual::Source::Eventually(window(bounds)?, boxed(operand)?)
+            self,
+        )
+        .ok()
+    }
+}
+
+/// [`WindowShape::source`] on an explicit heap stack, so a shape of any
+/// depth is written in constant native stack. An end that does not scale is
+/// the walk's error, as `None` was the recursive body's.
+struct ShapeSource<'s> {
+    scale: u64,
+    shapes: std::marker::PhantomData<&'s WindowShape>,
+}
+
+/// The operator [`ShapeSource`] builds over its operands' sources.
+enum SourceOp {
+    Not,
+    And,
+    Or,
+    Implies,
+    Eventually(residual::Window),
+    Always(residual::Window),
+    Until(residual::Window),
+    /// `p release q` as `not ((not p) until (not q))`.
+    Release(residual::Window),
+}
+
+impl ShapeSource<'_> {
+    fn window(&self, bounds: &Bounds) -> Result<residual::Window, ()> {
+        Ok(residual::Window {
+            lower: units(&bounds.lower, self.scale).ok_or(())?,
+            lower_closed: bounds.lower_closed,
+            upper: units(&bounds.upper, self.scale).ok_or(())?,
+            upper_closed: bounds.upper_closed,
+        })
+    }
+}
+
+impl<'s> Fold for ShapeSource<'s> {
+    type Node = &'s WindowShape;
+    type Frame = SourceOp;
+    type Out = residual::Source;
+    type Err = ();
+
+    fn enter(
+        &mut self,
+        shape: &'s WindowShape,
+        kids: &mut Kids<'_, '_, &'s WindowShape>,
+    ) -> Result<Entered<SourceOp, residual::Source>, ()> {
+        let op = match shape {
+            WindowShape::Constant(value) => {
+                return Ok(Entered::Done(residual::Source::Constant(*value)))
             }
-            Self::Always(bounds, operand) => {
-                residual::Source::Always(window(bounds)?, boxed(operand)?)
+            // The predicates EN-5 reads at a position read no clock.
+            WindowShape::Atom(atom) => {
+                return Ok(Entered::Done(residual::Source::Atom {
+                    atom: *atom,
+                    clocked: false,
+                }))
             }
-            Self::Until(bounds, left, right) => {
-                residual::Source::Until(window(bounds)?, boxed(left)?, boxed(right)?)
+            WindowShape::Not(operand) => {
+                kids.push(operand);
+                SourceOp::Not
             }
-            Self::Release(bounds, left, right) => {
+            WindowShape::And(left, right) => {
+                kids.extend([&**left, &**right]);
+                SourceOp::And
+            }
+            WindowShape::Or(left, right) => {
+                kids.extend([&**left, &**right]);
+                SourceOp::Or
+            }
+            WindowShape::Implies(left, right) => {
+                kids.extend([&**left, &**right]);
+                SourceOp::Implies
+            }
+            WindowShape::Eventually(bounds, operand) => {
+                let window = self.window(bounds)?;
+                kids.push(operand);
+                SourceOp::Eventually(window)
+            }
+            WindowShape::Always(bounds, operand) => {
+                let window = self.window(bounds)?;
+                kids.push(operand);
+                SourceOp::Always(window)
+            }
+            WindowShape::Until(bounds, left, right) => {
+                let window = self.window(bounds)?;
+                kids.extend([&**left, &**right]);
+                SourceOp::Until(window)
+            }
+            WindowShape::Release(bounds, left, right) => {
+                let window = self.window(bounds)?;
+                kids.extend([&**left, &**right]);
+                SourceOp::Release(window)
+            }
+        };
+        Ok(Entered::Open(op))
+    }
+
+    fn exit(
+        &mut self,
+        op: SourceOp,
+        kids: &mut [residual::Source],
+    ) -> Result<residual::Source, ()> {
+        let mut kids = kids
+            .iter_mut()
+            .map(|kid| Box::new(std::mem::replace(kid, residual::Source::Constant(false))));
+        let mut next = || kids.next().ok_or(());
+        Ok(match op {
+            SourceOp::Not => residual::Source::Not(next()?),
+            SourceOp::And => residual::Source::And(next()?, next()?),
+            SourceOp::Or => residual::Source::Or(next()?, next()?),
+            SourceOp::Implies => residual::Source::Implies(next()?, next()?),
+            SourceOp::Eventually(window) => residual::Source::Eventually(window, next()?),
+            SourceOp::Always(window) => residual::Source::Always(window, next()?),
+            SourceOp::Until(window) => residual::Source::Until(window, next()?, next()?),
+            SourceOp::Release(window) => {
+                let left = residual::Source::Not(next()?);
+                let right = residual::Source::Not(next()?);
                 residual::Source::Not(Box::new(residual::Source::Until(
-                    window(bounds)?,
-                    Box::new(residual::Source::Not(boxed(left)?)),
-                    Box::new(residual::Source::Not(boxed(right)?)),
+                    window,
+                    Box::new(left),
+                    Box::new(right),
                 )))
             }
         })
@@ -842,20 +966,21 @@ impl<'c> Form<'c> {
                     FormulaNode::And(..)
                         | FormulaNode::Or(..)
                         | FormulaNode::Unary {
-                        operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
-                        interval: Some(CheckedInterval::Timed(_)),
-                        ..
-                    } | FormulaNode::Binary {
-                        operator: BinaryTemporal::Until | BinaryTemporal::Release,
-                        interval: Some(CheckedInterval::Timed(_)),
-                        ..
-                    }
+                            operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
+                            interval: Some(CheckedInterval::Timed(_)),
+                            ..
+                        }
+                        | FormulaNode::Binary {
+                            operator: BinaryTemporal::Until | BinaryTemporal::Release,
+                            interval: Some(CheckedInterval::Timed(_)),
+                            ..
+                        }
                 ) {
                     return Err(shape_at(&[root_at]));
                 }
                 let mut reads = Vec::new();
-                let mut chain = vec![root_at];
-                let shape = window_shape(formula, &mut chain, &mut reads)
+                let condition = |at: usize| formula.condition(at);
+                let shape = window_shape(nodes, condition, root_at, &mut reads)
                     .map_err(|chain| shape_at(&chain))?;
                 Ok(Self::WindowFormula { shape, reads })
             }
@@ -934,27 +1059,55 @@ impl<'c> Form<'c> {
     }
 }
 
-/// The window shape of the node at the end of `chain`, its atoms appended to
-/// `reads`; the chain of the node refused as the error. An operator needs a
-/// timed interval with an upper end; a past operator, an aggregate, an
-/// untimed interval and an unbounded one have no window reading.
+/// The window shape of formula node `root` of the arena `nodes`, its atoms
+/// appended to `reads` (each `holds` atom's predicate from `condition`);
+/// the chain of node indices from `root` to the node refused as the error.
+/// An operator needs a timed interval with an upper end; a past operator,
+/// an aggregate, an untimed interval and an unbounded one have no window
+/// reading. Operands are read left before right on an explicit heap stack,
+/// so a formula of any depth is read in constant native stack.
 #[implements("FR-204-AC-21")]
-fn window_shape<'c>(
-    formula: &'c fsl_semantics::check::CheckedTemporalFormula,
-    chain: &mut Vec<usize>,
-    reads: &mut Vec<(UndefinedRead, &'c CheckedPredicate)>,
+fn window_shape<'c, P>(
+    nodes: &[FormulaNode],
+    condition: impl Fn(usize) -> Option<&'c P>,
+    root: usize,
+    reads: &mut Vec<(UndefinedRead, &'c P)>,
 ) -> Result<WindowShape, Vec<usize>> {
-    let at = *chain.last().ok_or_else(Vec::new)?;
-    let nodes = formula.formula().nodes();
-    let operand = |id: super::FormulaNodeId,
-                   chain: &mut Vec<usize>,
-                   reads: &mut Vec<(UndefinedRead, &'c CheckedPredicate)>| {
-        chain.push(id.index());
-        let shape = window_shape(formula, chain, reads)?;
-        chain.pop();
-        Ok::<_, Vec<usize>>(Box::new(shape))
-    };
-    let bounds = |interval: &Option<CheckedInterval>| match interval {
+    fold(
+        &mut ShapeOf {
+            nodes,
+            condition,
+            reads,
+            chain: Vec::new(),
+        },
+        root,
+    )
+}
+
+/// The walk of [`window_shape`]: `chain` holds the indices from the root to
+/// the node being read.
+struct ShapeOf<'n, 'r, 'c, P, C> {
+    nodes: &'n [FormulaNode],
+    condition: C,
+    reads: &'r mut Vec<(UndefinedRead, &'c P)>,
+    chain: Vec<usize>,
+}
+
+/// The operator [`ShapeOf`] builds over its operands' shapes.
+enum ShapeOp {
+    Not,
+    And,
+    Or,
+    Implies,
+    Eventually(Bounds),
+    Always(Bounds),
+    Until(Bounds),
+    Release(Bounds),
+}
+
+/// A timed interval with an upper end as [`Bounds`]; `None` for any other.
+fn window_bounds(interval: &Option<CheckedInterval>) -> Option<Bounds> {
+    match interval {
         Some(CheckedInterval::Timed(interval)) => interval.upper().map(|upper| Bounds {
             lower: interval.lower().clone(),
             lower_closed: interval.lower_closed(),
@@ -962,83 +1115,133 @@ fn window_shape<'c>(
             upper_closed: interval.upper_closed(),
         }),
         _ => None,
-    };
-    let here = chain.clone();
-    let refused = move || here.clone();
-    Ok(match nodes.get(at).ok_or_else(&refused)? {
-        FormulaNode::Constant(value) => WindowShape::Constant(*value),
-        FormulaNode::Holds { .. } => {
-            let predicate = formula.condition(at).ok_or_else(&refused)?;
-            reads.push((
-                UndefinedRead::Atom(super::FormulaNodeId::from_arena_index(at)),
-                predicate,
-            ));
-            WindowShape::Atom(reads.len() - 1)
-        }
-        FormulaNode::Aggregate { .. } => return Err(refused()),
-        FormulaNode::Not(inner) => WindowShape::Not(operand(*inner, chain, reads)?),
-        FormulaNode::And(left, right) => WindowShape::And(
-            operand(*left, chain, reads)?,
-            operand(*right, chain, reads)?,
-        ),
-        FormulaNode::Or(left, right) => WindowShape::Or(
-            operand(*left, chain, reads)?,
-            operand(*right, chain, reads)?,
-        ),
-        FormulaNode::Implies(left, right) => WindowShape::Implies(
-            operand(*left, chain, reads)?,
-            operand(*right, chain, reads)?,
-        ),
-        FormulaNode::Unary {
-            operator,
-            interval,
-            operand: inner,
-        } => {
-            let bounds = bounds(interval).ok_or_else(&refused)?;
-            match operator {
-                UnaryTemporal::Eventually => {
-                    WindowShape::Eventually(bounds, operand(*inner, chain, reads)?)
-                }
-                UnaryTemporal::Always => {
-                    WindowShape::Always(bounds, operand(*inner, chain, reads)?)
-                }
-                UnaryTemporal::Once | UnaryTemporal::Historically => return Err(refused()),
-            }
-        }
-        FormulaNode::Binary {
-            operator,
-            interval,
-            left,
-            right,
-        } => {
-            let bounds = bounds(interval).ok_or_else(&refused)?;
-            match operator {
-                BinaryTemporal::Until => WindowShape::Until(
-                    bounds,
-                    operand(*left, chain, reads)?,
-                    operand(*right, chain, reads)?,
-                ),
-                BinaryTemporal::Release => WindowShape::Release(
-                    bounds,
-                    operand(*left, chain, reads)?,
-                    operand(*right, chain, reads)?,
-                ),
-                BinaryTemporal::Since | BinaryTemporal::Triggered => return Err(refused()),
-            }
-        }
-    })
+    }
 }
 
-/// Every atomic clock constraint of a convex part, families included.
+impl<'c, P, C: Fn(usize) -> Option<&'c P>> Fold for ShapeOf<'_, '_, 'c, P, C> {
+    type Node = usize;
+    type Frame = ShapeOp;
+    type Out = WindowShape;
+    type Err = Vec<usize>;
+
+    fn enter(
+        &mut self,
+        at: usize,
+        kids: &mut Kids<'_, '_, usize>,
+    ) -> Result<Entered<ShapeOp, WindowShape>, Vec<usize>> {
+        self.chain.push(at);
+        let Some(node) = self.nodes.get(at) else {
+            return Err(self.chain.clone());
+        };
+        let op = match node {
+            FormulaNode::Constant(value) => {
+                self.chain.pop();
+                return Ok(Entered::Done(WindowShape::Constant(*value)));
+            }
+            FormulaNode::Holds { .. } => {
+                let Some(predicate) = (self.condition)(at) else {
+                    return Err(self.chain.clone());
+                };
+                self.reads.push((
+                    UndefinedRead::Atom(super::FormulaNodeId::from_arena_index(at)),
+                    predicate,
+                ));
+                self.chain.pop();
+                return Ok(Entered::Done(WindowShape::Atom(self.reads.len() - 1)));
+            }
+            FormulaNode::Aggregate { .. } => return Err(self.chain.clone()),
+            FormulaNode::Not(inner) => {
+                kids.push(inner.index());
+                ShapeOp::Not
+            }
+            FormulaNode::And(left, right) => {
+                kids.extend([left.index(), right.index()]);
+                ShapeOp::And
+            }
+            FormulaNode::Or(left, right) => {
+                kids.extend([left.index(), right.index()]);
+                ShapeOp::Or
+            }
+            FormulaNode::Implies(left, right) => {
+                kids.extend([left.index(), right.index()]);
+                ShapeOp::Implies
+            }
+            FormulaNode::Unary {
+                operator,
+                interval,
+                operand,
+            } => {
+                let Some(bounds) = window_bounds(interval) else {
+                    return Err(self.chain.clone());
+                };
+                let op = match operator {
+                    UnaryTemporal::Eventually => ShapeOp::Eventually(bounds),
+                    UnaryTemporal::Always => ShapeOp::Always(bounds),
+                    UnaryTemporal::Once | UnaryTemporal::Historically => {
+                        return Err(self.chain.clone())
+                    }
+                };
+                kids.push(operand.index());
+                op
+            }
+            FormulaNode::Binary {
+                operator,
+                interval,
+                left,
+                right,
+            } => {
+                let Some(bounds) = window_bounds(interval) else {
+                    return Err(self.chain.clone());
+                };
+                let op = match operator {
+                    BinaryTemporal::Until => ShapeOp::Until(bounds),
+                    BinaryTemporal::Release => ShapeOp::Release(bounds),
+                    BinaryTemporal::Since | BinaryTemporal::Triggered => {
+                        return Err(self.chain.clone())
+                    }
+                };
+                kids.extend([left.index(), right.index()]);
+                op
+            }
+        };
+        Ok(Entered::Open(op))
+    }
+
+    fn exit(&mut self, op: ShapeOp, kids: &mut [WindowShape]) -> Result<WindowShape, Vec<usize>> {
+        let chain = &self.chain;
+        let mut kids = kids
+            .iter_mut()
+            .map(|kid| Box::new(std::mem::replace(kid, WindowShape::Constant(false))));
+        let mut next = || kids.next().ok_or_else(|| chain.clone());
+        let shape = match op {
+            ShapeOp::Not => WindowShape::Not(next()?),
+            ShapeOp::And => WindowShape::And(next()?, next()?),
+            ShapeOp::Or => WindowShape::Or(next()?, next()?),
+            ShapeOp::Implies => WindowShape::Implies(next()?, next()?),
+            ShapeOp::Eventually(bounds) => WindowShape::Eventually(bounds, next()?),
+            ShapeOp::Always(bounds) => WindowShape::Always(bounds, next()?),
+            ShapeOp::Until(bounds) => WindowShape::Until(bounds, next()?, next()?),
+            ShapeOp::Release(bounds) => WindowShape::Release(bounds, next()?, next()?),
+        };
+        self.chain.pop();
+        Ok(shape)
+    }
+}
+
+/// Every atomic clock constraint of a convex part, families included, in
+/// pre-order: a part's own constraints, then each family's parts in turn.
+/// The nested parts wait on an explicit stack, so a part nested to any depth
+/// walks in constant native stack.
 fn constraints_of<'m>(
     part: &'m ConvexPart,
     found: &mut Vec<&'m fsl_semantics::check::ClockConstraint>,
 ) {
-    found.extend(part.clocks());
-    for family in part.families() {
-        for inner in family.parts() {
-            constraints_of(inner, found);
-        }
+    let mut pending = vec![part];
+    while let Some(part) = pending.pop() {
+        found.extend(part.clocks());
+        let first = pending.len();
+        pending.extend(part.families().iter().flat_map(|family| family.parts()));
+        pending[first..].reverse();
     }
 }
 
@@ -1688,6 +1891,14 @@ struct TieOrder<'o> {
 /// replacement by the operations' weights, and uniformly within an operation
 /// (ADR-026 SD-3). One ordering is held at a time, so a visitor that checks
 /// the transition budget bounds the work done before it stops.
+///
+/// The draws are an odometer: one [`TiePosition`] per position of the
+/// current ordering drawn so far, each with its cursor over the operations
+/// and the identities still undrawn, so any number of tied identities
+/// enumerates in constant native stack. The orderings, their probabilities
+/// and factors, and the point where an error stops the enumeration are those
+/// of drawing each position in turn: operations by first appearance among the
+/// undrawn identities, then that operation's undrawn identities in tie order.
 #[implements("FR-204-AC-18", "FR-204-AC-19", "FR-204-AC-20")]
 fn each_ordering(
     tied: &[(ScheduledIdentity, Rational)],
@@ -1699,53 +1910,135 @@ fn each_ordering(
     if tied.is_empty() {
         return visit(probability, prefix, factors);
     }
-    let mut operations: Vec<(&str, &Rational, u64)> = Vec::new();
-    for (identity, weight) in tied {
-        match operations
-            .iter_mut()
-            .find(|(name, _, _)| *name == identity.operation)
-        {
-            Some((_, _, count)) => *count += 1,
-            None => operations.push((identity.operation.as_str(), weight, 1)),
-        }
-    }
-    // FR-187: the draw weights are fsl-eval's, shared with `weighted_steps`.
-    let effective =
-        fsl_eval::simulation::model::draw_weights(operations.iter().map(|(_, weight, _)| *weight));
-    let total = effective
-        .iter()
-        .flatten()
-        .fold(zero(), |sum, weight| sum.add(weight));
-    for ((name, _, count), weight) in operations.iter().zip(effective) {
-        let Some(weight) = weight else {
-            continue;
-        };
-        let each = weight
-            .div(&total)
-            .and_then(|share| {
-                share.div(&Rational::from_integer(Integer::from_big(BigInt::from(
-                    *count,
-                ))))
-            })
-            .ok_or_else(|| fault("workload-weights-sum"))?;
-        for (index, (identity, _)) in tied.iter().enumerate() {
-            if identity.operation != *name {
-                continue;
-            }
-            let rest: Vec<(ScheduledIdentity, Rational)> = tied
-                .iter()
-                .enumerate()
-                .filter(|(position, _)| *position != index)
-                .map(|(_, entry)| entry.clone())
-                .collect();
-            prefix.push(identity.clone());
-            factors.push(each.clone());
-            each_ordering(&rest, probability.mul(&each), prefix, factors, visit)?;
+    let mut drawn = vec![false; tied.len()];
+    let mut positions = vec![TiePosition::open(tied, &drawn, probability)];
+    while let Some(position) = positions.last_mut() {
+        if let Some(index) = position.chosen.take() {
             factors.pop();
             prefix.pop();
+            drawn[index] = false;
+        }
+        let Some((index, each)) = position.next(tied, &drawn)? else {
+            positions.pop();
+            continue;
+        };
+        let probability = position.probability.mul(&each);
+        position.chosen = Some(index);
+        drawn[index] = true;
+        prefix.push(tied[index].0.clone());
+        factors.push(each);
+        if positions.len() == tied.len() {
+            visit(probability, prefix, factors)?;
+        } else {
+            positions.push(TiePosition::open(tied, &drawn, probability));
         }
     }
     Ok(())
+}
+
+/// One position of an ordering in [`each_ordering`]: the probability of the
+/// identities drawn before it, the operations among the identities still
+/// undrawn, and where the next draw of this position resumes.
+struct TiePosition<'t> {
+    probability: Rational,
+    /// Each operation by first appearance among the undrawn identities, with
+    /// its effective draw weight (`None` is never drawn) and its count.
+    operations: Vec<(&'t str, Option<Rational>, u64)>,
+    total: Rational,
+    /// The operation being drawn and its per-identity share, once computed.
+    operation: usize,
+    each: Option<Rational>,
+    /// The tie position from which the next identity of the operation is
+    /// sought.
+    from: usize,
+    /// The identity this position holds while the later positions are drawn.
+    chosen: Option<usize>,
+}
+
+impl<'t> TiePosition<'t> {
+    fn open(
+        tied: &'t [(ScheduledIdentity, Rational)],
+        drawn: &[bool],
+        probability: Rational,
+    ) -> Self {
+        let mut operations: Vec<(&str, &Rational, u64)> = Vec::new();
+        for ((identity, weight), _) in tied.iter().zip(drawn).filter(|(_, drawn)| !**drawn) {
+            match operations
+                .iter_mut()
+                .find(|(name, _, _)| *name == identity.operation)
+            {
+                Some((_, _, count)) => *count += 1,
+                None => operations.push((identity.operation.as_str(), weight, 1)),
+            }
+        }
+        // FR-187: the draw weights are fsl-eval's, shared with `weighted_steps`.
+        let effective = fsl_eval::simulation::model::draw_weights(
+            operations.iter().map(|(_, weight, _)| *weight),
+        );
+        let total = effective
+            .iter()
+            .flatten()
+            .fold(zero(), |sum, weight| sum.add(weight));
+        Self {
+            probability,
+            operations: operations
+                .into_iter()
+                .zip(effective)
+                .map(|((name, _, count), weight)| (name, weight, count))
+                .collect(),
+            total,
+            operation: 0,
+            each: None,
+            from: 0,
+            chosen: None,
+        }
+    }
+
+    /// The next identity this position draws and its factor, or `None` once
+    /// every operation's identities were drawn here.
+    ///
+    /// # Errors
+    ///
+    /// The `workload-weights-sum` fault, when an operation's share does not
+    /// divide; raised when that operation's turn comes, as drawing it would.
+    fn next(
+        &mut self,
+        tied: &[(ScheduledIdentity, Rational)],
+        drawn: &[bool],
+    ) -> Step<Option<(usize, Rational)>> {
+        while let Some((name, weight, count)) = self.operations.get(self.operation) {
+            let name: &'t str = name;
+            let each = match (weight, &self.each) {
+                (None, _) => {
+                    self.operation += 1;
+                    continue;
+                }
+                (Some(_), Some(each)) => each.clone(),
+                (Some(weight), None) => {
+                    let each = weight
+                        .div(&self.total)
+                        .and_then(|share| {
+                            share.div(&Rational::from_integer(Integer::from_big(BigInt::from(
+                                *count,
+                            ))))
+                        })
+                        .ok_or_else(|| fault("workload-weights-sum"))?;
+                    self.each = Some(each.clone());
+                    each
+                }
+            };
+            let found = (self.from..tied.len())
+                .find(|&index| !drawn[index] && tied[index].0.operation == name);
+            if let Some(index) = found {
+                self.from = index + 1;
+                return Ok(Some((index, each)));
+            }
+            self.operation += 1;
+            self.each = None;
+            self.from = 0;
+        }
+        Ok(None)
+    }
 }
 
 /// The digital states reached by successive unit delays from a state: index
@@ -5838,3 +6131,8 @@ impl<'c> Builder<'_, '_, 'c> {
         })
     }
 }
+
+#[cfg(test)]
+mod ordering_tests;
+#[cfg(test)]
+mod window_shape_tests;
