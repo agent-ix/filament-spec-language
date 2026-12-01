@@ -2229,7 +2229,7 @@ fn take_worker_test_stop_merge() -> Option<usize> {
     WORKER_TEST_STOP_MERGE.with(Cell::take)
 }
 
-fn parallel_map<State, Output>(
+pub(super) fn parallel_map<State, Output>(
     states: Vec<State>,
     workers: usize,
     expand: impl Fn(&State) -> Output + Sync,
@@ -5008,6 +5008,28 @@ mod worker_determinism_tests {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
         ));
         assert_eq!(worker_hook.peak_workers.load(Ordering::Relaxed), 2);
+    }
+
+    /// FR-167-AC-8: a four-worker successor canonicalization batch occupies
+    /// four workers, and its result slots retain input order.
+    #[trace("FR-167-AC-8")]
+    #[test]
+    fn ordered_parallel_map_uses_each_requested_worker() {
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let results = parallel_map((0..4).collect(), 4, {
+            let active = Arc::clone(&active);
+            let peak = Arc::clone(&peak);
+            move |value| {
+                let now = active.fetch_add(1, Ordering::Relaxed) + 1;
+                peak.fetch_max(now, Ordering::Relaxed);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                active.fetch_sub(1, Ordering::Relaxed);
+                value * 2
+            }
+        });
+        assert_eq!(results, vec![0, 2, 4, 6]);
+        assert_eq!(peak.load(Ordering::Relaxed), 4);
     }
 
     /// The bounded setTo domain contributes its first extra candidates when

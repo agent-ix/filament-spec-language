@@ -568,7 +568,10 @@ impl<'p> CompositionView<'p> {
     ) -> Result<CheckedNodeId, CompositionViewRefusal> {
         work.node(target)?;
         // resolve_node_held copies dependency operand package strings, while
-        // local index/structural operands retain shared handles.
+        // local index/structural operands retain shared handles. It keeps a
+        // dependency position, which the contract model's `resolve_held_id`
+        // refuses, so this reader stays until that resolver can keep one
+        // (QSL-3921).
         for segment in &target.path {
             if let CheckedNodePathSegment::Operand(slot) = segment {
                 let operand = usize::try_from(*slot)

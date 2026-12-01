@@ -544,6 +544,15 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 },
             },
         ),
+        RunCause::SpineInputLocus { failure, locus } => (
+            types::Stage::Spine(failure.refusal.stage()),
+            types::Details::SpineInputLocus {
+                source: &failure.source,
+                path: &failure.path,
+                span: failure.span,
+                locus,
+            },
+        ),
         RunCause::UnknownRequirementClaim { claim } => (
             types::Stage::SpineRun("call"),
             types::Details::Claim { claim },
@@ -592,7 +601,9 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
             RunCause::AnalyzePackage { cause, .. } => cause.as_deref(),
             RunCause::AnalyzeEmission(cause) => cause.cause(),
-            RunCause::Spine(failure) => failure.refusal.cause(),
+            RunCause::Spine(failure) | RunCause::SpineInputLocus { failure, .. } => {
+                failure.refusal.cause()
+            }
             RunCause::Replay(failure) => {
                 if replay_unknown_edition_details(&failure.refusal).is_some() {
                     Some("unsupported-selection")

@@ -15,7 +15,7 @@ under each limit and an undecided expansion, the deadlock-freedom item on
 the same exploration, the reduction pre-check, the manifests, and
 determinism.
 
-Scope: FR-167-AC-1 to FR-167-AC-7.
+Scope: FR-167-AC-1 to FR-167-AC-8.
 
 ## Test Procedure
 
@@ -44,6 +44,10 @@ state; a subject with an unbounded population root.
 7. Over §7.1's subject with universe `{a}`, explore FR-167-AC-7's
    constraint `Low` from `va = 0` and from `va = 1`; request `Absent`,
    `Bounded` and `Advance` as the constraint.
+8. Over §7.1's subject with four independent objects and one initial state,
+   run `workers` 1, 2, 4 and 64; repeat with `max_states` 3; also run with
+   `workers` 0. The four-worker run has four successors to canonicalise at
+   its first frontier state.
 
 Tag the tests `#[trace("TC-592", "FR-167-AC-n")]`.
 
@@ -72,3 +76,8 @@ Tag the tests `#[trace("TC-592", "FR-167-AC-n")]`.
 - Step 7: 2 nodes and 1 edge, then 1 node and none; `va = 1` open
   `ConstraintBoundary`; `NoDecision`, end `Completed`; each name refused
   before expansion.
+- Step 8: byte-equal graph and item results for `workers` 1, 2, 4 and 64;
+  the four-worker expansion uses four workers. With `max_states` 3, all
+  worker counts stop at three nodes and two edges, with nodes 0, 1 and 2 open
+  `NotExpanded` and `limit` `MaxStates` 3. `workers` 0 is refused before
+  reading a predicate or successor.

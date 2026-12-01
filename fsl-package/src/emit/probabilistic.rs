@@ -16,8 +16,9 @@ use filament_contract_model::{
     CheckedLiteralValue, CheckedNodeId, CheckedNodeOwner, CheckedOccurrence, CheckedOccurrenceRole,
     CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRegion, CheckedTerm, LiteralKind,
 };
+use fsl_semantics::check::BuiltinScalar;
 
-use filament_exact::{NodeKey, PathSegment, Rational, UnitId, Value};
+use filament_exact::{NodeKey, Rational, UnitId, Value};
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_semantics::check::wire_id::StructuralIds;
 use fsl_semantics::check::{
@@ -160,18 +161,12 @@ fn scalar_type(
     graph: &CheckedGraph,
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
-    form: &str,
+    scalar: BuiltinScalar,
     region: &CheckedSourceRegion,
 ) -> Result<CheckedNodeId, EmitRefusal> {
-    let key = NodeKey::new(
-        graph.package_name(),
-        vec![
-            PathSegment::Text("scalar_type".into()),
-            PathSegment::Text(form.into()),
-        ],
-        0,
-    )
-    .map_err(encoding)?;
+    let form = scalar.form();
+    let key = fsl_semantics::check::builtin_scalar_type_key(graph.package_name(), scalar)
+        .map_err(encoding)?;
     let id = node_id(ids, key);
     push_scalar_type(nodes, source_map, &id, form, region);
     Ok(id)
@@ -247,17 +242,38 @@ fn random_parameter_node(
     let key = random
         .node_key(graph.package_name())
         .ok_or_else(unwritable)?;
-    let text = scalar_type(ids, graph, nodes, source_map, "text", &region)?;
-    let rational = scalar_type(ids, graph, nodes, source_map, "rational", &region)?;
+    let text = scalar_type(ids, graph, nodes, source_map, BuiltinScalar::Text, &region)?;
+    let rational = scalar_type(
+        ids,
+        graph,
+        nodes,
+        source_map,
+        BuiltinScalar::Rational,
+        &region,
+    )?;
     let mut rows = Vec::with_capacity(random.support().len());
     for support in random.support() {
         let value = match support.value.0.clone() {
             Value::Boolean(value) => {
-                let type_id = scalar_type(ids, graph, nodes, source_map, "boolean", &region)?;
+                let type_id = scalar_type(
+                    ids,
+                    graph,
+                    nodes,
+                    source_map,
+                    BuiltinScalar::Boolean,
+                    &region,
+                )?;
                 literal(&type_id, LiteralKind::Boolean, &value)?
             }
             Value::Integer(value) => {
-                let type_id = scalar_type(ids, graph, nodes, source_map, "integer", &region)?;
+                let type_id = scalar_type(
+                    ids,
+                    graph,
+                    nodes,
+                    source_map,
+                    BuiltinScalar::Integer,
+                    &region,
+                )?;
                 literal(&type_id, LiteralKind::Integer, &value.to_string())?
             }
             Value::Rational(value) => literal(&rational, LiteralKind::Rational, &spelling(&value))?,
@@ -316,8 +332,15 @@ fn workload_node(
         )
     };
     let region = region_of(graph, &location)?;
-    let text = scalar_type(ids, graph, nodes, source_map, "text", &region)?;
-    let rational = scalar_type(ids, graph, nodes, source_map, "rational", &region)?;
+    let text = scalar_type(ids, graph, nodes, source_map, BuiltinScalar::Text, &region)?;
+    let rational = scalar_type(
+        ids,
+        graph,
+        nodes,
+        source_map,
+        BuiltinScalar::Rational,
+        &region,
+    )?;
     let model_key = workload
         .model_node_key(graph.package_name())
         .ok_or_else(unwritable)?;
@@ -473,8 +496,15 @@ fn delay_node(
                 .flatten()
         })
         .ok_or_else(unwritable)?;
-    let text = scalar_type(ids, graph, nodes, source_map, "text", &region)?;
-    let rational = scalar_type(ids, graph, nodes, source_map, "rational", &region)?;
+    let text = scalar_type(ids, graph, nodes, source_map, BuiltinScalar::Text, &region)?;
+    let rational = scalar_type(
+        ids,
+        graph,
+        nodes,
+        source_map,
+        BuiltinScalar::Rational,
+        &region,
+    )?;
     let time = |value: &Rational| literal(&unit, LiteralKind::Quantity, &spelling(value));
     let (family, parameters) = match delay.distribution() {
         DelayDistribution::Uniform => ("uniform", claim_aggregate(Vec::new())),
@@ -577,7 +607,7 @@ fn reward_node(
     if !typed {
         return Err(unwritable());
     }
-    let text = scalar_type(ids, graph, nodes, source_map, "text", &region)?;
+    let text = scalar_type(ids, graph, nodes, source_map, BuiltinScalar::Text, &region)?;
     let body = claim_aggregate(vec![
         claim_binding("declaring", reference(declaring)),
         claim_binding("operation", text_literal(&text, operation.name())?),
@@ -758,7 +788,7 @@ pub(super) fn write_claim_bodies(
             None => {}
         }
         let region = region_of(graph, &claim.declaration_location())?;
-        let text = scalar_type(ids, graph, nodes, source_map, "text", &region)?;
+        let text = scalar_type(ids, graph, nodes, source_map, BuiltinScalar::Text, &region)?;
         // Each node the claim reads is emitted before it.
         let emitted = |key: &NodeKey| {
             let id = node_id(ids, key);
@@ -839,6 +869,7 @@ pub(super) fn write_claim_bodies(
 mod stack_safety {
     use super::*;
     use crate::term_scan::deep::{dismantle, on_small_stack, DEPTH};
+    use filament_exact::PathSegment;
 
     fn key(ordinal: u64) -> NodeKey {
         NodeKey::new("pkg", vec![PathSegment::Text("k".to_owned())], ordinal).expect("a node key")

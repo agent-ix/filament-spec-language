@@ -1432,3 +1432,34 @@ fn an_unwritten_clock_is_the_default_role() {
         assert_eq!(clause.horizon(), written.horizon(), "{profile}");
     }
 }
+
+/// A clock binding is `["clock-binding", form, clock]` and, for a timed
+/// binding, its unit, at ordinal 0: the producer's own output against a
+/// hand-written key.
+#[test]
+fn a_clock_binding_is_tag_form_clock_and_unit() {
+    let text = |value: &str| filament_exact::PathSegment::Text(value.to_owned());
+    assert_eq!(
+        clock_binding("p", "c", "model-time", Some("ms")).unwrap(),
+        NodeKey::new(
+            "p",
+            vec![
+                text("clock-binding"),
+                text("model-time"),
+                text("c"),
+                text("ms")
+            ],
+            0
+        )
+        .unwrap()
+    );
+    assert_eq!(
+        clock_binding("p", "c", "model-steps", None).unwrap(),
+        NodeKey::new(
+            "p",
+            vec![text("clock-binding"), text("model-steps"), text("c")],
+            0
+        )
+        .unwrap()
+    );
+}

@@ -117,6 +117,7 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
     let sources = [source];
     check_sources(
         &compile,
+        None,
         &mut intake,
         &sources,
         false,
