@@ -588,6 +588,47 @@ fn on_each_delay_ratio_remains_admitted_and_requires_the_general_route() {
     }
 }
 
+#[trace("FR-204-AC-45")]
+#[test]
+fn a_named_workload_free_delay_race_outside_the_stage_requires_the_general_route() {
+    let extra = "pre Skip using v on M::Call::skip { self.phase = 0 and self.x > 1 ms }\n\
+        workload W on M { weight Call::up = 1; weight Call::down = 1; weight Call::skip = 1; }";
+    let world = two_phase(
+        &["x"],
+        &[("skip", &[])],
+        extra,
+        "probabilistic Race using inf on M over (c: M::Call) under W on origin \
+        { long_run_fraction holds(c.phase = 0) weighted by delay >= rational(1, 2) }\n",
+    );
+    incomplete(&settle(&world, "Race"));
+}
+
+#[trace("FSpec-FR-411-AC-12")]
+#[test]
+fn an_undefined_on_each_reset_ratio_predicate_replays_before_the_general_route() {
+    let world = timed_world::world_with_mode(
+        &timed_world::document(&["x"], &[]),
+        PROFILES,
+        &format!(
+            "{}\n function q using v(x: Integer): Integer pure {{ 6 mod x }}\n\
+         probabilistic Undefined using inf on M over (c: M::Call) under every scheduler \
+         on each (p: M::Call) when (true) \
+         {{ long_run_fraction holds(q(c.phase) = 0) weighted by delay <= rational(3, 4) }}",
+            timed_world::DENSE
+        ),
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    let record = settle(&world, "Undefined");
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Refuted)
+        ),
+        "{:?}",
+        record.settlement
+    );
+}
+
 #[trace("FR-204-AC-46", "FR-920-AC-9")]
 #[test]
 fn a_partly_reachable_on_each_guard_cannot_reuse_an_origin_certificate() {
