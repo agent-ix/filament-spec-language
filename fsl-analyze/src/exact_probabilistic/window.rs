@@ -256,11 +256,11 @@ impl WindowMeasure {
 
     /// A discrete step with reward `reward` to a post-state reading `post`,
     /// taken at the current window clock.
+    #[implements("FSpec-FR-421-AC-15")]
     pub(crate) fn step(&self, state: &mut WindowState, reward: &Rational, post: Reading) {
         if state.is_decided() {
             return;
         }
-        let current_in_window = state.in_window();
         if state.positions {
             state.clock = state
                 .clock
@@ -311,7 +311,10 @@ impl WindowMeasure {
                     total,
                 },
             ) => {
-                if current_in_window && *weight == FractionWeight::Reward {
+                // The most recent in-window position remains in `here` while
+                // a delay crosses the horizon. Its leaving step still weighs
+                // that position, even though the delayed clock is now past H.
+                if *weight == FractionWeight::Reward {
                     *total = total.add(reward);
                     if *here {
                         *weighted = weighted.add(reward);
