@@ -207,6 +207,7 @@ impl<'p> AdmittedUseRows<'p> {
 
 /// Select one exact root from the provider's already admitted typed sidecar.
 /// Every row inspection belongs to the invocation's original allowance.
+#[implements("FR-531-AC-65", "FR-531-AC-69")]
 pub(crate) fn admitted_use_rows<'p>(
     package: &'p CheckedPackageV2,
     root: &filament_contract_model::CheckedUseLocationRoot,
@@ -240,6 +241,7 @@ pub(crate) fn admitted_use_rows<'p>(
 
 /// Copy only the selected row's admitted source facts, sharing the existing
 /// structural-key owner across every visit in a projection.
+#[implements("FR-531-AC-66", "FR-531-AC-69")]
 pub(crate) fn source_from_use_row(
     package: &CheckedPackageV2,
     row: &filament_contract_model::CheckedUseSemanticLocation,
@@ -265,7 +267,7 @@ pub(crate) fn source_from_use_row(
 
 /// Resolve one explicit visit without repeating provider admission or entering
 /// an opaque cursor setup whose failed paid prefix cannot be retained.
-#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67")]
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
 pub(crate) fn use_source(
     package: &CheckedPackageV2,
     coordinate: UseSourceCoordinate<'_>,
@@ -300,6 +302,7 @@ pub(crate) struct UsePathState {
 }
 
 impl UsePathState {
+    #[implements("FR-531-AC-66", "FR-531-AC-69")]
     pub(crate) fn new(root: filament_semantic_value::location::ExpressionLocation) -> Self {
         Self {
             current: root,
@@ -326,6 +329,7 @@ impl UsePathState {
         }
     }
 
+    #[implements("FR-531-AC-66", "FR-531-AC-69")]
     pub(crate) fn advance(
         &mut self,
         delta: &filament_contract_model::CheckedUseLocation,

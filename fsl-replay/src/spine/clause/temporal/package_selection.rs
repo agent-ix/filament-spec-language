@@ -101,6 +101,7 @@ fn report(disposition: ClauseDisposition, usage: ClauseRunUsage) -> ClauseRunRep
 /// snapshot of the trace (FR-106 check 7). Read from the projected conditions;
 /// one that does not project is read as naming none, and the evaluation
 /// reports its failure.
+#[implements("FR-531-AC-65", "FR-531-AC-69")]
 fn named_populations(
     context: &super::package_window::Context<'_, '_>,
     clause: &CheckedTemporalClause,
@@ -664,7 +665,7 @@ fn decisive_fault(invariant: &'static str) -> Box<ClauseDisposition> {
 /// the actual short-circuit decisions through its admitted expression.
 #[allow(clippy::too_many_arguments)]
 #[deny(clippy::wildcard_enum_match_arm)]
-#[implements("FR-063-AC-7")]
+#[implements("FR-063-AC-7", "FR-531-AC-65", "FR-531-AC-69")]
 pub(super) fn decisive_over(
     context: &super::package_window::Context<'_, '_>,
     atom: DecisiveAtom,

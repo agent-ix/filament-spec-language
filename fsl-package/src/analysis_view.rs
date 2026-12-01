@@ -154,6 +154,7 @@ pub trait AnalysisView: sealed::Sealed {
     /// Bounded independent path reconstruction is unavailable in the nominated
     /// provider cohort. Refuse before provider entry so no uncertain paid prefix
     /// can escape or be reused; exact admitted-row source lookup remains usable.
+    #[implements("FR-531-AC-69")]
     fn use_location_cursor<'p>(
         &'p self,
         _root: &filament_contract_model::CheckedUseLocationRoot,

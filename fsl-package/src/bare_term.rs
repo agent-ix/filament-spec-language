@@ -584,6 +584,7 @@ impl<'p> BarePackage<'p> {
     }
 
     /// Project this actual claim's condition at its raw formula use position.
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     pub fn project_holds_for_use(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -599,6 +600,7 @@ impl<'p> BarePackage<'p> {
     }
 
     /// Project the guard of one actual claim, preserving absent guards.
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     pub fn project_guard_for_use(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -608,6 +610,7 @@ impl<'p> BarePackage<'p> {
     }
 
     /// Project the source-order capture of one actual claim.
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     pub fn project_capture_for_use(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -622,6 +625,7 @@ impl<'p> BarePackage<'p> {
             })
     }
 
+    #[implements("FR-531-AC-65", "FR-531-AC-69")]
     fn temporal_use_root(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -658,6 +662,7 @@ impl<'p> BarePackage<'p> {
         })
     }
 
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn project_clause_term_for_use(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -705,6 +710,7 @@ impl<'p> BarePackage<'p> {
     }
 
     #[ix_trace_rs::string_edge]
+    #[implements("FR-531-AC-65")]
     fn project_clause_term_inner(
         &self,
         clause: &NodeKey,
@@ -1534,6 +1540,7 @@ impl<'p> BarePackage<'p> {
     /// # Errors
     /// Rejects foreign/copied naming rows, preserves unsupported clause facts,
     /// and retains the original first unpaid native charge without a new meter.
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     pub fn temporal_clause_forms_with_budget(
         &self,
         rows: &[&filament_contract_model::TemporalClauseName],
@@ -1542,6 +1549,7 @@ impl<'p> BarePackage<'p> {
         self.temporal_clause_forms_for_use(rows, budget, true)
     }
 
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn temporal_clause_forms_for_use(
         &self,
         rows: &[&filament_contract_model::TemporalClauseName],
@@ -1617,6 +1625,7 @@ impl<'p> BarePackage<'p> {
     }
 
     /// Read a clause form using the original caller allowance and exact claim.
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     pub fn temporal_clause_form_for_use(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -1626,6 +1635,7 @@ impl<'p> BarePackage<'p> {
     }
 
     /// Read intervals and exact atom spans of one actual claim.
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     pub fn temporal_clause_run_form_for_use(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -1634,6 +1644,7 @@ impl<'p> BarePackage<'p> {
         self.temporal_form_for_use(claim, budget, true)
     }
 
+    #[implements("FR-531-AC-65", "FR-531-AC-69")]
     fn temporal_form_for_use(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,

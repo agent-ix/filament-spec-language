@@ -179,6 +179,7 @@ impl<'a, 'p> Context<'a, 'p> {
         )
     }
 
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     pub(super) fn use_failure_at_slot(
         &self,
         reason: UseSourceRefusal,
@@ -195,6 +196,7 @@ impl<'a, 'p> Context<'a, 'p> {
         failure
     }
 
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     fn project_at_slot(
         &self,
         slot: &filament_contract_model::CheckedUseLocationSlot,
@@ -240,6 +242,7 @@ impl<'a, 'p> Context<'a, 'p> {
 
     /// Resolve only the caller's actual slot. A callee body location is read
     /// through that projection's existing body owner and is never replaced.
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     pub(super) fn refused_at_slot(
         &self,
         evaluation: filament_eval::Evaluation,
@@ -356,6 +359,7 @@ impl<'a, 'p> Context<'a, 'p> {
         Ok(super::RenderedClauseAtom { name, region })
     }
 
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     pub(super) fn project_holds(
         &self,
         position: usize,
@@ -385,6 +389,7 @@ impl<'a, 'p> Context<'a, 'p> {
             })
     }
 
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     pub(super) fn project_guard(
         &self,
     ) -> Result<Option<fsl_package::BareClauseTerm>, PackageSelectionNotRead> {
@@ -439,6 +444,7 @@ impl<'a, 'p> Context<'a, 'p> {
             .collect())
     }
 
+    #[implements("FR-531-AC-66", "FR-531-AC-69")]
     pub fn refused(
         &self,
         evaluation: filament_eval::Evaluation,
@@ -495,6 +501,7 @@ impl<'a, 'p> Context<'a, 'p> {
         }
     }
 
+    #[implements("FR-531-AC-65", "FR-531-AC-69")]
     pub(super) fn evaluate(
         &self,
         positions: PackagePositions<'_>,

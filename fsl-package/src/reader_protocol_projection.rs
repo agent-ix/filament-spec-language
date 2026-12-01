@@ -56,6 +56,7 @@ pub struct ReaderProtocolProjection {
 impl ReaderProtocolProjection {
     /// Pair original consuming applications in wire visit order. Function
     /// bodies keep the locations selected by their own admitted body owner.
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     pub(crate) fn pair_use(
         &mut self,
         package: &CheckedPackageV2,
@@ -2068,6 +2069,7 @@ impl<'wire> BareWalker<'wire> {
 
     /// Project a byte-owned expression without manufacturing a native source
     /// declaration index. Its exact use rows supply locations separately.
+    #[implements("FR-531-AC-65", "FR-531-AC-66")]
     pub(crate) fn project_term_at_unlocated(
         &self,
         root: &NodeKey,
@@ -3902,7 +3904,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
 
     /// `record.project`: a field of a record value, or an attribute of a
     /// model object read through `model.deref` (FR-107's charged read).
-    #[implements("FR-531-AC-64")]
+    #[implements("FR-531-AC-64", "FR-531-AC-65")]
     fn projection(
         &mut self,
         id: &CheckedNodeId,
