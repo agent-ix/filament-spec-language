@@ -76,16 +76,43 @@ fn with_case_routes(
     inspect: impl FnOnce(
         &fsl_eval::model_subject::ProtocolSubject<'_>,
         &fsl_eval::model_subject::ProtocolSubject<'_>,
+        &[fsl_package::TemporalClockSelection],
     ),
 ) {
     let source = case.subject(protocol);
-    let emission = fsl_package::emit_checked(&case.checked, EmitLimits::fixture())
-        .expect("the checked protocol emits");
-    let admitted = crate::protocol_projection::admitted(
+    let graph = case.checked.graph();
+    let clocks = graph
+        .protocols()
+        .iter()
+        .flat_map(|protocol| &protocol.obligations.compensations)
+        .map(|template| {
+            fsl_package::TemporalClockSelection::new(
+                graph.source().clone(),
+                template.span,
+                fsl_package::ClockConfiguration::Timed { unit: "s".into() },
+            )
+        })
+        .collect::<Vec<_>>();
+    let emission = fsl_package::emit_checked_with_temporal_selections(
         &case.checked,
-        crate::fill::PACKAGE,
-        &crate::fill::document(),
-    );
+        &clocks,
+        EmitLimits::fixture(),
+    )
+    .expect("the checked protocol emits");
+    let mut evidence = emission.evidence().clone();
+    for (identity, document) in source.model.simulation.packages {
+        evidence
+            .insert_domain_package_document(identity.clone(), document.clone())
+            .expect("domain evidence");
+    }
+    let admitted = match filament_contract_model::read_checked_package(
+        emission.package().bytes(),
+        filament_contract_model::CheckedPackageReadLimits::bounded(),
+        &evidence,
+    ) {
+        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
+        other => panic!("the actual emitted package admits: {other:?}"),
+    };
     let identities = emission
         .identity_rows(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
         .expect("identity rows");
@@ -118,7 +145,23 @@ fn with_case_routes(
     )
     .expect("package memory");
     assert!(package.model.simulation.source_package().is_none());
-    inspect(&source, &package);
+    inspect(&source, &package, &clocks);
+}
+
+fn copied_subject<'a>(
+    route: &fsl_eval::model_subject::ProtocolSubject<'a>,
+) -> fsl_eval::model_subject::ProtocolSubject<'a> {
+    fsl_eval::model_subject::ProtocolSubject {
+        model: fsl_eval::model_subject::ModelSubject {
+            simulation: route.model.simulation.clone(),
+            proof_bounds: route.model.proof_bounds.clone(),
+        },
+        protocol: route.protocol.clone(),
+        over: route.over.clone(),
+        roles: route.roles.clone(),
+        capacities: route.capacities.clone(),
+        memory: route.memory.clone(),
+    }
 }
 
 fn with_graphs(
@@ -132,7 +175,7 @@ fn with_graphs(
     ),
 ) {
     let case = crate::protocol_system::Case::new(body, &[0]);
-    with_case_routes(&case, protocol, |source, package| {
+    with_case_routes(&case, protocol, |source, package, _| {
         let source_system = ProtocolSystem::new(
             ModelSystem::new(source.model.simulation.clone()).expect("source model"),
             &source,
@@ -249,15 +292,12 @@ fn effects_events_commits_and_fences_execute_across_loop_iterations() {
     );
 }
 
-#[test]
-#[trace("TC-3215", "FR-1048-AC-3")]
-fn compensation_with_two_attempts_executes_from_the_handoff() {
-    let ws = Workspace::new("protocol-forms-compensation");
-    let body = crate::protocol_compensation::pay("true").replace("attempts 1 of", "attempts 2 of");
-    let path = request(&ws, &body, "Pay", &["w"]);
+fn compensation_request(ws: &Workspace, body: &str) -> std::path::PathBuf {
+    let path = request(ws, body, "Pay", &["w"]);
     let unit = crate::fill::unit_text_with(
-        "profile t0 = \"filament.temporal.event-position.false-extension/v1\";\n",
-        &body,
+        "profile t0 = \"filament.temporal.event-position.false-extension/v1\";\n\
+         profile ti = \"filament.temporal.infinite-trace/v1\";\n",
+        body,
     );
     ws.write("program.fsl", unit.as_bytes());
     let mut document: Value =
@@ -266,7 +306,127 @@ fn compensation_with_two_attempts_executes_from_the_handoff() {
         "kind": "event_position", "sequence_authority": "compensation-events"
     }});
     ws.write("analyze.json", document.to_string().as_bytes());
+    path
+}
+
+#[test]
+#[trace("TC-3215", "FR-1048-AC-3")]
+fn compensation_with_two_attempts_executes_from_the_handoff() {
+    let ws = Workspace::new("protocol-forms-compensation");
+    let body = crate::protocol_compensation::pay("true").replace("attempts 1 of", "attempts 2 of");
+    let path = compensation_request(&ws, &body);
     assert_parity(&ws, &path, "proved");
+}
+
+#[test]
+#[trace("TC-3215", "FR-1048-AC-3", "FR-1048-AC-4")]
+fn nested_loop_proofs_keep_source_ordinals_after_templates_and_reverse_authored_branches() {
+    let repeat = |name| {
+        format!(
+            "repeat {name} by w visible () invariant {{ true }} variant {{ 1 }}
+        while {{ false }} sequence Body{name} {{ check OK{name} using v {{ true }}; }}"
+        )
+    };
+    let extra = format!(
+        "parallel Extra {{
+        branch z sequence Z {{ choice Route by w visible () {{
+            case z when {{ true }} sequence Zed {{ {} }}
+            case a when {{ false }} sequence Alpha {{ check Unused using v {{ true }}; }}
+        }} }}
+        branch a sequence A {{ {} }}
+    }} join all [z, a];",
+        repeat("First"),
+        repeat("Second")
+    );
+    let run = crate::protocol_compensation::pay_run(&extra)
+        .replace("contracts [IncPre, IncPost]", "contracts []");
+    let template =
+        crate::protocol_compensation::refund("Main::Paid", "touch", 2, "false", "never", "true");
+    let body = crate::fill::protocol("Pay", &template, &run, "true")
+        + "\ntemporal Safe using ti over (k: M::Cell) clock \"model-steps\" on origin { always holds(true) }\n";
+    let checked = crate::fill::package_with(
+        "profile ti = \"filament.temporal.infinite-trace/v1\";\n",
+        &body,
+    );
+    let protocol = checked.graph().protocol("Pay").expect("Pay");
+    let repeats = ["First", "Second"].map(|name| {
+        protocol
+            .controls
+            .controls
+            .iter()
+            .find(|control| control.name == name)
+            .expect("authored repeat")
+    });
+    assert!(repeats[0].node.0 < repeats[1].node.0);
+    let expected = repeats
+        .iter()
+        .flat_map(|repeat| {
+            [
+                (
+                    u64::try_from(repeat.node.0).expect("ordinal"),
+                    "loop-invariant",
+                ),
+                (
+                    u64::try_from(repeat.node.0).expect("ordinal"),
+                    "loop-termination",
+                ),
+            ]
+        })
+        .collect::<Vec<_>>();
+    for defaults in [false, true] {
+        let ws = Workspace::new(&format!("package-nested-proof-ordinals-{defaults}"));
+        let path = compensation_request(&ws, &body);
+        let mut document: Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("JSON");
+        if defaults {
+            document["request"]
+                .as_object_mut()
+                .expect("request")
+                .remove("items");
+        } else {
+            document["request"]["items"] = Value::Array(
+                repeats
+                    .iter()
+                    .flat_map(|repeat| {
+                        ["loop-invariant", "loop-termination"].map(|kind| {
+                            json!({
+                                "claim": format!("Pay::{}", repeat.path.join("::")),
+                                "temporal": {"item_kind": kind}
+                            })
+                        })
+                    })
+                    .collect(),
+            );
+        }
+        ws.write("analyze.json", document.to_string().as_bytes());
+        let source = analyze(&path);
+        let result = source.document();
+        let actual = result["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .filter(|item| {
+                item["request"]["temporal"]["item_kind"]
+                    .as_str()
+                    .is_some_and(|kind| kind.starts_with("loop-"))
+            })
+            .map(|item| {
+                assert_eq!(label(item), "proved", "{item}");
+                (
+                    item["request"]["claim"]["occurrence"]["ordinal"]
+                        .as_u64()
+                        .expect("ordinal"),
+                    item["request"]["temporal"]["item_kind"]
+                        .as_str()
+                        .expect("kind"),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected, "{result}");
+        let package = package_without_sources(&ws, &path);
+        assert_eq!(package.exit, source.exit, "{}", package.document());
+        assert_eq!(package.document()["items"], result["items"]);
+    }
 }
 
 #[test]
@@ -376,6 +536,128 @@ fn compensation_graphs_preserve_attempt_facts_and_all_instance_summaries() {
         closed_without_fact,
         "an untriggered registration closes without an aggregate fact"
     );
+}
+
+#[test]
+#[trace("TC-3215", "FR-1048-AC-3")]
+fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
+    use filament_exact::Cancel;
+    use filament_semantic_value::catalog::InternalFault;
+    use fsl_analyze::model_check::{check_protocol, ProtocolCheckRequest};
+    use fsl_foundation::{BackendId, RequestIndex};
+    use fsl_replay::{
+        settle_protocol_check, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
+        ProtocolCertificateRequest, ReplayRefusal, ResultLabel,
+    };
+
+    let body = crate::protocol_compensation::pay("true")
+        .replace("attempts 1 of", "attempts 2 of")
+        .replace(
+            "finish Done as (d: Boolean) { d }",
+            "finish Done as (d: Boolean) { false }",
+        )
+        + &crate::fill::protocol("Safe", "", "sequence Main { }", "true");
+    let case = crate::protocol_system::Case::new(&body, &[0]);
+    with_case_routes(&case, "Pay", |source, package, clocks| {
+        let mut expected = None;
+        for route in [source, package] {
+            let cancel = Cancel::new();
+            let limits = ModelCheckLimits::default();
+            let check = |subject: fsl_eval::model_subject::ProtocolSubject<'_>| {
+                let temporal_clock_selections =
+                    if subject.model.simulation.source_package().is_some() {
+                        clocks
+                    } else {
+                        &[]
+                    };
+                check_protocol(
+                    ProtocolCheckRequest {
+                        workers: 1,
+                        temporal_clock_selections,
+                        subject,
+                        item: ModelCheckItem::DeadlockFreedom,
+                        max_depth: None,
+                        max_store_buffer: None,
+                        max_messages: None,
+                        max_live_instances: None,
+                        limits,
+                        ignore_memory_constraints: false,
+                    },
+                    &cancel,
+                )
+                .expect("the admitted item executes")
+            };
+            let outcome = check(copied_subject(route));
+            let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
+                panic!("the false finish produces a real compensation witness: {outcome:?}");
+            };
+            assert!(counterexample
+                .prefix
+                .iter()
+                .any(|step| step.transition.business_effect().is_some()));
+            let certificate = |subject: fsl_eval::model_subject::ProtocolSubject<'_>| {
+                ProtocolCertificateRequest {
+                    temporal_clock_selections: if subject
+                        .model
+                        .simulation
+                        .source_package()
+                        .is_some()
+                    {
+                        clocks
+                    } else {
+                        &[]
+                    },
+                    subject,
+                    item: ModelCheckItem::DeadlockFreedom,
+                    max_store_buffer: None,
+                    max_messages: None,
+                    max_live_instances: None,
+                }
+            };
+            let failed = settle_protocol_check(
+                &outcome,
+                &limits,
+                &certificate(copied_subject(route)),
+                &cancel,
+                |_| {
+                    Err(ReplayRefusal::Fault(InternalFault::new(
+                        "test",
+                        "compensation-replay-port",
+                    )))
+                },
+            );
+            assert_eq!(failed.label, ResultLabel::Failed);
+
+            let mut sibling = copied_subject(route);
+            sibling.protocol = "Safe".to_owned();
+            let safe = check(copied_subject(&sibling));
+            assert!(matches!(safe, ModelCheckOutcome::Holds { .. }));
+            let normal =
+                settle_protocol_check(&safe, &limits, &certificate(sibling), &cancel, |_| {
+                    panic!("the proved sibling does not replay a counterexample")
+                });
+            assert_eq!(normal.label, ResultLabel::Proved);
+            let backend = BackendId::new(fsl_analyze::model_check::manifest::BACKEND_ID);
+            let records = [
+                failed
+                    .to_terminal(RequestIndex::new(0), backend.clone())
+                    .expect("failed item"),
+                normal
+                    .to_terminal(RequestIndex::new(1), backend)
+                    .expect("normal sibling"),
+            ];
+            let document = fsl_analyze::analyze::analyze_document(&records, &[])
+                .expect("both items remain in the document");
+            let wire = serde_json::to_value(document).expect("document JSON");
+            assert_eq!(wire["items"][0]["result"], "failed", "{wire}");
+            assert_eq!(wire["items"][1]["result"], "proved", "{wire}");
+            if let Some(expected) = &expected {
+                assert_eq!(&wire, expected);
+            } else {
+                expected = Some(wire);
+            }
+        }
+    });
 }
 
 #[test]
@@ -539,7 +821,7 @@ fn an_undefined_until_predicate_refutes_each_selected_protocol_item_at_its_locus
         .find(|control| control.name == "Retry")
         .expect("Retry")
         .node;
-    with_case_routes(&case, "R", |source, package| {
+    with_case_routes(&case, "R", |source, package, _| {
         for item in [
             ModelCheckItem::DeadlockFreedom,
             ModelCheckItem::LoopInvariant { repeat },
