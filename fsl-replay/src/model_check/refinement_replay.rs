@@ -1052,7 +1052,8 @@ fn replay_abstract_timed_failure(
     positions: &[Position],
     concrete_timed: &TimedSystem<'_, '_>,
 ) -> Result<Option<(RefinementFailure, Vec<ModelState>)>, ReplayRefusal> {
-    let Some(timed_model) = refinement.abstract_timed_model(&systems.abstract_system.input()) else {
+    let Some(timed_model) = refinement.abstract_timed_model(&systems.abstract_system.input())
+    else {
         return Ok(None);
     };
     let timed = TimedSystem::in_package(
@@ -1060,7 +1061,7 @@ fn replay_abstract_timed_failure(
         timed_model.model(),
         timed_model.model_node().package(),
     )
-        .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))?;
+    .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))?;
     let zero = filament_exact::Rational::from_integer(filament_exact::Integer::zero());
     let mut clocks = ClockValuation::new(vec![zero; timed.places().len()]);
     let Some(first) = positions.first() else {
@@ -2210,7 +2211,8 @@ fn timed_loop_segments(
     loop_trail: &[RefinementPosition],
     loop_taken: &[Taken],
 ) -> Result<TimedLoop, ReplayRefusal> {
-    let Some(timed_model) = refinement.abstract_timed_model(&systems.abstract_system.input()) else {
+    let Some(timed_model) = refinement.abstract_timed_model(&systems.abstract_system.input())
+    else {
         return Ok(TimedLoop::Untimed);
     };
     let timed = TimedSystem::in_package(
@@ -2218,7 +2220,7 @@ fn timed_loop_segments(
         timed_model.model(),
         timed_model.model_node().package(),
     )
-        .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))?;
+    .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))?;
     // A terminal stutter waits forever; a loop of steps waits each delay.
     let delays: Vec<Option<filament_exact::Rational>> = if lasso.terminal_stutter {
         vec![None; loop_taken.len()]
