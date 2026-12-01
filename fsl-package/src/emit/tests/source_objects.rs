@@ -785,7 +785,7 @@ fn a_source_object_package_reads_back_only_the_selected_models_rows() {
     source_object_node(&wire(&mixed), "Widget");
     let mixed_wire = wire(&mixed);
     let model_correspondence = nodes(&mixed_wire)
-        .into_iter()
+        .iter()
         .find(|node| node["semantic_form"] == "model_correspondence")
         .expect("the selected model emits a correspondence node");
     assert_eq!(model_correspondence["body"]["term"], "model_correspondence");
