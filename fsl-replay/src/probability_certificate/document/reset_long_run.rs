@@ -1669,7 +1669,7 @@ fn source_graph(
                 clock.presence_bit()
                     || !matches!(
                         clock.path(),
-                        [fsl_semantics::check::lowering::PlaceStep::Field(_)]
+                        [fsl_semantics::source::PlaceStep::Field(_)]
                     )
             }) {
                 return Err(general_route());
