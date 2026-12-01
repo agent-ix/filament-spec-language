@@ -821,6 +821,93 @@ fn observed_reset_membership_excludes_an_unread_fully_reset_clock() {
     }
 }
 
+#[trace("FR-230-AC-73", "FR-204-AC-48", "FR-921-AC-30", "FSpec-FR-725-AC-12")]
+#[test]
+fn unrelated_receiver_paths_do_not_add_observed_carry_dependencies() {
+    let mut package: Value = serde_json::from_slice(&timed_world::timers_document(
+        1,
+        &[
+            ("up", &["phase", "y", "ts"]),
+            ("down", &["phase", "y", "ts"]),
+            ("copy", &["ts"]),
+        ],
+    ))
+    .unwrap();
+    let fields = package["types"][1]["fields"].as_array_mut().unwrap();
+    let mut us = fields
+        .iter()
+        .find(|field| field["name"] == "ts")
+        .unwrap()
+        .clone();
+    us["identity"] = json!(timed_world::ident("Call/us"));
+    us["name"] = json!("us");
+    fields.push(us);
+    fields.push(timed_world::wire_field("y", "ix://filament/native/Clock"));
+    let mut other: Value = serde_json::from_str(
+        &package["types"][1]
+            .to_string()
+            .replace(&timed_world::ident("Call"), &timed_world::ident("Other")),
+    )
+    .unwrap();
+    other["fields"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|field| field["name"] == "ts" || field["name"] == "us");
+    other["operations"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|operation| operation["name"] == "copy");
+    package["types"][1]["operations"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|operation| operation["name"] != "copy");
+    package["types"].as_array_mut().unwrap().push(other);
+    package["populations"][0]["members"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(timed_world::ident("Other")));
+    let claims = format!(
+        "{}{}",
+        claim("Lower", "on origin", ">= rational(1, 2)"),
+        claim("Upper", "on origin", "<= rational(3, 4)")
+    );
+    let body = format!("{}\
+        pre Up using v on M::Call::up {{ self.phase = 0 and self.y > 1 ms and forall(e in self.ts: e.x < 4 ms) }}\n\
+        post Upped using v on M::Call::up {{ self.phase = 1 and self.y = 0 ms and forall(e in self.ts: e.x = 0 ms) }}\n\
+        pre Down using v on M::Call::down {{ self.phase = 1 and self.y >= 1 ms and forall(e in self.ts: e.x < 4 ms) }}\n\
+        post Downed using v on M::Call::down {{ self.phase = 0 and self.y = 0 ms and forall(e in self.ts: e.x = 0 ms) }}\n\
+        pre OtherNever using v on M::Other::copy {{ false }}\n\
+        post OtherCopied using v on M::Other::copy {{ self.ts = pre(self.us) }}\n\
+        time invariant UpTime when {{ self.phase = 0 }} {{ self.y <= 3 ms }}\n\
+        time invariant DownTime when {{ self.phase = 1 }} {{ self.y <= 1 ms }}\n{}", timed_world::DENSE, claims);
+    let timer =
+        json!({"record":{"type":timed_world::ident("Timer"),"fields":{"n":{"integer":"0"}}}});
+    let world = timed_world::world_holding(
+        &serde_json::to_vec(&package).unwrap(),
+        PROFILES,
+        &body,
+        &json!({"ts":{"sequence":[timer.clone()]},"us":{"sequence":[timer]}}),
+    );
+    for (name, value) in [("Lower", ratio(1, 2)), ("Upper", ratio(3, 4))] {
+        let record = settle(&world, name);
+        assert_eq!(proved_value(&record), value, "{record:#?}");
+        let proof = document(&record);
+        assert!(accepted(&world, name, &proof));
+        for key in document_keys(&proof) {
+            let clocks = key[4][1][4].as_array().unwrap();
+            assert_eq!(clocks.len(), 2);
+            let names: Vec<_> = clocks
+                .iter()
+                .map(|clock| clock[0][1].as_str().unwrap())
+                .collect();
+            assert!(
+                names.contains(&"ts.[slot].x") && names.contains(&"y"),
+                "{names:?}"
+            );
+        }
+    }
+}
+
 #[trace("FR-204-AC-48", "FR-921-AC-30", "FSpec-FR-725-AC-10")]
 #[test]
 fn an_observed_surviving_clock_still_requires_the_general_route() {
