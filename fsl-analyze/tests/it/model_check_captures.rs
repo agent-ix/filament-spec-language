@@ -563,13 +563,13 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
 #[test]
 fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
     use fsl_eval::simulation::model::PackageModelInput;
-    use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::check::footprint::{FootprintObject, SymbolicLocation};
+    use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
     for (activation, captures, formula, undefined) in [
         ("on origin", "capture n: Int[0, 3] = c.value; ", "always holds(true)", false),
         ("on each (q: M::Counter) when (true)", "capture n: Int[0, 3] = q.value; ", "always holds(true)", false),
-        ("on each (q: M::Counter) when (true)", "capture first: M::Counter = q; capture second: M::Counter = first; capture n: Int[0, 3] = second.value; ", "always holds(true)", false),
+        ("on each (q: M::Counter) when (true)", "capture first: Reference<M::Counter> = q; capture second: Reference<M::Counter> = first; capture n: Int[0, 3] = second.value; ", "always holds(true)", false),
         ("on each (q: M::Counter) when (true)", "capture z: Boolean = (q(2 - c.value) = 0); ", "always holds(true)", true),
         ("on each (q: M::Counter) when (false)", "capture z: Boolean = (q(2 - c.value) = 0); ", "always holds(true)", false),
         ("on origin", "capture n: Integer = c.value; ", "always holds(c.value >= n)", false),
