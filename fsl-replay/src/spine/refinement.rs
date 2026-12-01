@@ -285,6 +285,23 @@ fn assembly_limit(cause: &AssemblyCause) -> Option<ReachedLimit> {
 
 /// The limit a check cause reached, where it carries one.
 fn check_limit(cause: &CheckCause) -> Option<ReachedLimit> {
+    let mut cause = cause;
+    loop {
+        let next: &CheckCause = match cause {
+            // A type invariant's wrapper classifies as the cause it wraps.
+            CheckCause::TypeInvariant(refusal) => &refusal.cause,
+            CheckCause::Terminal(refusal) => &refusal.cause,
+            CheckCause::Refinement(refusal) => match &refusal.cause {
+                RefinementCause::Check(inner) => inner,
+                _ => return None,
+            },
+            _ => return check_limit_of(cause),
+        };
+        cause = next;
+    }
+}
+
+fn check_limit_of(cause: &CheckCause) -> Option<ReachedLimit> {
     match cause {
         CheckCause::ResourceExhausted(exhausted) => Some(ReachedLimit::of_setting(
             exhausted.kind.setting(),
@@ -301,28 +318,8 @@ fn check_limit(cause: &CheckCause) -> Option<ReachedLimit> {
         CheckCause::EmptyPackage { .. } => None,
         CheckCause::DuplicateClockDeclaration(_) => None,
         CheckCause::AmbiguousClockDeclaration(_) => None,
-        // A type invariant's wrapper classifies as the cause it wraps.
-        CheckCause::TypeInvariant(refusal) => check_limit(&refusal.cause),
-        CheckCause::Terminal(refusal) => check_limit(&refusal.cause),
-        CheckCause::Refinement(refusal) => match &refusal.cause {
-            RefinementCause::Check(cause) => check_limit(cause),
-            RefinementCause::WrongProfile { .. }
-            | RefinementCause::Unresolved { .. }
-            | RefinementCause::Ambiguous { .. }
-            | RefinementCause::MissingRow { .. }
-            | RefinementCause::Conflicting { .. }
-            | RefinementCause::InternalList(_)
-            | RefinementCause::ListEntryConflict { .. }
-            | RefinementCause::Malformed { .. }
-            | RefinementCause::Unsupported { .. }
-            | RefinementCause::UnsupportedRowForm { .. }
-            | RefinementCause::AbstractRelationships { .. }
-            | RefinementCause::ClockRead
-            | RefinementCause::PopulationBound { .. }
-            | RefinementCause::NodeArgumentCount { .. }
-            | RefinementCause::NodeArgumentType { .. }
-            | RefinementCause::CompositeTypeMismatch { .. } => None,
-        },
+        // `check_limit` unwraps these before it calls this.
+        CheckCause::TypeInvariant(_) | CheckCause::Terminal(_) | CheckCause::Refinement(_) => None,
         CheckCause::DispatchLink(link) => link
             .denial
             .as_ref()

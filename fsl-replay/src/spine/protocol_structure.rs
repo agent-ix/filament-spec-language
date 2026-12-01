@@ -103,21 +103,34 @@ impl<'p> Reader<'p> {
         }
     }
 
+    /// The first integer literal, in source order, that `term` holds at any
+    /// depth, read from an explicit stack.
     fn integer(term: &CheckedTerm) -> Option<u64> {
-        match term {
-            CheckedTerm::Literal {
-                value_kind: LiteralKind::Integer,
-                value,
-                ..
-            } => value.as_str()?.parse::<u64>().ok(),
-            CheckedTerm::Aggregate { members, .. } => {
-                members.iter().find_map(|member| match member {
-                    CheckedTerm::Binding { value, .. } => Self::integer(value),
-                    _ => Self::integer(member),
-                })
+        let mut pending = vec![term];
+        while let Some(term) = pending.pop() {
+            match term {
+                CheckedTerm::Literal {
+                    value_kind: LiteralKind::Integer,
+                    value,
+                    ..
+                } => {
+                    if let Some(parsed) = value.as_str().and_then(|text| text.parse::<u64>().ok()) {
+                        return Some(parsed);
+                    }
+                }
+                CheckedTerm::Aggregate { members, .. } => {
+                    for member in members.iter().rev() {
+                        let next: &CheckedTerm = match member {
+                            CheckedTerm::Binding { value, .. } => value,
+                            _ => member,
+                        };
+                        pending.push(next);
+                    }
+                }
+                _ => {}
             }
-            _ => None,
         }
+        None
     }
 
     fn text(term: &CheckedTerm) -> Option<String> {
@@ -168,30 +181,34 @@ impl<'p> Reader<'p> {
         }
     }
 
+    /// The owner of `node`, following an `effect`'s attempt or an `await`'s
+    /// event as a loop. A chain longer than the graph has nodes is a cycle,
+    /// and has no owner.
     fn owner_of(&self, node: &CheckedSemanticNodeV2) -> Option<CheckedNodeId> {
-        let operation = control_operation(node).ok()?;
-        match operation {
-            fsl_package::protocol_view::ControlOperation::Send
-            | fsl_package::protocol_view::ControlOperation::Receive => {
-                let channel = Self::reference_member(node, "channel")?;
-                let endpoints = channel_endpoints(self.node(&channel).ok()?).ok()?;
-                Some(match operation {
-                    fsl_package::protocol_view::ControlOperation::Send => endpoints.sender.clone(),
-                    _ => endpoints.receiver.clone(),
-                })
-            }
-            fsl_package::protocol_view::ControlOperation::Effect => {
-                let attempt = Self::reference_member(node, "of")?;
-                self.owner_of(self.node(&attempt).ok()?)
-            }
-            fsl_package::protocol_view::ControlOperation::Await => {
-                let event = Self::reference_member(node, "event")?;
-                self.owner_of(self.node(&event).ok()?)
-            }
-            _ => Self::reference_member(node, "owner")
-                .or_else(|| Self::reference_member(node, "by"))
-                .or_else(|| Self::reference_member(node, "role")),
+        use fsl_package::protocol_view::ControlOperation as Op;
+        let mut node = node;
+        for _ in 0..=self.package.resolved_graph().nodes.len() {
+            let operation = control_operation(node).ok()?;
+            let next = match operation {
+                Op::Send | Op::Receive => {
+                    let channel = Self::reference_member(node, "channel")?;
+                    let endpoints = channel_endpoints(self.node(&channel).ok()?).ok()?;
+                    return Some(match operation {
+                        Op::Send => endpoints.sender.clone(),
+                        _ => endpoints.receiver.clone(),
+                    });
+                }
+                Op::Effect => Self::reference_member(node, "of")?,
+                Op::Await => Self::reference_member(node, "event")?,
+                _ => {
+                    return Self::reference_member(node, "owner")
+                        .or_else(|| Self::reference_member(node, "by"))
+                        .or_else(|| Self::reference_member(node, "role"))
+                }
+            };
+            node = self.node(&next).ok()?;
         }
+        None
     }
 
     fn record_type(&self, node: &CheckedSemanticNodeV2) -> Option<CheckedNodeId> {
@@ -199,13 +216,43 @@ impl<'p> Reader<'p> {
         Some(self.node(&binder).ok()?.semantic_type.clone())
     }
 
-    #[ix_trace_rs::string_edge]
+    /// Walk the protocol node `id` in pre-order, from an explicit heap stack,
+    /// so a protocol of any depth runs on a small native stack.
     fn walk(
         &mut self,
         id: &CheckedNodeId,
         within: &mut Vec<CheckedNodeId>,
     ) -> Result<(), StructureError> {
-        within.push(id.clone());
+        enum Task {
+            Enter(CheckedNodeId),
+            Leave,
+        }
+        let mut tasks = vec![Task::Enter(id.clone())];
+        while let Some(task) = tasks.pop() {
+            match task {
+                Task::Enter(id) => {
+                    within.push(id.clone());
+                    let children = self.visit(&id, within)?;
+                    tasks.push(Task::Leave);
+                    tasks.extend(children.into_iter().rev().map(Task::Enter));
+                }
+                Task::Leave => {
+                    within.pop();
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Record the events of `id` (already pushed onto `within`) and name its
+    /// children, in the order they are walked.
+    #[ix_trace_rs::string_edge]
+    fn visit(
+        &mut self,
+        id: &CheckedNodeId,
+        within: &mut Vec<CheckedNodeId>,
+    ) -> Result<Vec<CheckedNodeId>, StructureError> {
+        let mut next: Vec<CheckedNodeId> = Vec::new();
         let enter = PortRef {
             node: id.clone(),
             port: Port::Enter,
@@ -217,9 +264,7 @@ impl<'p> Reader<'p> {
         let node = self.node(id)?;
         match control_body(node)? {
             ControlBody::Sequence { children } => {
-                for child in children {
-                    self.walk(child, within)?;
-                }
+                next = children.iter().map(|child| (*child).clone()).collect();
             }
             ControlBody::Choice { owner, cases } => {
                 let reads = decision_reads(self.package, node)?;
@@ -242,9 +287,7 @@ impl<'p> Reader<'p> {
                     },
                     within: within.clone(),
                 });
-                for (_, body) in cases {
-                    self.walk(body, within)?;
-                }
+                next = cases.iter().map(|(_, body)| (*body).clone()).collect();
             }
             ControlBody::Parallel { branches, join } => {
                 let bodies: Vec<CheckedNodeId> =
@@ -292,9 +335,7 @@ impl<'p> Reader<'p> {
                     },
                     within: within.clone(),
                 });
-                for (_, body) in branches {
-                    self.walk(body, within)?;
-                }
+                next = branches.iter().map(|(_, body)| (*body).clone()).collect();
             }
             ControlBody::Send { channel, .. } => {
                 let comm = self.comm(channel)?;
@@ -409,13 +450,10 @@ impl<'p> Reader<'p> {
                     .collect(),
                     _ => Vec::new(),
                 };
-                for child in children {
-                    self.walk(&child, within)?;
-                }
+                next = children;
             }
         }
-        within.pop();
-        Ok(())
+        Ok(next)
     }
 }
 

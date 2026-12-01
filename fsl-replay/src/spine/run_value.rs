@@ -206,90 +206,76 @@ impl<'a> Forms<'a> {
 
     /// One exhaustive mapping from the checked type to its form: a
     /// population below the top level has none (FR-650 "Types with no form").
-    fn has_form_visiting(
-        &self,
-        value_type: &ValueType,
+    ///
+    /// The types are visited in order from an explicit heap stack, so a type
+    /// of any depth runs on a small native stack.
+    fn has_form_visiting<'c>(
+        &'c self,
+        value_type: &'c ValueType,
         top: bool,
         seen: &mut BTreeSet<NodeKey>,
         check_enums: bool,
     ) -> Result<bool, Box<super::RunRefusal>> {
-        Ok(match value_type {
-            ValueType::Boolean
-            | ValueType::Integer
-            | ValueType::Int(_)
-            | ValueType::Rational(_)
-            | ValueType::Decimal(_)
-            | ValueType::Float(_)
-            | ValueType::Text(_)
-            | ValueType::String
-            | ValueType::Bytes
-            | ValueType::JsonObject
-            | ValueType::Uuid
-            | ValueType::Timestamp => true,
-            ValueType::Enum(shape) => {
-                if check_enums {
-                    self.source_enum_name(EnumQuery::Shape(shape))?;
-                }
-                true
-            }
-            ValueType::Option(payload) => {
-                self.has_form_visiting(payload, false, seen, check_enums)?
-            }
-            ValueType::Collection(collection) => {
-                self.has_form_visiting(collection.element(), false, seen, check_enums)?
-            }
-            ValueType::Map(map) => {
-                self.has_form_visiting(map.key(), false, seen, check_enums)?
-                    && self.has_form_visiting(map.values(), false, seen, check_enums)?
-            }
-            ValueType::Composite(key) => {
-                if !seen.insert(key.clone()) {
-                    return Ok(true);
-                }
-                let Some(declaration) = self.types.composite(key.clone()) else {
-                    return Ok(false);
-                };
-                match declaration.shape() {
-                    CompositeShape::Record(fields) => {
-                        for field in fields {
-                            if !self.has_form_visiting(
-                                field.value_type(),
-                                false,
-                                seen,
-                                check_enums,
-                            )? {
-                                return Ok(false);
-                            }
-                        }
-                        true
+        let mut pending: Vec<(&'c ValueType, bool)> = vec![(value_type, top)];
+        while let Some((value_type, top)) = pending.pop() {
+            match value_type {
+                ValueType::Boolean
+                | ValueType::Integer
+                | ValueType::Int(_)
+                | ValueType::Rational(_)
+                | ValueType::Decimal(_)
+                | ValueType::Float(_)
+                | ValueType::Text(_)
+                | ValueType::String
+                | ValueType::Bytes
+                | ValueType::JsonObject
+                | ValueType::Uuid
+                | ValueType::Timestamp
+                | ValueType::Quantity(_)
+                | ValueType::BoundedQuantity(_)
+                | ValueType::CarriedQuantity(_)
+                | ValueType::Reference(_) => {}
+                ValueType::Enum(shape) => {
+                    if check_enums {
+                        self.source_enum_name(EnumQuery::Shape(shape))?;
                     }
-                    CompositeShape::Tuple(positions) => {
-                        for position in positions {
-                            if !self.has_form_visiting(position, false, seen, check_enums)? {
-                                return Ok(false);
-                            }
-                        }
-                        true
+                }
+                ValueType::Option(payload) => pending.push((payload, false)),
+                ValueType::Collection(collection) => pending.push((collection.element(), false)),
+                ValueType::Map(map) => {
+                    pending.push((map.values(), false));
+                    pending.push((map.key(), false));
+                }
+                ValueType::Composite(key) => {
+                    if !seen.insert(key.clone()) {
+                        continue;
                     }
-                    CompositeShape::Union(members) => {
-                        for member in members {
-                            for position in member.positions() {
-                                if !self.has_form_visiting(position, false, seen, check_enums)? {
-                                    return Ok(false);
-                                }
+                    let Some(declaration) = self.types.composite(key.clone()) else {
+                        return Ok(false);
+                    };
+                    let mut children: Vec<&'c ValueType> = Vec::new();
+                    match declaration.shape() {
+                        CompositeShape::Record(fields) => {
+                            children.extend(fields.iter().map(|field| field.value_type()));
+                        }
+                        CompositeShape::Tuple(positions) => children.extend(positions.iter()),
+                        CompositeShape::Union(members) => {
+                            for member in members {
+                                children.extend(member.positions());
                             }
                         }
-                        true
+                    }
+                    pending.extend(children.into_iter().rev().map(|child| (child, false)));
+                }
+                ValueType::ClockReference => return Ok(false),
+                ValueType::Population(_) => {
+                    if !top {
+                        return Ok(false);
                     }
                 }
             }
-            ValueType::Quantity(_)
-            | ValueType::BoundedQuantity(_)
-            | ValueType::CarriedQuantity(_)
-            | ValueType::Reference(_) => true,
-            ValueType::ClockReference => false,
-            ValueType::Population(_) => top,
-        })
+        }
+        Ok(true)
     }
 
     /// The Boolean-or-integer argument a bare JSON integer binds.
@@ -1144,12 +1130,223 @@ impl<'a> Forms<'a> {
     }
 
     /// The run value form of `value`.
+    ///
+    /// The value is written from an explicit heap stack of tasks, so a value
+    /// of any depth runs on a small native stack.
     pub(crate) fn write(&self, value: &Value) -> Result<Json, WriteStop> {
-        self.write_at(value, 0)
+        /// One step of the write. A `Value` or `Slot` task pushes the form
+        /// it writes onto the results; every other task folds the forms its
+        /// children left on the results into one.
+        enum Task<'a> {
+            Value(&'a Value),
+            Slot(&'a FieldValue, Presence),
+            Present,
+            Collection(CollectionKind, usize),
+            MapKeys(Vec<(&'a Value, &'a Value)>),
+            MapEntries(Vec<Json>),
+            Record(Json, Vec<String>),
+            Tuple(Json, usize),
+            Union(Json, Json, usize),
+        }
+        fn take(results: &mut Vec<Json>, count: usize) -> Vec<Json> {
+            let at = results.len().saturating_sub(count);
+            results.split_off(at)
+        }
+
+        let mut tasks = vec![Task::Value(value)];
+        let mut results: Vec<Json> = Vec::new();
+        while let Some(task) = tasks.pop() {
+            match task {
+                Task::Value(value) => {
+                    let leaf = match value {
+                        Value::Option(option) => {
+                            match option.payload() {
+                                None => results.push(json!({"absent": {}})),
+                                Some(payload) => {
+                                    tasks.push(Task::Present);
+                                    tasks.push(Task::Value(payload));
+                                }
+                            }
+                            continue;
+                        }
+                        Value::Collection(collection) => {
+                            let elements = collection.elements();
+                            tasks.push(Task::Collection(
+                                collection.collection_type().kind(),
+                                elements.len(),
+                            ));
+                            tasks.extend(elements.iter().rev().map(Task::Value));
+                            continue;
+                        }
+                        Value::Map(map) => {
+                            // FR-650's run form sorts by the RFC 8785 bytes
+                            // of the normalized key form. Semantic walks use
+                            // FR-144 order.
+                            let entries: Vec<(&Value, &Value)> = map
+                                .entries()
+                                .iter()
+                                .map(|(key, value)| (key, value))
+                                .collect();
+                            tasks.push(Task::MapKeys(entries.clone()));
+                            tasks.extend(entries.iter().rev().map(|(key, _)| Task::Value(key)));
+                            continue;
+                        }
+                        Value::Composite(composite) => {
+                            let declaration = self
+                                .types
+                                .composite(composite.declaration().clone())
+                                .ok_or(WriteStop::Fault("composite-declaration"))?;
+                            match declaration.shape() {
+                                CompositeShape::Record(fields) => {
+                                    if fields.len() != composite.slots().len() {
+                                        return Err(WriteStop::Fault("record-slots-match-fields"));
+                                    }
+                                    tasks.push(Task::Record(
+                                        json!(declaration_name(declaration)),
+                                        fields
+                                            .iter()
+                                            .map(|field| field.name().to_owned())
+                                            .collect(),
+                                    ));
+                                    tasks.extend(
+                                        fields.iter().zip(composite.slots()).rev().map(
+                                            |(field, slot)| Task::Slot(slot, field.presence()),
+                                        ),
+                                    );
+                                }
+                                CompositeShape::Tuple(_) => {
+                                    tasks.push(Task::Tuple(
+                                        json!(declaration_name(declaration)),
+                                        composite.slots().len(),
+                                    ));
+                                    tasks.extend(
+                                        composite
+                                            .slots()
+                                            .iter()
+                                            .rev()
+                                            .map(|slot| Task::Slot(slot, Presence::Required)),
+                                    );
+                                }
+                                CompositeShape::Union(_) => {
+                                    return Err(WriteStop::Fault("union-value-is-not-a-composite"));
+                                }
+                            }
+                            continue;
+                        }
+                        Value::Union(union) => {
+                            let key = union.declaration().clone();
+                            let declaration = self
+                                .types
+                                .composite(key.clone())
+                                .or_else(|| {
+                                    self.types
+                                        .union_handle(key)
+                                        .and_then(|handle| self.types.composite(handle))
+                                })
+                                .ok_or(WriteStop::Fault("union-declaration"))?;
+                            let payload = union.payload();
+                            tasks.push(Task::Union(
+                                json!(declaration_name(declaration)),
+                                json!(union.member().identifier()),
+                                payload.len(),
+                            ));
+                            tasks.extend(payload.iter().rev().map(Task::Value));
+                            continue;
+                        }
+                        leaf => self.write_leaf(leaf)?,
+                    };
+                    results.push(leaf);
+                }
+                Task::Slot(slot, presence) => match (slot, presence) {
+                    (FieldValue::Present(held), Presence::Required) => {
+                        tasks.push(Task::Value(held));
+                    }
+                    (FieldValue::Present(held), Presence::Optional) => {
+                        tasks.push(Task::Present);
+                        tasks.push(Task::Value(held));
+                    }
+                    (FieldValue::Absent, _) => results.push(json!({"absent": {}})),
+                    (FieldValue::Null, _) => return Err(WriteStop::NoForm),
+                },
+                Task::Present => {
+                    let inner = results.pop().ok_or(WriteStop::Fault("write-has-a-form"))?;
+                    results.push(single("present", inner));
+                }
+                Task::Collection(kind, count) => {
+                    let mut items = take(&mut results, count);
+                    if matches!(kind, CollectionKind::Set | CollectionKind::Bag) {
+                        let mut keyed = items
+                            .into_iter()
+                            .map(|item| (order_key(&item), item))
+                            .collect::<Vec<_>>();
+                        keyed.sort_by(|left, right| left.0.cmp(&right.0));
+                        items = keyed.into_iter().map(|(_, item)| item).collect();
+                    }
+                    let mut object = Map::new();
+                    object.insert(collection_tag(kind).to_owned(), Json::Array(items));
+                    results.push(Json::Object(object));
+                }
+                Task::MapKeys(entries) => {
+                    let forms = take(&mut results, entries.len());
+                    let mut keyed: Vec<_> = forms
+                        .into_iter()
+                        .zip(entries)
+                        .map(|(form, (_, value))| (order_key(&form), form, value))
+                        .collect();
+                    keyed.sort_by(|left, right| left.0.cmp(&right.0));
+                    let mut keys = Vec::with_capacity(keyed.len());
+                    let mut values = Vec::with_capacity(keyed.len());
+                    for (_, form, value) in keyed {
+                        keys.push(form);
+                        values.push(value);
+                    }
+                    tasks.push(Task::MapEntries(keys));
+                    tasks.extend(values.into_iter().rev().map(Task::Value));
+                }
+                Task::MapEntries(keys) => {
+                    let values = take(&mut results, keys.len());
+                    let entries: Vec<Json> = keys
+                        .into_iter()
+                        .zip(values)
+                        .map(|(key, value)| pair([("key", key), ("value", value)]))
+                        .collect();
+                    results.push(single("map", Json::Array(entries)));
+                }
+                Task::Record(name, field_names) => {
+                    let forms = take(&mut results, field_names.len());
+                    let mut members = Map::new();
+                    for (field, form) in field_names.into_iter().zip(forms) {
+                        members.insert(field, form);
+                    }
+                    results.push(single(
+                        "record",
+                        pair([("type", name), ("fields", Json::Object(members))]),
+                    ));
+                }
+                Task::Tuple(name, count) => {
+                    let components = take(&mut results, count);
+                    results.push(single(
+                        "tuple",
+                        pair([("type", name), ("components", Json::Array(components))]),
+                    ));
+                }
+                Task::Union(name, case, count) => {
+                    let components = take(&mut results, count);
+                    let mut payload = Map::new();
+                    payload.insert("type".to_owned(), name);
+                    payload.insert("case".to_owned(), case);
+                    if !components.is_empty() {
+                        payload.insert("components".to_owned(), Json::Array(components));
+                    }
+                    results.push(single("variant", Json::Object(payload)));
+                }
+            }
+        }
+        results.pop().ok_or(WriteStop::Fault("write-has-a-form"))
     }
 
-    fn write_at(&self, value: &Value, depth: usize) -> Result<Json, WriteStop> {
-        let below = depth + 1;
+    /// The form of a value that holds no other value.
+    fn write_leaf(&self, value: &Value) -> Result<Json, WriteStop> {
         Ok(match value {
             Value::Boolean(held) => json!({"boolean": held}),
             Value::Integer(held) => json!({"integer": held.to_string()}),
@@ -1183,108 +1380,6 @@ impl<'a> Forms<'a> {
                     .or_else(|| borrowed_model_declaration_name(member.variant().owner()))
                     .ok_or(WriteStop::Fault("enum-member-has-a-declaration"))?;
                 json!({"variant": {"type": name, "case": member.variant().case()}})
-            }
-            Value::Option(option) => match option.payload() {
-                None => json!({"absent": {}}),
-                Some(payload) => json!({"present": self.write_at(payload, below)?}),
-            },
-            Value::Collection(collection) => {
-                let kind = collection.collection_type().kind();
-                let mut items = collection
-                    .elements()
-                    .iter()
-                    .map(|element| self.write_at(element, below))
-                    .collect::<Result<Vec<_>, _>>()?;
-                if matches!(kind, CollectionKind::Set | CollectionKind::Bag) {
-                    let mut keyed = items
-                        .into_iter()
-                        .map(|item| (order_key(&item), item))
-                        .collect::<Vec<_>>();
-                    keyed.sort_by(|left, right| left.0.cmp(&right.0));
-                    items = keyed.into_iter().map(|(_, item)| item).collect();
-                }
-                let mut object = Map::new();
-                object.insert(collection_tag(kind).to_owned(), Json::Array(items));
-                Json::Object(object)
-            }
-            Value::Map(map) => {
-                // FR-650's run form sorts by the RFC 8785 bytes of the
-                // normalized key form. Semantic walks use FR-144 order.
-                let mut keyed = map
-                    .entries()
-                    .iter()
-                    .map(|(key, value)| {
-                        let key_form = self.write_at(key, below)?;
-                        Ok((order_key(&key_form), key_form, value))
-                    })
-                    .collect::<Result<Vec<_>, WriteStop>>()?;
-                keyed.sort_by(|left, right| left.0.cmp(&right.0));
-                let entries = keyed
-                    .into_iter()
-                    .map(|(_, key, value)| {
-                        Ok(json!({
-                            "key": key,
-                            "value": self.write_at(value, below)?,
-                        }))
-                    })
-                    .collect::<Result<Vec<_>, WriteStop>>()?;
-                json!({"map": entries})
-            }
-            Value::Composite(composite) => {
-                let declaration = self
-                    .types
-                    .composite(composite.declaration().clone())
-                    .ok_or(WriteStop::Fault("composite-declaration"))?;
-                match declaration.shape() {
-                    CompositeShape::Record(fields) => {
-                        if fields.len() != composite.slots().len() {
-                            return Err(WriteStop::Fault("record-slots-match-fields"));
-                        }
-                        let mut members = Map::new();
-                        for (field, slot) in fields.iter().zip(composite.slots()) {
-                            members.insert(
-                                field.name().to_owned(),
-                                self.write_slot(slot, field.presence(), below)?,
-                            );
-                        }
-                        json!({"record": {"type": declaration_name(declaration), "fields": members}})
-                    }
-                    CompositeShape::Tuple(_) => {
-                        let components = composite
-                            .slots()
-                            .iter()
-                            .map(|slot| self.write_slot(slot, Presence::Required, below))
-                            .collect::<Result<Vec<_>, _>>()?;
-                        json!({"tuple": {"type": declaration_name(declaration), "components": components}})
-                    }
-                    CompositeShape::Union(_) => {
-                        return Err(WriteStop::Fault("union-value-is-not-a-composite"));
-                    }
-                }
-            }
-            Value::Union(union) => {
-                let key = union.declaration().clone();
-                let declaration = self
-                    .types
-                    .composite(key.clone())
-                    .or_else(|| {
-                        self.types
-                            .union_handle(key)
-                            .and_then(|handle| self.types.composite(handle))
-                    })
-                    .ok_or(WriteStop::Fault("union-declaration"))?;
-                let components = union
-                    .payload()
-                    .iter()
-                    .map(|component| self.write_at(component, below))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let mut payload = Map::new();
-                payload.insert("type".to_owned(), json!(declaration_name(declaration)));
-                payload.insert("case".to_owned(), json!(union.member().identifier()));
-                if !components.is_empty() {
-                    payload.insert("components".to_owned(), Json::Array(components));
-                }
-                json!({"variant": payload})
             }
             Value::Uuid(held) => json!({"kind": "uuid", "text": held.to_string()}),
             Value::Timestamp(held) => {
@@ -1328,23 +1423,12 @@ impl<'a> Forms<'a> {
                 members.sort_by_key(order_key);
                 json!({"set": members})
             }
+            Value::Option(_)
+            | Value::Collection(_)
+            | Value::Map(_)
+            | Value::Composite(_)
+            | Value::Union(_) => return Err(WriteStop::Fault("leaf-holds-no-value")),
         })
-    }
-
-    fn write_slot(
-        &self,
-        slot: &FieldValue,
-        presence: Presence,
-        depth: usize,
-    ) -> Result<Json, WriteStop> {
-        match (slot, presence) {
-            (FieldValue::Present(held), Presence::Required) => self.write_at(held, depth),
-            (FieldValue::Present(held), Presence::Optional) => {
-                Ok(json!({"present": self.write_at(held, depth)?}))
-            }
-            (FieldValue::Absent, _) => Ok(json!({"absent": {}})),
-            (FieldValue::Null, _) => Err(WriteStop::NoForm),
-        }
     }
 }
 
@@ -1400,6 +1484,22 @@ pub(crate) fn reference_form(reference: &ObjectReference) -> Json {
     }})
 }
 
+/// `{name: value}`, moving `value` in: `json!` would serialize it again, once
+/// per level of a deep value.
+fn single(name: &str, value: Json) -> Json {
+    pair([(name, value)])
+}
+
+/// An object of `members`, moved in rather than serialized (see [`single`]).
+fn pair<const N: usize>(members: [(&str, Json); N]) -> Json {
+    Json::Object(
+        members
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value))
+            .collect(),
+    )
+}
+
 fn order_key(form: &Json) -> Vec<u8> {
     let mut normalized = form.clone();
     normalize_decimals(&mut normalized);
@@ -1442,35 +1542,36 @@ fn read_bytes(text: &str) -> Option<Vec<u8>> {
 /// stripped and its scale lowered by as many.
 #[ix_trace_rs::string_edge]
 fn normalize_decimals(form: &mut Json) {
-    match form {
-        Json::Object(object) => {
-            let is_decimal = object.get("kind") == Some(&json!("decimal"));
-            if is_decimal {
-                let parts = match (object.get("coefficient"), object.get("scale")) {
-                    (Some(Json::String(coefficient)), Some(Json::String(scale))) => scale
-                        .parse::<u32>()
-                        .ok()
-                        .map(|scale| (coefficient.clone(), scale)),
-                    _ => None,
-                };
-                if let Some((mut coefficient, mut scale)) = parts {
-                    if coefficient == "0" {
-                        scale = 0;
+    let mut pending = vec![form];
+    while let Some(form) = pending.pop() {
+        match form {
+            Json::Object(object) => {
+                let is_decimal = object.get("kind") == Some(&json!("decimal"));
+                if is_decimal {
+                    let parts = match (object.get("coefficient"), object.get("scale")) {
+                        (Some(Json::String(coefficient)), Some(Json::String(scale))) => scale
+                            .parse::<u32>()
+                            .ok()
+                            .map(|scale| (coefficient.clone(), scale)),
+                        _ => None,
+                    };
+                    if let Some((mut coefficient, mut scale)) = parts {
+                        if coefficient == "0" {
+                            scale = 0;
+                        }
+                        while scale > 0 && coefficient.len() > 1 && coefficient.ends_with('0') {
+                            coefficient.pop();
+                            scale -= 1;
+                        }
+                        object.insert("coefficient".to_owned(), Json::String(coefficient));
+                        object.insert("scale".to_owned(), Json::String(scale.to_string()));
                     }
-                    while scale > 0 && coefficient.len() > 1 && coefficient.ends_with('0') {
-                        coefficient.pop();
-                        scale -= 1;
-                    }
-                    object.insert("coefficient".to_owned(), Json::String(coefficient));
-                    object.insert("scale".to_owned(), Json::String(scale.to_string()));
                 }
+                pending.extend(object.values_mut());
             }
-            for member in object.values_mut() {
-                normalize_decimals(member);
-            }
+            Json::Array(items) => pending.extend(items.iter_mut()),
+            Json::Null | Json::Bool(_) | Json::Number(_) | Json::String(_) => {}
         }
-        Json::Array(items) => items.iter_mut().for_each(normalize_decimals),
-        Json::Null | Json::Bool(_) | Json::Number(_) | Json::String(_) => {}
     }
 }
 
@@ -1995,5 +2096,34 @@ mod tests {
                 {"kind": "decimal", "coefficient": "10", "scale": "0"},
             ]})
         );
+    }
+
+    /// FR-356-AC-5: a value nested 100,000 deep is written, its type checked
+    /// for a form, and its form normalized on a 512 KiB stack.
+    #[trace("FR-356-AC-5")]
+    #[test]
+    fn deep_value_writes_and_normalizes_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let forms = forms();
+                let mut value_type = ValueType::Boolean;
+                let mut value = Value::Boolean(true);
+                for _ in 0..100_000 {
+                    value =
+                        filament_exact::OptionValue::from_admitted(value_type.clone(), Some(value));
+                    value_type = ValueType::option(value_type);
+                }
+                assert!(forms.has_form(&value_type));
+                let mut form = forms.write(&value).expect("the deep value is writable");
+                normalize_decimals(&mut form);
+                fsl_foundation::node_wire::discard_node_json(form);
+                // Dropping a deep type is a derived recursion of its own.
+                std::mem::forget(value_type);
+                std::mem::forget(value);
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the walks do not overflow the stack");
     }
 }

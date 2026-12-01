@@ -5188,28 +5188,79 @@ fn weighted_orderings(
     )>,
     limit: usize,
 ) -> Result<(), ProbabilityDocumentError> {
-    if tied.is_empty() {
-        if out.len() >= limit {
-            return Err(ProbabilityDocumentError::Limit {
-                limit: ProbabilityDocumentLimit::Edges,
-                bound: u64::try_from(limit).unwrap_or(u64::MAX),
-                actual: u64::try_from(out.len().saturating_add(1)).unwrap_or(u64::MAX),
-            });
-        }
-        out.push((prefix.clone(), probability.clone()));
-        return Ok(());
+    type Tied = Vec<(fsl_eval::simulation::model::ScheduledIdentity, Rational)>;
+    /// The identities still to draw, on the explicit heap stack that replaces
+    /// the call stack. Each frame but the first holds one identity pushed
+    /// onto `prefix`.
+    struct Frame {
+        tied: Tied,
+        probability: Rational,
+        shares: Vec<Rational>,
+        next: usize,
     }
-    let shares = operation_shares(tied)?;
-    for (index, ((identity, _), share)) in tied.iter().zip(&shares).enumerate() {
-        let rest: Vec<_> = tied
+    /// A frame for `tied`, or the ordering `tied` completes.
+    fn enter(
+        tied: Tied,
+        probability: Rational,
+        prefix: &[fsl_eval::simulation::model::ScheduledIdentity],
+        out: &mut Vec<(
+            Vec<fsl_eval::simulation::model::ScheduledIdentity>,
+            Rational,
+        )>,
+        limit: usize,
+    ) -> Result<Option<Frame>, ProbabilityDocumentError> {
+        if tied.is_empty() {
+            if out.len() >= limit {
+                return Err(ProbabilityDocumentError::Limit {
+                    limit: ProbabilityDocumentLimit::Edges,
+                    bound: u64::try_from(limit).unwrap_or(u64::MAX),
+                    actual: u64::try_from(out.len().saturating_add(1)).unwrap_or(u64::MAX),
+                });
+            }
+            out.push((prefix.to_vec(), probability));
+            return Ok(None);
+        }
+        let shares = operation_shares(&tied)?;
+        Ok(Some(Frame {
+            tied,
+            probability,
+            shares,
+            next: 0,
+        }))
+    }
+    let mut stack: Vec<Frame> = Vec::new();
+    stack.extend(enter(
+        tied.to_vec(),
+        probability.clone(),
+        prefix,
+        out,
+        limit,
+    )?);
+    while let Some(top) = stack.last_mut() {
+        let index = top.next;
+        if index >= top.tied.len() {
+            stack.pop();
+            if !stack.is_empty() {
+                prefix.pop();
+            }
+            continue;
+        }
+        top.next += 1;
+        let rest: Tied = top
+            .tied
             .iter()
             .enumerate()
             .filter(|(position, _)| *position != index)
             .map(|(_, entry)| entry.clone())
             .collect();
-        prefix.push(identity.clone());
-        weighted_orderings(&rest, &probability.mul(share), prefix, out, limit)?;
-        prefix.pop();
+        let child_probability = top.probability.mul(&top.shares[index]);
+        prefix.push(top.tied[index].0.clone());
+        match enter(rest, child_probability, prefix, out, limit)? {
+            Some(frame) => stack.push(frame),
+            None => {
+                prefix.pop();
+            }
+        }
     }
     Ok(())
 }
@@ -7482,8 +7533,12 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
             }
             let (left, right) = (&witness.paths[left], &witness.paths[right]);
             let steps = left.steps.len().min(right.steps.len());
-            charge_work(&mut meter, cancel, u64::try_from(steps).unwrap_or(u64::MAX).max(1))
-                .map_err(from_document)?;
+            charge_work(
+                &mut meter,
+                cancel,
+                u64::try_from(steps).unwrap_or(u64::MAX).max(1),
+            )
+            .map_err(from_document)?;
             Ok(run::apart(left, right))
         },
         limits.max_rational_bits,
@@ -7711,41 +7766,78 @@ fn price_paths(
         check_bits: &dyn Fn(&Rational) -> Result<(), super::super::ProbabilityWitnessError>,
     ) -> Result<Rational, super::super::ProbabilityWitnessError> {
         use super::super::ProbabilityWitnessError as Error;
-        if let Some(value) = memo.get(key) {
-            return Ok(value.clone());
+        /// A state whose chosen edges are being summed, on the explicit heap
+        /// stack that replaces the call stack.
+        struct Frame<'a> {
+            key: &'a ProbabilityProductKey,
+            edges: Vec<&'a ProbabilityEdge>,
+            next: usize,
+            sum: Rational,
         }
-        poll(cancel).map_err(|_| Error::Graph(ExactProbabilityGraphError::LimitReached))?;
-        let state = graph.states.get(key).ok_or(Error::Refused)?;
-        let value = match state.terminal {
-            Some(verdict) => weight(key, verdict),
-            None => {
-                if !on_path.insert(key) {
-                    return Err(Error::Refused);
-                }
-                let index = chosen.get(key).copied().unwrap_or(0);
-                let mut sum = zero();
-                if let Some(choice) = state.choices.get(index) {
-                    for edge in choice.iter().filter(|edge| edge.probability > zero()) {
-                        let child = mass_of(
-                            graph,
-                            chosen,
-                            weight,
-                            &edge.target,
-                            memo,
-                            on_path,
-                            cancel,
-                            check_bits,
-                        )?;
-                        sum = sum.add(&edge.probability.mul(&child));
-                        check_bits(&sum)?;
-                    }
-                }
-                on_path.remove(key);
-                sum
+        enum Entered<'a> {
+            Done(Rational),
+            Open(Frame<'a>),
+        }
+        let enter = |key: &'a ProbabilityProductKey,
+                     memo: &mut BTreeMap<&'a ProbabilityProductKey, Rational>,
+                     on_path: &mut BTreeSet<&'a ProbabilityProductKey>|
+         -> Result<Entered<'a>, Error> {
+            if let Some(value) = memo.get(key) {
+                return Ok(Entered::Done(value.clone()));
             }
+            poll(cancel).map_err(|_| Error::Graph(ExactProbabilityGraphError::LimitReached))?;
+            let state = graph.states.get(key).ok_or(Error::Refused)?;
+            if let Some(verdict) = state.terminal {
+                let value = weight(key, verdict);
+                memo.insert(key, value.clone());
+                return Ok(Entered::Done(value));
+            }
+            if !on_path.insert(key) {
+                return Err(Error::Refused);
+            }
+            let index = chosen.get(key).copied().unwrap_or(0);
+            let edges = state
+                .choices
+                .get(index)
+                .map(|choice| {
+                    choice
+                        .iter()
+                        .filter(|edge| edge.probability > zero())
+                        .collect()
+                })
+                .unwrap_or_default();
+            Ok(Entered::Open(Frame {
+                key,
+                edges,
+                next: 0,
+                sum: zero(),
+            }))
         };
-        memo.insert(key, value.clone());
-        Ok(value)
+        let mut stack: Vec<Frame<'a>> = Vec::new();
+        let mut returned: Option<Rational> = None;
+        match enter(key, memo, on_path)? {
+            Entered::Done(value) => return Ok(value),
+            Entered::Open(frame) => stack.push(frame),
+        }
+        while let Some(top) = stack.last_mut() {
+            if let Some(child) = returned.take() {
+                let edge = top.edges[top.next - 1];
+                top.sum = top.sum.add(&edge.probability.mul(&child));
+                check_bits(&top.sum)?;
+            }
+            if let Some(edge) = top.edges.get(top.next).copied() {
+                top.next += 1;
+                match enter(&edge.target, memo, on_path)? {
+                    Entered::Done(value) => returned = Some(value),
+                    Entered::Open(frame) => stack.push(frame),
+                }
+            } else if let Some(frame) = stack.pop() {
+                on_path.remove(frame.key);
+                memo.insert(frame.key, frame.sum.clone());
+                returned = Some(frame.sum);
+            }
+        }
+        returned.ok_or(Error::Refused)
     }
     #[allow(clippy::too_many_arguments)]
     fn witness_path_scheduler(
@@ -7758,68 +7850,118 @@ fn price_paths(
         cancel: &Cancel,
         covers: &dyn Fn(&[ProbabilityEdge], &ProbabilityProductKey) -> bool,
     ) -> Result<bool, Error> {
-        if let Some(viable) = memo.get(key) {
-            return Ok(*viable);
+        /// A state whose targets are being walked, on the explicit heap
+        /// stack that replaces the call stack.
+        struct Frame<'a> {
+            key: &'a ProbabilityProductKey,
+            targets: Vec<&'a ProbabilityProductKey>,
+            next: usize,
+            child_viability: BTreeMap<&'a ProbabilityProductKey, bool>,
         }
-        poll(cancel).map_err(|_| Error::Graph(ExactProbabilityGraphError::LimitReached))?;
-        let state = graph.states.get(key).ok_or(Error::Refused)?;
-        if state.terminal.is_some() {
-            memo.insert(key.clone(), true);
-            return Ok(true);
+        enum Entered<'a> {
+            Done(bool),
+            Open(Frame<'a>),
         }
-        if !on_path.insert(key.clone()) {
-            return Ok(false);
+        fn enter<'a>(
+            graph: &CheckerGraph,
+            used: &'a BTreeMap<ProbabilityProductKey, BTreeSet<ProbabilityProductKey>>,
+            key: &'a ProbabilityProductKey,
+            memo: &mut BTreeMap<ProbabilityProductKey, bool>,
+            on_path: &mut BTreeSet<ProbabilityProductKey>,
+            cancel: &Cancel,
+        ) -> Result<Entered<'a>, Error> {
+            if let Some(viable) = memo.get(key) {
+                return Ok(Entered::Done(*viable));
+            }
+            poll(cancel).map_err(|_| Error::Graph(ExactProbabilityGraphError::LimitReached))?;
+            let state = graph.states.get(key).ok_or(Error::Refused)?;
+            if state.terminal.is_some() {
+                memo.insert(key.clone(), true);
+                return Ok(Entered::Done(true));
+            }
+            if !on_path.insert(key.clone()) {
+                return Ok(Entered::Done(false));
+            }
+            let Some(targets) = used.get(key) else {
+                on_path.remove(key);
+                memo.insert(key.clone(), true);
+                return Ok(Entered::Done(true));
+            };
+            Ok(Entered::Open(Frame {
+                key,
+                targets: targets.iter().collect(),
+                next: 0,
+                child_viability: BTreeMap::new(),
+            }))
         }
-        let Some(targets) = used.get(key) else {
-            on_path.remove(key);
-            memo.insert(key.clone(), true);
-            return Ok(true);
-        };
-        let mut child_viability = BTreeMap::new();
-        for target in targets {
-            let viable =
-                witness_path_scheduler(graph, used, target, chosen, memo, on_path, cancel, covers)?;
-            child_viability.insert(target, viable);
+        let mut stack: Vec<Frame<'_>> = Vec::new();
+        let mut returned: Option<bool> = None;
+        match enter(graph, used, key, memo, on_path, cancel)? {
+            Entered::Done(viable) => return Ok(viable),
+            Entered::Open(frame) => stack.push(frame),
         }
-        let has_complete_choice = state
-            .choices
-            .iter()
-            .any(|choice| targets.iter().all(|target| covers(choice, target)));
-        let mut best: Option<(usize, usize)> = None;
-        for (index, choice) in state.choices.iter().enumerate() {
-            if chosen.get(key).is_some_and(|required| *required != index) {
+        while let Some(top) = stack.last_mut() {
+            if let Some(viable) = returned.take() {
+                let target = top.targets[top.next - 1];
+                top.child_viability.insert(target, viable);
+            }
+            if let Some(target) = top.targets.get(top.next).copied() {
+                top.next += 1;
+                match enter(graph, used, target, memo, on_path, cancel)? {
+                    Entered::Done(viable) => returned = Some(viable),
+                    Entered::Open(frame) => stack.push(frame),
+                }
                 continue;
             }
-            let covered = targets
+            let Some(frame) = stack.pop() else { break };
+            let (key, targets, child_viability) = (frame.key, frame.targets, frame.child_viability);
+            let state = graph.states.get(key).ok_or(Error::Refused)?;
+            let has_complete_choice = state
+                .choices
                 .iter()
-                .filter(|target| covers(choice, target))
-                .count();
-            if has_complete_choice && covered != targets.len() {
-                continue;
+                .any(|choice| targets.iter().all(|target| covers(choice, target)));
+            let mut best: Option<(usize, usize)> = None;
+            for (index, choice) in state.choices.iter().enumerate() {
+                if chosen.get(key).is_some_and(|required| *required != index) {
+                    continue;
+                }
+                let covered = targets
+                    .iter()
+                    .filter(|target| covers(choice, target))
+                    .count();
+                if has_complete_choice && covered != targets.len() {
+                    continue;
+                }
+                if best.is_none_or(|(_, most)| covered > most) {
+                    best = Some((index, covered));
+                }
             }
-            if best.is_none_or(|(_, most)| covered > most) {
-                best = Some((index, covered));
-            }
-        }
-        on_path.remove(key);
-        let Some((index, _)) = best else {
-            memo.insert(key.clone(), false);
-            return Ok(false);
-        };
-        for edge in state.choices[index]
-            .iter()
-            .filter(|edge| edge.probability > zero())
-        {
-            if child_viability.get(&edge.target) == Some(&false) {
-                // A cyclic child cannot be treated as zero mass: doing so
-                // could admit a finite witness path through a loop.
+            on_path.remove(key);
+            let Some((index, _)) = best else {
                 memo.insert(key.clone(), false);
-                return Ok(false);
+                returned = Some(false);
+                continue;
+            };
+            let mut viable = true;
+            for edge in state.choices[index]
+                .iter()
+                .filter(|edge| edge.probability > zero())
+            {
+                if child_viability.get(&edge.target) == Some(&false) {
+                    // A cyclic child cannot be treated as zero mass: doing so
+                    // could admit a finite witness path through a loop.
+                    memo.insert(key.clone(), false);
+                    viable = false;
+                    break;
+                }
             }
+            if viable {
+                chosen.insert(key.clone(), index);
+                memo.insert(key.clone(), true);
+            }
+            returned = Some(viable);
         }
-        chosen.insert(key.clone(), index);
-        memo.insert(key.clone(), true);
-        Ok(true)
+        returned.ok_or(Error::Refused)
     }
     // The choices and the mass a set of paths selects. `None` when a path is
     // not a distinct walk to the forbidden decided state (a Parity case).

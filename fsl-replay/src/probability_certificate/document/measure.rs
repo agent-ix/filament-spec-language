@@ -1708,39 +1708,49 @@ fn validate_ranges(
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
 ) -> Result<(), ProbabilityDocumentError> {
-    let (lower, upper) = if document.payoff == MeasurePayoffKind::Shifted {
-        let level = document
-            .objective
-            .level
-            .as_ref()
-            .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
-        (
-            arithmetic(
-                filament_exact::RationalArithmetic::Negate(level),
-                meter,
-                cancel,
-            )?,
-            arithmetic(
-                filament_exact::RationalArithmetic::Subtract(&super::rational(1), level),
-                meter,
-                cancel,
-            )?,
-        )
-    } else {
-        (super::rational(0), super::rational(1))
-    };
-    for row in &document.values {
-        poll(cancel)?;
-        if ordered(Order::Less, &row.value, &lower, meter, cancel)?
-            || ordered(Order::Greater, &row.value, &upper, meter, cancel)?
-        {
-            return Err(ProbabilityDocumentError::MalformedMember("values"));
+    // Each conditional ratio's two parts are checked from an explicit stack,
+    // numerator first, so a document of any nesting runs on a small native
+    // stack.
+    let mut pending = vec![document];
+    while let Some(document) = pending.pop() {
+        let (lower, upper) = if document.payoff == MeasurePayoffKind::Shifted {
+            let level = document
+                .objective
+                .level
+                .as_ref()
+                .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
+            (
+                arithmetic(
+                    filament_exact::RationalArithmetic::Negate(level),
+                    meter,
+                    cancel,
+                )?,
+                arithmetic(
+                    filament_exact::RationalArithmetic::Subtract(&super::rational(1), level),
+                    meter,
+                    cancel,
+                )?,
+            )
+        } else {
+            (super::rational(0), super::rational(1))
+        };
+        for row in &document.values {
+            poll(cancel)?;
+            if ordered(Order::Less, &row.value, &lower, meter, cancel)?
+                || ordered(Order::Greater, &row.value, &upper, meter, cancel)?
+            {
+                return Err(ProbabilityDocumentError::MalformedMember("values"));
+            }
         }
-    }
-    if let Some(conditional) = &document.conditional {
-        if let Conditional::Ratio(numerator, denominator) = conditional.as_ref() {
-            validate_ranges(numerator, cancel, meter)?;
-            validate_ranges(denominator, cancel, meter)?;
+        if let Some(conditional) = &document.conditional {
+            if let Conditional::Ratio(numerator, denominator) = conditional.as_ref() {
+                let (numerator, denominator): (
+                    &MeasureProbabilityDocument,
+                    &MeasureProbabilityDocument,
+                ) = (numerator, denominator);
+                pending.push(denominator);
+                pending.push(numerator);
+            }
         }
     }
     Ok(())

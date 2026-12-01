@@ -2715,9 +2715,12 @@ fn external_package_bound(refusal: ReplayRefusal) -> ReplayRefusal {
 fn replay_input_limit(
     refusal: &CompileRefusal,
 ) -> Option<&fsl_foundation::diagnostic::LimitExceeded> {
+    let mut refusal = refusal;
+    while let CompileRefusal::Dependency { refusal: inner, .. } = refusal {
+        refusal = inner.as_ref();
+    }
     match refusal {
         CompileRefusal::Limit(limit) if limit.setting() == Setting::ReplayInputBytes => Some(limit),
-        CompileRefusal::Dependency { refusal, .. } => replay_input_limit(refusal),
         _ => None,
     }
 }
@@ -3590,5 +3593,39 @@ mod clock_reference_tests {
     #[test]
     fn a_clock_reference_parameter_has_no_witness_form() {
         assert!(witness_type(0, &ValueType::ClockReference).is_err());
+    }
+}
+
+#[cfg(test)]
+mod deep_dependency_tests {
+    use super::replay_input_limit;
+    use crate::spine::CompileRefusal;
+    use fsl_foundation::diagnostic::LimitExceeded;
+    use fsl_foundation::setting::Setting;
+    use ix_trace_rs::trace;
+
+    /// FR-356-AC-5: `replay_input_limit` sees through a 100,000-deep
+    /// dependency chain on a 512 KiB stack (the chain is leaked: dropping a
+    /// boxed refusal chain is a separate, derived recursion).
+    #[trace("FR-356-AC-5")]
+    #[test]
+    fn replay_input_limit_walks_a_deep_dependency_chain_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut refusal =
+                    CompileRefusal::Limit(LimitExceeded::new(Setting::ReplayInputBytes, 1, 2));
+                for _ in 0..100_000 {
+                    refusal = CompileRefusal::Dependency {
+                        path: Vec::new(),
+                        refusal: Box::new(refusal),
+                    };
+                }
+                assert!(replay_input_limit(&refusal).is_some());
+                std::mem::forget(refusal);
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the walk does not overflow the stack");
     }
 }
