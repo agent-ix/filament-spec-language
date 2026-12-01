@@ -1018,9 +1018,15 @@ fn an_unused_temporal_clock_selection_does_not_change_independent_items() {
     );
     assert!(!reason.contains("RawSourceRef"), "{reason}");
     assert_eq!(without.document()["category"], "refusal");
-    assert_eq!(without.exit, 20, "the missing declarations contribute refusal");
+    assert_eq!(
+        without.exit, 20,
+        "the missing declarations contribute refusal"
+    );
     assert_eq!(with.document()["category"], "internal-failure");
-    assert_eq!(with.exit, 30, "FR-285 maps the configured sibling's existing internal failure to 30");
+    assert_eq!(
+        with.exit, 30,
+        "FR-285 maps the configured sibling's existing internal failure to 30"
+    );
     crate::analyze_cli_support::assert_no_nested_node_ids(&without.document());
     fsl_replay::read_outcome_document(
         &serde_json::to_vec(&without.document()).expect("outcome bytes"),

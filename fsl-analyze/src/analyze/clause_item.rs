@@ -17,7 +17,6 @@
 //! identity, this engine as backend and the canonical [`CLAUSE_TRANSCRIPT`].
 
 use filament_exact::Identifier;
-use ix_trace_rs::implements;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -39,6 +38,7 @@ use fsl_replay::{
 };
 use fsl_route::Mode;
 use fsl_semantics::check::{Capability, TemporalClauseNode};
+use ix_trace_rs::implements;
 
 use super::items::{
     admission, settle_model_item, settle_protocol_item, ModelItem, ProtocolItem, BROKEN,
@@ -722,7 +722,10 @@ fn retained_replay_envelope(
     else {
         return Ok(None);
     };
-    match graph.identity(fsl_package::EmissionIdentityKind::Temporal, &shape.occurrence) {
+    match graph.identity(
+        fsl_package::EmissionIdentityKind::Temporal,
+        &shape.occurrence,
+    ) {
         Ok(Some(_)) => replay_envelope(shape, payload, inputs.limits, inputs.backend).map(Some),
         Ok(None) | Err(_) => Ok(None),
     }
