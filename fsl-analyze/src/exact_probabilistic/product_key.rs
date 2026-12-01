@@ -458,5 +458,16 @@ mod tests {
         let encoded = region(&key).expect("producer region key is valid");
         let expected = br#"["filament.probability-product-key/v1",null,null,null,["filament.simulation.state-key/v1",["region",{"state":"ready"},"ms","1",[[["model/type/Clock","a",["model/object","receiver"]],"0","4","1"],[["model/type/Clock","z",["model/object","receiver"]],"1","4","2"]],null,"running"]],null,null,null]"#;
         assert_eq!(encoded.as_bytes(), expected);
+
+        let boundary = RegionKey {
+            corner: Some(fsl_replay::Corner {
+                coordinates: vec![12, 13],
+                ticks_per_unit: 8,
+            }),
+            ..key
+        };
+        let encoded = region(&boundary).expect("producer boundary key is valid");
+        let expected = br#"["filament.probability-product-key/v1",null,null,null,["filament.simulation.state-key/v1",["boundary-region",{"state":"ready"},"ms","1",[[["model/type/Clock","a",["model/object","receiver"]],"0","4","1"],[["model/type/Clock","z",["model/object","receiver"]],"1","4","2"]],null,"running",["13","12"]]],null,null,null]"#;
+        assert_eq!(encoded.as_bytes(), expected);
     }
 }
