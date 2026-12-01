@@ -20,6 +20,16 @@ fn universal_parity(bound: u64, expected: &str) {
     let items = json!([{"claim": "Equal"}]);
     let source = analyze(&counter_request(&ws, &unit, items.clone()));
     assert_eq!(label(&source.item(0)), expected, "{}", source.document());
+    if expected == "proved" {
+        // `Tight` is the violated neighbour: the analysis refutes it.
+        let violated = analyze(&counter_request(&ws, &unit, json!([{"claim": "Tight"}])));
+        assert_eq!(
+            label(&violated.item(0)),
+            "refuted",
+            "{}",
+            violated.document()
+        );
+    }
     let (members, bytes) = package_selection(&ws, &request_members(Some(items)));
     let model = std::fs::read(ws.path("model.json")).expect("domain fixture");
     let models =
@@ -512,6 +522,25 @@ fn check_universal_atoms_and_certificate<'a>(
                         if rejection.rule == fsl_replay::CertificateRule::SuccessorMissing
                 ),
                 "{checked:?}"
+            );
+            // The position: the product state of the value pair (3, 3), whose
+            // `Tight` automaton still holds its `eventually` obligation (node 3)
+            // pending, which the `Equal` closure never reaches under `Tight`.
+            let Ok(ProductClosureCheck::Rejected(rejection)) = &checked else {
+                unreachable!("asserted above");
+            };
+            let fsl_replay::CertificateLocus::HyperProductState(key) = &rejection.at else {
+                panic!("{rejection:?}");
+            };
+            let key = String::from_utf8_lossy(key.as_bytes()).into_owned();
+            assert_eq!(
+                key.matches(r#"{"type":"integer","value":"3"}"#).count(),
+                2,
+                "both values are 3: {key}"
+            );
+            assert!(
+                key.contains(r#"[\"property-state/v1\",[\"3\"],[],[],[]]"#),
+                "the automaton is pending its violation: {key}"
             );
         }
     }

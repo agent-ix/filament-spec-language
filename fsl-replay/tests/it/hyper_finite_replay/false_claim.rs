@@ -14,11 +14,10 @@ use super::determinism;
 /// R-57: the population `a = b = (0 0, 1 1)` and `c = (2 0, 1 1)` is
 /// deterministic: equal inputs have equal outputs.
 ///
-/// Hand derivation: the only input shared between two traces at one joint
-/// position is 1 at position 1 (`a`, `b` and `c` all read input 1 there) and
-/// every trace outputs 1 for it; at position 0 the inputs 0, 0 and 2 differ
-/// between `a` and `c`. So `determinism` is true at every pair of traces,
-/// the claim holds, and the same population with `c = (2 0, 1 2)` is the
+/// Hand derivation: at position 0 `a` and `b` share input 0 and both output
+/// 0, while `c` reads input 2 and shares nothing with them; at position 1
+/// all three read input 1 and every trace outputs 1 for it. So `determinism`
+/// is true at every pair of traces, the claim holds, and the same population with `c = (2 0, 1 2)` is the
 /// one the honest refutation `(a, c)` at position 1 belongs to (outputs 1 and
 /// 2 for input 1). That honest tuple, offered against the true population,
 /// reads true at position 1 and is not reproduced.

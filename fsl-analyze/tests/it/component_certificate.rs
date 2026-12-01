@@ -38,7 +38,7 @@ use serde_json::json;
 
 use crate::certificate_rejection_support::written_cause;
 use crate::counter::{UNLIMITED, ZERO};
-use crate::example_units::{config, decide, reaches_two, EACH, WHOLE};
+use crate::example_units::{config, decide, reaches_two, violated, EACH, WHOLE};
 use crate::hyper_world::{self, non_interference, Vault, EQUAL_INPUTS, STARTS};
 use crate::liveness_support::{self, counter, is_three};
 use crate::por_world::{
@@ -243,10 +243,8 @@ fn an_altered_certificate_is_rejected_at_the_rule_the_alteration_breaks() {
 fn r34_a_weak_fairness_certificate_retargeted_to_the_unfair_claim_is_rejected() {
     let (_, certificate, _) = weak_each_proof();
     let unfair = config(false, WHOLE);
-    assert!(
-        !matches!(decide(&unfair), Ok(ModelCheckOutcome::Holds { .. })),
-        "analysis never proves the claim under weak whole"
-    );
+    // The analysis refutes the claim: it never settles it proved.
+    violated(&decide(&unfair));
     let checked = accepts(&unfair, &certificate);
     assert_eq!(
         checked,

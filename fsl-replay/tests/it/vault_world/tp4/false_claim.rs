@@ -20,8 +20,9 @@ use super::*;
 /// 3. Those equalities are true, so each reflexivity step is valid, but
 /// the false query's disjuncts are `not (s{p}.v.l = 0)`, which they do
 /// not resolve, so the closing resolution step does not derive the empty
-/// clause: the check rejects it `ProofStepInvalid` at that step. The
-/// settlement of that certificate is never proved certified.
+/// clause: the check rejects it `ProofStepInvalid` at that step, command 19
+/// of the unrolling proof. The settlement of that certificate is
+/// `Inconclusive(CertificateRejected)`, never proved.
 #[trace("FR-1051-AC-16")]
 #[test]
 fn r42_a_refutation_template_built_onto_a_false_bounded_query_is_rejected() {
@@ -59,10 +60,14 @@ fn r42_a_refutation_template_built_onto_a_false_bounded_query_is_rejected() {
         fsl_replay::CertificateRule::ProofStepInvalid,
         "{rejection:?}"
     );
-    assert!(
-        matches!(rejection.at, fsl_replay::CertificateLocus::ProofStep { .. }),
-        "{rejection:?}"
-    );
+    // Commands 0 to 17 are the initial flag, three history transitions of four
+    // commands, four reflexivity steps and the final assumption; 18 splits it
+    // and 19 is the closing resolution.
+    let at = fsl_replay::CertificateLocus::ProofStep {
+        part: fsl_replay::QueryPart::Unrolling,
+        index: 19,
+    };
+    assert_eq!(rejection.at, at, "{rejection:?}");
     let settled = settle_smt_proof(
         &request,
         &SmtProofOutcome {
@@ -72,14 +77,11 @@ fn r42_a_refutation_template_built_onto_a_false_bounded_query_is_rejected() {
         &CertificateCheckLimits::default(),
         &Cancel::new(),
     );
-    assert!(
-        !matches!(
-            settled,
-            TerminalValue::Proved {
-                certification: fsl_replay::Certification::Certified,
-                ..
-            }
-        ),
-        "{settled:?}"
+    assert_eq!(
+        settled,
+        TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected {
+            rule: fsl_replay::CertificateRule::ProofStepInvalid,
+            at,
+        })
     );
 }
