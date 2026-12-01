@@ -223,42 +223,59 @@ fn assurance_profile_plan(
     require_certified: Option<bool>,
 ) -> Value {
     let ws = Workspace::new(name);
-    let body = String::from(
-        "temporal Safe using t0 over (c: M::Counter) clock \"model-steps\" on origin { always holds(c.value <= 3) }\n\
-         verify Release using v { check safe claim Safe method model_check domain M::Counter bound 5; }\n",
+    let entry = json!({"request_index": 0, "result": "proved", "certification": "uncertified",
+        "basis": {"type": "bounded-solver", "method": "delta-complete",
+            "horizon": {"numerator": "10", "denominator": "1"}, "jumps": 1,
+            "exhaustive": ["time"]}});
+    let hybrid_source = crate::hybrid_requests::braking_pair();
+    let hybrid_body = hybrid_source
+        .split_once("hybrid Braking")
+        .expect("the hybrid fixture declares Braking");
+    let profiles = format!(
+        "profile p = \"filament.temporal.infinite-trace/v1\";\n{}",
+        if profile_selected {
+            "profile assurance = \"filament.assurance.certified/v1\";\n"
+        } else {
+            ""
+        }
     );
-    let path = counter_request_with(&ws, &body, request_members(None));
-    if profile_selected {
-        let program = ws.path("program.fsl");
-        let source = std::fs::read_to_string(&program).expect("the plan source is present");
-        let anchor = concat!(
-            r#"profile t0 = "filament.temporal.infinite-trace/v1";"#,
-            "\n"
-        );
-        let assurance = "profile assurance = \"filament.assurance.certified/v1\";\n";
-        std::fs::write(
-            &program,
-            source.replacen(anchor, &format!("{anchor}{assurance}"), 1),
-        )
-        .expect("assurance selection is written");
-    }
-    let mut request: Value =
-        serde_json::from_slice(&std::fs::read(&path).expect("the base request is written"))
-            .expect("the base request is JSON");
-    request["format"] = json!("native-run/1");
-    request["request"]
-        .as_object_mut()
-        .unwrap()
-        .remove("documents");
-    request["request"]["verification_plan"] =
-        json!({"plan": "Release", "initial": "start.json", "execute": true, "emit": true});
-    request["request"]["requirements"] = json!({"backend": "en-1"});
+    let source = crate::counter::unit_text_with_profiles(
+        crate::counter::PACKAGE,
+        &profiles,
+        &format!(
+            "hybrid Braking{}verify Release using p {{ check safe claim SlowEnough method hybrid_solver domain M::Counter bound 10; }}\n",
+            hybrid_body.1
+        ),
+    );
+    ws.write("program.fsl", source.as_bytes());
+    ws.write("model.json", &crate::counter::document(false));
+    let mut request = json!({
+        "format": "native-run/1",
+        "request": {
+            "models": [{"format": "semantic-ir/2.0.0", "source": {
+                "file": "model.json", "authority": "test", "identity": "counter-model",
+                "document": "Counter", "formal_revision": 1}}],
+            "program": {"source": {"file": "program.fsl", "authority": "test",
+            "identity": "analyze-unit", "document": "AssuranceProfilePlan", "formal_revision": 1}},
+            "requirements": {"backend": "hybrid-fixture"},
+            "verification_plan": {"plan": "Release", "execute": true, "emit": true}
+        }
+    });
     if let Some(required) = require_certified {
         request["request"]["require_certified"] = json!(required);
     }
     let path = ws.write("plan-run.json", request.to_string().as_bytes());
-    let result = fsl_command::command::run(&path, &crate::analyze_cli_support::Fr290)
-        .expect("the verification plan run completes");
+    let result = fsl_command::command::run_with_providers(
+        &path,
+        &crate::analyze_cli_support::Fr290,
+        vec![crate::hybrid_requests::hybrid_fixture(
+            "hybrid-fixture",
+            &entry,
+        )],
+        &fsl_analyze::provider::ProviderOptions::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("the verification plan run completes");
     serde_json::from_str(&result.value.to_string()).expect("the plan result is JSON")
 }
 
@@ -329,6 +346,23 @@ fn assurance_profile_transfer(
     analysis["documents"] = json!([{"file": "start.json"}, {"file": "spec-start.json"}]);
     analysis["subject"] =
         json!({"initial_states": [selected], "universes": [selected], "proof_bounds": []});
+    let refinement_premise = json!({
+        "request": {
+            "request_index": 0,
+            "kind": "temporal-satisfaction",
+            "claim": {"node": {"ordinal": 0, "package": "analyze-unit", "path": ["Same"]},
+                "occurrence": {"ordinal": 0, "role": "declaration"}},
+            "extent": {"classification": "unbounded"},
+            "temporal": {"fairness": [], "item_kind": "refinement", "subject": {
+                "initial_states": [{"authority": "test", "identity": "start"}],
+                "proof_bounds": [],
+                "universes": [{"authority": "test", "identity": "start"}]}}
+        },
+        "result": {"request_index": 0, "result": "proved", "backend": "fsl-hybrid-reference",
+            "kind": "temporal-satisfaction",
+            "basis": {"type": "inductive-solver", "method": "inductive-enclosure"},
+            "certification": "uncertified"}
+    });
     let mut request = json!({
         "models": analysis["models"],
         "program": analysis["program"],
@@ -337,7 +371,8 @@ fn assurance_profile_transfer(
             "abstract": {"model": "Spec", "initial": ["spec-start"]},
             "concrete": {"model": "M", "initial": ["start"]},
             "clauses": ["SpecBounded"],
-            "observations": {"start": "start.json", "spec-start": "spec-start.json"}
+            "observations": {"start": "start.json", "spec-start": "spec-start.json"},
+            "premises": {"refinement": refinement_premise}
         }
     });
     if let Some(required) = require_certified {
@@ -503,11 +538,11 @@ fn assurance_profile_policy_reaches_monitor_provider_routed_items() {
 #[trace("TC-3240", "FR-1052-AC-17")]
 #[test]
 fn assurance_profile_policy_reaches_verification_plan_steps() {
-    for (name, profile, override_value) in [
-        ("plan-default", true, None),
-        ("plan-false", true, Some(false)),
-        ("plan-true", true, Some(true)),
-        ("plan-unprofiled", false, None),
+    for (name, profile, override_value, expected) in [
+        ("plan-default", true, None, "inconclusive"),
+        ("plan-false", true, Some(false), "proved"),
+        ("plan-true", true, Some(true), "inconclusive"),
+        ("plan-unprofiled", false, None, "proved"),
     ] {
         let result = assurance_profile_plan(name, profile, override_value);
         let dispositions = result["verification_plan"]["dispositions"]
@@ -517,21 +552,31 @@ fn assurance_profile_policy_reaches_verification_plan_steps() {
         let status = dispositions.values().next().unwrap()["status"]
             .as_str()
             .unwrap();
-        assert_eq!(status, "proved", "{name}: {result}");
+        assert_eq!(status, expected, "{name}: {result}");
         let step = dispositions.values().next().unwrap();
-        assert_eq!(step["result"]["result"], "proved", "{name}: {step}");
-        assert_eq!(step["result"]["certification"], "certified", "{name}: {step}");
+        assert_eq!(step["result"]["result"], expected, "{name}: {step}");
+        if expected == "inconclusive" {
+            assert_eq!(
+                step["result"]["cause"]["kind"], "proof-not-certified",
+                "{name}: {step}"
+            );
+        } else {
+            assert_eq!(
+                step["result"]["certification"], "uncertified",
+                "{name}: {step}"
+            );
+        }
     }
 }
 
 #[trace("TC-3240", "FR-1052-AC-17")]
 #[test]
 fn assurance_profile_policy_reaches_refinement_transfer_premises() {
-    for (name, profile, override_value) in [
-        ("transfer-default", true, None),
-        ("transfer-false", true, Some(false)),
-        ("transfer-true", true, Some(true)),
-        ("transfer-unprofiled", false, None),
+    for (name, profile, override_value, expected) in [
+        ("transfer-default", true, None, "inconclusive"),
+        ("transfer-false", true, Some(false), "proved"),
+        ("transfer-true", true, Some(true), "inconclusive"),
+        ("transfer-unprofiled", false, None, "proved"),
     ] {
         let result = assurance_profile_transfer(name, profile, override_value);
         let transfers = result["refinement_transfer"]["transfers"]
@@ -539,10 +584,20 @@ fn assurance_profile_policy_reaches_refinement_transfer_premises() {
             .expect("transfer results");
         assert_eq!(transfers.len(), 1, "{name}: {result}");
         assert_eq!(
-            transfers[0]["result"]["value"],
-            "inconclusive",
+            transfers[0]["result"]["value"], expected,
             "{name}: {result}"
         );
+        if expected == "inconclusive" {
+            assert_eq!(
+                transfers[0]["result"]["cause"]["type"], "proof-not-certified",
+                "{name}: {result}"
+            );
+        } else {
+            assert_eq!(
+                transfers[0]["result"]["certification"], "uncertified",
+                "{name}: {result}"
+            );
+        }
     }
 }
 
