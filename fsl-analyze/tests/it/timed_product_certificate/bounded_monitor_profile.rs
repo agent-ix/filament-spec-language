@@ -878,6 +878,16 @@ fn a_drawn_delay_instant_is_not_a_predicate_position() {
             for (name, _, holds) in EMPTY_WINDOW {
                 let claim = format!("{name}{}", if holds { "Low" } else { "High" });
                 let record = settle(&world, &claim);
+                assert!(
+                    matches!(
+                        record.terminal().map(|terminal| terminal.value()),
+                        Some(TerminalValue::Proved {
+                            basis: ProofBasis::ExactValue { .. },
+                            ..
+                        })
+                    ),
+                    "{scheduler}: {guard}: {claim}: {record:#?}"
+                );
                 assert_eq!(
                     proved_value(&record),
                     ratio(i64::from(holds), 1),
