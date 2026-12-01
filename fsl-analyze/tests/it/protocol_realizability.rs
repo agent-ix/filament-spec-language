@@ -2020,7 +2020,7 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
                 assert_eq!(wire["successor"], native.successor.to_string());
                 assert_eq!(
                     wire["transition"],
-                    fsl_eval::simulation::protocol::transition_json(&native.transition).unwrap()
+                    fsl_replay::shared_wire::protocol_transition_wire(&native.transition).unwrap()
                 );
                 match native.transition.send_record() {
                     Some(record) => {
@@ -2028,7 +2028,7 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
                         assert_eq!(wire.as_object().unwrap().len(), 3);
                         assert_eq!(
                             wire["send_record"],
-                            fsl_eval::simulation::protocol::send_record_json(record).unwrap()
+                            fsl_replay::shared_wire::protocol_send_record_wire(record).unwrap()
                         );
                     }
                     None => {

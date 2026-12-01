@@ -5,9 +5,7 @@
 use base64::Engine as _;
 use fsl_eval::model_subject::RoleBinding;
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_eval::simulation::protocol::{
-    send_record_json, transition_json, ProtocolSystem, Sc, StepKind,
-};
+use fsl_eval::simulation::protocol::{ProtocolSystem, Sc, StepKind};
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -50,12 +48,14 @@ fn order_steps_over(package: &fsl_package::CheckedPackage, kinds: &[StepKind]) -
             .expect("the step is enabled");
         let key = system.canonical_state_key(&post).expect("the key encodes");
         let mut step = json!({
-            "transition": transition_json(&transition).expect("the identity is spelled"),
+            "transition": fsl_replay::shared_wire::protocol_transition_wire(&transition)
+                .expect("the identity is spelled"),
             "post_state": {"key": base64::engine::general_purpose::URL_SAFE_NO_PAD
                 .encode(key.as_bytes())},
         });
         if let Some(record) = transition.send_record() {
-            step["send_record"] = send_record_json(record).expect("the record is spelled");
+            step["send_record"] = fsl_replay::shared_wire::protocol_send_record_wire(record)
+                .expect("the record is spelled");
         }
         steps.push(step);
         state = post;

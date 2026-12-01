@@ -14,7 +14,7 @@ use fsl_eval::model_subject::{
 };
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
 use fsl_eval::simulation::protocol::{
-    live_instance_bound, over_reference, send_record_json, transition_json, Capacities,
+    live_instance_bound, over_reference, Capacities,
     MemoryModel, ProtocolFairness, ProtocolRefusal, ProtocolSystem, ProtocolTransition,
     ResolvedMemory, SubjectMemory,
 };
@@ -37,6 +37,8 @@ use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::RequestIndex;
 use fsl_route::Mode;
 use fsl_semantics::check::{Capability, DeclarationFamily};
+
+use fsl_replay::shared_wire::{protocol_send_record_wire, protocol_transition_wire};
 
 use super::manifest::BACKEND_ID;
 use crate::analyze::{
@@ -598,8 +600,11 @@ fn replay_steps<M: MemoryModel>(
         };
         let mut reached = None;
         for (transition, post) in expansion.successors {
-            if transition_json(&transition).as_ref() != Some(&step.transition)
-                || transition.send_record().and_then(send_record_json) != step.send_record
+            if protocol_transition_wire(&transition).as_ref() != Some(&step.transition)
+                || transition
+                    .send_record()
+                    .and_then(protocol_send_record_wire)
+                    != step.send_record
             {
                 continue;
             }

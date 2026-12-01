@@ -240,6 +240,29 @@ fn spell_identities(
         .map_err(|at| WireDefect::new(at, WireDefectKind::Invalid))
 }
 
+/// The wire form of the protocol transition identity `transition`: the
+/// engine's identity with each object reference written as FSpec FR-181's
+/// typed reference. `None` for an identity with no spelling.
+#[implements("FR-286-AC-41")]
+pub fn protocol_transition_wire(
+    transition: &fsl_eval::simulation::protocol::ProtocolTransition,
+) -> Option<Value> {
+    let mut written = fsl_eval::simulation::protocol::transition_json(transition)?;
+    write_reference_identities(&mut written, "").ok()?;
+    Some(written)
+}
+
+/// The wire form of the send record `record`, written as
+/// [`protocol_transition_wire`] writes a transition identity.
+#[implements("FR-286-AC-41")]
+pub fn protocol_send_record_wire(
+    record: &fsl_eval::simulation::protocol::SendRecord,
+) -> Option<Value> {
+    let mut written = fsl_eval::simulation::protocol::send_record_json(record)?;
+    write_reference_identities(&mut written, "").ok()?;
+    Some(written)
+}
+
 /// FSpec FR-181's wire form of the typed value held as the canonical text
 /// `text`, which holds each object identity as its text.
 ///

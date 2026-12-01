@@ -2,7 +2,7 @@
 //! FSpec FR-331 and FR-286's complete protocol-analysis counterexample body.
 
 use filament_contract_model::CheckedNodeId;
-use fsl_eval::simulation::protocol::{send_record_json, transition_json, StepKind};
+use fsl_eval::simulation::protocol::StepKind;
 use fsl_package::protocol_view::{Port, PortRef};
 use serde::Serialize;
 use serde_json::Value;
@@ -11,6 +11,7 @@ use super::{
     Action, DecisionKind, DecisionOwner, Direction, Play, ProjectionCounterexample,
     ProjectionDecision, ProtocolAnalysisKey, RealizabilityCounterexample, StrategyAction,
 };
+use crate::shared_wire::{protocol_send_record_wire, protocol_transition_wire};
 use crate::result::{ProtocolWitnessWire, SeparatingWitnessRecord};
 use crate::CounterexampleWireError;
 
@@ -254,13 +255,13 @@ fn play(play: &Play) -> Result<PlayWire, CounterexampleWireError> {
             }
             Ok(StepWire {
                 successor: ordinal(step.successor)?,
-                transition: transition_json(&step.transition)
+                transition: protocol_transition_wire(&step.transition)
                     .ok_or(CounterexampleWireError::Unspelled("protocol transition"))?,
                 send_record: step
                     .transition
                     .send_record()
                     .map(|record| {
-                        send_record_json(record)
+                        protocol_send_record_wire(record)
                             .ok_or(CounterexampleWireError::Unspelled("send record"))
                     })
                     .transpose()?,
