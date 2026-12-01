@@ -407,6 +407,7 @@ impl<'g> SourceUseRoots<'g> {
             .map(|root| root.map(|(root, _)| root))
     }
 
+    #[implements("FR-531-AC-65", "FR-531-AC-67")]
     fn next_selected<B: SourceUseBudget>(&mut self, budget: &mut B) -> RootSelection<'g, B::Error> {
         if self.fused {
             return Ok(None);
@@ -418,6 +419,7 @@ impl<'g> SourceUseRoots<'g> {
         result
     }
 
+    #[implements("FR-531-AC-65", "FR-531-AC-67")]
     fn advance<B: SourceUseBudget>(&mut self, budget: &mut B) -> RootSelection<'g, B::Error> {
         while let Some(owner) = self.captures.owners.get(self.owner) {
             let locus = SourceUseLocus::Root(self.owner);
