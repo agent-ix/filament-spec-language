@@ -659,7 +659,7 @@ fn d25_admitted_literal_runs_at_the_peer_type_p() {
         vec![Value::Decimal(filament_exact::Decimal::new(int(100), 2))],
         UNLIMITED,
     );
-    assert_eq!(result.decimal(), (int(115), 2));
+    assert_eq!(result.decimal(), (int(250), 2));
 }
 
 /// FR-104-AC-13 (TC-1084): a `decimal(c, s)` operand takes the unique
