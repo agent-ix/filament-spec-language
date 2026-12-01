@@ -4102,25 +4102,87 @@ fn a_second_record_under_one_key_and_a_member_of_an_undeclared_type_each_refuse(
         Some("root")
     );
 
-    // A reference value nests an object with both `population` and `key`;
-    // reordering those members must not make an identical record conflict.
-    let reordered_nested = run_tc465_current(&document, |value| {
-        let objects = value["populations"][0]["objects"].as_array_mut().unwrap();
-        objects[0]["fields"]["parent"] = json!({
-            "present": {"reference": {
-                "population": "ix://example/config-version/config_history",
-                "key": "child"
-            }}
-        });
-        let mut duplicate = objects[0].clone();
-        duplicate["fields"]["parent"] = json!({
-            "present": {"reference": {
-                "key": "child",
-                "population": "ix://example/config-version/config_history"
-            }}
-        });
-        objects.push(duplicate);
+    // Declare a record-valued field so the nested record reaches duplicate
+    // comparison as a valid value. Build the two record spellings as text:
+    // serde_json::Value canonicalizes member order before serialization.
+    use crate::model_operations::{
+        config_version_identity, version_number_identity, wire_construct, wire_field, wire_type,
+        PACKAGE_IDENTITY,
+    };
+    use fsl_semantics::model::intake::meaning;
+
+    let pair = format!("ix://{PACKAGE_IDENTITY}/Pair");
+    let mut model: serde_json::Value = serde_json::from_slice(&document).unwrap();
+    model["constructs"].as_array_mut().unwrap().push(wire_construct(
+        "record_value_type",
+        meaning::RECORD_VALUE_TYPE,
+        json!({}),
+    ));
+    let pair_type = wire_type(
+        &pair,
+        "record_value_type",
+        json!({
+            "fields": [
+                wire_field(&format!("{pair}/first"), "first", &version_number_identity(), "required", 1),
+                wire_field(&format!("{pair}/second"), "second", &version_number_identity(), "required", 1),
+            ]
+        }),
+    );
+    model["types"].as_array_mut().unwrap().push(pair_type);
+    let config_version = format!("ix://{PACKAGE_IDENTITY}/ConfigVersion");
+    let config_type = model["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|ty| ty["identity"] == config_version)
+        .expect("ConfigVersion is declared");
+    config_type["fields"].as_array_mut().unwrap().push(wire_field(
+        &config_version_identity("pair"),
+        "pair",
+        &pair,
+        "optional",
+        1,
+    ));
+    let document = serde_json::to_vec(&model).unwrap();
+
+    let pair_value = json!({
+        "present": {"record": {
+            "type": pair,
+            "fields": {"first": {"integer": "1"}, "second": {"integer": "2"}}
+        }}
     });
+    let root = json!({
+        "fields": {
+            "pair": pair_value.clone(),
+            "parent": {"absent": {}},
+            "versionNumber": {"integer": "1"}
+        },
+        "key": "root",
+        "type": config_version
+    });
+    let root_text = root.to_string();
+    let duplicate_text = root_text.replace(
+        r#""first":{"integer":"1"},"second":{"integer":"2"}"#,
+        r#""second":{"integer":"2"},"first":{"integer":"1"}"#,
+    );
+    assert_ne!(duplicate_text, root_text, "nested record fields are reordered");
+    let reordered_nested = run_tc465_current_text(
+        &document,
+        |text| {
+            let text = text.replace(
+                r#""parent":"#,
+                r#""pair":{"absent":{}},"parent":"#,
+            );
+            let text = text.replacen(
+                r#""pair":{"absent":{}}"#,
+                &format!(r#""pair":{}"#, pair_value),
+                1,
+            );
+            assert!(text.contains(&root_text), "root object is present in snapshot");
+            text.replacen(&root_text, &format!("{root_text},{duplicate_text}"), 1)
+        },
+        fsl_semantics::model::observation::ObservationLimits::default(),
+    );
     assert_tc465_refused(reordered_nested, "duplicate_object", "duplicate-identity");
 
     let foreign = run_tc465_current(&document, |value| {
