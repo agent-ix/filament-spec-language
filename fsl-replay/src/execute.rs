@@ -1023,7 +1023,9 @@ pub enum DependencySelectionsCause {
 /// #     profile v = \"filament.value.complete/v1\";\n\
 /// #     function small using v(x: Int[0, 9]): Boolean pure { x < 5 }\n";
 /// # let small = QualifiedName::new(vec![Identifier::new("small").unwrap()]).unwrap();
+/// # let parser = fsl_cst::ParserContext::new();
 /// # let site = call_site(
+/// #     &parser,
 /// #     SourceIdentity::new("a", "u"),
 /// #     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
 /// #     [],
@@ -1079,7 +1081,9 @@ pub enum DependencySelectionsCause {
 /// #     profile v = \"filament.value.complete/v1\";\n\
 /// #     function small using v(x: Int[0, 9]): Boolean pure { x < 5 }\n";
 /// # let small = QualifiedName::new(vec![Identifier::new("small").unwrap()]).unwrap();
+/// # let parser = fsl_cst::ParserContext::new();
 /// # let site = call_site(
+/// #     &parser,
 /// #     SourceIdentity::new("a", "u"),
 /// #     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
 /// #     [],
