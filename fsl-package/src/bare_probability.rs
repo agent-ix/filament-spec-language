@@ -644,7 +644,8 @@ impl BarePackage<'_> {
             self.exact_type_projections(),
             self.dependency_views(),
         )
-        .map_err(SlotSelectionFailure::Fault)?;
+        .map_err(SlotSelectionFailure::Fault)?
+        .with_populations(self);
         let projection = walker
             .project_term(
                 predicate,

@@ -138,6 +138,37 @@ fn bounded_monitor_keys_are_rederived_on_source_and_package_routes() {
     assert_eq!(routes, ["source", "package"]);
 }
 
+/// A named population in the atom needs the same admitted catalog as the
+/// operation postcondition used by the deletion witness below.
+#[trace("FR-391-AC-7", "FR-940-AC-39", "FR-940-AC-58")]
+#[test]
+fn bounded_population_predicate_reads_the_admitted_catalog_on_both_routes() {
+    let world = World::new(&prob_world::coin(
+        "probabilistic Present using ev on M over (c: M::Coin) under Even on origin { probability >= 1 [ eventually[0,0] holds(count(o in M::coins where true) = 1 and c.v = 0) ] }",
+    ));
+    let document = crate::probability_forgery_support::proof(&world, "Present");
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let mut routes = Vec::new();
+    world.on_both_routes(|route, subject, claims| {
+        routes.push(route.to_owned());
+        let claim = claims
+            .iter()
+            .find(|claim| claim.name == "Present")
+            .expect("both routes project the population predicate");
+        let checked =
+            subject.check_document(claims, &route_item(claim), &bytes, limits(), &Cancel::new());
+        let Ok(ExactProbabilityCertificateCheck::Accepted(token)) = checked else {
+            panic!("{route}: the one initial coin satisfies the atom: {checked:?}");
+        };
+        assert_eq!(
+            token.value(),
+            &filament_exact::Rational::from_integer(1.into()),
+            "{route}"
+        );
+    });
+    assert_eq!(routes, ["source", "package"]);
+}
+
 #[trace("TC-641", "FR-196-AC-5", "FR-202-AC-5", "FR-940-AC-39", "FR-940-AC-58")]
 #[test]
 fn bounded_undefined_observation_replays_on_source_and_package_routes() {
