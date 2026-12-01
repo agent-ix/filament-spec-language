@@ -9,6 +9,8 @@
 //! subject are built inside its work, where they live as long as the run, its
 //! settlement and its replay.
 
+use ix_trace_rs::implements;
+
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
@@ -161,6 +163,7 @@ pub(super) fn has_non_atomic_access(
 /// derived item `form.item_kind` names anchored there. `None` when the
 /// package holds neither.
 #[ix_trace_rs::string_edge]
+#[implements("FR-159-AC-2", "FR-159-AC-3")]
 pub(super) fn protocol_clause_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,

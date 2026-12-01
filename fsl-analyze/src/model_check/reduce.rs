@@ -55,6 +55,7 @@ pub enum TableForm {
 
 impl TableForm {
     /// The original property form of this preservation-table row.
+    #[implements("FR-159-AC-2")]
     pub(super) fn property_form(self) -> PropertyForm {
         match self {
             Self::ReachableInvariant | Self::DeadlockFreedom => PropertyForm::ReachableInvariant,
@@ -68,6 +69,7 @@ impl TableForm {
 
     /// The row of a model-check item; `None` for a clause with no property
     /// form.
+    #[implements("FR-159-AC-2")]
     pub fn of(item: &ModelCheckItem<'_>) -> Option<Self> {
         let clause = match item {
             ModelCheckItem::Clause { clause, .. } => clause,
@@ -101,6 +103,7 @@ impl TableForm {
 /// interval operator under any fairness set, and for the deadlock-freedom
 /// item, and "no" for TP-2, any formula with an interval operator, and both
 /// refinement halves.
+#[implements("FR-159-AC-2")]
 pub fn preserves(reduction: ReductionKind, form: TableForm) -> bool {
     match reduction {
         ReductionKind::Symmetry | ReductionKind::StateConstraint => match form {
@@ -128,6 +131,7 @@ pub fn preserves(reduction: ReductionKind, form: TableForm) -> bool {
 
 /// FR-159 (a): the first selected reduction, in the order symmetry,
 /// partial-order, constraint, whose row reads "no" for `form`.
+#[implements("FR-159-AC-2")]
 pub fn not_preserving(reductions: &Reductions, form: TableForm) -> Option<ReductionKind> {
     reductions
         .selected()
@@ -137,6 +141,7 @@ pub fn not_preserving(reductions: &Reductions, form: TableForm) -> Option<Reduct
 
 /// FR-159 (c): the first selected reduction, in the order symmetry,
 /// partial-order, constraint, that `system` does not offer.
+#[implements("FR-159-AC-3", "FR-162-AC-1")]
 pub fn unoffered(reductions: &Reductions, system: &impl TransitionSystem) -> Option<ReductionKind> {
     let offered = system.offered_reductions();
     reductions

@@ -1296,6 +1296,7 @@ pub fn check_protocol_constrained(
 
 /// [`check_protocol_constrained`] storing its states on the item's allowance
 /// `retained`.
+#[implements("FR-159-AC-2", "FR-159-AC-3")]
 pub(crate) fn check_protocol_retaining(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
@@ -1542,6 +1543,7 @@ fn new_protocol_system<'a, M: MemoryModel>(
 /// or `ProtocolSystem<Ra>` bounded by `max_messages` with visibility fairness
 /// in its fairness set (FR-228).
 #[implements("FR-212-AC-1")]
+#[implements("FR-159-AC-2", "FR-159-AC-3")]
 fn check_protocol_liveness(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
@@ -1779,6 +1781,7 @@ impl ProtocolRun<'_> {
     /// The run over `system`, under the memory bound `bound` when its memory
     /// model has one (ADR-025 MB-3, MB-4), and the state constraint when the
     /// request names one.
+    #[implements("FR-159-AC-2", "FR-159-AC-3")]
     fn decide<M>(
         &self,
         system: &ProtocolSystem<'_, M>,
@@ -1909,6 +1912,7 @@ pub(super) fn expansion_stopped(
 /// Apply the shared preservation and capability policy to the protocol
 /// reductions currently unavailable to either source or package execution.
 /// State constraints retain the existing constrained protocol path.
+#[implements("FR-159-AC-2", "FR-159-AC-3", "FR-162-AC-1")]
 pub(super) fn protocol_reduction_precheck<M: MemoryModel>(
     item: ModelCheckItem<'_>,
     reductions: &Reductions,
@@ -1932,6 +1936,7 @@ pub(super) fn protocol_reduction_precheck<M: MemoryModel>(
 }
 
 /// An outcome the reduction pre-check settles, with no state explored.
+#[implements("FR-159-AC-3")]
 fn settled<T>(cause: ReductionCause) -> ModelCheckOutcome<T> {
     ModelCheckOutcome::Reduction {
         cause,
@@ -2528,6 +2533,7 @@ fn initial_admission_stats(system: &ModelSystem<'_>) -> RunStats {
 ///
 /// [`ModelCheckRefusal`] for a malformed declaration, an unknown
 /// constraint, or an identity with no canonical encoding.
+#[implements("FR-159-AC-2", "FR-159-AC-3")]
 pub(super) fn precheck(
     reductions: &Reductions,
     item: &ModelCheckItem<'_>,
