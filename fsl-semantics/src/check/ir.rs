@@ -344,6 +344,7 @@ impl EqualityProducerIdentity {
     }
 
     /// Follow the canonical occurrence name assigned to a checked expression.
+    #[implements("FR-1048-AC-1", "FR-1048-AC-8")]
     pub(in crate::check) fn relocate(&mut self, relocate: impl Fn(&Location) -> Option<Location>) {
         if let Some(location) = relocate(&self.location) {
             self.location = location;
