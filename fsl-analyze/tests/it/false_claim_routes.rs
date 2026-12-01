@@ -214,6 +214,102 @@ const CORPUS: &[Entry] = &[
         asserts: "Parity",
         forged: true,
     },
+    Entry {
+        route: "R-17",
+        ticket: "QSL-3550",
+        file: "tests/it/false_claim_timed.rs",
+        test: "r17_a_digital_certificate_for_a_delivery_bound_above_its_hand_value_is_rejected",
+        asserts: "ThresholdMissed",
+        forged: true,
+    },
+    Entry {
+        route: "R-22",
+        ticket: "QSL-3550",
+        file: "tests/it/false_claim_zone.rs",
+        test: "r22_a_clause_certificate_forged_for_a_nondeterministic_flip_is_rejected_successor_missing",
+        asserts: "SuccessorMissing",
+        forged: true,
+    },
+    Entry {
+        route: "R-23",
+        ticket: "QSL-3550",
+        file: "tests/it/false_claim_zone.rs",
+        test: "r23_a_deadlock_freedom_certificate_capped_below_the_deadlock_is_rejected_initial_missing",
+        asserts: "InitialMissing",
+        forged: true,
+    },
+    Entry {
+        route: "R-24",
+        ticket: "QSL-3550",
+        file: "tests/it/false_claim_zone.rs",
+        test: "r24_a_divergence_part_forged_for_a_time_locked_state_is_rejected_witness_fails",
+        asserts: "WitnessFails",
+        forged: true,
+    },
+    Entry {
+        route: "R-26",
+        ticket: "QSL-3550",
+        file: "src/zone_check/certificate/false_claim_tests.rs",
+        test: "r26_possible_forgery_naming_every_node_is_rejected",
+        asserts: "InitialMissing",
+        forged: true,
+    },
+    Entry {
+        route: "R-33",
+        ticket: "QSL-3550",
+        file: "tests/it/closure_certificate/false_claim.rs",
+        test: "r33_a_closure_for_a_violated_monitored_clause_is_rejected_bad_state",
+        asserts: "BadState",
+        forged: true,
+    },
+    Entry {
+        route: "R-34",
+        ticket: "QSL-3550",
+        file: "tests/it/component_certificate/false_claim.rs",
+        test: "r34_a_component_certificate_forged_for_an_atom_that_never_recurs_is_rejected",
+        asserts: "SuccessorMissing",
+        forged: true,
+    },
+    Entry {
+        route: "R-39",
+        ticket: "QSL-3550",
+        file: "tests/it/relation_certificate/false_claim.rs",
+        test: "r39_a_closure_forged_for_a_false_relation_is_rejected_violating_member",
+        asserts: "ViolatingMember",
+        forged: true,
+    },
+    Entry {
+        route: "R-25",
+        ticket: "QSL-3550",
+        file: "tests/it/timed_refinement_certificate.rs",
+        test: "a_forged_initial_position_is_an_initial_mismatch",
+        asserts: "InitialMismatch",
+        forged: true,
+    },
+    Entry {
+        route: "R-29",
+        ticket: "QSL-3550",
+        file: "tests/it/false_claim_zone.rs",
+        test: "r29_a_liveness_certificate_forged_for_the_unfair_model_is_rejected",
+        asserts: "InitialMissing",
+        forged: true,
+    },
+    Entry {
+        route: "R-30",
+        ticket: "QSL-3550",
+        file: "tests/it/false_claim_zone.rs",
+        test: "r30_a_free_delay_certificate_forged_for_a_guard_that_fails_at_delay_zero_is_rejected",
+        asserts: "SuccessorMissing",
+        forged: true,
+    },
+    Entry {
+        route: "R-31",
+        ticket: "QSL-3550",
+        file: "tests/it/false_claim_zone.rs",
+        test: "r31_a_task_product_closure_over_a_reachable_deadline_miss_is_rejected_bad_state",
+        asserts: "BadState",
+        forged: true,
+    },
 ];
 
 fn spec() -> String {
@@ -300,7 +396,7 @@ fn the_routes_table_names_sixty_two_routes_and_the_corpus_names_only_them() {
     assert_eq!(named.len(), CORPUS.len(), "a route has one corpus entry");
     assert_eq!(
         CORPUS.iter().filter(|entry| entry.forged).count(),
-        22,
+        34,
         "every entry forges a certificate or a witness except R-28, which is decided violated"
     );
 }
@@ -309,7 +405,7 @@ fn the_routes_table_names_sixty_two_routes_and_the_corpus_names_only_them() {
 /// fails naming each route without one.
 #[trace("FR-1051")]
 #[test]
-#[ignore = "QSL-3550: 39 of the 62 routes have no corpus entry yet (see the FR-1051 Status)"]
+#[ignore = "QSL-3550: 27 of the 62 routes have no corpus entry yet (see the FR-1051 Status)"]
 fn every_route_of_the_routes_table_has_a_corpus_entry() {
     let covered: BTreeSet<String> = CORPUS.iter().map(|entry| entry.route.to_owned()).collect();
     let missing: Vec<String> = table_routes()

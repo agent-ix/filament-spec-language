@@ -142,6 +142,7 @@ mod tso_fairness;
 mod ue6_routes;
 mod undefined_guard_refutes;
 mod universe_obligation;
+mod false_claim_zone;
 mod zone_certificate;
 mod zone_clock_collections;
 mod zone_live_certificate;

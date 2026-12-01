@@ -28,7 +28,8 @@ use ix_trace_rs::trace;
 
 const TIMED: &str = "profile tt = \"filament.temporal.timed/v1\";\n";
 const CLAIMS: &str = "always possible Done using v over (c: M::Call) { c.phase >= 2 }\n\
-    unique path OnlyWay using v over (c: M::Call) from (c.phase = 1) to (c.phase >= 2);\n";
+    unique path OnlyWay using v over (c: M::Call) from (c.phase = 1) to (c.phase >= 2);\n\
+    possible ReachThree using v over (c: M::Call) { c.phase = 3 }\n";
 
 fn rational(numerator: i64, denominator: i64) -> Rational {
     Rational::new(Integer::from(numerator), Integer::from(denominator))
@@ -276,4 +277,34 @@ fn seed_qsl_3478_the_reference_decides_clocks_above_the_maximum_constant() {
     assert!(!beyond
         .can_enable_eventually(timed, &["first", "zero", "one"], &["zero", "one"], 2)
         .expect("the reference decides the state above the constant"));
+}
+
+/// R-26, `possible`: the claim `possible ReachThree { c.phase = 3 }` over the
+/// same model is false. Phase 3 is entered only by `one`, which needs `y >= 2
+/// ms` and `x <= 1 ms`. Each `first` runs at `y = t < 1 ms` and resets `x`, so
+/// when `y` reaches 2 ms `x = 2 - t > 1 ms`; with no `first`, `x = y = 2 ms`.
+/// So `one` is never enabled and no state of phase 3 is reachable. The
+/// analysis refutes the claim, and a certificate whose `ef_nodes` name every
+/// node (every node claimed to reach phase 3) is rejected by the check
+/// entry.
+#[trace("FR-1051-AC-16")]
+#[test]
+fn r26_possible_forgery_naming_every_node_is_rejected() {
+    let settled = settle("ReachThree");
+    assert!(settled.refuted, "the analysis refutes the claim");
+    let (verdict, _) = &settled.forged;
+    let ZoneCertificateVerdict::Rejected(rejection) = verdict else {
+        panic!("the forged certificate was not rejected: {verdict:?}");
+    };
+    assert_eq!(
+        rejection.rule,
+        fsl_replay::CertificateRule::InitialMissing,
+        "{rejection:?}"
+    );
+    assert_eq!(
+        settled.honest.1,
+        Some(StateGraphCertificateDecision::Violated),
+        "{:?}",
+        settled.honest
+    );
 }

@@ -48,6 +48,8 @@ use crate::por_world::{
 use crate::provider_schema_support::{assert_valid, provider_definition};
 use crate::units::World;
 
+mod false_claim;
+
 const ACCEPTED: TemporalCertificateCheck = TemporalCertificateCheck::Accepted;
 
 fn rejected(rule: CertificateRule, at: &ProductStateRef) -> TemporalCertificateCheck {
