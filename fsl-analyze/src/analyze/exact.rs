@@ -26,7 +26,9 @@ mod mean_witness;
 mod measure;
 mod measure_document;
 mod model_graph;
+#[cfg(feature = "test-support")]
 mod on_each;
+mod on_each_instancing;
 mod partial_document;
 mod proof_document;
 mod proof_mdp;
@@ -88,7 +90,7 @@ pub use long_run_subject::{long_run_subject, LongRunSubject};
 pub use measure_document::{
     measure_objective, measure_product_key, measure_rank, MeasureSelection,
 };
-pub(crate) use on_each::{on_each_has_instance, OnEachInstances};
+pub(crate) use on_each_instancing::{on_each_has_instance, OnEachInstances};
 #[cfg(feature = "test-support")]
 pub use on_each::{on_each_outcome, OnEach};
 #[cfg(feature = "test-support")]
@@ -2239,7 +2241,7 @@ pub(super) fn run_package_exact(request: ProductRequest<'_>, cancel: &Cancel) ->
 #[implements("FR-203-AC-20", "FR-203-AC-34", "FR-203-AC-37")]
 fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<EngineReport> {
     let system = ModelSystem::new_with_cancel(request.subject.simulation.clone(), cancel).ok()?;
-    let parameters = on_each::claim_parameters(&system, request.claim);
+    let parameters = on_each_instancing::claim_parameters(&system, request.claim);
     let failure = parameter_instances(&[&system], &parameters).err()?;
     Some(match instance_stop(failure) {
         InstanceStop::Inconclusive(InconclusiveCause::NoInstance) => {
