@@ -2343,4 +2343,38 @@ mod tests {
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert!(findings[0].contains("impl fn probe"), "{findings:?}");
     }
+
+    /// FR-356-AC-10: 100,000 nested groups around `include!("x.rs")`,
+    /// lexed by proc-macro2, flatten on a 512 KiB stack to the 200,000
+    /// bracket tokens around the inner tokens, in source order.
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn tokens_under_100000_groups_flatten_on_a_small_stack() {
+        const DEEP: usize = 100_000;
+        let tokens = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let source = format!("{}include!(\"x.rs\"){}", "(".repeat(DEEP), ")".repeat(DEEP));
+                let stream: proc_macro2::TokenStream = source.parse().expect("the groups lex");
+                let mut tokens = Vec::new();
+                flatten_tokens(stream, &mut tokens);
+                tokens
+                    .into_iter()
+                    .map(|token| token.token)
+                    .collect::<Vec<_>>()
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        let mut expected = vec![Token::OpenParen; DEEP];
+        expected.extend([
+            Token::Ident("include".to_owned()),
+            Token::Punct('!'),
+            Token::OpenParen,
+            Token::Other,
+            Token::Other,
+        ]);
+        expected.extend(vec![Token::Other; DEEP]);
+        assert_eq!(tokens, expected);
+    }
 }

@@ -1762,3 +1762,92 @@ impl filament_walk::Walk for Namesakes<'_, '_> {
         ControlFlow::Continue(())
     }
 }
+
+/// An index of one target, `c`, whose root module is module 0 and whose
+/// dependencies are `deps`, for tests that add modules to it directly.
+#[cfg(test)]
+pub(super) fn one_target(deps: &[&str]) -> Index {
+    let mut index = Index::default();
+    index.targets.push(Target {
+        ident: "c".to_owned(),
+        package: 0,
+        root_file: PathBuf::new(),
+        root: 0,
+        deps: deps
+            .iter()
+            .map(|name| ((*name).to_owned(), (*name).to_owned()))
+            .collect(),
+    });
+    index.add_module(0, "c".to_owned(), 0, None);
+    index
+}
+
+#[cfg(test)]
+mod deep_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    const DEEP: usize = 100_000;
+
+    /// Modules `m1` to `mDEEP` below the root, each importing `name` from
+    /// the next as `crate::m{i+1}::name`; the last defines it as `defs`.
+    fn import_chain(name: &str, defs: Vec<Def>) -> Index {
+        let mut index = one_target(&[]);
+        for module in 1..=DEEP {
+            let child = index.add_module(0, format!("c::m{module}"), 0, Some(0));
+            index.define(0, format!("m{module}"), Def::Module(child));
+            if module < DEEP {
+                index.modules[child]
+                    .imports
+                    .entry(name.to_owned())
+                    .or_default()
+                    .push(Import {
+                        leading_colon: false,
+                        segments: vec![
+                            "crate".to_owned(),
+                            format!("m{}", module + 1),
+                            name.to_owned(),
+                        ],
+                    });
+            }
+        }
+        for def in defs {
+            index.define(DEEP, name.to_owned(), def);
+        }
+        index
+    }
+
+    fn on_small_stack<T: Send + 'static>(test: impl FnOnce() -> T + Send + 'static) -> T {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(test)
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes")
+    }
+
+    /// FR-356-AC-10: a name re-exported through 100,000 modules resolves,
+    /// on a 512 KiB stack, to the type the last one defines.
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn a_100000_long_reexport_chain_resolves_on_a_small_stack() {
+        let found = on_small_stack(|| {
+            let index = import_chain("T", vec![Def::Type(7)]);
+            index.lookup(1, "T")
+        });
+        assert_eq!(found, Some((Resolved::Type(7), Binding::Imported)));
+    }
+
+    /// FR-356-AC-10: a name that is a module at every one of 100,000 links
+    /// and a function at the last is found as that function's namesake on
+    /// a 512 KiB stack.
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn a_100000_long_namesake_chain_resolves_on_a_small_stack() {
+        let found = on_small_stack(|| {
+            let index = import_chain("x", vec![Def::Module(0), Def::Value(3)]);
+            index.namesake(1, "x")
+        });
+        assert_eq!(found, Some(Resolved::Value(3)));
+    }
+}

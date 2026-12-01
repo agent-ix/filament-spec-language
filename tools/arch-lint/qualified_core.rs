@@ -1667,4 +1667,32 @@ mod tests {
             "{text}"
         );
     }
+
+    /// FR-356-AC-10: a `static` whose type names the first of 100,000
+    /// aliases, each naming the next and the last a `Cell`, is found
+    /// mutable on a 512 KiB stack.
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn a_100000_long_alias_chain_to_a_cell_is_mutable_on_a_small_stack() {
+        let lines = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut aliases = BTreeMap::new();
+                for index in 0..100_000 {
+                    let next: syn::Type = if index + 1 < 100_000 {
+                        syn::parse_str(&format!("T{}", index + 1)).expect("an alias path")
+                    } else {
+                        syn::parse_quote!(std::cell::Cell<u8>)
+                    };
+                    aliases.insert(format!("T{index}"), vec![next]);
+                }
+                let parsed: syn::File =
+                    syn::parse_str("static X: T0 = T0;\n").expect("the static parses");
+                mutable_static_lines(&parsed, &aliases)
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(lines, BTreeSet::from([1]));
+    }
 }

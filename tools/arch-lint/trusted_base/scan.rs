@@ -619,3 +619,52 @@ pub(super) fn references(index: &Index, wanted: impl Fn(usize) -> bool) -> Vec<R
     }
     found
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    /// FR-356-AC-10: a `serde(with = "m")` inside 100,000 nested
+    /// `cfg_attr`s, parsed (its nested lists stay tokens), is read on a
+    /// 512 KiB stack: exactly `m::serialize` and `m::deserialize` are named.
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn a_serde_path_under_100000_cfg_attrs_is_read_on_a_small_stack() {
+        let found = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let text = format!(
+                    "{}serde(with = \"m\"){}",
+                    "cfg_attr(a, ".repeat(100_000),
+                    ")".repeat(100_000)
+                );
+                let meta: syn::Meta = syn::parse_str(&text).expect("the attribute parses");
+                let index = super::super::index::one_target(&["m"]);
+                let mut scanner = Scanner {
+                    index: &index,
+                    module: 0,
+                    within: String::new(),
+                    self_type: None,
+                    blocks: Vec::new(),
+                    found: Vec::new(),
+                };
+                scanner.serde_paths(&meta);
+                scanner
+                    .found
+                    .into_iter()
+                    .map(|reference| reference.target)
+                    .collect::<Vec<_>>()
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(
+            found,
+            [
+                Resolved::External("m::serialize".to_owned()),
+                Resolved::External("m::deserialize".to_owned()),
+            ]
+        );
+    }
+}
