@@ -532,11 +532,11 @@ pub(crate) fn decisive_package_stop<'e>(
     loop {
         let kind = projection.kind(node).ok_or_else(fault)?;
         match decisive_step(kind, || {
-            if let Some(position) = projection.runtime_position(node) {
-                evaluation.runtime_decision(position).ok_or_else(fault)
-            } else {
-                let location = projection.location(node).ok_or_else(fault)?;
+            if let Some(location) = projection.location(node) {
                 evaluation.decision(location).ok_or_else(fault)
+            } else {
+                let position = projection.runtime_position(node).ok_or_else(fault)?;
+                evaluation.runtime_decision(position).ok_or_else(fault)
             }
         })? {
             DecisiveStep::Child(next) => node = *next,
