@@ -392,7 +392,13 @@ fn the_replay_boundary_reproduces_the_written_document_and_refuses_a_broken_one(
     let mut not_a_map = wire.clone();
     not_a_map["executions"][0]["pre_state"]["fields"][1]["value"] =
         serde_json::json!({"type": "set", "elements": []});
-    assert!(matches!(read(&not_a_map), ReadDocument::NotReproduced(_)));
+    // The refusal is the strict reading of the context the record names.
+    assert!(matches!(
+        read(&not_a_map),
+        ReadDocument::NotReproduced(Some(
+            fsl_replay::contract_check::state_read::StateRecordRefusal::MemberForm
+        ))
+    ));
 
     let mut no_context = wire;
     no_context["executions"][0]

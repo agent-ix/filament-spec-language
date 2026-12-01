@@ -562,8 +562,8 @@ mod tests {
     use serde_json::{json, Value};
 
     /// FSpec FR-181-AC-21, ADR-030: a reference 100,000 levels deep is
-    /// respelled on a 512 KiB stack.
-    #[trace("FR-356-AC-5")]
+    /// respelled as the hexadecimal of its identity on a 512 KiB stack.
+    #[trace("FSpec-FR-181-AC-21")]
     #[test]
     fn respell_references_walks_a_deep_value_on_a_small_stack() {
         std::thread::Builder::new()
