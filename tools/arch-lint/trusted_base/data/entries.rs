@@ -495,7 +495,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     shared(
         "S-15",
         "fsl_replay::timed::clock_constraints_with_budget",
-        2,
+        1,
     ),
     shared("S-15", "fsl_replay::timed::follow_carries_with_budget", 2),
     call(
