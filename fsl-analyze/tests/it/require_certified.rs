@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
     analyze, analyze_with_providers, below_three, bounded, counter_request_with, label,
-    litmus_request, order_protocol, request_members, Run, Workspace,
+    litmus_request, order_protocol, package_selection, request_members, Run, Workspace,
 };
 use crate::analyze_family_cli::{process_provider, PROCESS_PROVIDER};
 use crate::protocol_conformance::{order_premises, order_recording, recording_member};
@@ -28,7 +28,12 @@ fn counter_run(name: &str, body: &str, items: Value, required: bool) -> Run {
 
 /// Analyze a bounded claim with an uncertified source constraint, optionally
 /// selecting the assurance profile in the program header.
-fn assurance_profile_run(name: &str, selected: bool, require_certified: Option<bool>) -> Run {
+fn assurance_profile_run(
+    name: &str,
+    selected: bool,
+    require_certified: Option<bool>,
+    package_route: bool,
+) -> Run {
     let ws = Workspace::new(name);
     let body = format!(
         "constraint Wide using v on M::Counter at current {{ self.value <= 10 }}\n{}",
@@ -39,7 +44,7 @@ fn assurance_profile_run(name: &str, selected: bool, require_certified: Option<b
     if let Some(required) = require_certified {
         members["require_certified"] = json!(required);
     }
-    let path = counter_request_with(&ws, &body, members);
+    let path = counter_request_with(&ws, &body, members.clone());
     if selected {
         let program = ws.path("program.fsl");
         let source = std::fs::read_to_string(&program).expect("program source is present");
@@ -58,7 +63,21 @@ fn assurance_profile_run(name: &str, selected: bool, require_certified: Option<b
         )
         .expect("assurance selection is written");
     }
-    analyze(&path)
+    if package_route {
+        let (members, bytes) = package_selection(&ws, &members);
+        let package: Value = serde_json::from_slice(&bytes).expect("the package is JSON");
+        assert!(package["lock"]["profile_selections"]
+            .as_array()
+            .is_some_and(|rows| rows.contains(&json!({
+                "role": "assurance_profile",
+                "definition": {"authority": "agent-ix", "identity": "filament.assurance.certified/v1"}
+            }))));
+        let request = json!({"format": "native-analyze/1", "request": members});
+        let request_path = ws.write("package-analyze.json", request.to_string().as_bytes());
+        analyze(&request_path)
+    } else {
+        analyze(&path)
+    }
 }
 
 /// The state-constraint proof and the process provider's proof are not
@@ -109,24 +128,43 @@ fn constrained_and_trusted_proofs_are_withheld_and_a_certified_proof_stays() {
 #[trace("TC-3240", "FR-1052-AC-17")]
 #[test]
 fn assurance_profile_defaults_to_certification_and_explicit_false_overrides_it() {
-    let unprofiled = assurance_profile_run("assurance-profile-unselected", false, None);
-    let defaulted = assurance_profile_run("assurance-profile-default", true, None);
-    let overridden = assurance_profile_run("assurance-profile-false", true, Some(false));
-    let required = assurance_profile_run("assurance-profile-true", true, Some(true));
+    let unprofiled = assurance_profile_run("assurance-profile-unselected", false, None, false);
+    let defaulted = assurance_profile_run("assurance-profile-default", true, None, false);
+    let overridden = assurance_profile_run("assurance-profile-false", true, Some(false), false);
+    let required = assurance_profile_run("assurance-profile-true", true, Some(true), false);
 
     for run in [&unprofiled, &overridden] {
         let item = run.item(0);
+        assert!(!item.is_null(), "outcome: {}", run.document());
         assert_eq!(label(&item), "proved", "{item}");
         assert_eq!(item["record"]["certification"], "uncertified", "{item}");
     }
     for run in [&defaulted, &required] {
         let item = run.item(0);
+        assert!(!item.is_null(), "outcome: {}", run.document());
         assert_eq!(label(&item), "inconclusive", "{item}");
         assert_eq!(
             item["record"]["cause"]["kind"], "proof-not-certified",
             "{item}"
         );
     }
+
+    let defaulted_package =
+        assurance_profile_run("assurance-profile-package-default", true, None, true);
+    let overridden_package =
+        assurance_profile_run("assurance-profile-package-false", true, Some(false), true);
+    assert_eq!(
+        label(&defaulted_package.item(0)),
+        "inconclusive",
+        "{}",
+        defaulted_package.document()
+    );
+    let package_override = overridden_package.item(0);
+    assert_eq!(label(&package_override), "proved", "{package_override}");
+    assert_eq!(
+        package_override["record"]["certification"], "uncertified",
+        "{package_override}"
+    );
 }
 
 #[trace("TC-3240", "FR-1052-AC-5")]
