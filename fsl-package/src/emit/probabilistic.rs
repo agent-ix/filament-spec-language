@@ -18,6 +18,7 @@ use filament_contract_model::{
 };
 
 use filament_exact::{NodeKey, PathSegment, Rational, UnitId, Value};
+use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_semantics::check::wire_id::StructuralIds;
 use fsl_semantics::check::{
     ClaimReadFault, Delay, DelayDistribution, ProbScheduler, ProbabilisticFeature, RandomParameter,
@@ -25,6 +26,7 @@ use fsl_semantics::check::{
 };
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
+use std::marker::PhantomData;
 
 use super::{
     body_reference_targets, checked_literal_json, claim_aggregate, claim_binding, encoding,
@@ -627,36 +629,91 @@ fn statement_term(
     renamed: &[(NodeKey, NodeKey)],
     statement: &Statement,
 ) -> Option<Result<CheckedTerm, EmitRefusal>> {
-    let emitted = |key: &NodeKey| {
-        let id = node_id(ids, current_key(renamed, key));
-        nodes.iter().any(|node| node.node_id == id).then_some(id)
-    };
-    Some(match statement {
-        Statement::Text(value) => text_literal(text, value),
-        Statement::Ref(key) | Statement::Formula { root: key, .. } => Ok(reference(emitted(key)?)),
-        Statement::Exact {
-            kind,
-            ty,
-            text: value,
-        } => {
-            let kind = match *kind {
-                "integer" => LiteralKind::Integer,
-                "quantity" => LiteralKind::Quantity,
-                _ => LiteralKind::Rational,
-            };
-            literal(&emitted(ty)?, kind, value)
-        }
-        Statement::Aggregate(members) => {
-            let mut written = Vec::with_capacity(members.len());
-            for (name, value) in members {
-                match statement_term(ids, nodes, text, renamed, value)? {
-                    Ok(value) => written.push(claim_binding(name, value)),
-                    Err(refusal) => return Some(Err(refusal)),
-                }
+    match fold(
+        &mut StatementFold {
+            ids,
+            nodes,
+            text,
+            renamed,
+            statements: PhantomData,
+        },
+        statement,
+    ) {
+        Ok(term) => Some(Ok(term)),
+        Err(None) => None,
+        Err(Some(refusal)) => Some(Err(refusal)),
+    }
+}
+
+/// Writes a [`Statement`] as a claim-body term bottom-up. The walk's error
+/// is `None` for a node that is not emitted, or the refusal that ended it.
+struct StatementFold<'a, 't> {
+    ids: &'a StructuralIds,
+    nodes: &'a [CheckedSemanticNodeV2],
+    text: &'a CheckedNodeId,
+    renamed: &'a [(NodeKey, NodeKey)],
+    statements: PhantomData<&'t Statement>,
+}
+
+impl<'t> Fold for StatementFold<'_, 't> {
+    type Node = &'t Statement;
+    /// The names of an aggregate's bindings, in member order.
+    type Frame = &'t [(&'static str, Statement)];
+    type Out = CheckedTerm;
+    type Err = Option<EmitRefusal>;
+
+    fn enter(
+        &mut self,
+        statement: &'t Statement,
+        kids: &mut Kids<'_, '_, &'t Statement>,
+    ) -> Result<Entered<Self::Frame, CheckedTerm>, Option<EmitRefusal>> {
+        let emitted = |key: &NodeKey| {
+            let id = node_id(self.ids, current_key(self.renamed, key));
+            self.nodes
+                .iter()
+                .any(|node| node.node_id == id)
+                .then_some(id)
+        };
+        let term = match statement {
+            Statement::Text(value) => text_literal(self.text, value),
+            Statement::Ref(key) | Statement::Formula { root: key, .. } => {
+                Ok(reference(emitted(key).ok_or(None)?))
             }
-            Ok(claim_aggregate(written))
-        }
-    })
+            Statement::Exact {
+                kind,
+                ty,
+                text: value,
+            } => {
+                let kind = match *kind {
+                    "integer" => LiteralKind::Integer,
+                    "quantity" => LiteralKind::Quantity,
+                    _ => LiteralKind::Rational,
+                };
+                literal(&emitted(ty).ok_or(None)?, kind, value)
+            }
+            Statement::Aggregate(members) => {
+                kids.extend(members.iter().map(|(_, value)| value));
+                return Ok(Entered::Open(members));
+            }
+        };
+        term.map(Entered::Done).map_err(Some)
+    }
+
+    fn exit(
+        &mut self,
+        members: Self::Frame,
+        written: &mut [CheckedTerm],
+    ) -> Result<CheckedTerm, Option<EmitRefusal>> {
+        Ok(claim_aggregate(
+            members
+                .iter()
+                .zip(written)
+                .map(|((name, _), value)| {
+                    claim_binding(name, core::mem::replace(value, claim_aggregate(Vec::new())))
+                })
+                .collect(),
+        ))
+    }
 }
 
 /// FSpec FR-640 "Probabilistic claim node": write the body of each claim node
@@ -785,4 +842,140 @@ pub(super) fn write_claim_bodies(
         written.body = body;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod stack_safety {
+    use super::*;
+    use crate::term_scan::deep::{dismantle, on_small_stack, DEPTH};
+
+    fn key(ordinal: u64) -> NodeKey {
+        NodeKey::new("pkg", vec![PathSegment::Text("k".to_owned())], ordinal).expect("a node key")
+    }
+
+    /// The recursive form of `statement_term` this module's walk replaced.
+    fn recursive_statement(
+        ids: &StructuralIds,
+        nodes: &[CheckedSemanticNodeV2],
+        text: &CheckedNodeId,
+        renamed: &[(NodeKey, NodeKey)],
+        statement: &Statement,
+    ) -> Option<Result<CheckedTerm, EmitRefusal>> {
+        let emitted = |key: &NodeKey| {
+            let id = node_id(ids, current_key(renamed, key));
+            nodes.iter().any(|node| node.node_id == id).then_some(id)
+        };
+        Some(match statement {
+            Statement::Text(value) => text_literal(text, value),
+            Statement::Ref(key) | Statement::Formula { root: key, .. } => {
+                Ok(reference(emitted(key)?))
+            }
+            Statement::Exact {
+                kind,
+                ty,
+                text: value,
+            } => {
+                let kind = match *kind {
+                    "integer" => LiteralKind::Integer,
+                    "quantity" => LiteralKind::Quantity,
+                    _ => LiteralKind::Rational,
+                };
+                literal(&emitted(ty)?, kind, value)
+            }
+            Statement::Aggregate(members) => {
+                let mut written = Vec::with_capacity(members.len());
+                for (name, value) in members {
+                    match recursive_statement(ids, nodes, text, renamed, value)? {
+                        Ok(value) => written.push(claim_binding(name, value)),
+                        Err(refusal) => return Some(Err(refusal)),
+                    }
+                }
+                Ok(claim_aggregate(written))
+            }
+        })
+    }
+
+    fn emitted_nodes(ids: &StructuralIds, ordinals: &[u64]) -> Vec<CheckedSemanticNodeV2> {
+        ordinals
+            .iter()
+            .map(|ordinal| node(ids, "reward", &key(*ordinal), claim_aggregate(Vec::new())))
+            .collect()
+    }
+
+    fn statement() -> Statement {
+        Statement::Aggregate(vec![
+            ("a", Statement::Text("x".to_owned())),
+            ("b", Statement::Ref(key(1))),
+            (
+                "c",
+                Statement::Aggregate(vec![
+                    (
+                        "d",
+                        Statement::Exact {
+                            kind: "integer",
+                            ty: key(2),
+                            text: "5".to_owned(),
+                        },
+                    ),
+                    (
+                        "e",
+                        Statement::Formula {
+                            root: key(3),
+                            nodes: Vec::new(),
+                        },
+                    ),
+                    ("f", Statement::Aggregate(Vec::new())),
+                ]),
+            ),
+            ("g", Statement::Ref(key(10))),
+        ])
+    }
+
+    /// The fold writes an ordinary statement as the recursive form did, and
+    /// stops at a node that is not emitted with the same outcome.
+    #[test]
+    fn statement_term_matches_the_recursive_form() {
+        let ids = StructuralIds::default();
+        let text = node_id(&ids, &key(0));
+        let renamed = [(key(10), key(11))];
+        // Emitted: every node the statement names; missing: ordinal 3.
+        for ordinals in [vec![0, 1, 2, 3, 11], vec![0, 1, 2, 11], vec![0, 1], vec![]] {
+            let nodes = emitted_nodes(&ids, &ordinals);
+            assert_eq!(
+                statement_term(&ids, &nodes, &text, &renamed, &statement()),
+                recursive_statement(&ids, &nodes, &text, &renamed, &statement()),
+                "{ordinals:?}"
+            );
+        }
+        let nodes = emitted_nodes(&ids, &[0, 1, 2, 3, 11]);
+        assert!(matches!(
+            statement_term(&ids, &nodes, &text, &renamed, &statement()),
+            Some(Ok(_))
+        ));
+        assert_eq!(
+            statement_term(&ids, &nodes[..1], &text, &renamed, &statement()),
+            None
+        );
+    }
+
+    /// A statement nested 100,000 aggregates deep is written on a 512 KiB
+    /// stack. `Statement` belongs to `fsl-semantics`, whose drop recurses,
+    /// so the test leaks the source statement.
+    #[test]
+    fn statement_term_writes_a_deep_statement_on_a_small_stack() {
+        on_small_stack(|| {
+            let ids = StructuralIds::default();
+            let text = node_id(&ids, &key(0));
+            let nodes = emitted_nodes(&ids, &[0]);
+            let statement = (0..DEPTH).fold(Statement::Text("x".to_owned()), |inner, _| {
+                Statement::Aggregate(vec![("n", inner)])
+            });
+            let term = statement_term(&ids, &nodes, &text, &[], &statement)
+                .expect("every node is emitted")
+                .expect("a writable statement");
+            assert!(matches!(term, CheckedTerm::Aggregate { .. }));
+            dismantle(term);
+            std::mem::forget(statement);
+        });
+    }
 }
