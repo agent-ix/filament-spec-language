@@ -439,15 +439,15 @@ static MATRIX: &[MatrixCell] = &[
     not_applicable(Verb::Package, OutcomeKind::Refusal, CHECK_REFUSES),
     case(
         Verb::Package,
-        OutcomeKind::Success,
+        OutcomeKind::Unsupported,
         CaseInput::Package(FrontEndInput {
-            unit: MIXED_WORKLOAD,
-            packages: &[MIXED_WORKLOAD_PACKAGE],
+            unit: REPEAT_NO_PROGRESS,
+            packages: &[COUNTER_PACKAGE],
             limit: FrontEndLimit::Default,
         }),
         Cancellation::None,
-        Category::Success,
-        0,
+        Category::Unsupported,
+        21,
     ),
     case(
         Verb::Package,
