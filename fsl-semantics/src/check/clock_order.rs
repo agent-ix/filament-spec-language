@@ -61,3 +61,30 @@ impl ClockConstraintOrder {
         }
     }
 }
+
+/// The order of two parts of a `clock_predicate`, each given as its key nodes:
+/// the predicate node, then the constraint nodes in their listed order. The
+/// parts compare their key nodes in turn, and a part that is a proper prefix of
+/// the other sorts first. The checker orders the parts it keys with this, and
+/// the package writer orders the parts it writes with it, so both list them
+/// alike.
+#[must_use]
+pub fn clock_part_order<K: Ord>(left: &[K], right: &[K]) -> std::cmp::Ordering {
+    left.cmp(right)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clock_part_order;
+    use std::cmp::Ordering;
+
+    /// A part is compared by its key nodes in turn, a prefix first.
+    #[ix_trace_rs::trace("FR-254-AC-14")]
+    #[test]
+    fn parts_compare_their_key_nodes_in_turn_and_a_prefix_first() {
+        assert_eq!(clock_part_order(&[1, 2], &[1, 3]), Ordering::Less);
+        assert_eq!(clock_part_order(&[2], &[1, 9, 9]), Ordering::Greater);
+        assert_eq!(clock_part_order(&[1], &[1, 2]), Ordering::Less);
+        assert_eq!(clock_part_order(&[1, 2], &[1, 2]), Ordering::Equal);
+    }
+}

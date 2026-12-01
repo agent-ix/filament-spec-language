@@ -711,22 +711,23 @@ fn a_rekeyed_clock_equality_still_requires_its_exact_producer_identity() {
     let emission = emit_checked(&package).expect("timed equality emits after rekeying");
     let rows = emission.equality_producer_identity_rows();
     assert!(!rows.is_empty(), "the source records equality producers");
-    // S3 keys a clock place by its content, so the equality's key is already the
-    // one written; a producer under any other key is the key a replacement
-    // would leave, and must not authorize the row.
-    let stale_ids: HashMap<_, _> = rows
+    let wire = wire(&emission);
+    let written = WireGraph::of_package_value(&wire).expect("written graph");
+    let final_ids: HashMap<_, _> = rows
         .iter()
         .map(|row| {
-            let key = row.application();
-            let stale = fsl_semantics::check::structural_node_key(
-                key.package(),
-                key.path().to_vec(),
-                key.ordinal().saturating_add(1),
+            let value = serde_json::to_value(row.checked_node()).expect("node id");
+            (
+                written.key_of_value(&value).expect("final key"),
+                row.checked_node().clone(),
             )
-            .expect("stale key");
-            (stale, row.checked_node().clone())
         })
         .collect();
+    assert!(
+        rows.iter()
+            .any(|row| !final_ids.contains_key(row.application())),
+        "a timed equality's original key was replaced"
+    );
     let mut ids: HashMap<_, _> = rows
         .iter()
         .map(|row| (row.application().clone(), row.checked_node().clone()))
@@ -736,7 +737,7 @@ fn a_rekeyed_clock_equality_still_requires_its_exact_producer_identity() {
         .map(|row| row.source_map_entry().clone())
         .collect();
     assert!(matches!(
-        equality_producer_emission_rows(package.graph(), &stale_ids, &source_map),
+        equality_producer_emission_rows(package.graph(), &final_ids, &source_map),
         Err(EmitRefusal::MissingEqualityIdentityContext { .. })
     ));
     assert!(equality_producer_emission_rows(package.graph(), &ids, &source_map).is_ok());

@@ -1153,6 +1153,9 @@ pub(crate) struct Lowering<'a> {
     /// timed models, which a `presence_read` names (FSpec FR-322
     /// "Presence").
     timed_places: Vec<timed_clause::TimedPlace>,
+    /// The key the package writer gives each clock place, by the key the
+    /// checker named it with: a claim's constraints are keyed over it.
+    place_final: BTreeMap<NodeKey, NodeKey>,
     /// The `clock_constraint` nodes the claims' `clock_predicate`s name.
     claim_constraints: Vec<timed_clause::ClaimConstraint>,
     /// Each placeholder, and the draft it became once built.
@@ -2348,6 +2351,7 @@ impl<'a> Lowering<'a> {
             functions_open: false,
             deferred_mixed_settlement: false,
             timed_places: Vec::new(),
+            place_final: BTreeMap::new(),
             claim_constraints: Vec::new(),
             placeholders: BTreeMap::new(),
             placeholder_count: 0,
@@ -2817,7 +2821,16 @@ impl<'a> Lowering<'a> {
             Some(Owner::Model(owner)) => owner.identity().to_owned(),
             _ => self.package_name.clone(),
         };
-        let operands = derived_operands(content);
+        let mut operands = derived_operands(content);
+        if (content.node_tag, content.semantic_form) == (NodeTag::TimedModel, "clock_constraint") {
+            for operand in &mut operands {
+                if let filament_exact::PathSegment::Node(key) = operand {
+                    if let Some(settled) = self.place_final.get(key) {
+                        *key = settled.clone();
+                    }
+                }
+            }
+        }
         let key = self.mint_key(location, |ordinal| match &content.declaration {
             Some(names) => declaration_key(&package, names, content.owner_model.as_ref(), ordinal),
             None => super::derived_node_key(
@@ -5628,9 +5641,7 @@ impl<'a> Lowering<'a> {
                         node,
                         operands: Operands::FirstThenEach(reference, slots),
                         next: 0,
-                        terms: vec![LeafTerm::reference_node(
-                            self.timed_place_named(place).into(),
-                        )],
+                        terms: vec![LeafTerm::reference_node(place.clone().into())],
                         keyed,
                     }),
                     frames,
@@ -8135,7 +8146,7 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
                 return operands;
             }
         }
-        (NodeTag::TimedModel, "clock_constraint" | "clock_place") => {
+        (NodeTag::TimedModel, "clock_constraint") => {
             if let Some(operands) = timed_body_operands(&content.body) {
                 return operands;
             }

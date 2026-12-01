@@ -22,11 +22,11 @@ use std::collections::BTreeMap;
 use std::str::FromStr;
 
 use filament_contract_model::{
-    clock_predicate_part_order, CheckedNodeId, CheckedNodeTag, CheckedSemanticNodeV2,
-    CheckedSourceMapEntry, CheckedTerm, LiteralKind, TimedModelForm,
+    CheckedNodeId, CheckedNodeTag, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedTerm,
+    LiteralKind, TimedModelForm,
 };
 use filament_exact::{Integer, Rational};
-use fsl_semantics::check::{ClockConstraintOrder, ClockStepOrder, SlotMaximum};
+use fsl_semantics::check::{clock_part_order, ClockConstraintOrder, ClockStepOrder, SlotMaximum};
 use ix_trace_rs::implements;
 
 /// The deepest term a structural key follows: a key of a term nested
@@ -473,7 +473,7 @@ pub(crate) type ClockPredicateOrder = Vec<(usize, Vec<Vec<CheckedNodeId>>)>;
 /// `clock_predicate` of `nodes` in declared order (FSpec FR-322
 /// "Clock-reading predicate expression"): constraints by the structural
 /// `clock_constraint` member key alone, with no source region, and parts by
-/// IR's [`clock_predicate_part_order`] over each part's predicate and
+/// the shared [`clock_part_order`] over each part's predicate and
 /// constraint ids. Returns each such node's index with those ids, in order.
 ///
 /// # Errors
@@ -516,10 +516,7 @@ pub(crate) fn order_clock_predicates(
                 );
             }
             let order = |left: &Vec<CheckedNodeId>, right: &Vec<CheckedNodeId>| {
-                clock_predicate_part_order(
-                    &left.iter().collect::<Vec<_>>(),
-                    &right.iter().collect::<Vec<_>>(),
-                )
+                clock_part_order(left, right)
             };
             parts.sort_by(order);
             if parts

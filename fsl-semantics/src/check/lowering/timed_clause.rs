@@ -98,9 +98,6 @@ pub(crate) struct TimedPlace {
     path: Vec<PlaceStep>,
     /// The template node.
     node: NodeKey,
-    /// The key the checker named the place by (`ref(p)` carries it), which
-    /// precedes the content key `node` holds.
-    provisional: Option<NodeKey>,
 }
 
 impl Lowering<'_> {
@@ -990,6 +987,16 @@ impl Lowering<'_> {
                 MemberTerm::binding("path", BindingValue::Tuple(TupleTerm::new(path))),
                 MemberTerm::binding("resolved_path", BindingValue::Tuple(TupleTerm::new(rows))),
             ]);
+            let settled = super::timed_body_operands(&body).and_then(|operands| {
+                crate::check::derived_node_key(
+                    &self.package_name,
+                    NodeTag::TimedModel,
+                    "clock_place",
+                    operands,
+                    0,
+                )
+                .ok()
+            });
             let node = self.insert(
                 location,
                 NodeTag::TimedModel,
@@ -998,27 +1005,18 @@ impl Lowering<'_> {
                 None,
                 body,
             )?;
+            if let Some(settled) = settled {
+                self.place_final.insert(node.clone(), settled);
+            }
             self.record(node.clone(), OccurrenceRole::Expression, location.clone());
-            let ordinal = u64::try_from(self.timed_places.len()).unwrap_or(u64::MAX);
-            let provisional = super::super::clock_place_node_key(&self.package_name, ordinal).ok();
             self.timed_places.push(TimedPlace {
                 owner: clock.owner(),
                 path: clock.path().to_vec(),
                 node: node.clone(),
-                provisional,
             });
             nodes.push(node);
         }
         Ok(nodes)
-    }
-
-    /// The `clock_place` node the checker named by `provisional`, or
-    /// `provisional` itself when no template carries that name.
-    pub(super) fn timed_place_named(&self, provisional: &NodeKey) -> NodeKey {
-        self.timed_places
-            .iter()
-            .find(|place| place.provisional.as_ref() == Some(provisional))
-            .map_or_else(|| provisional.clone(), |place| place.node.clone())
     }
 
     /// The `clock_place` template node of the place at `path` of the object

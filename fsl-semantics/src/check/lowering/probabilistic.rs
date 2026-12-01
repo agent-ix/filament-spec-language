@@ -35,7 +35,7 @@ use crate::check::probabilistic::{
 use crate::check::refusal::SemanticCheckRefusal;
 use crate::check::timed_model::clock_fields;
 use crate::check::timed_model::ClockOp;
-use crate::check::{ClockConstraintOrder, ClockStepOrder, SlotMaximum};
+use crate::check::{clock_part_order, ClockConstraintOrder, ClockStepOrder, SlotMaximum};
 use filament_semantic_value::location::ExpressionLocation as Location;
 
 /// What lowering wrote for one reward: the node of the object type that
@@ -677,8 +677,14 @@ impl Lowering<'_> {
             constraints.dedup_by(|left, right| left.1 == right.1);
             lowered.push((data, constraints.into_iter().map(|(_, key)| key).collect()));
         }
-        // Parts ascend by their key nodes in turn, a prefix first.
-        lowered.sort();
+        // Parts ascend by their key nodes in turn, a prefix first, as the
+        // package writer orders them.
+        let part_keys = |(data, constraints): &(NodeKey, Vec<NodeKey>)| {
+            std::iter::once(data.clone())
+                .chain(constraints.iter().cloned())
+                .collect::<Vec<_>>()
+        };
+        lowered.sort_by(|left, right| clock_part_order(&part_keys(left), &part_keys(right)));
         lowered.dedup();
         let mut members = Vec::with_capacity(lowered.len());
         for (data, constraints) in lowered {

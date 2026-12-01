@@ -93,7 +93,7 @@ pub use abstraction::{
     OperationKey, PopulationBinding, RustField, RustParameter, RustPath, RustReceiver,
 };
 pub use abstraction::{AbstractionNodeRefusal, AbstractionNodes};
-pub use clock_order::{ClockConstraintOrder, ClockStepOrder, SlotMaximum};
+pub use clock_order::{clock_part_order, ClockConstraintOrder, ClockStepOrder, SlotMaximum};
 pub use composition::{
     composition_components, CheckedComponent, CheckedComposition, ClauseRef, ComponentGuaranteeKey,
     ComponentPackages, ComponentSubject, CompositionClauseFacts, CompositionCycle,
