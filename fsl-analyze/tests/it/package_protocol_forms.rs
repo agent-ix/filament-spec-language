@@ -817,6 +817,43 @@ fn on_each_instance_bounds_preserve_counts_and_one_obligation_identity() {
 
 #[test]
 #[trace("TC-3215", "FR-1048-AC-5")]
+fn unenumerable_activation_records_preserve_the_source_refusal() {
+    use fsl_eval::simulation::protocol::{ProtocolRefusal, Unsupported};
+
+    for record_type in ["Integer", "Text"] {
+        let body = crate::protocol_roles::unit(
+            &format!("on each (trigger: {record_type}) when (true)"),
+            "",
+            "",
+            "sequence Main { event Work by w as (worked: Boolean) { worked }; }",
+        );
+        let case = crate::protocol_system::Case::new(&body, &[0]);
+        with_case_routes(&case, "R", |source, package, _| {
+            let source = ProtocolSystem::new(
+                ModelSystem::new(source.model.simulation.clone()).expect("source model"),
+                source,
+                Sc,
+            )
+            .err()
+            .expect("the admitted source trigger is unenumerable");
+            let package = ProtocolSystem::new_package(
+                ModelSystem::new(package.model.simulation.clone()).expect("package model"),
+                package,
+                Sc,
+            )
+            .err()
+            .expect("the admitted package trigger is unenumerable");
+            assert_eq!(
+                source,
+                ProtocolRefusal::Unsupported(Unsupported::UnenumerableRecord)
+            );
+            assert_eq!(package, source);
+        });
+    }
+}
+
+#[test]
+#[trace("TC-3215", "FR-1048-AC-5")]
 fn an_undefined_until_predicate_refutes_each_selected_protocol_item_at_its_locus() {
     use filament_exact::Cancel;
     use fsl_analyze::model_check::{check_protocol, ProtocolCheckRequest};
