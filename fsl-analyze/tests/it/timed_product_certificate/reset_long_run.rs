@@ -3,6 +3,8 @@
 
 use super::*;
 
+mod strict_endpoints;
+
 fn two_phase(
     clocks: &[&str],
     extra_operations: &[(&str, &[&str])],
@@ -117,6 +119,89 @@ fn strict_two_phase_ratio_has_exact_infimum_and_closed_maximum() {
         let components = document["components"].as_array().expect("components");
         assert_eq!(components.len(), 1);
         assert_eq!(components[0]["gain"], components[0]["value"]);
+    }
+}
+
+/// The selected package supplies both timing and delay declarations, even
+/// when a second unit binds the same alias to different clocks and rates.
+#[trace("FR-480-AC-22", "FR-480-AC-23", "FR-204-AC-41", "FR-921-AC-25")]
+#[test]
+fn reset_ratios_bind_same_named_models_to_the_claims_own_package() {
+    use crate::prob_world::{Model, Operation, World as PairedWorld};
+    let model = |package, name, up, down, given: bool| Model {
+        package,
+        object: "Call",
+        population: "calls",
+        key: "c",
+        integers: vec![("Phase", 0, 1)],
+        fields: vec![
+            ("phase", format!("ix://{package}/Phase")),
+            ("x", "ix://filament/native/Clock".to_owned()),
+        ],
+        operations: ["up", "down"]
+            .into_iter()
+            .map(|name| Operation {
+                name,
+                parameters: Vec::new(),
+                modifies: vec!["phase", "x"],
+                deletes: false,
+            })
+            .collect(),
+        body: format!(
+            "{}\
+             pre Up{name} using v on M::Call::up {{ self.phase = 0 and self.x = {up} ms }}\n\
+             post Upped{name} using v on M::Call::up {{ self.phase = 1 and self.x = 0 ms }}\n\
+             pre Down{name} using v on M::Call::down {{ self.phase = 1 and self.x = {down} ms }}\n\
+             post Downed{name} using v on M::Call::down {{ self.phase = 0 and self.x = 0 ms }}\n\
+             time invariant UpTime{name} when {{ self.phase = 0 }} {{ self.x <= {up} ms }}\n\
+             time invariant DownTime{name} when {{ self.phase = 1 }} {{ self.x <= {down} ms }}\n\
+             {}{}",
+            timed_world::DENSE,
+            if given {
+                format!("delay M::Call::up ~ discrete {{ {up} ms: 1 }};\n")
+            } else {
+                String::new()
+            },
+            claim(name, "on origin", ">= rational(1, 5)"),
+        ),
+        initial: json!({"phase": {"integer": "0"}}),
+    };
+    let a = || model("test/reset-alias-a", "CA", 1, 3, false);
+    let b = |given| model("test/reset-alias-b", "CB", 3, 1, given);
+    for (selected, mut other, name, expected) in [
+        (a(), b(false), "CA", ratio(1, 4)),
+        (b(false), a(), "CB", ratio(3, 4)),
+        (a(), b(true), "CA", ratio(1, 4)),
+    ] {
+        // Quantity declarations are package-wide and Time has one root.
+        // Mirror the public alias-identity fixture: the selected unit owns
+        // the shared Time/s/ms graph; the companion refers to that same graph.
+        let (quantities, _) = timed_world::DENSE
+            .split_once("time M dense unit ms;\n")
+            .expect("the shared timed fixture separates quantities and source");
+        assert!(other.body.starts_with(quantities));
+        other.body = other.body[quantities.len()..].to_owned();
+        for selected_first in [true, false] {
+            let world = PairedWorld::alongside(&selected, &other, selected_first);
+            let record = fsl_analyze::analyze::settle_exact_engine_report(
+                world.request(name, fsl_replay::ModelCheckLimits::default()),
+                &Cancel::new(),
+            );
+            assert_eq!(proved_value(&record), expected);
+            let bytes = serde_json::to_vec(&document(&record)).expect("certificate JSON");
+            let identity = claim_identity(world.claim(name)).expect("checked identity");
+            let checked = world.checker().check_document(
+                world.package.graph().probabilistic_model().claims(),
+                &identity,
+                &bytes,
+                limits(),
+                &Cancel::new(),
+            );
+            assert!(
+                matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
+                "{name}, selected_first={selected_first}: {checked:?}"
+            );
+        }
     }
 }
 

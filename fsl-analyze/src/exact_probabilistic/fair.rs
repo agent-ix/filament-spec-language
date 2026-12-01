@@ -32,7 +32,7 @@ pub struct FairEndComponent {
 }
 
 /// Why a fair-component computation could not inspect its product.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum FairProductError {
     /// The product graph or its exact action probabilities are malformed.
     #[error("invalid probabilistic product: {0}")]

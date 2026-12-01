@@ -270,7 +270,7 @@ fn refuted_ratio_value(record: &AnalyzeRecord) -> Rational {
         .expect("an independently replayed refutation");
     // Subsystem coverage is the whole probability space; its ratio is a
     // separate value row and is not the path-set probability mass.
-    assert_eq!(replayed.mass(), &ratio(1, 1));
+    assert_eq!(replayed.mass(), Some(&ratio(1, 1)));
     let evidence = replayed.found.evidence();
     let document = fsl_replay::read_reset_long_run_probability_certificate(
         evidence.subsystem.as_ref().expect("subsystem").as_bytes(),

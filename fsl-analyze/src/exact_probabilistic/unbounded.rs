@@ -227,7 +227,7 @@ pub struct GainBias {
 }
 
 /// Why an unbounded product could not be solved.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum UnboundedError {
     /// A state or edge refers outside the product.
     #[error("the probabilistic product contains an invalid state reference")]
@@ -247,6 +247,9 @@ pub enum UnboundedError {
     /// The caller's accounting work-unit limit was reached in MEC refinement.
     #[error("the exact end-component refinement work limit was reached")]
     WorkLimit,
+    /// A scalar or cumulative numerical charge denied by the caller's meter.
+    #[error("the exact numerical solve reached an accounting limit")]
+    Accounting(Box<filament_exact::Incomplete>),
     /// An exact rational exceeded the configured bit budget.
     #[error("maximum exact rational bit length reached")]
     MaxRationalBits,
@@ -2115,6 +2118,37 @@ fn solve_linear(
     matrix: Vec<Vec<Rational>>,
     dense: Dense<'_>,
 ) -> Result<Vec<Rational>, UnboundedError> {
+    solve_linear_with_work(matrix, dense, &mut |_, _| Ok(()))
+}
+
+/// Use the caller's existing meter inside the numerical solve, before each
+/// potentially growing integer or rational intermediate is formed. The same
+/// Bareiss implementation serves the older callers with their existing budget.
+fn solve_linear_accounted(
+    matrix: Vec<Vec<Rational>>,
+    dense: Dense<'_>,
+    max_bits: u64,
+    meter: &mut Meter,
+) -> Result<Vec<Rational>, UnboundedError> {
+    solve_linear_with_work(matrix, dense, &mut |point, bits| {
+        dense.check()?;
+        if bits > max_bits {
+            return Err(UnboundedError::MaxRationalBits);
+        }
+        meter
+            .charge(Charge::new(point).size(filament_exact::LimitKind::IntegerBits, bits))
+            .map_err(|error| match dense.cancel.tripped() {
+                Some(cause) => UnboundedError::Cancelled(cause),
+                None => UnboundedError::Accounting(Box::new(error)),
+            })
+    })
+}
+
+fn solve_linear_with_work(
+    matrix: Vec<Vec<Rational>>,
+    dense: Dense<'_>,
+    work: &mut impl FnMut(ChargePoint, u64) -> Result<(), UnboundedError>,
+) -> Result<Vec<Rational>, UnboundedError> {
     let size = matrix.len();
     if matrix.iter().any(|row| row.len() != size + 1) {
         return Err(UnboundedError::Singular);
@@ -2122,16 +2156,37 @@ fn solve_linear(
     let mut integer_matrix = Vec::with_capacity(size);
     for row in matrix {
         dense.check()?;
-        let common_denominator = row.iter().fold(BigInt::from(1_u8), |common, value| {
+        let mut common_denominator = BigInt::from(1_u8);
+        for value in &row {
+            work(
+                ChargePoint::RationalArithmeticOperands,
+                value.max_part_bits(),
+            )?;
             let denominator = value.denominator().as_big();
-            common.lcm(denominator)
-        });
-        let integer_row: Vec<BigInt> = row
-            .iter()
-            .map(|value| {
-                value.numerator().as_big() * (&common_denominator / value.denominator().as_big())
-            })
-            .collect();
+            // lcm computes a product after gcd reduction. Its unreduced product
+            // is bounded here too, before num-bigint can allocate it.
+            work(
+                ChargePoint::RationalArithmeticNormalize,
+                common_denominator.bits().saturating_add(denominator.bits()),
+            )?;
+            common_denominator = common_denominator.lcm(denominator);
+        }
+        let mut integer_row = Vec::with_capacity(row.len());
+        for value in &row {
+            work(
+                ChargePoint::IntegerDivisionArithmetic,
+                common_denominator.bits(),
+            )?;
+            let multiplier = &common_denominator / value.denominator().as_big();
+            work(
+                ChargePoint::IntegerArithmeticArithmetic,
+                value
+                    .numerator()
+                    .magnitude_bits()
+                    .saturating_add(multiplier.bits()),
+            )?;
+            integer_row.push(value.numerator().as_big() * multiplier);
+        }
         integer_matrix.push(integer_row);
     }
 
@@ -2139,9 +2194,15 @@ fn solve_linear(
     // coefficient growth compared with rational Gaussian elimination.
     let mut previous_pivot = BigInt::from(1_u8);
     for column in 0..size.saturating_sub(1) {
-        let pivot_row = (column..size)
-            .find(|row| !integer_matrix[*row][column].eq(&BigInt::from(0_u8)))
-            .ok_or(UnboundedError::Singular)?;
+        let mut pivot_row = None;
+        for (row, values) in integer_matrix.iter().enumerate().skip(column) {
+            work(ChargePoint::GraphEdge, 0)?;
+            if !values[column].eq(&BigInt::from(0_u8)) {
+                pivot_row = Some(row);
+                break;
+            }
+        }
+        let pivot_row = pivot_row.ok_or(UnboundedError::Singular)?;
         integer_matrix.swap(column, pivot_row);
         let pivot = integer_matrix[column][column].clone();
         for row in column + 1..size {
@@ -2149,8 +2210,26 @@ fn solve_linear(
             let _poll = PivotPoll::enter();
             dense.check()?;
             for entry in column + 1..=size {
-                let numerator = &pivot * &integer_matrix[row][entry]
-                    - &integer_matrix[row][column] * &integer_matrix[column][entry];
+                work(
+                    ChargePoint::IntegerArithmeticArithmetic,
+                    pivot
+                        .bits()
+                        .saturating_add(integer_matrix[row][entry].bits()),
+                )?;
+                let left = &pivot * &integer_matrix[row][entry];
+                work(
+                    ChargePoint::IntegerArithmeticArithmetic,
+                    integer_matrix[row][column]
+                        .bits()
+                        .saturating_add(integer_matrix[column][entry].bits()),
+                )?;
+                let right = &integer_matrix[row][column] * &integer_matrix[column][entry];
+                work(
+                    ChargePoint::IntegerArithmeticArithmetic,
+                    left.bits().max(right.bits()).saturating_add(1),
+                )?;
+                let numerator = left - right;
+                work(ChargePoint::IntegerDivisionArithmetic, numerator.bits())?;
                 let (quotient, remainder) = numerator.div_rem(&previous_pivot);
                 if !remainder.eq(&BigInt::from(0_u8)) {
                     return Err(UnboundedError::Singular);
@@ -2168,12 +2247,34 @@ fn solve_linear(
     for row in (0..size).rev() {
         let mut value = rational_from_big_integer(integer_matrix[row][size].clone());
         for column in row + 1..size {
-            value = value.sub(
-                &rational_from_big_integer(integer_matrix[row][column].clone())
-                    .mul(&solution[column]),
-            );
+            let coefficient = rational_from_big_integer(integer_matrix[row][column].clone());
+            let multiply =
+                filament_exact::RationalArithmetic::Multiply(&coefficient, &solution[column]);
+            work(
+                ChargePoint::RationalArithmeticArithmetic,
+                filament_exact::rational_arithmetic_bits(multiply)
+                    .to_u64()
+                    .unwrap_or(u64::MAX),
+            )?;
+            let product = coefficient.mul(&solution[column]);
+            let subtract = filament_exact::RationalArithmetic::Subtract(&value, &product);
+            work(
+                ChargePoint::RationalArithmeticArithmetic,
+                filament_exact::rational_arithmetic_bits(subtract)
+                    .to_u64()
+                    .unwrap_or(u64::MAX),
+            )?;
+            value = value.sub(&product);
         }
         let diagonal = rational_from_big_integer(integer_matrix[row][row].clone());
+        work(
+            ChargePoint::RationalArithmeticArithmetic,
+            filament_exact::rational_arithmetic_bits(filament_exact::RationalArithmetic::Divide(
+                &value, &diagonal,
+            ))
+            .to_u64()
+            .unwrap_or(u64::MAX),
+        )?;
         solution[row] = value.div(&diagonal).ok_or(UnboundedError::Singular)?;
     }
     Ok(solution)
@@ -3144,7 +3245,7 @@ fn fraction_bias(
                 .mul(&elapsed);
         }
         matrix[count - 1][0] = one();
-        let solution = solve_linear(matrix, dense);
+        let solution = solve_linear_accounted(matrix, dense, limits.max_rational_bits, meter);
         match solution {
             Ok(bias) => {
                 if bias
@@ -3894,6 +3995,170 @@ mod tests {
                 &cancel,
             ),
             Err(UnboundedError::Cancelled(CancelCause::Requested))
+        );
+    }
+
+    /// The existing caller prefix and the solve share one Meter. Exhaust the
+    /// measured solve grant at its last back-substitution operation, rather
+    /// than at graph enumeration or matrix allocation.
+    #[trace("FR-203-AC-29", "FR-204-AC-45")]
+    #[test]
+    fn accounted_dense_solve_stops_at_its_unpaid_back_substitution() {
+        let cancel = Cancel::new();
+        let matrix = || {
+            vec![
+                vec![ratio(2, 1), one(), ratio(5, 1)],
+                vec![one(), ratio(3, 1), ratio(7, 1)],
+            ]
+        };
+        let run = |grant| {
+            let mut meter = Meter::new(fsl_replay::spine::default_accounting(grant));
+            for _ in 0..40 {
+                charge_refinement_work(&mut meter, &cancel).expect("original caller prefix");
+            }
+            meter.enable_charge_capture(1000, 1000);
+            let result =
+                solve_linear_accounted(matrix(), Dense::unlimited(&cancel), 128, &mut meter);
+            let work = meter.consumed(filament_exact::LimitKind::WorkUnits);
+            let capture = meter.take_charge_capture().unwrap().unwrap();
+            (result, work, capture)
+        };
+        let (result, required, _) = run(u64::MAX);
+        assert_eq!(result.unwrap(), vec![ratio(8, 5), ratio(9, 5)]);
+        assert!(required > 40);
+        let (result, consumed, capture) = run(required - 1);
+        let Err(UnboundedError::Accounting(error)) = result else {
+            panic!("the unpaid solve charge must retain its native accounting cause");
+        };
+        assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits);
+        assert_eq!(error.limit, required - 1);
+        assert_eq!(
+            error.charge_point,
+            ChargePoint::RationalArithmeticArithmetic
+        );
+        assert_eq!(consumed, required - 1);
+        let denied = capture.events().last().unwrap();
+        assert_eq!(denied.point, ChargePoint::RationalArithmeticArithmetic);
+        assert_eq!(denied.admission, filament_exact::ChargeAdmission::Denied);
+        assert!(capture
+            .events()
+            .iter()
+            .any(|event| event.point == ChargePoint::IntegerDivisionArithmetic));
+    }
+
+    /// Inputs and the final solution all fit in two bits. Elimination forms
+    /// larger coefficients, so an output-only bit check would wrongly accept.
+    #[trace("FR-203-AC-29", "FR-204-AC-45")]
+    #[test]
+    fn accounted_dense_solve_bounds_intermediates_before_forming_them() {
+        let cancel = Cancel::new();
+        let matrix = || {
+            vec![
+                vec![ratio(3, 1), ratio(2, 1), ratio(3, 1)],
+                vec![ratio(2, 1), ratio(3, 1), ratio(2, 1)],
+            ]
+        };
+        let mut meter = default_refinement_meter(&cancel);
+        meter.enable_charge_capture(1000, 1000);
+        assert_eq!(
+            solve_linear_accounted(matrix(), Dense::unlimited(&cancel), 3, &mut meter),
+            Err(UnboundedError::MaxRationalBits)
+        );
+        let captured = meter.take_charge_capture().unwrap().unwrap();
+        // The last paid step selected an elimination pivot. Its next
+        // multiplication would form 3*3=9 (four bits); the refusal precedes it.
+        assert_eq!(
+            captured.events().last().unwrap().point,
+            ChargePoint::GraphEdge
+        );
+        assert_eq!(
+            solve_linear_accounted(matrix(), Dense::unlimited(&cancel), 128, &mut meter).unwrap(),
+            vec![one(), zero()]
+        );
+    }
+
+    #[trace("FR-203-AC-29", "FR-204-AC-45")]
+    #[test]
+    fn accounted_dense_solve_retains_the_actual_scalar_accounting_denial() {
+        let cancel = Cancel::new();
+        let mut accounting = fsl_replay::spine::default_accounting(u64::MAX);
+        accounting.integer_bits = 3;
+        let mut meter = Meter::new(accounting);
+        let matrix = vec![
+            vec![ratio(3, 1), ratio(2, 1), ratio(3, 1)],
+            vec![ratio(2, 1), ratio(3, 1), ratio(2, 1)],
+        ];
+        let Err(UnboundedError::Accounting(error)) =
+            solve_linear_accounted(matrix, Dense::unlimited(&cancel), 128, &mut meter)
+        else {
+            panic!("the caller's integer ceiling must retain its native stop");
+        };
+        assert_eq!(error.limit_kind, filament_exact::LimitKind::IntegerBits);
+        assert_eq!(error.limit, 3);
+        assert_eq!(error.next_charge, Integer::from(4_u64));
+        assert_eq!(error.charge_point, ChargePoint::IntegerArithmeticArithmetic);
+    }
+
+    /// Exercise the production fraction-bias entry, so bypassing the metered
+    /// solve cannot leave an unused, independently tested accounting helper.
+    #[trace("FR-203-AC-29", "FR-204-AC-45", "FR-199-AC-2", "FR-199-AC-6")]
+    #[test]
+    fn fraction_bias_preserves_the_caller_prefix_at_an_unpaid_solve_charge() {
+        let cancel = Cancel::new();
+        let mut there = edge(0, 1, one());
+        there.elapsed = ratio(2, 1);
+        let mut back = edge(1, 0, one());
+        back.elapsed = one();
+        let product = graph(ProductKind::Mdp, vec![there, back]);
+        let graph = Graph::new(&product).unwrap();
+        let run = |grant| {
+            let mut meter = Meter::new(fsl_replay::spine::default_accounting(grant));
+            for _ in 0..40 {
+                charge_refinement_work(&mut meter, &cancel).unwrap();
+            }
+            meter.enable_charge_capture(1000, 1000);
+            let result = fraction_bias(
+                &graph,
+                &[0, 1],
+                &[true, false],
+                &[vec![0], vec![0]],
+                &ratio(2, 3),
+                UnboundedObjective::Max,
+                &ExactProbLimits::default(),
+                &cancel,
+                &mut meter,
+                0,
+                FractionWeight::Elapsed,
+            );
+            let consumed = meter.consumed(filament_exact::LimitKind::WorkUnits);
+            let capture = meter.take_charge_capture().unwrap().unwrap();
+            (result, consumed, capture)
+        };
+        let (result, _, capture) = run(u64::MAX);
+        let (policy, bias, _) = result.unwrap();
+        assert_eq!(policy, vec![Some(0), Some(0)]);
+        assert_eq!(bias, vec![zero(), ratio(-2, 3)]);
+        // Measure the actual numerical phase boundary, not a fixed price.
+        let numerical = capture
+            .events()
+            .iter()
+            .position(|event| event.point == ChargePoint::RationalArithmeticArithmetic)
+            .expect("the real fraction-bias entry must charge its numerical solve");
+        let grant = 40
+            + capture.events()[..numerical]
+                .iter()
+                .map(|event| event.work_units.to_u64().unwrap())
+                .sum::<u64>();
+        let (result, consumed, _) = run(grant);
+        let Err(UnboundedError::Accounting(error)) = result else {
+            panic!("no bias is issued after an unpaid numerical charge");
+        };
+        assert_eq!(consumed, grant);
+        assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits);
+        assert_eq!(error.limit, grant);
+        assert_eq!(
+            error.charge_point,
+            ChargePoint::RationalArithmeticArithmetic
         );
     }
 
