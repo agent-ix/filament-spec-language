@@ -94,7 +94,7 @@ pub(super) struct Loop<'a> {
 #[derive(Clone)]
 pub(super) enum LoopProof<'a> {
     Source(&'a fsl_semantics::source::CheckedLoopProof),
-    Package(super::package_program::PackageLoopProof),
+    Package(Box<super::package_program::PackageLoopProof>),
 }
 
 /// The admitted expression used at a repeat decision.

@@ -576,10 +576,12 @@ impl<'a> PackageProtocolProgram<'a> {
                             node: control.node.node_id.clone(),
                         })
                 };
-                Some(super::program::LoopProof::Package(PackageLoopProof {
-                    invariant: select(fsl_package::ProtocolProofKind::Invariant)?,
-                    variant: select(fsl_package::ProtocolProofKind::Variant)?,
-                }))
+                Some(super::program::LoopProof::Package(Box::new(
+                    PackageLoopProof {
+                        invariant: select(fsl_package::ProtocolProofKind::Invariant)?,
+                        variant: select(fsl_package::ProtocolProofKind::Variant)?,
+                    },
+                )))
             };
             let reference = |name| match member(body, name) {
                 Some(fsl_package::CheckedTerm::Reference { target }) => {
