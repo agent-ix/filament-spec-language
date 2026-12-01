@@ -9,6 +9,7 @@
 //! The emitter preserves graph order, occurrences, source regions, lock
 //! selections and omission causes. The IR encoder writes the envelope.
 
+use filament_checked::node::NodeKind;
 use ix_trace_rs::implements;
 
 use std::{
@@ -51,11 +52,11 @@ use fsl_semantics::check::quantity_spelling;
 use fsl_semantics::check::wire_id::{StructuralIds, StructuralKeys};
 use fsl_semantics::check::{
     AbstractionNodeRefusal, AbstractionNodes, Arrival, Binding, BindingValue, BodyTerm,
-    CheckedRefinement, CheckedScheduleClaim, CheckedTaskSets, FrameDeletesScoped, FrameModifies,
-    FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue, MeasureEntry,
-    MemberTerm, NodeRef, NodeTag, OperationLaw, Operator, Owner, ScheduleClaim, SchedulingPolicy,
-    SemanticNode, SuppliesEntry, TemporalProfile, TimeNominalForm, TimeNominalOrigin, TupleMember,
-    TupleTerm, Wcet,
+    CheckedNode, CheckedRefinement, CheckedScheduleClaim, CheckedTaskSets, FormulaNode,
+    FormulaNodeId, FrameDeletesScoped, FrameModifies, FrameScope, FrameTerm, GroupMember,
+    GroupTerm, LawRole, LeafTerm, LiteralValue, MeasureEntry, MemberTerm, NodeRef, NodeTag,
+    OperationLaw, Operator, Owner, ScheduleClaim, SchedulingPolicy, SemanticNode, SuppliesEntry,
+    TemporalProfile, TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm, Wcet,
 };
 use fsl_semantics::value::nominal_payload::NominalPayload;
 use fsl_semantics::value::{
@@ -12467,7 +12468,113 @@ fn add_target_body_operands(
                 .or_insert_with(|| preferred_package.into());
         }
     }
+    if let Some(source_graph) = find_component_temporal_graph(package, preferred_package, key) {
+        add_temporal_clause_calls(source_graph, key, preferred_package, operands);
+    }
     Ok(())
+}
+
+#[implements("FSpec-FR-322-AC-137")]
+fn find_temporal_clause_graph<'g>(
+    package: &'g CheckedPackage,
+    key: &NodeKey,
+) -> Option<&'g CheckedGraph> {
+    let graph = package.graph();
+    if graph
+        .temporal_clauses()
+        .iter()
+        .any(|temporal| temporal.identity() == *key)
+    {
+        return Some(graph);
+    }
+    package
+        .dependencies()
+        .values()
+        .find_map(|dependency| find_temporal_clause_graph(dependency, key))
+}
+
+#[implements("FSpec-FR-322-AC-137")]
+fn find_component_temporal_graph<'g>(
+    package: &'g CheckedPackage,
+    preferred_package: &str,
+    key: &NodeKey,
+) -> Option<&'g CheckedGraph> {
+    if let Some((_, dependency)) = package
+        .dependencies()
+        .iter()
+        .find(|(identity, _)| identity.as_str() == preferred_package)
+    {
+        if let Some(graph) = find_temporal_clause_graph(dependency, key) {
+            return Some(graph);
+        }
+    }
+    find_temporal_clause_graph(package, key)
+}
+
+#[implements("FSpec-FR-322-AC-137")]
+fn add_checked_body_calls(
+    root: CheckedNode<'_>,
+    preferred_package: &str,
+    operands: &mut BTreeMap<NodeKey, Box<str>>,
+) {
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        if let NodeKind::ImportedCall { callee, .. } = node.kind() {
+            operands
+                .entry(callee.clone())
+                .or_insert_with(|| preferred_package.into());
+        }
+        pending.extend(node.children());
+    }
+}
+
+#[implements("FSpec-FR-322-AC-137")]
+fn add_temporal_clause_calls(
+    graph: &CheckedGraph,
+    key: &NodeKey,
+    preferred_package: &str,
+    operands: &mut BTreeMap<NodeKey, Box<str>>,
+) {
+    for temporal in graph
+        .temporal_clauses()
+        .iter()
+        .filter(|temporal| temporal.identity() == *key)
+    {
+        for (index, formula_node) in temporal.clause().formula().nodes().iter().enumerate() {
+            let atom = FormulaNodeId::from_arena_index(index);
+            match formula_node {
+                FormulaNode::Holds { .. } => {
+                    if let Some((condition, _)) = temporal.condition(atom) {
+                        add_checked_body_calls(condition, preferred_package, operands);
+                    }
+                }
+                FormulaNode::Aggregate { .. } => {
+                    if let Some(aggregate) = temporal.aggregate_conditions(atom) {
+                        for (expression, _) in [
+                            aggregate.value,
+                            aggregate.filter,
+                            aggregate.predicate,
+                            Some(aggregate.threshold),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        {
+                            add_checked_body_calls(expression, preferred_package, operands);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some((guard, _)) = temporal.guard() {
+            add_checked_body_calls(guard, preferred_package, operands);
+        }
+        for index in 0..temporal.clause().captures().len() {
+            if let Some((capture, _)) = temporal.capture(index) {
+                add_checked_body_calls(capture, preferred_package, operands);
+            }
+        }
+    }
 }
 
 #[implements("FSpec-FR-322-AC-137")]
