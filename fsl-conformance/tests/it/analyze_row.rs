@@ -237,6 +237,43 @@ fn counter_with_set_to() -> Vec<u8> {
     serde_json::to_vec(&model).expect("the extended Counter package is JSON")
 }
 
+/// The Counter model with a dense clock place reset by `inc`.
+fn counter_with_clock() -> Vec<u8> {
+    let mut model: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../cases/counter-step-package.json"))
+            .expect("the Counter package is JSON");
+    let counter = model["types"]
+        .as_array_mut()
+        .expect("types")
+        .iter_mut()
+        .find(|ty| ty["identity"] == "ix://test/counter-step/Counter")
+        .expect("the Counter type");
+    counter["fields"]
+        .as_array_mut()
+        .expect("fields")
+        .push(serde_json::json!({
+            "identity": "ix://test/counter-step/Counter/x",
+            "name": "x",
+            "typeRef": "ix://filament/native/Clock",
+            "presence": "required",
+            "nullable": false,
+            "defaultKind": "none",
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": false},
+            "origin": {"generated": {"generatorIdentity": "ix://test/counter-step/Counter/x",
+                "generatorVersion": "1.0.0", "inputIdentities": ["ix://test/counter-step/Counter/x"]}}
+        }));
+    let inc = counter["operations"]
+        .as_array_mut()
+        .expect("operations")
+        .first_mut()
+        .expect("inc");
+    inc["frame"]["modifies"]
+        .as_array_mut()
+        .expect("modified fields")
+        .push(serde_json::json!("ix://test/counter-step/Counter/x"));
+    serde_json::to_vec(&model).expect("the timed Counter package is JSON")
+}
+
 /// FR-628-AC-1 (TC-1391): source compilation reaches the state-graph engine;
 /// the four-state Counter graph proves reachability of value 3 and refutes
 /// reachability of a value above its declared bound with a replayed witness.
@@ -286,7 +323,7 @@ fn state_graph_cell() {
 #[test]
 fn hyper_cell() {
     let source = format!(
-        "{}\nprofile inf = \"filament.temporal.infinite-trace/v1\";\n\
+        "{}\n\
          hyper Equal using inf over behaviours (c: M::Counter) \
          forall trace a of M forall trace b of M {{ \
              always holds(c.value @ a = c.value @ b) }}\n\
@@ -297,7 +334,7 @@ fn hyper_cell() {
     )
     .replace(
         "profile v = \"filament.value.complete/v1\";",
-        "profile v = \"filament.model.complete/v1\";",
+        "profile v = \"filament.model.complete/v1\";\nprofile inf = \"filament.temporal.infinite-trace/v1\";",
     );
     let (document, exit) = analyze_source_wire(
         &source,
@@ -400,6 +437,133 @@ fn strong_fairness_cell() {
         &filament_exact::Cancel::new(),
     )
     .expect_err("an ill-typed fairness source is refused before the engine runs");
+    assert_eq!(refusal["category"], "refusal", "{refusal}");
+    assert_eq!(refusal["diagnostics"][0]["code"], "ill_typed", "{refusal}");
+}
+
+/// FR-630-AC-1 (TC-1391): source analysis proves the identity refinement and
+/// refutes a mapping that diverges after the first concrete step, replaying
+/// the failing step from the checked source.
+#[trace("TC-1391", "FR-630-AC-1")]
+#[test]
+fn refinement_cell() {
+    let source = format!(
+        "{}\n\
+         refinement Same using t0 abstract Spec concrete M {{\n\
+             population Spec::counters from M::counters;\n\
+             object Spec::Counter from M::Counter {{ value = self.value; }}\n\
+             step M::Counter::inc -> Spec::Counter::inc(self);\n\
+         }}\n\
+         refinement Diverges using t0 abstract Spec concrete M {{\n\
+             population Spec::counters from M::counters;\n\
+             object Spec::Counter from M::Counter {{ \
+                 value = if self.value = 0 then 0 else 2; }}\n\
+             step M::Counter::inc -> Spec::Counter::inc(self);\n\
+         }}\n",
+        std::str::from_utf8(include_bytes!("../../cases/counter-step.native")).expect("UTF-8")
+    )
+    .replace(
+        "profile v = \"filament.value.complete/v1\";",
+        "profile v = \"filament.model.complete/v1\";\nmodel Spec = \"test/counter-step\";",
+    );
+    let (document, exit) = analyze_source_wire(
+        &source,
+        serde_json::json!([
+            {"claim": "Same", "kind": "refinement", "temporal": {"item_kind": "refinement"}},
+            {"claim": "Diverges", "kind": "refinement", "temporal": {"item_kind": "refinement"}}
+        ]),
+        serde_json::json!({}),
+        &filament_exact::Cancel::new(),
+    )
+    .unwrap_or_else(|refusal| panic!("source refinement items are admitted: {refusal}"));
+    let items = document["items"].as_array().expect("two items");
+    assert_eq!(items.len(), 2, "{document}");
+    assert_eq!(items[0]["record"]["result"], "proved", "{document}");
+    assert_eq!(
+        items[0]["record"]["certification"], "certified",
+        "{document}"
+    );
+    assert_eq!(items[1]["record"]["result"], "refuted", "{document}");
+    assert_eq!(
+        items[1]["counterexample"]["steps"].as_array().map(Vec::len),
+        Some(2),
+        "{document}"
+    );
+    assert_eq!(
+        items[1]["counterexample"]["refinement_failure"]["kind"], "AbstractStepRejected",
+        "{document}"
+    );
+    assert_eq!(items[1]["replay"]["reproduced"], true, "{document}");
+    assert_eq!(exit, 10);
+
+    let ill_typed = source.replace("value = self.value;", "value = self.missing;");
+    let refusal = analyze_source_wire(
+        &ill_typed,
+        serde_json::json!([{"claim": "Same", "kind": "refinement",
+            "temporal": {"item_kind": "refinement"}}]),
+        serde_json::json!({}),
+        &filament_exact::Cancel::new(),
+    )
+    .expect_err("an ill-typed refinement source is refused before the engine runs");
+    assert_eq!(refusal["category"], "refusal", "{refusal}");
+    assert_eq!(refusal["diagnostics"][0]["code"], "ill_typed", "{refusal}");
+}
+
+/// FR-632-AC-1 (TC-1391): source analysis routes a dense-time claim through
+/// EN-6 and returns a certified zone verdict. The ill-typed temporal body is
+/// rejected at compilation before a zone search begins.
+#[trace("TC-1391", "FR-632-AC-1")]
+#[test]
+fn zones_cell() {
+    let source = format!(
+        "{}\n\
+         temporal Within using t over (c: M::Counter) clock \"model-time\" \
+         on origin {{ always [0 ms, 3 ms] holds(c.value <= 3) }}\n",
+        std::str::from_utf8(include_bytes!("../../cases/counter-step.native")).expect("UTF-8")
+    )
+    .replace(
+        "profile v = \"filament.value.complete/v1\";",
+        "profile v = \"filament.model.complete/v1\";\nprofile t = \"filament.temporal.complete/v1\";",
+    )
+    .replace(
+        "model M = \"test/counter-step\";",
+        "model M = \"test/counter-step\";\ntime M dense unit ms;",
+    )
+    .replace(
+        "post Inc using v on M::Counter::inc { self.value - pre(self.value) = 1 }",
+        "post Inc using v on M::Counter::inc { self.value - pre(self.value) = 1 and self.x = 0 ms }",
+    );
+    let model = counter_with_clock();
+    let (document, exit) = analyze_source_wire_with_model(
+        &source,
+        &model,
+        serde_json::json!([{"claim": "Within"}]),
+        serde_json::json!({}),
+        &filament_exact::Cancel::new(),
+    )
+    .unwrap_or_else(|refusal| panic!("source timed item is admitted: {refusal}"));
+    let item = &document["items"][0];
+    assert_eq!(item["record"]["result"], "proved", "{document}");
+    assert_eq!(
+        item["record"]["basis"]["type"], "zone-certified",
+        "{document}"
+    );
+    assert_eq!(item["record"]["certification"], "certified", "{document}");
+    assert_eq!(
+        item["request"]["candidates"]["backends"][0], "en-6",
+        "{document}"
+    );
+    assert_eq!(exit, 0);
+
+    let ill_typed = source.replace("c.value <= 3", "c.value <= true");
+    let refusal = analyze_source_wire_with_model(
+        &ill_typed,
+        &model,
+        serde_json::json!([{"claim": "Within"}]),
+        serde_json::json!({}),
+        &filament_exact::Cancel::new(),
+    )
+    .expect_err("an ill-typed timed source is refused before the zone engine runs");
     assert_eq!(refusal["category"], "refusal", "{refusal}");
     assert_eq!(refusal["diagnostics"][0]["code"], "ill_typed", "{refusal}");
 }
