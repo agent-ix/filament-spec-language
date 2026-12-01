@@ -269,6 +269,30 @@ fn the_newly_compiled_forms_are_explored() {
 fn a_protocol_over_binding_names_the_admitted_member_type() {
     let fixture = base_fixture(SOURCE);
     let (request, over) = simulation(&fixture);
+    let model = ModelSystem::new(request.clone()).expect("the genuine protocol subject admits");
+    let protocol = request
+        .input
+        .evaluator
+        .protocol("Flow")
+        .expect("the checked protocol exists");
+    let binder = protocol
+        .slots
+        .binders
+        .first()
+        .expect("the over binder exists");
+    let instances = model
+        .instances(&binder.value_type)
+        .expect("the original over domain reads");
+    assert!(
+        instances.contains(&over),
+        "the selected binding belongs to the original domain: {instances:?}"
+    );
+    let filament_exact::ValueType::Reference(declared) = &binder.value_type else {
+        panic!("a reference over binder");
+    };
+    model
+        .written_reference(declared.clone(), &over)
+        .expect("the original admitted subtype reference writes");
     let reference = over_reference(request, "Flow", &over).expect("the instance binds");
 
     assert_eq!(
