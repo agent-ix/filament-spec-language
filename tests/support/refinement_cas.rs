@@ -585,7 +585,11 @@ pub fn unit_text(
             .sum::<usize>();
         refinement.split_at(split)
     };
-    let workers = if variant.tick || variant.fairness_toggle || variant.object_argument {
+    let workers = if variant.object_argument {
+        "pre PingReady using v on Impl::Counter::ping { true }\n\
+         post PingStays using v on Impl::Counter::ping { self.value = pre(self.value) }\n"
+            .to_owned()
+    } else if variant.tick || variant.fairness_toggle {
         String::new()
     } else {
         format!("{}{}", worker("A", variant), worker("B", variant))

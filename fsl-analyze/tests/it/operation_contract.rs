@@ -909,26 +909,10 @@ mod simulation {
              }";
         let world = Cas::with(Variant::OBJECT_ARGUMENT, refinement);
         let claim = item(&world, Some("ping"));
-        let selected = select_contract(world.package(), &claim).expect("selects");
-        let selected_subject = format!("{:?}", selected.subject());
-        let direct = fsl_analyze::contract_check::check_contract(
-            ContractRequest {
-                package: Some(world.package()),
-                input: None,
-                claim: selected,
-                subject: world.concrete_request(UNLIMITED),
-                abstract_subject: Some(AbstractSubject {
-                    package: world.package(),
-                    initial: vec![world.abstract_initial()],
-                }),
-                max_cases: None,
-            },
-            &Cancel::new(),
-        );
         let record = run(&world, &claim);
         assert!(
             matches!(terminal(&record), TerminalValue::Refuted),
-            "expected a refuted simulation-step with a spelled document, got {:?}; wire: {:?}; diagnostic: {:?}; selected: {}; direct check: {:?}",
+            "expected a refuted simulation-step with a spelled document, got {:?}; wire: {:?}; diagnostic: {:?}",
             terminal(&record),
             record
                 .contract_check
@@ -937,8 +921,6 @@ mod simulation {
             record
                 .terminal()
                 .map(|terminal| (terminal.diagnostic(), terminal.diagnostic_detail())),
-            selected_subject,
-            direct
         );
         let counterexample = record
             .contract_check
@@ -948,10 +930,16 @@ mod simulation {
             counterexample.obligation,
             ContractObligation::SimulationStep
         );
-        let (_, counterexamples) =
+        let counterexample_wire = record
+            .contract_check
+            .as_ref()
+            .map(|spelled| format!("{:?}", spelled.wire));
+        let (terminals, counterexamples) =
             fsl_analyze::analyze::split_records(vec![record], world.package());
         let [found] = counterexamples.as_slice() else {
-            panic!("one refuted item");
+            panic!(
+                "one refuted item; terminals: {terminals:#?}; counterexample wire: {counterexample_wire:#?}"
+            );
         };
         let execution = &found.wire.as_ref().expect("the violation is spelled")["executions"][0];
         let arguments = execution["abstract_arguments"]
