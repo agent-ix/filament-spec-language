@@ -567,14 +567,15 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
     let source_text = unit(
         EVENT,
         &format!(
-            "{}{}\nprofile u = \"filament.temporal.infinite-trace/v1\";\n\
+            "{}{}\n\
              temporal Independent using u over (c: Config::ConfigVersion) clock \"model-steps\" on origin {{ always holds(c.versionNumber >= 0) }}\n\
              possible Reach using v over (c: Config::ConfigVersion) {{ true }}\n\
              function Twice using v(x: Int[0, 2]): Int[0, 4] pure {{ x + x }}\n",
             declared("First", "eventually[0,1] holds(c.versionNumber = 2)"),
             declared("Second", "always[0,1] holds(c.versionNumber >= 0)")
         ),
-    );
+    )
+    .replace("model Config =", "profile u = \"filament.temporal.infinite-trace/v1\";\nmodel Config =");
     let graph = check_graph(&source_text);
     let declarations: Vec<_> = graph
         .temporal_clauses()
