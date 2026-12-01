@@ -347,7 +347,7 @@ fn default_deadlock_items_follow_the_read_model_and_its_opt_out() {
 
 /// Several imported models do not prevent selected hyper claims from
 /// contributing the one derived item of their shared alias subject.
-#[trace("FR-124-AC-12", "FSpec-FR-368-AC-22", "FR-173-AC-4", "FR-620-AC-5")]
+#[trace("FR-173-AC-4", "FR-620-AC-5")]
 #[test]
 fn hyper_claims_keep_their_per_alias_deadlock_item() {
     let claims = "hyper Same using inf over behaviours (v: V::Vault) \
@@ -386,8 +386,29 @@ fn hyper_claims_keep_their_per_alias_deadlock_item() {
             "deadlock-freedom",
             "{document}"
         );
+        assert_eq!(
+            package.item(first + 2)["request"]["claim"]["node"]["package"],
+            PACKAGE,
+            "{document}"
+        );
         if explicit {
-            assert_equal(&world.source, &package);
+            let source_document = world.source.document();
+            let source_claims: Vec<_> = source_document["items"]
+                .as_array()
+                .expect("source items")
+                .iter()
+                .map(|item| item["claim_name"].as_str().expect("claim name"))
+                .collect();
+            assert_eq!(source_claims, package_claims, "{source_document}");
+            for index in 0..expected.len() {
+                for member in ["record", "counterexample", "replay"] {
+                    assert_eq!(
+                        package.item(index)[member],
+                        world.source.item(index)[member],
+                        "item {index} {member}: {document}"
+                    );
+                }
+            }
         }
     }
 }
