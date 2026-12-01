@@ -506,6 +506,34 @@ where
     )
 }
 
+/// [`retain`] with the request's selected state identity mode.
+#[implements("FR-126-AC-33")]
+pub(super) fn retain_with_fingerprint<S: RetainedTransitionSystem>(
+    system: &S,
+    limits: Limits,
+    identity: IdentityLimits,
+    max_depth: Option<usize>,
+    fingerprint: Option<FingerprintOptions>,
+    poll: impl FnMut() -> bool,
+) -> RetainResult<S>
+where
+    S::State: Clone,
+{
+    retain_reduced_admitting(
+        system,
+        &SymmetryGroup::default(),
+        None,
+        RetainConfig {
+            limits,
+            identity,
+            max_depth,
+            fingerprint,
+        },
+        poll,
+        |_: &S::State, _: usize| Ok(()),
+    )
+}
+
 /// `state` canonicalised under `group` by `system`'s hook, with the
 /// permutation that maps it there: `state` and the identity under the
 /// trivial group.

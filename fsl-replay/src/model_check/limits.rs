@@ -664,6 +664,10 @@ mod tests {
             ModelCheckLimit::MaxAutomatonStates => {
                 ("max_automaton_states", "model_check.max_automaton_states")
             }
+            ModelCheckLimit::SpillMemoryBytes => (
+                "spill_memory_bytes",
+                "model_check.spill_memory_ceiling_bytes",
+            ),
             ModelCheckLimit::ExactProbMaxStates => ("max_states", "exact_prob.max_states"),
             ModelCheckLimit::ExactProbMaxTransitions => {
                 ("max_transitions", "exact_prob.max_transitions")

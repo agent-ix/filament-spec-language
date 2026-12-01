@@ -67,8 +67,8 @@ use fsl_semantics::check::{CheckedHyperClause, HyperForm, TemporalProfile};
 use ix_trace_rs::implements;
 
 use super::{
-    fault, instances, retain, tree_path, widen, FairModel, HyperGraph, HyperRefusal, Positions,
-    ProductStateId, RetainedEdge, Totals, BOUND_POSITIONS,
+    fault, instances, retain_with_fingerprint, tree_path, widen, FairModel, HyperGraph,
+    HyperRefusal, Positions, ProductStateId, RetainedEdge, Totals, BOUND_POSITIONS,
 };
 use crate::model_check::check::not_simulated;
 use crate::model_check::fair_walk::fairness_constraints;
@@ -760,11 +760,12 @@ impl<'a> Run<'_, 'a> {
             return Ok(Explored::Halted(self.halt_end(&product)?));
         }
         let spent = limits.limits;
-        let exploration = retain(
+        let exploration = retain_with_fingerprint(
             &product,
             shared.remaining(spent),
             IdentityLimits::default(),
             self.request.max_depth,
+            self.request.fingerprint,
             || self.cancel.poll() && self.cancel.cause().is_some(),
         )
         .map_err(|error| error.model_refusal(IdentityLimits::default()))?;
@@ -776,8 +777,18 @@ impl<'a> Run<'_, 'a> {
             | Outcome::Stopped { stats, .. } => stats.transitions,
         };
         let automaton = widen(product.automaton().reached_states());
-        shared.add(&exploration.graph, transitions, automaton);
-        mine.add(&exploration.graph, transitions, automaton);
+        shared.add(
+            &exploration.graph,
+            transitions,
+            automaton,
+            exploration.fingerprint_key_inputs,
+        );
+        mine.add(
+            &exploration.graph,
+            transitions,
+            automaton,
+            exploration.fingerprint_key_inputs,
+        );
         let (end, horizon_cut) = match &exploration.outcome {
             Outcome::Exhaustive(_) => (RunEnd::Completed, false),
             Outcome::BoundReached { .. } => (RunEnd::Completed, true),

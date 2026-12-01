@@ -155,8 +155,8 @@ use super::check::{
 };
 use super::fair_walk::{tree_path, FairModel};
 use super::graph::{
-    retain, retain_reduced_admitting, GraphExploration, ProductStateId, RetainConfig, RetainedEdge,
-    RetainedGraph, RetainedTransitionSystem, StateRebuildError,
+    retain_reduced_admitting, retain_with_fingerprint, GraphExploration, ProductStateId,
+    RetainConfig, RetainedEdge, RetainedGraph, RetainedTransitionSystem, StateRebuildError,
 };
 use super::reduce;
 use crate::analyze::EngineBounds;
@@ -589,6 +589,7 @@ struct Totals {
     edges: u64,
     automaton_states: u64,
     depth: u64,
+    fingerprint_key_inputs: u64,
     /// The product states the state constraint cut a successor at.
     boundary: u64,
 }
@@ -628,9 +629,18 @@ impl Totals {
         }
     }
 
-    fn add(&mut self, graph: &HyperGraph, edges: usize, automaton: u64) {
+    fn add(
+        &mut self,
+        graph: &HyperGraph,
+        edges: usize,
+        automaton: u64,
+        fingerprint_key_inputs: u64,
+    ) {
         self.states = self.states.saturating_add(widen(graph.states().len()));
         self.edges = self.edges.saturating_add(widen(edges));
+        self.fingerprint_key_inputs = self
+            .fingerprint_key_inputs
+            .saturating_add(fingerprint_key_inputs);
         // Every instance translates the same body into the same automaton.
         self.automaton_states = self.automaton_states.max(automaton);
         let depth = graph.states().iter().map(|s| s.depth).max().unwrap_or(0);
@@ -1159,7 +1169,7 @@ impl<'a> Run<'_, 'a> {
         &self,
         instances: &[Vec<ParameterBinding>],
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
-        let totals = Totals::default();
+        let mut totals = Totals::default();
         if self.cancel.poll() {
             if let Some(source) = self.cancel.cause() {
                 return Ok(stopped(
@@ -1185,7 +1195,7 @@ impl<'a> Run<'_, 'a> {
         if uses_closed_executions(self.request.clause) {
             return self.decide_closed(instances, totals);
         }
-        if let Some(outcome) = self.precheck(&totals)? {
+        if let Some(outcome) = self.precheck(&mut totals)? {
             return Ok(outcome);
         }
         if self.witness {
@@ -1611,6 +1621,14 @@ impl<'a> Run<'_, 'a> {
                 classes: self.copy.classes().to_vec(),
             });
         }
+        if let Some(options) = self.request.fingerprint {
+            return Ok(HyperOutcome::FingerprintComplete {
+                fingerprint_bits: options.bits.get(),
+                fingerprint_seed: options.seed.bytes(),
+                fingerprint_key_inputs: totals.fingerprint_key_inputs,
+                stats: totals.stats(),
+            });
+        }
         Ok(
             if reductions.is_empty() && self.request.reductions.constraint.is_none() {
                 HyperOutcome::Holds {
@@ -1643,7 +1661,7 @@ impl<'a> Run<'_, 'a> {
     /// HC-8: explore each distinct subject's reachable graph once under the
     /// request's limits. A subject that alone reaches a limit stops the item
     /// before any product is built.
-    fn precheck(&self, totals: &Totals) -> Result<Option<HyperOutcome>, ModelCheckRefusal> {
+    fn precheck(&self, totals: &mut Totals) -> Result<Option<HyperOutcome>, ModelCheckRefusal> {
         let limits = self.request.limits.limits;
         for system in &self.systems {
             let watched = Watched {
@@ -1666,6 +1684,9 @@ impl<'a> Run<'_, 'a> {
                 |_: &_, key_len: usize| self.admit(key_len),
             )
             .map_err(|error| error.model_refusal(IdentityLimits::default()))?;
+            totals.fingerprint_key_inputs = totals
+                .fingerprint_key_inputs
+                .saturating_add(exploration.fingerprint_key_inputs);
             match exploration.outcome {
                 Outcome::Exhaustive(_) => {}
                 Outcome::Bounded { limit, .. } => {
@@ -2036,6 +2057,7 @@ impl<'a> Run<'_, 'a> {
             &exploration.graph,
             transitions,
             widen(product.automaton().reached_states()),
+            exploration.fingerprint_key_inputs,
         );
         totals.boundary = totals.boundary.saturating_add(product.boundary_states());
         let ending = match &exploration.outcome {

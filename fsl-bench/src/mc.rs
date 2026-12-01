@@ -305,6 +305,8 @@ fn run_state_graph_subject(
             limits,
             workers: 1,
             seed: None,
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             retained: None,
         },
         &Cancel::new(),
