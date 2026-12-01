@@ -232,7 +232,7 @@ fn the_state_graph_pipeline_runs_and_settles_each_instance() {
 #[test]
 fn the_state_graph_request_constraint_reaches_instance_record_selection() {
     let claims = format!(
-        "constraint AllStates using v on M::ConfigVersion at current {{ self.versionNumber >= 0 }}\n{REACHES_TWO}"
+        "constraint AllStates using v on Config::ConfigVersion at current {{ self.versionNumber >= 0 }}\n{REACHES_TWO}"
     );
     let world = config_world(&claims, &[(0, 0)]);
     let settle = |state_constraint: bool| {
@@ -256,8 +256,8 @@ fn the_state_graph_request_constraint_reaches_instance_record_selection() {
     let p = settle(false);
     let q = settle(true);
 
-    assert!(matches!(p.value, TerminalValue::Proved { .. }));
-    assert!(matches!(q.value, TerminalValue::Proved { .. }));
+    assert!(matches!(&p.value, TerminalValue::Proved { .. }));
+    assert!(matches!(&q.value, TerminalValue::Proved { .. }));
     assert!(!p.state_constraint, "p's request has no state constraint");
     assert!(q.state_constraint, "q's request selects AllStates");
     assert_eq!(

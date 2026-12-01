@@ -13,7 +13,8 @@ pub trait InstanceRecord {
     /// The terminal value settled for this instance.
     fn terminal_value(&self) -> &TerminalValue;
 
-    /// Whether this instance's proof run used a state constraint (FR-160).
+    /// Whether the instance's proof run used a state constraint
+    /// (FR-621-AC-25(k)).
     fn state_constraint(&self) -> bool {
         false
     }
