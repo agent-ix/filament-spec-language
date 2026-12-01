@@ -572,6 +572,7 @@ fn render(
 /// A reported step argument or receiver in FSpec FR-181's wire form: the
 /// engine holds an object identity as its key text, the wire as the lowercase
 /// hexadecimal of its UTF-8 bytes.
+#[implements("FR-741-AC-7")]
 fn rendered_argument(text: &str) -> Result<Json, RunCause> {
     let value: Json = serde_json::from_str(text)
         .map_err(|_| method_failure("a reported argument is not canonical typed JSON"))?;

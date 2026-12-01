@@ -1012,7 +1012,7 @@ fn step<T: Spelling>(step: &ModelStep<T>) -> Result<Json, CounterexampleWireErro
 /// reference every result writes (graph evidence, a counterexample or exact
 /// entry binding, a protocol subject): its identity is the lowercase
 /// hexadecimal of the key's UTF-8 bytes.
-#[implements("FR-628-AC-4")]
+#[implements("FR-628-AC-4", "FR-741-AC-7")]
 pub(super) fn typed_reference(
     reference_value: &ObjectReference,
 ) -> Result<Json, CounterexampleWireError> {
@@ -2095,6 +2095,7 @@ pub struct ProtocolWire {
 /// # Errors
 ///
 /// [`CounterexampleWireError`] for a member FR-433 does not spell here.
+#[implements("FR-741-AC-7")]
 pub fn protocol_temporal_wire(
     counterexample: &TemporalCounterexample<ProtocolTransition>,
     subject: &ProtocolWire,
