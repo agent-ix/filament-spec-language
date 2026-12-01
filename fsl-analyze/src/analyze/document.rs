@@ -5425,8 +5425,15 @@ fn write_run(
     let mut records: Vec<TerminalRecord> = outcome.records;
     records.extend(settled.values().map(|(_, record)| record.clone()));
     records.sort_by_key(TerminalRecord::request_index);
-    let entered_stage = records.iter().map(|record|
-        super::item_stage(record, &outcome.counterexamples, routes.get(&record.request_index()).copied()))
+    let entered_stage = records
+        .iter()
+        .map(|record| {
+            super::item_stage(
+                record,
+                &outcome.counterexamples,
+                routes.get(&record.request_index()).copied(),
+            )
+        })
         .max_by_key(|stage| super::stage_rank(*stage))
         .unwrap_or(fsl_replay::OutcomeStage::S4);
     let base = super::analyze_document_routed(&records, &outcome.counterexamples, routes)
@@ -5578,8 +5585,8 @@ fn write_run(
             .map_err(|_| AnalyzeDocumentError::Fault)?;
         document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
         if document["category"] != "internal-failure" {
-            document["last_stage"] = serde_json::to_value(entered_stage)
-                .map_err(|_| AnalyzeDocumentError::Fault)?;
+            document["last_stage"] =
+                serde_json::to_value(entered_stage).map_err(|_| AnalyzeDocumentError::Fault)?;
         }
     }
     document["items"] = Value::Array(items.clone());
@@ -5630,6 +5637,11 @@ fn unavailable_graph_record(
     if matches!(cause, super::GraphUnavailable::EmitRefused(refusal) if refusal.cause().is_none()) {
         return Err(HeldIdentityError::NoGraph(cause.clone()).into());
     }
+    let reason = match cause {
+        super::GraphUnavailable::EmitRefused(refusal) => refusal.to_string(),
+        super::GraphUnavailable::NotEmitted => "the package has no complete emitted node graph".to_owned(),
+        super::GraphUnavailable::Unreadable(reason) => reason.clone(),
+    };
     Ok(TerminalRecord::disposition_unavailable_graph(
         index,
         cause.code(),
@@ -5637,7 +5649,7 @@ fn unavailable_graph_record(
             cause.code().as_str(),
             cause.cause().unwrap_or("invalid-value"),
         ),
-        Map::from_iter([("reason".to_owned(), json!(format!("{cause:?}")))]),
+        Map::from_iter([("reason".to_owned(), json!(reason))]),
     ))
 }
 
@@ -6229,9 +6241,14 @@ mod graph_failure_tests {
     #[trace("FR-621-AC-32")]
     #[test]
     fn a_cause_less_emission_failure_keeps_its_original_typed_representation() {
-        let cause = super::super::GraphUnavailable::EmitRefused(Box::new(fsl_package::EmitRefusal::SourceMapInvariant));
-        let error = unavailable_graph_record(RequestIndex::new(0), &cause).expect_err("there is no published item catalog cause to invent");
-        assert!(matches!(error, AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(original)) if original == cause));
+        let cause = super::super::GraphUnavailable::EmitRefused(Box::new(
+            fsl_package::EmitRefusal::SourceMapInvariant,
+        ));
+        let error = unavailable_graph_record(RequestIndex::new(0), &cause)
+            .expect_err("there is no published item catalog cause to invent");
+        assert!(
+            matches!(error, AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(original)) if original == cause)
+        );
     }
 }
 

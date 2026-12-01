@@ -435,11 +435,17 @@ mod tests {
     fn unavailable_declarations_only_stop_items_whose_ids_depend_on_them() {
         let graph = graph("own");
         let unavailable = BTreeMap::from([(graph.keys()[0].clone(), GraphUnavailable::NotEmitted)]);
-        assert!(matches!(ensure_available(&id("own", "own", "leaf"), &unavailable),
-            Err(HeldIdentityError::NoGraph(GraphUnavailable::NotEmitted))));
-        ensure_available(&id("own", "own", "wrap"), &unavailable).expect("independent operand remains available");
-        ensure_available(&json!({"node_id": id("own", "own", "leaf"), "model": "test/m", "ordinal": 0}), &unavailable)
-            .expect("certificate identities stay structural");
+        assert!(matches!(
+            ensure_available(&id("own", "own", "leaf"), &unavailable),
+            Err(HeldIdentityError::NoGraph(GraphUnavailable::NotEmitted))
+        ));
+        ensure_available(&id("own", "own", "wrap"), &unavailable)
+            .expect("independent operand remains available");
+        ensure_available(
+            &json!({"node_id": id("own", "own", "leaf"), "model": "test/m", "ordinal": 0}),
+            &unavailable,
+        )
+        .expect("certificate identities stay structural");
     }
 
     /// FR-621-AC-17, FSpec FR-322 "Scope": a peer assumption id of a key is
@@ -475,12 +481,22 @@ mod tests {
                 [1],
             json!({"node": 1})
         );
-        let unavailable = BTreeMap::from([(Some("test/part-c".to_owned()), BTreeMap::from([
-            (graph("test/part-c").keys()[1].clone(), GraphUnavailable::NotEmitted),
-        ]))]);
-        let blocked = ComponentScope { components: &components, graphs: &graphs, unavailable: Some(&unavailable) };
-        assert!(matches!(hold(&value, &graph("own"), Some(&blocked), None),
-            Err(HeldIdentityError::NoGraph(GraphUnavailable::NotEmitted))));
+        let unavailable = BTreeMap::from([(
+            Some("test/part-c".to_owned()),
+            BTreeMap::from([(
+                graph("test/part-c").keys()[1].clone(),
+                GraphUnavailable::NotEmitted,
+            )]),
+        )]);
+        let blocked = ComponentScope {
+            components: &components,
+            graphs: &graphs,
+            unavailable: Some(&unavailable),
+        };
+        assert!(matches!(
+            hold(&value, &graph("own"), Some(&blocked), None),
+            Err(HeldIdentityError::NoGraph(GraphUnavailable::NotEmitted))
+        ));
         // A clause no guarantee of the declaration names has no graph.
         let none = ComponentScope {
             components: &self::components(),

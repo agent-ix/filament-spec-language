@@ -8912,7 +8912,9 @@ fn emit_package_nodes(
         temporal_selections,
         retained_graph.as_deref_mut(),
     );
-    let missing_selection = retained_graph.as_ref().and_then(|retained| retained.refusal.clone());
+    let missing_selection = retained_graph
+        .as_ref()
+        .and_then(|retained| retained.refusal.clone());
     let WrittenTemporalRows {
         bindings: temporal_bindings,
         names: temporal_clause_names,
@@ -11505,9 +11507,14 @@ fn temporal_binding_rows(
         );
     if let Some(capture) = capture {
         for (_, source_ref, span, declaration, node) in missing {
-            capture.unavailable.entry(node).or_insert(EmitRefusal::MissingTemporalClockSelection {
-                declaration, source_ref, span,
-            });
+            capture
+                .unavailable
+                .entry(node)
+                .or_insert(EmitRefusal::MissingTemporalClockSelection {
+                    declaration,
+                    source_ref,
+                    span,
+                });
         }
         capture.refusal = first;
     } else if let Some(first) = first {

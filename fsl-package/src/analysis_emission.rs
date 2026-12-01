@@ -12,7 +12,10 @@ use crate::{Emission, EmitRefusal};
 
 /// The source emitter's outcome for an analysis request (FR-621).
 #[derive(Clone)]
-#[allow(clippy::large_enum_variant, reason = "keep successful emission on its existing allocation path")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "keep successful emission on its existing allocation path"
+)]
 pub enum AnalysisEmission {
     /// Complete package bytes, eligible for ordinary strict read-back.
     Complete(Emission),
