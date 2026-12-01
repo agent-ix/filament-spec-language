@@ -558,7 +558,11 @@ fn a_package_route_refutation_replays_from_the_handoff_as_the_source_refutation(
         binding.packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
-    .expect("the package route reads every form");
+    .expect("the package route reads every form")
+    .with_reference_budget(
+        std::sync::Arc::new(std::sync::Mutex::new(budget)),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     let clause = &world.package.graph().temporal_clauses()[0];
     let key = filament_semantic_value::provenance::OccurrenceKey::new(
         clause.identity(),
@@ -635,7 +639,11 @@ fn over_package_route(
         binding.packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
-    .expect("the package route reads every form");
+    .expect("the package route reads every form")
+    .with_reference_budget(
+        std::sync::Arc::new(std::sync::Mutex::new(budget)),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     check(
         &input,
         &bytes,
@@ -648,12 +656,11 @@ fn over_package_route(
     );
 }
 
-/// FR-940's package evaluator reads fairness with the source route's exact
-/// record and exit. A capture remains a typed pending fact, never an unknown
-/// clause or a capture fault reached by the engine.
-#[trace("TC-2958", "FR-940-AC-6")]
+/// Package fairness and defined unread captures settle through the public item
+/// route with the source record while consuming the invocation's original ledger.
+#[trace("TC-2958", "FR-940-AC-6", "FR-337-AC-11", "FR-531-AC-69")]
 #[test]
-fn package_fairness_matches_source_and_capture_remains_typed_pending() {
+fn package_fairness_and_capture_items_match_source_with_the_original_budget() {
     let formula = "fair weak M::Counter::inc; eventually holds(c.value = 3)";
     let world = World::new(
         model_world::counter(),
@@ -701,13 +708,14 @@ fn package_fairness_matches_source_and_capture_remains_typed_pending() {
                 .value()
                 .category()
                 .exit_code(),
-            10
+            10,
+            "{package:?}"
         );
         assert_eq!(format!("{package:?}"), format!("{source:?}"));
     });
 
     {
-        let formula = "capture n: Int[0, 3] = c.value; always holds(c.value >= n)";
+        let formula = "capture n: Int[0, 3] = c.value; always holds(c.value <= 3)";
         let world = World::new(
             model_world::counter(),
             "",
@@ -723,8 +731,26 @@ fn package_fairness_matches_source_and_capture_remains_typed_pending() {
             clause.identity(),
             clause.claim().clone(),
         );
+        let source = run(&world, ClauseLimits::default());
+        assert_eq!(
+            source
+                .terminal()
+                .expect("the source capture clause settles")
+                .value()
+                .category()
+                .exit_code(),
+            0,
+            "{source:?}",
+        );
         over_package_route(&world, |input, bytes, supply| {
-            let refused = fsl_analyze::analyze::PackageClauseSubject::new(
+            let original = input
+                .input()
+                .reference_budget()
+                .expect("the invocation ledger")
+                .0
+                .clone();
+            let before = original.lock().expect("the original ledger").consumed();
+            let subject = fsl_analyze::analyze::PackageClauseSubject::new(
                 input,
                 bytes,
                 supply,
@@ -733,12 +759,29 @@ fn package_fairness_matches_source_and_capture_remains_typed_pending() {
                 &key,
                 ClauseLimits::default(),
             )
-            .err()
-            .expect("the pending clause is refused");
-            let fsl_analyze::analyze::ClauseItemRefusal::Pending { fact, .. } = refused else {
-                panic!("{formula}: a typed pending refusal, not {refused:?}");
-            };
-            assert_eq!(fact, "capture", "{formula}");
+            .expect("captures are admitted package facts");
+            let mut engines = Engines::default();
+            engines
+                .with(Engine::model_check().expect("EN-1's manifest admits"))
+                .expect("one engine");
+            let mut records = analyze_items(
+                &engines,
+                vec![subject.item(RequestIndex::new(0))],
+                &Cancel::new(),
+                fsl_replay::CertificationPolicy::AdmitAny,
+            );
+            assert_eq!(records.len(), 1);
+            let package = records.remove(0);
+            assert_eq!(format!("{package:?}"), format!("{source:?}"));
+            assert!(
+                original
+                    .lock()
+                    .expect("the original ledger")
+                    .consumed()
+                    .work
+                    > before.work,
+                "the public capture item charges the already consumed invocation ledger"
+            );
         });
     }
 }
