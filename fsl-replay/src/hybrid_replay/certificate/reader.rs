@@ -547,8 +547,7 @@ mod deep_tests {
                 );
             }
             let mut out = Vec::new();
-            let exp: &Exp = Box::leak(Box::new(exp));
-            comparisons(exp, &mut out);
+            comparisons(&exp, &mut out);
             assert_eq!(out.len(), DEPTH + 1);
         });
     }

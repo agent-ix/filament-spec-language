@@ -598,15 +598,15 @@ impl RatFunc {
 mod deep_tests {
     use ix_trace_rs::trace;
 
-    use super::super::deep::on_small_stack;
+    use super::super::deep::{on_stack, TIGHT_STACK};
     use super::*;
 
     /// TC-902: the roots `0` and `2^-1000` of `x (x - 2^-1000)`, a thousand
-    /// halvings apart, are isolated on a 512 KiB stack, ascending.
+    /// halvings apart, are isolated on a stack a recursive bisection overflows (`TIGHT_STACK`), ascending.
     #[trace("TC-902", "FR-356-AC-5")]
     #[test]
     fn two_roots_a_thousand_halvings_apart_are_isolated_on_a_small_stack() {
-        on_small_stack(|| {
+        on_stack(TIGHT_STACK, || {
             let mut tiny = Rational::from_integer(1_i64.into());
             let half = Rational::from_integer(1_i64.into())
                 .div(&Rational::from_integer(2_i64.into()))

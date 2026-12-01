@@ -544,7 +544,7 @@ pub(crate) fn cells_of(
 mod deep_tests {
     use ix_trace_rs::trace;
 
-    use super::super::deep::{leaked, negate_chain, on_small_stack, sum_chain, DEPTH};
+    use super::super::deep::{negate_chain, on_small_stack, sum_chain, DEPTH};
     use super::*;
 
     /// TC-902: a 100,000-deep negation and a 100,000-deep sum evaluate on a
@@ -561,7 +561,7 @@ mod deep_tests {
             let at = ExactReal::Rational(Rational::from_integer(0_i64.into()));
             let mut decisions = Vec::new();
             let Ok(Ev::Number(value)) =
-                eval(leaked(negate_chain(DEPTH)), &env, &at, &mut decisions)
+                eval(&negate_chain(DEPTH), &env, &at, &mut decisions)
             else {
                 panic!("a number")
             };
@@ -570,7 +570,7 @@ mod deep_tests {
                 value,
                 RatFunc::constant(Rational::from_integer(1_i64.into()))
             );
-            let Ok(Ev::Number(sum)) = eval(leaked(sum_chain(DEPTH)), &env, &at, &mut decisions)
+            let Ok(Ev::Number(sum)) = eval(&sum_chain(DEPTH), &env, &at, &mut decisions)
             else {
                 panic!("a number")
             };

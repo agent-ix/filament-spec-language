@@ -194,7 +194,7 @@ impl Flow {
 mod deep_tests {
     use ix_trace_rs::trace;
 
-    use super::super::deep::{leaked, negate_chain, on_small_stack, sum_chain, DEPTH};
+    use super::super::deep::{negate_chain, on_small_stack, sum_chain, DEPTH};
     use super::*;
 
     /// TC-902: the closed constant, the polynomial form and the polynomial of
@@ -205,24 +205,23 @@ mod deep_tests {
         on_small_stack(|| {
             let expected = i64::try_from(DEPTH + 1).expect("the sum fits");
             assert_eq!(
-                closed_constant(leaked(sum_chain(DEPTH))),
+                closed_constant(&sum_chain(DEPTH)),
                 Some(Rational::from_integer(expected.into()))
             );
             assert_eq!(
-                closed_constant(leaked(negate_chain(DEPTH))),
+                closed_constant(&negate_chain(DEPTH)),
                 Some(Rational::from_integer(1_i64.into()))
             );
             let mut reads = BTreeSet::new();
-            assert!(polynomial_form(leaked(sum_chain(DEPTH)), &mut reads));
+            assert!(polynomial_form(&sum_chain(DEPTH), &mut reads));
             assert!(reads.is_empty());
-            let poly = as_poly(leaked(sum_chain(DEPTH)), &[]).expect("a polynomial");
+            let poly = as_poly(&sum_chain(DEPTH), &[]).expect("a polynomial");
             assert_eq!(
                 poly,
                 Poly::constant(Rational::from_integer(expected.into()))
             );
             let flow = Flow::of(vec![sum_chain(DEPTH)]).expect("a polynomial flow");
             assert_eq!(flow.rates.len(), 1);
-            std::mem::forget(flow);
         });
     }
 }

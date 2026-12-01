@@ -638,21 +638,21 @@ impl Probe<Bi> for XPoint<'_, '_, '_> {
 mod deep_tests {
     use ix_trace_rs::trace;
 
-    use super::super::deep::on_small_stack;
+    use super::super::deep::{on_stack, TIGHT_STACK};
     use super::*;
 
-    /// TC-902: the two roots `0` and `2^-300` of `x (x - 2^-300)` in the
+    /// TC-902: the two roots `0` and `2^-600` of `x (x - 2^-600)` in the
     /// section at `u = 0`, a few hundred bisections apart, are isolated on a
-    /// 512 KiB stack, ascending.
+    /// TIGHT_STACK (a recursive bisection overflows it) stack, ascending.
     #[trace("TC-902", "FR-356-AC-5")]
     #[test]
     fn two_close_roots_of_a_section_are_isolated_on_a_small_stack() {
-        on_small_stack(|| {
+        on_stack(TIGHT_STACK, || {
             let half = one()
                 .div(&Rational::from_integer(2_i64.into()))
                 .expect("nonzero");
             let mut tiny = one();
-            for _ in 0..300 {
+            for _ in 0..600 {
                 tiny = tiny.mul(&half);
             }
             let p = Poly2::new(vec![

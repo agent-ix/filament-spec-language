@@ -975,7 +975,7 @@ mod nonlinear_tests {
 mod deep_tests {
     use ix_trace_rs::trace;
 
-    use super::super::super::deep::{leaked, negate_chain, on_small_stack, DEPTH};
+    use super::super::super::deep::{negate_chain, on_small_stack, DEPTH};
     use super::*;
 
     fn one() -> Rational {
@@ -1021,7 +1021,7 @@ mod deep_tests {
             };
             // The lowering of -(-(... 1)) is the number it negates to.
             let lowered = joint
-                .lower(leaked(negate_chain(DEPTH)), &env, &mut meter)
+                .lower(&negate_chain(DEPTH), &env, &mut meter)
                 .expect("the term lowers");
             assert!(matches!(lowered.as_ref(), Decision::Number(_)));
 

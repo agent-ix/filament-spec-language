@@ -1266,7 +1266,7 @@ mod tests {
 mod deep_tests {
     use ix_trace_rs::trace;
 
-    use super::super::super::deep::{on_small_stack, DEPTH};
+    use super::super::super::deep::{on_small_stack, on_stack, DEPTH, TIGHT_STACK};
     use super::*;
 
     /// TC-902: the sign of a polynomial over a 100,000-coordinate prefix,
@@ -1298,16 +1298,16 @@ mod deep_tests {
         });
     }
 
-    /// TC-902: the determinant of a 300-square matrix with one nonzero entry
-    /// in each first row expands 300 levels deep on a 512 KiB stack. The
-    /// minors are copied at every level, so a recursion deep enough to
-    /// overflow is out of reach by cost; the value is the product.
+    /// TC-902: the determinant of a 400-square matrix with one nonzero entry
+    /// in each first row expands 400 levels deep. The minors are copied at
+    /// every level, so the depth is limited by cost; the stack is cut to
+    /// `TIGHT_STACK` instead, which a recursive expansion overflows.
     #[trace("TC-902", "FR-356-AC-5")]
     #[test]
     fn a_deep_determinant_expansion_finishes_on_a_small_stack() {
-        on_small_stack(|| {
+        on_stack(TIGHT_STACK, || {
             let mut meter = HybridReplayMeter::new(u64::MAX);
-            let size = 300;
+            let size = 400;
             let two = Polynomial::constant(Rational::from_integer(2_i64.into()));
             let rows: Vec<Vec<Polynomial>> = (0..size)
                 .map(|row| {

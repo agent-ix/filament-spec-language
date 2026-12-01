@@ -786,7 +786,7 @@ mod deep_tests {
     use ix_trace_rs::trace;
 
     use super::super::super::deep::{
-        and_chain, leaked, negate_chain, on_small_stack, sum_chain, DEPTH,
+        and_chain, negate_chain, on_small_stack, sum_chain, DEPTH,
     };
     use super::*;
 
@@ -799,12 +799,12 @@ mod deep_tests {
             let graph = super::super::super::tests::graph_for_class_walk();
             let mut work = HybridReplayMeter::new(u64::MAX);
             let mut machine = Machine::new(&graph, &mut work);
-            let conjunction = leaked(and_chain(DEPTH));
+            let conjunction = and_chain(DEPTH);
             let mut out = Vec::new();
-            conjuncts(conjunction, &mut out);
+            conjuncts(&conjunction, &mut out);
             assert_eq!(out.len(), DEPTH + 1);
-            for exp in [negate_chain(DEPTH), sum_chain(DEPTH)].map(leaked) {
-                let def = machine.defined(exp, &[]).expect("a definedness");
+            for exp in [negate_chain(DEPTH), sum_chain(DEPTH)] {
+                let def = machine.defined(&exp, &[]).expect("a definedness");
                 assert!(def.is_yes());
             }
         });

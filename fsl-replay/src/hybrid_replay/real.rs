@@ -385,16 +385,16 @@ impl fmt::Display for ExactReal {
 mod deep_tests {
     use ix_trace_rs::trace;
 
-    use super::super::deep::on_small_stack;
+    use super::super::deep::{on_stack, TIGHT_STACK};
     use super::*;
 
     /// TC-902: the simplest rational between two ratios of neighbouring
     /// Fibonacci numbers, whose continued fractions agree for 5,000 terms,
-    /// is found on a 512 KiB stack.
+    /// is found on a stack a recursive search overflows (`TIGHT_STACK`).
     #[trace("TC-902", "FR-356-AC-5")]
     #[test]
     fn the_simplest_rational_between_close_ratios_is_found_on_a_small_stack() {
-        on_small_stack(|| {
+        on_stack(TIGHT_STACK, || {
             let mut fib = vec![
                 Rational::from_integer(1_i64.into()),
                 Rational::from_integer(1_i64.into()),
