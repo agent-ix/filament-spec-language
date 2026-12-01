@@ -49,6 +49,8 @@ mod timed_model;
 
 pub(crate) use clause_root::emitted_identity as emitted_clause_identity;
 pub use clause_root::{clause_roots, resolve_clause_root, ClauseRoot, ClauseRootUnresolved};
+#[cfg(test)]
+pub(crate) use hybrid::value_type_of as hybrid_value_type_of;
 pub(crate) use hybrid::{decimal_range_type, float_rounding_type};
 pub use hybrid::{read_hybrids, HybridRead, HybridReadError, ReadHybridClaim, ReadHybridModel};
 pub(crate) use hyper_root::{

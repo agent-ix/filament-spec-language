@@ -63,7 +63,9 @@ fn hold(
 
 fn missing(document: &Value) -> MissingMember {
     match hold(vec![extension("ext.a", &[], document)], &["ext.a"]).unwrap_err() {
-        ExtensionRefusal::MissingMember { definition, member } => {
+        ExtensionRefusal::MissingMember {
+            definition, member, ..
+        } => {
             assert_eq!(definition, reference("ext.a"));
             member
         }

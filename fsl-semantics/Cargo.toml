@@ -45,6 +45,7 @@ filament-contract-model = { workspace = true }
 # ADR-011 §6.1 layer W: the shared no_std walker toolkit (ADR-030 D-1).
 filament-walk = { workspace = true }
 serde_json = { version = "1.0.151", features = ["unbounded_depth", "raw_value"] }
+serde_path_to_error = "0.1.20"
 # ADR-013 §2 (ADR-013:113): the one RFC 8785 implementation. Every FSL
 # normalized identity encodes through it.
 # `std` for `model::key`'s `WriteSink` over `io::sink`.

@@ -1286,22 +1286,9 @@ fn declaration_key(
     owner_model: Option<&NodeKey>,
     ordinal: u64,
 ) -> Result<NodeKey, filament_exact::InvalidNodeKey> {
-    use filament_exact::PathSegment;
-    let len = names
-        .len()
-        .saturating_add(usize::from(owner_model.is_some()));
-    let mut path = Vec::new();
-    path.try_reserve_exact(len)
-        .map_err(|_| filament_exact::InvalidNodeKey::Allocation {
-            requested: len.saturating_mul(std::mem::size_of::<PathSegment>()),
-        })?;
-    path.extend(
-        names
-            .iter()
-            .map(|name| PathSegment::Text(name.as_str().to_owned())),
-    );
-    path.extend(owner_model.cloned().map(PathSegment::Node));
-    super::structural_node_key(package_name, path, ordinal)
+    let path =
+        super::node_path::owner_clause_path(names.iter().map(Identifier::as_str), owner_model)?;
+    super::node_path::node_key(package_name, path, ordinal)
 }
 
 /// The declared structural key of a step-relation node, which is built

@@ -115,6 +115,13 @@ pub(super) enum Details<'a> {
         path: &'a str,
         span: Option<LocatedSpan>,
     },
+    /// An extension-definition refusal with its caller-input position.
+    SpineInputLocus {
+        source: &'a SourceIdentity,
+        path: &'a str,
+        span: Option<LocatedSpan>,
+        locus: &'a fsl_replay::OutcomeLocus,
+    },
     ImportedSpine {
         path: &'a str,
         span: fsl_foundation::SourceCoordinates,

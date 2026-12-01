@@ -12,6 +12,7 @@ mod effect_decision;
 #[cfg(feature = "test-support")]
 mod emit_memory;
 mod export_selection;
+mod extension_input_locus;
 mod extraction_request_refusals;
 mod fr311_s3_forms;
 mod inspect_handoff_locus;

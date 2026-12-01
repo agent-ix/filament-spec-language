@@ -1389,13 +1389,11 @@ fn clock_binding(
     form: &str,
     unit: Option<&str>,
 ) -> Result<NodeKey, filament_exact::InvalidNodeKey> {
-    let mut path = vec![
-        filament_exact::PathSegment::Text("clock-binding".to_owned()),
-        filament_exact::PathSegment::Text(form.to_owned()),
-        filament_exact::PathSegment::Text(clock.to_owned()),
-    ];
-    path.extend(unit.map(|unit| filament_exact::PathSegment::Text(unit.to_owned())));
-    NodeKey::new(package, path, 0)
+    super::node_path::node_key(
+        package,
+        super::node_path::clock_binding_path(form, clock, unit)?,
+        0,
+    )
 }
 
 /// A temporal operator's interval built from its form: the validated

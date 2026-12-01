@@ -435,6 +435,7 @@ fn claim_objective(scheduler: &ProbScheduler, bound: &Bound) -> ProbabilityObjec
 /// checker derives the same base from its own graph and compares them.
 #[implements("FR-203-AC-31", "FR-203-AC-38")]
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-940-AC-39")]
 fn subsystem_base(
     system: &ModelSystem<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
@@ -498,7 +499,7 @@ fn subsystem_base(
     let reward = match &claim.form {
         ProbForm::ExpectedReward { reward, .. } => {
             let mut storage = 0;
-            let unit = super::reward_admission::reward_unit(
+            let objective = super::reward_admission::reward_objective(
                 system,
                 claim,
                 reward,
@@ -506,19 +507,7 @@ fn subsystem_base(
                 budget.cancel,
                 &mut storage,
             )?;
-            let model = system
-                .source_package()
-                .ok_or(ProbabilityDocumentError::Unsupported)?
-                .graph()
-                .model_roots()
-                .find(|(selection, _)| **selection == claim.subject.package)
-                .map(|(_, node)| node)
-                .ok_or(ProbabilityDocumentError::Unsupported)?;
-            Some(fsl_replay::ProbabilityRewardObjective {
-                model,
-                name: reward.clone(),
-                unit,
-            })
+            Some(objective)
         }
         _ => None,
     };

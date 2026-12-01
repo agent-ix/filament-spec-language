@@ -180,6 +180,7 @@ pub(super) fn run_bytes(
     let sources = std::slice::from_ref(&source);
     let result = check_sources(
         &compile,
+        None,
         &mut intake,
         sources,
         false,

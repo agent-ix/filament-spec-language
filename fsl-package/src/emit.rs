@@ -6532,15 +6532,7 @@ fn append_schedulability_claims(
         ids,
         fsl_semantics::check::builtin_integer_type_key(package).map_err(encoding)?,
     );
-    let boolean_key = NodeKey::new(
-        package,
-        vec![
-            PathSegment::Text("scalar_type".into()),
-            PathSegment::Text("boolean".into()),
-        ],
-        0,
-    )
-    .map_err(encoding)?;
+    let boolean_key = fsl_semantics::check::builtin_boolean_type_key(package).map_err(encoding)?;
     let boolean_type = node_id(ids, boolean_key);
     let span = by_node
         .values()
@@ -7437,12 +7429,14 @@ fn timed_model_node_id(
     let ordinal =
         fsl_semantics::check::timed_node_ordinal(node.semantic_form.as_ref(), node.node_id.ordinal);
     let key = if let Some(declaration) = &node.declaration {
-        let path = declaration
-            .qualified_name
-            .iter()
-            .map(|part| PathSegment::Text(part.to_string()))
-            .collect();
-        fsl_semantics::check::structural_node_key(package, path, ordinal)
+        fsl_semantics::check::node_path::declared_path(
+            declaration
+                .qualified_name
+                .iter()
+                .map(|part| part.to_string())
+                .collect::<Vec<_>>(),
+        )
+        .and_then(|path| fsl_semantics::check::node_path::node_key(package, path, ordinal))
     } else {
         let mut operands = Vec::new();
         timed_body_operands(keys, &node.body, &mut operands)?;
@@ -8296,7 +8290,7 @@ fn clock_control_profile(
         .map(|(_, profile)| profile)
 }
 
-/// Keep the temporal semantics of emitted probability formulas in the
+/// Keep the temporal semantics of emitted probability claims in the
 /// existing lock selection rows; an unused profile alias selects nothing.
 #[implements("FR-940-AC-39", "FR-940-AC-58")]
 fn select_probability_formula_profiles(
@@ -8308,13 +8302,15 @@ fn select_probability_formula_profiles(
         .claims()
         .iter()
         .filter_map(|claim| {
-            matches!(
-                &claim.form,
-                fsl_semantics::check::ProbForm::Probability {
-                    event: fsl_semantics::check::Event::Formula { .. },
-                    ..
-                }
-            )
+            (claim.bounded_measure()
+                || matches!(
+                    &claim.form,
+                    fsl_semantics::check::ProbForm::LongRunFraction { .. }
+                        | fsl_semantics::check::ProbForm::Probability {
+                            event: fsl_semantics::check::Event::Formula { .. },
+                            ..
+                        }
+                ))
             .then_some((claim.profile.authority(), claim.profile.identity()))
         })
         .collect::<std::collections::BTreeSet<_>>();

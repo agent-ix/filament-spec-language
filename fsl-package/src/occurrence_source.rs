@@ -544,7 +544,7 @@ pub(crate) fn occurrence_key(
         .structural_key(application)
         .ok_or(OccurrenceSourceRefusal::UnknownNode)?;
     Ok(OccurrenceKey::new(
-        fsl_semantics::check::wire_id::node_key(structural)
+        fsl_semantics::check::wire_id::structural_key(structural)
             .map_err(|_| OccurrenceSourceRefusal::UnknownNode)?,
         Origin::new(
             Role::new(crate::checked_v2::role_spelling(&occurrence.role)),

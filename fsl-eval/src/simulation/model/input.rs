@@ -202,8 +202,9 @@ pub struct ModelCheckInput<'a> {
     pub time_sources: &'a [ModelTimeSource],
     /// The `random`, `reward` and `workload` declarations (FR-185).
     pub probabilistic: &'a CheckedProbabilisticModel,
-    /// The source checker's reward bodies and region records; absent on the
-    /// package route where rewards are read from provider projections.
+    /// The admitted claims and region records, with source reward bodies on
+    /// the source route. Package claims are projected from admitted nodes;
+    /// package reward bodies are read from provider projections instead.
     pub source_probabilistic: Option<&'a SourceProbabilisticModel>,
     /// The state clauses, in the package's order.
     pub state_clauses: Vec<StateClauseEntry>,

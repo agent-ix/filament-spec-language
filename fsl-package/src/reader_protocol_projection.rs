@@ -2277,7 +2277,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                     .enumerate()
                     .find(|(_, owner)| owner.admitted.name() == package.as_ref())
                     .ok_or_else(|| fault("reader-selected-library-is-retained"))?;
-                let key = fsl_semantics::check::wire_id::node_key(node)
+                let key = fsl_semantics::check::wire_id::structural_key(node)
                     .map_err(|_| fault("reader-library-function-has-structural-key"))?;
                 let target = owner
                     .ids
@@ -4601,19 +4601,30 @@ fn declared_unit(
     index: &TypeReader<'_>,
     declaration: &CheckedNodeId,
 ) -> Option<filament_exact::UnitId> {
-    let selected = index
-        .identities
+    declared_unit_of(index.identities, declaration, || {
+        index
+            .node(declaration)
+            .filter(|node| has_form(node, WireTag::ScalarType, WireForm::Unit))
+            .and_then(|_| index.graph.key(declaration).ok())
+    })
+}
+
+/// The one rule that names a declared unit: its selected identity row, or
+/// else the unit its own structural key declares, which `own_key` supplies
+/// only for a unit node.
+fn declared_unit_of(
+    identities: &filament_contract_model::SelectedExactIdentities,
+    declaration: &CheckedNodeId,
+    own_key: impl FnOnce() -> Option<NodeKey>,
+) -> Option<filament_exact::UnitId> {
+    let selected = identities
         .declaration_rows()
         .find(|row| row.structural_node == *declaration)
         .map(|row| &row.exact_identity);
     if let Some(filament_contract_model::SelectedExactIdentity::DeclaredUnit(unit)) = selected {
         return Some(unit.clone());
     }
-    index
-        .node(declaration)
-        .filter(|node| has_form(node, WireTag::ScalarType, WireForm::Unit))
-        .and_then(|_| index.graph.key(declaration).ok())
-        .map(filament_exact::UnitId::declared)
+    own_key().map(filament_exact::UnitId::declared)
 }
 
 /// One `Option` or collection layer a type node wraps around its leaf type.
@@ -4912,7 +4923,7 @@ fn is_collection_bounds(form: &str) -> bool {
 /// The `Rational[nmin, nmax; dmin, dmax]` a `rational_range` node holds, its
 /// four bounds exact integers.
 #[ix_trace_rs::string_edge]
-fn rational_range_type(node: &CheckedSemanticNodeV2) -> Result<ValueType, TypeError> {
+pub(crate) fn rational_range_type(node: &CheckedSemanticNodeV2) -> Result<ValueType, TypeError> {
     let interval = |lower: &str, upper: &str| integer_interval(&node.body, lower, upper);
     let numerator = interval("numerator_min", "numerator_max").ok_or(TypeError::Unsupported)?;
     let denominator =
@@ -4924,7 +4935,7 @@ fn rational_range_type(node: &CheckedSemanticNodeV2) -> Result<ValueType, TypeEr
 
 /// The `Int[min, max]` an `integer_range` node holds.
 #[ix_trace_rs::string_edge]
-fn integer_range_type(node: &CheckedSemanticNodeV2) -> Result<ValueType, TypeError> {
+pub(crate) fn integer_range_type(node: &CheckedSemanticNodeV2) -> Result<ValueType, TypeError> {
     integer_interval(&node.body, "min", "max")
         .map(ValueType::Int)
         .ok_or(TypeError::Unsupported)
@@ -5527,25 +5538,41 @@ fn project_literal_type(type_id: &CheckedNodeId, index: &WireIndex<'_>) -> Optio
             if !has_form(unit_node, WireTag::ScalarType, WireForm::Unit) {
                 return None;
             }
-            let unit = index
-                .identities
-                .declaration_rows()
-                .find(|row| row.structural_node == *declaration)
-                .and_then(|row| match &row.exact_identity {
-                    filament_contract_model::SelectedExactIdentity::DeclaredUnit(unit) => {
-                        Some(unit.clone())
-                    }
-                    _ => None,
-                })
-                .or_else(|| {
-                    index
-                        .key(declaration)
-                        .ok()
-                        .map(filament_exact::UnitId::declared)
-                })?;
+            let unit = declared_unit_of(&index.identities, declaration, || {
+                index.key(declaration).ok()
+            })?;
             Some(ValueType::Quantity(unit))
         }
     }
+}
+
+/// The reader route's reading of the type node `id` (the node's own exact
+/// type, then its declared type) and the literal route's reading of the same
+/// node as a literal's declared type, for tests that hold them against each
+/// other and against the hybrid route.
+#[cfg(test)]
+pub(crate) fn route_types_of(
+    admitted: &CheckedPackageV2,
+    emission: &crate::Emission,
+    identities: filament_contract_model::SelectedExactIdentities,
+    id: &CheckedNodeId,
+) -> RouteTypes {
+    let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
+    let index = source_index(admitted, emission, identities, &mut budget)
+        .unwrap_or_else(|_| panic!("the projection index builds"));
+    RouteTypes {
+        node: node_value_type(&index.types(), id).ok(),
+        declared: declared_value_type(&index.types(), id).ok(),
+        literal: project_literal_type(id, &index),
+    }
+}
+
+/// What [`route_types_of`] read.
+#[cfg(test)]
+pub(crate) struct RouteTypes {
+    pub(crate) node: Option<ValueType>,
+    pub(crate) declared: Option<ValueType>,
+    pub(crate) literal: Option<ValueType>,
 }
 
 struct ReaderProjectedNode {
@@ -6417,5 +6444,33 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             first(vec![literal_at_node, type_at_node]),
             "missing-type-representation"
         );
+    }
+}
+
+#[cfg(test)]
+mod declared_unit_tests {
+    use super::declared_unit_of;
+    use filament_contract_model::SelectedExactIdentities;
+    use filament_exact::{NodeKey, PathSegment, UnitId};
+
+    /// The one rule that names a declared unit: with no selected identity row
+    /// the unit is the one its own key declares, and no key (a node that is not
+    /// a unit) names none.
+    #[test]
+    fn a_declared_unit_without_a_row_is_its_own_key_or_none() {
+        let identities = SelectedExactIdentities::default();
+        let declaration = filament_contract_model::CheckedNodeId {
+            package: "p".into(),
+            path: vec![filament_contract_model::CheckedNodePathSegment::Name(
+                "ms".into(),
+            )],
+            ordinal: 0,
+        };
+        let key = NodeKey::new("p", vec![PathSegment::Text("ms".to_owned())], 0).unwrap();
+        assert_eq!(
+            declared_unit_of(&identities, &declaration, || Some(key.clone())),
+            Some(UnitId::declared(key))
+        );
+        assert_eq!(declared_unit_of(&identities, &declaration, || None), None);
     }
 }

@@ -19,8 +19,9 @@ use serde::Deserialize;
 use super::semantic_node::{
     is_qualified_name, refuse, NodeIdDocument, NodeOwner, NominalRefusal, OwnerSelection,
 };
+use crate::check::node_path;
 use filament_exact::is_identifier;
-use filament_exact::{EmptyVariantName, InvalidNodeKey, NodeKey, PathSegment, VariantId};
+use filament_exact::{EmptyVariantName, InvalidNodeKey, NodeKey, VariantId};
 use filament_semantic_value::enumeration::{is_member_list, EnumDeclaration, EnumValue};
 use filament_semantic_value::semantic_node::{InvalidSemanticGraph, SemanticGraphCause};
 
@@ -297,16 +298,7 @@ pub fn enum_value_key_in(
     declaration: &NodeKey,
     case: &str,
 ) -> Result<NodeKey, InvalidNodeKey> {
-    NodeKey::new(
-        package.to_owned(),
-        vec![
-            PathSegment::Text("value".to_owned()),
-            PathSegment::Text("enum_value".to_owned()),
-            PathSegment::Node(declaration.clone()),
-            PathSegment::Text(case.to_owned()),
-        ],
-        0,
-    )
+    node_path::node_key(package, node_path::enum_value_path(declaration, case)?, 0)
 }
 
 /// Mint the FR-141/OQ-F enum-member `VariantId` of a member `case` of the
