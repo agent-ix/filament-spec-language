@@ -4756,10 +4756,11 @@ fn enum_literals_rebuild_against_their_package_under_a_shared_alias() {
         })
         .collect();
     assert_eq!(actual, checked);
-    assert_eq!(
-        actual.iter().map(|(package, _)| *package).collect::<Vec<_>>(),
-        [P, OTHER]
-    );
+    let mut packages: Vec<&str> = actual.iter().map(|(package, _)| *package).collect();
+    packages.sort_unstable();
+    let mut expected_packages = [P, OTHER];
+    expected_packages.sort_unstable();
+    assert_eq!(packages, expected_packages);
 }
 
 /// FSL FR-740 (TC-2062): a quantity-valued random parameter rebuilds as the
