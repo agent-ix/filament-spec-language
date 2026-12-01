@@ -601,8 +601,9 @@ mod deep_tests {
     use super::super::deep::{on_stack, TIGHT_STACK};
     use super::*;
 
-    /// TC-902: the roots `0` and `2^-1000` of `x (x - 2^-1000)`, a thousand
-    /// halvings apart, are isolated on a stack a recursive bisection overflows (`TIGHT_STACK`), ascending.
+    /// TC-902: the roots `2^-1000` and `2^-999` of `(x - 2^-1000)(x - 2^-999)`, a thousand
+    /// halvings from the interval's ends, are isolated on a stack a recursive
+    /// bisection overflows (`TIGHT_STACK`), ascending.
     #[trace("TC-902", "FR-356-AC-5")]
     #[test]
     fn two_roots_a_thousand_halvings_apart_are_isolated_on_a_small_stack() {
@@ -614,17 +615,15 @@ mod deep_tests {
             for _ in 0..1_000 {
                 tiny = tiny.mul(&half);
             }
-            let p = Poly::new(vec![
-                Rational::from_integer(0_i64.into()),
-                tiny.neg(),
-                one(),
-            ]);
+            let double = tiny.add(&tiny);
+            let p = Poly::new(vec![double.mul(&tiny), tiny.add(&double).neg(), one()]);
             let roots = p.roots_in(
                 &Rational::from_integer((-1_i64).into()),
                 &Rational::from_integer(1_i64.into()),
             );
             assert_eq!(roots.len(), 2);
-            assert!(matches!(&roots[1], ExactReal::Rational(q) if *q == tiny));
+            assert!(matches!(&roots[0], ExactReal::Rational(q) if *q == tiny));
+            assert!(matches!(&roots[1], ExactReal::Rational(q) if *q == double));
         });
     }
 }
