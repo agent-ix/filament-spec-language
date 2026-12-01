@@ -3568,6 +3568,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     /// names, as the source route's `append_hyper_subject_items` writes it:
     /// none when `resolved` already holds the model's item or the model opts
     /// out, and named by no claim.
+    #[implements("FR-173-AC-4")]
     fn hyper_subject_deadlock(
         &self,
         index: RequestIndex,
@@ -4604,6 +4605,7 @@ fn default_selections(
 
 /// Whether the model `identity` declares `terminal any`, which opts its
 /// subject out of the deadlock-freedom item (FR-124).
+#[implements("FR-124-AC-12")]
 fn model_opts_out(view: &BarePackage<'_>, identity: &str) -> Result<bool, PackageRunError> {
     Ok(view
         .terminal_declarations()
