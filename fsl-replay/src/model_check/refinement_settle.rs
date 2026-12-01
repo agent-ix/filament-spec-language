@@ -273,6 +273,16 @@ pub fn settle_refinement_safety(
     let mut counterexample = None;
     let mut depth = None;
     let row = match outcome {
+        SafetyOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+            ..
+        } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
+            fingerprint_bits: *fingerprint_bits,
+            fingerprint_seed: *fingerprint_seed,
+            fingerprint_key_inputs: *fingerprint_key_inputs,
+        }),
         SafetyOutcome::HoldsUncertified { .. } => Row::proof(
             ProofBasis::Exhaustive,
             Certification::Uncertified,

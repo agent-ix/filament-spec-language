@@ -5,7 +5,9 @@
 //! claim only by a certificate of that claim's own refinement.
 
 use filament_exact::Cancel;
-use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
+use fsl_analyze::model_check::{
+    check_refinement, FingerprintBits, FingerprintOptions, FingerprintSeed, RefinementCheckRequest,
+};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ModelSimulationRequest, PackageModelInput};
 use fsl_package::AnalysisView;
@@ -176,6 +178,59 @@ fn certificate(
         panic!("the package refinement's safety half holds");
     };
     *certificate
+}
+
+/// FR-126-AC-33 (TC-3244): a clean package refinement route settles through
+/// the collision-bound outcome and does not publish a simulation certificate.
+#[trace("TC-3244", "FR-126-AC-33")]
+#[test]
+fn a_clean_fingerprinted_package_refinement_is_inconclusive() {
+    let world = twin_world();
+    let refinement = world
+        .package()
+        .graph()
+        .refinements()
+        .iter()
+        .find(|row| row.name() == "RingIsQueueTwin")
+        .expect("the package declares the twin");
+    let seed = FingerprintSeed::from_hex(&"ab".repeat(32)).expect("valid seed");
+    let checked = check_refinement(
+        RefinementCheckRequest {
+            fingerprint: Some(FingerprintOptions {
+                bits: FingerprintBits::Bits64,
+                seed,
+            }),
+            spill_memory_ceiling_bytes: None,
+            refinement,
+            concrete: ModelSubject {
+                simulation: world.concrete_request(UNLIMITED),
+                proof_bounds: Vec::new(),
+            },
+            abstract_package: world.package(),
+            abstract_initial: vec![world.abstract_initial()].into(),
+            abstract_protocol_binding: None,
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            retained: None,
+        },
+        &Cancel::new(),
+    )
+    .expect("the package refinement is checked");
+    let SafetyOutcome::FingerprintComplete {
+        fingerprint_bits,
+        fingerprint_seed,
+        fingerprint_key_inputs,
+        ..
+    } = checked.safety
+    else {
+        panic!(
+            "fingerprinted clean run is inconclusive: {:?}",
+            checked.safety
+        );
+    };
+    assert_eq!(fingerprint_bits, 64);
+    assert_eq!(fingerprint_seed, [0xab; 32]);
+    assert!(fingerprint_key_inputs > 0);
 }
 
 fn check(
