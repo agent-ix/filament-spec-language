@@ -2284,6 +2284,7 @@ impl Offer<'_> {
     "FR-201-AC-68",
     "FR-1051-AC-24"
 )]
+#[implements("FR-1042-AC-34")]
 fn check_document_bytes(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -2483,12 +2484,16 @@ fn check_document_bytes(
     // `reachability/v1` base admits workload, minimum and maximum objectives;
     // `check_document_equalities` rederives the objective's one-step values.
     let acyclic_eventual = !document.cyclic_dtmc && is_eventual_reach(claim);
+    let acyclic_state_predicate = !document.cyclic_dtmc && event.is_some();
     let bound_base = if document.cyclic_dtmc {
         event.is_none()
     } else {
-        bounded_ranks.is_some() || acyclic_eventual
+        bounded_ranks.is_some() || acyclic_eventual || acyclic_state_predicate
     };
-    if bound_side.is_some() && (!bound_base || !fairness_records.is_empty()) {
+    let bounded_fair_bounds = bound_side.is_some() && dispatch == ProfileDispatch::BoundedFair;
+    if bound_side.is_some()
+        && (!bound_base || (!fairness_records.is_empty() && !bounded_fair_bounds))
+    {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let relation = offer.relation();
@@ -2575,7 +2580,9 @@ fn check_document_bytes(
     let progress_checked = match bound_side {
         None => true,
         Some(SubsystemBoundKind::Lower) => {
-            (document.cyclic_dtmc && reward.is_none()) || acyclic_eventual
+            (document.cyclic_dtmc && reward.is_none())
+                || acyclic_eventual
+                || acyclic_state_predicate
         }
         Some(SubsystemBoundKind::Upper) => reward_upper,
     };
