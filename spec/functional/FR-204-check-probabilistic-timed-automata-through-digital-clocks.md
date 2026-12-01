@@ -472,6 +472,12 @@ policy; the checker establishes them again with its own code:
 - All initial live clocks are zero. Reachable complete nonclock states,
   identities, finite nonrandom arguments, draws and feasible posts are finite
   within the request limits; P reads only that nonclock state.
+- The complete live clock places have distinct representable identities in
+  FR-196's existing canonical clock-key contract. Multiple collection slots
+  that collide as the same declaring-type/field/receiver tuple are not given
+  invented field aliases or a private slot-path encoding. Such a subject
+  remains admitted and requires the general region route; this representation
+  premise does not remove collection clocks from the unrestricted requirement.
 - Every completed reachable authored operation makes every NEXT live clock
   slot zero, including after collection carry/reorder, removal, new presence
   and post-invariant checking. The scan includes every operation declaration
@@ -580,7 +586,7 @@ trace position for each identity in that sequence, at the same timestamp.
 Changing any edge's probability or destination is rejected at the initial
 product key and that edge label.
 | FR-204-AC-41 | On a two-phase cycle with P true in A, A leaving after free d in (1,3], B leaving at exactly 1, both resetting the sole clock, delay-weighted extrema are 1/2 and 3/4, with accepted timed long-run certificates. At <=3/5 delay weighting refutes while unweighted and declared unit-reward weighting give 1/2 and prove. The minimum 1/2 has the feasible history realization of FR-920, not a literal enabled d=1 action. | Test |
-| FR-204-AC-42 | Adding a schedulable zero-time no-op or a nonresetting query prevents establishing R; it is not silently omitted. A positive-time full-reset no-op remains a macro operation. An identity enabled only after waiting is scanned and can affect the result. | Test |
+| FR-204-AC-42 | Adding a schedulable zero-time no-op or a nonresetting query prevents establishing R; it is not silently omitted. A positive-time full-reset no-op remains a macro operation. An identity enabled only after waiting is scanned and can affect the result. Distinct live collection slots that collide in the existing canonical clock-key identity remain admitted and require the general route, without field aliases or a private slot encoding. | Test |
 | FR-204-AC-43 | A current draw with two feasible posts retains both post choices; a boundary whose complete post law differs from the neighboring open cell remains a separate singleton. A changed collection shape/new clock/carry that leaves a next live age nonzero prevents R, even if every syntactically assigned clock resets. | Test |
 | FR-204-AC-44 | A true-P lock or reachable operation-free flow-to-lock contributes 0; constant true/false terminal idle tails contribute 1/0. A nonterminal root with an optional idle tail prevents R. A stricter unproved classifier never fabricates a locked endpoint or a numerical answer. | Test |
 | FR-204-AC-45 | An admitted free-delay weighted long-run subject outside R stops with route-unavailable/region-mdp while its required general construction is unavailable, without Unsupported or an invented limit. Each existing clock/state/edge/storage/work/rational limit and cancellation stops before a verdict at the actual interrupted phase. | Test |
