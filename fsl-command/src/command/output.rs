@@ -2027,8 +2027,7 @@ mod tests {
     }
 
     /// FR-356-AC-10: a 100,000-link `Dependency` refusal chain is followed
-    /// to its innermost clock refusal on a 512 KiB stack. The chain is
-    /// leaked: `CompileRefusal` still drops recursively.
+    /// to its innermost clock refusal on a 512 KiB stack, and dropped there.
     #[trace("TC-3246", "FR-356-AC-10")]
     #[test]
     fn a_100000_link_dependency_chain_reaches_its_clock_refusal_on_a_small_stack() {
@@ -2050,12 +2049,10 @@ mod tests {
                 for _ in 0..100_000 {
                     refusal = fsl_replay::spine::CompileRefusal::Dependency {
                         path: Vec::new(),
-                        refusal: Box::new(refusal),
+                        refusal: fsl_replay::spine::NestedRefusal::new(refusal),
                     };
                 }
-                let refusal: &'static fsl_replay::spine::CompileRefusal =
-                    Box::leak(Box::new(refusal));
-                clock_selection_refusal(refusal).map(|found| found.clock.clone())
+                clock_selection_refusal(&refusal).map(|found| found.clock.clone())
             })
             .expect("spawn the small-stack thread")
             .join()
