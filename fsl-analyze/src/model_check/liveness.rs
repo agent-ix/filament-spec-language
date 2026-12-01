@@ -745,6 +745,7 @@ fn retained<'l, S: LiveSubject>(
             limits,
             identity,
             max_depth: None,
+            fingerprint: None,
         },
         run.request.workers,
         hooks,
