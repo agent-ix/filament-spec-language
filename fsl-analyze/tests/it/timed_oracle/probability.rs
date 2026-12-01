@@ -368,24 +368,17 @@ fn empty_window(drawn: bool) -> Row {
         space.fixed = vec![("step", whole(3))];
     }
     let low = || AtMost(ratio(1, 100));
-    let single_window = if drawn {
-        Expect::Incomplete
-    } else {
-        Expect::Hand
-    };
     let mut claims = vec![
-        claim("E", Payoff::Holds("FE"), low(), zero(), zero()).exact_expects(single_window),
+        claim("E", Payoff::Holds("FE"), low(), zero(), zero()),
         claim(
             "A",
             Payoff::Holds("FA"),
             AtLeast(ratio(99, 100)),
             one(),
             one(),
-        )
-        .exact_expects(single_window),
+        ),
         // The nested windows are decided over both free and given delays by
-        // the region route; the single-window claims above remain unbuilt for
-        // given delays.
+        // the region route, as are the single-window claims above.
         claim("N", Payoff::Holds("FN"), low(), zero(), zero()).exact_expects(Expect::Hand),
         claim("L", Payoff::Holds("FL"), low(), zero(), zero()).exact_expects(Expect::Hand),
     ];
@@ -1154,10 +1147,7 @@ fn horizon_without_a_position() -> Row {
         claims: vec![
             row("Low", "LowS", AtLeast(half())),
             row("High", "HighS", AtMost(half())),
-        ]
-        .into_iter()
-        .map(|claim| claim.exact_expects(Expect::Incomplete))
-        .collect(),
+        ],
     }
 }
 

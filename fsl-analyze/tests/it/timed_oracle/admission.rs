@@ -712,12 +712,12 @@ fn a_strict_subject_takes_the_region_route() {
 
 /// One window not opening at zero is `ClaimForm::SingleWindow`: no digital
 /// row admits it. Over free delays the region process builds it and the
-/// checker reads the same route from its own formula shape; over a given delay
-/// both name the cause and build nothing (QSL-3495 6.4; the window monitor is
-/// QSL-3324).
+/// checker reads the same route from its own formula shape. Given delays also
+/// take that route: the sole send at 3 ms makes the event in [1, 4] true with
+/// probability 1, refuting the bound 1/2.
 #[trace("FSpec-FR-421-AC-8", "FR-921-AC-5")]
 #[test]
-fn a_single_window_not_opening_at_zero_takes_the_region_route_over_free_delays_only() {
+fn a_single_window_not_opening_at_zero_takes_the_region_route_over_free_and_given_delays() {
     let free = models::two_clocks(
         false,
         &every(
@@ -734,7 +734,11 @@ fn a_single_window_not_opening_at_zero_takes_the_region_route_over_free_delays_o
             "probability <= 0.5 [ eventually[1 ms, 4 ms] holds(c.phase = 1) ]",
         ),
     );
-    assert_region_not_built(&given, "Window", RegionCause::SingleWindow);
+    assert_region(&given, "Window");
+    assert!(matches!(
+        super::routes::exact(&given, "Window").verdict,
+        super::routes::Verdict::Refuted(None)
+    ));
 }
 
 /// The three event shapes over one window `[1 ms, 4 ms]` not opening at zero
