@@ -5523,7 +5523,7 @@ fn write_run(
             let AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(cause)) = error else {
                 return Err(error);
             };
-            *record = unavailable_graph_record(index, &cause);
+            *record = unavailable_graph_record(index, &cause)?;
             item = unavailable_graph_item(record, item["claim_name"].clone())?;
             unavailable.insert(index);
         }
@@ -5550,7 +5550,7 @@ fn write_run(
                 .and_then(|index| usize::try_from(index).ok())
                 .map(RequestIndex::new)
                 .ok_or(AnalyzeDocumentError::Fault)?;
-            let record = unavailable_graph_record(index, &cause);
+            let record = unavailable_graph_record(index, &cause)?;
             item = unavailable_graph_item(&record, item["claim_name"].clone())?;
             gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
                 "result": item["record"]["result"].as_str().unwrap_or("invalid-request")}));
@@ -5626,8 +5626,11 @@ fn write_run(
 fn unavailable_graph_record(
     index: RequestIndex,
     cause: &super::GraphUnavailable,
-) -> TerminalRecord {
-    TerminalRecord::disposition_unavailable_graph(
+) -> Result<TerminalRecord, AnalyzeDocumentError> {
+    if matches!(cause, super::GraphUnavailable::EmitRefused(refusal) if refusal.cause().is_none()) {
+        return Err(HeldIdentityError::NoGraph(cause.clone()).into());
+    }
+    Ok(TerminalRecord::disposition_unavailable_graph(
         index,
         cause.code(),
         CatalogCode::new(
@@ -5635,7 +5638,7 @@ fn unavailable_graph_record(
             cause.cause().unwrap_or("invalid-value"),
         ),
         Map::from_iter([("reason".to_owned(), json!(format!("{cause:?}")))]),
-    )
+    ))
 }
 
 /// A graph stop carries no request locus or evidence requiring that graph.
