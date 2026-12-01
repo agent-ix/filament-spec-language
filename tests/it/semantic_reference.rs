@@ -31,7 +31,7 @@ fn artifact() -> ArtifactRef {
 fn support() -> (
     BTreeSet<String>,
     BTreeSet<WireRef>,
-    BTreeSet<SemanticProfileRef>,
+    Vec<SemanticProfileRef>,
     BTreeSet<String>,
 ) {
     (
@@ -40,10 +40,10 @@ fn support() -> (
             identity: "ix.native.source".into(),
             version: "1-draft".into(),
         }]),
-        BTreeSet::from([SemanticProfileRef {
+        vec![SemanticProfileRef {
             identity: "filament.model.complete".into(),
             version: "v1".into(),
-        }]),
+        }],
         BTreeSet::from(["bounded-integer".into(), "optional-reference".into()]),
     )
 }

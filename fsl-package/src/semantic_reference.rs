@@ -14,7 +14,7 @@ pub struct SemanticReferenceSupport<'a> {
     /// Supported artifact wire identities and versions.
     pub wire_versions: &'a BTreeSet<WireRef>,
     /// Semantic profiles interpreted by this consumer.
-    pub semantic_profiles: &'a BTreeSet<SemanticProfileRef>,
+    pub semantic_profiles: &'a [SemanticProfileRef],
     /// Required semantic features implemented by this consumer.
     pub required_features: &'a BTreeSet<String>,
 }
