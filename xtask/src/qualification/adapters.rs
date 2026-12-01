@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use filament_semantic_value::catalog::Category;
 use fsl_command::unique_json::{self, Deep};
@@ -200,11 +200,168 @@ impl<'a> Inputs<'a> {
         Ok((file, bytes))
     }
 
+    fn native_compile_request(&self) -> Result<Option<(&InputFile, &[u8])>, Failure> {
+        let mut request = None;
+        for (file, bytes) in &self.files {
+            if file.kind != InputKind::Input {
+                continue;
+            }
+            let Ok(document) = unique_json::read(bytes) else {
+                continue;
+            };
+            if document.get("format").and_then(Value::as_str) != Some("native-compile/1") {
+                continue;
+            }
+            if request.is_some() {
+                return Err(Failure::decode(
+                    "/input/files",
+                    "more than one native-compile/1 request input",
+                ));
+            }
+            request = Some((*file, bytes.as_slice()));
+        }
+        Ok(request)
+    }
+
     fn models(&self) -> impl Iterator<Item = &[u8]> {
         self.files
             .iter()
             .filter(|(file, _)| file.kind == InputKind::Model)
             .map(|(_, bytes)| bytes.as_slice())
+    }
+}
+
+/// Execute a corpus native-compile request through the public command route.
+fn compile_native_request(
+    inputs: &Inputs<'_>,
+    request_file: &InputFile,
+    request_bytes: &[u8],
+) -> Result<Execution, Failure> {
+    let request_relative = safe_input_path(&request_file.path, "/input/files")?;
+    let _ = unique_json::read(request_bytes).map_err(|message| {
+        Failure::decode(
+            "/input/files",
+            format!("invalid native-compile request: {message}"),
+        )
+    })?;
+    let request: Value = serde_json::from_slice(request_bytes).map_err(|error| {
+        Failure::decode(
+            "/input/files",
+            format!("invalid native-compile request: {error}"),
+        )
+    })?;
+
+    let mut referenced_files = Vec::new();
+    collect_file_references(&request, &mut referenced_files);
+    let available_files = inputs
+        .files
+        .iter()
+        .map(|(file, _)| safe_input_path(&file.path, "/input/files"))
+        .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
+    let request_directory = request_relative.parent().unwrap_or(Path::new(""));
+    for referenced in referenced_files {
+        let referenced = safe_input_path(&referenced, "/request")?;
+        let resolved = request_directory.join(referenced);
+        if !available_files.contains(&resolved) {
+            return Err(Failure::decode(
+                "/request",
+                format!(
+                    "native-compile request references unlisted input {}",
+                    resolved.display()
+                ),
+            ));
+        }
+    }
+
+    let directory = tempfile::tempdir()
+        .map_err(|error| Failure::io("temporary directory", error.to_string()))?;
+    for (file, bytes) in &inputs.files {
+        let relative = safe_input_path(&file.path, "/input/files")?;
+        let path = directory.path().join(relative);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|error| Failure::io(&file.path, error.to_string()))?;
+        }
+        fs::write(path, bytes).map_err(|error| Failure::io(&file.path, error.to_string()))?;
+    }
+
+    let request_path = directory.path().join(&request_relative);
+    match fsl_command::command::compile_outcome(&request_path) {
+        Ok(outcome) => {
+            let bytes = outcome.package_bytes();
+            let actual = serde_json::from_slice(bytes)
+                .map_err(|error| Failure::decode("", error.to_string()))?;
+            Ok(Execution {
+                actual: Deep::new(actual),
+                bytes: Some(bytes.to_vec()),
+                partition: Partition::Result,
+            })
+        }
+        Err(error) => {
+            let mut actual = error
+                .value()
+                .map_err(|encode| Failure::decode("", encode.to_string()))?;
+            if let Some(locus) = actual
+                .pointer_mut("/details/locus")
+                .and_then(Value::as_object_mut)
+            {
+                let temporary_operand = request_path.to_string_lossy();
+                if locus.get("operand").and_then(Value::as_str) == Some(temporary_operand.as_ref())
+                {
+                    locus.insert(
+                        "operand".to_owned(),
+                        Value::String(request_file.path.clone()),
+                    );
+                }
+            }
+            if let Some(locus) = actual.pointer("/details/locus").cloned() {
+                if let Some(object) = actual.as_object_mut() {
+                    object.insert("locus".to_owned(), locus);
+                }
+            }
+            Ok(Execution {
+                actual: Deep::new(actual),
+                bytes: None,
+                partition: partition(error.category()),
+            })
+        }
+    }
+}
+
+fn safe_input_path(value: &str, pointer: &str) -> Result<PathBuf, Failure> {
+    let path = Path::new(value);
+    if path.as_os_str().is_empty()
+        || path.is_absolute()
+        || path
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return Err(Failure::decode(
+            pointer,
+            format!("input path {value:?} is not a safe relative path"),
+        ));
+    }
+    Ok(path.to_path_buf())
+}
+
+fn collect_file_references(value: &Value, references: &mut Vec<String>) {
+    match value {
+        Value::Array(values) => {
+            for value in values {
+                collect_file_references(value, references);
+            }
+        }
+        Value::Object(object) => {
+            for (name, value) in object {
+                if name == "file" {
+                    if let Some(file) = value.as_str() {
+                        references.push(file.to_owned());
+                    }
+                }
+                collect_file_references(value, references);
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
     }
 }
 
@@ -354,6 +511,9 @@ pub(super) fn execute(
         }
         (ConsumerType::Runtime, Operation::Run) => run(&inputs, limits, overrides, &schemas.call),
         (ConsumerType::Language, Operation::Compile) => {
+            if let Some((request_file, request_bytes)) = inputs.native_compile_request()? {
+                return compile_native_request(&inputs, request_file, request_bytes);
+            }
             let (source, bytes) = inputs.one(InputKind::Source)?;
             match fsl_replay::compile_package(
                 fsl_replay::CompileUnit {
@@ -877,5 +1037,73 @@ mod schema_tests {
             !guarded.is_valid(&value),
             "guards must not select the first matching arm"
         );
+    }
+}
+
+#[cfg(test)]
+mod native_compile_request_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-660-AC-3", "TC-1741")]
+    #[test]
+    fn native_compile_vector_uses_request_extensions_and_corpus_operand() {
+        let corpus = tempfile::tempdir().expect("corpus scratch directory");
+        let inputs_directory = corpus.path().join("inputs");
+        fs::create_dir(&inputs_directory).expect("fixture input directory");
+        fs::write(
+            inputs_directory.join("src-016-refusal.native"),
+            "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nprofile r = \"ext.retention\";\nfunction malformedExtension using v(): Integer pure { 1 }\n",
+        )
+        .expect("write source fixture");
+        fs::write(
+            inputs_directory.join("src-016-refusal-compile.json"),
+            br#"{"format":"native-compile/1","request":{"extensions":[{"authority":"agent-ix","capabilities":[],"depends_on":[],"file":"retention-definition-missing-member.json","identity":"ext.retention"}],"models":[],"program":{"source":{"authority":"agent-ix","document":"src-016-refusal","file":"src-016-refusal.native","formal_revision":1,"identity":"inputs/src-016-refusal.native"}}}}"#,
+        )
+        .expect("write native-compile request");
+        fs::write(
+            inputs_directory.join("retention-definition-missing-member.json"),
+            br#"{"grammar_schema":{"productions":[{"clauses":["subject","days"],"keyword":"retention"}]}}"#,
+        )
+        .expect("write missing-member extension definition");
+
+        let vector: Vector = serde_json::from_value(json!({
+            "id":"V1-SRC-016-refusal",
+            "capability_id":"V1-SRC-016",
+            "class":"refusal",
+            "subject":{"consumer_type":"language","operation":"compile"},
+            "applicability":{"consumer_types":["language"]},
+            "input":{"files":[
+                {"kind":"source","path":"inputs/src-016-refusal.native"},
+                {"kind":"input","path":"inputs/src-016-refusal-compile.json"},
+                {"kind":"input","path":"inputs/retention-definition-missing-member.json"}
+            ]},
+            "expected":{"disposition":"refusal","code":"invalid_package","cause":"missing-member","details":{"locus":{"kind":"input","operand":"inputs/src-016-refusal-compile.json","member":"retention-definition-missing-member.json","pointer":"/typed_node_schema"}}}
+        }))
+        .expect("decode SRC-016 corpus vector");
+        let inputs = Inputs::read(&vector, corpus.path())
+            .unwrap_or_else(|_| panic!("read listed corpus inputs"));
+        let (request_file, request_bytes) = inputs
+            .native_compile_request()
+            .unwrap_or_else(|_| panic!("recognize request input"))
+            .unwrap_or_else(|| panic!("native-compile request is present"));
+        let execution = compile_native_request(&inputs, request_file, request_bytes)
+            .unwrap_or_else(|_| panic!("run the public native-compile entry point"));
+        let actual = &execution.actual;
+
+        assert_eq!(actual["code"], "invalid_package", "{actual:?}");
+        assert_eq!(actual["cause"], "missing-member", "{actual:?}");
+        assert_eq!(actual["stage"], "assembly", "{actual:?}");
+        assert_eq!(
+            actual["details"]["locus"],
+            json!({
+                "kind":"input",
+                "operand":"inputs/src-016-refusal-compile.json",
+                "member":"retention-definition-missing-member.json",
+                "pointer":"/typed_node_schema"
+            }),
+            "{actual:?}"
+        );
+        assert_eq!(actual["locus"], actual["details"]["locus"], "{actual:?}");
     }
 }
