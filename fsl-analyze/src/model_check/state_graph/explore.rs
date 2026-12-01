@@ -538,7 +538,7 @@ impl Exploration<'_, '_, '_> {
                 let result: Result<Result<_, ExpansionStop>, ModelCheckRefusal> = (|| {
                     let order = self.system.shared_transition_key(transition)?;
                     let (state, permutation) = if self.symmetry.is_trivial() {
-                        (state, fsl_eval::simulation::Permutation::identity())
+                        ((*state).clone(), fsl_eval::simulation::Permutation::identity())
                     } else {
                         match self.system.canonicalise(state, self.symmetry) {
                             Ok(canonical) => canonical,
