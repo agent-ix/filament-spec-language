@@ -331,6 +331,7 @@ fn bad_control() -> ModelKeyError {
     ModelKeyError::Unsupported("closed General control or complete key")
 }
 
+#[implements("FR-920-AC-11", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
 fn with_default_admission<T>(
     limits: ProbabilityDocumentLimits,
     operation: impl FnOnce(&ModelKeyScope<'_>) -> Result<T, ModelKeyError>,
