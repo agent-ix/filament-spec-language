@@ -1149,7 +1149,7 @@ pub struct OutcomeItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     cross_check: Option<CrossCheck>,
     /// The warnings the item's terminal record keeps (FSpec FR-331
-    /// `warnings`): FR-290's absent cross-check.
+    /// `warnings`): model-check warnings and FR-290's absent cross-check.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     warnings: Vec<RecordedWarning>,
     /// A `measured` item's FSpec FR-409 decision: `accepted`, `rejected` or
@@ -1427,6 +1427,7 @@ impl OutcomeItem {
     #[implements("FR-290-AC-16")]
     #[implements("FSpec-FR-331-AC-39")]
     #[implements("FSpec-FR-331-AC-74")]
+    #[implements("FR-226-AC-6")]
     pub fn from_terminal(record: &TerminalRecord) -> Self {
         let value = record.value();
         let result = ItemLabel::of(value);
@@ -1668,7 +1669,7 @@ impl OutcomeItem {
             cross_check: matches!(value, TerminalValue::Proved { .. })
                 .then(|| record.cross_check().cloned())
                 .flatten(),
-            warnings: record.cross_check_warning().into_iter().collect(),
+            warnings: record.warnings().collect(),
             measured,
             verdict,
             notes,

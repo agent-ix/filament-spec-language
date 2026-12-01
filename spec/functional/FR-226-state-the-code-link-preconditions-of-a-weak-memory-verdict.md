@@ -115,6 +115,43 @@ function against its operation's contract (ADR-017 AR-5):
   its hint.
 - EN-1 SHALL add no such warning to an item resolved to `sc` or `tso`.
 
+EN-1 SHALL classify each concrete application for the warning by its shared
+pre/post values, as [FSpec FR-439](ix://agent-ix/filament-specification/FR-439)
+specifies. An RMW whose shared location is unchanged in its
+post-state is a load with the read part of its ordering (ADR-025 MA-5),
+even if a branch-local register or result changes: `relaxed`, `release`
+and an absent ordering read as `relaxed`; `acquire` and `acq_rel` as
+`acquire`; `seq_cst` as `seq_cst`. The relaxed case can start a pair; the
+acquiring cases clear pending loads on their application alternative.
+A writing RMW remains one atomic RMW, neither endpoint nor the warning's
+acquire-load barrier.
+
+The pre-check SHALL retain concrete successor alternatives before classifying
+the application's shared access, even if they have one transition identity. It SHALL
+unite pending loads from those alternatives, preserving a writing
+alternative's pending loads when a no-write alternative acquires. Source
+and checked-package subjects SHALL use the same observation and domain
+selection with bounded application results; potential footprints alone do
+not decide whether a shared value changes. Only enabled application
+footprints at that observation establish sharing (FR-220-AC-11); a
+disabled writer contributes no shared location or warning eligibility.
+Potential footprints reserve backing only. This pre-check adds no
+reachable-state exploration. When classification stops on a budget or
+refusal, EN-1 SHALL retain the existing stop outcome rather than report a
+successful empty-warning pre-check.
+
+The pair's program order SHALL remain within one thread. A parent's load
+does not pair with a child branch's store, nor do sibling branches supply
+each other's endpoints. A parent retains its own pending loads across a
+nested parallel, and its own later store can complete the pair.
+
+The terminal conversion and outcome JSON writer SHALL retain the exact
+warning transition identities from the settled model-check record. Their
+shared warning reader SHALL refuse a missing endpoint, an unknown member,
+or an endpoint that is not a transition identity
+([FSpec FR-331-AC-31](ix://agent-ix/filament-specification/FR-331)).
+Existing cross-check warnings remain beside the transferred warnings.
+
 Note. Which locations are shared is decided only at request time (ADR-025
 MA-1), so EN-1's pre-check, not S3, reports the shape; a shared location
 exists only in a weak `parallel`, and the load-buffering condition of MX-4
@@ -139,6 +176,9 @@ applies only under `ra`.
 | FR-226-AC-1 | For a request resolved to `ra` over a package with branch `t` (`r1 := x (relaxed); y := 1 (relaxed)`) and branch `s` (`y := 0 (relaxed); x := 1 (relaxed)`), which makes `x` and `y` shared, EN-1's pre-check puts one `memory.load-buffering-shape{load, store}` warning naming both `t` attempts in the item's terminal record `warnings`, and the record's value, label, basis, counterexample and obligation identity equal those of the same request settled without the warning. With the load `acquire`, or an `acquire` fence between the two, no warning is reported. A load followed by a store to the same location reports none; neither does a variant whose load is of a location only `t` accesses, nor one whose store is to a location only `t` accesses. The same package resolved to `sc` or `tso` reports none. | Test (TC-671) |
 | FR-226-AC-2 | EN-1's registered provider manifest descriptor carries `memory_models` `sc`, `tso` and `ra` (FSpec FR-331-AC-30); a descriptor without the member advertises `sc` only. | Test (TC-671) |
 | FR-226-AC-3 | With EN-1 and a test candidate whose manifest advertises only `sc`, an item over `SB` resolved to `tso` has the candidate set `{EN-1}`. With the test candidate alone, the item's candidate set is empty, and the `sc` request over `SB` has the candidate set `{test candidate}`. A test candidate whose descriptor has no `memory_models` is a candidate for the `sc` request over `SB` and for no `tso` or `ra` request. | Test (TC-671) |
+| FR-226-AC-4 | For both source and checked-package subjects, TC-671's effective-access cases yield exactly their named warning pairs: an unchanged shared RMW acts as a relaxed Load endpoint for written `relaxed`, `release` or no ordering and an acquire/seq_cst Load barrier for written `acquire`, `acq_rel` or `seq_cst`; a writing RMW is neither endpoint nor acquire-Load barrier. Writing/no-write successors under one transition identity remain alternatives until after effective classification. A branch-local change does not count as a shared write. A disabled writer in another branch contributes no enabled shared footprint, so its potential backing alone cannot make a local load/store pair warning-eligible. | Test |
+| FR-226-AC-5 | A load in a parent branch pairs with the parent's own later store after a nested parallel, but not with a child's store; a load and store in sibling branches form no pair. | Test |
+| FR-226-AC-6 | The same settled record converted through `ModelCheckRecord::to_terminal` and `OutcomeItem::from_terminal` writes its exact load-buffering warnings in terminal JSON, with the same value, proof basis and counterexample and no warning added under `sc` or `tso`. The shared warning reader admits the two transition identities and refuses a missing endpoint, unknown member or malformed endpoint; existing cross-check warnings remain preserved. | Test |
 
 ## Dependencies
 
