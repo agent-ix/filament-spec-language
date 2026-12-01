@@ -38,13 +38,6 @@ pub(crate) const PENDING: &[Pending] = &[
         ticket: "QSL-3028",
         pin: r#"expected Refused("ill_typed"), actual Refused("ambiguous_declaration")"#,
     },
-    // G3
-    Pending {
-        runner: "state-core",
-        case: "typing/unreachable-unknown-name",
-        ticket: "QSL-3029",
-        pin: r#"expected Refused("ill_typed"), actual Refused("missing_declaration")"#,
-    },
     // G4
     Pending {
         runner: "state-core",

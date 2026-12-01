@@ -949,6 +949,26 @@ fn conformance_fspec_state_core_source_cases() {
     );
 }
 
+/// FR-013-AC-3 and FSpec FR-006-AC-5: the pinned fixture's `true or missing`
+/// case still refuses as ill_typed, even though short-circuit evaluation
+/// cannot reach the unknown name.
+#[trace("FR-013-AC-3", "TC-031", "FSpec-FR-006-AC-5")]
+#[test]
+fn unreachable_unknown_name_is_still_refused_as_ill_typed() {
+    let file = load_file("typing-cases.json").expect("the pinned typing cases load");
+    let case = file
+        .cases
+        .iter()
+        .find(|case| case["id"] == "unreachable-unknown-name")
+        .expect("the pinned fixture contains unreachable-unknown-name");
+    assert_eq!(case["expected"]["diagnostic"], "ill_typed");
+    assert_eq!(
+        run_typing(case).expect("the unreachable-name case runs"),
+        Settled::Matched,
+        "FSL agrees with the pinned standard's expected refusal"
+    );
+}
+
 /// The cases run equal the cases the fixtures list, once each, and equal the
 /// published package's shape.
 #[trace("FR-350-AC-22")]
