@@ -38,6 +38,12 @@ to AC-27; all of FR-384. A row that depends on one of these is PARTIAL (QSL-1510
 Paths are under `fsl-package/src/emit/tests/` (QP) and
 `fsl-eval/tests/it/protocol_slots` (EV).
 
+A location is `file.rs:N` (the first line of a `#[trace]` attribute) or
+`file.rs:test_name` (a test function whose `#[trace]` attribute sits directly
+above it); a name survives edits that shift lines. TC-1294 refuses a name that
+is absent, declared more than once in the file, or has no `#[trace]` above it;
+comment lines are not declarations.
+
 | FR-042-AC | Successor and tagged test | Disposition |
 | --- | --- | --- |
 | AC-1 selections, inventory, identity reference | FR-383-AC-1 (`QP/owner_model.rs:a_clause_names_the_object_type_its_over_input_references`), AC-2 (`QP/protocol_requirements.rs:requirement_wire_mutations_refuse`), AC-14 (`QP/protocol_controls.rs:control_keys_do_not_move_with_layout_comments_or_a_second_reference`) | PARTIAL: registered media/schema/encoding selections and complete original inventory have no protocol-level criterion beyond FR-264; QSL-1506 |

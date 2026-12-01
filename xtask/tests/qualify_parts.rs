@@ -576,11 +576,11 @@ fn locate(source: &str, item: &str) -> Result<usize, String> {
     if let Ok(line) = item.parse::<usize>() {
         return Ok(line);
     }
-    let declaration = format!("fn {item}(");
-    let mut found = source
-        .lines()
-        .enumerate()
-        .filter(|(_, text)| text.trim_start().contains(&declaration));
+    let declarations = [format!("fn {item}("), format!("fn {item}<")];
+    let mut found = source.lines().enumerate().filter(|(_, text)| {
+        let text = text.trim_start();
+        !text.starts_with("//") && declarations.iter().any(|d| text.contains(d.as_str()))
+    });
     let (index, _) = found.next().ok_or("no such function")?;
     if found.next().is_some() {
         return Err("more than one such function".to_owned());
@@ -974,6 +974,19 @@ fn a_location_named_by_function_survives_a_line_shift() {
     ));
     assert_eq!(locate(&after, "7"), Ok(7), "a line number still works");
     assert!(locate(&after, "missing").is_err());
+    let commented =
+        format!("// fn named(x) mentioned here\n{attribute}\n#[test]\nfn named() {{}}\n");
+    assert_eq!(
+        locate(&commented, "named"),
+        Ok(2),
+        "a comment is not a declaration"
+    );
+    let generic = format!("{attribute}\n#[test]\nfn named<T>() {{}}\n");
+    assert_eq!(
+        locate(&generic, "named"),
+        Ok(1),
+        "a generic function resolves"
+    );
     let twice = format!("{before}{before}");
     assert!(locate(&twice, "named").is_err());
     let untraced = "fn bare() {}\n";
