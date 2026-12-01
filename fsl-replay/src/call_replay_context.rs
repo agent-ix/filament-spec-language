@@ -646,7 +646,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             b"this is not valid source",
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             CallerLimits::default(),
             &call,

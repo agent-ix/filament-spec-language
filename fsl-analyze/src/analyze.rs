@@ -772,7 +772,11 @@ pub fn checked_model_subject<'a>(
 fn replay_documents(
     binding: &SubjectBinding<'_>,
 ) -> Result<Vec<Vec<u8>>, fsl_replay::ReplayRefusal> {
-    let mut documents: Vec<_> = binding.packages.values().cloned().collect();
+    let mut documents: Vec<Vec<u8>> = binding
+        .packages
+        .values()
+        .map(|bytes| bytes.as_ref().clone())
+        .collect();
     for bytes in binding.snapshots.values() {
         if !document::effect_decision::is_receipt(bytes)
             .map_err(document::effect_decision::ReceiptError::into_replay_error)?

@@ -523,7 +523,7 @@ fn inputs_for(source: &str, declared: &BTreeMap<String, BTreeSet<Vec<u8>>>) -> V
                     .flat_map(|input| {
                         documents.iter().map(|document| {
                             let mut input = input.clone();
-                            input.insert(identity.clone(), document.clone());
+                            input.insert(identity.clone(), std::sync::Arc::new(document.clone()));
                             input
                         })
                     })

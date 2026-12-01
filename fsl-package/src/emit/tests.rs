@@ -5179,8 +5179,10 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
     assert_eq!(flow_ms["scale"], "1/1000");
     models.insert(
         "acme/flow".to_owned(),
-        quire_canonical::to_vec(&flow, ceiling().canonical())
-            .expect("the flow model with a derived unit remains canonical"),
+        std::sync::Arc::new(
+            quire_canonical::to_vec(&flow, ceiling().canonical())
+                .expect("the flow model with a derived unit remains canonical"),
+        ),
     );
     let read_equivalence = |declaration: &str| {
         let source_time = if declaration.contains("~ Time by") {

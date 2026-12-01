@@ -1699,7 +1699,7 @@ fn view_refusal(fault: BuildFault<&str>) -> ModelRefusal {
 /// keyed by the identity it declares. A source `model` selects a document by
 /// that identity alone.
 pub struct PackageInput {
-    bytes: BTreeMap<String, Vec<u8>>,
+    bytes: BTreeMap<String, Arc<Vec<u8>>>,
     parsed: Mutex<HashMap<String, CachedPackageDocument>>,
     parse_count: AtomicUsize,
 }
@@ -1858,7 +1858,7 @@ impl PartialEq for PackageInput {
 impl Eq for PackageInput {}
 
 impl Deref for PackageInput {
-    type Target = BTreeMap<String, Vec<u8>>;
+    type Target = BTreeMap<String, Arc<Vec<u8>>>;
     fn deref(&self) -> &Self::Target {
         &self.bytes
     }
@@ -1878,7 +1878,11 @@ impl DerefMut for PackageInput {
 impl<const N: usize> From<[(String, Vec<u8>); N]> for PackageInput {
     fn from(entries: [(String, Vec<u8>); N]) -> Self {
         let mut input = Self::new();
-        input.bytes.extend(entries);
+        input.bytes.extend(
+            entries
+                .into_iter()
+                .map(|(identity, bytes)| (identity, Arc::new(bytes))),
+        );
         input
     }
 }
@@ -1886,22 +1890,26 @@ impl<const N: usize> From<[(String, Vec<u8>); N]> for PackageInput {
 impl FromIterator<(String, Vec<u8>)> for PackageInput {
     fn from_iter<T: IntoIterator<Item = (String, Vec<u8>)>>(entries: T) -> Self {
         let mut input = Self::new();
-        input.bytes.extend(entries);
+        input.bytes.extend(
+            entries
+                .into_iter()
+                .map(|(identity, bytes)| (identity, Arc::new(bytes))),
+        );
         input
     }
 }
 
 impl IntoIterator for PackageInput {
-    type Item = (String, Vec<u8>);
-    type IntoIter = std::collections::btree_map::IntoIter<String, Vec<u8>>;
+    type Item = (String, Arc<Vec<u8>>);
+    type IntoIter = std::collections::btree_map::IntoIter<String, Arc<Vec<u8>>>;
     fn into_iter(self) -> Self::IntoIter {
         self.bytes.into_iter()
     }
 }
 
 impl<'a> IntoIterator for &'a PackageInput {
-    type Item = (&'a String, &'a Vec<u8>);
-    type IntoIter = std::collections::btree_map::Iter<'a, String, Vec<u8>>;
+    type Item = (&'a String, &'a Arc<Vec<u8>>);
+    type IntoIter = std::collections::btree_map::Iter<'a, String, Arc<Vec<u8>>>;
     fn into_iter(self) -> Self::IntoIter {
         self.bytes.iter()
     }
@@ -1921,19 +1929,35 @@ impl<'a> IntoIterator for &'a PackageInput {
 pub fn package_input<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
 ) -> Result<PackageInput, ModelRefusal> {
+    package_input_shared(documents.into_iter().map(|bytes| Arc::new(bytes.to_vec())))
+}
+
+/// Keys shared package-document buffers by their declared identity and
+/// retains the parsed representation for admission. Cloning an `Arc` keeps
+/// request-owned document bytes alive without copying them into the package
+/// input.
+#[implements("NFR-141-AC-5")]
+#[implements("NFR-141-AC-30")]
+pub fn package_input_shared(
+    documents: impl IntoIterator<Item = Arc<Vec<u8>>>,
+) -> Result<PackageInput, ModelRefusal> {
     let mut input = PackageInput::new();
     let parser_context = fsl_forms::cst::ParserContext::new();
     let mut parsed = Vec::new();
     for bytes in documents {
-        if model_unit::looks_like_model_unit(&parser_context, bytes) {
-            let compiled = model_unit::compile_model_unit_bytes(&parser_context, bytes)?;
+        if model_unit::looks_like_model_unit(&parser_context, bytes.as_slice()) {
+            let compiled = model_unit::compile_model_unit_bytes(&parser_context, bytes.as_slice())?;
             let bundle = parse_bundle(compiled.bytes(), u64::MAX)?;
             check_json_collection_maxima(
                 bundle.get("ir").expect("parse_bundle adds the ir envelope"),
                 u32::MAX,
             )?;
             if input
-                .insert(compiled.identity().to_owned(), compiled.bytes().to_vec())
+                .bytes
+                .insert(
+                    compiled.identity().to_owned(),
+                    Arc::new(compiled.bytes().to_vec()),
+                )
                 .is_some()
             {
                 return Err(ModelRefusal {
@@ -1950,7 +1974,7 @@ pub fn package_input<'a>(
             parsed.push((compiled.identity().to_owned(), bundle));
             continue;
         }
-        let (identity, bundle) = package_metadata(bytes)?;
+        let (identity, bundle) = package_metadata(bytes.as_slice())?;
         if identity.is_empty() {
             return Err(ModelRefusal {
                 code: Code::InvalidModelBinding,
@@ -1961,7 +1985,11 @@ pub fn package_input<'a>(
                 detail: "a supplied domain package declares no identity".to_owned(),
             });
         }
-        if input.insert(identity.clone(), bytes.to_vec()).is_some() {
+        if input
+            .bytes
+            .insert(identity.clone(), Arc::clone(&bytes))
+            .is_some()
+        {
             return Err(ModelRefusal {
                 code: Code::InvalidPackage,
                 cause: ModelRefusalCause::ConflictingPackage {
@@ -8787,6 +8815,45 @@ fn inherit_process_identity_fields(records: &mut [DomainPackageRecord]) {
     }
 }
 
+#[cfg(test)]
+mod shared_package_input_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("NFR-141-AC-5", "NFR-141-AC-30")]
+    #[test]
+    fn shared_package_input_reuses_the_document_buffer_and_parse_cache() {
+        let shared = Arc::new(
+            serde_json::json!({
+                "package": {"identity": "acme/orders", "version": "1"},
+                "types": [],
+            })
+            .to_string()
+            .into_bytes(),
+        );
+        let packages = package_input_shared([Arc::clone(&shared)])
+            .expect("the shared package document is keyed");
+
+        assert!(Arc::ptr_eq(
+            packages
+                .get("acme/orders")
+                .expect("the document's declared identity is indexed"),
+            &shared
+        ));
+        assert_eq!(packages.parse_count(), 1);
+
+        let (selection, document) = admit(
+            "acme/orders",
+            &packages,
+            fsl_foundation::IntakeLimits::default(),
+        )
+        .expect("the cached parse admits");
+        assert_eq!(selection.identity.as_str(), "acme/orders");
+        assert_eq!(document.tree()["package"]["identity"], "acme/orders");
+        assert_eq!(packages.parse_count(), 1);
+    }
+}
+
 #[cfg(all(test, feature = "test-heavy"))]
 mod tests {
     use super::*;
@@ -9731,7 +9798,10 @@ mod tests {
     #[test]
     fn refuses_a_document_supplied_under_another_identity() {
         let mut map = PackageInput::new();
-        map.insert("acme/orders".to_owned(), package_bytes("acme/other", "1"));
+        map.insert(
+            "acme/orders".to_owned(),
+            Arc::new(package_bytes("acme/other", "1")),
+        );
         let refusal =
             admit("acme/orders", &map, fsl_foundation::IntakeLimits::default()).unwrap_err();
         assert_eq!(

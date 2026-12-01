@@ -964,9 +964,15 @@ impl HandoffSupply<'_> {
             || ReplayRefusal::PackageRead(crate::execute::PackageReadRefusal::Malformed);
         let admission_refusal =
             |refusal: fsl_package::PackageAdmissionRefusal| admission_replay_refusal(refusal);
-        let mut evidence =
-            fsl_package::checked_package_evidence(documents, &std::collections::BTreeMap::new())
-                .map_err(admission_refusal)?;
+        let owned_documents = documents
+            .iter()
+            .map(|(identity, bytes)| (identity.clone(), bytes.as_ref().clone()))
+            .collect();
+        let mut evidence = fsl_package::checked_package_evidence(
+            &owned_documents,
+            &std::collections::BTreeMap::new(),
+        )
+        .map_err(admission_refusal)?;
         let mut dependencies = Vec::with_capacity(self.dependencies.len());
         let mut seen = std::collections::BTreeSet::new();
         for artifact in self.dependencies {
@@ -1328,7 +1334,7 @@ pub fn replay_model_trace_from_package(
             .map(|artifact| artifact.bytes.len()),
     )?;
     let packages =
-        fsl_semantics::model::intake::package_input(request.byte_provision().package_documents())
+        fsl_semantics::model::intake::package_input_shared(request.byte_provision().package_documents())
             .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))?;
     // The request's own `i2.*` stage limits bound this read (FR-255).
     let read_limits = limits.spine.imports;
@@ -1831,7 +1837,7 @@ pub fn replay_protocol_trace_from_package(
             .map(|artifact| artifact.bytes.len()),
     )?;
     let packages =
-        fsl_semantics::model::intake::package_input(request.byte_provision().package_documents())
+        fsl_semantics::model::intake::package_input_shared(request.byte_provision().package_documents())
             .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))?;
     // The request's own `i2.*` stage limits bound this read (FR-255).
     let read_limits = limits.spine.imports;

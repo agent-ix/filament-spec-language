@@ -41,7 +41,6 @@ use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{Capability, CheckedInterval};
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::model::intake::package_input;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::environment_stage::{membership_failure_cause, membership_failure_code};
 use ix_trace_rs::implements;
@@ -2674,7 +2673,7 @@ fn internals_value(
 fn domain_packages(
     request: &ReplayRequest,
 ) -> Result<fsl_semantics::model::intake::PackageInput, ReplayRefusal> {
-    package_input(request.byte_provision().package_documents())
+    fsl_semantics::model::intake::package_input_shared(request.byte_provision().package_documents())
         .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))
 }
 

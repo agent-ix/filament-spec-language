@@ -100,7 +100,7 @@ fn a_refused_model_lists_every_violation() {
     for count in [3, 1] {
         let mut packages = package(3, false);
         if count == 1 {
-            let bytes = packages.get_mut("acme/orders").unwrap();
+            let bytes = std::sync::Arc::make_mut(packages.get_mut("acme/orders").unwrap());
             let mut document: Value = serde_json::from_slice(bytes).unwrap();
             for index in [1, 2] {
                 document["types"][0]["operations"][index]["params"][1]["name"] = "other".into();
