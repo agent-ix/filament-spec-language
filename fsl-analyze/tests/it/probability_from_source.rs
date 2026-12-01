@@ -921,7 +921,7 @@ fn probabilistic_on_each_undefined_guard_is_a_replayed_refutation() {
         "{item}"
     );
     assert_eq!(
-        item["counterexample"]["instance"]["identity"], "m",
+        item["counterexample"]["instance"]["identity"], "6d",
         "{item}"
     );
     assert_eq!(
@@ -955,7 +955,7 @@ fn probabilistic_on_each_undefined_target_is_a_replayed_refutation() {
         "{item}"
     );
     assert_eq!(
-        item["counterexample"]["instance"]["identity"], "m",
+        item["counterexample"]["instance"]["identity"], "6d",
         "{item}"
     );
     assert_eq!(

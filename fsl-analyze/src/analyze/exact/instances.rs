@@ -11,9 +11,8 @@ use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::statistical::{OnEachRead, SubjectLimits};
 use fsl_replay::{
-    on_each_outcome_with_work_scope, ExactProbBuildIssue, ExactProbabilityCertificate,
-    OnEachOutcome, ProbabilisticCounterexample, ProbabilityCheckSubject, ProbabilityDocumentLimits,
-    ProbabilityUndefinedWitness,
+    ExactProbBuildIssue, ExactProbabilityCertificate, OnEachOutcome, ProbabilisticCounterexample,
+    ProbabilityCheckSubject, ProbabilityDocumentLimits, ProbabilityUndefinedWitness,
 };
 
 use ix_trace_rs::implements;
@@ -69,8 +68,7 @@ pub(super) fn run(
         return broken();
     };
     let claims = source_probabilistic.claims();
-    let outcome = match on_each_outcome_with_work_scope(
-        &system,
+    let outcome = match checker.on_each_outcome_with_work_scope(
         claims,
         &item,
         document_limits,

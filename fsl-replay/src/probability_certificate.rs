@@ -1421,7 +1421,7 @@ pub(crate) fn check_claim_exact_reachability(
 /// Returns `ClaimNotBound` for an unassembled claim, or the typed identity
 /// error when the occurrence ordinal cannot be represented.
 #[implements("FR-201-AC-87")]
-pub fn probabilistic_claim_identity(
+pub(crate) fn probabilistic_claim_identity(
     claim: &CheckedProbabilisticClaim,
 ) -> Result<ObligationIdentity, ExactProbabilityGraphError> {
     let occurrence = claim
