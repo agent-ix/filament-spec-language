@@ -19,6 +19,7 @@ pub(crate) mod digitisable;
 pub(crate) mod fair_summary;
 pub(crate) mod fair_walk;
 pub(crate) mod false_extension;
+mod fingerprint;
 mod graph;
 mod hyper;
 mod initial;
@@ -50,6 +51,7 @@ pub use check::{
 pub(crate) use check::{
     check_model_retaining_system, check_model_with_stutter_closure, check_protocol_retaining,
 };
+pub use fingerprint::{FingerprintBits, FingerprintOptions, FingerprintSeed};
 pub use fsl_replay::SubjectIdentity;
 pub use graph::{
     retain, retain_reduced, Ample, Choice, GraphExploration, ProductStateId, RetainError,

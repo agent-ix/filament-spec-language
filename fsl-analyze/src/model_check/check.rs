@@ -133,6 +133,7 @@ use fsl_semantics::model::observation::AdmissionFailure;
 use super::ample::{Atoms, Por};
 use super::concretise::{Lift, LiftStop};
 use super::fair_walk::FairModel;
+use super::fingerprint::{FingerprintBits, FingerprintOptions, FingerprintSeed};
 use super::false_extension::false_extension_rejects;
 use super::initial::{admit_initial, Refused};
 use super::reduce::{self, InstanceGroup, TableForm};
@@ -157,6 +158,10 @@ pub struct ModelCheckRequest<'a> {
     pub max_depth: Option<usize>,
     /// The run's caller-raisable budgets.
     pub limits: ModelCheckLimits,
+    /// Opt-in inexact identity for exact state-key searches (FR-126-AC-33).
+    pub fingerprint: Option<FingerprintOptions>,
+    /// Positive resident frontier and seen-set ceiling; `None` stays in memory.
+    pub spill_memory_ceiling_bytes: Option<u64>,
     /// The reductions the request selects (FR-159).
     pub reductions: Reductions,
     /// FR-315's limits for encoding this item's SMT queries.
