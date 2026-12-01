@@ -425,6 +425,27 @@ conversion SHALL return no partial carrier or restored certificate. With
 sufficient resources, canonical bytes, native round trips and existing
 malformed-member refusal order/pointers SHALL remain unchanged.
 
+The nominated Exact dependency does not yet expose caller-reserved
+construction of a non-integer `Rational` (provider tracking QSL-3916).
+For this dependency cohort, reference-aware bounded restoration SHALL use the
+owner's caller-reserved integer parsing and canonicality checks before deciding
+whether rational construction is needed. A rational whose canonical denominator
+is one SHALL remain supported through the owner's allocation-free
+`Rational::from_integer` constructor, including a multi-limb numerator. A
+well-shaped, canonical rational with a positive denominator greater than one
+SHALL stop at its rational member with a distinct typed rational-construction
+helper-unavailable cause carrying QSL-3916 and the complete nested pointer.
+This cause SHALL remain within the existing reference/resource arm of the
+carrier error. Malformed members, a zero or negative denominator, and an
+unreduced rational SHALL retain their existing shape/canonicality refusals.
+The unavailable helper SHALL NOT be called through an unreserved constructor,
+an unlimited reservation or a copied reduction algorithm. This narrow
+restoration refusal SHALL NOT disable scalar integer processing, integer-valued
+rationals, other supported certificate members or encoding of any rational.
+The original caller work/storage budget and Cancel SHALL govern the preceding
+validation, and denial or cancellation of that next validation operation SHALL
+retain its original typed cause rather than becoming helper-unavailable.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -443,6 +464,7 @@ malformed-member refusal order/pointers SHALL remain unchanged.
 | FR-277-AC-12 | For TC-3242's `Sequence<Integer>[0, 100000]` collection, default `model.sequence_maximum=10000` refuses model intake before S3 with `resource_exhausted`/`intake-limit-exceeded`, `kind=node-count-exceeded`, `bound=10000`, `actual=100000` and `setting=model.sequence_maximum` (FR-506-AC-2/7; FR-255 Behavior 1). With that setting raised to 100000, `check`/lower succeeds at its counted `s3.nodes`; one below returns `LimitExceeded{s3.nodes}` with the configured bound, refused count and setting. | Test (TC-3242) |
 | FR-277-AC-13 | Reference-aware task-product and zone-certificate wire construction and restoration, including a zone with no edges and a task product with no subtractions, use one original caller work/storage budget and Cancel for scalar operations and nested members. Fresh exact measured work/storage budgets succeed; work one short or storage one short denies before the next operation and returns no partial carrier. Two nested scalar groups that fit separately still deny when their combined spend exceeds the shared budget. Pre-cancellation and cancellation triggered by a later work/storage callback preserve the original cause and full member pointer. Checked dimension/size overflow and a denied scalar reservation cannot allocate or return partial success. Sufficient resources retain canonical bytes, native round trips and existing malformed-member pointers/order. | Test |
 | FR-277-AC-14 | For each standalone reference-aware transition, task template, task-product certificate and zone certificate writer, let N be the canonical UTF-8 byte length of its complete expected carrier. At the caller scope byte bound N the writer returns that carrier; at N−1 it returns the existing typed `identity.input_bytes` refusal carrying the configured bound and attempted count, with no carrier. Controls include scalar-only certificates, escaped/non-ASCII metadata, supplied identity and nested task-product/template/transition members whose individual encodings fit but whose complete carrier exceeds the bound. Nested builders share one outer-root byte check without resetting its allowance or separately charging nested roots; reusing the scope for another top-level carrier reapplies the same byte ceiling and preserves cumulative actual work/storage. | Test |
+| FR-277-AC-15 | With the nominated Exact cohort, reference-aware restoration of canonical `1/2` and a canonical non-integer rational with a multi-limb part returns the distinct rational-construction helper-unavailable cause citing QSL-3916 at the full scalar member pointer. Canonical `3/1` and a multi-limb integer over denominator `1` restore successfully. A missing/wrong-kind member, zero or negative denominator, and `2/4` preserve the existing malformed/noncanonical scalar refusal instead. A work/storage denial or original cancellation before the next reserved parse/canonicality operation retains that cause. Scalar integer and integer-rational certificate routes, unrelated members and rational encoding remain supported; no unreserved Rational construction, copied arithmetic or replacement numeric cap is used. | Test, Inspection |
 
 ## Dependencies
 
