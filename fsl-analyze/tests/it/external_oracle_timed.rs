@@ -383,6 +383,12 @@ fn tck_reach_agrees_with_each_exported_hand_answer() {
     use std::path::Path;
     use std::time::Duration;
 
+    let found: BTreeSet<String> = cases().iter().map(|case| case.route.to_owned()).collect();
+    assert_eq!(
+        found,
+        crate::external_oracle_rows::routes("TChecker"),
+        "the external cross-check has a case for every TChecker row"
+    );
     let pin = crate::external_oracle_runner::pins().tchecker;
     assert_eq!(
         pin.commit, "fa36f8aa26bc642510d92b56def4b6220845a588",

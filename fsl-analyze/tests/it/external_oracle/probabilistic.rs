@@ -205,6 +205,15 @@ fn storm_agrees_with_each_exported_hand_value() {
 
     use super::runner::{self, parse_storm_output, storm};
 
+    let found: BTreeSet<String> = cases::probabilistic()
+        .iter()
+        .map(|case| case.route.to_owned())
+        .collect();
+    assert_eq!(
+        found,
+        crate::external_oracle_rows::routes("Storm"),
+        "the external cross-check has a case for every Storm row"
+    );
     let pins = runner::pins();
     let docker = std::env::var_os("STORM_DOCKER").unwrap_or_else(|| "docker".into());
     let models = Path::new(env!("CARGO_TARGET_TMPDIR"));
@@ -212,7 +221,7 @@ fn storm_agrees_with_each_exported_hand_value() {
         &pins.storm,
         Path::new(&docker),
         models,
-        "fsl-oracle-version",
+        &format!("fsl-oracle-version-{}", std::process::id()),
         &["--version"],
     )
     .expect("Storm invocation is configured");
@@ -232,7 +241,12 @@ fn storm_agrees_with_each_exported_hand_value() {
             let file = models.join(format!("{}-{}.pm", case.name, quantity.name));
             std::fs::write(&file, &export.model)
                 .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
-            let container = format!("fsl-oracle-{}-{}", case.name, quantity.name);
+            let container = format!(
+                "fsl-oracle-{}-{}-{}",
+                case.name,
+                quantity.name,
+                std::process::id()
+            );
             let arguments = [
                 "--prism",
                 &format!("/model/{}", file.file_name().unwrap().to_string_lossy()),

@@ -149,9 +149,10 @@ backend-agreement:
 # FR-1051: explicit host-only cross-checks. The feature keeps these test
 # functions out of cargo test --workspace and every ordinary test target.
 IX_BUILD_OWNER ?= peter@draco:filament-spec-language
+TCK_REACH ?= /home/peter/.local/share/qsl-3502/tchecker/fa36f8aa26bc642510d92b56def4b6220845a588/bin/tck-reach
 external-oracle:
-	CARGO_TARGET_DIR="$(WORKSPACE_ROOT)/target" ix-build run --owner "$(IX_BUILD_OWNER)" --ticket QSL-3502 --class block -- cargo test --locked --jobs 4 --package fsl-analyze --test it_probabilistic --features external-oracle storm_agrees_with_each_exported_hand_value -- --test-threads=4
-	CARGO_TARGET_DIR="$(WORKSPACE_ROOT)/target" ix-build run --owner "$(IX_BUILD_OWNER)" --ticket QSL-3502 --class block -- cargo test --locked --jobs 4 --package fsl-analyze --test it_model_check --features external-oracle tck_reach_agrees_with_each_exported_hand_answer -- --test-threads=4
+	TCK_REACH="$(TCK_REACH)" CARGO_TARGET_DIR="$(WORKSPACE_ROOT)/target" ix-build run --owner "$(IX_BUILD_OWNER)" --ticket QSL-3502 --class block -- cargo test --locked --jobs 4 --package fsl-analyze --test it_probabilistic --features external-oracle storm_agrees_with_each_exported_hand_value -- --test-threads=4
+	TCK_REACH="$(TCK_REACH)" CARGO_TARGET_DIR="$(WORKSPACE_ROOT)/target" ix-build run --owner "$(IX_BUILD_OWNER)" --ticket QSL-3502 --class block -- cargo test --locked --jobs 4 --package fsl-analyze --test it_model_check --features external-oracle tck_reach_agrees_with_each_exported_hand_answer -- --test-threads=4
 
 # FR-080-AC-2: denies the inventory/linkme/ctor crates outright
 # (deny.toml), so a future contributor cannot repopulate the registry through
