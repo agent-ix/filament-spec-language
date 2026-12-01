@@ -2884,26 +2884,14 @@ impl arch_lint::walk::ModuleVisitor for ModuleWalkVisitor<'_, '_> {
 }
 
 /// The top-level modules of the binary rooted at `root` that hold a test, each
-/// with its tests.
+/// with its tests. A root whose tests are its own top-level functions has none.
 #[ix_trace_rs::string_edge]
-fn modules_in_root(
-    workspace_root: &Path,
-    package: &str,
-    target: &str,
-    root: &str,
-) -> Result<Vec<(String, Vec<String>)>> {
-    let modules = integration_module_files(workspace_root, root)?
+fn modules_in_root(workspace_root: &Path, root: &str) -> Result<Vec<(String, Vec<String>)>> {
+    Ok(integration_module_files(workspace_root, root)?
         .iter()
         .filter(|module| !module.name.contains("::") && !module.tests.is_empty())
         .map(|module| (module.name.clone(), module.tests.clone()))
-        .collect::<Vec<_>>();
-    if modules.is_empty() {
-        return Err(Error::MergeGateRecipe(format!(
-            "no named integration modules found in {} ({package} --test {target})",
-            workspace_root.join(root).display()
-        )));
-    }
-    Ok(modules)
+        .collect())
 }
 
 fn add_target_modules(
@@ -2913,7 +2901,7 @@ fn add_target_modules(
     target: &str,
     root: &str,
 ) -> Result<()> {
-    for (module, _) in modules_in_root(workspace_root, package, target, root)? {
+    for (module, _) in modules_in_root(workspace_root, root)? {
         add_integration_target(recipe, package, target, module);
     }
     Ok(())
@@ -3068,7 +3056,7 @@ fn add_whole_target(
         .sum::<usize>();
     if walk.tests.is_empty() {
         return Err(Error::MergeGateRecipe(format!(
-            "{package} --test {target} declares a changed file but holds no test; refusing to print a recipe that would run none"
+            "{package} --test {target} holds no test; refusing to print a recipe that would run none"
         )));
     }
     if in_modules == walk.tests.len() {
@@ -3127,7 +3115,7 @@ fn add_all_it_modules(workspace_root: &Path, package: &str, recipe: &mut Recipe)
         return Ok(());
     }
     for (target, root) in existing {
-        add_target_modules(workspace_root, recipe, package, target, root)?;
+        add_whole_target(workspace_root, recipe, package, target, root)?;
     }
     Ok(())
 }
@@ -3141,7 +3129,7 @@ fn top_level_integration_modules(
     for (target, root) in integration_roots(package) {
         if workspace_root.join(&root).is_file() {
             modules.extend(
-                modules_in_root(workspace_root, package, &target, &root)?
+                modules_in_root(workspace_root, &root)?
                     .into_iter()
                     .map(|(module, _)| (target.clone(), module)),
             );
@@ -3396,9 +3384,10 @@ fn integration_targets_for_filter(
         if !workspace_root.join(&root).is_file() {
             continue;
         }
-        if modules_in_root(workspace_root, package, &target, &root)?
-            .into_iter()
-            .any(|(_, tests)| tests.iter().any(|test| test.contains(filter)))
+        if root_walk(workspace_root, &root)?
+            .tests
+            .iter()
+            .any(|test| test.contains(filter))
         {
             targets.insert(target);
         }
@@ -6361,6 +6350,45 @@ mod tests {
                 || matches!(&selector.target, TestTarget::Integration(_))
                 || !selector.command(false).contains(&"--features".to_owned())
         }));
+    }
+
+    /// A test binary whose tests are its root's own functions has no module to
+    /// name: a named filter matches those tests, and a change to the root
+    /// selects the whole target.
+    #[test]
+    fn a_root_of_top_level_tests_is_filtered_by_test_name_and_run_whole() {
+        assert_eq!(
+            integration_targets_for_filter(
+                workspace_root(),
+                "fsl-semantics",
+                "d04_registration_order_does_not_change_the_linked_table",
+            )
+            .expect("a root-level test matches"),
+            vec!["it_model_dispatch".to_owned()]
+        );
+        assert_eq!(
+            integration_targets_for_filter(workspace_root(), "fsl-semantics", "type_decisions")
+                .expect("a module test matches"),
+            vec!["it".to_owned()]
+        );
+
+        let root = plan(
+            workspace_root(),
+            &["fsl-semantics/tests/it/model_dispatch.rs"],
+        );
+        let dispatch = root
+            .selectors
+            .iter()
+            .filter(|selector| {
+                selector.package == "fsl-semantics"
+                    && selector.target == TestTarget::Integration("it_model_dispatch".to_owned())
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(dispatch.len(), 1, "{}", displays(&root).join("\n"));
+        assert_eq!(
+            dispatch[0].command(false).join(" "),
+            "test --locked -p fsl-semantics --features test-support,allocation-counter-tests --test it_model_dispatch"
+        );
     }
 
     #[test]

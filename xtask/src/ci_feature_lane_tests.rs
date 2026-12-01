@@ -731,12 +731,24 @@ fn real_workspace_decisions_keep_every_package_whose_compile_changes() {
     // differs either: the exclusion invariant above proves it compiles the
     // same units in both lanes, so it is skipped.
     assert_eq!(verdict("fsl-source"), &Verdict::Skip);
-    // A package whose own features agree but which depends on a package whose
-    // resolution differs is kept, naming that dependency.
+    // Its `test-heavy` and `allocation-counter-tests` test features are off in
+    // every default build.
+    assert_eq!(
+        verdict("fsl-semantics"),
+        &Verdict::Run(KeepReason::OwnFeatures)
+    );
+    // Its `engine-probe` counters feature is off in every default build.
     assert_eq!(
         verdict("fsl-analyze"),
+        &Verdict::Run(KeepReason::OwnFeatures)
+    );
+    // A package whose own features agree but which depends on a package whose
+    // resolution differs is kept, naming that dependency: no other package in
+    // `fsl-package`'s closure resolves differently.
+    assert_eq!(
+        verdict("fsl-package"),
         &Verdict::Run(KeepReason::DependencyResolvesDifferently {
-            dependency: "fsl-bench".to_owned(),
+            dependency: "fsl-semantics".to_owned(),
         })
     );
     // The benchmark's counters feature is enabled only by the all-features lane.

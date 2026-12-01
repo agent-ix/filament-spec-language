@@ -26,8 +26,9 @@
 //! handed out through an out-parameter (`&mut Option<T>`) or a callback is
 //! not an owned return. A function reached only through a function pointer
 //! or trait object is recorded where it is defined, with no call graph. A
-//! `#[cfg(test)]` spelled inside `cfg_attr` or `any(...)` is not recognized,
-//! so such code is scanned, which errs toward reporting it.
+//! `test` inside `all(...)` counts as `#[cfg(test)]`; one spelled inside
+//! `cfg_attr`, `any(...)` or `not(...)` does not, so such code is scanned,
+//! which errs toward reporting it.
 
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};

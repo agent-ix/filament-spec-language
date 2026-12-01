@@ -61,6 +61,7 @@ use ix_trace_rs::implements;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
+use crate::definition_scan::has_cfg_test;
 use crate::error::{Error, Result};
 
 fn parse_file(workspace_root: &Path, relative: &str) -> Result<syn::File> {
@@ -189,22 +190,6 @@ fn collect_use_edges(items: &[syn::Item], file: &str, out: &mut Vec<UseEdge>) {
         fn exit_module(&mut self, _: &'a syn::ItemMod) {}
     }
     walk::module_items(items, &mut Edges { file, out });
-}
-
-fn has_cfg_test(attrs: &[syn::Attribute]) -> bool {
-    attrs.iter().any(|attr| {
-        if !attr.path().is_ident("cfg") {
-            return false;
-        }
-        let mut found = false;
-        let _ = attr.parse_nested_meta(|meta| {
-            if meta.path.is_ident("test") {
-                found = true;
-            }
-            Ok(())
-        });
-        found
-    })
 }
 
 /// The name set `fsl-semantics/src/value/mod.rs`'s own aggregate `use`
@@ -1406,6 +1391,29 @@ mod tests {
         );
         let edges = check_layer_edges(dir.path()).expect("scan runs");
         assert!(edges.is_empty(), "{edges:?}");
+    }
+
+    /// TC-175 step 6: a test module gated by `test` inside `all(...)`, as the
+    /// default and `test-heavy` unit-test variants are, is test code too; a
+    /// `not(test)` module is shipped and still fails.
+    #[trace("TC-175", "FR-068-AC-6")]
+    #[test]
+    fn all_test_cfg_unlisted_import_is_not_reported() {
+        let dir = layer_fixture_root();
+        write(
+            dir.path(),
+            "fsl-semantics/src/check/fixture.rs",
+            "#[cfg(all(test, not(feature = \"test-heavy\")))]\n\
+             mod tests {\n    use crate::complete::ReaderAuthority;\n}\n\
+             #[cfg(all(test, feature = \"test-heavy\"))]\n\
+             mod heavy_tests {\n    use crate::complete::ReaderAuthority;\n}\n\
+             #[cfg(not(test))]\n\
+             mod shipped {\n    use crate::complete::ReaderAuthority;\n}\n",
+        );
+        let edges = check_layer_edges(dir.path()).expect("scan runs");
+        assert_eq!(edges.len(), 1, "{edges:?}");
+        assert_eq!(edges[0].line, 11);
+        assert!(edges[0].is_violation());
     }
 
     /// TC-175 step 6: an additional item from a permitted module (a new

@@ -22,8 +22,11 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::ops::ControlFlow;
 use std::path::Path;
 
+use ix_trace_rs::implements;
+use syn::punctuated::Punctuated;
 use syn::visit::Visit;
 
 use crate::error::{Error, Result};
@@ -47,20 +50,55 @@ fn line_of<T: syn::spanned::Spanned>(node: &T) -> u32 {
     node.span().start().line as u32
 }
 
+/// Whether `attrs` hold a `cfg` whose predicate holds only in a test build:
+/// `test` itself, or an `all(...)` with such a member at any depth, as in
+/// `cfg(all(test, not(feature = "test-heavy")))`. A `not(...)`, an `any(...)`
+/// or any other predicate can hold outside a test build, so code under it is
+/// shipped code; so is code under a `cfg` that does not parse.
+#[implements("FR-068-AC-6")]
 pub(crate) fn has_cfg_test(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|attr| {
-        if !attr.path().is_ident("cfg") {
-            return false;
-        }
-        let mut found = false;
-        let _ = attr.parse_nested_meta(|meta| {
-            if meta.path.is_ident("test") {
-                found = true;
-            }
-            Ok(())
-        });
-        found
+        attr.path().is_ident("cfg")
+            && attr
+                .parse_args::<syn::Meta>()
+                .is_ok_and(|predicate| filament_walk::walk(&mut TestOnly, predicate).is_break())
     })
+}
+
+/// [`has_cfg_test`]'s walk over one `cfg` predicate: it stops at a `test`
+/// reached through `all(...)` lists alone.
+struct TestOnly;
+
+impl filament_walk::Walk for TestOnly {
+    type Node = syn::Meta;
+    type Frame = ();
+    /// The predicate requires `test`.
+    type Stop = ();
+
+    fn enter(
+        &mut self,
+        predicate: syn::Meta,
+        children: &mut filament_walk::Children<'_, syn::Meta>,
+    ) -> ControlFlow<()> {
+        match predicate {
+            syn::Meta::Path(path) if path.is_ident("test") => ControlFlow::Break(()),
+            syn::Meta::List(list) if list.path.is_ident("all") => {
+                if let Ok(members) =
+                    list.parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+                {
+                    for member in members {
+                        children.push(member);
+                    }
+                }
+                ControlFlow::Continue(())
+            }
+            _ => ControlFlow::Continue(()),
+        }
+    }
+
+    fn exit(&mut self, (): ()) -> ControlFlow<()> {
+        ControlFlow::Continue(())
+    }
 }
 
 struct DefScanner {
@@ -545,5 +583,46 @@ mod tests {
             let locations = definitions.items.get(name).cloned().unwrap_or_default();
             assert_not_defined_in_fsl(name, &locations);
         }
+    }
+
+    /// The `cfg` of one attribute-bearing item, parsed from source.
+    fn cfg_attrs(cfg: &str) -> Vec<syn::Attribute> {
+        let item: syn::ItemMod = syn::parse_str(&format!("#[cfg({cfg})] mod m {{}}"))
+            .expect("the fixture module parses");
+        item.attrs
+    }
+
+    /// TC-175 step 6: code compiled only in a test build is test code, however
+    /// the `cfg` spells that: `test`, or `test` inside `all(...)` at any depth.
+    #[trace("TC-175", "FR-068-AC-6")]
+    #[test]
+    fn a_cfg_that_requires_test_marks_test_code() {
+        for cfg in [
+            "test",
+            "all(test, not(feature = \"test-heavy\"))",
+            "all(test, feature = \"test-heavy\")",
+            "all(feature = \"test-heavy\", all(unix, test))",
+        ] {
+            assert!(has_cfg_test(&cfg_attrs(cfg)), "{cfg}");
+        }
+    }
+
+    /// TC-175 step 6: a `cfg` that can hold outside a test build marks shipped
+    /// code, so the shipped-only scans still read it.
+    #[trace("TC-175", "FR-068-AC-6")]
+    #[test]
+    fn a_cfg_that_can_hold_outside_test_marks_shipped_code() {
+        for cfg in [
+            "not(test)",
+            "any(test, feature = \"test-heavy\")",
+            "all(unix, not(test))",
+            "feature = \"test-heavy\"",
+            "all(unix, any(test, windows))",
+        ] {
+            assert!(!has_cfg_test(&cfg_attrs(cfg)), "{cfg}");
+        }
+        let item: syn::ItemMod =
+            syn::parse_str("#[cfg_attr(test, allow(dead_code))] mod m {}").expect("parses");
+        assert!(!has_cfg_test(&item.attrs));
     }
 }
