@@ -1062,6 +1062,8 @@ fn a_rejection_serializes_its_locus_and_verdict() {
     )
     .expect("a document");
     identity["receiver"]["identity"] = serde_json::json!("63");
+    // FSpec FR-181: the operation is written as the `node` URI.
+    identity["operation"] = serde_json::json!("ix://example/counter-spec/Counter/inc");
     assert_eq!(
         wire["verdict"],
         serde_json::json!({
@@ -1274,6 +1276,9 @@ fn an_unmatched_concrete_step_names_its_transition_in_the_checker_diagnostic() {
     )
     .expect("the concrete transition is canonical JSON");
     expected_transition_wire["receiver"]["identity"] = serde_json::json!("63");
+    // FSpec FR-181: the operation is written as the `node` URI.
+    expected_transition_wire["operation"] =
+        serde_json::json!("ix://example/counter-cas/Counter/commitB");
     let wire = serde_json::to_value(&at).expect("the checker locus serializes");
     assert_eq!(
         wire["verdict"],

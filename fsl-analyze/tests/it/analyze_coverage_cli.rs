@@ -201,9 +201,8 @@ fn always_possible_refutes_and_witnesses_repeat() {
     }
     let witnessed = first.item(1);
     let mut sources = Vec::new();
-    // The witness is spelled once in the FR-393 evidence; the record's basis and
-    // the evidence paths cite the same source again.
-    sampled_sources(&witnessed["record"]["evidence"]["sampled"], &mut sources);
+    // The record's basis cites the same source again.
+    sampled_sources(&witnessed["record"]["evidence"]["paths"], &mut sources);
     let [source] = sources.as_slice() else {
         panic!("exactly one sampled witness: {witnessed}");
     };

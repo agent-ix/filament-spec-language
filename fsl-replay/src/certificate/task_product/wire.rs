@@ -1309,10 +1309,10 @@ mod tests {
         template
     }
 
-    /// FR-120-AC-40 (TC-471): the certificate source-transition reader reads
+    /// FR-120-AC-39 and AC-40 (TC-471): the certificate source-transition reader reads
     /// an identity text as itself and any other string as a name, and refuses
     /// a member that is not a string.
-    #[trace("TC-471", "FR-120-AC-40")]
+    #[trace("TC-471", "FR-120-AC-39", "FR-120-AC-40")]
     #[test]
     fn the_source_transition_reader_reads_an_operation_string_by_fr_120() {
         let read = |operation: Value| {
@@ -1323,10 +1323,6 @@ mod tests {
             )
         };
         for (written, identity) in [
-            (
-                r#"{"node":"ix://test/counters/Counter/increment","package":"test/counters"}"#,
-                r#"{"node":"ix://test/counters/Counter/increment","package":"test/counters"}"#,
-            ),
             (r#""{}""#, r#""{}""#),
             ("tick", r#""tick""#),
             ("Cell::set", r#""Cell::set""#),
@@ -1346,6 +1342,16 @@ mod tests {
             let rewritten = source_transition_wire(&transition).expect("writes");
             assert_eq!(rewritten["operation"], written, "{written}");
         }
+        // A declaration identity text still reads as itself; it is written back
+        // as its `node` URI, the one spelling of FSpec FR-181.
+        let object = r#"{"node":"ix://test/counters/Counter/increment","package":"test/counters"}"#;
+        let transition = read(json!(object)).expect("an identity text");
+        assert_eq!(transition.operation(), object);
+        let rewritten = source_transition_wire(&transition).expect("writes");
+        assert_eq!(
+            rewritten["operation"],
+            "ix://test/counters/Counter/increment"
+        );
         for other in [json!({"name": "tick"}), json!(true), json!(1), json!([1])] {
             let refused = read(other.clone()).expect_err("not a string");
             assert_eq!(refused.reason, TaskProductShapeReason::WrongKind, "{other}");
@@ -1437,9 +1443,13 @@ mod tests {
         let named = transition(r#"{"name":"Task::release"}"#);
         let plain = transition(r#""Task::release""#);
         let wire = crate::task_source_transition_wire(&node).expect("wire");
-        assert_eq!(wire["operation"], r#"{"node":"n1","package":"p"}"#);
+        assert_eq!(wire["operation"], "n1");
         let read = source_transition(&wire, "").expect("reads");
-        assert_eq!(read, node);
+        assert_eq!(
+            read.operation(),
+            r#""n1""#,
+            "the context-free reader reads a name"
+        );
         assert!(same_source_transition(&read, &node));
         assert!(!same_source_transition(&named, &plain));
         assert!(!same_source_transition(&node, &plain));

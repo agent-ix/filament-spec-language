@@ -233,6 +233,9 @@ pub struct ModelBasedContractEvidence {
     /// The clause's `claim` occurrence origin, the one the contract checker
     /// writes in `violated`, set with the anchor.
     pub claim: Option<filament_exact::Origin>,
+    /// The FR-181 `reference` of the context object: the receiver the
+    /// operation was applied to, `null` for an operation with none.
+    pub context_object: Option<serde_json::Value>,
     /// The pre-state's typed `record`.
     pub pre_state: serde_json::Value,
     /// One `(parameter declaration identity text, typed value)` per
@@ -3284,6 +3287,7 @@ fn contract_result(
                     if !undefined {
                         detail.replace(Some(contract_evidence(
                             system,
+                            &clause.context,
                             trace,
                             declaring,
                             operation,
@@ -3427,6 +3431,7 @@ fn contract_result(
                     if failure.is_none() {
                         detail.replace(Some(contract_evidence(
                             system,
+                            &clause.context,
                             trace,
                             declaring,
                             operation,
@@ -3462,6 +3467,7 @@ fn contract_result(
 /// `post`-state was read.
 fn contract_evidence(
     system: &ModelSystem<'_>,
+    context: &EffectiveId,
     trace: &ModelTrace,
     declaring: &EffectiveId,
     operation: &str,
@@ -3470,11 +3476,9 @@ fn contract_evidence(
     post: Option<&ModelSimState>,
 ) -> Result<ModelBasedTraceEvidence, ModelBasedTestError> {
     let receiver = ModelSystem::transition_receiver(transition);
-    let record = |state: &ModelSimState| {
-        system
-            .contract_state_record(state.state(), receiver.as_ref())
-            .ok_or(ModelBasedTestError::Unspelled)
-    };
+    let context = system
+        .declaration_key_of_type(context)
+        .ok_or(ModelBasedTestError::Unspelled)?;
     let parameters = system
         .operation_parameter_identities(declaring, operation)
         .ok_or(ModelBasedTestError::Unspelled)?;
@@ -3493,19 +3497,34 @@ fn contract_evidence(
         .map(serde_json::from_str)
         .transpose()
         .map_err(|_| ModelBasedTestError::Unspelled)?;
+    // The one assembly of the FR-485 execution, shared with the contract
+    // checker's document.
+    let parts = system
+        .contract_execution(super::ContractExecutionSource {
+            context: &context,
+            receiver: receiver.as_ref(),
+            pre_state: pre.state(),
+            post_state: post.map(ModelSimState::state),
+            arguments,
+            result,
+            abstract_arguments: None,
+        })
+        .map_err(|_| ModelBasedTestError::Unspelled)?;
+    let contract = ModelBasedContractEvidence {
+        operation: (declaring.clone(), operation.to_owned()),
+        operation_anchor: None,
+        claim: None,
+        context_object: parts.context_object,
+        pre_state: parts.pre_state,
+        arguments: parts.arguments,
+        result: parts.result,
+        post_state: parts.post_state,
+    };
     Ok(ModelBasedTraceEvidence {
         initial_state: initial_state_index(system, trace)?,
         over: None,
         terminal_stutter: false,
-        contract: Some(ModelBasedContractEvidence {
-            operation: (declaring.clone(), operation.to_owned()),
-            operation_anchor: None,
-            claim: None,
-            pre_state: record(pre)?,
-            arguments,
-            result,
-            post_state: post.map(record).transpose()?,
-        }),
+        contract: Some(contract),
     })
 }
 

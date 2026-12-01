@@ -254,18 +254,8 @@ fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
     let (Some(record), Some(instance)) = (records.get(chosen), instances.get(chosen)) else {
         return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
     };
-    let property = property_form(claim.form());
-    let parameter = claim.over().map(|over| over.name.as_str());
-    let spelled = evidence_of(&system, claim, instance).map(|evidence| {
-        fsl_replay::graph_evidence_wire(
-            &evidence,
-            property,
-            parameter,
-            instance.over.as_ref(),
-            &instance.sampled,
-            claim.occurrence(),
-        )
-    });
+    let spelled = evidence_of(&system, claim, instance)
+        .map(|evidence| evidence_wire(read, &evidence, instance.over.as_ref()));
     let refuted = matches!(record.value, TerminalValue::Refuted);
     // A refuted record and a proof by witnesses (FR-628 Outputs) each carry
     // their evidence; one that cannot be spelled is a fault of the engine, never
@@ -370,10 +360,9 @@ fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         Ok(graph) => graph,
         Err(limit) => return graph_limit_refusal(limit, cancel),
     };
-    let occurrence = match read.claim.occurrence() {
-        Some(occurrence) => occurrence.clone(),
-        None => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
-    };
+    if read.claim.occurrence().is_none() {
+        return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
+    }
     let mut fold = match instance_report_fold(instances.len()) {
         Ok(fold) => fold,
         Err(report) => return *report,
@@ -567,16 +556,7 @@ fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         }
         let wire = evidence
             .as_ref()
-            .map(|evidence| {
-                fsl_replay::graph_evidence_wire(
-                    evidence,
-                    property_form(read.claim.form()),
-                    read.claim.over().map(|over| over.name.as_str()),
-                    over.as_ref(),
-                    &[],
-                    Some(&occurrence),
-                )
-            })
+            .map(|evidence| evidence_wire(read, evidence, over.as_ref()))
             .transpose();
         let wire = match wire {
             Ok(wire) => wire,
@@ -1410,16 +1390,7 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         }
         let wire = evidence
             .as_ref()
-            .map(|evidence| {
-                fsl_replay::graph_evidence_wire(
-                    evidence,
-                    property_form(read.claim.form()),
-                    read.claim.over().map(|over| over.name.as_str()),
-                    over.as_ref(),
-                    &[],
-                    Some(&occurrence),
-                )
-            })
+            .map(|evidence| evidence_wire(read, evidence, over.as_ref()))
             .transpose();
         let wire = match wire {
             Ok(wire) => wire,
@@ -1782,7 +1753,33 @@ enum Source<'a> {
     Bytes {
         package_bytes: &'a [u8],
         supply: fsl_replay::HandoffSupply<'a>,
+        input: &'a PackageModelInput<'a>,
     },
+}
+
+/// The FSpec FR-393 document of `evidence`: the one writer both the record and
+/// the replayed envelope use. An undefined arm's `locus` is the occurrence of
+/// the expression with no value.
+fn evidence_wire(
+    read: &Run<'_, '_>,
+    evidence: &GraphEvidence,
+    over: Option<&ObjectReference>,
+) -> Result<serde_json::Value, fsl_replay::CounterexampleWireError> {
+    let locus = match read.source {
+        Source::Checked { package, .. } => {
+            fsl_replay::graph_undefined_occurrence(package, evidence, read.claim.occurrence())
+        }
+        Source::Bytes { input, .. } => {
+            fsl_replay::package_graph_undefined_occurrence(input, evidence, read.claim.occurrence())
+        }
+    };
+    fsl_replay::graph_evidence_wire(
+        evidence,
+        property_form(read.claim.form()),
+        read.claim.over().map(|over| over.name.as_str()),
+        over,
+        locus.as_ref(),
+    )
 }
 
 /// FR-170's replay of an instance's evidence over the same source.
@@ -1823,6 +1820,19 @@ fn replay_instance(
         kind: ObligationKind::StateGraphAuthored(occurrence.clone()),
         reductions: read.form.reductions.obligation_identity(),
     };
+    let system = ModelSystem::new(read.simulation()).map_err(|_| fault("graph-system"))?;
+    let over = match (read.claim.over(), evidence.over().first()) {
+        (Some(parameter), Some(instance)) => Some(
+            system
+                .written_reference(parameter.object.clone(), instance)
+                .map_err(|_| fault("graph-over-reference"))?,
+        ),
+        _ => None,
+    };
+    let document =
+        evidence_wire(read, &evidence, over.as_ref()).map_err(|_| fault("graph-evidence-wire"))?;
+    let document = quire_canonical::to_vec(&document, quire_canonical::Limits::new(u64::MAX))
+        .map_err(|_| fault("graph-evidence-bytes"))?;
     let mut envelope = GraphEvidenceEnvelope::new(
         obligation.clone(),
         subject_obligation,
@@ -1832,7 +1842,7 @@ fn replay_instance(
         read.limits.accounting,
         Vec::new(),
         fsl_foundation::BackendId::new(en1::BACKEND_ID),
-        evidence,
+        document,
     );
     if let Some(certificate) = certificate {
         envelope = envelope.with_zone_certificate(certificate.clone());
@@ -1910,6 +1920,7 @@ pub struct PackageStateGraphSubject<'a> {
     form: TemporalItem,
     package_bytes: &'a [u8],
     supply: fsl_replay::HandoffSupply<'a>,
+    package_input: &'a PackageModelInput<'a>,
     #[cfg(feature = "test-support")]
     alter: Option<AlterEvidence>,
 }
@@ -1942,6 +1953,7 @@ impl<'a> PackageStateGraphSubject<'a> {
             form: TemporalItem::default(),
             package_bytes,
             supply,
+            package_input: package,
             #[cfg(feature = "test-support")]
             alter: None,
         })
@@ -1990,6 +2002,7 @@ impl<'a> PackageStateGraphSubject<'a> {
                         source: Source::Bytes {
                             package_bytes: self.package_bytes,
                             supply: self.supply,
+                            input: self.package_input,
                         },
                         input: &self.input,
                         binding: &self.binding,

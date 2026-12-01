@@ -773,6 +773,14 @@ pub enum UnavailabilityCause {
         /// The reason.
         reason: crate::contract_check::ContractCheckUnsupported,
     },
+    /// FSpec FR-485-AC-20: an operation-contract item reads the populations
+    /// of a second model, which the state record does not carry.
+    ContractCrossModelState {
+        /// The claim form.
+        form: crate::contract_check::ContractForm,
+        /// The context model's name, then every other model's.
+        models: Vec<String>,
+    },
     /// ADR-036 PA-21 (FSL FR-575): a protocol analysis met a construct
     /// outside the `bounded-static` profile, spelled by its slug.
     ProtocolAnalysis(crate::protocol_analysis::UnsupportedCause),
@@ -869,7 +877,9 @@ impl UnavailabilityCause {
             Self::ZeroDelayCycle { .. } => "zero-delay-cycle",
             Self::TimedFormShape { .. } => "timed-form-shape",
             Self::PunctualInterval { .. } => "punctual-interval",
-            Self::ValueCheck { .. } | Self::ContractCheck { .. } => {
+            Self::ValueCheck { .. }
+            | Self::ContractCheck { .. }
+            | Self::ContractCrossModelState { .. } => {
                 NegotiationOutcome::UnsupportedRequestedCapability
                     .code()
                     .cause()
@@ -905,6 +915,7 @@ impl UnavailabilityCause {
             | Self::StatisticalRequest(_)
             | Self::ValueCheck { .. }
             | Self::ContractCheck { .. }
+            | Self::ContractCrossModelState { .. }
             | Self::ProtocolAnalysis(_) => Some("unsupported_projection"),
         }
     }

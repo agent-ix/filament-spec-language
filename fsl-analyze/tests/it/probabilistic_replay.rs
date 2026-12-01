@@ -137,14 +137,18 @@ fn a_refuted_exact_probabilistic_item_is_spelled_and_its_path_set_replays() {
         .as_array()
         .expect("every scheduler");
     // FR-120-AC-41: each scheduled identity writes its operation as the
-    // declaration identity text, one string.
+    // `node` URI, one string.
+    for entry in entries {
+        assert_valid(
+            &provider_definition("TransitionIdentity"),
+            &entry["choice"],
+            "a scheduled identity",
+        );
+    }
     assert!(entries.iter().all(|entry| entry["state"]["key"].is_string()
         && matches!(
             entry["choice"]["operation"].as_str(),
-            Some(
-                r#"{"node":"ix://test/link/Msg/send_a","package":"test/link"}"#
-                    | r#"{"node":"ix://test/link/Msg/send_b","package":"test/link"}"#
-            )
+            Some("ix://test/link/Msg/send_a" | "ix://test/link/Msg/send_b")
         )));
     let document = fsl_analyze::analyze::analyze_document(&terminals, &counterexamples)
         .expect("the refuted item carries its counterexample");

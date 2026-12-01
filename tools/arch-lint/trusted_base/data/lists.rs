@@ -38,12 +38,14 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay::limits::CallerLimits::from_operands",
     "fsl_replay::model_check::limits::DEFAULT_MAX_AUTOMATON_STATES",
     "fsl_replay::model_check::limits::meter_bound",
+    "fsl_replay::outcome::WireLocus::of",
     "fsl_replay::model_check::limits::ExactProbLimits::default",
     "fsl_replay::request::ByteProvision::admit",
     "fsl_replay::request::package::ReplayPackage::read",
     "fsl_replay::request::ReplayRequest::decode",
     "fsl_replay::request::ReplayRequest::decode_package_route",
     "fsl_replay::spine::call::default_accounting",
+    "fsl_replay::spine::native_result::temporal::undefined_cause",
     "fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT",
     "fsl_replay::spine::identity_form::is_effective_form",
     "fsl_replay::spine::lifecycle::check",
@@ -84,6 +86,7 @@ pub(super) const B12: &[&str] = &[
     "fsl_replay::shared_wire::transition::TransitionIdentity::owned",
     "fsl_replay::shared_wire::transition::TransitionIdentity::read_within",
     "fsl_replay::written_operation::WrittenOperation::from_wire",
+    "fsl_replay::written_operation::OperationIdentities::from_identity_texts",
 ];
 
 /// The loop-proof types of `fsl_eval::simulation::protocol` (row S-9).
@@ -311,6 +314,7 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
 
 pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::outcome::read_outcome_document", "C-1"),
+    ("fsl_replay::model_check::graph_evidence_read::read_item_evidence", "C-1"),
     ("fsl_replay::outcome::counterexample::probabilistic_undefined_wire", "C-1"),
     ("fsl_replay::shared_wire::bound::ProbabilisticBound::read", "C-1"),
     ("fsl_replay::probability_certificate::ProbabilityProductKey::from_canonical_bytes", "C-1"),

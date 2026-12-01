@@ -297,16 +297,21 @@ fn task_counterexample(
     let wire = fsl_replay::task_temporal_wire(&counterexample, None, Some(claim)).ok()?;
     // The item is a release-backed schedulability item over an FR-249 task
     // product, so its alphabet is the task alphabet (FR-237 "Document form").
-    let reproduced =
-        fsl_replay::replay_model_trace_document(&wire, fsl_replay::TraceAlphabet::Task, |read| {
-            match read {
-                fsl_replay::ReadCounterexample::Task(payload) => {
-                    readmit_task_counterexample(product, payload)
-                }
-                fsl_replay::ReadCounterexample::Model(_) => Ok(false),
+    let operations = fsl_replay::OperationIdentities::from_identity_texts(
+        product.source().system().operation_identity_texts(),
+    );
+    let reproduced = fsl_replay::replay_model_trace_document(
+        &wire,
+        fsl_replay::TraceAlphabet::Task,
+        &operations,
+        |read| match read {
+            fsl_replay::ReadCounterexample::Task(payload) => {
+                readmit_task_counterexample(product, payload)
             }
-        })
-        .ok()?;
+            fsl_replay::ReadCounterexample::Model(_) => Ok(false),
+        },
+    )
+    .ok()?;
     reproduced.then_some((counterexample, wire))
 }
 

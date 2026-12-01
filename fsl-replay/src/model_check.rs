@@ -17,6 +17,7 @@ pub mod digital_state_graph;
 pub mod existential_outcome;
 pub mod existential_settle;
 pub mod finite_hyper_replay;
+pub mod graph_evidence_read;
 mod graph_hyper;
 pub mod graph_replay;
 pub mod graph_settle;

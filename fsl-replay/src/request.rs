@@ -1886,10 +1886,7 @@ mod tests {
             wire(1).accounting_limits,
             Vec::new(),
             fsl_foundation::BackendId::new("test-backend".to_owned()),
-            crate::GraphEvidence::Witness {
-                paths: Vec::new(),
-                over: Vec::new(),
-            },
+            Vec::new(),
         )))
     }
 

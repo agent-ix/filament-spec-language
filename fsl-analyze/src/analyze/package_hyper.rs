@@ -352,7 +352,6 @@ impl<'a> PackageHyperSubject<'a> {
                         .first()
                         .map(|parameter| parameter.name.as_str()),
                     reference.as_ref(),
-                    &[],
                     source_clause.assembled_occurrence(),
                 ) {
                     Ok(wire) => Some(wire),
