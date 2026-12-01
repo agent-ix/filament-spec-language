@@ -169,6 +169,7 @@ impl Geometry {
 /// A nonempty original source-law cell's closure, retaining its source label.
 pub(super) struct LawCell {
     pub(super) bounds: Dbm,
+    #[cfg(test)]
     pub(super) fire: GeneralLongRunControl,
 }
 
@@ -367,7 +368,11 @@ pub(super) fn close_law_cell(
         }
         Ok(())
     })?;
-    Ok(closed.map(|bounds| LawCell { bounds, fire }))
+    Ok(closed.map(|bounds| LawCell {
+        bounds,
+        #[cfg(test)]
+        fire,
+    }))
 }
 
 #[implements("FR-196-AC-29", "FR-204-AC-45")]
