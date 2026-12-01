@@ -501,7 +501,13 @@ fn package_protocol_forms_invalid_quorum_counts_are_not_admitted() {
 fn package_protocol_forms_missing_declaration_regions_keep_legacy_physical_ids() {
     let lowered = emitted(&flow("sequence Main { parallel Par { branch z sequence Z {} branch a sequence A {} } join all [z,a]; choice Decide by Buyer visible () { case z when { false } sequence Zed {} case a when { true } sequence Ay {} } }"));
     let mut wire = lowered.wire;
-    wire["source_map"] = json!([]);
+    // Keep expression/correlation provenance required by their own tables;
+    // only this structural holder's optional declaration row is absent.
+    let holder = run_control(&wire, "Main")["node_id"].clone();
+    let source_map = wire["source_map"].as_array_mut().unwrap();
+    let original = source_map.len();
+    source_map.retain(|entry| entry["node_id"] != holder || entry["role"] != "declaration");
+    assert_eq!(source_map.len(), original - 1);
     let Read::Verified { admitted, .. } = read_protocol(&wire) else {
         panic!("the legacy package without optional source regions remains admitted");
     };
