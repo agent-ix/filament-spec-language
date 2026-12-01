@@ -348,7 +348,8 @@ pub(crate) fn digital_clock_valuation(
     let mut values = Vec::with_capacity(encoded_clocks.len());
     for place in timed.places() {
         let field = timed.model().clock(place.clock())?;
-        let owner = field.owner().original();
+        let field_owner = field.owner();
+        let owner = field_owner.original();
         let declaring = fsl_semantics::model::key::model_node_key(
             owner.package(),
             "model",
