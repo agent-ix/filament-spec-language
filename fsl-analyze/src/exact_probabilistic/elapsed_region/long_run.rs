@@ -55,7 +55,7 @@ pub(super) fn close_law_cell(
     admission
         .reserve(bytes)
         .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
-    let closed = original.closed_nonempty(|bound| {
+    let closed = original.closed_nonempty(|bound| -> Result<(), ProbabilityDocumentError> {
         admission
             .work(1)
             .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
