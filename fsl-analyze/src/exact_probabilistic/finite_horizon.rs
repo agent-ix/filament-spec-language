@@ -495,6 +495,7 @@ fn collapse_zero_time_components(
     Ok(Some((values, solver.policy)))
 }
 
+#[implements("FR-203-AC-28")]
 fn policy_failure(error: UnboundedError) -> FhError {
     match error {
         UnboundedError::InvalidState => FhError::InvalidState,

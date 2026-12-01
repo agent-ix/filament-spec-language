@@ -2114,6 +2114,7 @@ fn evaluate_policy(
     Ok(values)
 }
 
+#[implements("FR-203-AC-28")]
 fn solve_linear(
     matrix: Vec<Vec<Rational>>,
     dense: Dense<'_>,
@@ -2124,6 +2125,7 @@ fn solve_linear(
 /// Use the caller's existing meter inside the numerical solve, before each
 /// potentially growing integer or rational intermediate is formed. The same
 /// Bareiss implementation serves the older callers with their existing budget.
+#[implements("FR-203-AC-29", "FR-204-AC-45", "FR-199-AC-2", "FR-199-AC-6")]
 fn solve_linear_accounted(
     matrix: Vec<Vec<Rational>>,
     dense: Dense<'_>,
@@ -2144,6 +2146,7 @@ fn solve_linear_accounted(
     })
 }
 
+#[implements("FR-203-AC-28", "FR-203-AC-29", "FR-204-AC-45")]
 fn solve_linear_with_work(
     matrix: Vec<Vec<Rational>>,
     dense: Dense<'_>,
@@ -3190,6 +3193,7 @@ fn fraction_bias_holds(
 /// every inequality and one equality at every state before returning it.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-199-AC-2", "FR-199-AC-6", "FR-204-AC-41")]
+#[implements("FR-203-AC-29", "FR-204-AC-45")]
 fn fraction_bias(
     graph: &Graph<'_>,
     component: &[usize],
