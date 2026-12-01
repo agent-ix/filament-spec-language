@@ -511,10 +511,12 @@ impl<'p> BarePackage<'p> {
             .as_ref()
             .map(|supply| supply.identities.model_tuples())
             .unwrap_or(&[]);
-        match self
-            .package
-            .project_selected_type_declarations(identities, tuple_rows, source_units, budget)
-        {
+        match self.package.project_selected_type_declarations(
+            identities,
+            tuple_rows,
+            source_units,
+            budget,
+        ) {
             Ok(declarations) => {
                 let copy_tuples = |budget: &mut NativeJoinBudget| {
                     let locus = crate::native_row::start(budget, "model_tuple_world")?;

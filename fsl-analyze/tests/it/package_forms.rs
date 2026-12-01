@@ -388,8 +388,7 @@ fn a_kernel_package_reports_an_undefined_invariant_beside_a_holding_enum_functio
     use crate::analyze_cli_support::{
         analyze, counter_request, label, package_selection_named_with_mode, request_members,
     };
-    const BODY: &str = "profile d = \"filament.value.integer-division.euclidean/v1\";\n\
-        ordered enum Flag { SAME, OTHER }\n\
+    const BODY: &str = "ordered enum Flag { SAME, OTHER }\n\
         function reciprocal using v(x: Int[0, 3]): Integer pure { 1 div x }\n\
         invariant Undefined using v on M::Counter at current { Flag::SAME = Flag::SAME and reciprocal(self.value) >= 0 }\n\
         function Holds using v(): Boolean pure { Flag::SAME = Flag::SAME }\n";
@@ -399,6 +398,15 @@ fn a_kernel_package_reports_an_undefined_invariant_beside_a_holding_enum_functio
         {"claim":"Holds", "kind":"value-validity"}
     ]);
     let _ = counter_request(&ws, BODY, items.clone());
+    ws.write(
+        "program.fsl",
+        crate::counter::unit_text_with_profiles(
+            crate::counter::PACKAGE,
+            "profile d = \"filament.value.integer-division.euclidean/v1\";\n",
+            &format!("{CONTRACT}{BODY}"),
+        )
+        .as_bytes(),
+    );
     let (selected, _) = package_selection_named_with_mode(
         &ws,
         &request_members(Some(items)),
