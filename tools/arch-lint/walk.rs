@@ -495,7 +495,7 @@ pub trait ModuleVisitor {
 
 enum ModuleNode<C> {
     Scope(C, Vec<syn::Item>),
-    Item(syn::Item),
+    Item(Box<syn::Item>),
 }
 
 struct Modules<'v, V: ModuleVisitor> {
@@ -517,10 +517,14 @@ impl<V: ModuleVisitor> Walk for Modules<'_, V> {
         let item = match node {
             ModuleNode::Scope(ctx, items) => {
                 self.open.push(ctx);
-                children.extend(items.into_iter().map(ModuleNode::Item));
+                children.extend(
+                    items
+                        .into_iter()
+                        .map(|item| ModuleNode::Item(Box::new(item))),
+                );
                 return ControlFlow::Continue(true);
             }
-            ModuleNode::Item(item) => item,
+            ModuleNode::Item(item) => *item,
         };
         let Some(parent) = self.open.last_mut() else {
             return ControlFlow::Continue(false);
