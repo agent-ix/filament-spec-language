@@ -5412,7 +5412,7 @@ struct SettledParts {
 /// settled without running, each item's entry, the aggregate, the registry
 /// and the exit code. The source route and the package route (FR-850)
 /// write their documents through this one function.
-#[implements("FR-621-AC-30", "FR-621-AC-31")]
+#[implements("FR-621-AC-30", "FR-621-AC-31", "FR-621-AC-32")]
 fn write_run(
     outcome: SettledParts,
     settled: &BTreeMap<RequestIndex, (Option<String>, TerminalRecord)>,
@@ -5622,7 +5622,7 @@ fn write_run(
 }
 
 /// Keep the emitter's typed stop on the item whose ids need its graph.
-#[implements("FR-621-AC-30")]
+#[implements("FR-621-AC-30", "FR-621-AC-32")]
 fn unavailable_graph_record(
     index: RequestIndex,
     cause: &super::GraphUnavailable,
