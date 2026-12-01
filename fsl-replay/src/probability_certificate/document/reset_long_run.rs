@@ -1667,10 +1667,7 @@ fn source_graph(
             // required general route until those bindings are proved.
             if timed.model().clocks().iter().any(|clock| {
                 clock.presence_bit()
-                    || !matches!(
-                        clock.path(),
-                        [fsl_semantics::source::PlaceStep::Field(_)]
-                    )
+                    || !matches!(clock.path(), [fsl_semantics::source::PlaceStep::Field(_)])
             }) {
                 return Err(general_route());
             }

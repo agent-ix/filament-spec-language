@@ -513,10 +513,7 @@ pub(crate) fn source(
     if !result.full_resets
         && timed.model().clocks().iter().any(|clock| {
             clock.presence_bit()
-                || !matches!(
-                    clock.path(),
-                    [fsl_semantics::source::PlaceStep::Field(_)]
-                )
+                || !matches!(clock.path(), [fsl_semantics::source::PlaceStep::Field(_)])
         })
     {
         return Err(BuildError::OutsideStage);
