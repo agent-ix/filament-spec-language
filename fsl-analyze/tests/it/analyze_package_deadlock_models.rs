@@ -258,6 +258,118 @@ fn a_default_run_over_multiple_models_does_not_invent_deadlock_items() {
     );
 }
 
+/// Default derivation uses the one model the subject reads, including its
+/// own opt-out; an imported model's opt-out does not affect it.
+#[trace("FR-124-AC-12", "FSpec-FR-368-AC-22", "FR-620-AC-5")]
+#[test]
+fn default_deadlock_items_follow_the_read_model_and_its_opt_out() {
+    for (name, reads, vault, terminals, expected) in [
+        (
+            "first-refuted",
+            Reads::First,
+            Vault::Terminal,
+            "",
+            Some("refuted"),
+        ),
+        (
+            "first-proved",
+            Reads::First,
+            Vault::Secure,
+            "",
+            Some("proved"),
+        ),
+        (
+            "other-opts-out",
+            Reads::First,
+            Vault::Terminal,
+            "terminal Halt using v on N any;",
+            Some("refuted"),
+        ),
+        (
+            "first-opts-out",
+            Reads::First,
+            Vault::Terminal,
+            "terminal Halt using v on V any;",
+            None,
+        ),
+        (
+            "one-refuted",
+            Reads::One,
+            Vault::Terminal,
+            "",
+            Some("refuted"),
+        ),
+        (
+            "one-opts-out",
+            Reads::One,
+            Vault::Terminal,
+            "terminal Halt using v on V any;",
+            None,
+        ),
+    ] {
+        let claims = format!(
+            "{terminals}\ntemporal Saves using inf over (v: V::Vault) \
+             clock \"model-steps\" on origin {{ always holds(v.h >= 0) }}"
+        );
+        let world = world_without_items(&format!("default-deadlock-{name}"), vault, reads, &claims);
+        let package = world.package_run();
+        let source_document = world.source.document();
+        let source_claims: Vec<_> = source_document["items"]
+            .as_array()
+            .expect("source items")
+            .iter()
+            .map(|item| item["claim_name"].as_str().expect("claim name"))
+            .collect();
+        let mut expected_claims = vec!["Fresh", "Step", "Saves"];
+        if let Some(expected) = expected {
+            expected_claims.push("");
+            assert_eq!(label(&world.source.item(3)), expected, "{source_document}");
+            assert_eq!(
+                world.source.item(3)["request"]["temporal"]["item_kind"],
+                "deadlock-freedom",
+                "{source_document}"
+            );
+        }
+        assert_eq!(source_claims, expected_claims, "{source_document}");
+        assert_equal(&world.source, &package);
+    }
+}
+
+/// Several imported models do not prevent selected hyper claims from
+/// contributing the one derived item of their shared alias subject.
+#[trace("FR-124-AC-12", "FSpec-FR-368-AC-22", "FR-173-AC-4", "FR-620-AC-5")]
+#[test]
+fn default_hyper_claims_keep_their_per_alias_deadlock_item() {
+    let claims = format!(
+        "{}\n{}",
+        hyper_world::non_interference(hyper_world::EQUAL_INPUTS),
+        hyper_world::opaque("")
+    );
+    let world = world_without_items(
+        "default-deadlock-hyper-alias",
+        Vault::Terminal,
+        Reads::Both,
+        &claims,
+    );
+    let package = world.package_run();
+    let source_document = world.source.document();
+    let source_claims: Vec<_> = source_document["items"]
+        .as_array()
+        .expect("source items")
+        .iter()
+        .map(|item| item["claim_name"].as_str().expect("claim name"))
+        .collect();
+    assert_eq!(
+        source_claims,
+        ["Fresh", "Step", "NonInterference", "Opaque", ""],
+        "{source_document}"
+    );
+    assert_eq!(label(&world.source.item(2)), "proved", "{source_document}");
+    assert_eq!(label(&world.source.item(4)), "refuted", "{source_document}");
+    assert_eq!(world.source.item(4)["replay"]["reproduced"], true);
+    assert_equal(&world.source, &package);
+}
+
 /// A subject that reads the second model alone settles as the source route
 /// settles it (the source route declines `invalid_model_binding` for want of
 /// per-model snapshot provisions), so the package route adds no outcome.
