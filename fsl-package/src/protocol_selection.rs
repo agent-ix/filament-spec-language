@@ -455,15 +455,16 @@ pub(crate) fn select<'a>(
                     .filter(|capture| capture.owner == CaptureOwner::Protocol)
                     .nth(source_index)
                     .ok_or_else(absent)?;
-                // A capture reads only the binders before it; a later binder of
-                // the protocol is out of scope, so its frame position belongs
-                // to the initializer's own query, `let` or aggregate binder.
-                let stage = protocol
-                    .slots
-                    .binders
-                    .iter()
-                    .position(|binder| binder.name == capture.name)
-                    .ok_or_else(absent)?;
+                // A capture reads only the binders before it: the input, the
+                // activation binder and the earlier captures, in the checker's
+                // order. Its own binder and later ones are out of scope, so
+                // their frame positions belong to the initializer's own
+                // query, `let` or aggregate binders. Counted, not found by
+                // name: a capture may share a name with a root binder.
+                let stage = protocol_input(protocol)
+                    .len()
+                    .saturating_add(activation_binder(protocol).len())
+                    .saturating_add(source_index);
                 let mut frame = checked_slots(&protocol.slots);
                 frame.truncate(stage);
                 (&capture.initializer, frame)
@@ -577,7 +578,6 @@ pub(crate) fn select<'a>(
                         .into_iter()
                         .map(|source| (source.name, source.value_type)),
                     );
-                    frame.push((capture.name.clone(), capture.declared_type.clone()));
                     (
                         &capture.initializer,
                         compensation_frame(protocol, index, frame),
@@ -647,7 +647,6 @@ pub(crate) fn select<'a>(
                         .into_iter()
                         .map(|source| (source.name, source.value_type)),
                     );
-                    frame.push((capture.name.clone(), capture.declared_type.clone()));
                     (
                         &capture.initializer,
                         compensation_frame(protocol, index, frame),
