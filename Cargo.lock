@@ -1283,6 +1283,7 @@ version = "0.1.0"
 dependencies = [
  "filament-exact",
  "filament-semantic-value",
+ "filament-walk",
  "fsl-proptest-policy",
  "hashbrown 0.17.1",
  "ix-trace-rs 0.1.2",
