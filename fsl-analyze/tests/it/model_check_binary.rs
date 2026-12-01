@@ -20,6 +20,8 @@ mod derived_request_support;
 mod digitisation;
 mod example_units;
 mod external_oracle_rows;
+#[path = "external_oracle/runner.rs"]
+mod external_oracle_runner;
 mod external_oracle_timed;
 #[expect(dead_code, reason = "QSL-3535 uses the hybrid plan fixture helpers")]
 mod hybrid_requests;

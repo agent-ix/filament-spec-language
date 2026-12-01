@@ -375,3 +375,41 @@ fn an_urgent_operation_is_refused_by_name() {
         "urgent operation"
     );
 }
+
+#[cfg(feature = "external-oracle")]
+#[trace("FR-1051-AC-34")]
+#[test]
+fn tck_reach_agrees_with_each_exported_hand_answer() {
+    use std::path::Path;
+    use std::time::Duration;
+
+    let pin = crate::external_oracle_runner::pins().tchecker;
+    assert_eq!(
+        pin.commit, "fa36f8aa26bc642510d92b56def4b6220845a588",
+        "tck-reach upstream commit pin"
+    );
+    let program = std::env::var_os("TCK_REACH")
+        .map(std::path::PathBuf::from)
+        .expect("tck-reach: set TCK_REACH to the binary built from the pinned commit");
+
+    for case in cases() {
+        let world = case.world();
+        let export = case
+            .export(&world)
+            .unwrap_or_else(|refusal| panic!("{}: {refusal}", case.route));
+        let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{}.tck", case.name));
+        std::fs::write(&file, &export.system)
+            .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+        let mut invocation = crate::external_oracle_runner::tck_reach(&pin, &program)
+            .unwrap_or_else(|failure| panic!("{}: {failure}", case.route));
+        invocation
+            .command
+            .args(["-a", "reach", "-l", export.label])
+            .arg(&file);
+        let output = crate::external_oracle_runner::run(invocation, Duration::from_secs(180))
+            .unwrap_or_else(|failure| panic!("{}: {failure}", case.route));
+        let reachable = crate::external_oracle_runner::parse_tck_reach_output(&output)
+            .unwrap_or_else(|failure| panic!("{}: {failure}", case.route));
+        assert_eq!(reachable, case.reachable, "{} {}", case.route, case.name);
+    }
+}

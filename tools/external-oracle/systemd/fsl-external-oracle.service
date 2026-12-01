@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[Unit]
+Description=FSL external oracle agreement checks
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/dev/filament-spec-language
+Environment=PATH=%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+Environment=TCK_REACH=%h/.local/bin/tck-reach
+Environment=STORM_DOCKER=/usr/bin/docker
+ExecStart=/usr/bin/make external-oracle

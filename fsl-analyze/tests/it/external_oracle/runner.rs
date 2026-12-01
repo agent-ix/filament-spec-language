@@ -48,6 +48,191 @@ pub(super) enum Tool {
     TckReach,
 }
 
+/// The exact Storm result and the model counts reported by its text output.
+#[derive(Debug, Eq, PartialEq)]
+pub(super) struct StormOutput {
+    pub(super) value: String,
+    pub(super) states: usize,
+    pub(super) transitions: usize,
+}
+
+/// Parse the stable exact-mode summary emitted by the pinned Storm release.
+/// Duplicate or missing summary fields are refused rather than guessed.
+#[implements("FR-1051-AC-31")]
+pub(super) fn parse_storm_output(output: &[u8]) -> Result<StormOutput, Failure> {
+    let text = std::str::from_utf8(output)
+        .map_err(|_| Failure::Exit(Tool::Storm, "output is not UTF-8".to_owned()))?;
+    let mut states = None;
+    let mut transitions = None;
+    let mut value = None;
+    for line in text.lines().map(str::trim) {
+        if let Some(field) = line.strip_prefix("States:") {
+            if states.replace(parse_count(field, Tool::Storm)?).is_some() {
+                return Err(Failure::Exit(
+                    Tool::Storm,
+                    "duplicate States field".to_owned(),
+                ));
+            }
+        } else if let Some(field) = line.strip_prefix("Transitions:") {
+            if transitions
+                .replace(parse_count(field, Tool::Storm)?)
+                .is_some()
+            {
+                return Err(Failure::Exit(
+                    Tool::Storm,
+                    "duplicate Transitions field".to_owned(),
+                ));
+            }
+        } else if let Some(result) = line.strip_prefix("Result (for initial states):") {
+            let result = result.trim();
+            if !is_exact_rational(result) {
+                return Err(Failure::Exit(
+                    Tool::Storm,
+                    format!("result is not an exact rational: {result}"),
+                ));
+            }
+            if value.replace(result.to_owned()).is_some() {
+                return Err(Failure::Exit(
+                    Tool::Storm,
+                    "duplicate result field".to_owned(),
+                ));
+            }
+        }
+    }
+    Ok(StormOutput {
+        value: value
+            .ok_or_else(|| Failure::Exit(Tool::Storm, "missing exact result".to_owned()))?,
+        states: states
+            .ok_or_else(|| Failure::Exit(Tool::Storm, "missing States field".to_owned()))?,
+        transitions: transitions
+            .ok_or_else(|| Failure::Exit(Tool::Storm, "missing Transitions field".to_owned()))?,
+    })
+}
+
+/// Parse TChecker's one-line target reachability verdict.
+#[implements("FR-1051-AC-31")]
+pub(super) fn parse_tck_reach_output(output: &[u8]) -> Result<bool, Failure> {
+    let text = std::str::from_utf8(output)
+        .map_err(|_| Failure::Exit(Tool::TckReach, "output is not UTF-8".to_owned()))?;
+    let mut reachable = None;
+    let mut fields = std::collections::BTreeSet::new();
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        let Some((key, value)) = line.split_once(' ') else {
+            return Err(Failure::Exit(
+                Tool::TckReach,
+                format!("unexpected output line: {line}"),
+            ));
+        };
+        if !fields.insert(key) {
+            return Err(Failure::Exit(
+                Tool::TckReach,
+                format!("duplicate output field: {key}"),
+            ));
+        }
+        match key {
+            "REACHABLE" if value == "true" => reachable = Some(true),
+            "REACHABLE" if value == "false" => reachable = Some(false),
+            "REACHABLE" => {
+                return Err(Failure::Exit(
+                    Tool::TckReach,
+                    format!("invalid REACHABLE field: {value}"),
+                ));
+            }
+            "VISITED_STATES" | "VISITED_TRANSITIONS" | "COVERED_STATES" | "STORED_STATES" => {
+                value.parse::<u64>().map_err(|_| {
+                    Failure::Exit(Tool::TckReach, format!("invalid {key} field: {value}"))
+                })?;
+            }
+            "RUNNING_TIME_SECONDS" | "MEMORY_MAX_RSS" => {
+                value.parse::<f64>().map_err(|_| {
+                    Failure::Exit(Tool::TckReach, format!("invalid {key} field: {value}"))
+                })?;
+            }
+            _ => {
+                return Err(Failure::Exit(
+                    Tool::TckReach,
+                    format!("unexpected output field: {key}"),
+                ));
+            }
+        }
+    }
+    let expected: std::collections::BTreeSet<_> = [
+        "MEMORY_MAX_RSS",
+        "REACHABLE",
+        "RUNNING_TIME_SECONDS",
+        "VISITED_STATES",
+        "VISITED_TRANSITIONS",
+    ]
+    .into_iter()
+    .collect();
+    if fields != expected {
+        return Err(Failure::Exit(
+            Tool::TckReach,
+            format!(
+                "unexpected output fields: {}",
+                fields.into_iter().collect::<Vec<_>>().join(", ")
+            ),
+        ));
+    }
+    reachable.ok_or_else(|| Failure::Exit(Tool::TckReach, "missing REACHABLE field".to_owned()))
+}
+
+#[implements("FR-1051-AC-31")]
+fn parse_count(field: &str, tool: Tool) -> Result<usize, Failure> {
+    field
+        .trim()
+        .parse()
+        .map_err(|_| Failure::Exit(tool, format!("invalid count field: {}", field.trim())))
+}
+
+#[implements("FR-1051-AC-31")]
+fn is_exact_rational(value: &str) -> bool {
+    let mut parts = value.split('/');
+    let numerator = parts.next().unwrap_or_default();
+    let denominator = parts.next();
+    let integer = |text: &str| {
+        let digits = text.strip_prefix('-').unwrap_or(text);
+        !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+    };
+    integer(numerator)
+        && denominator.is_none_or(|denominator| {
+            integer(denominator) && denominator.parse::<u128>().is_ok_and(|value| value > 0)
+        })
+        && parts.next().is_none()
+}
+
+#[trace("FR-1051-AC-31")]
+#[test]
+fn storm_summary_requires_one_exact_value_and_both_counts() {
+    let output =
+        parse_storm_output(b"States: 5\nTransitions: 7\nResult (for initial states): 391/400\n")
+            .expect("the exact summary is recognized");
+    assert_eq!(output.value, "391/400");
+    assert_eq!((output.states, output.transitions), (5, 7));
+    for invalid in [
+        b"States: 5\nTransitions: 7\nResult (for initial states): 0.5\n".as_slice(),
+        b"States: 5\nTransitions: 7\n",
+        b"States: 5\nStates: 5\nTransitions: 7\nResult (for initial states): 1/2\n",
+    ] {
+        assert!(parse_storm_output(invalid).is_err());
+    }
+}
+
+#[trace("FR-1051-AC-31")]
+#[test]
+fn tchecker_summary_requires_one_well_formed_reachability_value() {
+    assert!(parse_tck_reach_output(
+        b"MEMORY_MAX_RSS 1024\nREACHABLE true\nRUNNING_TIME_SECONDS 0.01\nVISITED_STATES 3\nVISITED_TRANSITIONS 4\n"
+    )
+    .expect("TChecker stats are recognized"));
+    assert!(!parse_tck_reach_output(
+        b"MEMORY_MAX_RSS 1024\nREACHABLE false\nRUNNING_TIME_SECONDS 0.01\nVISITED_STATES 3\nVISITED_TRANSITIONS 4\n"
+    )
+    .expect("false reachability is recognized"));
+    assert!(parse_tck_reach_output(b"REACHABLE maybe\n").is_err());
+    assert!(parse_tck_reach_output(b"REACHABLE true\nREACHABLE false\n").is_err());
+}
+
 impl fmt::Display for Tool {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {

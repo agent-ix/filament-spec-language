@@ -10,6 +10,6 @@ image = "movesrwth/storm@sha256:99d5a50daba4b814f34667d7383a720c723cde71fe7d5720
 [tchecker]
 # MIT. TChecker v0.8, built from this commit.
 commit = "fa36f8aa26bc642510d92b56def4b6220845a588"
-# SHA-256 of the provisioned `tck-reach` binary. Empty until one is
-# provisioned, and while it is empty the runner refuses to run it.
+# SHA-256 of the unmodified `tck-reach` binary built from the source commit
+# above. Pending the source-bound host build; while empty the runner refuses it.
 tck-reach-sha256 = ""

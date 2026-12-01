@@ -61,6 +61,7 @@ serde_json = "1.0.151"
 [features]
 test-support = ["fsl-eval/test-support", "fsl-replay/test-support"]
 engine-probe = ["fsl-eval/engine-probe"]
+external-oracle = []
 
 [dev-dependencies]
 fsl-definitional-reference = { path = "../fsl-definitional-reference" }
