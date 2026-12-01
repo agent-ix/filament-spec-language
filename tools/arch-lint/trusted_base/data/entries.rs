@@ -36,7 +36,7 @@ const fn object(row: &'static str, item: &'static str, takes: &'static str, coun
 pub(super) const ENTRIES: &[Entry] = &[
     shared("S-1", "fsl_eval::automaton::bounded::BoundedKind", 2),
     shared("S-1", "fsl_eval::automaton::bounded::bounded_shape", 1),
-    shared("S-1", "fsl_eval::automaton::bounded::BoundedState", 27),
+    shared("S-1", "fsl_eval::automaton::bounded::BoundedState", 11),
     shared("S-1", "fsl_eval::automaton::bounded::BoundedTranslation", 3),
     shared("S-1", "fsl_eval::automaton::key::invariant_atom", 1),
     shared("S-1", "fsl_eval::automaton::key::SafetyItem", 7),
