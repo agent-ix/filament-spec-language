@@ -6206,14 +6206,23 @@ fn digital_conditioned_race(
             .collect();
         let first = *winners.first().ok_or(ProbabilityDocumentError::Malformed)?;
         let (_, _, delayed) = &racers[first].1[draw[first]];
-        let free_enabled = !delayed.phase.decided()
+        // A workload commits to the complete ordered race. Expiry during
+        // its delay settles the residual without inventing a position,
+        // but the terminal key still contains the race's actual post-state.
+        let stop_before_fire = delayed.phase.decided()
+            && !(matches!(watch, Watch::Residual { .. })
+                && matches!(
+                    claim.scheduler,
+                    fsl_semantics::check::ProbScheduler::Workload(_)
+                ));
+        let free_enabled = !stop_before_fire
             && digital_enabled_actions(system, timed, &delayed.timed, claim, cancel)?
                 .iter()
                 .any(|candidate| discrete_delay(system, &candidate.identity.operation).is_none());
         if free_enabled {
             return Err(ProbabilityDocumentError::Unsupported);
         }
-        if delayed.phase.decided() {
+        if stop_before_fire {
             add(
                 &mut choice,
                 delayed.clone(),
