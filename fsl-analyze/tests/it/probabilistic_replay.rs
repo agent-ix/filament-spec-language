@@ -980,6 +980,7 @@ fn a_fair_every_scheduler_refutation_replays_through_the_fairness_check() {
 /// in scheduler-row order with exact probabilities totaling one.
 #[trace("TC-364", "FR-413-AC-5")]
 #[trace("FSpec-TC-364", "FSpec-FR-413-AC-5")]
+#[trace("TC-471", "FR-120-AC-41")]
 #[test]
 fn a_fair_maximum_spells_randomized_scheduler_identity_alternatives() {
     let bool_type = prob_world::BOOLEAN.to_owned();
@@ -1098,15 +1099,16 @@ fn a_fair_maximum_spells_randomized_scheduler_identity_alternatives() {
             .map(|alternative| {
                 let choice = &alternative["choice"];
                 assert_eq!(choice["type"], "transition");
-                let operation: serde_json::Value = serde_json::from_str(
-                    choice["operation"]
-                        .as_str()
-                        .expect("the transition operation identity is spelled"),
-                )
-                .expect("the operation identity is canonical JSON");
-                operation["node"]
+                // FR-120-AC-41 / FSpec FR-181: a scheduled identity writes
+                // its operation as the declaration's `node` URI, one string.
+                assert_valid(
+                    &provider_definition("TransitionIdentity"),
+                    choice,
+                    "a scheduled identity",
+                );
+                choice["operation"]
                     .as_str()
-                    .expect("the operation identity names its declaration")
+                    .expect("the transition operation identity is spelled as its node URI")
                     .to_owned()
             })
             .collect::<Vec<_>>();
