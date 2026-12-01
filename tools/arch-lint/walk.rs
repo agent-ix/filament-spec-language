@@ -20,7 +20,7 @@ use ix_trace_rs::implements;
 use proc_macro2::{TokenStream, TokenTree};
 
 /// What one leaf of a `use` tree binds.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub enum UseLeafKind<'a> {
     /// `name`, `self` included.
     Name(&'a syn::UseName),
@@ -31,7 +31,7 @@ pub enum UseLeafKind<'a> {
 }
 
 /// One leaf of a `use` tree with the path segments that lead to it.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct UseLeaf<'a> {
     /// The `UseTree::Path` segments above the leaf, outermost first.
     pub prefix: Vec<&'a syn::Ident>,
@@ -370,9 +370,9 @@ pub trait ModuleItems<'a> {
     fn exit_module(&mut self, module: &'a syn::ItemMod);
 }
 
-struct Inline<'v, V>(&'v mut V);
+struct Inline<'a, 'v, V>(&'v mut V, std::marker::PhantomData<&'a syn::Item>);
 
-impl<'a, V: ModuleItems<'a>> Walk for Inline<'_, V> {
+impl<'a, V: ModuleItems<'a>> Walk for Inline<'a, '_, V> {
     type Node = &'a syn::Item;
     type Frame = Option<&'a syn::ItemMod>;
     type Stop = std::convert::Infallible;
@@ -409,14 +409,13 @@ impl<'a, V: ModuleItems<'a>> Walk for Inline<'_, V> {
 /// source order (pre-order), without following `mod x;` files.
 #[implements("FR-356-AC-10")]
 pub fn module_items<'a, V: ModuleItems<'a>>(items: &'a [syn::Item], visitor: &mut V) {
-    let mut inline = Inline(visitor);
+    let mut inline = Inline(visitor, std::marker::PhantomData);
     for item in items {
         let ControlFlow::Continue(()) = walk(&mut inline, item);
     }
 }
 
 /// How [`ModuleVisitor::module`] continues at a module item.
-#[derive(Debug)]
 pub enum Entry<C> {
     /// Not walked.
     Skip,
@@ -559,7 +558,7 @@ mod tests {
     /// `a::a::…::{b, c as d, *}` with a `DEEP`-segment prefix, built
     /// directly (from the inside out) rather than parsed.
     fn deep_use_tree() -> syn::UseTree {
-        let mut tree = syn::UseTree::Group(syn::parse_quote!({ b, c as d, * }));
+        let mut tree: syn::UseTree = syn::parse_quote!({ b, c as d, * });
         for _ in 0..DEEP {
             tree = syn::UseTree::Path(syn::UsePath {
                 ident: ident("a"),
@@ -573,9 +572,9 @@ mod tests {
     #[test]
     #[trace("TC-3246", "FR-356-AC-10")]
     fn use_leaves_walks_a_100000_segment_prefix_on_a_small_stack() {
-        let tree = deep_use_tree();
-        let tree: &'static syn::UseTree = Box::leak(Box::new(tree));
-        let found = on_stack(512 * 1024, move || {
+        let found = on_stack(512 * 1024, || {
+            // Leaked: syn's own `Drop` is recursive.
+            let tree: &'static syn::UseTree = Box::leak(Box::new(deep_use_tree()));
             use_leaves(tree)
                 .into_iter()
                 .map(|leaf| {
@@ -738,8 +737,9 @@ mod tests {
     #[test]
     #[trace("TC-3246", "FR-356-AC-10")]
     fn module_items_walks_100000_nested_inline_modules_on_a_small_stack() {
-        let items: &'static [syn::Item] = Box::leak(deep_inline_modules().into_boxed_slice());
-        let found = on_stack(512 * 1024, move || {
+        let found = on_stack(512 * 1024, || {
+            // Leaked: syn's own `Drop` is recursive.
+            let items: &'static [syn::Item] = Box::leak(deep_inline_modules().into_boxed_slice());
             let mut depths = Depths::default();
             module_items(items, &mut depths);
             (depths.items, depths.depth)

@@ -155,6 +155,7 @@ checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
 name = "arch-lint"
 version = "0.1.0"
 dependencies = [
+ "filament-walk",
  "ix-trace-rs 0.1.2",
  "proc-macro2",
  "serde_json",
@@ -1524,6 +1525,7 @@ dependencies = [
 name = "fsl-string-edge"
 version = "0.1.0"
 dependencies = [
+ "filament-walk",
  "ix-trace-rs 0.1.2",
  "proc-macro2",
  "serde",
@@ -3629,6 +3631,7 @@ dependencies = [
  "filament-semantic-value",
  "filament-spec-language",
  "filament-specification-qualification",
+ "filament-walk",
  "fsl-analyze",
  "fsl-command",
  "fsl-conformance",
