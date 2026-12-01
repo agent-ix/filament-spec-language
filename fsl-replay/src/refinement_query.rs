@@ -262,24 +262,30 @@ impl<'a> RefinementQueryRequest<'a> {
         limits: &CertificateCheckLimits,
         cancel: &filament_exact::Cancel,
     ) -> Result<SmtProofCheck, CertificateRejection> {
-        self.with_certificate_request(|inner| {
-            crate::check_refinement_smt_proof(inner, certificate, limits, cancel)
-        })
+        crate::check_refinement_smt_proof(&self.smt_request(), certificate, limits, cancel)
+    }
+
+    /// The check entry's request: the retained package, the refinement and
+    /// both subjects' bindings and limits.
+    fn smt_request(&self) -> crate::RefinementSmtRequest<'_> {
+        let package = self.closure.checked_package();
+        let concrete = self.concrete.checked(package);
+        let abstract_ = self.abstract_.checked(package);
+        crate::RefinementSmtRequest {
+            package,
+            refinement: self.refinement.clone(),
+            concrete: concrete.binding,
+            concrete_limits: concrete.limits,
+            abstract_: abstract_.binding,
+            abstract_limits: abstract_.limits,
+        }
     }
 
     fn with_certificate_request<T>(
         &self,
         body: impl FnOnce(&RefinementCertificateRequest<'_>) -> T,
     ) -> T {
-        let package = self.closure.checked_package();
-        let concrete = self.concrete.checked(package).model_subject();
-        let abstract_ = self.abstract_.checked(package).model_subject();
-        body(&RefinementCertificateRequest {
-            package,
-            refinement: self.refinement.clone(),
-            concrete: &concrete,
-            abstract_: &abstract_,
-        })
+        self.smt_request().with_certificate_request(body)
     }
 }
 

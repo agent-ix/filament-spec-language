@@ -263,7 +263,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     shared(
         "S-7",
         "fsl_eval::smt::refinement::RefinementCertificateRequest",
-        4,
+        5,
     ),
     shared("S-7", "fsl_eval::smt::refinement::RefinementQueryKind", 3),
     shared("S-7", "fsl_eval::smt::refusal::SmtEncodingRefusal", 6),
@@ -1081,12 +1081,6 @@ pub(super) const ENTRIES: &[Entry] = &[
     object(
         "O-9",
         "fsl_replay::certificate::simulation::check_simulation_certificate",
-        "ModelEvaluator",
-        1,
-    ),
-    object(
-        "O-9",
-        "fsl_replay::certificate::smt::check_refinement_smt_proof",
         "ModelEvaluator",
         1,
     ),

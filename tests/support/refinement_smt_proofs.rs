@@ -9,7 +9,10 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::smt::{
     encode_refinement_query, RefinementCertificateRequest, RefinementQueryKind, SmtEncodingRefusal,
 };
-use fsl_replay::{ProofFormat, RefinementSmtCertificate, RefutedQuery};
+use fsl_replay::{
+    ProofFormat, RefinementSmtCertificate, RefinementSmtRequest, RefutedQuery, SubjectBinding,
+    SubjectRunLimits,
+};
 
 use crate::refinement_fixture::{World, SPEC, UNLIMITED};
 
@@ -43,6 +46,41 @@ pub(crate) fn with_request<T>(
         abstract_: &abstract_,
     };
     body(&request)
+}
+
+/// The check entry's request for `request`: the same package and
+/// refinement, and each subject's binding and limits as plain data. The
+/// checker reads the subjects' model input from the package itself.
+pub(crate) fn smt_request<'a>(
+    request: &RefinementCertificateRequest<'a>,
+) -> RefinementSmtRequest<'a> {
+    let binding = |simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'a>| {
+        (
+            SubjectBinding {
+                packages: simulation.packages,
+                snapshots: simulation.snapshots,
+                initial: simulation.initial.clone(),
+                universes: simulation.universes.clone(),
+            },
+            SubjectRunLimits {
+                normalization: simulation.normalization,
+                observation: simulation.observation,
+                expansion: simulation.expansion,
+                meter: simulation.meter,
+                emit: simulation.emit,
+            },
+        )
+    };
+    let (concrete, concrete_limits) = binding(&request.concrete.simulation);
+    let (abstract_, abstract_limits) = binding(&request.abstract_.simulation);
+    RefinementSmtRequest {
+        package: request.package,
+        refinement: request.refinement.clone(),
+        concrete,
+        concrete_limits,
+        abstract_,
+        abstract_limits,
+    }
 }
 
 /// The declaration position of the step row whose class is spelled
