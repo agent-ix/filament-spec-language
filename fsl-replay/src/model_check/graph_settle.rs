@@ -76,7 +76,7 @@ pub struct StateGraphMethod {
     pub max_depth: Option<u64>,
     /// Phase 0's seed, applied or defaulted.
     pub seed: u64,
-    /// Whether the run applied a state constraint (FR-160).
+    /// Whether the run applied a constraint selected through FR-160's request.
     pub state_constraint: bool,
 }
 
@@ -85,7 +85,7 @@ pub struct StateGraphMethod {
 pub struct StateGraphRecord {
     /// The terminal value.
     pub value: TerminalValue,
-    /// Whether the run applied a state constraint (FR-160).
+    /// Whether the run applied a constraint selected through FR-160's request.
     pub state_constraint: bool,
     /// Its FSpec FR-360 label.
     pub label: ResultLabel,

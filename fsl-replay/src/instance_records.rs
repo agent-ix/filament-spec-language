@@ -273,6 +273,7 @@ fn narrow(kept: &mut Vec<usize>, wanted: impl Fn(usize) -> bool) {
     }
 }
 
+#[implements("FR-621-AC-25")]
 fn weakest(proofs: &[(&ProofBasis, Certification, bool)]) -> usize {
     let Some(worst_certification) = proofs.iter().map(|(_, c, _)| weakness(*c)).max() else {
         return 0;

@@ -189,6 +189,7 @@ impl<'a> Run<'_, 'a> {
     }
 }
 
+#[implements("FR-621-AC-25")]
 fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
     if read.digital {
         return run_digital(read, cancel);
@@ -316,7 +317,8 @@ fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
     "FR-852-AC-28",
     "FR-852-AC-29",
     "FR-852-AC-30",
-    "FR-852-AC-31"
+    "FR-852-AC-31",
+    "FR-621-AC-25"
 )]
 fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
     let Some(model) = read
@@ -1252,7 +1254,8 @@ fn no_timed_graph_decision(
     "FR-852-AC-26",
     "FR-852-AC-27",
     "FR-852-AC-32",
-    "FR-852-AC-34"
+    "FR-852-AC-34",
+    "FR-621-AC-25"
 )]
 fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
     let Some(model) = read

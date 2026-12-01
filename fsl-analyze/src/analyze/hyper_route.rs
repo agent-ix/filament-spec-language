@@ -248,7 +248,7 @@ struct SingleControl<'a> {
 
 /// Decide and settle an HP-5 item, instance by instance, and report the record
 /// of the instance that decides it.
-#[implements("FR-181-AC-8", "FR-181-AC-11", "FR-181-AC-12")]
+#[implements("FR-181-AC-8", "FR-181-AC-11", "FR-181-AC-12", "FR-621-AC-25")]
 fn single(
     package: &fsl_package::CheckedPackage,
     clause: &fsl_semantics::check::CheckedHyperClause,

@@ -964,6 +964,7 @@ pub fn check_and_settle_state_graph(
 
 /// The native item's local resource stop ends settlement immediately after
 /// the failing replay callback. No partial instance result escapes as success.
+#[implements("FR-621-AC-25")]
 fn check_and_settle_state_graph_until(
     request: StateGraphRequest<'_>,
     cancel: &Cancel,
