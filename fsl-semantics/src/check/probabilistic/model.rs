@@ -1070,6 +1070,7 @@ impl<'a> ProbabilisticInput<'a> {
         &'t self,
         nodes: &'t mut u64,
         cx: &'t mut CheckContext<'_, Scope>,
+        seen: Seen<'_>,
     ) -> Typer<'t>
     where
         'a: 't,
@@ -1082,6 +1083,7 @@ impl<'a> ProbabilisticInput<'a> {
             ClauseKind::Body,
         )
         .with_cancel(Some(self.cancel))
+        .with_source_owner(seen.source().cloned())
         .with_context(cx.reborrow(self.scope))
     }
 }
@@ -1291,10 +1293,10 @@ impl Pass<'_, '_> {
             );
             let value_span = pair.value.spans.at(&[]).unwrap_or(pair.span);
             let location = site_location(index, Site::Value(pair_index));
-            let typed =
-                self.input
-                    .typer(nodes, cx)
-                    .check_as(&pair.value.expression, value_type, &location);
+            let typed = self
+                .input
+                .typer(nodes, cx, self.input.seen_by(index))
+                .check_as(&pair.value.expression, value_type, &location);
             let value = match typed {
                 Ok(body) => literal(body.root()),
                 Err(refusal) if refusal.cause.code() == Code::IllTyped => None,
@@ -1427,7 +1429,14 @@ impl Pass<'_, '_> {
         }
         let parameters = declaration.parameters().to_vec();
         let location = site_location(index, Site::Reward);
-        match self.typed_reward(form, &parameters, &location, cx, nodes) {
+        match self.typed_reward(
+            form,
+            &parameters,
+            &location,
+            self.input.seen_by(index),
+            cx,
+            nodes,
+        ) {
             Ok((body, slots, slot_names)) => {
                 let typed = body.root().value_type();
                 // A `BoundedQuantity` reward type is a conservative refusal:
@@ -1468,10 +1477,11 @@ impl Pass<'_, '_> {
         form: &RewardForm,
         parameters: &[(String, ValueType)],
         location: &Location,
+        seen: Seen<'_>,
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
     ) -> Result<(CheckedBody, usize, Vec<String>), SemanticCheckRefusal> {
-        let mut typer = self.input.typer(nodes, cx);
+        let mut typer = self.input.typer(nodes, cx, seen);
         bind_parameters(&mut typer, parameters, location)?;
         let body = typer.infer(&form.expression.expression, None, location)?;
         let slots = typer.slots();
