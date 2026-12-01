@@ -1043,10 +1043,9 @@ impl<'p> PackageModelInput<'p> {
     ///
     /// [`PendingClauseForm`] for a clause the package does not select or
     /// whose package form reads a fact the form does not read yet. A clause
-    /// under a profile other than the infinite-trace one, and a clause with
-    /// captures, whose package-route letters do not read them yet, are
+    /// under a profile other than the infinite-trace one is
     /// refused [`fsl_package::BareClauseRefusal::Pending`] at the clause node
-    /// (`profile`, `capture`) before any engine runs.
+    /// (`profile`) before any engine runs.
     pub fn temporal_clause(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -1058,6 +1057,7 @@ impl<'p> PackageModelInput<'p> {
 
     /// Rebuild a package temporal clause as its FSL source record and the
     /// paired provider evaluator value.
+    #[implements("FR-337-AC-11", "FR-337-AC-14", "FR-940-AC-6")]
     pub fn temporal_clause_with_source(
         &self,
         claim: &OccurrenceKey,
@@ -1096,9 +1096,6 @@ impl<'p> PackageModelInput<'p> {
         };
         if form.profile != fsl_semantics::source::TemporalProfile::InfiniteTrace {
             return Err(pending("profile")?);
-        }
-        if !form.captures.is_empty() {
-            return Err(pending("capture")?);
         }
         if let ValueType::Reference(object) = &form.over.1 {
             form.populations = self.model.overlapping_populations(object.clone());
@@ -1558,6 +1555,27 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
             "FR-940",
             "package-capture-on-source-route",
         )))
+    }
+
+    /// Evaluate a package capture at a model activation, retaining absent-key
+    /// provenance, reference bindings and the consuming claim's original ledger.
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-337-AC-11")]
+    fn evaluate_model_capture(
+        &self,
+        clause: &NodeKey,
+        index: usize,
+        over: Value,
+        absent_population: Option<&str>,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        reference_bindings: &super::ReferenceBindings,
+        meter: &mut Meter,
+        consuming: Option<(&OccurrenceKey, &mut fsl_package::NativeJoinBudget)>,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        let _ = (clause, index, over, absent_population, captures, objects,
+            reference_bindings, meter, consuming);
+        Err(CallFailure::Fault(SOURCE_FORM).into())
     }
 
     /// Evaluate a model behaviour's holds condition with FR-107 model-read accounting.
@@ -2257,6 +2275,26 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         model: &StateModel,
         clause: &NodeKey,
     ) -> Result<Option<BodyReads>, FootprintRefusal>;
+
+    /// FR-337-AC-14: the reads of one package capture initializer, with
+    /// over, trigger and earlier capture object reads using the over receiver.
+    fn capture_reads(
+        &self,
+        _model: &StateModel,
+        _clause: &NodeKey,
+        _index: usize,
+    ) -> Result<BodyReads, FootprintRefusal> {
+        Err(NO_SOURCE_FOOTPRINT)
+    }
+
+    /// The first capture read by an admitted clause's holds conditions.
+    fn package_captured_read(
+        &self,
+        _clause: &CheckedTemporalClause,
+        _key: &NodeKey,
+    ) -> Result<Option<usize>, FootprintRefusal> {
+        Err(NO_SOURCE_FOOTPRINT)
+    }
 
     /// ADR-027 FT-3: the reads of a protocol expression.
     ///
@@ -3327,6 +3365,7 @@ impl ModelEvaluator for BarePackage<'_> {
         )
     }
 
+    #[implements("FR-337-AC-11")]
     fn temporal_reference_literals(
         &self,
         clause: &CheckedTemporalClause,
@@ -3358,6 +3397,11 @@ impl ModelEvaluator for BarePackage<'_> {
         }
         if let Ok(Some(term)) = self.project_guard(key) {
             collect(term.projection());
+        }
+        for index in 0..clause.captures().len() {
+            if let Ok(term) = self.project_capture(key, index) {
+                collect(term.projection());
+            }
         }
         literals.into_iter().collect()
     }
@@ -3934,6 +3978,60 @@ impl ModelEvaluator for BarePackage<'_> {
                 .map_err(|_| unresolved_package("package world"))?;
             crate::value::package_constraint_reads(world.types(), model, &clause)
         }))
+    }
+
+    #[implements("FR-337-AC-11")]
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_model_capture(
+        &self,
+        clause: &NodeKey,
+        index: usize,
+        over: Value,
+        absent_population: Option<&str>,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        reference_bindings: &super::ReferenceBindings,
+        meter: &mut Meter,
+        consuming: Option<(&OccurrenceKey, &mut fsl_package::NativeJoinBudget)>,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        crate::value::evaluate_bare_model_capture(self, clause, index, over,
+            absent_population, captures, objects, reference_bindings, meter, consuming)
+    }
+
+    #[implements("FR-337-AC-14")]
+    fn capture_reads(
+        &self,
+        model: &StateModel,
+        clause: &NodeKey,
+        index: usize,
+    ) -> Result<BodyReads, FootprintRefusal> {
+        let term = self.project_capture(clause, index)
+            .map_err(|failure| selection_refusal("capture", failure))?;
+        let world = self.world().map_err(|_| unresolved_package("package world"))?;
+        let receivers = receiver_slots(term.binders(), |_| true);
+        crate::value::package_guard_reads(term.projection(), world.types(), model, &receivers)
+    }
+
+    #[implements("FR-337-AC-12")]
+    fn package_captured_read(
+        &self,
+        clause: &CheckedTemporalClause,
+        key: &NodeKey,
+    ) -> Result<Option<usize>, FootprintRefusal> {
+        let mut first = None;
+        for (position, node) in clause.formula().nodes().iter().enumerate() {
+            if !matches!(node, filament_checked::model::temporal::FormulaNode::Holds) {
+                continue;
+            }
+            let term = self.project_holds(key, position)
+                .map_err(|failure| selection_refusal("holds", failure))?;
+            for (_, binder) in term.binders() {
+                if let ClauseBinder::Capture(index) = binder {
+                    first = Some(first.map_or(*index, |previous: usize| previous.min(*index)));
+                }
+            }
+        }
+        Ok(first)
     }
 
     fn holds_reads(

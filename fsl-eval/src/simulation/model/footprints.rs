@@ -27,6 +27,7 @@ use fsl_semantics::source::footprint::{
     FootprintRefusal, SymbolicFootprint, SymbolicLocation,
 };
 use fsl_semantics::source::CheckedNode;
+use ix_trace_rs::implements;
 
 use crate::model_subject::ModelInstance;
 
@@ -881,6 +882,20 @@ impl<'a> ModelSystem<'a> {
         else {
             return Ok(BTreeSet::new());
         };
+        self.add_literal_memberships(&literals, &mut symbolic);
+        Ok(symbolic)
+    }
+
+    /// The symbolic reads of a package capture initializer and memberships
+    /// of reference literals it names, joined into activation visibility.
+    #[implements("FR-337-AC-14")]
+    pub fn capture_reads(
+        &self,
+        clause: &NodeKey,
+        index: usize,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
+        let BodyReads { reads: mut symbolic, literals } = self.evaluator()
+            .capture_reads(&self.model, clause, index)?;
         self.add_literal_memberships(&literals, &mut symbolic);
         Ok(symbolic)
     }
