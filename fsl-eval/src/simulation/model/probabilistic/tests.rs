@@ -2226,22 +2226,24 @@ fn the_package_route_rebuilds_the_probabilistic_model_of_the_emitted_package() {
     let mut package_operations: Vec<_> = steady
         .operations()
         .iter()
-        .map(|(operation, _weight)| {
+        .map(|(operation, weight)| {
             (
                 operation.key().clone(),
                 operation.declaring(),
                 operation.name().to_owned(),
+                weight.clone(),
             )
         })
         .collect();
     let mut source_operations: Vec<_> = expected
         .operations()
         .iter()
-        .map(|(operation, _weight)| {
+        .map(|(operation, weight)| {
             (
                 operation.key().clone(),
                 operation.declaring(),
                 operation.name().to_owned(),
+                weight.clone(),
             )
         })
         .collect();
