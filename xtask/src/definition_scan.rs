@@ -55,7 +55,7 @@ fn line_of<T: syn::spanned::Spanned>(node: &T) -> u32 {
 /// `cfg(all(test, not(feature = "test-heavy")))`. A `not(...)`, an `any(...)`
 /// or any other predicate can hold outside a test build, so code under it is
 /// shipped code; so is code under a `cfg` that does not parse.
-#[implements("FR-068-AC-6")]
+#[implements("FR-068-AC-6", "FR-356-AC-10")]
 pub(crate) fn has_cfg_test(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|attr| {
         attr.path().is_ident("cfg")
@@ -455,15 +455,12 @@ mod tests {
     /// rather than crate-wide). The checking limits and `CheckMode` live in
     /// the layer-SV leaf `filament-semantic-value` and are defined in no scanned
     /// tree ([`assert_not_defined_in_fsl`]).
-    /// `SemanticCheckRefusal` and `CheckedGraph` are canonical types, which
+    /// `SemanticCheckRefusal` and `FslCheckedGraph` are canonical types, which
     /// `cargo xtask canonical-types` holds to one definition.
     ///
-    /// **Updated.** `check`'s S3 output type was renamed
-    /// `CheckedPackage` -> `CheckedGraph` (ADR-013 T-1): the checking
-    /// methods this test pins moved with it, and `CheckedPackage` itself is
-    /// now `package`'s own, different, S4 in-process type
-    /// (`fsl-package/src/checked.rs`), so it no longer belongs in this check-scoped assertion
-    /// at all -- it is covered instead by `package`'s own TC-243 inspection.
+    /// **Updated.** The S3 output is FslCheckedGraph, which owns the checking methods.
+    /// CheckedPackage is the separate S4 type owned by fsl-package, so it is
+    /// outside this check-scoped assertion and covered by its own TC-243 test.
     /// This test does not itself verify FR-087-AC-9 (TC-256, the
     /// `graph()` delegation point, does), so it no longer cites that AC.
     #[trace("TC-170", "FR-068-CON-3")]
@@ -472,9 +469,9 @@ mod tests {
         let definitions = scan_crate(&workspace_root()).expect("scan runs");
         let methods = [
             ("PackageDeclarations", "check"),
-            ("CheckedGraph", "check_expression"),
-            ("CheckedGraph", "check_postcondition_expression"),
-            ("CheckedGraph", "check_clause_expression"),
+            ("FslCheckedGraph", "check_expression"),
+            ("FslCheckedGraph", "check_postcondition_expression"),
+            ("FslCheckedGraph", "check_clause_expression"),
         ];
         for (self_ty, method) in methods {
             let key = (self_ty.to_owned(), method.to_owned());
