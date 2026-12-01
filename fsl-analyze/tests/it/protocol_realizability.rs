@@ -2010,6 +2010,10 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
                     .collect()
             }
         };
+        // This checks that each wire step is the native transition written
+        // through the shared writer (routing and shape). It does not assert the
+        // hex spelling itself; FR-286-AC-41's hex property is held by
+        // `every_reference_of_a_protocol_analysis_step_validates_against_the_typed_value_schema`.
         let mut sends = 0;
         for (native, wire) in plays {
             assert_eq!(wire.as_object().unwrap().len(), 2);

@@ -23,14 +23,24 @@ pub(crate) fn order_steps(kinds: &[StepKind]) -> Vec<Value> {
 
 /// [`order_steps`] over `package`, which declares the protocol `Flow`.
 fn order_steps_over(package: &fsl_package::CheckedPackage, kinds: &[StepKind]) -> Vec<Value> {
+    order_steps_with_roles(package, &["Buyer", "Seller"], kinds)
+}
+
+/// [`order_steps_over`] with the static roles `roles` bound.
+fn order_steps_with_roles(
+    package: &fsl_package::CheckedPackage,
+    roles: &[&str],
+    kinds: &[StepKind],
+) -> Vec<Value> {
     let documents = crate::litmus::Documents::new();
     let mut subject = documents.subject(package, "Flow", &[]);
-    subject.roles = ["Buyer", "Seller"]
+    subject.roles = roles
+        .iter()
         .map(|role| RoleBinding {
-            role: role.to_owned(),
+            role: (*role).to_owned(),
             model: crate::litmus::PACKAGE.to_owned(),
         })
-        .to_vec();
+        .collect();
     let model = ModelSystem::new(subject.model.simulation.clone()).expect("the subject admits");
     let system = ProtocolSystem::new(model, &subject, Sc).expect("the protocol system builds");
     let mut state = system
@@ -67,6 +77,65 @@ pub(crate) fn trace_document(identity: &str, steps: &[Value]) -> Value {
     json!({"format": "filament.protocol-trace/v1",
         "identity": {"authority": "test", "identity": identity},
         "prefix": steps})
+}
+
+/// FR-286-AC-41: a supplied step that holds an object reference in the
+/// engine's text spelling is not refused at read; it is stale at its position
+/// and the item settles `declined` `invalid-input`, `invalid-value` there.
+#[trace("TC-2066", "FR-286-AC-41")]
+#[test]
+fn a_supplied_step_holding_the_engine_text_is_stale_at_its_position() {
+    fn engine_text(value: &mut Value) -> bool {
+        match value {
+            Value::Object(members) => {
+                if members.get("type") == Some(&json!("reference")) {
+                    let hex = members["identity"].as_str().expect("identity").to_owned();
+                    let bytes: Vec<u8> = (0..hex.len())
+                        .step_by(2)
+                        .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).expect("hex"))
+                        .collect();
+                    members["identity"] = json!(String::from_utf8(bytes).expect("utf-8 key"));
+                    return true;
+                }
+                members.values_mut().any(engine_text)
+            }
+            Value::Array(elements) => elements.iter_mut().any(engine_text),
+            _ => false,
+        }
+    }
+    let body = order_protocol(true).replace(
+        "role Buyer on M::Cell;",
+        "role Buyer each M::Cell from cells max 2 lifetime workflow;",
+    );
+    let package = crate::litmus::package_called("analyze-unit", &body);
+    let steps = order_steps_with_roles(
+        &package,
+        &["Seller"],
+        &[
+            StepKind::Spawn,
+            StepKind::Send,
+            StepKind::Receive,
+            StepKind::Finish,
+        ],
+    );
+    let mut changed = steps.clone();
+    let position = changed
+        .iter_mut()
+        .position(engine_text)
+        .expect("a step of the replicated order protocol holds an object reference");
+    let item = replay_item_over("engine-text", &body, &trace_document("engine-text", &changed)).item(0);
+    assert_eq!(label(&item), "declined", "{item}");
+    assert_eq!(item["record"]["cause"]["kind"], "invalid-input", "{item}");
+    assert_eq!(
+        item["record"]["diagnostic"]["cause"], "invalid-value",
+        "{item}"
+    );
+    assert_eq!(
+        item["record"]["diagnostic"]["detail"]["position"], position,
+        "{item}"
+    );
+    let good = replay_item_over("hex-text", &body, &trace_document("hex-text", &steps)).item(0);
+    assert_eq!(label(&good), "proved", "{good}");
 }
 
 /// The analyze outcome of one `finite-replay` item over the order protocol

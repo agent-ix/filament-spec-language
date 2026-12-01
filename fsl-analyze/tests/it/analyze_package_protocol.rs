@@ -4163,7 +4163,9 @@ fn a_protocol_over_subject_validates_against_the_typed_value_schema() {
 
 /// FR-286-AC-41: every object reference a step of a protocol-analysis
 /// counterexample writes validates against FSpec's `TypedValue` reference arm,
-/// its identity the lowercase hexadecimal of the key.
+/// its identity the lowercase hexadecimal of the key (`m` is `6d`), in the
+/// plays of an indistinguishable-histories body and of an environment-defeat
+/// body, on the Source and the checked-Package route.
 #[trace("TC-2066", "FR-286-AC-41")]
 #[test]
 fn every_reference_of_a_protocol_analysis_step_validates_against_the_typed_value_schema() {
@@ -4182,7 +4184,7 @@ fn every_reference_of_a_protocol_analysis_step_validates_against_the_typed_value
         }
     }
 
-    let source = include_str!(
+    let hidden = include_str!(
         "../fixtures/hidden-choice-source/rules/protocols/handover-hidden-choice.fsl"
     )
     .replace(
@@ -4190,41 +4192,78 @@ fn every_reference_of_a_protocol_analysis_step_validates_against_the_typed_value
         "role Holder each L::Lock from locks max 18446744073709551615 lifetime workflow;",
     );
     let typed_value = crate::provider_schema_support::provider_definition("TypedValue");
-    let ws = Workspace::new("protocol-step-typed-reference");
-    ws.write(
-        "model.json",
-        include_bytes!("../fixtures/hidden-choice-source/model/lock.semantic-ir.json"),
-    );
-    ws.write(
-        "data.json",
-        include_bytes!("../fixtures/hidden-choice-source/data/lock-free.json"),
-    );
-    ws.write("program.fsl", source.as_bytes());
-    let mut request: Value = serde_json::from_slice(include_bytes!(
-        "../fixtures/hidden-choice-source/requests/protocols/protocol-unrealizable.json"
-    ))
-    .unwrap();
-    request["request"]["models"][0]["source"]["file"] = json!("model.json");
-    request["request"]["program"]["source"]["file"] = json!("program.fsl");
-    request["request"]["documents"][0]["file"] = json!("data.json");
-    request["request"]["items"][0]["temporal"]["subject"]["protocol"]["roles"]["Holder"] =
-        json!({"type": "model-binding", "selection": "example/lock"});
-    let path = ws.write("request.json", request.to_string().as_bytes());
-    let run = analyze(&path);
-    let document = run.document();
-    assert_eq!(run.exit, 10, "{document}");
-    let body = &document["items"][0]["counterexample"];
-    let mut found = Vec::new();
-    for pointer in ["/history_a/steps", "/history_b/steps"] {
-        references(body.pointer(pointer).expect("a play"), &mut found);
-    }
-    assert!(!found.is_empty(), "a step names an object: {body}");
-    for reference in found {
-        crate::provider_schema_support::assert_valid(
-            &typed_value,
-            reference,
-            "a protocol-analysis step reference",
+    for (name, source, kind) in [
+        ("histories", hidden.clone(), "indistinguishable-histories"),
+        (
+            "defeat",
+            hidden.replace("exactly-once-premise", "at-most-once"),
+            "environment-defeat",
+        ),
+    ] {
+        let ws = Workspace::new(&format!("protocol-step-typed-reference-{name}"));
+        ws.write(
+            "model.json",
+            include_bytes!("../fixtures/hidden-choice-source/model/lock.semantic-ir.json"),
         );
+        ws.write(
+            "data.json",
+            include_bytes!("../fixtures/hidden-choice-source/data/lock-free.json"),
+        );
+        ws.write("program.fsl", source.as_bytes());
+        let mut request: Value = serde_json::from_slice(include_bytes!(
+            "../fixtures/hidden-choice-source/requests/protocols/protocol-unrealizable.json"
+        ))
+        .unwrap();
+        request["request"]["models"][0]["source"]["file"] = json!("model.json");
+        request["request"]["program"]["source"]["file"] = json!("program.fsl");
+        request["request"]["documents"][0]["file"] = json!("data.json");
+        request["request"]["items"][0]["temporal"]["subject"]["protocol"]["roles"]["Holder"] =
+            json!({"type": "model-binding", "selection": "example/lock"});
+        let source_path = ws.write("request.json", request.to_string().as_bytes());
+        let namespace = request["request"]["program"]["source"]["identity"]
+            .as_str()
+            .expect("single-unit source identity")
+            .to_owned();
+        let (selected, _) =
+            crate::analyze_cli_support::package_selection_named(&ws, &request["request"], &namespace);
+        let package_path = ws.write(
+            "package.json",
+            json!({"format": "native-analyze/1", "request": selected})
+                .to_string()
+                .as_bytes(),
+        );
+        for (route, path) in [("source", source_path), ("package", package_path)] {
+            if route == "package" {
+                std::fs::remove_file(ws.path("program.fsl")).expect("remove source");
+            }
+            let run = analyze(&path);
+            let document = run.document();
+            assert_eq!(run.exit, 10, "{name} {route}: {document}");
+            let body = &document["items"][0]["counterexample"];
+            assert_eq!(body["kind"], kind, "{name} {route}: {body}");
+            let plays: Vec<&Value> = match kind {
+                "indistinguishable-histories" => vec![&body["history_a"], &body["history_b"]],
+                _ => body["defeats_per_branch"]
+                    .as_array()
+                    .expect("defeat branches")
+                    .iter()
+                    .map(|branch| &branch["play"])
+                    .collect(),
+            };
+            let mut found = Vec::new();
+            for play in plays {
+                references(&play["steps"], &mut found);
+            }
+            assert!(!found.is_empty(), "{name} {route}: a step names an object: {body}");
+            for reference in found {
+                crate::provider_schema_support::assert_valid(
+                    &typed_value,
+                    reference,
+                    "a protocol-analysis step reference",
+                );
+                assert_eq!(reference["identity"], "6d", "{name} {route}: {reference}");
+            }
+        }
     }
 }
 
