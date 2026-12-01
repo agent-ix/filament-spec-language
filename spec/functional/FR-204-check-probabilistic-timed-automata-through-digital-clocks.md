@@ -598,6 +598,29 @@ product key and that edge label.
 | FR-204-AC-45 | An admitted free-delay weighted long-run subject outside R stops with route-unavailable/region-mdp while its required general construction is unavailable, without Unsupported or an invented limit. Each existing clock/state/edge/storage/work/rational limit and cancellation stops before a verdict at the actual interrupted phase. | Test |
 | FR-204-AC-46 | The otherwise-valid two-phase model of AC-41 read on origin is eligible for R. Its on-each claim with an always-true guard, or a guard reached with probability below 1, remains admitted and stops with RouteUnavailableRegionMdp while its required general route is unavailable; neither the producer nor checker silently treats it as on-origin or emits Unsupported at source admission. | Test |
 
+### Observed reset-position reduction
+
+The engine MAY apply FSpec FR-725's `observed-reset-position/v1` reduction
+when class R's remaining premises hold and the only failed full-reset premise
+concerns unobserved ages. All source initial live clocks, including omitted
+ones, SHALL be zero. The predicate remains clock independent, the reading is
+on origin under Every without authored fairness, and every material operation
+retains the bounded positive-delay premise. This does not erase an operation.
+
+The retained clock fields SHALL be exactly the least fixed point specified by
+FSpec FR-725: seed every authored age reading and selectable clock-parameter
+target (an unlisted range contributes every model clock field), then propagate
+backward through every declared carry/collection-write dependency. Every
+possible live slot of each retained field is retained in the existing owner
+order. An optional conservative superset is not canonical. Each next live
+retained age SHALL reset to zero at every actual operation. Complete nonclock
+state, source operations, current draws, post choices, timing and held predicate
+truth remain; an omitted age cannot affect their law or a retained age.
+
+| ID | Criteria | Verification |
+|----|----------|--------------|
+| FR-204-AC-48 | AC-41's two-phase cycle with a second unread live clock y left unreset has exact lower 1/2 and upper 3/4 under observed-reset-position/v1, with independently checked certificates. Adding an unread fully reset z retains exactly x, omitting both y and z. An observed unreset age still requires General; no actual no-op, draw or post choice is erased to establish this reduction. The existing reset-position/v1 full-source reset premise remains unchanged. | Test |
+
 ### Given-delay window acceptance
 
 | ID | Criteria | Verification |

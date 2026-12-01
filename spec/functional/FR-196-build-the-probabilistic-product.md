@@ -1346,6 +1346,18 @@ reachable states from another construction. The checker independently
 reconstructs it under
 [FR-921](FR-921-check-a-timed-product-certificate-without-the-engine.md).
 
+### Observed reset-position keys
+
+For FR-204's observed reset-position reduction, the producer SHALL retain the
+same R/B/D/L stages and complete nonclock state, actual operations and laws.
+Only clock ages outside the canonical FSpec FR-725 least retained-field closure
+are omitted from region/corner entries; every possible live retained slot stays.
+The objective SHALL identify `observed-reset-position/v1`. Literal
+`reset-position/v1` continues to require every next live source clock to reset
+and encodes its original full source clock set. A quotient's omitted ages are
+reconstructible from the preserved timed source history, whose initial ages
+are all zero; no extra operation or predicate position is introduced.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -1375,6 +1387,7 @@ reconstructs it under
 | FR-196-AC-23 | The two-phase cycle of FR-204-AC-41 expands every operation as R/B/D/R; only R reads P, R/B carries the total elapsed numerator/denominator, and singleton draws still have a D key. Its exact extrema remain 1/2 and 3/4 when legal free waits are subdivided without adding an operation. | Test |
 | FR-196-AC-24 | A draw with two feasible complete post states creates both D-to-R choices; omitting an unselected post state changes the rebuilt key/edge coverage and is rejected by FR-921. A true-P flow-to-lock has payoff 0 while a true-P terminal idle root has payoff 1. | Test |
 | FR-196-AC-25 | Keys that differ in source root, complete scheduled identity, interval endpoint approach or current draw remain distinct; a D with no current draw, a B with a pending draw, or a supplied L that the dense lock classifier cannot reach is rejected as malformed. | Test |
+| FR-196-AC-26 | The observed reset-position two-phase product retains every actual operation, current draw and post choice while its R/B/D/L region keys contain exactly the canonical retained x field and no unread y or unrelated fully reset z. Its existing shared region/corner encoder and original source identity are preserved. | Test |
 
 ## Dependencies
 
