@@ -21,6 +21,8 @@ mod digitisation;
 mod example_units;
 mod external_oracle_rows;
 mod external_oracle_timed;
+#[expect(dead_code, reason = "QSL-3535 uses the hybrid plan fixture helpers")]
+mod hybrid_requests;
 mod hyper_world;
 mod lasso_replay;
 mod lasso_support;
