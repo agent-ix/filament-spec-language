@@ -918,22 +918,6 @@ pub enum OnEachOutcome {
 /// `claims` that are not the subject's own, a claim whose activation is not
 /// `on each`, a population that has no universe or does not expand, or the
 /// supplied cancellation.
-pub fn on_each_has_instance(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    cancel: &Cancel,
-) -> Result<OnEachInstances, ProbabilityDocumentError> {
-    let claim = each_claim(system, claims, item, cancel)?;
-    Ok(match super::super::instancing_outcome(system, claim)? {
-        Some(super::super::ExactProbabilityCertificateCheck::NoInitialState) => {
-            OnEachInstances::NoInitialState
-        }
-        Some(_) => OnEachInstances::NoInstance,
-        None => OnEachInstances::Some,
-    })
-}
-
 /// What an `on each` claim's instances are (FR-125 "Instancing").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OnEachInstances {
@@ -951,7 +935,7 @@ pub enum OnEachInstances {
 /// # Errors
 /// An unsupported claim form or subject, a refused expansion or predicate,
 /// the configured limits or the supplied cancellation.
-pub fn on_each_outcome(
+pub(in crate::probability_certificate) fn on_each_outcome(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
@@ -964,7 +948,7 @@ pub fn on_each_outcome(
 
 /// [`on_each_outcome`] using the item's shared work allowance.
 #[implements("FR-203-AC-29", "FR-875-AC-9", "FR-875-AC-10")]
-pub fn on_each_outcome_with_work_scope(
+pub(in crate::probability_certificate) fn on_each_outcome_with_work_scope(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
@@ -1422,7 +1406,7 @@ pub fn replay_on_each_witness_with_work_scope(
 /// producer's product graph.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-203-AC-33", "FR-875-AC-9", "FR-875-AC-10")]
-pub fn replay_on_each_undefined_witness_with_work_scope(
+pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_work_scope(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,

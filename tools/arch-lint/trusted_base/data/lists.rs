@@ -29,6 +29,7 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay::limits::CallerLimits::from_operands",
     "fsl_replay::model_check::limits::DEFAULT_MAX_AUTOMATON_STATES",
     "fsl_replay::model_check::limits::meter_bound",
+    "fsl_replay::model_check::limits::ExactProbLimits::default",
     "fsl_replay::request::ByteProvision::admit",
     "fsl_replay::request::package::ReplayPackage::read",
     "fsl_replay::request::ReplayRequest::decode",
@@ -41,6 +42,7 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay::spine::lifecycle::parse",
     "fsl_replay::spine::lifecycle::parse_with_context",
     "fsl_replay::spine::lifecycle::select",
+    "fsl_replay::spine::lifecycle::check_with_execution_points_and_source_inputs",
 ];
 pub(super) const B12: &[&str] = &[
     "fsl_replay::model_check::counterexample::UndefinedEvaluation::of_contract",
@@ -53,6 +55,7 @@ pub(super) const B12: &[&str] = &[
     "fsl_replay::probability_certificate::document::ProbabilityDocumentError",
     "fsl_replay::probability_certificate::document::ProbabilityDocumentPathSegment",
     "fsl_replay::probability_certificate::document::ProbabilityDocumentWireLocus",
+    "fsl_replay::outcome::counterexample::ProbabilisticValueSchema::new",
     "fsl_replay::probability_certificate::document::value_bounds::ValueBoundsMeasureCertificate",
     "fsl_replay::probability_certificate::document::value_bounds::ValueBoundsPolicyHint",
     "fsl_replay::probability_certificate::document::value_bounds::ValueBoundsProbabilityCertificate",
@@ -101,6 +104,14 @@ pub(super) const SUBJECT_ROUTES: &[&str] = &[
 ];
 
 pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
+    (
+        "fsl_replay::probability_certificate::subject::ProbabilityCheckSubject::on_each_outcome",
+        &["R-14", "R-21"],
+    ),
+    (
+        "fsl_replay::probability_certificate::subject::ProbabilityCheckSubject::on_each_outcome_with_work_scope",
+        &["R-14", "R-21"],
+    ),
     (
         "fsl_replay::probability_certificate_wire::check_probability_certificate",
         EN5,
@@ -291,6 +302,8 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
 
 pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::outcome::read_outcome_document", "C-1"),
+    ("fsl_replay::outcome::counterexample::probabilistic_undefined_wire", "C-1"),
+    ("fsl_replay::shared_wire::bound::ProbabilisticBound::read", "C-1"),
     ("fsl_replay::probability_certificate::ProbabilityProductKey::from_canonical_bytes", "C-1"),
     ("fsl_replay::probability_certificate::document::read_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::value_bounds::read_value_bounds_probability_certificate", "C-1"),

@@ -37,7 +37,10 @@ fn request(guard: &str, target: &str, name: &str) -> Value {
         .probabilistic_model()
         .claim("E")
         .expect("the on-each claim");
-    let item = fsl_replay::probabilistic_claim_identity(claim).expect("claim identity");
+    let item = fsl_package::ObligationIdentity::from_claim_occurrence(
+        claim.occurrence().expect("claim occurrence"),
+    )
+    .expect("claim identity");
     let snapshot: Value = serde_json::from_slice(SNAPSHOT).expect("snapshot");
     let limits = SpineLimits::default();
     let document = DocumentRef {
