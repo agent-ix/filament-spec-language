@@ -5862,7 +5862,10 @@ mod time_window_exact {
             (W1, "<= 0.25", ">= 0.25", refuted(ratio(0, 1))),
             (W1, "<= 0.25", "<= 0.8", proved(ratio(3, 4))),
             (STEPS_12, ">= 0.5", ">= 0.5", refuted(ratio(0, 1))),
-            (STEPS_12, ">= 0.5", "<= 0.5", refuted(ratio(1, 1))),
+            // A refuted event reads `1 - m`, `m` the replayed mass of the violating
+            // paths: the scheduler that makes `reply` land in time gives them
+            // mass 1, so the event probability is 1 and the helper reads 0.
+            (STEPS_12, ">= 0.5", "<= 0.5", refuted(ratio(0, 1))),
         ];
         for (claim, from, to, expected) in rows {
             let claim = if claim.ends_with(from) {
@@ -5878,7 +5881,7 @@ mod time_window_exact {
         }
     }
 
-    /// FR-204-AC-37: under a workload with a free delay, and on the region
+    /// FR-204-AC-37: on the region
     /// route under a workload and under every scheduler, the window claim
     /// stops typed, with no value (pending QSL-3683).
     #[trace("TC-709", "FR-204-AC-37")]
@@ -5895,9 +5898,12 @@ mod time_window_exact {
             pending,
             "region route under every scheduler"
         );
+        // Free delays under a workload are decided (FR-204-AC-43): the
+        // scheduler delays `send` within the window, so the fraction is 3/4,
+        // above 0.25.
         assert_eq!(
             exact_settled(&send_under(None, "", "Even", W1)),
-            pending,
+            ("refuted".to_owned(), Some(ratio(3, 4))),
             "free delays"
         );
         assert_eq!(

@@ -3930,6 +3930,7 @@ fn enumerate_digital_deadline(
                 storage,
                 &mut reached,
                 &mut pending,
+                true,
             )? {
                 edges = edges.saturating_add(1);
                 named.push(Named::Time(time));
@@ -6966,6 +6967,11 @@ fn digital_workload_choices(
             storage,
             reached,
             pending,
+            // A window measure under a workload: an enabled free identity fires at
+            // a finite delay the scheduler picks, so the run never idles forever
+            // with it enabled (QSL-3683 F2, FR-204-AC-43; the producer drops the
+            // same move).
+            free_now.is_empty() || !matches!(run.watch, Watch::Window(_)),
         )?;
         let (time_actions, time_choices): (Vec<_>, Vec<_>) = time_choices.into_iter().unzip();
         choices.extend(time_choices);
@@ -7249,6 +7255,7 @@ fn digital_time_choices(
     storage: &mut u64,
     reached: &mut BTreeMap<ProbabilityProductKey, RegionState>,
     pending: &mut VecDeque<ProbabilityProductKey>,
+    idle: bool,
 ) -> Result<Vec<(crate::ProductAction, Vec<ProbabilityEdge>)>, ProbabilityDocumentError> {
     let mut choices = Vec::new();
     if let Some((delayed_key, delayed)) = next_digital_delay(
@@ -7275,7 +7282,7 @@ fn digital_time_choices(
     let urgent = timed
         .is_urgent(current.timed.discrete())
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
-    if invariants.is_empty() && !urgent {
+    if idle && invariants.is_empty() && !urgent {
         if let Some((target, idle)) = digital_idle_delay(
             system, timed, watch, binding, current, caps, key_scale, deadline, cancel,
         )? {
