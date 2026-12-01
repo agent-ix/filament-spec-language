@@ -978,13 +978,19 @@ impl Spelling for TaskProductTransition {
 
 impl Spelling for ProtocolTransition {
     fn transition(&self) -> Result<Json, CounterexampleWireError> {
-        transition_json(self).ok_or(CounterexampleWireError::Unspelled("protocol transition"))
+        let unspelled = || CounterexampleWireError::Unspelled("protocol transition");
+        let mut written = transition_json(self).ok_or_else(unspelled)?;
+        write_reference_identities(&mut written, "").map_err(|_| unspelled())?;
+        Ok(written)
     }
 
     fn send_record(&self) -> Result<Option<Json>, CounterexampleWireError> {
         ProtocolTransition::send_record(self)
             .map(|record| {
-                send_record_json(record).ok_or(CounterexampleWireError::Unspelled("send record"))
+                let unspelled = || CounterexampleWireError::Unspelled("send record");
+                let mut written = send_record_json(record).ok_or_else(unspelled)?;
+                write_reference_identities(&mut written, "").map_err(|_| unspelled())?;
+                Ok(written)
             })
             .transpose()
     }
@@ -3056,10 +3062,15 @@ mod tests {
                 crate::fixture_effective(2),
                 filament_exact::ObjectId::new("n").expect("a key"),
             ),
-            arguments: Vec::new(),
+            arguments: vec![Value::Reference(filament_exact::ObjectReference::new(
+                crate::fixture_universe(1),
+                crate::fixture_effective(2),
+                filament_exact::ObjectId::new("o").expect("a key"),
+            ))],
         };
         let wire = serde_json::to_value(
-            scheduled_transition(&scheduled, &|_| None).expect("no argument to encode"),
+            scheduled_transition(&scheduled, &fsl_eval::simulation::model::value_json)
+                .expect("the argument encodes"),
         )
         .expect("JSON");
         assert_eq!(wire["receiver"]["type"], "reference", "{wire}");
@@ -3071,6 +3082,8 @@ mod tests {
         ))
         .expect("spelled");
         assert_eq!(wire["receiver"], typed, "{wire}");
+        // The argument is respelled once: `o` is 0x6f, not the hex of "6f".
+        assert_eq!(wire["arguments"][0]["identity"], "6f", "{wire}");
     }
 
     fn counterexample(steps: usize, kind: CounterexampleKind) -> TemporalCounterexample {
