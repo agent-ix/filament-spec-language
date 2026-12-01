@@ -5924,12 +5924,10 @@ mod proof_value_tests {
         CertificateLocus, CertificateRejection, CertificateRule, IncompleteCause,
         InconclusiveCause, ModelCheckLimit, ZoneCertificateVerdict,
     };
+    use ix_trace_rs::trace;
 
     fn proof(verdict: ProofVerdict) -> TaskProof {
-        TaskProof {
-            verdict,
-            certificate: None,
-        }
+        TaskProof::without_certificate(verdict)
     }
 
     /// The concrete search's outcome: closed (`RegionClosureRequired`), or
@@ -5957,6 +5955,7 @@ mod proof_value_tests {
 
     /// FR-418: `proved` only for an accepted certificate, whatever the
     /// concrete search did.
+    #[trace("FR-235-AC-1")]
     #[test]
     fn an_accepted_certificate_settles_proved() {
         for closed in [true, false] {
@@ -5972,6 +5971,7 @@ mod proof_value_tests {
 
     /// A rejected certificate settles `inconclusive` with the checker's rule
     /// and locus; the checker's own stop settles `incomplete` with its cause.
+    #[trace("FR-235-AC-1")]
     #[test]
     fn a_rejection_and_a_checker_stop_settle_with_the_checkers_cause() {
         let at = CertificateLocus::ZoneNode { node: 3 };
@@ -6007,6 +6007,7 @@ mod proof_value_tests {
     /// The symbolic pass's own stop (a work limit or a cancel) and its fault
     /// settle only once the concrete search has closed; before that the
     /// concrete search's own result stands.
+    #[trace("FR-235-AC-1")]
     #[test]
     fn a_pass_stop_or_fault_settles_only_when_the_search_closed() {
         let cancelled = IncompleteCause::Cancelled {
@@ -6034,6 +6035,7 @@ mod proof_value_tests {
 
     /// A set no certificate covers leaves the concrete search's result (the
     /// closed gate settles `certificate-unchecked` elsewhere).
+    #[trace("FR-235-AC-1")]
     #[test]
     fn an_uncertified_set_leaves_the_concrete_result() {
         for closed in [true, false] {
