@@ -473,7 +473,7 @@ fn dispatch_table_candidate_and_each_callable_consumer_fault_at_its_own_site() {
             graph,
             ObjectEnvironment::default(),
             [ChargePoint::DispatchSelect],
-            dispatch_tables,
+            dispatch_tables.as_slice(),
             {
                 m.push_value(Value::Reference(reference()), false);
                 m.apply(node.root())
