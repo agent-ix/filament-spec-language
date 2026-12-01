@@ -1849,8 +1849,6 @@ mod deep_tests {
             assert_eq!(onset, zero());
             assert_eq!(converter.into_atoms().len(), 1);
             assert_eq!(reach(&converted), zero());
-            // The semantic crate's formula drops recursively: leak it.
-            std::mem::forget(formula);
         });
     }
 }
