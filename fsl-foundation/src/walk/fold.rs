@@ -8,7 +8,9 @@
 //! implements [`Fold`] on a struct that holds the walk's state, and the
 //! adapter calls [`Fold::enter`] before a node's children, [`Fold::after_child`]
 //! after each child and [`Fold::exit`] after the last. Depth is not a limit
-//! anywhere; the heap stacks grow by one entry per open node.
+//! anywhere. The heap holds one frame per open node and one queued entry per
+//! child a node named (a child skipped by [`Flow::Skip`] stays queued until it
+//! is popped), so a node costs its width on top of its depth.
 //!
 //! One result stack serves the whole walk, so a node costs no allocation of
 //! its own. A parent can stop its remaining children from being entered
@@ -32,7 +34,7 @@
 //!         Ok(if self.0[node].is_empty() { Entered::Done(1) } else { Entered::Open(()) })
 //!     }
 //!
-//!     fn exit(&mut self, (): (), kids: &[usize]) -> Result<usize, Self::Err> {
+//!     fn exit(&mut self, (): (), kids: &mut [usize]) -> Result<usize, Self::Err> {
 //!         Ok(1 + kids.iter().copied().max().unwrap_or(0))
 //!     }
 //! }
@@ -149,20 +151,24 @@ pub trait Fold {
     }
 
     /// Post-order work. `kids` holds the values of this node's finished
-    /// children in order; a child skipped by [`Flow::Skip`] has none.
+    /// children in order; a child skipped by [`Flow::Skip`] has none. The
+    /// adapter truncates `kids` right after this call, so `exit` may move the
+    /// values out (for example with `core::mem::take`) instead of cloning.
     ///
     /// # Errors
     ///
     /// An error ends the walk at once; no later callback runs.
-    fn exit(&mut self, frame: Self::Frame, kids: &[Self::Out]) -> Result<Self::Out, Self::Err>;
+    fn exit(&mut self, frame: Self::Frame, kids: &mut [Self::Out]) -> Result<Self::Out, Self::Err>;
 }
 
 /// Run `site` over the tree below `root` and return the root's value, or the
 /// first error a callback returned.
 ///
-/// Native stack use is constant: the walk keeps one open-frame entry per
-/// entered node not yet exited and one result per finished child not yet
-/// consumed, on the heap.
+/// Native stack use is constant. The heap holds one open-frame entry per
+/// entered node not yet exited, one result per finished child not yet
+/// consumed, and one queued entry per child a node named and the walk has
+/// not yet popped (a skipped child stays queued until popped), so a wide
+/// node costs its width.
 ///
 /// # Errors
 ///
@@ -273,7 +279,10 @@ impl<F: Fold> Walk for Adapter<'_, F> {
                 })
             }
             Ok(Entered::Done(out)) => {
-                debug_assert_eq!(kids.pushed, 0, "a leaf names no children");
+                assert_eq!(
+                    kids.pushed, 0,
+                    "Fold::enter returned Entered::Done after naming children; a leaf names none"
+                );
                 self.results.push(out);
                 ControlFlow::Continue(Marker {
                     kind: Kind::Leaf,
@@ -292,7 +301,7 @@ impl<F: Fold> Walk for Adapter<'_, F> {
                     .frames
                     .pop()
                     .expect("an exited node is the top open frame");
-                let out = match self.site.exit(open.frame, &self.results[open.base..]) {
+                let out = match self.site.exit(open.frame, &mut self.results[open.base..]) {
                     Ok(out) => out,
                     Err(err) => return ControlFlow::Break(err),
                 };
@@ -413,7 +422,7 @@ mod tests {
             Ok(if decided { Flow::Skip } else { Flow::Continue })
         }
 
-        fn exit(&mut self, kind: Kind, kids: &[bool]) -> Result<bool, usize> {
+        fn exit(&mut self, kind: Kind, kids: &mut [bool]) -> Result<bool, usize> {
             self.exits.push((kind, kids.len()));
             Ok(match kind {
                 Kind::Not => !kids[0],
@@ -601,6 +610,88 @@ mod tests {
         });
     }
 
+    /// A value that cannot be cloned: moving it out of `kids` is the only way
+    /// to pass it up.
+    struct Owned(Vec<usize>);
+
+    /// Builds one `Owned` per leaf and passes the same allocation up the whole
+    /// chain by taking it out of `kids`.
+    struct Moving {
+        leaf_ptr: Option<*const usize>,
+    }
+
+    impl Fold for Moving {
+        type Node = usize;
+        type Frame = ();
+        type Out = Owned;
+        type Err = core::convert::Infallible;
+
+        fn enter(
+            &mut self,
+            at: usize,
+            kids: &mut Kids<'_, '_, usize>,
+        ) -> Result<Entered<(), Owned>, Self::Err> {
+            if at == 0 {
+                let mut owned = Vec::with_capacity(DEPTH + 1);
+                owned.push(0);
+                self.leaf_ptr = Some(owned.as_ptr());
+                return Ok(Entered::Done(Owned(owned)));
+            }
+            kids.push(at - 1);
+            Ok(Entered::Open(()))
+        }
+
+        fn exit(&mut self, (): (), kids: &mut [Owned]) -> Result<Owned, Self::Err> {
+            let mut owned = core::mem::take(&mut kids[0].0);
+            owned.push(owned.len());
+            Ok(Owned(owned))
+        }
+    }
+
+    /// `exit` may move child values out of `kids`: a 100,000-deep chain of a
+    /// non-`Clone` value passes one allocation up every level (no per-level
+    /// copy), on a 512 KiB stack.
+    #[test]
+    fn exit_can_move_values_out_of_kids_on_a_deep_chain() {
+        on_small_stack(|| {
+            let mut site = Moving { leaf_ptr: None };
+            let Ok(Owned(out)) = fold(&mut site, DEPTH);
+            assert_eq!(out.len(), DEPTH + 1);
+            assert_eq!(out.last(), Some(&DEPTH));
+            assert_eq!(Some(out.as_ptr()), site.leaf_ptr);
+        });
+    }
+
+    /// A leaf that names children breaks the contract; the adapter refuses in
+    /// every build profile.
+    #[test]
+    #[should_panic(expected = "a leaf names none")]
+    fn a_leaf_that_names_children_panics() {
+        struct Bad;
+
+        impl Fold for Bad {
+            type Node = u8;
+            type Frame = ();
+            type Out = ();
+            type Err = core::convert::Infallible;
+
+            fn enter(
+                &mut self,
+                _: u8,
+                kids: &mut Kids<'_, '_, u8>,
+            ) -> Result<Entered<(), ()>, Self::Err> {
+                kids.push(1);
+                Ok(Entered::Done(()))
+            }
+
+            fn exit(&mut self, (): (), _: &mut [()]) -> Result<(), Self::Err> {
+                Ok(())
+            }
+        }
+
+        let _ = fold(&mut Bad, 0);
+    }
+
     /// Which callback fails, for [`Failing`].
     #[derive(Clone, Copy, PartialEq)]
     enum Fail {
@@ -648,7 +739,7 @@ mod tests {
             Ok(Flow::Continue)
         }
 
-        fn exit(&mut self, (): (), _kids: &[()]) -> Result<(), &'static str> {
+        fn exit(&mut self, (): (), _kids: &mut [()]) -> Result<(), &'static str> {
             self.events.push("exit");
             if self.fail == Fail::Exit {
                 return Err("exit");
@@ -749,7 +840,7 @@ mod tests {
             fn exit(
                 &mut self,
                 (at, positive): (usize, bool),
-                kids: &[usize],
+                kids: &mut [usize],
             ) -> Result<usize, Self::Err> {
                 Ok(self.add(at, positive, kids))
             }
