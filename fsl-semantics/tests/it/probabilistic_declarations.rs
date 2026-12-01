@@ -4683,7 +4683,8 @@ fn enum_literals_rebuild_against_their_package_under_a_shared_alias() {
     let unit = |package: &str| {
         format!(
             "profile v = \"filament.model.complete/v1\";\n\
-             model Service = {package:?};\n{OUTCOME}"
+             model Service = {package:?};\n{}",
+            OUTCOME.replace("random Server::", "random Service::Server::")
         )
     };
     let first = unit(P);
