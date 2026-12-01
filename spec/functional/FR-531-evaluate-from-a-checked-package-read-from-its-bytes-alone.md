@@ -370,19 +370,19 @@ layout SHALL be reported as an actual byte request. Denial or
 cancellation SHALL return no partial emission. The existing output-byte
 ceiling and later I2 reader allowances retain their separate scopes.
 
-The nominated IR/model cohort exposes the consumed work of a successfully
-constructed consuming-use cursor, but a failed cursor setup does not expose
-its paid prefix. At that precise boundary FSL SHALL return typed
-setup-accounting-unavailable with the original typed IR setup cause and
-tracking reference QSL-3930. It SHALL NOT infer the prefix from the attempted
-charge, reproduce the provider's private tariff, create a replacement
-allowance, or continue projecting the failed root. This narrow current-cohort
-boundary does not refuse unrelated items or successfully constructed cursors.
-For a constructed cursor FSL SHALL drain it exclusively under the original
-remaining allowance, debit its reported consumed work once before further
-projection, and retain the exact failed-advance charge and original native
-ledger denial. The provider upgrade belongs to the later dependency cohort;
-no current pin move is implied by this boundary.
+The nominated IR/model cohort does not expose the paid prefix of a failed
+consuming-use cursor setup. FSL SHALL NOT enter that unavailable bounded
+reconstruction operation: its narrow boundary is typed
+setup-accounting-unavailable with tracking reference QSL-3930, before any
+provider setup work occurs. There is no provider failure to manufacture at
+that boundary. FSL SHALL NOT infer a prefix, reproduce a private tariff,
+reset an allowance, or leave uncertain work reusable by a later item.
+Static attribution remains supported by selecting the exact typed rows of
+the immutable, already admitted checked-term sidecar under the original
+native allowance; it does not repeat semantic admission or rebuild a root
+walk. A whole exact-root row range SHALL be borrowed once for a multi-visit
+projection. The provider upgrade belongs to the later dependency cohort;
+no current pin move or package-wide gate is implied by this boundary.
 
 A cached complete emission may reuse its already retained metadata without
 inventing another traversal or allocation charge. Each returned artifact still
@@ -412,13 +412,18 @@ canonical node vector and indices. Source paths are encoded independently
 of wire visits in the provider's relative form; no expanded full-path table
 or new node identity recipe is introduced.
 
-The package consumer SHALL read an exact root through Contract IR's bounded
-use-location cursor and pair each visit with its captured occurrence,
-region and path. Native work and storage remain within the invocation's
-existing finite admission allowance. Exhaustion preserves the owner's typed
-cause and first unpaid locus, and exposes no partial successful projection.
-Missing or inconsistent rows retain strict admission's refusal; neither a
-coarser declaration locus nor candidate matching supplies missing facts.
+The package consumer SHALL select each exact root/visit from Contract IR's
+admitted checked-term sidecar and pair it with its captured occurrence,
+region and relative path. The sealed package's strict admission already
+owns coverage and association validation; attribution SHALL NOT repeat a
+semantic graph walk or select a candidate by text, containment or rank.
+Native work and storage remain within the invocation's existing finite
+admission allowance. Each visited row, identity/source copy and path-link
+operation is admitted before inspection, allocation or mutation. Missing
+or inconsistent rows retain their typed refusal and expose no partial
+successful projection; neither a coarser declaration locus nor candidate
+matching supplies missing facts. An operation that specifically needs the
+unavailable bounded cursor reconstruction uses the QSL-3930 boundary above.
 
 ### What the bytes do not carry
 
@@ -1364,7 +1369,7 @@ outcome map. Each carries a "Consumer entry" section that points here.
 | FR-531-AC-66 | A consuming use whose admitted source-map entry has multiple regions retains its explicitly selected original region, even when it is not the first listed region or its captured occurrence ordinal descends. Changing only a captured semantic source path changes the relative path rows and typed cursor result without changing graph identity or region. Removing a required row, changing its root/slot to a foreign use or selecting a region outside its source-map entry refuses at the provider's exact row locus before evaluation. | Test (TC-1331) |
 | FR-531-AC-67 | Deep and shared-use producer fixtures emit and read under finite caller limits without retaining every expanded full path. The measured complete native allowance succeeds; one-short work or storage admission preserves its typed first unpaid charge and yields no partial projection. A denied use-location cursor fuses, drops safely and restarts only under a fresh caller allowance. Existing function-body repeated-region/path and strict missing-row controls retain their original results. | Test (TC-1331) |
 | FR-531-AC-68 | For a fresh checked owner with multiple consuming roots and nested/shared formula and expression edges, the measured complete producer work and storage allowances each succeed exactly and one unit short returns the typed first unpaid producer locus, configured bound, attempted count and corresponding emit.use_location setting, with no emission. Roots that fit separately still deny when their combined spend exceeds the one operation allowance; explicit zero and original pre/during-operation cancellation are preserved. Native ID/text copies and path scratch/delta storage are admitted before allocation. Source cursor allocation failure and checked-size overflow retain distinct resource causes. Emission output bytes and later I2 limits remain independent. Public limits/configuration and the compatibility constructor expose the same finite published defaults; changing only one setting changes only its own allowance. | Test, Inspection |
-| FR-531-AC-69 | A successful exact-root cursor drains exclusively and charges its reported consumed work once on the original native ledger before source/key/path projection. A failed setup under the nominated IR cohort returns setup-accounting-unavailable with the unchanged typed IR cause and QSL-3930, without inventing a paid prefix or projecting a partial root. A later advance denial retains the reported paid prefix, first unpaid IR locus and corresponding original native denial; unrelated successful roots keep their ordinary result. | Test, Inspection |
+| FR-531-AC-69 | Exact root/visit attribution consumes the already admitted typed rows under the original native ledger and one borrowed root range serves multiple visits. Repeating a missing-row query remains fully accounted and a one-short allowance returns the original native denial before further inspection. The unavailable bounded cursor reconstruction returns typed setup-accounting-unavailable with QSL-3930 before provider entry; repeated failures perform no hidden provider work and cannot reuse uncertain spend. Unrelated supported rows and the source-graph callback keep their ordinary results. | Test, Inspection |
 
 ## Dependencies
 
