@@ -468,6 +468,163 @@ impl<'a> ModelSystem<'a> {
     }
 }
 
+/// One link of a relationship member, as the strict reader reads it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReadLink {
+    /// The FR-181 `reference` of the link's source.
+    pub source: Json,
+    /// The FR-181 `reference` of the link's target.
+    pub target: Json,
+    /// The source's position, for an end the relationship declares ordered.
+    pub source_position: Option<u64>,
+    /// The target's position, for an end the relationship declares ordered.
+    pub target_position: Option<u64>,
+}
+
+/// A state record read under the rules of FSpec FR-485-AC-19: what the strict
+/// reader gives and [`ModelSystem::contract_state_of_record`] decodes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReadStateRecord {
+    /// The context object's fields: every entry before the members.
+    pub first_part: Vec<Json>,
+    /// The references of each population's objects with their records, in
+    /// population declaration order.
+    pub populations: Vec<Vec<(Json, Json)>>,
+    /// The links of each relationship, in ascending declaration key.
+    pub links: Vec<Vec<ReadLink>>,
+}
+
+fn malformed() -> super::ModelRestoreError {
+    super::ModelRestoreError::Malformed("contract state record")
+}
+
+impl<'a> ModelSystem<'a> {
+    /// The object an FR-181 `reference` of a state record names, its identity
+    /// read back from the hexadecimal FR-181-AC-21 spells it in.
+    pub fn contract_reference_of(&self, reference: &Json) -> Option<ObjectReference> {
+        let mut reference = reference.clone();
+        unspell_references(&mut reference).ok()?;
+        let text = String::from_utf8(canonical_text(&reference).ok()?).ok()?;
+        encode::parse_reference(&text)
+    }
+
+    /// FSpec FR-485 "Replay": the model state the members of `read` hold,
+    /// for an execution whose context is the type `context`. Each population
+    /// holds exactly the objects of its map, each with the fields of its
+    /// record, and each relationship exactly the links of its extent, listed
+    /// complete. The context object's fields are not read here: they are the
+    /// record of one entry of a population map.
+    ///
+    /// # Errors
+    ///
+    /// [`super::ModelRestoreError`] when `read` does not have the members of
+    /// the context model, a reference names no object type of the model or
+    /// a key outside its population's universe, a field value is not a value
+    /// of its declared type, or the state does not admit.
+    #[implements("FSpec-FR-485-AC-18")]
+    pub fn contract_state_of_record(
+        &self,
+        read: &ReadStateRecord,
+        context: &DeclarationKey,
+    ) -> Result<ModelState, super::ModelRestoreError> {
+        use filament_semantic_value::relationship_extent::{
+            RelationshipExtent, RelationshipInstance, RelationshipPositions,
+        };
+        use std::collections::BTreeMap;
+        use std::sync::Arc;
+        let members = self
+            .model
+            .members_declaring(context)
+            .ok_or_else(malformed)?;
+        if read.populations.len() != members.populations.len()
+            || read.links.len() != members.relationships.len()
+        {
+            return Err(malformed());
+        }
+        let mut populations = BTreeMap::new();
+        for (population, entries) in members.populations.iter().zip(&read.populations) {
+            let universe = self.universes.get(&population.key);
+            let mut objects = BTreeMap::new();
+            for (key, record) in entries {
+                let reference = self.contract_reference_of(key).ok_or_else(malformed)?;
+                let object_type = self
+                    .model
+                    .type_key(reference.object_type().clone())
+                    .ok_or_else(malformed)?
+                    .clone();
+                let identity = reference.object().as_str();
+                if self.model.object_reference(&object_type, identity).ok() != Some(reference.clone())
+                    || self.model.is_abstract(&object_type)
+                    || universe.is_some_and(|keys| !keys.iter().any(|key| key == identity))
+                {
+                    return Err(malformed());
+                }
+                let declared = self.fields.get(&object_type).ok_or_else(malformed)?;
+                let rows = record
+                    .get("fields")
+                    .and_then(Json::as_array)
+                    .filter(|rows| rows.len() == declared.len())
+                    .ok_or_else(malformed)?;
+                let mut fields = BTreeMap::new();
+                for (row, field) in rows.iter().zip(declared) {
+                    if row.get("name").and_then(Json::as_str) != Some(field.name.as_str()) {
+                        return Err(malformed());
+                    }
+                    let value = row.get("value").ok_or_else(malformed)?;
+                    if value.is_null() && field.optional {
+                        continue;
+                    }
+                    let mut value = value.clone();
+                    unspell_references(&mut value).map_err(|_| malformed())?;
+                    fields.insert(
+                        field.key.clone(),
+                        self.restore_typed_value(&value, &field.value_type)?,
+                    );
+                }
+                let held = Arc::new(StateObject {
+                    type_identity: object_type,
+                    fields,
+                });
+                if objects.insert(Arc::<str>::from(identity), held).is_some() {
+                    return Err(malformed());
+                }
+            }
+            populations.insert(population.key.clone(), Arc::new(objects));
+        }
+        let mut extents = Vec::with_capacity(members.relationships.len());
+        for (relationship, links) in members.relationships.iter().zip(&read.links) {
+            let mut instances = Vec::with_capacity(links.len());
+            for link in links {
+                instances.push(RelationshipInstance {
+                    source: self
+                        .contract_reference_of(&link.source)
+                        .ok_or_else(malformed)?,
+                    target: self
+                        .contract_reference_of(&link.target)
+                        .ok_or_else(malformed)?,
+                    positions: RelationshipPositions {
+                        source: link.source_position,
+                        target: link.target_position,
+                    },
+                });
+            }
+            extents.push(RelationshipExtent {
+                relationship: relationship.clone(),
+                complete: true,
+                instances,
+            });
+        }
+        let state = ModelState {
+            populations,
+            extents,
+        };
+        self.model
+            .observation(&state, super::state_document())
+            .map_err(|_| malformed())?;
+        Ok(state)
+    }
+}
+
 /// FSpec FR-181-AC-21: respell every `reference` of `value` with its identity
 /// as the lowercase hexadecimal of the identity's UTF-8 bytes, then put each
 /// `map` entry and `set` element back in RFC 8785 byte order of the new
@@ -478,6 +635,45 @@ impl<'a> ModelSystem<'a> {
 /// [`ContractStateError::Unspelled`] when a respelled member has no canonical
 /// form.
 pub fn respell_references(value: &mut Json) -> Result<(), ContractStateError> {
+    rewrite_references(value, &|identity| {
+        Some(identity.bytes().map(|byte| format!("{byte:02x}")).collect())
+    })
+}
+
+/// The inverse of [`respell_references`]: every `reference` identity of
+/// `value` read back from the lowercase hexadecimal of its UTF-8 bytes.
+///
+/// # Errors
+///
+/// [`ContractStateError::Unspelled`] when an identity is not the lowercase
+/// hexadecimal of a UTF-8 text.
+fn unspell_references(value: &mut Json) -> Result<(), ContractStateError> {
+    rewrite_references(value, &|spelled| {
+        let (pairs, rest) = spelled.as_bytes().as_chunks::<2>();
+        if !rest.is_empty() {
+            return None;
+        }
+        let bytes = pairs
+            .iter()
+            .map(|pair| {
+                let digit = |byte: u8| match byte {
+                    b'0'..=b'9' => Some(byte - b'0'),
+                    b'a'..=b'f' => Some(byte - b'a' + 10),
+                    _ => None,
+                };
+                Some(digit(pair[0])? * 16 + digit(pair[1])?)
+            })
+            .collect::<Option<Vec<u8>>>()?;
+        String::from_utf8(bytes).ok()
+    })
+}
+
+/// Rewrite every `reference` identity of `value` by `identity`, then put each
+/// `map` entry and `set` element back in RFC 8785 byte order.
+fn rewrite_references(
+    value: &mut Json,
+    identity: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), ContractStateError> {
     // The walk keeps its own work on a heap stack, so a value of any depth
     // costs heap and never thread stack (ADR-030). A container waits on the
     // task stack for its children, which are taken out of it.
@@ -516,9 +712,9 @@ pub fn respell_references(value: &mut Json) -> Result<(), ContractStateError> {
                 if let Json::Object(members) = &mut rebuilt {
                     match members.get("type").and_then(Json::as_str) {
                         Some("reference") => {
-                            if let Some(Json::String(identity)) = members.get_mut("identity") {
-                                *identity =
-                                    identity.bytes().map(|byte| format!("{byte:02x}")).collect();
+                            if let Some(Json::String(spelled)) = members.get_mut("identity") {
+                                *spelled =
+                                    identity(spelled).ok_or(ContractStateError::Unspelled)?;
                             }
                         }
                         Some("map") => sort_by_canonical(members.get_mut("entries"), "key")?,

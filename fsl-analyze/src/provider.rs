@@ -691,8 +691,9 @@ pub enum ProviderVerdict {
     /// cause `replay-refused`, one the replay does not reproduce
     /// `inconclusive` with cause `replay-parity`.
     RefutedContract {
-        /// The reported counterexample.
-        counterexample: Box<fsl_replay::contract_check::ContractCounterexample>,
+        /// The reported counterexample, as the FSpec FR-485 document the
+        /// provider wrote: FSL replays it from its state records.
+        counterexample: Box<fsl_replay::contract_check::ContractCounterexampleDocument>,
     },
     /// The provider refuted the claim, but its counterexample cannot be
     /// mapped to an assignment of the claim's parameters (FR-290
@@ -1784,7 +1785,7 @@ fn component_premises(
 /// bound one `replay-refused`, any other `replay-parity` (FR-968 "Verdicts").
 fn read_contract(
     request: crate::contract_check::ContractRequest<'_>,
-    received: &fsl_replay::contract_check::ContractCounterexample,
+    received: &fsl_replay::contract_check::ContractCounterexampleDocument,
 ) -> EngineReport {
     use crate::contract_check::ContractRefusal;
     use crate::contract_check::{read_received, ContractOutcome, ContractReport, ReceivedContract};

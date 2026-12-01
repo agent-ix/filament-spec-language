@@ -1201,19 +1201,24 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     }
 
     /// Read a received `contract-counterexample` document (FSpec FR-485
-    /// "Replay"): its state records are read under the strict rules of
-    /// FR-485-AC-19, and it reproduces when the violation the replay finds at
-    /// a state of the subject writes the very document received. A bound
-    /// document is not replayed.
-    ///
-    /// This reader does not yet evaluate the premises and the obligation on
-    /// the state the records hold (FR-485-AC-18, FR-485-AC-21); that replay is
-    /// tracked on QSL-3671, and no AC-18 or AC-21 claim is made here.
+    /// "Replay"), with no reachability prefix and from its state records: the
+    /// records are read under the strict rules of FR-485-AC-19, the state
+    /// the pre-state's members hold is decoded, and the claim is evaluated
+    /// there, at an initial state of the subject only for `initial-state` and
+    /// `simulation-initial`. The document reproduces when a violation the
+    /// evaluation finds on that state, with `self` bound to the receiver or
+    /// the violating object `context_object` names, writes the very document
+    /// received: the same operation, arguments, result, post-state and, for
+    /// `simulation-step`, the recorded `abstract_arguments` (FR-485-AC-21),
+    /// and the context object's record is the first part of each state. A
+    /// bound document is not replayed.
     ///
     /// # Errors
     ///
     /// An [`InternalFault`] when the evaluator breaks one of its invariants.
+    #[implements("FSpec-FR-485-AC-18")]
     #[implements("FSpec-FR-485-AC-19")]
+    #[implements("FSpec-FR-485-AC-21")]
     pub fn read_document(
         &self,
         document: &ContractCounterexampleDocument,
@@ -1228,96 +1233,121 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         let [recorded] = document.executions.as_slice() else {
             return Ok(ReadDocument::NotReproduced(None));
         };
-        let wanted = serde_json::to_value(document).map_err(|_| fault("a-document-serializes"))?;
-        let cases: Vec<ContractCase> = match document.obligation {
-            ContractObligation::InitialState | ContractObligation::SimulationInitial => {
-                self.initial_cases()
+        let Some(context) = self.document_context(document.obligation)? else {
+            return Ok(ReadDocument::NotReproduced(None));
+        };
+        let Some(shape) = self.concrete.contract_state_shape(&context) else {
+            return Err(fault("a-context-has-a-state-record-shape"));
+        };
+        let mut read = Vec::with_capacity(2);
+        for record in std::iter::once(&recorded.pre_state).chain(recorded.post_state.as_ref()) {
+            match state_read::read_state_record(record, &shape) {
+                Ok(state) => read.push(state),
+                Err(refusal) => return Ok(ReadDocument::NotReproduced(Some(refusal))),
             }
-            _ => {
-                let Ok(Some(declared)) = self.declared_cases() else {
+        }
+        let Ok(pre) = self.concrete.contract_state_of_record(&read[0], &context) else {
+            return Ok(ReadDocument::NotReproduced(None));
+        };
+        let case = match document.obligation {
+            ContractObligation::InitialState | ContractObligation::SimulationInitial => {
+                // A premise: the recorded state is an initial state of the
+                // subject, compared by the record the subject's state writes.
+                let receiver = match &recorded.context_object {
+                    Some(reference) => match self.concrete.contract_reference_of(reference) {
+                        Some(object) => Some(object),
+                        None => return Ok(ReadDocument::NotReproduced(None)),
+                    },
+                    None => None,
+                };
+                let initial = self.concrete.initial_states().iter().position(|initial| {
+                    self.state_record(initial.state(), &context, receiver.as_ref())
+                        .is_some_and(|record| record == recorded.pre_state)
+                });
+                let Some(index) = initial else {
                     return Ok(ReadDocument::NotReproduced(None));
                 };
-                let mut cases = Vec::new();
-                for state in declared {
-                    let Ok(state) = state else {
-                        return Ok(ReadDocument::NotReproduced(None));
-                    };
-                    cases.push(ContractCase::Declared(state));
-                }
-                cases
+                ContractCase::Initial(index, self.concrete.pre_state(pre, self.concrete.declared_anchor()))
             }
+            ContractObligation::Preservation
+            | ContractObligation::Definedness
+            | ContractObligation::SimulationStep => ContractCase::Declared(
+                self.concrete
+                    .pre_state(pre, self.concrete.declared_anchor()),
+            ),
         };
-        let mut refusal = None;
-        for case in &cases {
-            let evaluated = match self.violations(case) {
-                Ok(evaluated) => evaluated,
-                Err(Stop::Expansion(_)) => continue,
-                Err(Stop::Fault(fault)) => return Err(fault),
+        let wanted = serde_json::to_value(document).map_err(|_| fault("a-document-serializes"))?;
+        let evaluated = match self.violations(&case) {
+            Ok(evaluated) => evaluated,
+            Err(Stop::Expansion(_)) => return Ok(ReadDocument::NotReproduced(None)),
+            Err(Stop::Fault(fault)) => return Err(fault),
+        };
+        for found in evaluated.violations {
+            if found.obligation != document.obligation {
+                continue;
+            }
+            let Ok(written) = self.document(&found) else {
+                continue;
             };
-            for found in evaluated.violations {
-                if found.obligation != document.obligation {
-                    continue;
-                }
-                let Ok(written) = self.document(&found) else {
-                    continue;
-                };
-                // The strict reading judges the received records against the
-                // context they name, and only against that one: another
-                // violation's context says nothing about this document.
-                let read = match found.executions.as_slice() {
-                    [execution] if self.names_context(execution, recorded) => {
-                        self.read_states(execution, recorded)
-                    }
-                    _ => Ok(()),
-                };
-                if serde_json::to_value(&written).ok().as_ref() == Some(&wanted) {
-                    return Ok(match read {
-                        Ok(()) => ReadDocument::Reproduced(Box::new(ReproducedContractViolation {
-                            counterexample: found,
-                        })),
-                        Err(refusal) => ReadDocument::NotReproduced(Some(refusal)),
-                    });
-                }
-                if let (Err(error), None) = (read, refusal) {
-                    refusal = Some(error);
-                }
+            if serde_json::to_value(&written).ok().as_ref() == Some(&wanted) {
+                return Ok(ReadDocument::Reproduced(Box::new(
+                    ReproducedContractViolation {
+                        counterexample: found,
+                    },
+                )));
             }
         }
-        Ok(ReadDocument::NotReproduced(refusal))
+        Ok(ReadDocument::NotReproduced(None))
     }
 
-    /// Whether the received pre-state record is named by the context of
-    /// `found`: the record's name is the declaration-key text of its context.
-    fn names_context(
+    /// The context of the executions of this claim's counterexample of
+    /// `obligation` (FSpec FR-485 "The context"); `None` for an obligation
+    /// the claim's form never records.
+    fn document_context(
         &self,
-        found: &ContractExecution,
-        recorded: &ContractExecutionDocument,
-    ) -> bool {
-        self.concrete
-            .contract_state_shape(&found.context)
-            .is_some_and(|shape| {
-                recorded
-                    .pre_state
-                    .get("name")
-                    .and_then(serde_json::Value::as_str)
-                    == Some(shape.context.as_str())
-            })
-    }
-
-    /// The strict reading (FR-485-AC-19) of the state records `recorded`
-    /// carries, against the context of `found`.
-    fn read_states(
-        &self,
-        found: &ContractExecution,
-        recorded: &ContractExecutionDocument,
-    ) -> Result<(), state_read::StateRecordRefusal> {
-        let Some(shape) = self.concrete.contract_state_shape(&found.context) else {
-            return Err(state_read::StateRecordRefusal::Record);
+        obligation: ContractObligation,
+    ) -> Result<Option<DeclarationKey>, InternalFault> {
+        let stop = |stop: Stop| match stop {
+            Stop::Fault(fault) => fault,
+            Stop::Expansion(_) => fault("a-context-key-reads-no-budget"),
         };
-        for record in std::iter::once(&recorded.pre_state).chain(recorded.post_state.as_ref()) {
-            state_read::read_state_record(record, &shape)?;
-        }
-        Ok(())
+        Ok(match (&self.claim.target, obligation) {
+            (
+                Target::Invariant { context, .. },
+                ContractObligation::InitialState | ContractObligation::Preservation,
+            )
+            | (
+                Target::Precondition { context, .. } | Target::Postcondition { context, .. },
+                ContractObligation::Definedness,
+            ) => Some(self.context_key(context).map_err(stop)?),
+            (Target::Simulation { row: None }, ContractObligation::SimulationInitial) => {
+                self.concrete.simulation_initial_context()
+            }
+            (Target::Simulation { row: Some(source) }, ContractObligation::SimulationStep) => {
+                let operation = self
+                    .simulation
+                    .and_then(|simulation| simulation.operation(*source))
+                    .ok_or_else(|| fault("a-simulation-row-is-an-operation-row"))?;
+                Some(self.context_key(&operation.declaring).map_err(stop)?)
+            }
+            _ => None,
+        })
+    }
+
+    /// The FR-485 state record `state` writes for an execution of `context`
+    /// whose context object is `object`, as a document carries it.
+    fn state_record(
+        &self,
+        state: &ModelState,
+        context: &DeclarationKey,
+        object: Option<&ObjectReference>,
+    ) -> Option<serde_json::Value> {
+        let mut record = self
+            .concrete
+            .contract_state_record(state, context, object)
+            .ok()?;
+        fsl_eval::simulation::model::respell_references(&mut record).ok()?;
+        Some(record)
     }
 
     /// The index of the subject's initial state equal to `state`, by state
@@ -1527,29 +1557,46 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     /// `Ok(Some((Some(cause), object)))` undefined for it, `Ok(None)` true,
     /// `Err(())` decided nothing.
     fn goal(&self, state: &ModelSimState, name: &str) -> Result<GoalReading, Stop> {
+        Ok(self
+            .goals(state, name)?
+            .map(|failing| failing.into_iter().next()))
+    }
+
+    /// The invariant `name`'s reading at every object of its context at
+    /// `state`: each object it is false (`None`) or undefined for, in the
+    /// order the evaluator finds them; `Err(())` when it fails for none and
+    /// decided nothing at one.
+    fn goals(
+        &self,
+        state: &ModelSimState,
+        name: &str,
+    ) -> Result<Result<Vec<(Option<UndefinedCause>, ObjectReference)>, ()>, Stop> {
         let mut open = false;
+        let mut failing = Vec::new();
         for finding in self.concrete.invariant_findings_at(state)? {
             match finding {
                 ModelFinding::InvariantViolated {
                     clause,
                     self_object,
                     ..
-                } if clause == name => {
-                    return Ok(Ok(Some((None, self_object))));
-                }
+                } if clause == name => failing.push((None, self_object)),
                 ModelFinding::InvariantUndetermined {
                     clause,
                     self_object,
                     evaluation,
                     ..
                 } if clause == name => match undefined_of(&evaluation) {
-                    Some(cause) => return Ok(Ok(Some((Some(cause), self_object)))),
+                    Some(cause) => failing.push((Some(cause), self_object)),
                     None => open = true,
                 },
                 _ => {}
             }
         }
-        Ok(if open { Err(()) } else { Ok(None) })
+        Ok(if failing.is_empty() && open {
+            Err(())
+        } else {
+            Ok(failing)
+        })
     }
 
     fn invariant(
@@ -1563,24 +1610,28 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         match case {
             ContractCase::Initial(_, state) => {
                 evaluated.checks = 1;
-                match self.goal(state, &name)? {
-                    Ok(None) => {}
-                    Ok(Some((undefined, object))) => {
-                        let mut execution = self.execution(
-                            self.context_key(&context)?,
-                            None,
-                            None,
-                            state,
-                            Vec::new(),
-                            None,
-                            None,
-                        );
-                        execution.subject = Some(object);
-                        evaluated.violations.push(self.violation(
-                            ContractObligation::InitialState,
-                            execution,
-                            undefined,
-                        ));
+                // One violation per object the clause fails at: the arm
+                // reports the first, and a replay evaluates the obligation
+                // at the object the counterexample names (FR-485-AC-18).
+                match self.goals(state, &name)? {
+                    Ok(failing) => {
+                        for (undefined, object) in failing {
+                            let mut execution = self.execution(
+                                self.context_key(&context)?,
+                                None,
+                                None,
+                                state,
+                                Vec::new(),
+                                None,
+                                None,
+                            );
+                            execution.subject = Some(object);
+                            evaluated.violations.push(self.violation(
+                                ContractObligation::InitialState,
+                                execution,
+                                undefined,
+                            ));
+                        }
                     }
                     Err(()) => evaluated.undecided = true,
                 }
