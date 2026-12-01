@@ -29,8 +29,8 @@ fn accepted(check: &Result<ExactProbabilityCertificateCheck, ProbabilityDocument
     matches!(check, Ok(ExactProbabilityCertificateCheck::Accepted(_)))
 }
 
-/// For a form outside the package projection, assert that its claim is absent
-/// on the package route and tell the caller to stop there.
+/// For forms outside the package projection, assert that the package route
+/// omits the claim and let the caller skip that route.
 pub(crate) fn package_route_lacks(
     route: &str,
     claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
@@ -377,9 +377,6 @@ fn the_long_run_entries_observe_every_phase_and_keep_the_identity_limit() {
             Err(ProbabilityDocumentError::IdentityMismatch),
             "{route}: the identity-limited long-run entry refuses another list"
         );
-        if package_route_lacks(route, claims, name) {
-            return;
-        }
         for phase in [
             LongRunProbabilityPhase::Admission,
             LongRunProbabilityPhase::Key,
@@ -624,9 +621,6 @@ fn the_cyclic_reward_entry_observes_passes_and_stops_at_them() {
             Err(ProbabilityDocumentError::IdentityMismatch),
             "{route}: the cyclic reward entry refuses another list"
         );
-        if package_route_lacks(route, claims, name) {
-            return;
-        }
         for phase in [
             RewardProbabilityPhase::Unit,
             RewardProbabilityPhase::Original,
