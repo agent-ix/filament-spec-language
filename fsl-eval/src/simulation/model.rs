@@ -93,6 +93,7 @@ mod walk;
 
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::OperationKey;
@@ -1779,18 +1780,58 @@ impl<'a> ModelSystem<'a> {
         }
     }
 
-    /// Build an alias's model system from a hyper clause's authenticated root.
-    /// Package forms carry that mapping per clause; source forms use their graph.
-    /// Snapshot admission keeps the original bytes and excludes only populations
-    /// belonging to another selected model, as in [`Self::for_model_identity`].
+    /// Build a source-form alias's model system from its checked graph.
+    /// Package-form callers use [`Self::for_hyper_alias_with_package_models`]
+    /// to supply the source metadata paired with the evaluator clause.
+    /// Snapshot admission keeps the original bytes and excludes only
+    /// populations belonging to another selected model, as in
+    /// [`Self::for_model_identity`].
     ///
     /// # Errors
     /// Refuses an unknown alias or unselected model with `wrong-role-mapping`,
     /// and preserves the native scoped model admission refusals.
+    #[implements("FR-173-AC-6")]
     pub fn for_hyper_alias(
         request: ModelSimulationRequest<'a>,
         clause: &filament_checked::model::hyper::CheckedHyperClause,
         alias: &str,
+    ) -> Result<Self, AdmissionFailure> {
+        let models = request.source_package().and_then(|package| {
+            package
+                .graph()
+                .hyper_clauses()
+                .iter()
+                .find(|source| source.name() == clause.name())
+                .and_then(|source| source.package_subject_models())
+        });
+        Self::for_hyper_alias_with_models(request, clause, alias, models)
+    }
+
+    /// Build a package-form alias's model system from its authenticated
+    /// subject mapping. The package route has no source graph to recover this
+    /// mapping from, so callers pass the metadata paired with the evaluator
+    /// clause.
+    ///
+    /// # Errors
+    ///
+    /// Refuses an unknown alias or unselected model with `wrong-role-mapping`,
+    /// and preserves the native scoped model admission refusals.
+    #[implements("FR-173-AC-6")]
+    pub fn for_hyper_alias_with_package_models(
+        request: ModelSimulationRequest<'a>,
+        clause: &filament_checked::model::hyper::CheckedHyperClause,
+        alias: &str,
+        models: &BTreeMap<String, Arc<str>>,
+    ) -> Result<Self, AdmissionFailure> {
+        Self::for_hyper_alias_with_models(request, clause, alias, Some(models))
+    }
+
+    #[implements("FR-173-AC-6")]
+    fn for_hyper_alias_with_models(
+        request: ModelSimulationRequest<'a>,
+        clause: &filament_checked::model::hyper::CheckedHyperClause,
+        alias: &str,
+        models: Option<&BTreeMap<String, Arc<str>>>,
     ) -> Result<Self, AdmissionFailure> {
         let unknown_alias = || {
             refused(
@@ -1807,14 +1848,6 @@ impl<'a> ModelSystem<'a> {
         {
             return Err(unknown_alias());
         }
-        let models = request.source_package().and_then(|package| {
-            package
-                .graph()
-                .hyper_clauses()
-                .iter()
-                .find(|source| source.name() == clause.name())
-                .and_then(|source| source.package_subject_models())
-        });
         let Some(models) = models else {
             return Self::for_alias(request, alias);
         };
