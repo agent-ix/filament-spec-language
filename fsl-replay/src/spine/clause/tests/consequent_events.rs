@@ -278,7 +278,7 @@ fn native_observation(
     fsl_eval::value::ConsequentObservation,
 ) {
     let request = request_with_body(body, &[("a", None)]);
-    let text = event_unit(body);
+    let text = event_unit(body).replace("present(deref(n).next)", "true and (true implies true)");
     let package = compose(
         source(),
         "clause-run.native",
@@ -311,18 +311,21 @@ fn native_observation(
 fn observed_cold_source_lookup_admits_scratch_and_labels_before_allocation() {
     use fsl_eval::value::ConsequentObservationRefusal;
     use std::mem::size_of;
-    let (package, recorded) =
-        native_observation("true and (true implies true)", observation_limits());
+    let (package, recorded) = native_observation("hasNext(self)", observation_limits());
     let occurrence = recorded.events().unwrap()[0].implication.clone();
     let expected = package
         .graph()
         .occurrence_region(occurrence.node().clone(), occurrence.origin())
         .unwrap();
-    let depth = package
+    let location = package
         .graph()
         .occurrence(occurrence.node().clone(), occurrence.origin())
-        .unwrap()
-        .depth();
+        .unwrap();
+    assert!(matches!(
+        &location.origin,
+        filament_semantic_value::location::ExpressionOwner::Body { .. }
+    ));
+    let depth = location.depth();
     assert!(depth > 0);
     let capacity = depth.next_power_of_two();
     let growths = u64::from(capacity.trailing_zeros()) + 1;
@@ -332,6 +335,27 @@ fn observed_cold_source_lookup_admits_scratch_and_labels_before_allocation() {
     let exact_bytes = u64::try_from(scratch_bytes + label_bytes).unwrap();
     let exact_work = 2 * u64::try_from(depth).unwrap() + 4;
     let _ = allocation_counter::measure(|| {});
+    // Function form_spans are owned by CheckedGraph. Verify the clone's cold
+    // cache through the ordinary production lookup, then its warm control.
+    let probe = package.graph().clone();
+    let cold_probe = allocation_counter::measure(|| {
+        assert!(probe
+            .occurrence_region_ref(occurrence.node(), occurrence.origin())
+            .is_some())
+    });
+    assert!(
+        cold_probe.count_total > 0,
+        "the cloned function span cache must actually be cold"
+    );
+    let warm_probe = allocation_counter::measure(|| {
+        assert!(probe
+            .occurrence_region_ref(occurrence.node(), occurrence.origin())
+            .is_some())
+    });
+    assert_eq!(
+        warm_probe.count_total, 0,
+        "the same lookup must be warm after the probe"
+    );
     for (bytes, work, allocations, completes) in [
         (0, exact_work, 0, false),
         (
@@ -344,7 +368,7 @@ fn observed_cold_source_lookup_admits_scratch_and_labels_before_allocation() {
         (exact_bytes, exact_work - 1, 1 + growths, false),
         (exact_bytes, exact_work, 3 + growths, true),
     ] {
-        // CheckedGraph cloning resets every derived ExpressionSpans reach cache.
+        // Clone the same owned function spans verified cold by the probe.
         let cold = package.graph().clone();
         let (_, mut observation) = native_observation(
             "true",
@@ -371,6 +395,15 @@ fn observed_cold_source_lookup_admits_scratch_and_labels_before_allocation() {
         } else {
             assert_eq!(result.unwrap(), Err(ConsequentObservationRefusal::Limit));
         }
+        let still_cold = allocation_counter::measure(|| {
+            assert!(cold
+                .occurrence_region_ref(occurrence.node(), occurrence.origin())
+                .is_some())
+        });
+        assert!(
+            still_cold.count_total > 0,
+            "the bounded lookup must leave the reach cache cold"
+        );
     }
 }
 
