@@ -3354,6 +3354,7 @@ fn acyclic_subject(
         .map_err(|error| Box::new(document_failure(error, subject)))
 }
 
+#[implements("FSpec-FR-331-AC-46", "FR-338-AC-12")]
 fn checked_report(
     checked: Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError>,
     certificate: ExactProbabilityCertificate,
