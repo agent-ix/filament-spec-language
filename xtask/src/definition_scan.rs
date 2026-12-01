@@ -346,16 +346,32 @@ mod tests {
     #[test]
     fn deeply_nested_cfg_all_is_test_only_without_recursive_descent() {
         let depth = 8_192;
-        let source = format!(
-            "#[cfg({}test{})]\nmod test_only {{}}\n",
-            "all(".repeat(depth),
-            ")".repeat(depth)
-        );
-        let parsed = syn::parse_file(&source).expect("deep cfg attribute parses");
-        let syn::Item::Mod(module) = parsed.items.first().expect("module exists") else {
-            panic!("the fixture contains a module");
+        let mut predicate = "test"
+            .parse::<proc_macro2::TokenStream>()
+            .expect("test predicate parses");
+        for _ in 0..depth {
+            let group = proc_macro2::Group::new(proc_macro2::Delimiter::Parenthesis, predicate);
+            let tokens = [
+                proc_macro2::TokenTree::Ident(proc_macro2::Ident::new(
+                    "all",
+                    proc_macro2::Span::call_site(),
+                )),
+                proc_macro2::TokenTree::Group(group),
+            ];
+            predicate = tokens.into_iter().collect();
+        }
+        eprintln!("nested predicate built");
+        let mut attribute: syn::Attribute = syn::parse_quote!(#[cfg(test)]);
+        let syn::Meta::List(cfg) = &mut attribute.meta else {
+            panic!("cfg attribute has a meta list");
         };
-        assert!(has_cfg_test(&module.attrs));
+        cfg.tokens = predicate;
+
+        eprintln!("attribute constructed");
+        let test_only = has_cfg_test(std::slice::from_ref(&attribute));
+        eprintln!("helper returned {test_only}");
+        std::mem::forget(attribute);
+        assert!(test_only);
     }
 
     /// Whether `tree` names `leaf` (as itself or as the source of a rename).
