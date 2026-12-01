@@ -7053,20 +7053,20 @@ fn settle_clock_predicates(
     for (at, parts) in settled {
         let node = nodes.get_mut(at).ok_or(EmitRefusal::SourceMapInvariant)?;
         node.dependencies = body_reference_targets(&node.body);
-        let mut operands = vec![PathSegment::Text("parts".to_owned())];
-        for (index, part) in parts.iter().enumerate() {
-            if index > 0 {
-                operands.push(PathSegment::Text("next_part".to_owned()));
-            }
-            for (member, reference) in part.iter().enumerate() {
-                match member {
-                    0 => operands.push(PathSegment::Text("predicate".to_owned())),
-                    1 => operands.push(PathSegment::Text("constraints".to_owned())),
-                    _ => {}
-                }
-                operands.push(PathSegment::Node(admitted_key(&mut keys, reference)?));
-            }
+        let mut keyed = Vec::with_capacity(parts.len());
+        for part in &parts {
+            let members = part
+                .iter()
+                .map(|reference| admitted_key(&mut keys, reference))
+                .collect::<Result<Vec<_>, _>>()?;
+            keyed.push(members);
         }
+        let operands = fsl_semantics::check::clock_predicate_operands(
+            keyed
+                .iter()
+                .filter_map(|members| members.split_first())
+                .map(|(predicate, constraints)| (predicate, constraints.iter().collect())),
+        );
         let key = fsl_semantics::check::derived_node_key(
             node.node_id.package.as_ref(),
             NodeTag::Expression,

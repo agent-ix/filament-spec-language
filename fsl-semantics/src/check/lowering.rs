@@ -8127,6 +8127,19 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
             return vec![PathSegment::Node(target.clone())];
         }
     }
+    match (content.node_tag, content.semantic_form) {
+        (NodeTag::Expression, "clock_predicate") => {
+            if let Some(operands) = clock_predicate_body_operands(&content.body) {
+                return operands;
+            }
+        }
+        (NodeTag::TimedModel, "clock_constraint" | "clock_place") => {
+            if let Some(operands) = timed_body_operands(&content.body) {
+                return operands;
+            }
+        }
+        _ => {}
+    }
     if content.node_tag == NodeTag::State {
         match (content.semantic_form, &content.body) {
             // A clause's name is no part of its identity, so neither is its
@@ -8300,6 +8313,131 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
         NodeTag::ScalarType if is_bounded_quantity(content) => bounded_quantity_operands(aggregate),
         _ => Vec::new(),
     }
+}
+
+/// The key operands of a `clock_predicate` body (FSpec FR-322 "Clock-reading
+/// predicate expression"): the parts as the body lists them, through the
+/// layout the package writer keys the node with. `None` for a body that is
+/// not the closed form, which keys as any other expression.
+fn clock_predicate_body_operands(body: &BodyTerm) -> Option<Vec<filament_exact::PathSegment>> {
+    let BodyTerm::Aggregate(aggregate) = body else {
+        return None;
+    };
+    let [MemberTerm::Binding(Binding {
+        name,
+        value: BindingValue::Tuple(tuple),
+        ..
+    })] = aggregate.members.as_slice()
+    else {
+        return None;
+    };
+    if name != "parts" {
+        return None;
+    }
+    let mut parts: Vec<(&NodeKey, Vec<&NodeKey>)> = Vec::with_capacity(tuple.members.len());
+    for member in &tuple.members {
+        let TupleMember::Group(group) = member else {
+            return None;
+        };
+        let (
+            GroupMember::Binding(Binding {
+                name,
+                value:
+                    LeafTerm::Reference {
+                        target: NodeRef::Admitted(predicate),
+                    },
+                ..
+            }),
+            constraints,
+        ) = group.members.split_first()?
+        else {
+            return None;
+        };
+        if name != "predicate" {
+            return None;
+        }
+        let constraints = constraints
+            .iter()
+            .map(|member| match member {
+                GroupMember::Leaf(LeafTerm::Reference {
+                    target: NodeRef::Admitted(key),
+                }) => Some(key),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        parts.push((predicate, constraints));
+    }
+    Some(super::clock_predicate_operands(parts))
+}
+
+/// The key operands of a closed timed body, as the package writer keys a
+/// timed node: each binding's name, then the node a reference names, or the
+/// type node and text of a literal, in body order. A `clock_constraint` and
+/// the `clock_place` it names are their content, so a claim that names them
+/// holds the key the writer gives them.
+fn timed_body_operands(body: &BodyTerm) -> Option<Vec<filament_exact::PathSegment>> {
+    use filament_exact::PathSegment;
+
+    fn leaf(term: &LeafTerm, out: &mut Vec<PathSegment>) -> Option<()> {
+        match term {
+            LeafTerm::Reference {
+                target: NodeRef::Admitted(key),
+            } => out.push(PathSegment::Node(key.clone())),
+            LeafTerm::Literal {
+                ty: NodeRef::Admitted(ty),
+                value,
+            } => {
+                out.push(PathSegment::Node(ty.clone()));
+                out.push(PathSegment::Text(literal_operand_text(value)));
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+    fn group(term: &GroupTerm, out: &mut Vec<PathSegment>) -> Option<()> {
+        for member in &term.members {
+            match member {
+                GroupMember::Leaf(term) => leaf(term, out)?,
+                GroupMember::Binding(binding) => {
+                    out.push(PathSegment::Text(binding.name.clone()));
+                    leaf(&binding.value, out)?;
+                }
+            }
+        }
+        Some(())
+    }
+    fn aggregate(term: &AggregateTerm, out: &mut Vec<PathSegment>) -> Option<()> {
+        for member in &term.members {
+            match member {
+                MemberTerm::Leaf(term) => leaf(term, out)?,
+                MemberTerm::Group(term) => group(term, out)?,
+                MemberTerm::Binding(binding) => {
+                    out.push(PathSegment::Text(binding.name.clone()));
+                    match &binding.value {
+                        BindingValue::Leaf(term) => leaf(term, out)?,
+                        BindingValue::Group(term) => group(term, out)?,
+                        BindingValue::Aggregate(term) => aggregate(term, out)?,
+                        BindingValue::Tuple(tuple) => {
+                            for member in &tuple.members {
+                                match member {
+                                    TupleMember::Leaf(term) => leaf(term, out)?,
+                                    TupleMember::Group(term) => group(term, out)?,
+                                }
+                            }
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+        }
+        Some(())
+    }
+    let BodyTerm::Aggregate(term) = body else {
+        return None;
+    };
+    let mut operands = Vec::new();
+    aggregate(term, &mut operands)?;
+    Some(operands)
 }
 
 /// Whether `content` is an integer or decimal range, whose path retains both

@@ -513,6 +513,17 @@ fn a_package_clock_reading_claim_stays_typed_pending() {
             .expect("the claim has a structural key"),
         Origin::new(Role::new("claim"), selected.occurrence.ordinal),
     );
+    let source = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("E")
+        .and_then(CheckedProbabilisticClaim::occurrence)
+        .expect("the source claim E holds its occurrence");
+    assert_eq!(
+        source, &occurrence,
+        "the source claim's occurrence is the package claim's"
+    );
     match bare.probability_claim_form(&occurrence) {
         Err(BareClauseRefusal::Pending { fact, .. }) => {
             assert_eq!(fact, "probabilistic-clock-predicate");
