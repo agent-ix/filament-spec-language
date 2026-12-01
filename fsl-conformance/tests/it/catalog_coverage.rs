@@ -322,6 +322,8 @@ source_cases! {
     domain_relationship => selecting!("domain-relationship", "tests/fixtures/spine-model-relationship.semantic-ir.json", &[], &[("relation", "relationship")]),
     domain_protocol_reference => selecting!("protocol-reference", "tests/fixtures/spine-model.semantic-ir.json", &[], &[("protocol", "protocol_reference")]),
     domain_systems_interface => sourced!("domain-systems-interface", &[], &[("model", "systems_interface")]),
+    #[trace("FR-350-AC-24", "FSpec-FR-465-AC-1")]
+    persistence_role => selecting!("persistence-role", "fsl-conformance/cases/catalog-source/persistence-domain.native", &[], &[("model", "persistence_interface"), ("protocol", "role")]),
     domain_lifecycle => sourced!("domain-lifecycle", &[], &[("model", "process"), ("model", "state_machine"), ("model", "variant_type")]),
     timed_urgency => sourced!("timed-urgency", &["filament.op.model.lookup"], &[("timed_model", "timed_model"), ("timed_model", "time_source"), ("timed_model", "clock_place"), ("timed_model", "urgency")]),
     timed_clauses => sourced!("timed-clauses", &[], &[("timed_model", "clock_constraint"), ("timed_model", "clock_guard"), ("timed_model", "clock_reset"), ("timed_model", "time_invariant"), ("expression", "reference")]),
@@ -800,6 +802,43 @@ fn resolved_package_graph(admitted: &CheckedPackageV2, _: &[u8]) -> Result<Value
     serde_json::to_value(admitted.resolved_graph())
         .map(|graph| serde_json::json!({"semantic_graph": graph}))
         .map_err(|error| Refusal::new("admit", error))
+}
+
+#[test]
+#[trace("FR-350-AC-24", "FSpec-FR-465-AC-1")]
+fn a_source_static_role_names_the_emitted_persistence_interface() {
+    let case = CASES
+        .iter()
+        .find(|case| case.name == "persistence-role")
+        .unwrap();
+    let inputs = pool_with(case.documents);
+    let package = try_compile_supplied_inspecting(
+        case.name,
+        case.source,
+        &inputs,
+        case.supplies,
+        resolved_package_graph,
+    )
+    .expect("the source persistence role passes the strict reader");
+    let stores: Vec<_> = graph_nodes(&package)
+        .iter()
+        .filter(|node| {
+            node["node_tag"] == "model" && node["semantic_form"] == "persistence_interface"
+        })
+        .collect();
+    assert_eq!(stores.len(), 1);
+    let roles: Vec<_> = graph_nodes(&package)
+        .iter()
+        .filter(|node| node["node_tag"] == "protocol" && node["semantic_form"] == "role")
+        .collect();
+    assert_eq!(roles.len(), 1);
+    let model = roles[0]["body"]["arguments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|member| member["name"] == "model")
+        .expect("the role has its model binding");
+    assert_eq!(model["value"]["target"], stores[0]["node_id"]);
 }
 
 #[test]
@@ -1379,15 +1418,6 @@ const UNPRODUCED: &[Unproduced] = &[
         probe: Probe {
             source: "",
             detect: Detect::Form("model/namespace"),
-            expect: Expect::Unprobed,
-        },
-    },
-    Unproduced {
-        id: "model/persistence_interface",
-        keys: &["QSL-3053"],
-        probe: Probe {
-            source: "",
-            detect: Detect::Form("model/persistence_interface"),
             expect: Expect::Unprobed,
         },
     },
