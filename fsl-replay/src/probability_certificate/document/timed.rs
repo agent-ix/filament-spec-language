@@ -4071,6 +4071,7 @@ fn enumerate_digital_deadline(
     reason = "timed certificate checks bind the subject and claim with independent scale, accounting, storage, and cancellation limits"
 )]
 #[implements("FR-204-AC-21", "FR-922-AC-10")]
+#[implements("FR-204-AC-47")]
 fn enumerate_region_deadline(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
