@@ -506,6 +506,21 @@ pub(crate) fn source(
         result.states[at].terminal = terminal;
         result.states[at].lock = lock;
     }
+    // Plain required scalar clocks have their complete age-read set in
+    // the normalized constraints/selector table. Presence and aggregate
+    // reads need a qualified dependency proof before ages can be omitted.
+    // Literal full-reset evidence keeps its original complete-clock scan.
+    if !result.full_resets
+        && timed.model().clocks().iter().any(|clock| {
+            clock.presence_bit()
+                || !matches!(
+                    clock.path(),
+                    [fsl_semantics::check::lowering::PlaceStep::Field(_)]
+                )
+        })
+    {
+        return Err(BuildError::OutsideStage);
+    }
     result.retained_bytes = budget.retained;
     Ok(result)
 }

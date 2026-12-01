@@ -833,6 +833,53 @@ fn an_observed_surviving_clock_still_requires_the_general_route() {
     incomplete(&settle(&world, "Observed"));
 }
 
+#[trace("FR-204-AC-45", "FR-921-AC-30")]
+#[test]
+fn unestablished_presence_and_aggregate_masks_keep_the_general_route() {
+    let base = two_phase(
+        &["x", "y", "v"],
+        &[],
+        "",
+        &claim("Lower", "on origin", ">= rational(1, 2)"),
+    );
+    let header = timed_world::unit_text(timed_world::PACKAGE, PROFILES, "");
+    let body = std::str::from_utf8(&base.unit)
+        .unwrap()
+        .strip_prefix(&header)
+        .unwrap();
+    let mut optional: Value = serde_json::from_slice(&base.document).unwrap();
+    optional["types"][1]["fields"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|field| field["name"] == "v")
+        .unwrap()["presence"] = json!("optional");
+    let optional = timed_world::world(&serde_json::to_vec(&optional).unwrap(), PROFILES, body);
+    let mut aggregate: Value = serde_json::from_slice(&timed_world::timers_document(
+        1,
+        &[
+            ("up", &["phase", "x", "ts"]),
+            ("down", &["phase", "x", "ts"]),
+        ],
+    ))
+    .unwrap();
+    aggregate["types"][1]["fields"]
+        .as_array_mut()
+        .unwrap()
+        .push(timed_world::wire_field("x", "ix://filament/native/Clock"));
+    let timer =
+        json!({"record":{"type":timed_world::ident("Timer"),"fields":{"n":{"integer":"0"}}}});
+    let aggregate = timed_world::world_holding(
+        &serde_json::to_vec(&aggregate).unwrap(),
+        PROFILES,
+        body,
+        &json!({"ts":{"sequence":[timer]}}),
+    );
+    for world in [optional, aggregate] {
+        incomplete(&settle(&world, "Lower"));
+    }
+}
+
 #[trace("FR-204-AC-42", "FR-921-AC-25")]
 #[test]
 fn colliding_collection_clock_slots_require_the_general_route() {

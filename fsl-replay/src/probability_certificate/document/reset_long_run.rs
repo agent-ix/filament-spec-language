@@ -1661,7 +1661,21 @@ fn source_graph(
             cx.reserve(timed.model().clocks().len())?;
             vec![true; timed.model().clocks().len()]
         }
-        ResetLongRunProjection::ObservedReset => observed_fields(system, timed, cx)?,
+        ResetLongRunProjection::ObservedReset => {
+            // A cap raiser's conservative aggregate/presence dependencies
+            // do not establish exact canonical membership. Retain the
+            // required general route until those bindings are proved.
+            if timed.model().clocks().iter().any(|clock| {
+                clock.presence_bit()
+                    || !matches!(
+                        clock.path(),
+                        [fsl_semantics::check::lowering::PlaceStep::Field(_)]
+                    )
+            }) {
+                return Err(general_route());
+            }
+            observed_fields(system, timed, cx)?
+        }
     };
     let bindings = match &claim.over {
         None => vec![None],
