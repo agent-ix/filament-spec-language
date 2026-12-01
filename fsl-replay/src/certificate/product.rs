@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use filament_exact::{Cancel, ScalarLimits};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::automaton::PropertyAutomaton;
-use fsl_eval::fairness::{Analysis, Constraint, EdgeLabel, Graph, Identity, Outcome, Strength};
+use fsl_eval::fairness::{
+    Analysis, Constraint, EdgeLabel, Graph, Identity, Outcome, Strength, Vertex,
+};
 use fsl_eval::hyper::{
     BodySense, CheckedStepMatch, ComponentStep, CopySwapInputs, HyperFinding, HyperInputs,
     HyperKey, HyperProduct, HyperState, HyperTransition, ParameterBinding, ProjectedInputs,
@@ -1286,22 +1288,22 @@ enum Shape<'a, A> {
 /// A fairness analysis of one component: its states, the edge identities
 /// removed above it, and what was found.
 trait Refined: Sized {
-    fn vertices(&self) -> &[fsl_eval::fairness::Vertex];
+    fn vertices(&self) -> &[Vertex];
     fn removed(&self) -> &BTreeSet<Identity>;
     fn outcome(&self) -> Shape<'_, Self>;
 }
 
 impl Refined for Analysis {
-    fn vertices(&self) -> &[fsl_eval::fairness::Vertex] {
-        Analysis::vertices(self)
+    fn vertices(&self) -> &[Vertex] {
+        self.vertices()
     }
 
     fn removed(&self) -> &BTreeSet<Identity> {
-        Analysis::removed(self)
+        self.removed()
     }
 
     fn outcome(&self) -> Shape<'_, Self> {
-        match Analysis::outcome(self) {
+        match self.outcome() {
             Outcome::Trivial => Shape::Trivial,
             Outcome::MissingAcceptance { set } => Shape::MissingAcceptance(*set),
             Outcome::UnfairWeak { constraint } => Shape::UnfairWeak(*constraint),
@@ -1315,7 +1317,7 @@ impl Refined for Analysis {
 /// The components of one list of analyses, in the order their edges allow.
 struct Pass<'a, A> {
     analyses: &'a [A],
-    owner: BTreeMap<fsl_eval::fairness::Vertex, usize>,
+    owner: BTreeMap<Vertex, usize>,
     listed: BTreeSet<usize>,
     components: Vec<Component<ProductStateKey>>,
     /// The analysis whose nested components are being listed, and how its
