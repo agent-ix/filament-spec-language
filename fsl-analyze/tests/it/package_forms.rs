@@ -380,6 +380,54 @@ fn model_tuple_union_document() -> Vec<u8> {
     serde_json::to_vec(&model).unwrap()
 }
 
+/// Source tuples use the same admitted positional operation as model tuples.
+#[trace("TC-2958", "FR-940-AC-60")]
+#[test]
+fn source_tuple_positions_have_source_values_and_charge_logs() {
+    use filament_eval::FamilyOutcome;
+    use filament_exact::{Integer, Outcome};
+    use fsl_eval::value::QualifiedName;
+
+    const DECLARATIONS: &str = "tuple Pair(Integer, Boolean);\n\
+        function sourceFirst using v(x: Int[0, 3]): Integer pure { Pair(x, true)[0] }\n\
+        function sourceFlag using v(x: Int[0, 3]): Boolean pure { Pair(x, true)[1] }\n";
+    let (_ws, handoff, mut budget) = handoff_of("source-tuple-positions", DECLARATIONS);
+    let bare = BarePackage::new(&handoff.admitted)
+        .with_supply(
+            BareSupply {
+                identities: &handoff.identities,
+                equality: handoff.equality.as_ref(),
+            },
+            &mut budget,
+        )
+        .unwrap();
+    let objects = ObjectEnvironment::default();
+    for function in ["sourceFirst", "sourceFlag"] {
+        let name = QualifiedName::new(vec![function.to_owned()]).unwrap();
+        let arguments = vec![Value::Integer(Integer::one())];
+        let mut source_meter = Meter::new(UNLIMITED);
+        let mut package_meter = Meter::new(UNLIMITED);
+        let source = handoff
+            .compiled
+            .checked()
+            .call(&name, arguments.clone(), &objects, &mut source_meter)
+            .unwrap();
+        let package = bare
+            .call(&name, arguments, &objects, &mut package_meter)
+            .unwrap();
+        assert_eq!(format!("{:?}", source.outcome), format!("{:?}", package.outcome));
+        match (function, source.outcome) {
+            ("sourceFirst", FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value)))) => {
+                assert_eq!(value, Integer::one());
+            }
+            ("sourceFlag", FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))) => {}
+            (_, other) => panic!("{function} returns its selected position: {other:?}"),
+        }
+        assert_eq!(source_meter.admitted_charges(), package_meter.admitted_charges());
+        assert!(!source_meter.charge_log_truncated() && !package_meter.charge_log_truncated());
+    }
+}
+
 /// Kernel artifacts preserve an actual undefined invariant and an unrelated
 /// enum function through package-only settlement and replay.
 #[trace("TC-2958", "FR-940-AC-59")]
