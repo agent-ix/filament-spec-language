@@ -195,6 +195,7 @@ impl<'g> Graph<'g> {
     /// the checker builds from the same values to list a part's constraints.
     /// A constraint of a `clock_predicate` part shares its owner and holds no
     /// slot, so neither is read.
+    #[implements("FR-254-AC-14")]
     fn constraint_order(&self, id: &CheckedNodeId) -> Result<ClockConstraintOrder, OrderFault> {
         let node = self.node(id)?;
         if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Constraint) {

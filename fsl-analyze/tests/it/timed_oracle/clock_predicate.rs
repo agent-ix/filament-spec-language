@@ -529,6 +529,7 @@ fn claim_occurrences(predicate: &str) -> (OccurrenceKey, OccurrenceKey) {
 
 /// A part whose constraints differ in comparison is keyed in the order the
 /// package lists them, so the claim node is the package's.
+#[trace("FR-254-AC-17")]
 #[test]
 fn a_part_of_two_comparisons_keys_its_claim_as_the_package_does() {
     let (source, packaged) = claim_occurrences("c.x >= 2 ms and c.x <= 5 ms");
@@ -537,6 +538,7 @@ fn a_part_of_two_comparisons_keys_its_claim_as_the_package_does() {
 
 /// A part whose constraints differ in bound is ordered by the number, not
 /// its spelling.
+#[trace("FR-254-AC-17")]
 #[test]
 fn a_part_of_two_bounds_keys_its_claim_as_the_package_does() {
     let (source, packaged) = claim_occurrences("c.x >= 2 ms and c.x >= 10 ms");
@@ -544,6 +546,7 @@ fn a_part_of_two_bounds_keys_its_claim_as_the_package_does() {
 }
 
 /// Two parts are listed in the package's order.
+#[trace("FR-254-AC-17")]
 #[test]
 fn a_two_part_disjunction_keys_its_claim_as_the_package_does() {
     let (source, packaged) =
@@ -553,7 +556,7 @@ fn a_two_part_disjunction_keys_its_claim_as_the_package_does() {
 
 /// FSpec TC-353 PF-34: no package route reads a `clock_predicate` yet, so a
 /// claim holding one reads back typed pending.
-#[trace("TC-709", "FR-254-AC-14", "FR-254-AC-16", "FSpec-TC-353")]
+#[trace("TC-709", "FR-254-AC-16", "FR-254-AC-17", "FSpec-TC-353")]
 #[test]
 fn a_package_clock_reading_claim_stays_typed_pending() {
     let claim = "probabilistic E using inf on M over (c: M::Call) under every scheduler on origin \
