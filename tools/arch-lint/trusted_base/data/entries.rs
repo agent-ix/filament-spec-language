@@ -119,11 +119,11 @@ pub(super) const ENTRIES: &[Entry] = &[
     shared("S-4", "fsl_eval::fairness::constraint::Strength::from", 5),
     shared("S-4", "fsl_eval::fairness::error::FairnessError", 9),
     shared("S-4", "fsl_eval::fairness::graph::EdgeLabel", 34),
-    shared("S-4", "fsl_eval::fairness::graph::Graph", 20),
+    shared("S-4", "fsl_eval::fairness::graph::Graph", 21),
     shared("S-4", "fsl_eval::fairness::graph::Graph::new", 8),
-    shared("S-4", "fsl_eval::fairness::graph::Identity", 46),
+    shared("S-4", "fsl_eval::fairness::graph::Identity", 48),
     shared("S-4", "fsl_eval::fairness::graph::Identity::new", 9),
-    shared("S-4", "fsl_eval::fairness::graph::Vertex", 22),
+    shared("S-4", "fsl_eval::fairness::graph::Vertex", 25),
     shared("S-4", "fsl_eval::fairness::lasso::check_loop", 3),
     shared("S-4", "fsl_eval::fairness::lasso::LassoFairness", 5),
     shared("S-4", "fsl_eval::fairness::lasso::LoopStep", 5),
@@ -491,7 +491,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     shared(
         "S-12",
         "fsl_replay::product_action::ProductAction::parse",
-        2,
+        5,
     ),
     shared(
         "S-12",
@@ -502,7 +502,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     shared(
         "S-12",
         "fsl_replay::product_action::Schedule::read_transition",
-        2,
+        3,
     ),
     shared(
         "S-13",
@@ -524,8 +524,8 @@ pub(super) const ENTRIES: &[Entry] = &[
         "fsl_replay::model_check::identity::StateGraphIdentity::resolve",
         1,
     ),
-    shared("S-15", "fsl_replay::timed::clock_constraints", 10),
-    shared("S-15", "fsl_replay::timed::follow_carries", 4),
+    shared("S-15", "fsl_replay::timed::clock_constraints", 11),
+    shared("S-15", "fsl_replay::timed::follow_carries", 5),
     shared("S-15", "fsl_replay::timed::model_constants", 4),
     call(
         "P-2",

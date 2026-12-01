@@ -1293,15 +1293,15 @@ trait Refined: Sized {
 
 impl Refined for Analysis {
     fn vertices(&self) -> &[fsl_eval::fairness::Vertex] {
-        Analysis::vertices(self)
+        self.vertices()
     }
 
     fn removed(&self) -> &BTreeSet<Identity> {
-        Analysis::removed(self)
+        self.removed()
     }
 
     fn outcome(&self) -> Shape<'_, Self> {
-        match Analysis::outcome(self) {
+        match self.outcome() {
             Outcome::Trivial => Shape::Trivial,
             Outcome::MissingAcceptance { set } => Shape::MissingAcceptance(*set),
             Outcome::UnfairWeak { constraint } => Shape::UnfairWeak(*constraint),

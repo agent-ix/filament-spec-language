@@ -100,6 +100,8 @@ enum LibRule {
 #[derive(Clone, Copy)]
 enum ItRule {
     Fixed(&'static str),
+    Exact(&'static str),
+    LibraryExact(&'static str),
     ChangedModule,
     AllModules(&'static str),
 }
@@ -274,6 +276,10 @@ const ROUTE_PARITY_CONSUMERS: &[ItFilter] = &[
 const EXACT_CONSUMERS: &[ItFilter] = &[
     PROBABILITY_CHECK_MODULES,
     ItFilter {
+        package: "fsl-probability-check",
+        rule: ItRule::Exact("certificate_kinds::value_bounds_certificates_are_accepted"),
+    },
+    ItFilter {
         package: "fsl-analyze",
         rule: ItRule::Fixed("probabilistic"),
     },
@@ -344,6 +350,26 @@ const PROTOCOL_STATE_KEY_CONSUMERS: &[ItFilter] = &[
     ItFilter {
         package: "fsl-analyze",
         rule: ItRule::Fixed("native_correlation"),
+    },
+];
+const MODEL_STATE_KEY_GUARD: &[ItFilter] = &[
+    ItFilter {
+        package: "fsl-analyze",
+        rule: ItRule::Fixed("protocol_bounded_lasso"),
+    },
+    ItFilter {
+        package: "fsl-analyze",
+        rule: ItRule::Fixed("race_freedom"),
+    },
+    ItFilter {
+        package: "fsl-analyze",
+        rule: ItRule::Fixed("native_correlation"),
+    },
+    ItFilter {
+        package: "fsl-analyze",
+        rule: ItRule::Exact(
+            "protocol_bounded_lasso::echo_cycle_keys_preserve_read_delivery_labels_and_pair_unread_steps",
+        ),
     },
 ];
 const FOUNDATION_CONSUMERS: &[ItFilter] = &[
@@ -1130,10 +1156,35 @@ const RULES: &[Rule] = &[
         threads: None,
     },
     Rule {
+        prefix: "fsl-replay/src/lib.rs",
+        package: Some("fsl-replay"),
+        lib: None,
+        it_filters: &[ItFilter {
+            package: "xtask",
+            rule: ItRule::LibraryExact(
+                "canonical_types::tests::replay_origin_reexport_names_exact_owner_path",
+            ),
+        }],
+        large_input: &[],
+        note: None,
+        skips: &[],
+        threads: None,
+    },
+    Rule {
         prefix: "fsl-eval/src/simulation/",
         package: Some("fsl-eval"),
         lib: Some(LibRule::SourceModule),
         it_filters: PROTOCOL_STATE_KEY_CONSUMERS,
+        large_input: &[],
+        note: None,
+        skips: &[],
+        threads: None,
+    },
+    Rule {
+        prefix: "fsl-eval/src/simulation/model.rs",
+        package: Some("fsl-eval"),
+        lib: Some(LibRule::SourceModule),
+        it_filters: MODEL_STATE_KEY_GUARD,
         large_input: &[],
         note: None,
         skips: &[],
@@ -2224,6 +2275,12 @@ fn apply_it_filters(
             ItRule::Fixed(filter) => {
                 add_integration(workspace_root, recipe, it_filter.package, filter)?
             }
+            ItRule::Exact(filter) => {
+                add_exact_integration(workspace_root, recipe, it_filter.package, filter)?
+            }
+            ItRule::LibraryExact(filter) => {
+                add_library_exact(workspace_root, recipe, it_filter.package, filter)?
+            }
             ItRule::ChangedModule => {
                 let path = changed_path.ok_or_else(|| {
                     Error::MergeGateRecipe("changed-module rule requires a path".to_owned())
@@ -3219,6 +3276,11 @@ fn apply_crate_fallback(path: &str, workspace_root: &Path, recipe: &mut Recipe) 
             .insert(format!("no crate-level rule for {path}"));
         return Ok(());
     };
+    if path == "fsl-replay/src/lib.rs" {
+        if let Some(rule) = matching_rule(path) {
+            apply_it_filters(workspace_root, rule.it_filters, Some(path), recipe)?;
+        }
+    }
     if matches!(path, "src/lib.rs" | "src/main.rs" | "src/mod.rs") {
         add_named_library_modules(workspace_root, recipe, package)?;
         return Ok(());
@@ -3321,6 +3383,37 @@ fn add_library(recipe: &mut Recipe, package: &str, filter: String, no_match_is_n
     );
 }
 
+fn add_library_exact(
+    workspace_root: &Path,
+    recipe: &mut Recipe,
+    package: &str,
+    filter: &str,
+) -> Result<()> {
+    let root = library_root(package);
+    let root = root.to_string_lossy();
+    let walk = root_walk(workspace_root, &root)?;
+    if !walk.tests.iter().any(|test| test == filter) {
+        return Err(Error::MergeGateRecipe(format!(
+            "test filter {filter:?} matches no test in {package} library; refusing to print a recipe that would run nothing"
+        )));
+    }
+    add_target_filter(
+        recipe,
+        TestSelector {
+            package: package.to_owned(),
+            target: TestTarget::Library,
+            filter: Some(filter.to_owned()),
+            exact: true,
+            skip: Vec::new(),
+            timed: false,
+            threads: Some(4),
+            no_match_is_note: false,
+            features: Vec::new(),
+        },
+    );
+    Ok(())
+}
+
 fn add_package_replay_controls(recipe: &mut Recipe) {
     add_target_filter(
         recipe,
@@ -3404,6 +3497,32 @@ fn add_integration(
     Ok(())
 }
 
+fn add_exact_integration(
+    workspace_root: &Path,
+    recipe: &mut Recipe,
+    package: &str,
+    filter: &str,
+) -> Result<()> {
+    let targets = integration_targets_for_exact_filter(workspace_root, package, filter)?;
+    for target in targets {
+        add_target_filter(
+            recipe,
+            TestSelector {
+                package: package.to_owned(),
+                target: TestTarget::Integration(target),
+                filter: Some(filter.to_owned()),
+                exact: true,
+                skip: Vec::new(),
+                timed: false,
+                threads: Some(4),
+                no_match_is_note: false,
+                features: Vec::new(),
+            },
+        );
+    }
+    Ok(())
+}
+
 #[implements("FR-356-AC-10")]
 fn integration_targets_for_filter(
     workspace_root: &Path,
@@ -3430,6 +3549,31 @@ fn integration_targets_for_filter(
     if targets.is_empty() {
         return Err(Error::MergeGateRecipe(format!(
             "test filter {filter:?} matches no test in any {package} integration target; refusing to print a recipe that would run nothing"
+        )));
+    }
+    Ok(targets.into_iter().collect())
+}
+
+fn integration_targets_for_exact_filter(
+    workspace_root: &Path,
+    package: &str,
+    filter: &str,
+) -> Result<Vec<String>> {
+    let mut targets = BTreeSet::new();
+    for (target, root) in integration_roots(package) {
+        if !workspace_root.join(&root).is_file() {
+            continue;
+        }
+        if modules_in_root(workspace_root, package, &target, &root)?
+            .into_iter()
+            .any(|(_, tests)| tests.iter().any(|test| test == filter))
+        {
+            targets.insert(target);
+        }
+    }
+    if targets.is_empty() {
+        return Err(Error::MergeGateRecipe(format!(
+            "exact test filter {filter:?} matches no test in any {package} integration target; refusing to print a recipe that would run nothing"
         )));
     }
     Ok(targets.into_iter().collect())
@@ -4788,6 +4932,68 @@ mod tests {
         assert_selects_owner(&recipe, "filament-spec-language", "bare_package");
     }
 
+    #[test]
+    fn churn_regression_paths_select_their_exact_tagged_guards() {
+        assert!(
+            integration_targets_for_filter(
+                workspace_root(),
+                "fsl-analyze",
+                "echo_cycle_keys_preserve_read_delivery_labels",
+            )
+            .is_ok(),
+            "non-exact integration filters retain substring matching"
+        );
+        assert!(
+            integration_targets_for_exact_filter(
+                workspace_root(),
+                "fsl-analyze",
+                "echo_cycle_keys_preserve_read_delivery_labels",
+            )
+            .is_err(),
+            "an exact integration filter must reject a substring-only match"
+        );
+        let replay = plan(workspace_root(), &["fsl-replay/src/lib.rs"]);
+        assert!(replay.selectors.iter().any(|selector| {
+            selector.package == "xtask"
+                && selector.target == TestTarget::Library
+                && selector.filter.as_deref()
+                    == Some("canonical_types::tests::replay_origin_reexport_names_exact_owner_path")
+                && selector.exact
+        }));
+        assert!(
+            integration_runs(&replay, "fsl-command").contains(&pair("it", "dependency_handoff"))
+        );
+
+        let exact = plan(workspace_root(), &["fsl-analyze/src/analyze/exact.rs"]);
+        assert!(exact.selectors.iter().any(|selector| {
+            selector.package == "fsl-probability-check"
+                && selector.target == TestTarget::Integration("it".to_owned())
+                && selector.filter.as_deref()
+                    == Some("certificate_kinds::value_bounds_certificates_are_accepted")
+                && selector.exact
+        }));
+
+        let model = plan(workspace_root(), &["fsl-eval/src/simulation/model.rs"]);
+        assert!(model.selectors.iter().any(|selector| {
+            selector.package == "fsl-analyze"
+                && selector.target == TestTarget::Integration("it_model_check".to_owned())
+                && selector.filter.as_deref()
+                    == Some("protocol_bounded_lasso::echo_cycle_keys_preserve_read_delivery_labels_and_pair_unread_steps")
+                && selector.exact
+        }));
+        for filter in [
+            "protocol_bounded_lasso",
+            "race_freedom",
+            "native_correlation",
+        ] {
+            assert!(model
+                .selectors
+                .iter()
+                .any(|selector| selector.package == "fsl-analyze"
+                    && selector.filter.as_deref() == Some(filter)));
+        }
+    }
+
     /// The `(target, filter)` pairs a recipe runs for `package`'s integration
     /// tests.
     fn integration_runs(recipe: &Recipe, package: &str) -> Vec<(String, String)> {
@@ -5635,8 +5841,8 @@ mod tests {
             .chain(TIMED_CONSUMER);
         let filters = tables
             .filter_map(|it_filter| match it_filter.rule {
-                ItRule::Fixed(filter) => Some((it_filter.package, filter)),
-                ItRule::ChangedModule | ItRule::AllModules(_) => None,
+                ItRule::Fixed(filter) | ItRule::Exact(filter) => Some((it_filter.package, filter)),
+                ItRule::LibraryExact(_) | ItRule::ChangedModule | ItRule::AllModules(_) => None,
             })
             .collect::<BTreeSet<_>>();
         assert!(!filters.is_empty());
