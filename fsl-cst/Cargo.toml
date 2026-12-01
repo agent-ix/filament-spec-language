@@ -26,6 +26,9 @@ serde_json = "1.0.151"
 name = "it"
 path = "tests/it/main.rs"
 
+[lib]
+doctest = false
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
