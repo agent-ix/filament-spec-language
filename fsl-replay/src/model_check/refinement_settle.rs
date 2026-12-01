@@ -238,6 +238,7 @@ fn record_of(
         counterexample,
         hints: Vec::new(),
         warnings: Vec::new(),
+        verdict_cancellation: None,
         memory_bound: None,
         instance_bound: None,
         exploration: None,

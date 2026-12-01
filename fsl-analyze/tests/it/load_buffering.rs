@@ -711,3 +711,80 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
     let extra = std::mem::size_of::<String>() + load.arguments()[0].len();
     refuse(vec![grown_store_arguments], extra);
 }
+
+#[trace(
+    "FR-226-AC-13",
+    "FSpec-FR-331-AC-78",
+    "FSpec-FR-331-AC-79",
+    "FSpec-FR-331-AC-83"
+)]
+#[test]
+fn native_diagnostic_grant_and_usage_conform_to_the_delivered_shared_schema() {
+    use filament_exact::{Cancel, Charge, ChargePoint, Integer, ScalarLimits};
+    use fsl_foundation::budget::{DiagnosticGrant, DiagnosticUsage};
+
+    let schema =
+        crate::provider_schema_support::provider_definition("LoadBufferingDiagnosticGrant");
+    let usage_schema = crate::provider_schema_support::provider_definition("DiagnosticUsage");
+    for cap in [0, u64::MAX] {
+        let grant = DiagnosticGrant {
+            retained_bytes: cap,
+            scalar_limits: ScalarLimits {
+                integer_bits: cap,
+                decimal_digits: cap,
+                scale_expansion: cap,
+                text_input_bytes: cap,
+                text_scalars: cap,
+                normalized_scalars: cap,
+                unit_edges: cap,
+                value_occurrences: cap,
+                work_units: cap,
+                result_units: cap,
+            },
+            max_candidates: cap,
+        };
+        let document = serde_json::to_value(grant).unwrap();
+        crate::provider_schema_support::assert_valid(&schema, &document, "native diagnostic grant");
+        assert_eq!(document["retained_bytes"], cap.to_string());
+        assert_eq!(
+            document["expansion_limits"]["max_candidates"],
+            cap.to_string()
+        );
+        let scalars = document["scalar_limits"].as_object().unwrap();
+        assert_eq!(scalars.len(), 10);
+        assert!(scalars.values().all(|value| value == &cap.to_string()));
+        assert_eq!(
+            serde_json::from_value::<DiagnosticGrant>(document.clone()).unwrap(),
+            grant
+        );
+        let mut malformed = document;
+        malformed["scalar_limits"]["work_units"] = serde_json::json!(cap);
+        assert!(!schema.is_valid(&malformed));
+        assert!(serde_json::from_value::<DiagnosticGrant>(malformed).is_err());
+
+        let owner = grant.budget(&Cancel::new());
+        if cap > 0 {
+            owner.retain(cap).expect("exact native retention charge");
+            owner
+                .charge(Charge::new(ChargePoint::CollectionVisit).work(Integer::from(cap)))
+                .expect("exact native work charge");
+        }
+        let native_usage = owner.usage();
+        assert_eq!(native_usage.work_units, cap);
+        assert_eq!(native_usage.retained_bytes, cap);
+        let written = serde_json::to_value(native_usage).unwrap();
+        crate::provider_schema_support::assert_valid(
+            &usage_schema,
+            &written,
+            "actual native diagnostic usage",
+        );
+        assert_eq!(
+            serde_json::from_value::<DiagnosticUsage>(written.clone()).unwrap(),
+            native_usage
+        );
+        let mut malformed = written;
+        malformed["work_units"] = serde_json::json!(cap);
+        assert!(!usage_schema.is_valid(&malformed));
+        assert!(serde_json::from_value::<DiagnosticUsage>(malformed).is_err());
+    }
+}

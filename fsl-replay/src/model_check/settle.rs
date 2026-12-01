@@ -197,6 +197,8 @@ pub struct ModelCheckRecord<T: SubjectTransition = ModelTransition> {
     /// value, outside the counterexample, its replay identity and the
     /// obligation identity, and changing no verdict.
     pub warnings: Vec<RecordWarning>,
+    /// The native verdict-phase cancellation snapshot, before diagnostics.
+    pub(crate) verdict_cancellation: Option<fsl_foundation::budget::VerdictCancellation>,
     /// The memory bound the run used and whether it was reached (ADR-025
     /// MB-2, FR-225); `None` for a subject whose memory model has no bound,
     /// such as one under `sc`.
@@ -246,6 +248,13 @@ impl CertificateChecker {
 }
 
 impl<T: SubjectTransition> ModelCheckRecord<T> {
+    /// The request cancellation captured before late diagnostic work, when
+    /// this settlement has a separate diagnostic phase.
+    #[implements("FR-226-AC-13")]
+    pub fn verdict_cancellation(&self) -> Option<fsl_foundation::budget::VerdictCancellation> {
+        self.verdict_cancellation
+    }
+
     /// This record as the FR-331 terminal record of the item at
     /// `request_index`, produced by `backend` (FR-280, FR-281). Its
     /// counterexample stays on this record: the terminal record carries the
@@ -480,6 +489,7 @@ pub fn settle_model_check_over_stutter_closure(
 /// production [`replay_protocol_trace`]).
 ///
 /// [`replay_protocol_trace`]: crate::model_check::replay::replay_protocol_trace
+#[implements("FR-226-AC-13")]
 pub fn settle_protocol_check(
     outcome: &ModelCheckOutcome<ProtocolTransition>,
     limits: &ModelCheckLimits,
@@ -504,6 +514,8 @@ pub fn settle_protocol_check(
         },
         replay,
     );
+    record.verdict_cancellation =
+        Some(fsl_foundation::budget::VerdictCancellation::capture(cancel));
     let bound = match SubjectMemory::of(
         &certificate.subject.memory,
         certificate.max_store_buffer,
@@ -838,6 +850,7 @@ fn settle<T: SubjectTransition>(
         counterexample,
         hints,
         warnings: Vec::new(),
+        verdict_cancellation: None,
         memory_bound: None,
         instance_bound: None,
         exploration: Some(outcome.stats()),
