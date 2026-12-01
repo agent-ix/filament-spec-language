@@ -717,3 +717,43 @@ fn a_zone_admitting_a_negative_clock_is_refused() {
         Err(ZoneError::NegativeClockValue { clock: 1 })
     );
 }
+
+/// Diagonal predicates 50,000 deep walk the regions on a 512 KiB stack and
+/// visit the regions a single predicate gives (FR-356-AC-5).
+#[trace("FR-356-AC-5", "TC-902")]
+#[test]
+fn a_deep_run_of_diagonals_walks_on_a_small_stack() {
+    fn visits(repeats: usize) -> usize {
+        let diagonals = vec![
+            DiagonalPredicate {
+                left: 1,
+                right: 2,
+                value: int(0),
+                strict: false,
+            };
+            repeats
+        ];
+        let mut count = 0;
+        Zone::<Integer>::universe(3)
+            .walk_regions(
+                &ceilings(&[1, 1]),
+                &diagonals,
+                &mut || true,
+                &mut |_| {
+                    count += 1;
+                    Ok(true)
+                },
+            )
+            .expect("the walk completes");
+        count
+    }
+    let expected = visits(1);
+    assert!(expected > 0);
+    let deep = std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(|| visits(50_000))
+        .expect("the thread starts")
+        .join()
+        .expect("the walk does not overflow the stack");
+    assert_eq!(deep, expected);
+}

@@ -27,6 +27,7 @@
 //! addition is checked for overflow.
 
 use filament_exact::{Integer, NonZeroInteger};
+use ix_trace_rs::implements;
 
 /// Seals [`Exact`]: only this module chooses the integers a zone may hold.
 mod sealed {
@@ -1360,54 +1361,89 @@ impl<W: Exact> Walker<'_, W> {
         self.pair(&pairs, cut)
     }
 
+    /// The order of the fractional parts of the clocks decided, then each
+    /// diagonal's truth: the choices of every pair and then of every
+    /// diagonal, depth first, on a heap stack (FR-356-AC-5).
+    #[implements("FR-356-AC-5")]
     fn pair(&mut self, pairs: &[(usize, usize, W)], cut: Cut<W>) -> Result<Flow, ZoneError> {
-        let Some(((a, b, gap), rest)) = pairs.split_first() else {
-            return self.diagonal(0, cut);
-        };
-        let minus = gap.negated();
-        let orders: [&[(usize, usize, &W, bool)]; 3] = [
-            &[(*a, *b, gap, true)],
-            &[(*a, *b, gap, false), (*b, *a, &minus, false)],
-            &[(*b, *a, &minus, true)],
-        ];
-        for bounds in orders {
-            match self.narrow(&cut, bounds)? {
-                Narrow::Empty => {}
-                Narrow::Spent => return Ok(Flow::Exhausted),
-                Narrow::Cut(next) => match self.pair(rest, next)? {
-                    Flow::Continue => {}
-                    stopped => return Ok(stopped),
-                },
-            }
-        }
-        Ok(Flow::Continue)
+        self.choices(pairs, 0, cut)
     }
 
+    #[implements("FR-356-AC-5")]
     fn diagonal(&mut self, index: usize, cut: Cut<W>) -> Result<Flow, ZoneError> {
-        let Some(predicate) = self.diagonals.get(index) else {
-            return Ok(if (self.visit)(&cut.0)? {
-                Flow::Continue
+        self.choices(&[], index, cut)
+    }
+
+    /// Decide `pairs` and then the diagonals from `start` on, counting the
+    /// pairs and diagonals as one run of levels.
+    fn choices(
+        &mut self,
+        pairs: &[(usize, usize, W)],
+        start: usize,
+        cut: Cut<W>,
+    ) -> Result<Flow, ZoneError> {
+        /// A level's cut and how many of its choices were taken.
+        struct Level<W: Exact> {
+            index: usize,
+            cut: Cut<W>,
+            taken: usize,
+        }
+        let diagonals = self.diagonals;
+        let total = pairs.len() + diagonals.len();
+        let mut stack: Vec<Level<W>> = Vec::new();
+        let mut entering = Some((start, cut));
+        loop {
+            if let Some((index, cut)) = entering.take() {
+                if index >= total {
+                    if !(self.visit)(&cut.0)? {
+                        return Ok(Flow::Stop);
+                    }
+                } else {
+                    stack.push(Level {
+                        index,
+                        cut,
+                        taken: 0,
+                    });
+                }
+            }
+            let Some(level) = stack.last_mut() else {
+                return Ok(Flow::Continue);
+            };
+            let choice = level.taken;
+            let narrowed = if let Some((a, b, gap)) = pairs.get(level.index) {
+                let minus = gap.negated();
+                let bounds: &[(usize, usize, &W, bool)] = match choice {
+                    0 => &[(*a, *b, gap, true)],
+                    1 => &[(*a, *b, gap, false), (*b, *a, &minus, false)],
+                    2 => &[(*b, *a, &minus, true)],
+                    _ => {
+                        stack.pop();
+                        continue;
+                    }
+                };
+                level.taken += 1;
+                self.narrow(&level.cut, bounds)?
             } else {
-                Flow::Stop
-            });
-        };
-        let (l, r) = (predicate.left, predicate.right);
-        let (value, minus) = (&predicate.value, predicate.value.negated());
-        let truths: [&[(usize, usize, &W, bool)]; 2] = [
-            &[(l, r, value, predicate.strict)],
-            &[(r, l, &minus, !predicate.strict)],
-        ];
-        for bounds in truths {
-            match self.narrow(&cut, bounds)? {
+                let predicate = &diagonals[level.index - pairs.len()];
+                let (l, r) = (predicate.left, predicate.right);
+                let (value, minus) = (&predicate.value, predicate.value.negated());
+                let bounds: &[(usize, usize, &W, bool)] = match choice {
+                    0 => &[(l, r, value, predicate.strict)],
+                    1 => &[(r, l, &minus, !predicate.strict)],
+                    _ => {
+                        stack.pop();
+                        continue;
+                    }
+                };
+                level.taken += 1;
+                self.narrow(&level.cut, bounds)?
+            };
+            match narrowed {
                 Narrow::Empty => {}
                 Narrow::Spent => return Ok(Flow::Exhausted),
-                Narrow::Cut(next) => match self.diagonal(index + 1, next)? {
-                    Flow::Continue => {}
-                    stopped => return Ok(stopped),
-                },
+                Narrow::Cut(next) => entering = Some((level.index + 1, next)),
             }
         }
-        Ok(Flow::Continue)
     }
 }
 
