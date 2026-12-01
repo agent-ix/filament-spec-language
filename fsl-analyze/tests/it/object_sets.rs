@@ -546,6 +546,12 @@ fn binding(item: &Json) -> Option<String> {
     .map(str::to_owned)
 }
 
+/// The FR-181-AC-21 identity of an object key: the lowercase hex of its
+/// UTF-8 bytes, written once.
+fn identity_hex(key: &str) -> String {
+    key.bytes().map(|b| format!("{b:02x}")).collect()
+}
+
 fn short(value: &Json) -> String {
     value.to_string().chars().take(300).collect()
 }
@@ -699,19 +705,8 @@ fn probabilistic_findings(from: Subject, route: Probabilistic, cases: &[Case]) -
             wrong.extend(judge(case, 0, &document, 0));
             continue;
         };
-        // These authored cases use five ASCII object keys. FR-181 writes
-        // their UTF-8 octets, retaining the same instance order.
-        let expected: Vec<_> = expected
-            .iter()
-            .map(|key| match *key {
-                "a" => "61",
-                "b" => "62",
-                "c" => "63",
-                "d" => "64",
-                "e" => "65",
-                other => panic!("add the hand-written wire oracle for {other}"),
-            })
-            .collect();
+        // FR-181-AC-21: an identity is the hex of the key's UTF-8 bytes.
+        let expected: Vec<String> = expected.iter().map(|key| identity_hex(key)).collect();
         let item = &document["items"][0];
         let entries = match route {
             Probabilistic::Exact => &item["record"]["basis"]["entries"],
@@ -728,9 +723,6 @@ fn probabilistic_findings(from: Subject, route: Probabilistic, cases: &[Case]) -
                     .or_else(|| entry["binding"]["key"]["identity"].as_str())
             })
             .collect();
-        // `expected` already holds the FR-181 identity, the lowercase hex of
-        // the key's UTF-8 bytes, written once (FR-181-AC-21).
-        let expected: Vec<String> = expected.iter().map(|key| (*key).to_owned()).collect();
         if listed != expected {
             wrong.push(format!(
                 "{}: expected {expected:?}, listed {listed:?}, item {} {}",
@@ -778,8 +770,7 @@ fn check_conformance(cases: &[Case]) {
                     // The counterexample's protocol subject
                     // names the blocked key.
                     Some(key) => {
-                        // FR-181-AC-21: identity is the hex of the key's bytes.
-                        let hex: String = key.bytes().map(|b| format!("{b:02x}")).collect();
+                        let hex = identity_hex(key);
                         result == "refuted"
                             && item["counterexample"]
                                 .to_string()
