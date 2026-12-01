@@ -11,6 +11,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::Value;
 
+mod envelope;
+pub(super) use envelope::read_with_budget;
+pub use envelope::{
+    read_general_long_run_probability_certificate, write_general_long_run_probability_certificate,
+    GeneralLongRunDocument, ProbabilityLimitReading,
+};
+
 /// The seven closed General monitor stages. References retain complete native
 /// keys; schedules retain their original raw canonical owner.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -829,5 +836,272 @@ mod tests {
             place: ClockPlace::Integer(0),
         }];
         assert!(source.encode().is_err());
+    }
+
+    fn envelope_document(
+        optimization: super::super::LongRunOptimization,
+        reading: ProbabilityLimitReading,
+    ) -> GeneralLongRunDocument {
+        use super::super::{
+            ExactProbabilityValue, LongRunPolicyChoice, LongRunPolicyRow,
+            LongRunProbabilityComponent, LongRunProbabilityDocument,
+        };
+        let state = key(&GeneralLongRunControl::Ready { held: true });
+        GeneralLongRunDocument {
+            certificate: LongRunProbabilityDocument {
+                identity: super::super::ObligationIdentity::new(crate::fixture_node(1), None, 0),
+                optimization,
+                fairness: Vec::new(),
+                predicate_states: vec![state.clone()],
+                values: vec![ExactProbabilityValue {
+                    state: state.clone(),
+                    value: filament_exact::Rational::new(1_i64.into(), 1_i64.into()).unwrap(),
+                }],
+                components: vec![LongRunProbabilityComponent {
+                    value: filament_exact::Rational::new(1_i64.into(), 1_i64.into()).unwrap(),
+                    gain: filament_exact::Rational::new(1_i64.into(), 1_i64.into()).unwrap(),
+                    bias: vec![ExactProbabilityValue {
+                        state: state.clone(),
+                        value: filament_exact::Rational::new(0_i64.into(), 1_i64.into()).unwrap(),
+                    }],
+                    policy: Some(vec![LongRunPolicyRow {
+                        state,
+                        choice: LongRunPolicyChoice::Deterministic(ProductAction::TerminalStutter),
+                    }]),
+                }],
+            },
+            unit: crate::fixture_node(2),
+            scale: 2,
+            reading,
+            ranking: Vec::new(),
+            policy: Vec::new(),
+            conditional: None,
+        }
+    }
+
+    #[trace("FR-920-AC-12", "FSpec-FR-725-AC-13")]
+    #[test]
+    fn general_envelope_round_trips_all_five_optimizations_and_directional_readings() {
+        use super::super::LongRunOptimization;
+        let cancel = Cancel::new();
+        for (optimization, reading, label) in [
+            (
+                LongRunOptimization::Minimum,
+                ProbabilityLimitReading::Liminf,
+                "minimum",
+            ),
+            (
+                LongRunOptimization::Maximum,
+                ProbabilityLimitReading::Limsup,
+                "maximum",
+            ),
+            (
+                LongRunOptimization::Workload,
+                ProbabilityLimitReading::Liminf,
+                "workload",
+            ),
+            (
+                LongRunOptimization::Workload,
+                ProbabilityLimitReading::Limsup,
+                "workload",
+            ),
+            (
+                LongRunOptimization::WorkloadMinimum,
+                ProbabilityLimitReading::Liminf,
+                "workload-minimum",
+            ),
+            (
+                LongRunOptimization::WorkloadMaximum,
+                ProbabilityLimitReading::Limsup,
+                "workload-maximum",
+            ),
+        ] {
+            let expected = envelope_document(optimization, reading);
+            let bytes =
+                write_general_long_run_probability_certificate(&expected, limits(), &cancel)
+                    .unwrap();
+            assert_eq!(
+                read_general_long_run_probability_certificate(&bytes, limits(), &cancel).unwrap(),
+                expected
+            );
+            let wire: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(wire["objective"]["optimization"], label);
+            assert_eq!(
+                wire["objective"]["timed"]["projection"],
+                "region-corner-envelope/v1"
+            );
+            assert_eq!(wire["realization"], json!({"kind":"corner-limit/v1"}));
+            super::super::tests::assert_backend_provider_schema(&bytes);
+        }
+    }
+
+    #[trace("FR-920-AC-12", "FSpec-FR-725-AC-15")]
+    #[test]
+    fn general_conditional_codec_preserves_roles_and_forbids_outer_component_recipes() {
+        use super::super::{LongRunOptimization, ProbabilityConditional};
+        let cancel = Cancel::new();
+        let part = write_general_long_run_probability_certificate(
+            &envelope_document(
+                LongRunOptimization::Maximum,
+                ProbabilityLimitReading::Limsup,
+            ),
+            limits(),
+            &cancel,
+        )
+        .unwrap();
+        for conditional in [
+            ProbabilityConditional::Ratio {
+                numerator: part.clone(),
+                denominator: part.clone(),
+            },
+            ProbabilityConditional::Optimum {
+                post: part.clone(),
+                reset: part.clone(),
+            },
+            ProbabilityConditional::Vacuous,
+        ] {
+            let mut expected = envelope_document(
+                LongRunOptimization::Maximum,
+                ProbabilityLimitReading::Limsup,
+            );
+            expected.certificate.components.clear();
+            if matches!(conditional, ProbabilityConditional::Vacuous) {
+                expected.certificate.values.clear();
+            }
+            expected.conditional = Some(conditional);
+            let bytes =
+                write_general_long_run_probability_certificate(&expected, limits(), &cancel)
+                    .unwrap();
+            assert_eq!(
+                read_general_long_run_probability_certificate(&bytes, limits(), &cancel).unwrap(),
+                expected
+            );
+            let wire: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(wire["kind"], "conditional");
+            for member in ["components", "ranking", "policy", "realization"] {
+                assert!(
+                    wire.get(member).is_none(),
+                    "outer conditional contains {member}"
+                );
+                let mut altered = wire.clone();
+                altered[member] = if member == "realization" {
+                    json!({"kind":"corner-limit/v1"})
+                } else {
+                    json!([])
+                };
+                assert!(read_general_long_run_probability_certificate(
+                    &super::super::canonical(&altered, limits().bytes).unwrap(),
+                    limits(),
+                    &cancel
+                )
+                .is_err());
+            }
+            super::super::tests::assert_backend_provider_schema(&bytes);
+            expected.certificate.components = envelope_document(
+                LongRunOptimization::Maximum,
+                ProbabilityLimitReading::Limsup,
+            )
+            .certificate
+            .components;
+            assert!(
+                write_general_long_run_probability_certificate(&expected, limits(), &cancel)
+                    .is_err()
+            );
+        }
+    }
+
+    #[trace("FR-920-AC-12", "FR-921-AC-33", "FSpec-FR-725-AC-13")]
+    #[test]
+    fn general_envelope_rejects_mixed_recipes_wrong_direction_and_policy_aliases() {
+        use super::super::LongRunOptimization;
+        let cancel = Cancel::new();
+        let bytes = write_general_long_run_probability_certificate(
+            &envelope_document(
+                LongRunOptimization::Maximum,
+                ProbabilityLimitReading::Limsup,
+            ),
+            limits(),
+            &cancel,
+        )
+        .unwrap();
+        let original: Value = serde_json::from_slice(&bytes).unwrap();
+        let edits: &[fn(&mut Value)] = &[
+            |wire| wire["objective"]["timed"]["reading"] = json!("liminf"),
+            |wire| wire["objective"]["timed"]["projection"] = json!("reset-position/v1"),
+            |wire| wire["objective"]["timed"]["projection"] = json!("unknown"),
+            |wire| {
+                wire["objective"]["timed"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("projection");
+            },
+            |wire| wire["realization"] = json!({"kind":"fixed/v1"}),
+            |wire| wire["realization"]["epsilon"] = json!("1/10"),
+            |wire| wire["counter"] = json!(0),
+            |wire| wire["clock_mask"] = json!([]),
+            |wire| wire["components"][0]["policy"] = json!([]),
+            |wire| {
+                wire["components"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("policy");
+            },
+            |wire| wire["components"][0]["policy"][0]["choice"] = json!(["free-delays", []]),
+            |wire| {
+                wire["objective"]["fairness"] =
+                    json!([{"kind":"strong","operation":"A","granularity":"whole"}])
+            },
+        ];
+        for edit in edits {
+            let mut wire = original.clone();
+            edit(&mut wire);
+            let bytes = super::super::canonical(&wire, limits().bytes).unwrap();
+            assert!(
+                read_general_long_run_probability_certificate(&bytes, limits(), &cancel).is_err(),
+                "admitted malformed envelope {wire}"
+            );
+        }
+    }
+
+    #[trace("FR-920-AC-12", "FR-921-AC-33", "FSpec-FR-725-AC-13")]
+    #[test]
+    fn general_decoder_preserves_the_callers_consumed_work_and_storage() {
+        use super::super::LongRunOptimization;
+        let cancel = Cancel::new();
+        let bytes = write_general_long_run_probability_certificate(
+            &envelope_document(
+                LongRunOptimization::Maximum,
+                ProbabilityLimitReading::Limsup,
+            ),
+            limits(),
+            &cancel,
+        )
+        .unwrap();
+        let mut limits = limits();
+        limits.accounting.work_units = 5;
+        let scope = filament_exact::WorkScope::new(limits.accounting);
+        let mut meter = scope.meter();
+        meter
+            .charge(
+                filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
+                    .work(filament_exact::Integer::from(4_u64)),
+            )
+            .unwrap();
+        let mut storage = 17;
+        assert!(matches!(
+            read_with_budget(&bytes, limits, &cancel, &mut meter, &mut storage),
+            Err(ProbabilityDocumentError::Accounting(_))
+        ));
+        assert_eq!(scope.consumed_work(), 4);
+        assert_eq!(storage, 17);
+        let mut meter = self::limits().accounting_meter(&cancel);
+        let mut storage = self::limits().storage_bytes;
+        assert!(matches!(
+            read_with_budget(&bytes, self::limits(), &cancel, &mut meter, &mut storage),
+            Err(ProbabilityDocumentError::Limit {
+                limit: super::super::ProbabilityDocumentLimit::StorageBytes,
+                ..
+            })
+        ));
     }
 }

@@ -374,7 +374,9 @@ pub fn write_reset_long_run_probability_certificate(
     let optimization = match certificate.optimization {
         LongRunOptimization::Minimum => "minimum",
         LongRunOptimization::Maximum => "maximum",
-        LongRunOptimization::Workload => return Err(ProbabilityDocumentError::Unsupported),
+        LongRunOptimization::Workload
+        | LongRunOptimization::WorkloadMinimum
+        | LongRunOptimization::WorkloadMaximum => return Err(ProbabilityDocumentError::Unsupported),
     };
     if !certificate.fairness.is_empty() {
         return Err(ProbabilityDocumentError::MalformedMember("fairness"));

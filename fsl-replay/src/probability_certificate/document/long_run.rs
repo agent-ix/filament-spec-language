@@ -77,14 +77,21 @@ pub enum LongRunOptimization {
     Minimum,
     /// `under every scheduler` with a `<=` bound.
     Maximum,
+    /// A General delay-weighted workload with residual minimum choices.
+    WorkloadMinimum,
+    /// A General delay-weighted workload with residual maximum choices.
+    WorkloadMaximum,
 }
 
 impl LongRunOptimization {
-    fn as_str(self) -> &'static str {
+    #[implements("FR-920-AC-12", "FSpec-FR-725-AC-13")]
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Workload => "workload",
             Self::Minimum => "minimum",
             Self::Maximum => "maximum",
+            Self::WorkloadMinimum => "workload-minimum",
+            Self::WorkloadMaximum => "workload-maximum",
         }
     }
 
@@ -631,11 +638,18 @@ impl Encode for Events<'_> {
 }
 
 /// Write only the canonical, structurally admitted long-run representation.
+#[implements("FR-920-AC-12", "FSpec-FR-725-AC-13")]
 pub fn write_long_run_probability_certificate(
     document: &LongRunProbabilityDocument,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    if matches!(
+        document.optimization,
+        LongRunOptimization::WorkloadMinimum | LongRunOptimization::WorkloadMaximum
+    ) {
+        return Err(ProbabilityDocumentError::OptimizationMismatch);
+    }
     poll(cancel)?;
     let events = Events {
         document,
@@ -654,11 +668,18 @@ pub fn write_long_run_probability_certificate(
 }
 
 /// Write a canonical weighted long-run document; construction grants no verdict.
+#[implements("FR-920-AC-12", "FSpec-FR-725-AC-13")]
 pub fn write_weighted_long_run_probability_certificate(
     document: &WeightedLongRunProbabilityDocument,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    if matches!(
+        document.certificate.optimization,
+        LongRunOptimization::WorkloadMinimum | LongRunOptimization::WorkloadMaximum
+    ) {
+        return Err(ProbabilityDocumentError::OptimizationMismatch);
+    }
     poll(cancel)?;
     let events = Events {
         document: &document.certificate,
