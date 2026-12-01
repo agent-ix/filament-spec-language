@@ -976,14 +976,15 @@ fn value_invariant_items(
 }
 
 /// Every member, at any depth, of the JSON `value` keyed `each`.
-struct EachMembers {
+struct EachMembers<'a> {
     /// How many were found.
     count: usize,
     /// Whether to stop at the first.
     first: bool,
+    values: std::marker::PhantomData<&'a Value>,
 }
 
-impl<'a> filament_walk::Walk for EachMembers {
+impl<'a> filament_walk::Walk for EachMembers<'a> {
     type Node = &'a Value;
     type Frame = ();
     /// The first `each` member, when only the first is wanted.
@@ -1024,6 +1025,7 @@ fn contains_each(value: &Value) -> bool {
         &mut EachMembers {
             count: 0,
             first: true,
+            values: std::marker::PhantomData,
         },
         value,
     )
@@ -1035,6 +1037,7 @@ fn each_count(value: &Value) -> usize {
     let mut members = EachMembers {
         count: 0,
         first: false,
+        values: std::marker::PhantomData,
     };
     let _ = filament_walk::walk(&mut members, value);
     members.count
@@ -1491,5 +1494,33 @@ mod tests {
             sources: crate::Sources::default(),
         };
         assert!(!is_internal_item_failure(&refusal));
+    }
+
+    /// FR-356-AC-10: a 100,000-deep JSON value with one `each` member
+    /// innermost is walked on a 512 KiB stack, then drained iteratively.
+    #[trace("TC-3246", "FR-356-AC-10")]
+    #[test]
+    fn a_100000_deep_request_counts_its_one_each_on_a_small_stack() {
+        let found = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut value = json!({"each": {"population": "p"}});
+                for _ in 0..100_000 {
+                    value = json!([value]);
+                }
+                let found = (each_count(&value), contains_each(&value));
+                fsl_foundation::walk::drop_children(&mut value, |value, pending| match value {
+                    serde_json::Value::Array(items) => pending.append(items),
+                    serde_json::Value::Object(members) => {
+                        pending.extend(std::mem::take(members).into_iter().map(|(_, v)| v));
+                    }
+                    _ => {}
+                });
+                found
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(found, (1, true));
     }
 }

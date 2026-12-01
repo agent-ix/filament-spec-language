@@ -2025,4 +2025,41 @@ mod tests {
         }
         assert!(refused.is_empty(), "{}", refused.join("\n"));
     }
+
+    /// FR-356-AC-10: a 100,000-link `Dependency` refusal chain is followed
+    /// to its innermost clock refusal on a 512 KiB stack. The chain is
+    /// leaked: `CompileRefusal` still drops recursively.
+    #[trace("TC-3246", "FR-356-AC-10")]
+    #[test]
+    fn a_100000_link_dependency_chain_reaches_its_clock_refusal_on_a_small_stack() {
+        let clock = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut refusal = fsl_replay::spine::CompileRefusal::Emit(
+                    fsl_replay::spine::EmitRefusal::ClockSelection(Box::new(
+                        fsl_replay::spine::ClockSelectionRefusal {
+                            cause: fsl_replay::spine::ClockSelectionCause::UnusedClockSelection,
+                            clock: "innermost".to_owned(),
+                            declaration: None,
+                            supplied: None,
+                            unit: None,
+                        },
+                    )),
+                    None,
+                );
+                for _ in 0..100_000 {
+                    refusal = fsl_replay::spine::CompileRefusal::Dependency {
+                        path: Vec::new(),
+                        refusal: Box::new(refusal),
+                    };
+                }
+                let refusal: &'static fsl_replay::spine::CompileRefusal =
+                    Box::leak(Box::new(refusal));
+                clock_selection_refusal(refusal).map(|found| found.clock.clone())
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(clock.as_deref(), Some("innermost"));
+    }
 }

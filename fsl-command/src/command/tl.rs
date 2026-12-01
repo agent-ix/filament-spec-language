@@ -1772,4 +1772,40 @@ mod tests {
                 if found == "native-tl-lowering-result/1"
         ));
     }
+
+    /// FR-356-AC-10: a 100,000-deep `Not` chain over one `holds` atom is
+    /// lowered and displayed, as the TL entry does, on a 512 KiB stack.
+    #[trace("TC-3246", "FR-356-AC-10")]
+    #[test]
+    fn a_100000_deep_not_chain_lowers_and_displays_on_a_small_stack() {
+        const DEEP: usize = 100_000;
+        let text = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                use fsl_semantics::check::{FormulaNode, FormulaNodeId};
+                let mut nodes = vec![FormulaNode::Holds {
+                    span: fsl_foundation::Span { start: 0, end: 0 },
+                }];
+                nodes.extend(
+                    (0..DEEP).map(|index| FormulaNode::Not(FormulaNodeId::from_arena_index(index))),
+                );
+                let labels = std::collections::BTreeMap::from([(
+                    FormulaNodeId::from_arena_index(0),
+                    "x".to_owned(),
+                )]);
+                let mut lowered = super::Lowered::default();
+                let root = lowered
+                    .lower(&nodes, FormulaNodeId::from_arena_index(DEEP), &labels)
+                    .expect("the chain lowers");
+                (
+                    super::display(&lowered.nodes, root),
+                    lowered.nodes.len(),
+                    lowered.atoms.len(),
+                )
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(text, (format!("{}p0", "!".repeat(DEEP)), DEEP + 1, 1));
+    }
 }

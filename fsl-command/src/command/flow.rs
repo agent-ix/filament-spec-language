@@ -1660,4 +1660,33 @@ mod tests {
             super::super::RunCause::AnalyzeRequest { ref member, .. } if member == "flow-report"
         ));
     }
+
+    /// FR-356-AC-10: 100,000 one-choice dimensions under a limit of 1 give
+    /// one tuple of length 100,000 on a 512 KiB stack; a zero limit, no
+    /// dimension and an empty dimension keep their results.
+    #[trace("TC-3246", "FR-356-AC-10")]
+    #[test]
+    fn a_100000_dimension_product_runs_on_a_small_stack() {
+        let shape = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let choices = vec![vec![None]; 100_000];
+                let product = product_limited(&choices, 1);
+                product.iter().map(Vec::len).collect::<Vec<_>>()
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(shape, [100_000]);
+        let shape = |choices: &[Vec<Option<ClaimWitness>>], limit| {
+            product_limited(choices, limit)
+                .iter()
+                .map(Vec::len)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shape(&[vec![None]], 0), Vec::<usize>::new());
+        assert_eq!(shape(&[], 5), [0]);
+        assert_eq!(shape(&[vec![None], Vec::new()], 5), Vec::<usize>::new());
+        assert_eq!(shape(&[vec![None, None], vec![None, None]], 3), [2, 2, 2]);
+    }
 }
