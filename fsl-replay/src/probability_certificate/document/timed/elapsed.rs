@@ -281,7 +281,7 @@ pub(super) fn check_event(
     {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
-    let Some((_, watch)) = super::bounded_event(claim, scale) else {
+    let Some((_, watch)) = super::bounded_event(claim, scale, super::window_subdivisions()) else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
     let binding = claim_binding(system, claim)

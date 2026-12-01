@@ -1308,7 +1308,7 @@ fn a_changed_table_is_named() {
     let changed = read(REQUIREMENT)
         .replace("`timed/explore.rs`", "`timed/search.rs`")
         .replace("| module, except S-9 |", "| module |")
-        .replace("| S-2 | Shared semantics |", "| S-2 | Producer object |")
+        .replace("| S-3 | Shared semantics |", "| S-3 | Producer object |")
         .replace("| R-62 |", "| R-63 |")
         .replace("`FiniteTracePopulation`", "`FiniteTrace`")
         .replace(
@@ -1329,7 +1329,7 @@ fn a_changed_table_is_named() {
         "class \"Checker code\": FR-1051 has timed/search.rs, the data does not",
         "class \"Checker code\": the data has timed/explore.rs, FR-1051 does not",
         "base row B-7 exceptions: the data has S-9, FR-1051 does not",
-        "exception row S-2: rule \"Producer object\" is not the data's \"Shared semantics\"",
+        "exception row S-3: rule \"Producer object\" is not the data's \"Shared semantics\"",
         "routes: FR-1051 has R-63, the data does not",
         "routes: the data has R-62, FR-1051 does not",
         "producer-built types: FR-1051 has FiniteTrace, the data does not",

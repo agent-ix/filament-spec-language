@@ -237,6 +237,27 @@ pub(crate) fn timers_document(max: u64, operations: &[(&str, &[&str])]) -> Vec<u
 pub(crate) const DENSE: &str = "dimension Time;\nunit s : Time = rational(1, 1);\n\
      unit ms : Time = rational(1, 1000) * s;\ntime M dense unit ms;\n";
 
+/// The residual of `always[0, b] eventually[c, c] p` after position 0 has
+/// been read: the outer `always` (occurrence 0) and the inner `eventually`
+/// it started (occurrence 1), both at elapsed 0, in FR-196's normal form.
+pub(crate) fn residual_at_origin() -> Json {
+    json!([
+        "and",
+        ["always", "0", "0", "0"],
+        ["eventually", "1", "0", "0"]
+    ])
+}
+
+/// Whether `key` is the initial product key of such a claim over one clock:
+/// [`residual_at_origin`] with that clock at 0.
+pub(crate) fn is_window_origin(key: &[u8]) -> bool {
+    let key: Json = serde_json::from_slice(key).expect("a canonical key");
+    // The region state is `["region", discrete, unit, scale, clocks, ...]`,
+    // each clock `[identity, integer, cap, fraction class]`.
+    let clock = &key[4][1][4][0];
+    key[5] == json!(["window", residual_at_origin()]) && clock[1] == "0" && clock[3] == "0"
+}
+
 /// A checked package with its snapshot of `c` (`phase` 0, every Boolean
 /// false).
 pub(crate) struct World {
