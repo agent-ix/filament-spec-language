@@ -1182,6 +1182,7 @@ mod tests {
         ProbProduct {
             states: vec![ProbKey {
                 binding: None,
+                activation_binding: None,
                 model: vec![0],
                 monitor: None,
                 accumulator: None,

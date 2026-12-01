@@ -390,6 +390,9 @@ pub(super) struct RewardMember {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Keyed {
     pub(super) window: Window,
+    /// An `on each` instance whose guard has not yet held: no window product
+    /// has started, so the key carries no claim clock, monitor or accumulator.
+    pub(super) pending: bool,
     pub(super) query: Rc<WindowQuery>,
     pub(super) reward: Option<Rc<RewardMember>>,
 }
@@ -401,6 +404,11 @@ pub(super) struct WindowWatch<'a> {
     until: Option<&'a CheckedPredicate>,
     holds: Option<&'a CheckedPredicate>,
     reward_name: Option<&'a Identifier>,
+    /// The `on each` guard, when written; the window starts at its first true
+    /// position (FR-875-AC-11).
+    guard: Option<fsl_semantics::check::ActivationGuard<'a>>,
+    /// The activation instance the guard is read for, set by `rebuild`.
+    pub(super) instance: RefCell<Option<filament_exact::ObjectReference>>,
     reward: Option<Rc<RewardMember>>,
     /// The time-lock value of every open state the enumerator reached, for
     /// the lock pre-pass.
@@ -420,7 +428,23 @@ pub(super) struct WindowClaim<'a> {
 pub(super) fn claim_measure(
     claim: &CheckedProbabilisticClaim,
 ) -> Option<(Rational, WindowKind, MeasureReads<'_>, Bound, bool)> {
-    if !matches!(claim.activation, ClaimActivation::Origin) {
+    let activation_supported = match &claim.activation {
+        ClaimActivation::Origin => true,
+        ClaimActivation::Each { .. } => matches!(
+            &claim.form,
+            ProbForm::Probability {
+                event: Event::Compare {
+                    measure: BoundedMeasure::Steps {
+                        timed_within: Some(_),
+                        ..
+                    },
+                    ..
+                },
+                ..
+            }
+        ),
+    };
+    if !activation_supported {
         return None;
     }
     fn weighted(fraction: &FractionMeasure) -> Option<(&Identifier, Rational)> {
@@ -569,6 +593,8 @@ pub(super) fn window_claim<'a>(
             holds: reads.holds,
             reward_name: reads.reward,
             reward,
+            guard: claim.activation.guard(),
+            instance: RefCell::new(None),
             open: RefCell::new(BTreeMap::new()),
         },
     }))
@@ -605,9 +631,49 @@ impl WindowWatch<'_> {
         })
     }
 
+    /// Whether the `on each` guard holds at `state`; true when none is written.
+    fn activated(
+        &self,
+        system: &ModelSystem<'_>,
+        binding: Option<&filament_exact::ObjectReference>,
+        state: &ModelSimState,
+        cancel: &Cancel,
+    ) -> Result<bool, ProbabilityDocumentError> {
+        let (Some(guard), Some(instance)) = (self.guard, self.instance.borrow().clone()) else {
+            return Ok(true);
+        };
+        let readings = system
+            .state_predicates_bound_with_cancel(
+                state,
+                &[(&guard, binding, vec![Value::Reference(instance)])],
+                cancel,
+            )
+            .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+        match readings.as_slice() {
+            [fsl_eval::simulation::model::PredicateReading::True] => Ok(true),
+            [fsl_eval::simulation::model::PredicateReading::False] => Ok(false),
+            _ => Err(ProbabilityDocumentError::Unsupported),
+        }
+    }
+
+    /// The state before the guard first holds: a waiting window that no delay
+    /// advances.
+    fn waiting(&self) -> Phase {
+        Phase::Window(Box::new(Keyed {
+            window: Window {
+                w: 0,
+                monitor: Monitor::Waiting,
+            },
+            pending: true,
+            query: Rc::clone(&self.query),
+            reward: self.reward.clone(),
+        }))
+    }
+
     fn keyed(&self, window: Window) -> Phase {
         Phase::Window(Box::new(Keyed {
             window,
+            pending: false,
             query: Rc::clone(&self.query),
             reward: self.reward.clone(),
         }))
@@ -621,12 +687,18 @@ impl WindowWatch<'_> {
         state: &ModelSimState,
         cancel: &Cancel,
     ) -> Result<(Phase, u64), ProbabilityDocumentError> {
+        if !self.activated(system, binding, state, cancel)? {
+            return Ok((self.waiting(), 0));
+        }
         let seen = self.read(system, binding, state, cancel)?;
         Ok((self.keyed(self.query.initial(seen)), 0))
     }
 
     /// One delay unit.
     pub(super) fn delay(&self, keyed: &Keyed) -> (Phase, u64) {
+        if keyed.pending {
+            return (self.waiting(), 0);
+        }
         let next = self.query.advance(&keyed.window, 1);
         let w = next.w;
         (self.keyed(next), w)
@@ -643,6 +715,13 @@ impl WindowWatch<'_> {
         rewards: &[(Identifier, Value)],
         cancel: &Cancel,
     ) -> Result<(Phase, u64), ProbabilityDocumentError> {
+        if keyed.pending {
+            if !self.activated(system, binding, post, cancel)? {
+                return Ok((self.waiting(), 0));
+            }
+            let seen = self.read(system, binding, post, cancel)?;
+            return Ok((self.keyed(self.query.initial(seen)), 0));
+        }
         if !keyed.window.open() {
             return Ok((Phase::Window(Box::new(keyed.clone())), keyed.window.w));
         }
@@ -663,6 +742,9 @@ impl WindowWatch<'_> {
 
     /// Entry into the idle tail.
     pub(super) fn tail(&self, keyed: &Keyed) -> Phase {
+        if keyed.pending {
+            return self.waiting();
+        }
         self.keyed(self.query.tail(&keyed.window))
     }
 }
@@ -903,9 +985,10 @@ fn graph_failure(
     )
 }
 
-/// The checker's own graph of a time-window measure under its scheduler,
+/// The checker's own graph of a time-window measure under its admitted scheduler,
 /// after the lock pre-pass, with each terminal's payoff.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+#[implements("FR-204-AC-41", "FR-875-AC-11")]
 pub(super) fn rebuild(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -913,6 +996,7 @@ pub(super) fn rebuild(
     timed: &TimedSystem<'_, '_>,
     scale: u64,
     limits: ProbabilityDocumentLimits,
+    activation: Option<&filament_exact::ObjectReference>,
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
@@ -929,6 +1013,7 @@ pub(super) fn rebuild(
     let binding = claim_binding(system, claim)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?
         .map(|binding| binding.reference);
+    *measure.watch.instance.borrow_mut() = activation.cloned();
     let watch = Watch::Window(&measure.watch);
     let mut terminals = BTreeMap::new();
     let mut graph = enumerate_digital_deadline(
@@ -953,7 +1038,64 @@ pub(super) fn rebuild(
         cancel,
         &mut GraphWork::metered(meter),
     )?;
+    if let Some(activation) = activation {
+        let rekey = |key: &ProbabilityProductKey| {
+            activation_key(key, activation).map_err(ProbabilityDocumentError::Graph)
+        };
+        let mut states = BTreeMap::new();
+        for (key, mut state) in graph.states {
+            for choice in &mut state.choices {
+                for edge in choice {
+                    edge.target = rekey(&edge.target)?;
+                }
+            }
+            states.insert(rekey(&key)?, state);
+        }
+        graph.states = states;
+        graph.initial = rekey(&graph.initial)?;
+        graph.scheduler_actions = graph
+            .scheduler_actions
+            .into_iter()
+            .map(|(key, actions)| Ok((rekey(&key)?, actions)))
+            .collect::<Result<_, ProbabilityDocumentError>>()?;
+        if let Some(actions) = graph.actions_by_state.take() {
+            graph.actions_by_state = Some(
+                actions
+                    .into_iter()
+                    .map(|(key, actions)| Ok((rekey(&key)?, actions)))
+                    .collect::<Result<_, ProbabilityDocumentError>>()?,
+            );
+        }
+        terminals = terminals
+            .into_iter()
+            .map(|(key, terminal)| Ok((rekey(&key)?, terminal)))
+            .collect::<Result<_, ProbabilityDocumentError>>()?;
+    }
     Ok((graph, terminals))
+}
+
+#[implements("FR-204-AC-41", "FR-875-AC-11")]
+pub(super) fn activation_key(
+    key: &ProbabilityProductKey,
+    activation: &filament_exact::ObjectReference,
+) -> Result<ProbabilityProductKey, ExactProbabilityGraphError> {
+    let mut product: serde_json::Value = serde_json::from_slice(key.as_bytes())
+        .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
+    let members = product
+        .as_array_mut()
+        .ok_or(ExactProbabilityGraphError::InvalidDigitalKey)?;
+    let Some(binding) = members.get_mut(1) else {
+        return Err(ExactProbabilityGraphError::InvalidDigitalKey);
+    };
+    let text = fsl_eval::simulation::model::reference_canonical_text(activation)
+        .map_err(|_| ExactProbabilityGraphError::UnsupportedBinding)?;
+    let each: serde_json::Value =
+        serde_json::from_str(&text).map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
+    let over = std::mem::replace(binding, serde_json::Value::Null);
+    *binding = serde_json::json!({"over": over, "each": each});
+    let bytes = fsl_foundation::canonical_json::encode(&product)
+        .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
+    Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
 }
 
 /// The witness of a refuting document under every scheduler, and the relation
@@ -1070,7 +1212,7 @@ pub(super) fn check_with(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     let rebuilt = rebuild(
-        system, claim, &measure, timed, scale, limits, cancel, meter, storage,
+        system, claim, &measure, timed, scale, limits, None, cancel, meter, storage,
     );
     let (graph, terminals) = rebuilt?;
     let every = matches!(claim.scheduler, ProbScheduler::Every);
@@ -1257,6 +1399,28 @@ pub(in crate::probability_certificate) fn replay(
     if binding != witness.binding {
         return Err(Error::Refused);
     }
+    let activation = match &claim.activation {
+        fsl_semantics::check::ClaimActivation::Origin if witness.instance.is_none() => None,
+        fsl_semantics::check::ClaimActivation::Each { value_type, .. } => {
+            let Some(instance) = witness.instance.as_ref() else {
+                return Err(Error::Refused);
+            };
+            let filament_exact::ValueType::Reference(object) = &**value_type else {
+                return Err(Error::Refused);
+            };
+            let members = system.instances(value_type).map_err(|_| Error::Refused)?;
+            let known = members.iter().any(|member| {
+                system
+                    .written_reference(object.clone(), member)
+                    .is_ok_and(|reference| &reference == instance)
+            });
+            if !known {
+                return Err(Error::Refused);
+            }
+            Some(instance.clone())
+        }
+        _ => return Err(Error::Refused),
+    };
     let mut meter = work
         .map_or_else(
             || filament_exact::Meter::new(document_limits.accounting),
@@ -1270,6 +1434,7 @@ pub(in crate::probability_certificate) fn replay(
         &timed,
         scale,
         document_limits,
+        activation.as_ref(),
         cancel,
         &mut meter,
         &mut storage,
@@ -1314,12 +1479,12 @@ pub(in crate::probability_certificate) fn replay(
         timed: &timed,
         claim,
         binding: binding.as_ref(),
+        activation_binding: activation.as_ref(),
         route,
         grid: scale,
         bound: measure.watch.query.horizon,
         window_horizon: Some(measure.watch.query.horizon),
-        // The window monitor is already checked as part of each priced key.
-        steps: None,
+        steps: super::run::steps_watch(claim),
     };
     if !super::run::paths_run(&subject, witness, &kept, cancel, &mut meter)
         .map_err(from_document)?
@@ -2080,6 +2245,8 @@ mod tests {
             holds: None,
             reward_name: None,
             reward: None,
+            guard: None,
+            instance: RefCell::new(None),
             open: RefCell::new(BTreeMap::new()),
         };
         let mut terminals = BTreeMap::new();

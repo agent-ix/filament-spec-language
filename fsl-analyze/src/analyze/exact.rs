@@ -788,6 +788,7 @@ fn settled(issue: &ExactProbBuildIssue, subject: SubjectLimits<'_>) -> EngineRep
 
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
 #[implements("FR-204-AC-1", "FR-204-AC-21")]
+#[implements("FR-875-AC-11")]
 #[implements("FSpec-FR-421-AC-8")]
 fn run_timed(
     request: ProductRequest<'_>,
@@ -867,9 +868,27 @@ fn run_timed(
     // product is decided here, and under a workload only with every delay
     // given. A fairness set and mixed delays are never digital (FR-204
     // "Route").
+    let timed_steps_each = matches!(
+        claim.activation,
+        fsl_semantics::check::ClaimActivation::Each { .. }
+    ) && matches!(
+        &claim.form,
+        ProbForm::Probability {
+            event: Event::Compare {
+                measure: fsl_semantics::check::BoundedMeasure::Steps {
+                    timed_within: Some(_),
+                    ..
+                },
+                ..
+            },
+            ..
+        }
+    );
     let free_under_workload = matches!(claim.scheduler, ProbScheduler::Workload(_))
         && !crate::exact_probabilistic::every_delay_given(&system, claim);
-    if window && (region || free_under_workload) {
+    let free_timed_steps =
+        timed_steps_each && !crate::exact_probabilistic::every_delay_given(&system, claim);
+    if window && (region || free_under_workload || free_timed_steps) {
         return not_yet();
     }
     let route = if region {
@@ -910,7 +929,8 @@ fn run_timed(
             );
         }
     };
-    let [(_, _, start)] = product.initial.as_slice() else {
+    let starts: Vec<_> = product.initial.iter().map(|(_, _, state)| *state).collect();
+    let Some(first_start) = starts.first().copied() else {
         return not_yet();
     };
     let mut interval: Option<Interval> = None;
@@ -968,18 +988,34 @@ fn run_timed(
         }
         Err(error) => return bounded_solve_failure(error, &limits, subject),
     };
-    let Some(value) = values.get(start.index()) else {
-        return broken();
+    let each = matches!(
+        claim.activation,
+        fsl_semantics::check::ClaimActivation::Each { .. }
+    );
+    let holds_at = |start: crate::exact_probabilistic::ProbStateId| {
+        let Some(value) = values.get(start.index()) else {
+            return None;
+        };
+        Some(match (&interval, bound) {
+            (Some(interval), Bound::AtMost(threshold)) => interval
+                .upper
+                .get(start.index())
+                .is_some_and(|end| end.rational() <= *threshold),
+            (_, Bound::AtLeast(threshold)) => value >= threshold,
+            (None, Bound::AtMost(threshold)) => value <= threshold,
+        })
     };
-    // An interval that does not straddle the threshold decides the claim: its
-    // lower end meets a `>=` bound, its upper end a `<=` bound.
-    let holds = match (&interval, bound) {
-        (Some(interval), Bound::AtMost(threshold)) => interval
-            .upper
-            .get(start.index())
-            .is_some_and(|end| end.rational() <= *threshold),
-        (_, Bound::AtLeast(threshold)) => value >= threshold,
-        (None, Bound::AtMost(threshold)) => value <= threshold,
+    let start = if each {
+        starts
+            .iter()
+            .copied()
+            .find(|start| holds_at(*start) == Some(false))
+            .unwrap_or(first_start)
+    } else {
+        first_start
+    };
+    let Some(holds) = holds_at(start) else {
+        return broken();
     };
     let values = values
         .into_iter()
@@ -1027,7 +1063,7 @@ fn run_timed(
                 claim,
                 &identity,
                 &product,
-                *start,
+                start,
                 bound,
                 targets,
                 binding.as_ref().map(|binding| &binding.reference),
@@ -1053,7 +1089,7 @@ fn run_timed(
             claim,
             &product,
             &policy,
-            *start,
+            start,
             bound,
             binding.as_ref().map(|binding| &binding.reference),
             &limits,
@@ -2158,7 +2194,8 @@ fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<Engi
     "FR-203-AC-30",
     "FR-203-AC-31",
     "FR-203-AC-32",
-    "FR-203-AC-33"
+    "FR-203-AC-33",
+    "FR-875-AC-11"
 )]
 #[implements("FR-1042-AC-11", "FR-201-AC-81")]
 fn run(
@@ -2185,6 +2222,18 @@ fn run(
     if matches!(
         request.claim.activation,
         fsl_semantics::check::ClaimActivation::Each { .. }
+    ) && !matches!(
+        &request.claim.form,
+        ProbForm::Probability {
+            event: Event::Compare {
+                measure: fsl_semantics::check::BoundedMeasure::Steps {
+                    timed_within: Some(_),
+                    ..
+                },
+                ..
+            },
+            ..
+        }
     ) {
         return instances::run(request, cancel, tamper_witness);
     }
@@ -5009,7 +5058,10 @@ fn replay_produced_witness(
     let mut witness = ProbabilisticCounterexample {
         item: item.clone(),
         binding: binding.cloned(),
-        instance: None,
+        instance: match activation_reference(system, claim, &product.states[initial.index()]) {
+            Ok(instance) => instance,
+            Err(error) => return document_failure(error, subject),
+        },
         initial: first.clone(),
         initial_key,
         scheduler,
@@ -5545,7 +5597,10 @@ fn replay_timed_paths(
     let mut witness = ProbabilisticCounterexample {
         item: item.clone(),
         binding: binding.cloned(),
-        instance: None,
+        instance: match activation_reference(system, claim, initial_state) {
+            Ok(instance) => instance,
+            Err(error) => return document_failure(error, subject),
+        },
         initial: first.clone(),
         initial_key,
         scheduler,
@@ -5564,6 +5619,28 @@ fn replay_timed_paths(
         limits,
         subject,
     )
+}
+
+/// Recover the `on each` object named by the product root for its witness.
+#[implements("FR-875-AC-11")]
+fn activation_reference(
+    system: &ModelSystem<'_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    state: &crate::exact_probabilistic::ProbKey,
+) -> Result<Option<ObjectReference>, ProbabilityDocumentError> {
+    let Some(instance) = state.activation_binding.as_ref() else {
+        return Ok(None);
+    };
+    let fsl_semantics::check::ClaimActivation::Each { value_type, .. } = &claim.activation else {
+        return Err(ProbabilityDocumentError::Malformed);
+    };
+    let filament_exact::ValueType::Reference(object) = &**value_type else {
+        return Err(ProbabilityDocumentError::Malformed);
+    };
+    system
+        .written_reference(object.clone(), instance)
+        .map(Some)
+        .map_err(|_| ProbabilityDocumentError::Malformed)
 }
 
 /// The operation the product edge behind a produced step runs, if it runs one.

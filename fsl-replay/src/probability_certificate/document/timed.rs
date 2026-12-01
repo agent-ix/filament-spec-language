@@ -5323,6 +5323,8 @@ fn digital_key(
     if let Phase::Window(keyed) = &state.phase {
         // FR-920: a time-window measure keys its window clock in the claim
         // clock slot, with its own monitor and accumulator members.
+        // Before an `on each` guard first holds no window product has started.
+        let started = !keyed.pending;
         return digital_probability_product_key(DigitalProductKeyInput {
             binding,
             discrete,
@@ -5331,12 +5333,12 @@ fn digital_key(
             clocks,
             deadline: None,
             tail: state.tail,
-            monitor: Some(keyed.monitor_json()),
-            accumulator: Some(keyed.accumulator_json()?),
+            monitor: started.then(|| keyed.monitor_json()),
+            accumulator: started.then(|| keyed.accumulator_json()).transpose()?,
             pending: tied_pending_member(system, &state.tied)
                 .map_err(ProbabilityDocumentError::Graph)?,
             elapsed: None,
-            window: Some((deadline, keyed.window.w)),
+            window: started.then_some((deadline, keyed.window.w)),
         })
         .map_err(ProbabilityDocumentError::Graph);
     }
@@ -5485,6 +5487,10 @@ fn next_digital_delay(
         // time, so a key one delay leaves unchanged stays unchanged: no later
         // delay differs, and the elapsed bound would never end the loop.
         if matches!(reached.phase, Phase::Inactive | Phase::Unmeasured) {
+            return Ok(None);
+        }
+        // A window that no guard has started counts no elapsed time either.
+        if matches!(&reached.phase, Phase::Window(keyed) if keyed.pending) {
             return Ok(None);
         }
         // A window clock at its cap with every model clock unchanged: no
@@ -8173,6 +8179,7 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
         timed: &timed,
         claim,
         binding: binding.as_ref(),
+        activation_binding: witness.instance.as_ref(),
         route,
         grid,
         bound: clock_bound,

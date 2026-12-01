@@ -577,6 +577,7 @@ pub(super) fn replay(
         timed: &timed,
         claim,
         binding: reference.as_ref(),
+        activation_binding: None,
         route,
         grid: scale,
         bound: time_units(&query.within, scale).ok_or_else(unsupported)?,
