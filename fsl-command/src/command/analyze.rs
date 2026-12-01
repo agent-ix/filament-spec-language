@@ -1671,6 +1671,7 @@ struct RunMembers {
 /// or unprovisioned document, trace or recording and an incomplete
 /// universe as FR-620 states.
 #[implements("FR-1050-AC-9")]
+#[implements("FSpec-FR-520-AC-11")]
 fn read_run_members(
     request: &wire::AnalyzeRequest,
     intake: &mut super::Intake<'_>,

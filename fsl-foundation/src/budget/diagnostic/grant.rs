@@ -17,6 +17,7 @@ pub struct RequestDiagnostics {
 }
 
 impl<'de> Deserialize<'de> for RequestDiagnostics {
+    #[implements("FSpec-FR-331-AC-78", "FSpec-FR-520-AC-11")]
     fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -135,55 +136,68 @@ struct ScalarsWire {
     result_units: Count,
 }
 
+#[implements("FSpec-FR-520-AC-11")]
 fn named_count<'de, D: Deserializer<'de>>(decoder: D, name: &str) -> Result<Count, D::Error> {
     Count::deserialize(decoder)
         .map_err(|error| serde::de::Error::custom(alloc::format!("{name}: {error}")))
 }
 
+#[implements("FSpec-FR-520-AC-11")]
 fn retained_bytes<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
     named_count(decoder, "retained_bytes")
 }
 
+#[implements("FSpec-FR-520-AC-11")]
 fn max_candidates<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
     named_count(decoder, "expansion_limits.max_candidates")
 }
 
+#[implements("FSpec-FR-520-AC-11")]
 fn integer_bits<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
     named_count(decoder, "scalar_limits.integer_bits")
 }
 
+#[implements("FSpec-FR-520-AC-11")]
 fn decimal_digits<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
     named_count(decoder, "scalar_limits.decimal_digits")
 }
 
+#[implements("FSpec-FR-520-AC-11")]
 fn scale_expansion<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
     named_count(decoder, "scalar_limits.scale_expansion")
 }
 
+#[implements("FSpec-FR-520-AC-11")]
 fn text_input_bytes<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
     named_count(decoder, "scalar_limits.text_input_bytes")
 }
 
+#[implements("FSpec-FR-520-AC-11")]
 fn text_scalars<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
     named_count(decoder, "scalar_limits.text_scalars")
 }
 
+#[implements("FSpec-FR-520-AC-11")]
 fn normalized_scalars<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
     named_count(decoder, "scalar_limits.normalized_scalars")
 }
 
+#[implements("FSpec-FR-520-AC-11")]
 fn unit_edges<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
     named_count(decoder, "scalar_limits.unit_edges")
 }
 
+#[implements("FSpec-FR-520-AC-11")]
 fn value_occurrences<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
     named_count(decoder, "scalar_limits.value_occurrences")
 }
 
+#[implements("FSpec-FR-520-AC-11")]
 fn work_units<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
     named_count(decoder, "scalar_limits.work_units")
 }
 
+#[implements("FSpec-FR-520-AC-11")]
 fn result_units<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
     named_count(decoder, "scalar_limits.result_units")
 }

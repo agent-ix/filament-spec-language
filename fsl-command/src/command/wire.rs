@@ -757,6 +757,7 @@ pub(super) struct AnalyzeRequest {
     pub deadline_ms: Option<u64>,
 }
 
+#[implements("FR-226-AC-13", "FSpec-FR-520-AC-11")]
 fn diagnostics<'de, D: serde::Deserializer<'de>>(
     decoder: D,
 ) -> Result<Option<fsl_foundation::budget::RequestDiagnostics>, D::Error> {
