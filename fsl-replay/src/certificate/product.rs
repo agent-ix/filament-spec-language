@@ -1260,38 +1260,119 @@ pub fn product_certificate(
     })
 }
 
-fn components_of(
-    graph: &Graph,
-    analyses: &[Analysis],
-    keys: &[ProductStateKey],
-) -> Result<Vec<Component<ProductStateKey>>, ProductClosureRefusal> {
-    let mut owner = BTreeMap::new();
-    for (index, analysis) in analyses.iter().enumerate() {
-        for vertex in analysis.vertices() {
-            owner.insert(*vertex, index);
+/// The components of one list of analyses, in the order their edges allow.
+struct Pass<'a> {
+    analyses: &'a [Analysis],
+    owner: BTreeMap<fsl_eval::fairness::Vertex, usize>,
+    listed: BTreeSet<usize>,
+    components: Vec<Component<ProductStateKey>>,
+    /// The analysis whose nested components are being listed, and how its
+    /// witness takes them.
+    waiting: Option<(usize, Nested, Vec<u32>)>,
+}
+
+#[derive(Clone, Copy)]
+enum Nested {
+    Strong,
+    Visibility,
+}
+
+impl<'a> Pass<'a> {
+    fn new(analyses: &'a [Analysis]) -> Self {
+        let mut owner = BTreeMap::new();
+        for (index, analysis) in analyses.iter().enumerate() {
+            for vertex in analysis.vertices() {
+                owner.insert(*vertex, index);
+            }
+        }
+        Self {
+            analyses,
+            owner,
+            listed: BTreeSet::new(),
+            components: Vec::new(),
+            waiting: None,
         }
     }
-    let mut listed = BTreeSet::new();
-    let mut components = Vec::new();
-    while listed.len() < analyses.len() {
-        let ready = analyses
+
+    /// The next analysis none of the unlisted ones must precede.
+    fn ready(&self, graph: &Graph) -> Result<usize, ProductClosureRefusal> {
+        let analyses = self.analyses;
+        analyses
             .iter()
             .enumerate()
-            .filter(|(index, _)| !listed.contains(index))
+            .filter(|(index, _)| !self.listed.contains(index))
             .filter(|(index, _)| {
-                owner.iter().all(|(source, source_owner)| {
+                self.owner.iter().all(|(source, source_owner)| {
                     source_owner == index
-                        || listed.contains(source_owner)
+                        || self.listed.contains(source_owner)
                         || !graph.edges_from(*source).iter().any(|edge| {
                             fsl_eval::fairness::is_live(edge, analyses[*source_owner].removed())
-                                && owner.get(&edge.target) == Some(index)
+                                && self.owner.get(&edge.target) == Some(index)
                         })
                 })
             })
             .min_by_key(|(_, analysis)| analysis.vertices().first().map(|vertex| vertex.index()))
             .map(|(index, _)| index)
-            .ok_or(ProductClosureRefusal::Recompute("component-order"))?;
-        let analysis = &analyses[ready];
+            .ok_or(ProductClosureRefusal::Recompute("component-order"))
+    }
+
+    /// List analysis `ready` with its `witness`.
+    fn list(
+        &mut self,
+        ready: usize,
+        witness: ComponentWitness<ProductStateKey>,
+        keys: &[ProductStateKey],
+    ) -> Result<(), ProductClosureRefusal> {
+        let mut states = self.analyses[ready]
+            .vertices()
+            .iter()
+            .map(|vertex| {
+                keys.get(vertex.index())
+                    .cloned()
+                    .ok_or(ProductClosureRefusal::Recompute("component-member"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        states.sort();
+        self.components.push(Component { states, witness });
+        self.listed.insert(ready);
+        Ok(())
+    }
+}
+
+/// The components of `analyses`, nested components included, from an
+/// explicit stack of passes so the nesting of the analyses never nests the
+/// native stack (FR-356-AC-5).
+#[implements("FR-356-AC-5")]
+fn components_of(
+    graph: &Graph,
+    analyses: &[Analysis],
+    keys: &[ProductStateKey],
+) -> Result<Vec<Component<ProductStateKey>>, ProductClosureRefusal> {
+    let mut stack = vec![Pass::new(analyses)];
+    let mut returned: Option<Vec<Component<ProductStateKey>>> = None;
+    loop {
+        let Some(pass) = stack.last_mut() else {
+            return Ok(returned.unwrap_or_default());
+        };
+        if let Some(sub) = returned.take() {
+            let Some((ready, nested, constraints)) = pass.waiting.take() else {
+                return Err(ProductClosureRefusal::Recompute("component-order"));
+            };
+            let witness = match nested {
+                Nested::Strong => ComponentWitness::UnfairStrong { constraints, sub },
+                Nested::Visibility => ComponentWitness::UnfairVisibility { constraints, sub },
+            };
+            pass.list(ready, witness, keys)?;
+        }
+        if pass.listed.len() >= pass.analyses.len() {
+            returned = stack.pop().map(|done| done.components);
+            if stack.is_empty() {
+                return Ok(returned.unwrap_or_default());
+            }
+            continue;
+        }
+        let ready = pass.ready(graph)?;
+        let analysis = &pass.analyses[ready];
         let index = |value| {
             u32::try_from(value).map_err(|_| ProductClosureRefusal::Recompute("component-index"))
         };
@@ -1303,38 +1384,27 @@ fn components_of(
             Outcome::UnfairWeak { constraint } => ComponentWitness::UnfairWeak {
                 constraint: index(*constraint)?,
             },
-            Outcome::UnfairStrong { constraints, sub } => ComponentWitness::UnfairStrong {
-                constraints: constraints
+            Outcome::UnfairStrong { constraints, sub }
+            | Outcome::UnfairVisibility { constraints, sub } => {
+                let nested = if matches!(analysis.outcome(), Outcome::UnfairStrong { .. }) {
+                    Nested::Strong
+                } else {
+                    Nested::Visibility
+                };
+                let constraints = constraints
                     .iter()
                     .map(|value| index(*value))
-                    .collect::<Result<_, _>>()?,
-                sub: components_of(graph, sub, keys)?,
-            },
-            Outcome::UnfairVisibility { constraints, sub } => ComponentWitness::UnfairVisibility {
-                constraints: constraints
-                    .iter()
-                    .map(|value| index(*value))
-                    .collect::<Result<_, _>>()?,
-                sub: components_of(graph, sub, keys)?,
-            },
+                    .collect::<Result<_, _>>()?;
+                pass.waiting = Some((ready, nested, constraints));
+                stack.push(Pass::new(sub));
+                continue;
+            }
             Outcome::Fair => {
                 return Err(ProductClosureRefusal::Recompute("fair-accepting-component"));
             }
         };
-        let mut states = analysis
-            .vertices()
-            .iter()
-            .map(|vertex| {
-                keys.get(vertex.index())
-                    .cloned()
-                    .ok_or(ProductClosureRefusal::Recompute("component-member"))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        states.sort();
-        components.push(Component { states, witness });
-        listed.insert(ready);
+        pass.list(ready, witness, keys)?;
     }
-    Ok(components)
 }
 
 fn fairness_graph(
