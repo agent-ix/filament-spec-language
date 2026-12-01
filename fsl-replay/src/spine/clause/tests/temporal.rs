@@ -637,7 +637,7 @@ fn request(
     if text.contains("InUnitAny(") {
         text.push_str(
             "function InUnit using v(x: Int[0, 1]): Boolean pure { x >= 0 }\n\
-             function InUnitAny using v(x: Integer): Boolean pure { InUnit(x) }\n",
+             function InUnitAny using v(x: Int[0, 3]): Boolean pure { InUnit(x) }\n",
         );
     }
     if text.contains("temporal_mod_undefined(") {
