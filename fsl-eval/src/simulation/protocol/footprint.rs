@@ -273,6 +273,9 @@ pub enum ProtocolFootprintError {
     /// The attempt's application has no model footprint.
     #[error(transparent)]
     Model(#[from] FootprintError),
+    /// An admitted package stage predicate has no projection or footprint rule.
+    #[error(transparent)]
+    PackageExpression(#[from] crate::simulation::model::ProtocolNodeReadError),
     /// The state's enabled weak-access classification could not be derived.
     #[error("cannot derive the state's enabled access footprints: {0:?}")]
     Expansion(ExpansionStop),
@@ -964,7 +967,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             // The attempt's outcome is appended to this registration.
             built.read(registration.clone());
             built.write(registration.clone());
-            for location in self.model.record_reads(template.attempt_type) {
+            for location in self.model.record_reads(&template.attempt_type) {
                 built.enabling(location);
             }
         }
@@ -1073,12 +1076,19 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         for location in self.model.record_reads(&activation.record_type) {
             built.enabling(location);
         }
-        if let Some(guard) = activation.guard {
-            let parameters = self.slot_parameters(&[self.program.activation_slot, Some(0)])?;
-            let protocol = self
-                .protocol
-                .ok_or_else(|| ProtocolRefusal::fault("a-source-activation-has-a-protocol"))?;
-            for location in self.model.slot_reads(&protocol.name, &parameters, guard)? {
+        if let Some(guard) = &activation.guard {
+            let locations = match guard {
+                super::program::Expression::Source(body) => {
+                    let parameters =
+                        self.slot_parameters(&[self.program.activation_slot, Some(0)])?;
+                    self.model
+                        .slot_reads(&self.protocol_name, &parameters, body)?
+                }
+                super::program::Expression::Package { slot, .. } => {
+                    self.model.package_slot_reads(&self.protocol_name, slot)?
+                }
+            };
+            for location in locations {
                 built.enabling(location);
             }
         }
@@ -1109,20 +1119,28 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         built.write(location);
         self.scope_writes(&mut built, instance, ordinal)?;
         if let (StepKind::Retire, Some(role)) = (step.kind(), self.program.replicated.get(index)) {
-            if let super::program::Lifetime::Until(predicate) = role.lifetime {
+            if let super::program::Lifetime::Until(predicate) = &role.lifetime {
                 let object = self
                     .program
                     .replicated
                     .get(index)
                     .map(|role| role.object.clone());
-                let mut roots = vec![Some(0), self.program.activation_slot];
-                roots.extend(self.program.capture_slots.iter().copied().map(Some));
-                let mut parameters = self.slot_parameters(&roots)?;
-                parameters.push((
-                    role.name.clone(),
-                    filament_exact::ValueType::Reference(object.ok_or_else(unknown)?),
-                ));
-                for location in self.model.slot_reads(&role.name, &parameters, predicate)? {
+                let locations = match predicate {
+                    super::program::Expression::Source(body) => {
+                        let mut roots = vec![Some(0), self.program.activation_slot];
+                        roots.extend(self.program.capture_slots.iter().copied().map(Some));
+                        let mut parameters = self.slot_parameters(&roots)?;
+                        parameters.push((
+                            role.name.clone(),
+                            filament_exact::ValueType::Reference(object.ok_or_else(unknown)?),
+                        ));
+                        self.model.slot_reads(&role.name, &parameters, body)?
+                    }
+                    super::program::Expression::Package { slot, .. } => {
+                        self.model.package_slot_reads(&role.name, slot)?
+                    }
+                };
+                for location in locations {
                     built.enabling(location);
                 }
             }

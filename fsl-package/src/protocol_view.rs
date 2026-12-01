@@ -1720,6 +1720,15 @@ pub enum ControlBody<'n> {
         /// The optional constraint expression node.
         constraint: Option<&'n CheckedNodeId>,
     },
+    /// A domain event or commit and its observing role and record binder.
+    Event {
+        /// The role that observes the event or commit.
+        role: &'n CheckedNodeId,
+        /// The admitted record binder.
+        binder: &'n CheckedNodeId,
+        /// The event or commit constraint.
+        constraint: &'n CheckedNodeId,
+    },
     /// A `check` condition slot.
     Check {
         /// The optional constraint expression node.
@@ -1806,6 +1815,11 @@ pub fn control_body(node: &CheckedSemanticNodeV2) -> Result<ControlBody<'_>, Vie
             attempt: single(node, "of")?,
             binder: single(node, "binder")?,
             constraint: Some(single(node, "constraint")?),
+        },
+        ControlOperation::Event | ControlOperation::Commit => ControlBody::Event {
+            role: single(node, "role")?,
+            binder: single(node, "binder")?,
+            constraint: single(node, "constraint")?,
         },
         ControlOperation::Check => ControlBody::Check {
             constraint: Some(single(node, "condition")?),

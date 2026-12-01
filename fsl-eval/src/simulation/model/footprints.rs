@@ -726,10 +726,46 @@ impl<'a> ModelSystem<'a> {
         over_key: &NodeKey,
         over: Option<&ObjectReference>,
     ) -> Result<Option<BTreeSet<Location>>, super::ProtocolNodeReadError> {
-        let reads =
-            self.evaluator()
-                .package_protocol_node_reads(&self.model, name, slot, over_key)?;
+        let reads = self.evaluator().package_protocol_node_reads(
+            &self.model,
+            name,
+            slot,
+            Some(over_key),
+        )?;
         Ok(self.node_read_locations(reads, over))
+    }
+
+    /// The reads of a stage predicate whose binders range over the subject
+    /// universe, without designating one binder as the fixed receiver.
+    pub(crate) fn package_slot_reads(
+        &self,
+        name: &str,
+        slot: &crate::value::ProtocolSlot,
+    ) -> Result<BTreeSet<Location>, super::ProtocolNodeReadError> {
+        let BodyReads {
+            reads: mut symbolic,
+            literals,
+        } = self
+            .evaluator()
+            .package_protocol_node_reads(&self.model, name, slot, None)?;
+        self.add_literal_memberships(&literals, &mut symbolic);
+        Ok(symbolic
+            .iter()
+            .filter_map(|location| lower(location, &|_| None))
+            .flat_map(|location| match location {
+                Location::AnyField { field } => match self.universe_declaring(&field) {
+                    Some(objects) => objects
+                        .into_iter()
+                        .map(|object| Location::Field {
+                            object,
+                            field: field.clone(),
+                        })
+                        .collect(),
+                    None => vec![Location::AnyField { field }],
+                },
+                other => vec![other],
+            })
+            .collect())
     }
 
     fn node_read_locations(

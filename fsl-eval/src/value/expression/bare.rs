@@ -422,14 +422,50 @@ fn evaluate_selected_protocol_slot_with(
         &ProtocolSupply<'_>,
     ) -> Result<AdmittedSupply, CallFailure>,
 ) -> Result<ProtocolSlotEvaluation, CallFailure> {
-    let world = package
-        .world()
-        .map_err(|failure| refusal(package, failure))?;
     let projection = package
         .project_protocol_slot(slot)
         .map_err(|failure| refusal(package, failure))?;
-    if slot
-        .sources()
+    evaluate_protocol_projection_with(package, slot.sources(), &projection, supply, meter, admit)
+}
+
+/// Evaluate a checker-selected premise through the same machine and generated
+/// binder admission as package runtime expressions.
+pub(crate) fn evaluate_generated_package_protocol_proof(
+    package: &BarePackage<'_>,
+    proof: &fsl_package::BareProtocolProof,
+    supply: &ProtocolSupply<'_>,
+    meter: &mut Meter,
+) -> Result<ProtocolSlotEvaluation, CallFailure> {
+    let projection = package
+        .project_protocol_proof(proof)
+        .map_err(|failure| refusal(package, failure))?;
+    evaluate_protocol_projection_with(
+        package,
+        proof.sources(),
+        &projection,
+        supply,
+        meter,
+        super::slot_supply::admit_generated_slot_supply,
+    )
+}
+
+fn evaluate_protocol_projection_with(
+    package: &BarePackage<'_>,
+    binders: &[fsl_package::BareSource],
+    projection: &fsl_package::ReaderProtocolProjection,
+    supply: &ProtocolSupply<'_>,
+    meter: &mut Meter,
+    admit: impl FnOnce(
+        &dyn SlotHost,
+        &[SourceView<'_>],
+        usize,
+        &ProtocolSupply<'_>,
+    ) -> Result<AdmittedSupply, CallFailure>,
+) -> Result<ProtocolSlotEvaluation, CallFailure> {
+    let world = package
+        .world()
+        .map_err(|failure| refusal(package, failure))?;
+    if binders
         .iter()
         .any(|source| projection.local_slot(source.binder()) != Some(source.index()))
     {
@@ -438,8 +474,7 @@ fn evaluate_selected_protocol_slot_with(
             "bare-slot-binder-is-the-selected-frame-slot",
         )));
     }
-    let sources = slot
-        .sources()
+    let sources = binders
         .iter()
         .map(|source| SourceView {
             index: source.index(),
@@ -450,8 +485,7 @@ fn evaluate_selected_protocol_slot_with(
     let host = BareHost {
         package,
         world: &world,
-        levels: slot
-            .sources()
+        levels: binders
             .iter()
             .map(|source| (source.binder().clone(), source.level()))
             .collect(),
@@ -461,7 +495,7 @@ fn evaluate_selected_protocol_slot_with(
         reference_origins,
         unavailable,
         binder_slots,
-    } = admit(&host, &sources, slot.frame_len(), supply)?;
+    } = admit(&host, &sources, binders.len(), supply)?;
     let empty = ObjectEnvironment::default();
     let objects = supply
         .observation
@@ -484,7 +518,7 @@ fn evaluate_selected_protocol_slot_with(
     .with_clock_declarations(clock_declarations(package)?)
     .with_reference_origins(reference_origins)
     .run_protocol_frame(
-        ReaderNode::root(&projection),
+        ReaderNode::root(projection),
         frame,
         unavailable,
         binder_slots,

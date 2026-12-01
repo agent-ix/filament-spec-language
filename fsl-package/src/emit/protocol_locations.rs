@@ -71,6 +71,20 @@ pub(super) fn checked_protocol_locations(
                 slots.push(body);
             }
         }
+        // Checker premises carry the same admitted application locations,
+        // while remaining outside the protocol-slot member registry.
+        for proof in protocol
+            .slots
+            .repeats
+            .iter()
+            .filter_map(|repeat| repeat.loop_proof.as_ref())
+        {
+            for body in [&proof.invariant, &proof.variant] {
+                if roots.insert(body.root().location()) {
+                    slots.push(body);
+                }
+            }
+        }
     }
     let origins: HashSet<&Origin> = roots.iter().map(|root| &root.origin).collect();
     let applications = applications_at(graph, &origins);

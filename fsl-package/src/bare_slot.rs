@@ -202,6 +202,43 @@ pub struct BareSlot {
     sources: Vec<BareSource>,
 }
 
+/// The checker premise selected at a repeat decision, outside the FR-390 slot API.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProtocolProofKind {
+    /// The Boolean invariant premise.
+    Invariant,
+    /// The typed decreasing variant premise.
+    Variant,
+}
+
+impl ProtocolProofKind {
+    fn member(self) -> &'static str {
+        match self {
+            Self::Invariant => "proof.invariant",
+            Self::Variant => "proof.variant",
+        }
+    }
+}
+
+/// A checker-owned proof expression selected from an admitted repeat.
+#[derive(Clone, Debug)]
+pub struct BareProtocolProof {
+    expression: BareSlot,
+    value_type: ValueType,
+}
+
+impl BareProtocolProof {
+    /// The exact admitted binder inventory of this premise.
+    pub fn sources(&self) -> &[BareSource] {
+        self.expression.sources()
+    }
+
+    /// The checker-admitted value type, including the variant's ordering type.
+    pub fn value_type(&self) -> &ValueType {
+        &self.value_type
+    }
+}
+
 impl BareSlot {
     /// The structural key of the slot expression's root node.
     pub fn root(&self) -> &NodeKey {
@@ -291,7 +328,7 @@ fn slot_term<'n>(
             | (Op::Choice, "cases.guard" | "visible")
             | (Op::Repeat, "visible")
             | (
-                Op::Send | Op::Receive | Op::Attempt | Op::Effect | Op::Event,
+                Op::Send | Op::Receive | Op::Attempt | Op::Recommend | Op::Effect | Op::Event,
                 "related.from" | "related.to",
             )
     );
@@ -428,7 +465,7 @@ fn slot_term<'n>(
             "constraint",
         ) => (arg("constraint")?, exact(ProtocolSite::ControlBody(&path))),
         (
-            Op::Send | Op::Receive | Op::Attempt | Op::Effect | Op::Event,
+            Op::Send | Op::Receive | Op::Attempt | Op::Recommend | Op::Effect | Op::Event,
             "related.from" | "related.to",
         ) => {
             let (end, side) = if member == "related.from" {
@@ -484,7 +521,43 @@ fn tied_order<'n>(
     if slot_term(node, op, &guard, package).is_ok() {
         slots.push(guard);
     }
+    if op == ControlOperation::Repeat {
+        slots.extend(
+            [ProtocolProofKind::Invariant, ProtocolProofKind::Variant]
+                .map(|kind| ProtocolSlotDescriptor::new(key.clone(), kind.member(), None)),
+        );
+    }
     slots
+}
+
+fn expression_term<'n>(
+    node: &'n Node,
+    op: ControlOperation,
+    descriptor: &ProtocolSlotDescriptor,
+    package: &'n CheckedPackageV2,
+    checker: bool,
+) -> Result<(&'n CheckedTerm, Site), SlotSelectionFailure> {
+    if checker && op == ControlOperation::Repeat && descriptor.index().is_none() {
+        let name = match descriptor.member() {
+            "proof.invariant" => Some("invariant"),
+            "proof.variant" => Some("variant"),
+            _ => None,
+        };
+        if let Some(name) = name {
+            let term = argument(node, "proof")
+                .and_then(|proof| group_member(proof, name))
+                .ok_or_else(|| absent(descriptor))?;
+            let names = names(node);
+            let protocol = names.first().ok_or_else(|| absent(descriptor))?;
+            let path = control_site_path(package, protocol, &node.node_id)
+                .map_err(|_| SlotSelectionFailure::MalformedNode(descriptor.node().clone()))?;
+            return Ok((
+                term,
+                Site::Spanned(protocol_site(protocol, ProtocolSite::Control(&path))),
+            ));
+        }
+    }
+    slot_term(node, op, descriptor, package)
 }
 
 impl<'p> BarePackage<'p> {
@@ -707,6 +780,50 @@ impl<'p> BarePackage<'p> {
         &self,
         descriptor: &ProtocolSlotDescriptor,
     ) -> Result<BareSlot, BareSelectionFailure> {
+        self.select_protocol_expression(descriptor, false)
+    }
+
+    /// Select a checker premise from its admitted repeat without admitting a
+    /// `proof.*` member through the ordinary protocol-slot interface.
+    ///
+    /// # Errors
+    /// Returns the original identity, typed projection or expression-origin refusal.
+    pub fn select_protocol_proof(
+        &self,
+        repeat: &NodeKey,
+        kind: ProtocolProofKind,
+    ) -> Result<BareProtocolProof, BareSelectionFailure> {
+        let expression = self.select_protocol_expression(
+            &ProtocolSlotDescriptor::new(repeat.clone(), kind.member(), None),
+            true,
+        )?;
+        let projection = self.project_protocol_slot(&expression)?;
+        let value_type = projection
+            .value_type(projection.root())
+            .cloned()
+            .ok_or_else(|| fault("checker-proof-has-its-admitted-value-type"))?;
+        Ok(BareProtocolProof {
+            expression,
+            value_type,
+        })
+    }
+
+    /// Project a checker-owned admitted premise with its original application locations.
+    ///
+    /// # Errors
+    /// Returns the original package projection refusal.
+    pub fn project_protocol_proof(
+        &self,
+        proof: &BareProtocolProof,
+    ) -> Result<ReaderProtocolProjection, BareSelectionFailure> {
+        self.project_protocol_slot(&proof.expression)
+    }
+
+    fn select_protocol_expression(
+        &self,
+        descriptor: &ProtocolSlotDescriptor,
+        checker: bool,
+    ) -> Result<BareSlot, BareSelectionFailure> {
         let package = self.package();
         let (_supply, identities) = self.witness()?;
         let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
@@ -754,7 +871,7 @@ impl<'p> BarePackage<'p> {
         };
         let resolve =
             |descriptor: &ProtocolSlotDescriptor| -> Result<Resolved<'_>, BareSelectionFailure> {
-                let (term, site) = slot_term(node, op, descriptor, package)?;
+                let (term, site) = expression_term(node, op, descriptor, package, checker)?;
                 let root = reference(term)
                     .ok_or_else(|| fault("selected-protocol-expression-has-a-keyed-root"))?;
                 // The binders: `value`/`parameter` nodes of the root's

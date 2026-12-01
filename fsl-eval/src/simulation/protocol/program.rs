@@ -90,10 +90,10 @@ pub(super) struct Loop<'a> {
 }
 
 /// The native proof authority retained by a repeat on either input route.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum LoopProof<'a> {
     Source(&'a fsl_semantics::source::CheckedLoopProof),
-    Package(super::package_program::PackageLoopInvariant<'a>),
+    Package(super::package_program::PackageLoopProof),
 }
 
 /// The admitted expression used at a repeat decision.
@@ -135,6 +135,25 @@ pub(super) struct Related<'a> {
 pub(super) enum RelatedEnds<'a> {
     Source([&'a CheckedBody; 2]),
     Package([crate::value::ProtocolSlot; 2]),
+}
+
+/// An ordinary runtime expression and the authority for its stage's binder frame.
+#[derive(Clone)]
+pub(super) enum Expression<'a> {
+    Source(&'a CheckedBody),
+    Package {
+        slot: crate::value::ProtocolSlot,
+        binders: Vec<fsl_package::CheckedNodeId>,
+    },
+}
+
+impl Expression<'_> {
+    fn reads_local(&self, index: usize) -> bool {
+        match self {
+            Self::Source(body) => body.reads_local(index),
+            Self::Package { .. } => false,
+        }
+    }
 }
 
 /// One `send` or `receive` (ADR-027 ST-3, ST-4): its record, its channel
@@ -210,6 +229,7 @@ pub(super) struct Finish<'a> {
 /// the retry relation `[earlier, later, P, registration captures, activation
 /// captures, over]`; the recovery predicate `[recovery, P, registration
 /// captures, activation captures, over]`.
+#[derive(Clone)]
 pub(super) struct Template<'a> {
     /// `<protocol>::<template>`, as a channel is named (PS-7).
     pub(super) name: String,
@@ -217,25 +237,25 @@ pub(super) struct Template<'a> {
     pub(super) declaring: EffectiveId,
     pub(super) operation: String,
     pub(super) trigger: ValueType,
-    pub(super) guard: &'a CheckedBody,
+    pub(super) guard: Expression<'a>,
     /// The registration captures, then the activation captures, by name.
-    pub(super) registration: Vec<(String, &'a CheckedBody)>,
-    pub(super) activation: Vec<(String, &'a CheckedBody)>,
+    pub(super) registration: Vec<(String, Expression<'a>)>,
+    pub(super) activation: Vec<(String, Expression<'a>)>,
     /// The authored `attempts n`, at least 1.
     pub(super) attempts: u64,
     /// The template's attempt type: each `cattempt` takes one record of it
     /// (ST-11).
-    pub(super) attempt_type: &'a ValueType,
+    pub(super) attempt_type: ValueType,
     /// Whether the retry relation reads its `earlier` binder, so that the
     /// thread keeps its attempt record (PS-8).
     pub(super) keeps_attempt: bool,
-    pub(super) retry: &'a CheckedBody,
+    pub(super) retry: Expression<'a>,
     pub(super) commit: Option<ProtocolNodeId>,
     /// The recovery binder's finite record type.
     pub(super) recovery_type: ValueType,
     /// Whether the predicate reads its recovery binder.
     pub(super) reads_recovery: bool,
-    pub(super) recover: &'a CheckedBody,
+    pub(super) recover: Expression<'a>,
     /// The replicated role (an index into [`Program::replicated`]) that
     /// owns the template's compensation attempt, if it is replicated.
     pub(super) role: Option<usize>,
@@ -251,7 +271,7 @@ pub(super) enum Lifetime<'a> {
     /// `retire(r, o)` is a step once the predicate holds; it reads `[over,
     /// activation binder, role instance]`, the binders of `C0` and the
     /// role's own.
-    Until(&'a CheckedBody),
+    Until(Expression<'a>),
 }
 
 /// One replicated role `role r each T from pop max n lifetime L` (ADR-027
@@ -273,7 +293,7 @@ pub(super) struct Activation<'a> {
     pub(super) record_type: ValueType,
     /// The guard over `[trigger, over]`; `None` for the guard that is
     /// always true.
-    pub(super) guard: Option<&'a CheckedBody>,
+    pub(super) guard: Option<Expression<'a>>,
 }
 
 /// Where a thread rests (ADR-027 PS-3), by node identity.
@@ -458,14 +478,19 @@ fn templates<'p>(
     replicated: &[(usize, Replicated<'p>)],
 ) -> Result<Vec<Template<'p>>, ProtocolRefusal> {
     let obligations = &protocol.obligations;
-    let captures = |indices: &[usize]| -> Result<Vec<(String, &CheckedBody)>, ProtocolRefusal> {
+    let captures = |indices: &[usize]| -> Result<Vec<(String, Expression<'_>)>, ProtocolRefusal> {
         indices
             .iter()
             .map(|index| {
                 obligations
                     .captures
                     .get(*index)
-                    .map(|capture| (capture.name.clone(), &capture.initializer))
+                    .map(|capture| {
+                        (
+                            capture.name.clone(),
+                            Expression::Source(&capture.initializer),
+                        )
+                    })
                     .ok_or_else(|| ProtocolRefusal::fault("a-template-capture-is-a-capture"))
             })
             .collect()
@@ -480,20 +505,20 @@ fn templates<'p>(
             declaring: template.operation.declaring.clone(),
             operation: template.operation.declaration.name().to_owned(),
             trigger: template.trigger.value_type.clone(),
-            guard: &template.guard,
+            guard: Expression::Source(&template.guard),
             registration: captures(&template.registration_captures)?,
             activation: captures(&template.activation_captures)?,
             attempts: template.maximum_attempts,
-            attempt_type: &template.attempt_type,
+            attempt_type: template.attempt_type.clone(),
             keeps_attempt: relation.reads_local(0),
-            retry: relation,
+            retry: Expression::Source(relation),
             commit: match template.commit {
                 CheckedCommit::Never => None,
                 CheckedCommit::Node(node) => Some(node),
             },
             recovery_type: template.recover.binder.value_type.clone(),
             reads_recovery: template.recover.predicate.reads_local(0),
-            recover: &template.recover.predicate,
+            recover: Expression::Source(&template.recover.predicate),
             role: replicated
                 .iter()
                 .position(|(role, _)| *role == template.role),
@@ -504,6 +529,208 @@ fn templates<'p>(
 
 /// The replicated roles of `protocol`, each with its index among the
 /// protocol's roles (ADR-027 RR-1, RR-4).
+pub(super) fn package_templates<'a>(
+    package: &super::PackageProtocolProgram<'a>,
+    admitted: &fsl_package::CheckedPackageV2,
+) -> Result<Vec<Template<'a>>, super::PackageProgramRefusal> {
+    use super::package_program::member;
+    use super::PackageProgramRefusal;
+    use fsl_package::CheckedTerm;
+
+    let mut nodes = package.form.protocol.compensations().to_vec();
+    // Template ordinals follow authored declaration order, independent of the
+    // package's canonical node-key ordering. The admitted source map survives
+    // deletion of source bytes.
+    nodes.sort_by_key(|id| {
+        admitted
+            .source_map()
+            .iter()
+            .filter(|entry| &entry.node_id == *id)
+            .flat_map(|entry| &entry.regions)
+            .map(|region| (region.source.clone(), region.start, region.end))
+            .min()
+    });
+    let protocol_captures = package
+        .captures
+        .iter()
+        .map(|capture| capture.binder.clone())
+        .collect::<Vec<_>>();
+    let mut templates = Vec::with_capacity(nodes.len());
+    for id in nodes {
+        let absent = || PackageProgramRefusal::MissingIdentity(id.clone());
+        let node = admitted
+            .resolved_graph()
+            .nodes
+            .iter()
+            .find(|node| &node.node_id == id)
+            .ok_or_else(absent)?;
+        let reference = |term: Option<&CheckedTerm>| match term {
+            Some(CheckedTerm::Reference { target }) => Ok(target.clone()),
+            _ => Err(absent()),
+        };
+        let field = |name| reference(member(&node.body, name));
+        let nested = |name, field| {
+            reference(member(&node.body, name).and_then(|group| member(group, field)))
+        };
+        let value_type = |binder: &fsl_package::CheckedNodeId| {
+            package
+                .evaluator
+                .package_protocol_parameter_type(binder)
+                .map_err(|failure| PackageProgramRefusal::ParameterType {
+                    package: admitted.name().to_owned(),
+                    node: binder.clone(),
+                    failure: Box::new(failure),
+                })
+        };
+        let name_of = |binder: &fsl_package::CheckedNodeId| {
+            admitted
+                .resolved_graph()
+                .nodes
+                .iter()
+                .find(|node| &node.node_id == binder)
+                .and_then(|node| member(&node.body, "name"))
+                .and_then(|term| term.literal_read())
+                .and_then(|literal| match literal.value {
+                    fsl_package::CheckedLiteralValue::Text(name) => Some(name.to_owned()),
+                    _ => None,
+                })
+                .ok_or_else(absent)
+        };
+        let expression = |member, index, binders| {
+            let slot = package
+                .evaluator
+                .package_protocol_slot(id, member, index)
+                .ok_or_else(absent)?;
+            // Resolve now so an unavailable expression never becomes a partial program.
+            package.slot_binders(&slot)?;
+            Ok::<_, PackageProgramRefusal>(Expression::Package { slot, binders })
+        };
+        let captures = |name: &str| {
+            let Some(CheckedTerm::Aggregate { members, .. }) = member(&node.body, name) else {
+                return Err(absent());
+            };
+            members
+                .iter()
+                .map(|row| reference(member(row, "binder")))
+                .collect::<Result<Vec<_>, _>>()
+        };
+        let registration_binders = captures("registration_captures")?;
+        let activation_binders = captures("activation_captures")?;
+        let forward = field("forward_binder")?;
+        let trigger = nested("trigger", "binder")?;
+        let earlier = nested("retry", "earlier")?;
+        let later = nested("retry", "later")?;
+        let recovery = nested("recovery", "binder")?;
+        let control = |target: &fsl_package::CheckedNodeId| {
+            package
+                .form
+                .controls
+                .iter()
+                .find(|control| &control.node.node_id == target)
+                .map(|control| control.id)
+                .ok_or_else(absent)
+        };
+        let effect = control(&field("forward")?)?;
+        let commit = match member(&node.body, "commit") {
+            Some(CheckedTerm::Aggregate { members, .. }) if members.is_empty() => None,
+            Some(CheckedTerm::Aggregate { members, .. }) if members.len() == 1 => {
+                Some(control(&reference(members.first())?)?)
+            }
+            _ => return Err(absent()),
+        };
+        let operation = field("operation")?;
+        let (declaring, operation) = package
+            .evaluator
+            .package_protocol_operation(&operation)
+            .ok_or_else(absent)?;
+        let mut registration = Vec::new();
+        for (index, binder) in registration_binders.iter().enumerate() {
+            let mut frame = vec![forward.clone(), package.over.clone()];
+            frame.extend(
+                package
+                    .activation
+                    .iter()
+                    .map(|activation| activation.binder.clone()),
+            );
+            frame.extend(protocol_captures.iter().cloned());
+            frame.extend(registration_binders[..index].iter().cloned());
+            registration.push((
+                name_of(binder)?,
+                expression("registration_captures", Some(index), frame)?,
+            ));
+        }
+        let mut activation = Vec::new();
+        for (index, binder) in activation_binders.iter().enumerate() {
+            let mut frame = vec![trigger.clone(), package.over.clone()];
+            frame.extend(protocol_captures.iter().cloned());
+            frame.extend(registration_binders.iter().cloned());
+            frame.extend(activation_binders[..index].iter().cloned());
+            activation.push((
+                name_of(binder)?,
+                expression("activation_captures", Some(index), frame)?,
+            ));
+        }
+        let mut guard_frame = vec![trigger.clone()];
+        guard_frame.extend(protocol_captures.iter().cloned());
+        guard_frame.extend(registration_binders.iter().cloned());
+        guard_frame.push(package.over.clone());
+        let mut retry_frame = vec![earlier.clone(), later];
+        retry_frame.extend(protocol_captures.iter().cloned());
+        retry_frame.extend(registration_binders.iter().cloned());
+        retry_frame.extend(activation_binders.iter().cloned());
+        retry_frame.push(package.over.clone());
+        let mut recovery_frame = vec![recovery.clone()];
+        recovery_frame.extend(protocol_captures.iter().cloned());
+        recovery_frame.extend(registration_binders);
+        recovery_frame.extend(activation_binders);
+        recovery_frame.push(package.over.clone());
+        let retry = expression("retry.relation", None, retry_frame)?;
+        let recover = expression("recovery.predicate", None, recovery_frame)?;
+        let reads = |expression: &Expression<'_>, binder| match expression {
+            Expression::Package { slot, .. } => package
+                .evaluator
+                .package_node_key(binder)
+                .is_some_and(|key| {
+                    package
+                        .slot_binders(slot)
+                        .is_ok_and(|reads| reads.contains(&key))
+                }),
+            Expression::Source(_) => false,
+        };
+        let role = field("role")?;
+        let name = node
+            .declaration
+            .as_ref()
+            .and_then(|declaration| declaration.qualified_name.last())
+            .ok_or_else(absent)?;
+        templates.push(Template {
+            name: format!("{}::{name}", package.name),
+            effect,
+            declaring,
+            operation,
+            trigger: value_type(&trigger)?,
+            guard: expression("trigger.guard", None, guard_frame)?,
+            registration,
+            activation,
+            attempts: fsl_package::protocol_view::attempts_maximum(admitted, id)
+                .map_err(|_| absent())?,
+            attempt_type: value_type(&earlier)?,
+            keeps_attempt: reads(&retry, &earlier),
+            retry,
+            commit,
+            recovery_type: value_type(&recovery)?,
+            reads_recovery: reads(&recover, &recovery),
+            recover,
+            role: package
+                .roles
+                .iter()
+                .filter(|role| role.replicated)
+                .position(|candidate| candidate.node == role),
+        });
+    }
+    Ok(templates)
+}
+
 fn replicated_roles(
     protocol: &CheckedProtocol,
 ) -> Result<Vec<(usize, Replicated<'_>)>, ProtocolRefusal> {
@@ -529,7 +756,9 @@ fn replicated_roles(
                     lifetime: match &checked.lifetime {
                         CheckedLifetime::Workflow => Lifetime::Workflow,
                         CheckedLifetime::Scope(_) => Lifetime::Scope,
-                        CheckedLifetime::Until { predicate, .. } => Lifetime::Until(predicate),
+                        CheckedLifetime::Until { predicate, .. } => {
+                            Lifetime::Until(Expression::Source(predicate))
+                        }
                     },
                     owns: protocol
                         .owners
@@ -608,7 +837,7 @@ impl<'a> Program<'a> {
                 record_type, guard, ..
             } => Some(Activation {
                 record_type: (**record_type).clone(),
-                guard: guard.as_ref(),
+                guard: guard.as_ref().map(Expression::Source),
             }),
         };
         // The activation binder has no node: its value is the trigger record
@@ -942,7 +1171,7 @@ impl<'a> Program<'a> {
             })
                 || readers.get(slot).is_some_and(|readers| !readers.is_empty())
                 || replicated.iter().any(|(_, role)| {
-                    matches!(role.lifetime, Lifetime::Until(until) if until.reads_local(slot))
+                    matches!(&role.lifetime, Lifetime::Until(until) if until.reads_local(slot))
                 })
         });
         let mut program = Self {
@@ -1068,7 +1297,11 @@ impl<'a> Program<'a> {
                 fsl_package::protocol_view::ControlOperation::Parallel => ControlStep::Parallel,
                 fsl_package::protocol_view::ControlOperation::Choice => ControlStep::Choice,
                 fsl_package::protocol_view::ControlOperation::Attempt => ControlStep::Attempt,
-                fsl_package::protocol_view::ControlOperation::Recommend => ControlStep::Event,
+                fsl_package::protocol_view::ControlOperation::Recommend
+                | fsl_package::protocol_view::ControlOperation::Effect
+                | fsl_package::protocol_view::ControlOperation::Event
+                | fsl_package::protocol_view::ControlOperation::Commit => ControlStep::Event,
+                fsl_package::protocol_view::ControlOperation::Fence => ControlStep::Fence,
                 fsl_package::protocol_view::ControlOperation::Check => ControlStep::Check,
                 fsl_package::protocol_view::ControlOperation::Send => ControlStep::Send,
                 fsl_package::protocol_view::ControlOperation::Receive => ControlStep::Receive,
@@ -1181,6 +1414,20 @@ impl<'a> Program<'a> {
         let mut slots = vec![None];
         let mut package_binders = vec![Some(package.over.clone())];
         let mut binder_types = vec![package.over_type.clone()];
+        let activation_slot = package.activation.as_ref().map(|activation| {
+            let slot = slots.len();
+            slots.push(None);
+            package_binders.push(Some(activation.binder.clone()));
+            binder_types.push(activation.record_type.clone());
+            slot
+        });
+        let activation = package.activation.as_ref().map(|activation| Activation {
+            record_type: activation.record_type.clone(),
+            guard: activation.guard.as_ref().map(|slot| Expression::Package {
+                slot: slot.clone(),
+                binders: vec![activation.binder.clone(), package.over.clone()],
+            }),
+        });
         let mut capture_slots = Vec::new();
         let captures = package
             .captures
@@ -1203,6 +1450,9 @@ impl<'a> Program<'a> {
                 fsl_package::protocol_view::ControlOperation::Attempt
                     | fsl_package::protocol_view::ControlOperation::Send
                     | fsl_package::protocol_view::ControlOperation::Receive
+                    | fsl_package::protocol_view::ControlOperation::Effect
+                    | fsl_package::protocol_view::ControlOperation::Event
+                    | fsl_package::protocol_view::ControlOperation::Commit
             )
         }) {
             let binds = if let (Some(binder), Some(binder_type)) =
@@ -1380,6 +1630,77 @@ impl<'a> Program<'a> {
                 readers[position].insert(node);
             }
         }
+        for (node, repeat) in &package.loops {
+            if let Some(LoopProof::Package(proof)) = &repeat.proof {
+                for source in proof
+                    .invariant
+                    .sources()
+                    .iter()
+                    .chain(proof.variant.sources())
+                {
+                    let position = binder_keys
+                        .iter()
+                        .position(|key| key.as_ref() == Some(source.binder()))
+                        .ok_or_else(|| {
+                            ProtocolRefusal::fault("a-package-proof-reads-an-admitted-binder")
+                        })?;
+                    readers[position].insert(*node);
+                }
+            }
+        }
+        let mut events = BTreeMap::new();
+        let mut effects = BTreeMap::new();
+        let mut fences = BTreeMap::new();
+        for control in package.controls.values() {
+            use fsl_package::protocol_view::{ControlBody, ControlOperation};
+            if matches!(
+                control.operation,
+                ControlOperation::Effect | ControlOperation::Event | ControlOperation::Commit
+            ) {
+                let slot = *binder_of
+                    .get(&control.id)
+                    .ok_or_else(|| ProtocolRefusal::fault("a-package-event-has-a-binder"))?;
+                let record_type = binder_types
+                    .get(slot)
+                    .cloned()
+                    .ok_or_else(|| ProtocolRefusal::fault("a-package-event-has-a-record-type"))?;
+                events.insert(
+                    control.id,
+                    Record {
+                        constraint: None,
+                        slot,
+                        record_type,
+                    },
+                );
+            }
+            if control.operation == ControlOperation::Fence {
+                fences.insert(
+                    control.id,
+                    control
+                        .ordering
+                        .ok_or_else(|| ProtocolRefusal::fault("a-package-fence-has-an-ordering"))?,
+                );
+            }
+            if let Some(admitted) = package
+                .form
+                .controls
+                .iter()
+                .find(|admitted| admitted.id == control.id)
+            {
+                if let ControlBody::Effect { attempt, .. } = &admitted.body {
+                    let attempt = package
+                        .form
+                        .controls
+                        .iter()
+                        .find(|candidate| &candidate.node.node_id == *attempt)
+                        .ok_or_else(|| ProtocolRefusal::fault("a-package-effect-has-an-attempt"))?;
+                    effects.insert(control.id, attempt.id);
+                    if let Some(slot) = binder_of.get(&attempt.id) {
+                        readers[*slot].insert(control.id);
+                    }
+                }
+            }
+        }
         let mut program = Self {
             root: package.root,
             controls,
@@ -1415,7 +1736,7 @@ impl<'a> Program<'a> {
                             max: repeat.max,
                             post_test: repeat.post_test,
                             guard: LoopGuard::Package,
-                            proof: repeat.proof,
+                            proof: repeat.proof.clone(),
                         },
                     )
                 })
@@ -1436,8 +1757,8 @@ impl<'a> Program<'a> {
                 })
                 .collect(),
             checks: BTreeMap::new(),
-            fences: BTreeMap::new(),
-            events: BTreeMap::new(),
+            fences,
+            events,
             messages,
             message_nodes: BTreeMap::new(),
             channels,
@@ -1454,8 +1775,8 @@ impl<'a> Program<'a> {
                     Terminal::PackageWhen(slot.clone())
                 }
             },
-            templates: Vec::new(),
-            effects: BTreeMap::new(),
+            templates: package.templates.clone(),
+            effects,
             spans: BTreeMap::new(),
             reader_positions: Vec::new(),
             loop_of: BTreeMap::new(),
@@ -1476,18 +1797,65 @@ impl<'a> Program<'a> {
                         max: role.maximum.ok_or_else(|| {
                             ProtocolRefusal::fault("a-package-replicated-role-has-a-maximum")
                         })?,
-                        lifetime: Lifetime::Workflow,
+                        lifetime: match &role.lifetime {
+                            super::package_program::PackageLifetime::Workflow => Lifetime::Workflow,
+                            super::package_program::PackageLifetime::Scope => Lifetime::Scope,
+                            super::package_program::PackageLifetime::Until(slot) => {
+                                let mut binders = vec![package.over.clone()];
+                                binders.extend(
+                                    package
+                                        .activation
+                                        .iter()
+                                        .map(|activation| activation.binder.clone()),
+                                );
+                                binders.extend(
+                                    package
+                                        .captures
+                                        .iter()
+                                        .map(|capture| capture.binder.clone()),
+                                );
+                                binders.push(role.binder.clone().ok_or_else(|| {
+                                    ProtocolRefusal::fault("an-until-role-has-a-binder")
+                                })?);
+                                Lifetime::Until(Expression::Package {
+                                    slot: slot.clone(),
+                                    binders,
+                                })
+                            }
+                        },
                         owns,
                     })
                 })
                 .collect::<Result<Vec<_>, ProtocolRefusal>>()?,
             acting: BTreeMap::new(),
-            activation: None,
-            activation_slot: None,
+            activation,
+            activation_slot,
             trigger_read: false,
             captures,
             capture_slots,
         };
+        program.trigger_read = package.activation.as_ref().is_some_and(|activation| {
+            let Some(key) = model.evaluator().package_node_key(&activation.binder) else {
+                return false;
+            };
+            let reads = |expression: &Expression<'_>| match expression {
+                Expression::Package { slot, .. } => package
+                    .slot_binders(slot)
+                    .is_ok_and(|reads| reads.contains(&key)),
+                Expression::Source(_) => false,
+            };
+            activation_slot.is_some_and(|slot| !program.readers[slot].is_empty())
+                || program.templates.iter().any(|template| {
+                    template
+                        .registration
+                        .iter()
+                        .any(|(_, initializer)| reads(initializer))
+                })
+                || program
+                    .replicated
+                    .iter()
+                    .any(|role| matches!(&role.lifetime, Lifetime::Until(until) if reads(until)))
+        });
         program.index_message_nodes()?;
         for (index, role) in program.replicated.iter().enumerate() {
             for node in &role.owns {

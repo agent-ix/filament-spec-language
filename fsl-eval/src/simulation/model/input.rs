@@ -2023,6 +2023,27 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         Err(CallFailure::Fault(SOURCE_FORM))
     }
 
+    /// Select a typed checker premise, outside the ordinary protocol-slot table.
+    fn package_protocol_proof(
+        &self,
+        _repeat: &CheckedNodeId,
+        _kind: fsl_package::ProtocolProofKind,
+    ) -> Result<fsl_package::BareProtocolProof, fsl_package::BareSelectionFailure> {
+        Err(fsl_package::BareSelectionFailure::Slot(
+            fsl_package::SlotSelectionFailure::Fault(SOURCE_FORM),
+        ))
+    }
+
+    /// Evaluate an admitted checker premise without reconstructing a source body.
+    fn evaluate_package_protocol_proof(
+        &self,
+        _proof: &fsl_package::BareProtocolProof,
+        _supply: &ProtocolSupply<'_>,
+        _meter: &mut Meter,
+    ) -> Result<ProtocolSlotEvaluation, CallFailure> {
+        Err(CallFailure::Fault(SOURCE_FORM))
+    }
+
     /// Admit a simulated state as this package evaluator's current protocol
     /// observation, retaining the bare package's admission authority.
     fn package_protocol_observation(
@@ -2115,7 +2136,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         _model: &StateModel,
         _name: &str,
         _slot: &ProtocolSlot,
-        _over: &NodeKey,
+        _over: Option<&NodeKey>,
     ) -> Result<BodyReads, ProtocolNodeReadError> {
         Err(
             fsl_package::BareSelectionFailure::Slot(fsl_package::SlotSelectionFailure::Fault(
@@ -3706,6 +3727,28 @@ impl ModelEvaluator for BarePackage<'_> {
         crate::value::evaluate_generated_package_protocol_slot(self, slot, supply, meter)
     }
 
+    fn package_protocol_proof(
+        &self,
+        repeat: &CheckedNodeId,
+        kind: fsl_package::ProtocolProofKind,
+    ) -> Result<fsl_package::BareProtocolProof, fsl_package::BareSelectionFailure> {
+        let key = self.node_key(repeat).ok_or_else(|| {
+            fsl_package::BareSelectionFailure::Slot(fsl_package::SlotSelectionFailure::Fault(
+                PACKAGE_FORM,
+            ))
+        })?;
+        self.select_protocol_proof(&key, kind)
+    }
+
+    fn evaluate_package_protocol_proof(
+        &self,
+        proof: &fsl_package::BareProtocolProof,
+        supply: &ProtocolSupply<'_>,
+        meter: &mut Meter,
+    ) -> Result<ProtocolSlotEvaluation, CallFailure> {
+        crate::value::evaluate_generated_package_protocol_proof(self, proof, supply, meter)
+    }
+
     fn evaluate_join_predicate(
         &self,
         _function: &NodeKey,
@@ -3792,7 +3835,7 @@ impl ModelEvaluator for BarePackage<'_> {
         model: &StateModel,
         name: &str,
         slot: &ProtocolSlot,
-        over: &NodeKey,
+        over: Option<&NodeKey>,
     ) -> Result<BodyReads, ProtocolNodeReadError> {
         let selected = self.select_protocol_slot(&fsl_package::ProtocolSlotDescriptor::new(
             slot.node.clone(),
@@ -3808,7 +3851,7 @@ impl ModelEvaluator for BarePackage<'_> {
         let receivers = selected
             .sources()
             .iter()
-            .filter(|source| source.binder() == over)
+            .filter(|source| Some(source.binder()) == over)
             .map(fsl_package::BareSource::index)
             .collect::<Vec<_>>();
         let world = self.world()?;

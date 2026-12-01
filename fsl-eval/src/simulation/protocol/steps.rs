@@ -1692,6 +1692,17 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 return Ok(());
             }
         }
+        if !self.related_admits(
+            instance,
+            step.path,
+            step.node,
+            None,
+            None,
+            &observed,
+            &mut gathered.findings,
+        )? {
+            return Ok(());
+        }
         let text = self.program.text(step.node)?.to_owned();
         for application in applications.applications {
             let mut next = state.clone();

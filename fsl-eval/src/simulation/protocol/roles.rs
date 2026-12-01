@@ -284,7 +284,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     ));
                 }
             }
-            let Lifetime::Until(predicate) = role.lifetime else {
+            let Lifetime::Until(predicate) = &role.lifetime else {
                 continue;
             };
             for (object, status) in known.into_iter().flatten() {
@@ -295,7 +295,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 frame.extend(self.activation_value(instance));
                 frame.extend(Self::protocol_values(instance));
                 frame.push(Some(Value::Reference(object.clone())));
-                match self.evaluate(predicate, frame, &state.model)? {
+                match crate::simulation::model::verdict(
+                    &self
+                        .evaluate_expression(predicate, frame, &state.model)?
+                        .outcome,
+                ) {
                     Verdict::True => {}
                     Verdict::False => continue,
                     Verdict::Undecided(outcome) => {
@@ -393,9 +397,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .ok_or_else(|| ProtocolRefusal::fault("an-activation-type-is-bounded"))?;
         let mut enabled = false;
         for record in records {
-            if let Some(guard) = activation.guard {
+            if let Some(guard) = &activation.guard {
                 let frame = vec![Some(record.clone()), Some(state.over.clone())];
-                match self.evaluate(guard, frame, &state.model)? {
+                match crate::simulation::model::verdict(
+                    &self
+                        .evaluate_expression(guard, frame, &state.model)?
+                        .outcome,
+                ) {
                     Verdict::True => {}
                     Verdict::False => continue,
                     Verdict::Undecided(outcome) => {

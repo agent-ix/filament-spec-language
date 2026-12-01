@@ -2029,7 +2029,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         Self::new_package_with_loop_proof(model, subject, memory, None)
     }
 
-    /// Build the admitted package protocol product for one literal invariant.
+    /// Build the admitted package protocol product for one checker proof item.
     ///
     /// # Errors
     /// Refuses an unsupported proof form or a target without an admitted proof.
@@ -2040,11 +2040,6 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         memory: M,
         loop_proof_target: Option<ProtocolLoopProofTarget>,
     ) -> Result<Self, ProtocolRefusal> {
-        if loop_proof_target.is_some_and(|target| target.kind != ProtocolLoopProofKind::Invariant) {
-            return Err(ProtocolRefusal::Unsupported(
-                Unsupported::PackageRepeatProof,
-            ));
-        }
         let input = &subject.model.simulation.input;
         let form = input
             .protocol_definition(&subject.protocol)
@@ -3241,6 +3236,108 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             FamilyOutcome::__SeamProbe => unreachable!("never constructed outside the probe build"),
         };
         Ok(result)
+    }
+
+    /// Read a checker-owned admitted proof with the live binder frame and
+    /// original observation provenance, through the shared value evaluator.
+    fn evaluate_package_loop_value(
+        &self,
+        proof: &fsl_package::BareProtocolProof,
+        frame: Vec<Option<Value>>,
+        state: &ModelSimState,
+    ) -> Result<Result<Value, ProtocolLoopProofFailure>, ExpansionStop> {
+        let package = self.package_program.as_ref().ok_or_else(broken)?;
+        let subject = self.package_subject.ok_or_else(broken)?;
+        let observation = self.package_observation(state)?;
+        let required: BTreeSet<_> = proof
+            .sources()
+            .iter()
+            .map(|source| source.binder())
+            .collect();
+        let binders = self
+            .program
+            .package_binders
+            .iter()
+            .zip(frame)
+            .filter_map(|(binder, value)| binder.as_ref().map(|binder| (binder, value)))
+            .filter(|(binder, _)| {
+                self.evaluator
+                    .package_node_key(binder)
+                    .is_some_and(|key| required.contains(&key))
+            })
+            .map(|(binder, value)| {
+                Ok((
+                    binder.clone(),
+                    package_binder_value(value, binder, &package.over, &subject.over)?,
+                ))
+            })
+            .collect::<Result<Vec<_>, ExpansionStop>>()?;
+        let supply = package
+            .supply(binders, Some(&observation))
+            .map_err(|_| broken())?;
+        let evaluated = self
+            .evaluator
+            .evaluate_package_protocol_proof(proof, &supply, &mut self.model.fresh_meter())
+            .map_err(|_| broken())?;
+        let crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) = evaluated else {
+            return Ok(Err(ProtocolLoopProofFailure::EvaluationRefused));
+        };
+        Ok(match evaluation.outcome {
+            FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(value),
+            FamilyOutcome::Evaluated(Outcome::Undefined(_))
+            | FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(_)) => {
+                Err(ProtocolLoopProofFailure::Undefined)
+            }
+            FamilyOutcome::Evaluated(Outcome::Incomplete(_)) => {
+                Err(ProtocolLoopProofFailure::EvaluationIncomplete)
+            }
+            FamilyOutcome::Evaluated(Outcome::Refused(_))
+            | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => {
+                Err(ProtocolLoopProofFailure::EvaluationRefused)
+            }
+            #[cfg(seam_probe_eval_downstream)]
+            FamilyOutcome::__SeamProbe => unreachable!("never constructed outside the probe build"),
+        })
+    }
+
+    /// Evaluate an ordinary stage expression using its admitted binder identities.
+    fn evaluate_expression(
+        &self,
+        expression: &program::Expression<'_>,
+        frame: Vec<Option<Value>>,
+        state: &ModelSimState,
+    ) -> Result<filament_eval::Evaluation, ExpansionStop> {
+        match expression {
+            program::Expression::Source(body) => {
+                let observation = self.model.observation_of(state)?;
+                self.evaluator
+                    .evaluate_protocol_slot(
+                        body,
+                        frame,
+                        &observation.environment,
+                        &mut self.model.fresh_meter(),
+                    )
+                    .map_err(|_| broken())
+            }
+            program::Expression::Package { slot, binders } => {
+                let package = self.package_program.as_ref().ok_or_else(broken)?;
+                let observation = self.package_observation(state)?;
+                let values =
+                    self.package_supplied_binders(binders.iter().zip(frame), &observation, slot)?;
+                let supply = package
+                    .supply_for_slot(slot, values, Some(&observation))
+                    .map_err(|_| broken())?;
+                match package
+                    .evaluate_slot(slot, &supply, &mut self.model.fresh_meter())
+                    .map_err(|_| broken())?
+                {
+                    crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) => {
+                        Ok(evaluation)
+                    }
+                    crate::value::ProtocolSlotEvaluation::Unavailable { .. } => Err(broken()),
+                }
+            }
+        }
     }
 
     /// [`Self::evaluate`] over a thread's observation, whose synthesized
