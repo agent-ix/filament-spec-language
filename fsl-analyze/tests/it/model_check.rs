@@ -1416,8 +1416,8 @@ fn raising_the_reached_bound_lets_the_run_continue() {
         candidate_subject.simulation.expansion.max_candidates = max_candidates;
         check_model(
             ModelCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: candidate_subject,

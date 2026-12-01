@@ -913,6 +913,8 @@ impl World {
         let seams = self.seams();
         check_hyper(
             HyperCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 clause: &self.clause,
                 evaluator_clause: &self.evaluator_clause,
                 subjects: (0..self.clause.aliases().len())
@@ -952,6 +954,8 @@ impl World {
         let evaluator_clause = self.clause.evaluator_view();
         check_single_existential(
             SingleExistentialRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 clause: &self.clause,
                 evaluator_clause: &evaluator_clause,
                 subject: self.subject(),
@@ -973,6 +977,8 @@ impl World {
         let seams = self.seams();
         check_hyper(
             HyperCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 clause: &self.clause,
                 evaluator_clause: &self.evaluator_clause,
                 subjects: vec![self.subject()],
@@ -999,6 +1005,8 @@ impl World {
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         check_hyper(
             HyperCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 clause: &self.clause,
                 evaluator_clause: &self.evaluator_clause,
                 subjects: vec![self.subject()],

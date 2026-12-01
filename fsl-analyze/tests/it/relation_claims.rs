@@ -30,6 +30,8 @@ fn a_holding_relation_is_checked_over_reachable_transition_tuples() {
     let (packages, snapshots, initial) = initial_world(&document);
     let outcome = check_model_relation(
         ModelRelationCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             relation: &relation,
             package: &package,
             subjects: subjects(&package, &packages, &snapshots, &initial),
@@ -60,6 +62,8 @@ fn relation_tuple_limit_and_depth_bound_are_reported() {
     };
     let stopped = check_model_relation(
         ModelRelationCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             relation: &relation,
             package: &package,
             subjects: subjects(&package, &packages, &snapshots, &initial),
@@ -81,6 +85,8 @@ fn relation_tuple_limit_and_depth_bound_are_reported() {
 
     let bounded = check_model_relation(
         ModelRelationCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             relation: &relation,
             package: &package,
             subjects: subjects(&package, &packages, &snapshots, &initial),
@@ -112,6 +118,8 @@ fn state_budget_exhaustion_does_not_settle_holds() {
     };
     let outcome = check_model_relation(
         ModelRelationCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             relation: &relation,
             package: &package,
             subjects: subjects(&package, &packages, &snapshots, &initial),
@@ -139,6 +147,8 @@ fn a_violated_relation_returns_a_replayable_step_tuple() {
     let (packages, snapshots, initial) = initial_world(&document);
     let outcome = check_model_relation(
         ModelRelationCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             relation: &relation,
             package: &package,
             subjects: subjects(&package, &packages, &snapshots, &initial),
@@ -196,6 +206,8 @@ fn relation_tuple_witness_preserves_coalesced_operation_results() {
     let (packages, snapshots, initial) = initial_world(&document);
     let outcome = check_model_relation(
         ModelRelationCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             relation: &relation,
             package: &package,
             subjects: subjects(&package, &packages, &snapshots, &initial),
@@ -260,6 +272,8 @@ fn an_undefined_relation_tuple_is_replayed_as_undefined() {
     let (packages, snapshots, initial) = initial_world(&document);
     let outcome = check_model_relation(
         ModelRelationCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             relation: &relation,
             package: &package,
             subjects: subjects(&package, &packages, &snapshots, &initial),
@@ -319,6 +333,8 @@ fn an_earlier_false_tuple_wins_over_later_undefined_tuples() {
     let (packages, snapshots, initial) = initial_world(&document);
     let outcome = check_model_relation(
         ModelRelationCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             relation: &relation,
             package: &package,
             subjects: subjects(&package, &packages, &snapshots, &initial),

@@ -187,6 +187,8 @@ fn assert_rejected(record: &StateGraphRecord, rule: CertificateRule, at: StateKe
 fn the_state_graph_pipeline_runs_and_settles_each_instance() {
     let world = config_world(REACHES_TWO, &[(0, 0)]);
     let request = StateGraphRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         subject: world.subject(AB, UNLIMITED),
         temporal_clock_selections: Vec::new(),
         items: vec![StateGraphItem::new(world.claim("ReachesTwo"))],
@@ -227,6 +229,8 @@ fn the_state_graph_pipeline_runs_and_settles_each_instance() {
 fn a_state_graph_replay_allocation_stops_before_the_next_real_instance() {
     let world = config_world(REACHES_TWO, &[(0, 0)]);
     let request = || StateGraphRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         subject: world.subject(AB, UNLIMITED),
         temporal_clock_selections: Vec::new(),
         items: vec![StateGraphItem::new(world.claim("ReachesTwo"))],

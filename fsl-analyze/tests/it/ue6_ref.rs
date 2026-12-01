@@ -39,6 +39,8 @@ fn world_with(prelude: &str, contracts: &str) -> World {
 fn outcome_in(world: &World) -> SafetyOutcome {
     check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),

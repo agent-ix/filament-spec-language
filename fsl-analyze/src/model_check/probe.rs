@@ -2,6 +2,7 @@
 //! Per-run work counters for focused model-check measurements.
 
 use fsl_eval::simulation::model::probe::{ModelWorkEvent, ModelWorkObserver};
+use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -16,6 +17,8 @@ pub struct ModelCheckProbe {
     model_keys: Mutex<BTreeSet<Vec<u8>>>,
     identity_work: [AtomicU64; 7],
     product_key_encodes: AtomicU64,
+    fingerprint_key_inputs: AtomicU64,
+    stored_state_bytes: AtomicU64,
 }
 
 /// A stable snapshot of one model-check probe.
@@ -47,6 +50,10 @@ pub struct ModelCheckProbeSnapshot {
     pub product_states: u64,
     /// Distinct model-state keys observed by the engine.
     pub distinct_model_keys: u64,
+    /// Canonical-key occurrences processed in fingerprint mode.
+    pub fingerprint_key_inputs: u64,
+    /// Bytes charged by EN-1 to store states, keys and monitor metadata.
+    pub stored_state_bytes: u64,
 }
 
 impl ModelCheckProbe {
@@ -72,6 +79,8 @@ impl ModelCheckProbe {
                     .len(),
             )
             .unwrap_or(u64::MAX),
+            fingerprint_key_inputs: self.fingerprint_key_inputs.load(Ordering::Relaxed),
+            stored_state_bytes: self.stored_state_bytes.load(Ordering::Relaxed),
         }
     }
 
@@ -96,6 +105,16 @@ impl ModelCheckProbe {
 
     pub(super) fn product_state(&self) {
         saturating_increment(&self.product_states);
+    }
+
+    #[implements("FR-126-AC-33")]
+    pub(super) fn fingerprint_key_input(&self) {
+        saturating_increment(&self.fingerprint_key_inputs);
+    }
+
+    #[implements("FR-126-AC-33")]
+    pub(super) fn stored_state_bytes(&self, bytes: u64) {
+        saturating_add(&self.stored_state_bytes, bytes);
     }
 
     pub(super) fn model_key(&self, key: &[u8]) {

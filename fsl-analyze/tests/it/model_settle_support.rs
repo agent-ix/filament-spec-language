@@ -91,8 +91,8 @@ impl Case {
     pub(crate) fn model_item(&self) -> fsl_analyze::analyze::ModelItem<'_> {
         fsl_analyze::analyze::ModelItem {
             request: ModelCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: subject(

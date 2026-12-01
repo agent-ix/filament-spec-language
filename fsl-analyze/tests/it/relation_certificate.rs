@@ -75,6 +75,8 @@ impl Fixture {
     fn proof(&self, limits: ModelCheckLimits) -> ProductClosureCertificate {
         let outcome = check_model_relation(
             ModelRelationCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 relation: &self.relation,
                 package: &self.package,
                 subjects: self.subjects(),
@@ -404,6 +406,8 @@ fn hp1_checker_owns_its_tuple_allowance_and_names_first_unpaid_tuple() {
     };
     let engine_stop = check_model_relation(
         ModelRelationCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             relation: &fixture.relation,
             package: &fixture.package,
             subjects: fixture.subjects(),
@@ -772,6 +776,8 @@ fn hp1_coalesced_results_and_typed_null_remain_distinct() {
     );
     let outcome = check_model_relation(
         ModelRelationCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             relation: &fixture.relation,
             package: &fixture.package,
             subjects: fixture.subjects(),
@@ -976,6 +982,8 @@ fn hp1_relation_port_preserves_search_and_undefined_outcomes() {
         assert_eq!(relation.executions(), fixture.relation.executions());
         let source = check_model_relation(
             ModelRelationCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 relation: &fixture.relation,
                 package: &fixture.package,
                 subjects: fixture.subjects(),
@@ -988,6 +996,8 @@ fn hp1_relation_port_preserves_search_and_undefined_outcomes() {
         .expect("the original source request admits");
         let through_port = check_model_relation_input(
             ModelRelationInput {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 relation: &relation,
                 evaluator: &fixture.package,
                 subjects: fixture.subjects(),

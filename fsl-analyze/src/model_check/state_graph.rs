@@ -110,6 +110,10 @@ pub struct StateGraphRequest<'a> {
     pub max_depth: Option<usize>,
     /// The run's caller-raisable budgets.
     pub limits: ModelCheckLimits,
+    /// Opt-in inexact identity for every subject search (FR-126-AC-33).
+    pub fingerprint: Option<super::FingerprintOptions>,
+    /// Positive resident frontier and seen-set ceiling.
+    pub spill_memory_ceiling_bytes: Option<u64>,
     /// Phase 0's seed; `None` runs under [`DEFAULT_WITNESS_SEED`].
     pub seed: Option<u64>,
     /// The item's `analysis.retained_bytes` allowance (FR-255 "Retained

@@ -29,6 +29,8 @@ fn run_with(
 ) -> SafetyOutcome {
     let RefinementOutcome { safety, .. } = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -225,6 +227,8 @@ fn the_same_request_gives_the_same_outcome() {
 fn run_ring(world: &RingWorld) -> SafetyOutcome {
     let RefinementOutcome { safety, .. } = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(RING_UNLIMITED),

@@ -517,6 +517,8 @@ fn the_lasso_names_the_initial_state_it_starts_from() {
     ]));
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(AUX_UNLIMITED),
@@ -545,6 +547,8 @@ fn peeker_run(limits: ModelCheckLimits, cancel: &Cancel) -> RefinementOutcome {
     ]));
     check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(AUX_UNLIMITED),
@@ -710,6 +714,8 @@ fn charges_of(refinement: &str) -> u32 {
 fn run_cancel(world: &AuxWorld<'_>, cancel: &Cancel) -> RefinementOutcome {
     check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(AUX_UNLIMITED),

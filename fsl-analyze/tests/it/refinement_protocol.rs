@@ -89,6 +89,8 @@ fn a_twice_protocol_refinement_holds_uncertified() {
     );
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -154,6 +156,8 @@ fn a_one_byte_retention_allowance_stops_a_protocol_refinement_at_its_first_closu
         let retained = engines.item_budget(UNLIMITED, &Cancel::new());
         let outcome = check_refinement(
             RefinementCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 refinement: world.refinement(),
                 concrete: ModelSubject {
                     simulation: world.concrete_request(UNLIMITED),
@@ -218,6 +222,8 @@ fn a_protocol_refinement_checks_hidden_fairness_state_liveness() {
     );
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -270,6 +276,8 @@ fn cas_twice_without_peek_holds_weak_abstract_inc_fairness() {
     );
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -367,6 +375,8 @@ fn a_stronger_concrete_assumption_never_settles_proved() {
     );
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -450,6 +460,8 @@ fn a_direct_protocol_check_stops_at_the_retained_allowance() {
     );
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -552,6 +564,8 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
     );
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -669,6 +683,8 @@ fn protocol_scheduler_fairness_can_imply_a_concrete_assumption() {
     );
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -767,6 +783,8 @@ fn one_protocol_class_does_not_imply_a_second_concrete_operation_assumption() {
     concrete.initial = vec![initial];
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: concrete.clone(),
@@ -900,6 +918,8 @@ fn a_protocol_product_limit_stops_assumption_decision_incomplete() {
     limits.limits.max_transitions = 1;
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -977,6 +997,8 @@ fn required_strong_each_fairness_implies_concrete_weak_whole() {
     );
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -1017,6 +1039,8 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
     );
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -1172,6 +1196,8 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
     limited.limits.max_transitions = 1;
     let limited_outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -1239,6 +1265,8 @@ fn a_satisfied_ensure_does_not_change_the_assumption_relation() {
         );
         let outcome = check_refinement(
             RefinementCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 refinement: world.refinement(),
                 concrete: ModelSubject {
                     simulation: world.concrete_request(UNLIMITED),
@@ -1413,6 +1441,8 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
         proof_bounds: Vec::new(),
     };
     let request = RefinementCheckRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         refinement,
         concrete,
         abstract_package: &checked,
@@ -1568,6 +1598,8 @@ fn unknown_fairness_outcome(unknown_at_one: &str) -> (World, fsl_replay::SafetyO
     );
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -1693,6 +1725,8 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
     limited.limits.max_transitions = 1;
     let limited_outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -1786,6 +1820,8 @@ fn an_undetermined_protocol_assumption_has_a_typed_finite_witness() {
     let initial = world.abstract_initial();
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -1883,6 +1919,8 @@ fn refuted_and_replayed_with(
     );
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -2109,6 +2147,8 @@ fn a_stuttering_peek_loop_is_protocol_observable_divergence() {
     );
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -2196,6 +2236,8 @@ fn a_terminal_refusal_of_a_protocol_event_replays() {
     );
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -2315,6 +2357,8 @@ fn a_refusal_is_permitted_when_one_stable_protocol_candidate_refuses() {
     );
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -2366,6 +2410,8 @@ fn an_incoming_step_rule_failure_precedes_refusal_at_the_same_state() {
     );
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -2429,6 +2475,8 @@ fn an_intended_protocol_terminal_mismatch_replays() {
     let initial = world.abstract_initial_two();
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -2555,6 +2603,8 @@ fn a_concrete_terminal_success_mismatch_replays() {
     let initial = world.abstract_initial_two();
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -2621,6 +2671,8 @@ fn model_abstract_refinements_exclude_protocol_refusal_and_terminal_failures() {
     );
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -3105,6 +3157,8 @@ fn the_engine_refuses_a_refinement_over_a_protocol() {
     assert!(world.refinement().concrete_protocol().is_some());
     let refused = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -3133,6 +3187,8 @@ fn the_certificate_checker_refuses_a_refinement_over_a_protocol() {
     let model = World::new(&cas_refines_counter());
     let SafetyOutcome::Holds { certificate, .. } = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: model.refinement(),
             concrete: ModelSubject {
                 simulation: model.concrete_request(UNLIMITED),
@@ -3246,6 +3302,8 @@ fn an_abstract_protocol_side_takes_its_capacity_binding_from_the_request() {
         abstract_binding.capacities = capacities;
         check_refinement(
             RefinementCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 refinement: world.refinement(),
                 concrete: ModelSubject {
                     simulation: world.concrete_request(UNLIMITED),
@@ -3306,6 +3364,8 @@ fn an_absent_abstract_subject_starts_a_protocol_abstract_side_at_the_mapped_stat
     );
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -3379,6 +3439,8 @@ fn check_forever(
 ) -> fsl_replay::RefinementOutcome {
     check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(crate::refinement_aux::UNLIMITED),
@@ -3850,6 +3912,8 @@ fn a_loop_of_failed_compensation_attempts_reaches_the_hand_set_depth_two_horizon
     let limits = ModelCheckLimits::default();
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -3887,6 +3951,8 @@ fn a_loop_of_failed_compensation_attempts_leaves_the_operation_unfair() {
     limits.limits.max_transitions = 1;
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -3940,6 +4006,8 @@ fn protocol_initial_closures_share_the_product_transition_budget() {
     limits.limits.max_transitions = 1;
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: concrete,

@@ -144,8 +144,8 @@ pub fn deadlock_model_item<'a>(
     let (binding, form, claim) = (binding.clone(), form.clone(), claim.clone());
     let replay_binding = binding.clone();
     let request = ModelCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         workers: 1,
         temporal_clock_selections: &[],
         subject: subject(&binding),

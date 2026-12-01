@@ -175,8 +175,8 @@ impl Case {
     ) -> ModelCheckOutcome<ProtocolTransition> {
         check_protocol(
             ProtocolCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers,
                 temporal_clock_selections: &[],
                 subject: self.subject(protocol),
@@ -710,8 +710,8 @@ fn protocol_refuses_at_max_states_before_settling_the_crossing_initial_state() {
         limits.limits.max_states = 1;
         let outcome = check_protocol(
             ProtocolCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 temporal_clock_selections: &[],
                 subject: case.subject("Fill"),
                 item: ModelCheckItem::DeadlockFreedom,
@@ -2095,8 +2095,8 @@ fn an_unbound_symbolic_capacity_requires_a_bound() {
     let refusal = |case: &Case| {
         check_protocol(
             ProtocolCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: case.subject("P"),
@@ -2170,8 +2170,8 @@ fn a_capacity_binding_defect_refuses_before_root_classification() {
     let refused = |case: &Case| {
         let refusal = check_protocol(
             ProtocolCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: case.subject("P"),

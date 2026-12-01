@@ -282,6 +282,7 @@ impl<T: SubjectTransition> ModelCheckOutcome<T> {
         match self {
             Self::Holds { stats, .. }
             | Self::HoldsReduced { stats, .. }
+            | Self::FingerprintComplete { stats, .. }
             | Self::Reduction { stats, .. }
             | Self::Memory { stats, .. }
             | Self::RecoveryView { stats, .. }
@@ -300,6 +301,7 @@ impl<T: SubjectTransition> ModelCheckOutcome<T> {
         match &mut self {
             Self::Holds { stats: slot, .. }
             | Self::HoldsReduced { stats: slot, .. }
+            | Self::FingerprintComplete { stats: slot, .. }
             | Self::Reduction { stats: slot, .. }
             | Self::Memory { stats: slot, .. }
             | Self::RecoveryView { stats: slot, .. }

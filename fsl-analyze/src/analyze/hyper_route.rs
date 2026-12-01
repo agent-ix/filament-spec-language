@@ -137,6 +137,8 @@ pub(super) fn hyper_item<'a>(
                 let retained = limits.engines.item_budget(limits.accounting, cancel);
                 let outcome = match check_hyper(
                     HyperCheckRequest {
+                        fingerprint: None,
+                        spill_memory_ceiling_bytes: None,
                         clause,
                         evaluator_clause: &evaluator_clause,
                         subjects: clause
@@ -259,6 +261,8 @@ fn single(
     };
     let run = match crate::model_check::check_single_existential(
         crate::model_check::SingleExistentialRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             clause,
             evaluator_clause,
             subject,
@@ -506,6 +510,8 @@ fn run_relation(
         .collect();
     let outcome = match crate::model_check::check_model_relation_input(
         crate::model_check::ModelRelationInput {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             relation,
             evaluator: input.evaluator,
             subjects: subjects

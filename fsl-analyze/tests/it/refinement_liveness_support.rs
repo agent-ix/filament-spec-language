@@ -43,6 +43,8 @@ pub(crate) fn run(
 ) -> RefinementOutcome {
     check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement,
             concrete: ModelSubject {
                 simulation: concrete,

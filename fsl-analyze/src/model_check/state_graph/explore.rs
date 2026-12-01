@@ -588,8 +588,8 @@ impl Exploration<'_, '_, '_> {
                 )));
             }
             let edge = walk.transitions;
-            let existing_target = known
-                .get(key.as_bytes(), |at| walk.graph.nodes[at].key.as_bytes());
+            let existing_target =
+                known.get(key.as_bytes(), |at| walk.graph.nodes[at].key.as_bytes());
             // Path-only deadlock runs need a transition only for a state's
             // first-discovery parent link. Do not retain distinct identities
             // for back, self, or other non-tree edges.

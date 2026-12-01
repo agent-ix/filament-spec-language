@@ -48,8 +48,8 @@ pub use check::{
     check_model, check_protocol, check_protocol_constrained, ModelCheckRefusal, ModelCheckRequest,
     ModelCheckRequestIdentity, ProtocolCheckRequest,
 };
-pub use fingerprint::{FingerprintBits, FingerprintOptions, FingerprintSeed};
 pub(crate) use check::{check_model_with_stutter_closure, check_protocol_retaining};
+pub use fingerprint::{FingerprintBits, FingerprintOptions, FingerprintSeed};
 pub use fsl_replay::SubjectIdentity;
 pub use graph::{
     retain, retain_reduced, Ample, Choice, GraphExploration, ProductStateId, RetainError,

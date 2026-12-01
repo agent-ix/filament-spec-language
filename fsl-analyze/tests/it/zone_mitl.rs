@@ -589,8 +589,8 @@ temporal Projection using inf over (c: M::Call) clock \"model-steps\" on origin 
         let letters = system.clause_letters(node).expect("actual model letters");
         let outcome = check_model(
             ModelCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 subject: ModelSubject {
                     simulation: world.request(),

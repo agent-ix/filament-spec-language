@@ -91,6 +91,10 @@ pub struct SingleExistentialRequest<'a> {
     /// The run's caller-raisable budgets, `witness_samples` among them
     /// (FR-166, FR-184).
     pub limits: ModelCheckLimits,
+    /// Opt-in inexact identity for each possible-family product (FR-126-AC-33).
+    pub fingerprint: Option<super::super::FingerprintOptions>,
+    /// Positive resident frontier and seen-set ceiling.
+    pub spill_memory_ceiling_bytes: Option<u64>,
     /// The search horizon, a method parameter and never a limit; it bounds
     /// each phase 0 walk too.
     pub max_depth: Option<usize>,
