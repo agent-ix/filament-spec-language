@@ -15,6 +15,7 @@
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
+use ix_trace_rs::implements;
 use fsl_semantics::check::CheckedOperationFrame;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::observation::{DocumentRef, FrameWitness, Provisions};
@@ -189,6 +190,7 @@ impl FrameReplayResult {
 ///
 /// Admission and the domain package re-normalization run under the request's
 /// `stage_limits` entries for their settings, or their published defaults.
+#[implements("FR-116-AC-1")]
 pub fn replay_frame(
     wire: ReplayRequestWire,
     envelope: &WitnessEnvelope<FrameCounterexample>,
