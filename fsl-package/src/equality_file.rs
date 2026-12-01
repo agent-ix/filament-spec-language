@@ -2752,7 +2752,6 @@ mod stack_safety {
                 levels += 1;
             }
             assert_eq!(levels, DEPTH);
-            std::mem::forget(value_type);
         });
     }
 }
