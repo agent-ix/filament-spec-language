@@ -12,10 +12,11 @@
 //! * the sources are `edition "0-draft"` with the `state-finite/0-draft`
 //!   profile; [`modern`] rewrites those header lines and nothing else, and
 //!   a case named `source/<file>` checks the verbatim source as published.
-//!   FSL has no `state-finite` profile, so every executed case runs under
-//!   `filament.model.complete/v1` instead: a refusal the state-finite profile
-//!   would add is not observable here. The run prints this substitution and
-//!   the number of cases it applies to;
+//!   FSL has no `state-finite` profile, so executed cases generally run under
+//!   `filament.model.complete/v1` instead. The `unsupported-collect` boundary
+//!   case is the exception: it uses `filament.state.core/v1` so its valid
+//!   collection query reaches the checker as an unsupported form. The run
+//!   prints the general substitution and the number of cases it applies to;
 //! * the domain package `example/config` is FSL's ConfigVersion example
 //!   renamed, with the frame of each invocation taken from its frame file;
 //! * a fixture snapshot is written in the compiler's snapshot format.
@@ -584,18 +585,23 @@ fn run_boundary(case: &Value) -> Result<Settled, String> {
             )))
         }
         "missing-model" => check_unit(&good, None)?,
-        "unsupported-collect" => check_unit(
-            &good.replace(
-                &clause_body(&good, "ParentPrecedes")?,
-                // FSpec's fixture uses `collect(self.children)`, but the
-                // pinned complete-V1 grammar requires a binder and projection
-                // for `collect`. Adapt the mutation to valid native syntax so
-                // this case reaches the checker and tests its unsupported
-                // collection result rather than an S1 syntax refusal.
-                "collect(child in self.children: child)",
-            ),
-            Some(model_json),
-        )?,
+        "unsupported-collect" => {
+            // FSpec's fixture uses `collect(self.children)`, but FR-339's
+            // complete-V1 grammar requires a binder and projection. Keep the
+            // mutation valid and use the closest FSL subset profile so the
+            // checker rejects the collection query as unsupported, rather
+            // than getting an S1 syntax refusal or a later type mismatch.
+            let unit = good
+                .replace(
+                    "filament.model.complete/v1",
+                    "filament.state.core/v1",
+                )
+                .replace(
+                    &clause_body(&good, "ParentPrecedes")?,
+                    "collect(child in sequence[1]: child)",
+                );
+            check_unit(&unit, Some(model_json))?
+        }
         "malformed-expression" => check_unit(good.trim_end().trim_end_matches('}'), Some(model_json))?,
         "undefined-option" => check_unit(
             &good.replace(
