@@ -2504,7 +2504,6 @@ fn over_claim_builds_one_root_per_population_instance() {
 
 /// FR-204-AC-19 (TC-3205): the single-object Boolean-parameter fixture has
 /// three race edges and the exact shared-weight probability.
-#[trace("TC-3205", "FR-204-AC-19")]
 #[test]
 fn operation_weight_is_shared_among_tied_identities() {
     let world = pair(&format!(
