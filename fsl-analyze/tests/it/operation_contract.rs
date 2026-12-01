@@ -968,6 +968,67 @@ mod simulation {
         }
     }
 
+    /// FSpec FR-485-AC-20: the cross-model refusal follows what the item
+    /// reads, not what the state lists. An invariant of `Impl::Counter` that
+    /// ranges over `Spec::counters` and `Third::counters` is violated in the
+    /// initial state, whose `Impl` system lists neither population; the item
+    /// settles `unsupported` `cross-model-state` naming the context model and
+    /// both other models, in ascending declaration key, and keeps no
+    /// counterexample.
+    #[trace("FSpec-TC-974", "FSpec-FR-485-AC-20")]
+    #[test]
+    fn an_item_reading_two_other_models_is_refused_naming_both() {
+        use crate::refinement_fixture::{CAS, SPEC, THIRD};
+        let source = format!(
+            "{}\ninvariant Cross using v on Impl::Counter at current \
+             {{ self.value > 5 and forall(x in Spec::counters : x.value < 9) \
+             and forall(y in Third::counters : y.value < 9) }}\n",
+            cas_refines_counter()
+        );
+        let world = Cas::new(&source);
+        let clause = world
+            .package()
+            .graph()
+            .state_clauses()
+            .iter()
+            .find(|clause| clause.name() == "Cross")
+            .expect("the clause Cross is checked");
+        let claim = OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
+        let request = select_contract(world.package(), &claim).map(|selected| ContractRequest {
+            package: Some(world.package()),
+            input: None,
+            claim: selected,
+            subject: world.concrete_request(UNLIMITED),
+            abstract_subject: None,
+            max_cases: None,
+        });
+        let record = analyze_items(
+            &Engines::fsl().expect("the linked engines register"),
+            vec![contract_item(
+                RequestIndex::new(0),
+                world.package(),
+                &claim,
+                request,
+            )],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
+        .remove(0);
+        let TerminalValue::Unsupported(UnavailabilityCause::ContractCrossModelState {
+            form,
+            models,
+        }) = terminal(&record)
+        else {
+            panic!("expected cross-model-state: {:?}", terminal(&record));
+        };
+        assert_eq!(form.as_str(), "invariant");
+        assert_eq!(models, &[CAS, SPEC, THIRD]);
+        assert!(
+            record.contract_check.is_none(),
+            "no counterexample is recorded"
+        );
+    }
+
     /// FSpec FR-485-AC-21: a `simulation-step` execution writes its
     /// `abstract_arguments`, and a simulation-step whose pre-state does not
     /// map still writes the operation (the schema refuses `null`).
