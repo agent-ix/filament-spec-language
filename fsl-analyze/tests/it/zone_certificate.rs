@@ -1103,6 +1103,17 @@ fn the_certificate_members_are_the_reconciled_schema_set() {
         "DelayLongRunAction",
         "DelayLongRunPostState",
         "DelayLongRunRawKey",
+        "ProbabilityConditional",
+        "RegionCornerCertificate",
+        "RegionCornerObjective",
+        "RegionCornerRealization",
+        "RegionCornerPolicyRow",
+        "RegionCornerAction",
+        "RegionCornerPostState",
+        "RegionCornerRawKey",
+        "RegionCornerControl",
+        "RegionCornerGiven",
+        "RegionCornerDue",
     ] {
         let definition = schema["$defs"]
             .get(definition)
