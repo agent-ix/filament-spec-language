@@ -65,7 +65,7 @@ fn native_use_slot_corpus(
     use filament_contract_model::{CheckedTerm, CheckedUseLocationSlot as Slot, NativeJoinBudget};
     use fsl_semantics::check::BodyTerm;
     let graph = check_graph(text);
-    let selections = graph
+    let mut selections = graph
         .temporal_clauses()
         .iter()
         .filter_map(|clause| {
@@ -81,6 +81,18 @@ fn native_use_slot_corpus(
             ))
         })
         .collect::<Vec<_>>();
+    selections.extend(graph.finite_hyper_clauses().iter().filter_map(|clause| {
+        let clock = timestamp_unit
+            .map(|unit| ClockConfiguration::TimestampedEvent {
+                timestamp_unit: unit.into(),
+            })
+            .or_else(|| fixture_clock(clause.profile()))?;
+        Some(crate::emit::TemporalClockSelection::new(
+            graph.source().clone(),
+            clause.span(),
+            clock,
+        ))
+    }));
     let checked = CheckedPackage::link(graph);
     let emission = crate::emit::emit_checked_with_temporal_selections(
         &checked,
@@ -406,7 +418,7 @@ fn consuming_rows_retain_selected_region_when_it_is_not_first() {
         EVENT,
         &declared("Region", "holds(c.versionNumber = 2)"),
     ));
-    let mut wire = compiled.wire.clone();
+    let mut wire = raw_wire(&compiled.emission);
     let row = wire["checked_term_data"]["use_locations"][0].clone();
     let selected = row["region"].clone();
     let entry = wire["source_map"]
@@ -451,7 +463,7 @@ fn consuming_rows_are_required_by_strict_admission() {
         &declared("Complete", "holds(c.versionNumber = 2)"),
     ));
     let _admitted = admit_bytes(compiled.emission.package().bytes(), &compiled.wire);
-    let mut wire = compiled.wire.clone();
+    let mut wire = raw_wire(&compiled.emission);
     assert!(wire["checked_term_data"]["use_locations"]
         .as_array_mut()
         .expect("complete use rows")
