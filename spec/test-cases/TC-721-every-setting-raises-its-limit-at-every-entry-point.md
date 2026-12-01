@@ -107,21 +107,25 @@ Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-A
   amount.
 - Step 9: `ExactTypeProjectionError` exposes `code` and has no public field
   named `cause`.
-- Step 10: each entry point changes only the output-byte bound; the outer
+- Step 10: zero and one byte below each measured strict-read heap request
+  refuse at export, synthesis, and package-run, naming `i2.read_storage_bytes`
+  with the configured bound and attempted count; the exact measured bound
+  admits each strict read, and logical join storage remains unchanged.
+- Step 11: each entry point changes only the output-byte bound; the outer
   configuration's default is 16777216; zero and `u64::MAX` are accepted;
   `EmitLimits` has no `Default`.
-- Step 11: each operation exposes exactly the names listed for it; accepted
+- Step 12: each operation exposes exactly the names listed for it; accepted
   values change their matching bounds, unavailable names refuse before work,
   the monitor preparation bounds remain independent; a monitor target
   requires `monitor.max_activations`, the value reaches only
   `MonitorTarget.max_activations` / `activation_capacity`, and the setting is
   unavailable without a target; `replay.input_bytes` reaches the reader only.
-- Step 12: a targetless monitor charges no preparation work or storage. With a
+- Step 13: a targetless monitor charges no preparation work or storage. With a
   target, the exact measured work and storage bounds admit preparation, each
   one-short bound refuses before reading records with `stage_limit_exceeded`
   and its `kind`, `bound`, `actual` and setting fields, naming the corresponding
   setting as FR-255 Behavior 1 states.
-- Step 13: each item carries the caller's bound, the run stops naming the
+- Step 14: each item carries the caller's bound, the run stops naming the
   limit and setting, the twice-stated bound refuses naming item and setting,
   and the timed item's `max_states` does not conflict with
   `model_check.max_states`.

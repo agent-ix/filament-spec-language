@@ -1176,6 +1176,16 @@ pub enum RunCause {
         /// The refusal, naming the identity or pointer at fault.
         message: String,
     },
+    /// A strict checked-package read reached one of its named resource limits.
+    #[error("{message}")]
+    PackageReadLimit {
+        /// The reader's catalog fields for the refused charge.
+        limit: Box<fsl_foundation::diagnostic::LimitExceeded>,
+        /// The package pointer, when the reader supplied one.
+        pointer: Option<String>,
+        /// The refusal, including the package selection path.
+        message: String,
+    },
     /// FR-620: a request member FSL admits but does not implement yet
     /// (`unsupported_construct`/`not-yet-implemented`, FR-763), such as a
     /// checked-package selection (QSL-2271).
@@ -1264,6 +1274,37 @@ pub enum RunCause {
     /// An item run violated an internal runtime invariant.
     #[error("an items run faulted")]
     ItemsFault,
+}
+
+pub(super) fn package_read_limit_details(
+    limit: &fsl_foundation::diagnostic::LimitExceeded,
+    pointer: Option<&str>,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut details = serde_json::Map::from_iter([
+        (
+            "kind".to_owned(),
+            serde_json::Value::String(limit.kind().catalog_cause().to_owned()),
+        ),
+        (
+            "bound".to_owned(),
+            serde_json::Value::String(limit.configured_bound().to_string()),
+        ),
+        (
+            "actual".to_owned(),
+            serde_json::Value::String(limit.actual().to_string()),
+        ),
+        (
+            "setting".to_owned(),
+            serde_json::Value::String(limit.setting().name().to_owned()),
+        ),
+    ]);
+    if let Some(pointer) = pointer {
+        details.insert(
+            "path".to_owned(),
+            serde_json::Value::String(pointer.to_owned()),
+        );
+    }
+    details
 }
 
 #[cfg(feature = "quire-extraction")]
@@ -1416,6 +1457,7 @@ impl RunCause {
             Self::AnalyzeRequest { .. } => Code::InvalidRequest,
             Self::AnalyzeMemory { .. } => Code::InvalidRuntimeInput,
             Self::AnalyzePackage { code, .. } => *code,
+            Self::PackageReadLimit { .. } => Code::StageLimitExceeded,
             Self::AnalyzeNotYetImplemented { .. } => Code::UnsupportedConstruct,
             Self::AnalyzeAmbiguousTimedPrecondition { .. }
             | Self::AnalyzeAmbiguousTimedPostcondition { .. } => Code::UnsupportedConstruct,
@@ -1547,7 +1589,13 @@ impl RunError {
     }
 
     #[ix_trace_rs::string_edge]
-    #[implements("FR-621-AC-17", "FR-254-AC-17", "FR-660-AC-3")]
+    #[implements(
+        "FR-621-AC-17",
+        "FR-254-AC-17",
+        "FR-660-AC-3",
+        "FR-286-AC-42",
+        "FR-255-AC-51"
+    )]
     fn refusal_document(&self, operation: fsl_replay::Operation) -> fsl_replay::OutcomeDocument {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
 
@@ -1606,6 +1654,17 @@ impl RunError {
             .with_selection(
                 fsl_replay::outcome::hint::MissingSelection::of_model_refusal(refusal),
             )]),
+            RunCause::PackageReadLimit { limit, pointer, .. } => {
+                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(
+                        Some(limit.kind().catalog_cause()),
+                        Code::StageLimitExceeded.as_str(),
+                        None,
+                        self.outcome_message(),
+                    )
+                    .with_details(Some(package_read_limit_details(limit, pointer.as_deref()))),
+                ])
+            }
             RunCause::SynthesisSnapshot { file, record } => {
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(

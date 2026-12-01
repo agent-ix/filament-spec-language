@@ -3555,7 +3555,10 @@ fn native_join_storage_setting_changes_only_storage() {
 #[test]
 fn strict_read_storage_setting_changes_only_read_storage_bytes() {
     let mut limits = V2ReadLimits::bounded(11);
-    assert_eq!(limits.read_storage_bytes, 16_777_216);
+    assert_eq!(
+        limits.read_storage_bytes,
+        fsl_foundation::DEFAULT_I2_READ_STORAGE_BYTES
+    );
     assert!(fsl_foundation::SettingLimits::set_bound(
         &mut limits,
         Setting::I2ReadStorageBytes,

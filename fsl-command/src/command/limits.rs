@@ -812,8 +812,9 @@ mod tests {
         assert!(limits.set_bound(Setting::I2ReadStorageBytes, 0));
 
         let spine = limits.spine();
+        let default_storage = SpineLimits::default().imports.storage;
         assert_eq!(spine.imports.read_storage_bytes, 0);
-        assert_eq!(spine.imports.storage, 16_777_216);
+        assert_eq!(spine.imports.storage, default_storage);
     }
 
     /// TC-721 step 11, for the settings exposed today: a recognized setting the operation does not execute is

@@ -144,7 +144,7 @@ fn invalid(member: &str, reason: impl Into<String>) -> RunCause {
 
 /// The request-stage refusal of a package the strict reader refused, with
 /// the reader's pointer under `/request/package` (FR-1039).
-#[implements("FR-1039-AC-7", "FR-110-AC-16")]
+#[implements("FR-1039-AC-7", "FR-110-AC-16", "FR-255-AC-51", "FR-286-AC-42")]
 #[ix_trace_rs::string_edge]
 fn package_refusal(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
     if let Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) =
@@ -168,6 +168,17 @@ fn package_refusal(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
             cause: Some("operation-catalog-unavailable".to_owned()),
             pointer: None,
             message: format!("operation-catalog-unavailable: {error}"),
+        };
+    }
+    if let Some(limit) = refusal.limit {
+        let pointer = refusal
+            .pointer
+            .map(|pointer| format!("/request/package{pointer}"));
+        let location = pointer.as_deref().unwrap_or("/request/package");
+        return RunCause::PackageReadLimit {
+            message: format!("stage_limit_exceeded at {location}: {limit}"),
+            limit,
+            pointer,
         };
     }
     let cause = refusal.reader_cause();

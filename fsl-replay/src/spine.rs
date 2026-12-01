@@ -3889,10 +3889,14 @@ mod tests {
     #[test]
     fn strict_read_storage_uses_its_named_setting_and_default() {
         let mut limits = SpineLimits::default();
-        assert_eq!(limits.imports.read_storage_bytes, 16_777_216);
-        assert!(limits
-            .bounds()
-            .contains(&(Setting::I2ReadStorageBytes, 16_777_216)));
+        assert_eq!(
+            limits.imports.read_storage_bytes,
+            fsl_foundation::DEFAULT_I2_READ_STORAGE_BYTES
+        );
+        assert!(limits.bounds().contains(&(
+            Setting::I2ReadStorageBytes,
+            fsl_foundation::DEFAULT_I2_READ_STORAGE_BYTES
+        )));
         assert!(limits.set_bound(Setting::I2ReadStorageBytes, 0));
         assert_eq!(limits.imports.read_storage_bytes, 0);
         assert_eq!(limits.imports.storage, 16_777_216);

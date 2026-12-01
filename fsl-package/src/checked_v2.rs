@@ -27,7 +27,7 @@ use fsl_foundation::source::node_table::{scoped, DebugTable, DebugWith, With};
 use fsl_foundation::source::provenance::{
     InvalidProvenance, PackageSourceMap, RawSourceRef, SourceRegion,
 };
-use fsl_foundation::{Setting, SettingLimits};
+use fsl_foundation::{Setting, SettingLimits, DEFAULT_I2_READ_STORAGE_BYTES};
 use fsl_semantics::check::wire_id::{WireGraph, WireIdError};
 use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage, LibraryRefusal};
 use fsl_semantics::model::intake::PackageInput;
@@ -173,9 +173,6 @@ pub struct V2ReadLimits {
     pub read_storage_bytes: u64,
 }
 
-/// Published strict-read heap allowance in bytes (FR-255).
-pub const I2_READ_STORAGE_BYTES_DEFAULT: u64 = 16_777_216;
-
 /// The finite work and logical-storage ceilings of one pass of native
 /// identity joins (FR-358), for an outer entry that owns no reader limits.
 /// The type has no `Default`: every constructor states both ceilings.
@@ -261,7 +258,7 @@ impl V2ReadLimits {
             diagnostics: ir.diagnostics,
             work: ir.work,
             storage,
-            read_storage_bytes: I2_READ_STORAGE_BYTES_DEFAULT,
+            read_storage_bytes: DEFAULT_I2_READ_STORAGE_BYTES,
         }
     }
 
@@ -300,6 +297,7 @@ impl V2ReadLimits {
     }
 
     /// These limits with `i2.read_storage_bytes` set to `bound`.
+    #[implements("FR-255-AC-51")]
     #[must_use]
     pub const fn with_read_storage_bytes(mut self, bound: u64) -> Self {
         self.read_storage_bytes = bound;

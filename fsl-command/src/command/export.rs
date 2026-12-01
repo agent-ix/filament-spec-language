@@ -890,6 +890,17 @@ fn admission_cause(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
             message: format!("operation-catalog-unavailable: {error}"),
         };
     }
+    if let Some(limit) = refusal.limit {
+        let pointer = refusal.pointer;
+        let location = pointer.as_deref().unwrap_or("the emitted package");
+        return RunCause::PackageReadLimit {
+            message: format!(
+                "the package the run compiled is not admitted: stage_limit_exceeded at {location}: {limit}"
+            ),
+            limit,
+            pointer,
+        };
+    }
     let cause = refusal.reader_cause();
     let fsl_package::PackageAdmissionRefusal {
         code,
