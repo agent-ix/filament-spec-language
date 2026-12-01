@@ -2390,6 +2390,7 @@ pub fn evaluate_package_finite_window_for_use(
     )
 }
 
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
 fn evaluate_package_finite_window_with_context(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
     subject: PackageClause<'_>,
@@ -2704,6 +2705,7 @@ fn evaluate_package_positions_decisive_with_context(
     )
 }
 
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
 fn package_positions_run(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
     subject: PackageClause<'_>,
