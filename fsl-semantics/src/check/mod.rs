@@ -502,7 +502,8 @@ pub use family::fixtures::{
     root_location, scope_with, SCALAR_LIMITS_UNLIMITED,
 };
 pub use ir::{
-    CheckedNode, EqualityConversionEdgeIdentity, EqualityDimensionIdentity, EqualityDimensionRole,
+    CheckedBody, CheckedNode, EqualityConversionEdgeIdentity, EqualityDimensionIdentity,
+    EqualityDimensionRole,
     EqualityDimensionTermIdentity, EqualityOperandTypeFact, EqualityOperandTypeIdentity,
     EqualityProducerData, EqualityProducerIdentity, EqualityUnitIdentityFact,
     EqualityUnitOperandRole, EqualityUnitTypeFact, Node, NodeId, Slot,
