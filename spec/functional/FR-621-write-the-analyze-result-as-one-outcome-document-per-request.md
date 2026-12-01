@@ -110,7 +110,7 @@ admitted, and each item adds the stage that settled it:
 | An item whose counterexample is built as a typed witness and not replayed | `S7` |
 | An item whose counterexample is replayed (its `replay` member is present) | `S8` |
 | A cancelled request, and an internal failure (an engine or evaluator fault), category internal-failure | `null` (FR-286) |
-| An item whose package, or a dependency it is analyzed over, has no available graph for an id it must hold | `S4` for that item's disposition; it reports the emit limit or unavailable graph's typed cause and does not prevent another item from settling |
+| An item whose package, or a dependency it is analyzed over, has no available graph for an id it must hold | The greatest stage it entered, at least `S4`; it reports the emit limit or unavailable graph's typed cause and does not prevent another item from settling |
 
 A document with several items takes the greatest of `S4` and its items'
 stages. Every settled document therefore names a stage, `S4` or later, and
@@ -175,6 +175,9 @@ authored claim name SHALL be retained. Other items SHALL keep their records,
 accounting, locations and identities. The document's aggregate and exit code
 SHALL include the affected item's disposition. A node absent from an
 available canonical graph remains an internal invariant failure.
+When holding stops an item after its engine ran, `last_stage` SHALL retain
+the greatest stage the item entered; replacing its unwritable result with a
+disposition SHALL NOT erase that execution stage.
 
 When a source package's complete canonical node graph has been written but
 its temporal binding rows lack a selected clock configuration, the emitter
