@@ -845,6 +845,35 @@ fn a_region_delay_instant_is_not_a_predicate_position() {
     assert_window_refutations(&world);
 }
 
+/// The original free-delay characterization now has a checked exact ratio.
+#[trace("FR-204-AC-41", "FR-921-AC-24")]
+#[test]
+fn a_free_delay_weighted_long_run_fraction_has_a_replayed_exact_refutation() {
+    let claims = "\
+        probabilistic DelayLongRun using inf on M over (c: M::Call) under every scheduler on origin { long_run_fraction holds(c.phase = 0) weighted by delay <= rational(3, 5) }\n";
+    let package_document = timed_world::document(
+        &["x"],
+        &[("up", &["phase", "x"]), ("down", &["phase", "x"])],
+    );
+    let body = format!(
+        "{}\
+         pre Up using v on M::Call::up {{ self.phase = 0 and self.x > 1 ms }}\n\
+         post Upped using v on M::Call::up {{ self.phase = 1 and self.x = 0 ms }}\n\
+         pre Down using v on M::Call::down {{ self.phase = 1 and self.x >= 1 ms }}\n\
+         post Downed using v on M::Call::down {{ self.phase = 0 and self.x = 0 ms }}\n\
+         time invariant UpTime when {{ self.phase = 0 }} {{ self.x <= 3 ms }}\n\
+         time invariant DownTime when {{ self.phase = 1 }} {{ self.x <= 1 ms }}\n\
+         {claims}",
+        timed_world::DENSE,
+    );
+    let world = timed_world::world(&package_document, PROFILES, &body);
+    let record = settle(&world, "DelayLongRun");
+
+    assert!(is_refuted(&record), "{record:#?}");
+    assert!(record.region_cause.is_none());
+    assert_eq!(refuted_ratio_value(&record), ratio(3, 4));
+}
+
 /// QSL-3324: a strict guard `x > 2 ms` puts `step` at some `t` in (2, 3] ms,
 /// and nothing moves before it, so the positions are 0 (`late` false), `t`
 /// and the idle observations after `t` (`late` true). Only position 0 is

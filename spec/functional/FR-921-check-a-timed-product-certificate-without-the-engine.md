@@ -89,7 +89,8 @@ value, ADR-038 RL-7):
    state's value is the shared mapping's. Each end component with an exit is
    valued at its best exit for the objective by one checker function, which
    every form's check calls; and with each such component taken as one state
-   whose choices are its exits, every state SHALL reach a terminal state under
+   whose choices are its exits, except for the conditional long-run rule
+   below, every state SHALL reach a terminal state under
    every choice with probability 1 (each state has, for every choice, an edge
    of positive probability into the states already known to reach one), and a
    rebuilt product where some state does not is refused as unsupported,
@@ -155,6 +156,74 @@ For an elapsed-quantile objective:
   with `mode: "vacuous"` only when `targets`, `values`, and `ranking` are all
   empty (FR-921-AC-21).
 
+### Independent reset-position long-run check
+
+For the exact conditional family in
+[FR-920](FR-920-emit-a-timed-product-probability-certificate.md), the checker
+SHALL first establish `on origin` from the original checked claim, not from
+the document's null instance/activation keys; it SHALL NOT certify an
+`on each` claim through this unconditional family. Such claims retain their
+required general-route outcome under
+[FR-204](FR-204-check-probabilistic-timed-automata-through-digital-clocks.md).
+The checker SHALL establish that requirement's
+entire R premise scan with its own code, including every authored operation,
+full positive draw support, every feasible post choice, next-live-clock reset,
+whole-flow conditions and terminal payoffs. It SHALL reconstruct
+[FR-196](FR-196-build-the-probabilistic-product.md)'s complete R/B/D/L
+expansion independently of supplied policies, rows or component groupings.
+It SHALL reject missing/extra keys, predicates or component members before
+checking arithmetic. Source predicates are read only at actual R positions;
+B/D inherit their held bit. The existing undefined-position contract applies.
+
+Within each independently rebuilt maximal nonterminal component C, the
+checker SHALL check transported gain=value=rho and normalized signed biases.
+For maximum it SHALL reconstruct
+`h_D=max_internal_posts h_R`, `h_B=sum_draw p*h_D`, and check
+`h_R >= (b-rho)*d+h_B` for every internal endpoint action; for minimum it
+SHALL use min and reverse the inequalities. It SHALL require equality under
+each selected internal policy action. Internal bias choices do not include
+exits; combination values below do. Because the full law is constant on the
+interval, these endpoint inequalities cover every interior delay and every
+causal post-draw choice. The checker SHALL independently solve the selected
+finite chain's bottom classes and confirm each ratio equals rho with positive
+elapsed weight. Zero-time equality alone is no evidence of a timed ratio.
+
+Finite component bias rows have a bounded interpretation, without a slope
+on a saturated coordinate. The checker SHALL enforce the exact three-stage
+expansion and [FR-924](FR-924-certify-time-divergent-verdicts.md)'s tau/3
+progress lift. A raw arbitrarily fine delay graph or an extra zero-time
+stage cannot substitute for that proof.
+
+The checker SHALL check the expected terminal-reward combination, including
+component exits, using all enabled expanded actions. Component values are
+constant across C; a component is committed exactly when its combination
+value equals rho_C. Committed keys use their component policy. Every other
+nonterminal key SHALL have exactly one top policy/rank row, value equality
+under its selected action, the appropriate bound over every action, and a
+positive-probability successor of smaller natural rank. Rank zero destinations
+are decided payoffs or committed components. In this finite selected graph a
+closed noncommitted bottom set would contradict its least rank; thus routing
+reaches a commit/payoff almost surely. The universal stopping rule in item 5
+continues to govern the other timed families, not recurrent long-run keys.
+
+The checker SHALL validate FR-920's exact recipe, complete scoped anchor
+coverage, same-interval feasibility, current-draw causality and operation-only
+counter advancement. For a fixed recipe all selected endpoints are included.
+For reset-epsilon it SHALL apply
+[ADR-038](../decisions/ADR-038-one-timed-run-layer-and-route-admission.md)'s
+causal full-reset coupling proof, independently establishing every premise;
+it SHALL NOT accept a strict endpoint as a literal enabled delay. This check
+establishes sharpness as well as a one-sided bound. A concrete refuting timed
+chain SHALL replay its actual rational choices and have its bottom-class
+ratios solved independently; an expected-target-time solve is insufficient.
+
+Every scan, cell/branch/key construction, graph pass, exact solve and codec
+SHALL use the existing request work/storage/scalar/state/edge limits and
+cancellation, with allocation admitted before it is made. A stopped check
+SHALL settle typed Incomplete before acceptance or threshold comparison.
+The checker shares only the concrete run layer and declared wire/key types,
+not the producer's premise scan, graph, optimizer, monitor or progress code.
+
 ### Infinite expected time
 
 For route admission, a checked dense-time model with no invariant declaration and
@@ -206,9 +275,13 @@ reachable state of the rebuilt product SHALL have a row in an `exact` or
 `upper` document, except a document of an infinite expected time ("Infinite
 expected time"), which has none; a missing row, or a row for a key the rebuilt product does
 not reach, rejects `Malformed` at `values`. A key with a wrong cap, clock
-set, unit or scale rejects `Malformed` at `values`. No transition, race,
-component, time-lock or phase is read from the document, because it has none
-(FR-920).
+set, unit or scale rejects `Malformed` at `values`. For the old timed families,
+no transition, race, component, time-lock or phase is read from the document,
+because those documents have none. The conditional long-run family reads
+FR-920's candidate component value/gain/bias/policy pairs; the checker SHALL
+independently reconstruct the actual components and compare their complete
+membership before checking those pairs. No supplied grouping, policy or row
+is trusted as a component, transition, race, lock or phase classification.
 
 ### Order
 
@@ -243,6 +316,12 @@ threshold; the first failure or instancing outcome is the result.
 | FR-921-AC-21 | The writer serializes an elapsed-quantile document as `conditional` with `mode: "vacuous"` only when `targets`, `values`, and `ranking` are all empty. | Test |
 | FR-921-AC-22 | For a `time-window-measure` document, a rebuilt graph in which some state does not reach a terminal state with probability 1 under every choice after the lock pre-pass is refused unsupported, never accepted; a member of a zero-time end component with no exit whose time-lock value the checker did not derive is refused unsupported; a graph whose states all reach a terminal state, a cyclic one included, passes. | Test (TC-2490) |
 | FR-921-AC-23 | Each graph pass of a `time-window-measure` check (the end-component enumeration, item 5's stopping check and the best-exit value) charges the checker's meter for the edges it reads: over a hand-built product with a work budget of 0 units, each stops with the meter's work-unit refusal. | Test (TC-2490) |
+| FR-921-AC-24 | The standalone checker accepts FR-204-AC-41's honest minimum/maximum documents without fsl-analyze linkage; altered rho, transported gain, signed bias, held bit, endpoint side, interval, current draw, unit/scale or semantic reading rejects at the corresponding objective/member/state boundary. | Test |
+| FR-921-AC-25 | Omitting any positive current draw, any feasible post alternative, or an unselected reachable R/B/D/L row cannot be accepted. A selected policy does not restrict premise enumeration; forged reset/carry/new-clock or terminal classifications fail independently. The checker independently detects colliding collection-slot clock identities and stops on the required general route; forged aliases cannot establish representability. | Test |
+| FR-921-AC-26 | Honest component policies pass all internal endpoint and current-post inequalities with the tau/3 lift; a forged saturated slope h(x)=1-x at rho=0 on all-true residence is never an accepted bounded potential. The honest constant saturated potential at rho=0 fails a positive-delay inequality. | Test |
+| FR-921-AC-27 | A top continuation that can remain forever outside a committed component/payoff fails the rank/routing check; omitting/adding a top row at an uncommitted/committed key is malformed. Existing non-long-run positive-time self-loop stopping refusals remain unchanged. | Test |
+| FR-921-AC-28 | The checker accepts the strict two-phase minimum's feasible history recipe and rejects a literal fixed d=1, a wrong/noninterior anchor, a missing transient or unvisited-component anchor, and a counter advanced at B-to-D. Its concrete rational threshold-crossing chain is accepted only after ratio replay. | Test |
+| FR-921-AC-29 | With zero work or insufficient storage/scalar/state/edge capacity, and cancellation in the actual premise/expansion/component/solve/recipe/codec phases, the checker stops with the corresponding typed outcome before a verdict or acceptance. | Test |
 
 ## Dependencies
 

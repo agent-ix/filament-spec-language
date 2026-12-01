@@ -41,6 +41,12 @@ pub(crate) use mdp::{
     check_cyclic_mdp_probability_certificate_with_identity,
 };
 pub(super) mod long_run;
+pub(super) mod reset_long_run;
+pub use reset_long_run::{
+    read_reset_long_run_probability_certificate, write_reset_long_run_probability_certificate,
+    ResetLongRunAnchor, ResetLongRunControl, ResetLongRunDocument, ResetLongRunInterval,
+    ResetLongRunRealization, ResetLongRunScope, ResetLongRunSide,
+};
 mod partial;
 pub(super) mod refutation;
 #[cfg(feature = "test-support")]
@@ -400,6 +406,9 @@ pub struct ProbabilityDocumentWireLocus {
 /// A document never becomes accepted evidence when one of these occurs.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ProbabilityDocumentError {
+    /// Independent original-subject admission retained its native cause.
+    #[error("probability certificate subject admission stopped: {0:?}")]
+    Subject(Box<fsl_semantics::model::observation::AdmissionFailure>),
     /// At least one covered state has infinite selected expected reward.
     #[error("finite evidence cannot cover an infinite expected-reward state")]
     MixedInfiniteCoverage,
@@ -668,7 +677,18 @@ fn read_timed_objective(
         "time-window-measure" => TimedProbabilityForm::TimeWindowMeasure,
         _ => return Err(ProbabilityDocumentError::MalformedMember("objective")),
     };
-    let unit: Value = serde_json::from_str(wire.unit.get())
+    let unit = read_timed_unit(wire.unit.get())?;
+    Ok(TimedProbabilityObjective {
+        route,
+        unit,
+        scale,
+        form,
+        chain,
+    })
+}
+
+fn read_timed_unit(bytes: &str) -> Result<filament_exact::NodeKey, ProbabilityDocumentError> {
+    let unit: Value = serde_json::from_str(bytes)
         .map_err(|_| ProbabilityDocumentError::MalformedMember("objective"))?;
     let Some(parts) = unit.as_array().filter(|parts| parts.len() == 2) else {
         return Err(ProbabilityDocumentError::MalformedMember("objective"));
@@ -678,13 +698,7 @@ fn read_timed_objective(
     }
     let unit = fsl_foundation::node_wire::node_key_from_json(&parts[1])
         .map_err(|_| ProbabilityDocumentError::MalformedMember("objective"))?;
-    Ok(TimedProbabilityObjective {
-        route,
-        unit,
-        scale,
-        form,
-        chain,
-    })
+    Ok(unit)
 }
 
 fn present_unit<'de, D: serde::Deserializer<'de>>(
@@ -862,6 +876,7 @@ enum ProfileDispatch {
     Measure,
     Exact,
     Timed,
+    ResetLongRun,
     LongRun,
     CyclicMdp,
     CyclicMdpReward,
@@ -904,7 +919,24 @@ fn profile_dispatch(
                 ProfileDispatch::LongRun
             }
             Some(quire_canonical::Node::String(measure::PROFILE)) => ProfileDispatch::Measure,
-            Some(quire_canonical::Node::String(TIMED_PROFILE)) => ProfileDispatch::Timed,
+            Some(quire_canonical::Node::String(TIMED_PROFILE)) => {
+                if matches!(
+                    parsed.root().get("kind").map(|node| node.node()),
+                    Some(quire_canonical::Node::String("long-run"))
+                ) && matches!(
+                    parsed
+                        .root()
+                        .get("objective")
+                        .and_then(|node| node.get("timed"))
+                        .and_then(|node| node.get("form"))
+                        .map(|node| node.node()),
+                    Some(quire_canonical::Node::String("delay-weighted-long-run"))
+                ) {
+                    ProfileDispatch::ResetLongRun
+                } else {
+                    ProfileDispatch::Timed
+                }
+            }
             Some(quire_canonical::Node::String(instances::PROFILE)) => ProfileDispatch::OnEach,
             Some(quire_canonical::Node::String(CYCLIC_MDP_PROFILE | CYCLIC_MDP_STATE_PROFILE)) => {
                 ProfileDispatch::CyclicMdp
@@ -1003,6 +1035,14 @@ fn decode_key_with(
     limits: ProbabilityDocumentLimits,
     on_each: bool,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
+    decode_key_admitting(text, limits, |parts| key::admit_parts(parts, on_each))
+}
+
+fn decode_key_admitting(
+    text: &str,
+    limits: ProbabilityDocumentLimits,
+    admit: impl FnOnce(&[quire_canonical::NodeRef<'_>]) -> Result<(), ProbabilityDocumentError>,
+) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     let bytes = URL_SAFE_NO_PAD
         .decode(text)
         .map_err(|_| ProbabilityDocumentError::Malformed)?;
@@ -1042,7 +1082,7 @@ fn decode_key_with(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    key::admit_parts(&parts, on_each)?;
+    admit(&parts)?;
     Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
 }
 
@@ -2351,6 +2391,9 @@ fn check_document_bytes(
                 work,
             );
         }
+        ProfileDispatch::ResetLongRun => {
+            return reset_long_run::check(system, claims, item, bytes, limits, cancel, work);
+        }
         ProfileDispatch::OnEach => {
             return instances::check(system, claims, item, bytes, limits, cancel, work)
                 .or_else(document_admission_error);
@@ -2981,6 +3024,13 @@ pub(super) fn certificate_identity(
     }
     if profile_dispatch(bytes, limits, cancel)? == ProfileDispatch::LongRun {
         return long_run::certificate_identity(bytes, limits, cancel);
+    }
+    if profile_dispatch(bytes, limits, cancel)? == ProfileDispatch::ResetLongRun {
+        return Ok(reset_long_run::read_reset_long_run_probability_certificate(
+            bytes, limits, cancel,
+        )?
+        .certificate
+        .identity);
     }
     Ok(read_probability_proof_document(bytes, limits, cancel)?
         .document()

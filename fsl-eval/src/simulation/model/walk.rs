@@ -707,6 +707,28 @@ pub(super) fn expand_enabled_counted<'s>(
     clock_selectors: Option<&'s super::domain::ClockSelectorMaxima>,
     candidates: Option<&'s std::cell::Cell<u64>>,
 ) -> Result<(ModelExpansion, Vec<frames::EnabledVector>), ExpansionStop> {
+    expand_enabled_with_context(
+        system,
+        state,
+        post_presence,
+        clock_selectors,
+        candidates,
+        None,
+        None,
+    )
+}
+
+#[implements("FR-204-AC-43")]
+#[implements("FR-249-AC-8")]
+pub(super) fn expand_enabled_with_context<'s>(
+    system: &'s ModelSystem<'_>,
+    state: &'s ModelSimState,
+    post_presence: Option<PostPresence<'s>>,
+    clock_selectors: Option<&'s super::domain::ClockSelectorMaxima>,
+    candidates: Option<&'s std::cell::Cell<u64>>,
+    cancel: Option<&filament_exact::Cancel>,
+    key_policy: Option<&'s dyn super::key_budget::KeyPolicy>,
+) -> Result<(ModelExpansion, Vec<frames::EnabledVector>), ExpansionStop> {
     let mut enabled = Vec::new();
     let expansion = expand(
         system,
@@ -719,8 +741,8 @@ pub(super) fn expand_enabled_counted<'s>(
             candidates,
             ..ExpansionSelection::default()
         },
-        None,
-        None,
+        cancel,
+        key_policy,
     )?;
     Ok((expansion, enabled))
 }

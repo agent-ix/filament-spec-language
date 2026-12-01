@@ -18,6 +18,7 @@ use ix_trace_rs::implements;
     "FR-203-AC-21",
     "FR-203-AC-22"
 )]
+#[implements("FR-921-AC-29")]
 #[implements("FR-1042-AC-11")]
 pub(super) fn run(
     simulation: ModelSimulationRequest<'_>,
@@ -49,9 +50,9 @@ pub(super) fn run(
         fsl_semantics::check::ClaimActivation::Each { .. } => None,
     };
     let checker = check_subject(&simulation, cancel);
-    let system = match ModelSystem::new_with_cancel(simulation, cancel) {
+    let system = match admit_in_scope(simulation, work.clone(), cancel) {
         Ok(system) => system,
-        Err(error) => return build_refusal(ProductRefusal::Admission(error), subject),
+        Err(error) => return build_refusal(error, subject),
     };
     let checker = match checker {
         Some(Ok(checker)) => checker,
@@ -138,6 +139,7 @@ pub(super) fn run(
     }
 }
 
+#[implements("FR-203-AC-33", "FR-921-AC-29")]
 #[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
 pub(super) fn failure(
     error: ProbabilityWitnessError,
@@ -146,6 +148,9 @@ pub(super) fn failure(
     claim: Option<&fsl_semantics::check::CheckedProbabilisticClaim>,
 ) -> EngineReport {
     match error {
+        ProbabilityWitnessError::Subject(error) => {
+            build_refusal(ProductRefusal::Admission(*error), subject)
+        }
         ProbabilityWitnessError::Build(issue) => settled(&issue, subject),
         ProbabilityWitnessError::Limit { limit, value } => {
             settled(&ExactProbBuildIssue::Limit { limit, value }, subject)

@@ -607,13 +607,24 @@ impl ModelFinding {
     /// Whether this finding is a contract conjunction or a protocol
     /// expression that was refused, so the successor relation is not
     /// exactly known (ADR-018 V-6).
+    #[implements("FR-187-AC-8")]
     pub fn is_refused_contract(&self) -> bool {
-        matches!(
-            self,
+        self.refused_evaluation().is_some()
+    }
+
+    /// The original refused contract or protocol evaluation, including its
+    /// scalar accounting or family refusal cause; undefined is separate.
+    #[implements("FR-187-AC-8", "FR-921-AC-29")]
+    pub fn refused_evaluation(&self) -> Option<&ClauseOutcome> {
+        match self {
             Self::ContractUndetermined { evaluation, .. }
-                | Self::ProtocolExpressionUndetermined { evaluation, .. }
-                if evaluation.undefined_cause().is_none()
-        )
+            | Self::ProtocolExpressionUndetermined { evaluation, .. }
+                if evaluation.undefined_cause().is_none() =>
+            {
+                Some(evaluation)
+            }
+            _ => None,
+        }
     }
 }
 
@@ -998,6 +1009,11 @@ struct TransitionKeys {
 
 /// FR-120 transition system for exploring one checked package's state family.
 pub struct ModelSystem<'a> {
+    /// Original constructor inputs for an independently scoped probability worker.
+    worker_request: ModelSimulationRequest<'a>,
+    worker_selections: Vec<filament_checked::model::domain_package::DomainPackageRef>,
+    worker_other_populations: Option<Vec<fsl_semantics::model::state::StatePopulation>>,
+    worker_initial_set: InitialSet,
     /// The identity of the one domain package this system is over, when it
     /// is over one (FR-140's `WrongSystem` check reads it).
     over: Option<String>,
@@ -1682,22 +1698,84 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     /// Ordinary admission failures, or the original scalar stop from a
     /// reward read admitted against the probability item's work scope.
+    #[implements("FR-921-AC-29")]
     pub fn new_with_work_scope(
         request: ModelSimulationRequest<'a>,
         scope: filament_exact::WorkScope,
         cancel: &filament_exact::Cancel,
     ) -> Result<Self, ProbabilityAdmissionFailure> {
         let selections = request.input.model_inputs();
+        Self::with_work_scope_over(
+            request,
+            selections,
+            None,
+            InitialSet::Snapshots,
+            scope,
+            cancel,
+        )
+    }
+
+    #[implements("FR-921-AC-29")]
+    fn with_work_scope_over(
+        request: ModelSimulationRequest<'a>,
+        selections: fsl_semantics::model::observation::ModelSelections<'_>,
+        other_models: Option<&StateModel>,
+        initial_set: InitialSet,
+        scope: filament_exact::WorkScope,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, ProbabilityAdmissionFailure> {
         let system = Self::over_scoped(
             request,
             selections,
             Some(cancel),
-            None,
+            other_models,
             Some(scope),
-            InitialSet::Snapshots,
+            initial_set,
         )?;
         system.check_rewards_metered(Some(cancel))?;
         Ok(system)
+    }
+
+    /// Rebuild this exact original subject with an independent probability
+    /// worker sharing the caller's work entitlement and cancellation.
+    ///
+    /// Original model selections, universe handling and initial-state mode
+    /// are retained; evaluated states, graph rows and caches are reconstructed.
+    /// Reward admission uses the same scoped constructor as a fresh item.
+    ///
+    /// # Errors
+    /// The original typed structural admission or scalar-evaluation stop.
+    #[implements("FR-921-AC-29")]
+    pub fn scoped_probability_worker(
+        &self,
+        scope: filament_exact::WorkScope,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, ProbabilityAdmissionFailure> {
+        let request = self.worker_request.clone();
+        let other_models = self
+            .worker_other_populations
+            .as_ref()
+            .map(|_| {
+                StateModel::new(
+                    request.input.model_inputs(),
+                    request.input.types,
+                    request.packages,
+                    request.normalization,
+                )
+            })
+            .transpose()?;
+        let selections = fsl_semantics::model::observation::ModelSelections::new(
+            &self.worker_selections,
+            request.input.source_packages,
+        );
+        Self::with_work_scope_over(
+            request,
+            selections,
+            other_models.as_ref(),
+            self.worker_initial_set,
+            scope,
+            cancel,
+        )
     }
 
     /// Admit an independent probability worker system whose sample work
@@ -1969,6 +2047,7 @@ impl<'a> ModelSystem<'a> {
     }
 
     #[implements("FR-125-AC-9", "FR-120-AC-37", "FR-120-AC-38")]
+    #[implements("FR-921-AC-29")]
     fn over_scoped(
         request: ModelSimulationRequest<'a>,
         selections: fsl_semantics::model::observation::ModelSelections<'_>,
@@ -1977,6 +2056,9 @@ impl<'a> ModelSystem<'a> {
         probability_work: Option<filament_exact::WorkScope>,
         initial_set: InitialSet,
     ) -> Result<Self, AdmissionFailure> {
+        let worker_request = request.clone();
+        let worker_selections = selections.selections().to_vec();
+        let worker_other_populations = other_models.map(StateModel::populations);
         let input = request.input;
         let types = input.types;
         let only = selections.selections();
@@ -1987,9 +2069,7 @@ impl<'a> ModelSystem<'a> {
         };
         let model = StateModel::new(selections, types, request.packages, request.normalization)?;
         let populations = model.populations();
-        let other_populations = other_models
-            .map(StateModel::populations)
-            .unwrap_or_default();
+        let other_populations = worker_other_populations.as_deref().unwrap_or_default();
 
         let mut universes = BTreeMap::new();
         for universe in request.universes {
@@ -2317,6 +2397,10 @@ impl<'a> ModelSystem<'a> {
             input.read_rewards,
         )?;
         let system = Self {
+            worker_request,
+            worker_selections,
+            worker_other_populations,
+            worker_initial_set: initial_set,
             over: match only {
                 [only] => Some(only.identity.clone()),
                 _ => None,
@@ -2777,6 +2861,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     /// The identity owner's original denial, cancellation or encoding failure.
+    #[implements("FR-196-AC-25")]
     pub fn pending_key_bytes_with_budget(
         &self,
         scheduled: &ScheduledIdentity,
@@ -2786,6 +2871,34 @@ impl<'a> ModelSystem<'a> {
         cancel: &filament_exact::Cancel,
     ) -> Result<Vec<u8>, ModelKeyError> {
         encode::bounded::pending_bytes(scheduled, random, self.typing(), identity, budget, cancel)
+    }
+
+    /// Canonical drawn-state identity of a complete scheduled transition,
+    /// including its concrete nonrandom clock-selector arguments.
+    ///
+    /// `scheduled` has already had its random arguments removed through
+    /// [`Self::scheduled_transition`]. Its remaining canonical argument
+    /// documents are retained without converting clock selectors to data values.
+    ///
+    /// # Errors
+    /// The identity owner's original denial, cancellation or encoding failure.
+    #[implements("FR-196-AC-25")]
+    pub fn pending_transition_key_bytes_with_budget(
+        &self,
+        scheduled: &ModelTransition,
+        random: &[filament_exact::Value],
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Vec<u8>, ModelKeyError> {
+        encode::bounded::pending_transition_bytes(
+            scheduled,
+            random,
+            self.typing(),
+            identity,
+            budget,
+            cancel,
+        )
     }
 
     /// FSpec FR-485 "Counterexample": the FR-181 typed `record` value of the
