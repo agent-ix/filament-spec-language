@@ -26,8 +26,8 @@ pub enum UnreadModelForm {
     TimedModel,
     /// A hybrid model.
     Hybrid,
-    /// A model variant without a complete enumeration shape or payload-union
-    /// row. Both authenticated forms are read from their rows (FR-531).
+    /// A variant without a complete model-enum shape or source/model union
+    /// row. Each authenticated form is read from its rows (FR-531).
     Variant,
     /// A source `enum` declaration without its complete joined identity rows.
     Enumeration,
@@ -67,13 +67,19 @@ fn unread(package: &BarePackage<'_>, node: &CheckedSemanticNodeV2) -> Option<Unr
         CheckedNodeKind::Protocol(_) => None,
         CheckedNodeKind::Hybrid(_) => Some(UnreadModelForm::Hybrid),
         CheckedNodeKind::Model(ModelForm::VariantType) => {
-            // Both model forms are rebuilt from the same authenticated
+            // Source unions share this wire kind with model variants.
+            // Every admitted form is rebuilt from the same authenticated
             // identity supply that the evaluator's world reads (FR-531).
             let read = package.supply().is_some_and(|supply| {
                 supply.identities.holds_model_enum(&node.node_id)
                     || supply
                         .identities
                         .model_unions()
+                        .iter()
+                        .any(|row| row.structural_node == node.node_id)
+                    || supply
+                        .identities
+                        .source_unions()
                         .iter()
                         .any(|row| row.structural_node == node.node_id)
             });
