@@ -582,7 +582,7 @@ fn observed_source_and_admitted_package_share_native_recording() {
     let read = fsl_package::read_evaluation_package(
         package,
         LibraryName::new("observed-consequents").unwrap(),
-        &compiled.models,
+        &request.packages,
         limits,
         EmitLimits::fixture(),
     )

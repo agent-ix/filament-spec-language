@@ -5782,12 +5782,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         let Some(observation) = self.consequent_observer() else {
             return;
         };
-        if !observation.admit(std::mem::size_of::<N>(), 1) {
+        if !observation.admit(0, 1) {
             return;
         }
         let mut pending = Vec::new();
-        if pending.try_reserve_exact(1).is_err() {
-            observation.fail(ConsequentObservationRefusal::Limit);
+        if observation.reserve_output(&mut pending).is_err() {
             return;
         }
         pending.push(root);
@@ -5799,19 +5798,24 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 return;
             }
             self.observe_implication(node, Some(ConsequentState::NotReached));
-            for child in node.children().into_iter().rev() {
-                let Some(observation) = self.consequent_observer() else {
-                    return;
-                };
-                if !observation.admit(std::mem::size_of::<N>(), 1) {
-                    return;
-                }
-                if pending.try_reserve_exact(1).is_err() {
-                    observation.fail(ConsequentObservationRefusal::Limit);
-                    return;
-                }
-                pending.push(child);
+            let start = pending.len();
+            let Some(observation) = self.consequent_observer() else {
+                return;
+            };
+            if node
+                .try_for_each_child(&mut |child| {
+                    if !observation.admit(0, 1) {
+                        return Err(());
+                    }
+                    observation.reserve_output(&mut pending).map_err(|_| ())?;
+                    pending.push(child);
+                    Ok(())
+                })
+                .is_err()
+            {
+                return;
             }
+            pending[start..].reverse();
         }
     }
 

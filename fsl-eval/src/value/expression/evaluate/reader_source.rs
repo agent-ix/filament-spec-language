@@ -6,6 +6,7 @@ use filament_exact::{Value, ValueType};
 use filament_semantic_value::location::ExpressionLocation as Location;
 
 use filament_semantic_value::provenance::OccurrenceKey;
+use ix_trace_rs::implements;
 
 use super::node_source::{Callee, NodeSource};
 use crate::simulation::model::BodyReads;
@@ -72,6 +73,21 @@ impl<'arena> NodeSource<'arena> for ReaderNode<'arena> {
                 index,
             })
             .collect()
+    }
+
+    #[implements("FR-107-AC-23")]
+    fn try_for_each_child<E>(self, child: &mut impl FnMut(Self) -> Result<(), E>) -> Result<(), E> {
+        for index in self
+            .projection
+            .children(self.index)
+            .expect("projection node index is valid")
+        {
+            child(Self {
+                projection: self.projection,
+                index: *index,
+            })?;
+        }
+        Ok(())
     }
 
     fn callee(

@@ -7,6 +7,7 @@ use filament_exact::{Value, ValueType};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 /// A handle to one checked node, from which its operands and the bodies of
 /// the functions it calls are reached.
@@ -54,6 +55,9 @@ pub(crate) trait NodeSource<'a>: Copy + 'a {
 
     /// Direct operands in evaluation order.
     fn children(self) -> Vec<Self>;
+
+    /// Visit direct operands without allocating a list, stopping on denial.
+    fn try_for_each_child<E>(self, child: &mut impl FnMut(Self) -> Result<(), E>) -> Result<(), E>;
 
     /// Function `function` of `graph`, the package a call at this node
     /// evaluates against: a `NodeKind::Call` index, an imported library's
@@ -107,6 +111,11 @@ impl<'a> NodeSource<'a> for CheckedNode<'a> {
 
     fn children(self) -> Vec<Self> {
         CheckedNode::children(self)
+    }
+
+    #[implements("FR-107-AC-23")]
+    fn try_for_each_child<E>(self, child: &mut impl FnMut(Self) -> Result<(), E>) -> Result<(), E> {
+        CheckedNode::try_for_each_child(self, child)
     }
 
     fn callee(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<Callee<'a, Self>> {

@@ -152,6 +152,57 @@ impl ConsequentObservation {
             .ok_or(self.failed.unwrap_or(ConsequentObservationRefusal::Limit))
     }
 
+    /// Reserve output/scratch slots before growth. Capacity, including unused
+    /// slots, draws on the same byte allowance; payload copies are admitted
+    /// separately. Geometric growth bounds total copying by the record count.
+    #[implements("FR-107-AC-23")]
+    pub fn reserve_output<T>(
+        &mut self,
+        values: &mut Vec<T>,
+    ) -> Result<(), ConsequentObservationRefusal> {
+        self.admit_output(0, 0)?;
+        if Self::reserve(values, &mut self.bytes, self.limits.retained_bytes) {
+            Ok(())
+        } else {
+            self.fail(ConsequentObservationRefusal::Limit);
+            Err(ConsequentObservationRefusal::Limit)
+        }
+    }
+
+    #[implements("FR-107-AC-23")]
+    fn reserve<T>(values: &mut Vec<T>, bytes: &mut u64, bound: u64) -> bool {
+        if values.len() < values.capacity() {
+            return true;
+        }
+        let Ok(size) = u64::try_from(size_of::<T>()) else {
+            return false;
+        };
+        if size == 0 {
+            return true;
+        }
+        let available = bound.saturating_sub(*bytes) / size;
+        let geometric = values.capacity().max(1);
+        let extra =
+            usize::try_from(available).map_or(geometric, |available| geometric.min(available));
+        if extra == 0 {
+            return false;
+        }
+        let Some(amount) = u64::try_from(extra)
+            .ok()
+            .and_then(|extra| extra.checked_mul(size))
+        else {
+            return false;
+        };
+        let Some(total) = bytes.checked_add(amount).filter(|total| *total <= bound) else {
+            return false;
+        };
+        if values.try_reserve_exact(extra).is_err() {
+            return false;
+        }
+        *bytes = total;
+        true
+    }
+
     #[implements("FR-107-AC-23")]
     pub(crate) fn active(&self) -> bool {
         self.failed.is_none()
@@ -202,11 +253,13 @@ impl ConsequentObservation {
             ConsequentContextKind::Call { body } => Self::occurrence_bytes(body),
             ConsequentContextKind::Element { .. } => 0,
         };
-        let bytes = size_of::<ConsequentContext>()
-            .checked_add(Self::occurrence_bytes(&site))
-            .and_then(|n| n.checked_add(body_bytes));
+        let bytes = Self::occurrence_bytes(&site).checked_add(body_bytes);
         if !bytes.is_some_and(|bytes| self.admit(bytes, 1))
-            || self.contexts.try_reserve_exact(1).is_err()
+            || !Self::reserve(
+                &mut self.contexts,
+                &mut self.bytes,
+                self.limits.retained_bytes,
+            )
         {
             self.fail(ConsequentObservationRefusal::Limit);
             return previous;
@@ -228,19 +281,16 @@ impl ConsequentObservation {
         consequent: OccurrenceKey,
         state: Option<ConsequentState>,
     ) {
-        let bytes = size_of::<ObservedConsequent>()
-            .checked_add(Self::occurrence_bytes(&implication))
-            .and_then(|n| n.checked_add(Self::occurrence_bytes(&consequent)))
-            .and_then(|n| {
-                n.checked_add(if state.is_none() {
-                    size_of::<usize>()
-                } else {
-                    0
-                })
-            });
+        let bytes =
+            Self::occurrence_bytes(&implication).checked_add(Self::occurrence_bytes(&consequent));
         if !bytes.is_some_and(|bytes| self.admit(bytes, 1))
-            || self.events.try_reserve_exact(1).is_err()
-            || (state.is_none() && self.open.try_reserve_exact(1).is_err())
+            || !Self::reserve(
+                &mut self.events,
+                &mut self.bytes,
+                self.limits.retained_bytes,
+            )
+            || (state.is_none()
+                && !Self::reserve(&mut self.open, &mut self.bytes, self.limits.retained_bytes))
         {
             self.fail(ConsequentObservationRefusal::Limit);
             return;
@@ -291,6 +341,36 @@ impl ConsequentObservation {
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[trace("FR-107-AC-23")]
+    #[test]
+    fn observation_counts_unused_capacity_and_admits_the_exact_byte_boundary() {
+        let mut observation = ConsequentObservation::new(ConsequentObservationLimits {
+            retained_bytes: 24,
+            work_units: 10,
+        });
+        let mut output = Vec::<u64>::new();
+        observation.reserve_output(&mut output).unwrap();
+        output.push(1);
+        observation.reserve_output(&mut output).unwrap();
+        assert_eq!(
+            (output.len(), output.capacity(), observation.bytes),
+            (1, 2, 16)
+        );
+        output.push(2);
+        observation.reserve_output(&mut output).unwrap();
+        output.push(3);
+        assert_eq!((output.capacity(), observation.bytes), (3, 24));
+        assert_eq!(
+            observation.reserve_output(&mut output),
+            Err(ConsequentObservationRefusal::Limit)
+        );
+        assert_eq!(
+            observation.events(),
+            Err(ConsequentObservationRefusal::Limit)
+        );
+        assert_eq!(output, [1, 2, 3]);
+    }
 
     #[trace("FR-107-AC-23")]
     #[test]

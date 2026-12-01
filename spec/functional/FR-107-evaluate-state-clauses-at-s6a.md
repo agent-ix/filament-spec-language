@@ -90,8 +90,11 @@ expanded at their sites. It SHALL NOT evaluate expressions again.
 
 The observation has its own allowance, separate from semantic accounting.
 Before each context/event/pending-observation record is retained it SHALL
-admit its logical owned bytes: the Rust record size plus copied identity role
-bytes; shared admitted backing is counted only by its retained handle. Before
+admit its logical owned bytes: Rust array capacity (including unused slots)
+plus copied identity-role and source-reference bytes; shared admitted backing
+is counted only by its retained handle. Bounded operand traversal SHALL use
+the existing nonallocating checked/reader child visitor, stopping before an
+unadmitted edge. Before
 each native observation action and each skipped-subtree node/edge is visited
 it SHALL admit one observation work unit. Cumulative admitted bytes bound
 both retained and temporary observation data; released bytes are not refunded.

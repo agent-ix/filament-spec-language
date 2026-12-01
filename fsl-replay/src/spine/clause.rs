@@ -3178,9 +3178,7 @@ fn observed_source_events(
     };
     let mut events = Vec::new();
     for event in native {
-        if let Err(failure) =
-            observation.admit_output(std::mem::size_of::<ConsequentSourceEvent>(), 1)
-        {
+        if let Err(failure) = observation.admit_output(0, 1) {
             return refusal(failure);
         }
         let implication = observed_region(graph, &event.implication, &mut observation);
@@ -3207,8 +3205,8 @@ fn observed_source_events(
         if let Err(failure) = observation.admit_output(identity_bytes, 0) {
             return refusal(failure);
         }
-        if events.try_reserve_exact(1).is_err() {
-            return refusal(ConsequentObservationRefusal::Limit);
+        if let Err(failure) = observation.reserve_output(&mut events) {
+            return refusal(failure);
         }
         events.push(ConsequentSourceEvent {
             index: events.len(),
@@ -3234,12 +3232,9 @@ fn observed_region(
     Option<fsl_foundation::source::provenance::SourceRegion>,
     fsl_eval::value::ConsequentObservationRefusal,
 > {
-    use fsl_eval::value::ConsequentObservationRefusal;
-    observation.admit_output(std::mem::size_of::<&CheckedGraph>(), 1)?;
+    observation.admit_output(0, 1)?;
     let mut pending = Vec::new();
-    pending
-        .try_reserve_exact(1)
-        .map_err(|_| ConsequentObservationRefusal::Limit)?;
+    observation.reserve_output(&mut pending)?;
     pending.push(graph);
     let mut selected = None;
     while let Some(owner) = pending.pop() {
@@ -3258,10 +3253,8 @@ fn observed_region(
             }
         }
         for imported in owner.imported_graphs() {
-            observation.admit_output(std::mem::size_of::<&CheckedGraph>(), 1)?;
-            pending
-                .try_reserve_exact(1)
-                .map_err(|_| ConsequentObservationRefusal::Limit)?;
+            observation.admit_output(0, 1)?;
+            observation.reserve_output(&mut pending)?;
             pending.push(imported);
         }
     }
