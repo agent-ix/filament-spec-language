@@ -599,15 +599,23 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         let bytes_letters = bytes_system.package_clause_letters_for_use(&clause, &claim)
             .expect("package letters");
         assert_eq!(bytes_letters.captured_read(), source_letters.captured_read());
-        let expected_reads = source_letters.activation_reads().expect("source reads");
-        assert_eq!(expected_reads, std::collections::BTreeSet::from([
-            SymbolicLocation::Field {
-                object: FootprintObject::Receiver,
-                field: world.domain.key("Counter/value"),
-            },
-        ]), "initializer and earlier capture reads use the over receiver");
-        assert_eq!(bytes_letters.activation_reads().expect("package reads"), expected_reads,
+        let unsupported_reads = captures.contains("q(");
+        let expected_reads = source_letters.activation_reads();
+        assert_eq!(bytes_letters.activation_reads(), expected_reads,
             "{activation} {captures}");
+        if unsupported_reads {
+            assert!(matches!(expected_reads,
+                Err(fsl_semantics::check::footprint::FootprintRefusal::UnsupportedForm {
+                    form: "function call", ..
+                })));
+        } else {
+            assert_eq!(expected_reads.expect("source reads"), std::collections::BTreeSet::from([
+                SymbolicLocation::Field {
+                    object: FootprintObject::Receiver,
+                    field: world.domain.key("Counter/value"),
+                },
+            ]), "initializer and earlier capture reads use the over receiver");
+        }
         let instance = ModelInstance { population: world.domain.key(world.domain.population),
             key: "c".to_owned() };
         let before_capture = native_budget.lock().expect("native budget").consumed();
@@ -644,7 +652,9 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
             let actual = run(&bytes.simulation, &clause, &bytes_letters);
             assert_eq!(format!("{actual:?}"), format!("{expected:?}"),
                 "{activation} {captures} reduced={reduced}");
-            if formula.contains("n)") {
+            if reduced && unsupported_reads {
+                assert!(matches!(actual, Err(ModelCheckRefusal::Footprint(_))));
+            } else if formula.contains("n)") {
                 assert!(matches!(actual, Err(ModelCheckRefusal::CaptureRead { .. })));
             } else if undefined {
                 assert!(matches!(actual, Ok(ModelCheckOutcome::Violated { ref counterexample, .. })
