@@ -1052,8 +1052,7 @@ fn replay_abstract_timed_failure(
     positions: &[Position],
     concrete_timed: &TimedSystem<'_, '_>,
 ) -> Result<Option<(RefinementFailure, Vec<ModelState>)>, ReplayRefusal> {
-    let Some(timed_model) = refinement.abstract_timed_model(systems.abstract_system.input())
-    else {
+    let Some(timed_model) = refinement.abstract_timed_model(systems.abstract_system.input()) else {
         return Ok(None);
     };
     let timed = TimedSystem::in_package(
@@ -2211,8 +2210,7 @@ fn timed_loop_segments(
     loop_trail: &[RefinementPosition],
     loop_taken: &[Taken],
 ) -> Result<TimedLoop, ReplayRefusal> {
-    let Some(timed_model) = refinement.abstract_timed_model(systems.abstract_system.input())
-    else {
+    let Some(timed_model) = refinement.abstract_timed_model(systems.abstract_system.input()) else {
         return Ok(TimedLoop::Untimed);
     };
     let timed = TimedSystem::in_package(
