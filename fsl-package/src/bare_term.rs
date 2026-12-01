@@ -23,6 +23,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
 };
+use ix_trace_rs::implements;
 
 use crate::bare::BarePackage;
 use crate::bare_slot::BareSelectionFailure;
@@ -1777,7 +1778,8 @@ impl<'p> BarePackage<'p> {
 }
 
 /// The step interval a package operator carries; a timed interval has none.
-fn checked_interval(
+#[implements("FR-940-AC-39", "FR-940-AC-58")]
+pub(crate) fn checked_interval(
     interval: &crate::CheckedOperationInterval,
 ) -> Option<fsl_semantics::check::CheckedInterval> {
     use filament_semantic_value::bound::{TemporalInterval, TemporalUpper};

@@ -62,7 +62,7 @@ fn wrong_ordinal(item: &ObligationIdentity) -> ObligationIdentity {
 /// The minimum is 1-(1/5)^2 = 24/25. Both routes must rebuild the
 /// horizon-bearing monitor; consistently changing every occurrence of a
 /// pending horizon still describes a different product, not a new proof.
-#[trace("FR-1051-AC-25", "FR-201-AC-13", "FR-201-AC-14")]
+#[trace("FR-1051-AC-25", "FR-201-AC-13", "FR-201-AC-14", "FR-940-AC-58")]
 #[test]
 fn bounded_monitor_keys_are_rederived_on_source_and_package_routes() {
     use crate::probability_forgery_support::{change_every_key, proof, rational};
@@ -136,6 +136,58 @@ fn bounded_monitor_keys_are_rederived_on_source_and_package_routes() {
                 },
             )),
             "{route}: changing every key cannot change the checked horizon",
+        );
+    });
+    assert_eq!(routes, ["source", "package"]);
+}
+
+#[trace("TC-641", "FR-196-AC-5", "FR-202-AC-5", "FR-940-AC-39", "FR-940-AC-58")]
+#[test]
+fn bounded_undefined_observation_replays_on_source_and_package_routes() {
+    use fsl_replay::ProbabilityWitnessReplay;
+    let world = World::new(&prob_world::coin(
+        "probabilistic Undefined using ev on M over (c: M::Coin) under Even on origin { probability >= 0.5 [ always[0,3] holds(c.v = 0) ] }",
+    ));
+    let witness = crate::exact_probabilistic_item::undefined_evidence(&world, "Undefined");
+    assert_eq!(witness.evaluation.site.position, 1);
+    assert_eq!(witness.path.paths[0].steps.len(), 1);
+    let limits = world
+        .request("Undefined", fsl_replay::ModelCheckLimits::default())
+        .limits;
+    let mut routes = Vec::new();
+    world.on_both_routes(|route, subject, claims| {
+        routes.push(route.to_owned());
+        let claim = claims
+            .iter()
+            .find(|claim| claim.name == "Undefined")
+            .expect("the package projection retains the bounded G claim");
+        let item = route_item(claim);
+        assert_eq!(
+            item, witness.path.item,
+            "{route}: occurrence identity survives projection"
+        );
+        let replay = subject.replay_undefined(&item, &witness, &limits, &Cancel::new());
+        let Ok(ProbabilityWitnessReplay::Reproduced(token)) = replay else {
+            panic!("{route}: the hand-derived deletion path must replay: {replay:?}");
+        };
+        assert_eq!(
+            token.mass(),
+            Some(&filament_exact::Rational::new(1_i64.into(), 2_i64.into()).unwrap()),
+            "{route}"
+        );
+        assert_eq!(
+            token.undefined().unwrap().product_state,
+            witness.product_state,
+            "{route}: first undefined read does not advance the monitor"
+        );
+        let mut changed = witness.clone();
+        changed.evaluation.site.position = 0;
+        assert!(
+            matches!(
+                subject.replay_undefined(&item, &changed, &limits, &Cancel::new()),
+                Ok(ProbabilityWitnessReplay::Parity)
+            ),
+            "{route}"
         );
     });
     assert_eq!(routes, ["source", "package"]);

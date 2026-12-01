@@ -2578,6 +2578,83 @@ fn claim_stated(name: &str, confidence: &str, body: &str) -> String {
     format!("probabilistic {name} using ev on Config under Steady on origin {confidence} {body}")
 }
 
+fn projected_bounded_claim(
+    body: &str,
+    remove_profile: bool,
+) -> Result<fsl_semantics::check::PackageProbabilityClaimForm, crate::BareClauseRefusal> {
+    let statement = claim_stated("Bounded", "", body);
+    let package = claims_package(&[STEADY, &statement]);
+    let claim = package.graph().probabilistic_model().claims()[0]
+        .occurrence()
+        .unwrap()
+        .clone();
+    let mut emission = emit_checked(&package).unwrap();
+    if remove_profile {
+        emission.temporal_rows.profile_selections.clear();
+    }
+    let mut evidence = read_evidence(&emission);
+    let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
+    evidence
+        .insert_domain_package_document(package_identity(document), document)
+        .unwrap();
+    let (admitted, _) = admitted_of(read_with(&emission, &evidence));
+    let limits = V2ReadLimits::fixture();
+    let mut budget = limits.native_join_budget();
+    let identities = emission.identity_rows(&admitted, &mut budget).unwrap();
+    let bare = crate::BarePackage::new(&admitted)
+        .with_supply(
+            crate::BareSupply {
+                identities: &identities,
+                equality: None,
+            },
+            &mut budget,
+        )
+        .unwrap();
+    bare.probability_claim_form(&claim)
+}
+
+#[trace("FR-940-AC-39", "FR-940-AC-58")]
+#[test]
+fn bounded_probability_projection_uses_its_profile_and_leaves_other_forms_pending() {
+    for (formula, horizon) in [
+        ("holds(true)", 0),
+        ("eventually[0,2] holds(true)", 2),
+        ("always[0,3] holds(true)", 3),
+        ("eventually[0,100] always[0,10] holds(true)", 110),
+    ] {
+        let body = format!("{{ probability >= 0.5 [ {formula} ] }}");
+        let form = projected_bounded_claim(&body, false).unwrap();
+        assert_eq!(
+            form.profile.identity(),
+            "filament.temporal.event-position.false-extension/v1"
+        );
+        assert!(
+            matches!(form.form, fsl_semantics::check::PackageProbabilityClaimBody::Formula { horizon: actual, .. } if actual == horizon)
+        );
+        assert!(matches!(
+            projected_bounded_claim(&body, true),
+            Err(crate::BareClauseRefusal::Pending {
+                fact: "probabilistic-bounded-profile",
+                ..
+            })
+        ));
+    }
+    for (body, fact) in [
+        (
+            "{ probability >= 0.5 [ holds(true) until[0,2] holds(false) ] }",
+            "probabilistic-bounded-formula",
+        ),
+        (
+            "{ probability >= 0.5 [ steps from holds(true) until holds(false) within 2 <= 1 ] }",
+            "missing-claim-profile",
+        ),
+    ] {
+        assert!(
+            matches!(projected_bounded_claim(body, false), Err(crate::BareClauseRefusal::Pending { fact: actual, .. }) if actual == fact)
+        );
+    }
+}
+
 /// The path of the claim `name` after its `form` binding, each text segment
 /// as written and each operand as `<node>`.
 fn statement_spelling(wire: &Value, name: &str) -> Vec<String> {
