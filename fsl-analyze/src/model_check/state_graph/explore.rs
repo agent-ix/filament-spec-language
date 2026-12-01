@@ -557,6 +557,7 @@ impl Exploration<'_, '_, '_> {
                 Ok(successor) => successors.push(successor),
                 Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
             }
+        }
         successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
         let root = walk.graph.root[at];
         let selected = if let Some(por) = self.por {
