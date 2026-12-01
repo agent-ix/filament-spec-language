@@ -1142,8 +1142,9 @@ fn long_run_mdp(
     let mut selected_policy = vec![None; predicate.len()];
     let mut components = Vec::new();
     let mut gain_bias = Vec::new();
+    let mut zero_elapsed = Vec::new();
     for component in mecs {
-        let (rho, component_policy, bias, _) = optimize_mec_fraction(
+        let optimized = optimize_mec_fraction(
             &graph,
             &component,
             predicate,
@@ -1151,7 +1152,16 @@ fn long_run_mdp(
             limits,
             cancel,
             meter,
-        )?;
+        );
+        let (rho, component_policy, bias, _) = match optimized {
+            Err(UnboundedError::ZeroWeightComponent)
+                if matches!(weight, FractionWeight::Elapsed) =>
+            {
+                zero_elapsed.push(component);
+                continue;
+            }
+            other => other?,
+        };
         for state in &component {
             selected_policy[*state] = component_policy[*state];
         }
@@ -1174,6 +1184,7 @@ fn long_run_mdp(
     let (values, policy) = solve_long_run_quotient(
         &graph,
         &components,
+        &zero_elapsed,
         &selected_policy,
         objective,
         PolicyBudget::new(limits, cancel),
@@ -1194,10 +1205,12 @@ fn long_run_mdp(
 /// node) or to take any action that leaves the component, and every other
 /// state keeps its actions. No policy of the quotient cycles forever, since a
 /// closed cycle of components would be a larger end component. Returns the
-/// values and a deterministic stationary scheduler attaining them.
+/// values and a deterministic stationary scheduler attaining them. A
+/// zero-elapsed MEC has exits but no absorbing stay option.
 fn solve_long_run_quotient(
     graph: &Graph<'_>,
     components: &[ComponentValue],
+    zero_elapsed: &[Vec<usize>],
     component_policy: &[Option<usize>],
     objective: UnboundedObjective,
     budget: PolicyBudget<'_>,
@@ -1209,7 +1222,7 @@ fn solve_long_run_quotient(
         dense,
     } = budget;
     let count = graph.product.states.len();
-    let mecs = components.len();
+    let mecs = components.len().saturating_add(zero_elapsed.len());
     // Node ids: a state outside every component is its own node; component `m`
     // is node `count + m`; its absorbing "stay" node is `count + mecs + m`.
     let mut node_of = (0..count).collect::<Vec<_>>();
@@ -1224,6 +1237,14 @@ fn solve_long_run_quotient(
             node_of[*state] = count + m;
         }
         members.push(states);
+    }
+    for states in zero_elapsed {
+        let m = members.len();
+        for state in states {
+            charge_refinement_work(meter, dense.cancel)?;
+            node_of[*state] = count + m;
+        }
+        members.push(states.clone());
     }
     let nodes = count + 2 * mecs;
     let merged = |choice: &Choice<'_>| {
@@ -1261,9 +1282,14 @@ fn solve_long_run_quotient(
     for (m, states) in members.iter().enumerate() {
         charge_refinement_work(meter, dense.cancel)?;
         let node = count + m;
-        actions[node].push(vec![(count + mecs + m, one())]);
-        origin[node].push(None);
-        fixed[count + mecs + m] = Some(components[m].rho.clone());
+        if let Some(component) = components.get(m) {
+            actions[node].push(vec![(count + mecs + m, one())]);
+            origin[node].push(None);
+            fixed[count + mecs + m] = Some(component.rho.clone());
+        } else {
+            // The unused stay slot is fixed, but no action may select it.
+            fixed[count + mecs + m] = Some(zero());
+        }
         for state in states {
             for (index, choice) in graph.choices[*state].iter().enumerate() {
                 if choice
@@ -1275,6 +1301,11 @@ fn solve_long_run_quotient(
                     origin[node].push(Some((*state, index)));
                 }
             }
+        }
+        if actions[node].is_empty() {
+            // The numerical graph supplies no progress. Only the complete
+            // source can establish that this is a physical lock.
+            return Err(UnboundedError::ZeroWeightComponent);
         }
     }
     // Unused ids (a component's states) and the absorbing nodes are fixed.
@@ -2774,6 +2805,20 @@ pub(crate) fn optimize_mec_fraction(
                 .ok_or(UnboundedError::MissingAction)
         })
         .collect::<Result<Vec<_>, _>>()?;
+    if matches!(weight, FractionWeight::Elapsed) {
+        let mut positive = false;
+        for (local, state) in component.iter().copied().enumerate() {
+            for action in &internal[local] {
+                for edge in &graph.choices[state][*action].edges {
+                    charge_refinement_work(meter, cancel)?;
+                    positive |= !edge.probability.is_zero() && !weight.at(edge)?.is_zero();
+                }
+            }
+        }
+        if !positive {
+            return Err(UnboundedError::ZeroWeightComponent);
+        }
+    }
     // A zero weighted denominator is a property of a recurrent component,
     // not of one arbitrarily selected policy. Detect the case before policy
     // enumeration so every policy in an all-zero MEC uses the unweighted
@@ -2803,7 +2848,7 @@ pub(crate) fn optimize_mec_fraction(
     let mut candidates = Vec::new();
     let mut candidate_bytes = 0_u64;
     let mut examined = 0_u64;
-    loop {
+    'policies: loop {
         charge_refinement_work(meter, cancel)?;
         examined = examined.saturating_add(1);
         if examined > limit {
@@ -2881,7 +2926,10 @@ pub(crate) fn optimize_mec_fraction(
             }
             if denominator.is_zero() {
                 if matches!(weight, FractionWeight::Elapsed) {
-                    return Err(UnboundedError::ZeroWeightComponent);
+                    if next_fraction_policy(&mut indices, &internal) {
+                        continue 'policies;
+                    }
+                    break 'policies;
                 }
                 // If a recurrent policy has no positive reward weight, use
                 // its unweighted stationary occupancy. Keep the same
@@ -2947,16 +2995,7 @@ pub(crate) fn optimize_mec_fraction(
                 candidates.push(candidate);
             }
         }
-        let mut cursor = component.len();
-        while cursor > 0 {
-            cursor -= 1;
-            indices[cursor] += 1;
-            if indices[cursor] < internal[cursor].len() {
-                break;
-            }
-            indices[cursor] = 0;
-        }
-        if cursor == 0 && indices[0] == 0 {
+        if !next_fraction_policy(&mut indices, &internal) {
             break;
         }
     }
@@ -3183,6 +3222,94 @@ fn fraction_bias_holds(
     Ok(true)
 }
 
+/// Advance a finite product of action lists in its existing policy order.
+fn next_fraction_policy(indices: &mut [usize], actions: &[Vec<usize>]) -> bool {
+    for (index, choices) in indices.iter_mut().zip(actions).rev() {
+        *index += 1;
+        if *index < choices.len() {
+            return true;
+        }
+        *index = 0;
+    }
+    false
+}
+
+/// Find a tight finite policy whose every bottom class carries elapsed time.
+/// A feasible bias can have only improper tight policies, so `None` tells the
+/// caller to continue the bias-vertex search rather than discard the MEC.
+fn tight_elapsed_policy(
+    graph: &Graph<'_>,
+    component: &[usize],
+    actions: &[Vec<usize>],
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    meter: &mut Meter,
+    examined: &mut u64,
+) -> Result<Option<Vec<Option<usize>>>, UnboundedError> {
+    let bytes = graph
+        .product
+        .states
+        .len()
+        .checked_mul(std::mem::size_of::<Option<usize>>())
+        .and_then(|bytes| {
+            component
+                .len()
+                .checked_mul(std::mem::size_of::<usize>())
+                .and_then(|indices| bytes.checked_add(indices))
+        })
+        .and_then(|bytes| {
+            actions
+                .len()
+                .checked_mul(std::mem::size_of::<Vec<usize>>())
+                .and_then(|rows| bytes.checked_add(rows))
+        })
+        .and_then(|bytes| {
+            actions.iter().try_fold(bytes, |bytes, row| {
+                row.capacity()
+                    .checked_mul(std::mem::size_of::<usize>())
+                    .and_then(|row| bytes.checked_add(row))
+            })
+        })
+        .and_then(|bytes| u64::try_from(bytes).ok())
+        .ok_or(UnboundedError::MaxWorkingBytes)?;
+    if bytes > limits.document.storage_bytes {
+        return Err(UnboundedError::MaxWorkingBytes);
+    }
+    let mut policy = vec![None; graph.product.states.len()];
+    let mut indices = vec![0_usize; component.len()];
+    loop {
+        charge_refinement_work(meter, cancel)?;
+        *examined = (*examined).saturating_add(1);
+        if *examined > limits.max_policy_iterations {
+            return Err(UnboundedError::MaxPolicyIterations);
+        }
+        for (local, state) in component.iter().copied().enumerate() {
+            charge_refinement_work(meter, cancel)?;
+            policy[state] = Some(actions[local][indices[local]]);
+        }
+        let bottoms = policy_bottom_components(graph, component, &policy, meter, cancel)?;
+        let mut proper = !bottoms.is_empty();
+        for bottom in bottoms {
+            let mut positive = false;
+            for state in bottom {
+                let action = policy[state].ok_or(UnboundedError::MissingAction)?;
+                for edge in &graph.choices[state][action].edges {
+                    charge_refinement_work(meter, cancel)?;
+                    let elapsed = FractionWeight::Elapsed.at(edge)?;
+                    positive |= !edge.probability.is_zero() && !elapsed.is_zero();
+                }
+            }
+            proper &= positive;
+        }
+        if proper {
+            return Ok(Some(policy));
+        }
+        if !next_fraction_policy(&mut indices, actions) {
+            return Ok(None);
+        }
+    }
+}
+
 /// Find a bounded Bellman potential at the exact recurrent ratio, including
 /// a sharp policy with multiple bottom classes. Fixing h[0]=0 makes the
 /// all-action potential polyhedron bounded: a recession vector is harmonic
@@ -3258,7 +3385,44 @@ fn fraction_bias(
                 {
                     return Err(UnboundedError::MaxRationalBits);
                 }
+                let elapsed = matches!(weight, FractionWeight::Elapsed);
+                let action_bytes = component
+                    .len()
+                    .checked_mul(std::mem::size_of::<Vec<usize>>())
+                    .and_then(|bytes| {
+                        constraints
+                            .len()
+                            .checked_mul(std::mem::size_of::<usize>())
+                            .and_then(|actions| bytes.checked_add(actions))
+                    })
+                    .and_then(|bytes| {
+                        graph
+                            .product
+                            .states
+                            .len()
+                            .checked_mul(std::mem::size_of::<Option<usize>>())
+                            .and_then(|policy| bytes.checked_add(policy))
+                    })
+                    .and_then(|bytes| {
+                        component
+                            .len()
+                            .checked_mul(std::mem::size_of::<usize>())
+                            .and_then(|indices| bytes.checked_add(indices))
+                    })
+                    .and_then(|bytes| u64::try_from(bytes).ok())
+                    .ok_or(UnboundedError::MaxWorkingBytes)?;
+                if elapsed && action_bytes > limits.document.storage_bytes {
+                    return Err(UnboundedError::MaxWorkingBytes);
+                }
                 let mut policy = vec![None; graph.product.states.len()];
+                let mut tight = if elapsed {
+                    internal
+                        .iter()
+                        .map(|actions| Vec::with_capacity(actions.len()))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 let mut feasible = true;
                 for (local, action) in &constraints {
                     charge_refinement_work(meter, cancel)?;
@@ -3289,9 +3453,27 @@ fn fraction_bias(
                     if *left == right && policy[state].is_none() {
                         policy[state] = Some(*action);
                     }
+                    if elapsed && *left == right {
+                        tight[*local].push(*action);
+                    }
                 }
                 if feasible && component.iter().all(|state| policy[*state].is_some()) {
-                    return Ok((policy, bias, examined));
+                    if matches!(weight, FractionWeight::Elapsed) {
+                        drop(policy);
+                        if let Some(policy) = tight_elapsed_policy(
+                            graph,
+                            component,
+                            &tight,
+                            limits,
+                            cancel,
+                            meter,
+                            &mut examined,
+                        )? {
+                            return Ok((policy, bias, examined));
+                        }
+                    } else {
+                        return Ok((policy, bias, examined));
+                    }
                 }
             }
             Err(UnboundedError::Singular) => {}
