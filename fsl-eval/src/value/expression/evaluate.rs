@@ -83,7 +83,6 @@ use filament_semantic_value::declaration::{
 use filament_semantic_value::enumeration::{compare_enum, EnumMemberIndex};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
-use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::quantity::{
     compare_quantity, convert_quantity, evaluate_quantity_unit, ConvertedValue, QuantityOperation,
     QuantityTarget, UnitScope,
