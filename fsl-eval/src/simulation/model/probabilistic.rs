@@ -556,6 +556,16 @@ impl ModelSystem<'_> {
         self.input.probabilistic
     }
 
+    /// The declaration identity text of every operation this system applies.
+    /// A written transition names an operation by its `node` URI, and a reader
+    /// resolves that URI back to one of these texts (FR-120).
+    pub fn operation_identity_texts(&self) -> impl Iterator<Item = &str> {
+        self.applications
+            .values()
+            .flatten()
+            .map(|application| application.text.as_str())
+    }
+
     /// The operation whose declaration identity text is `text`: its
     /// declaring type and name.
     pub(crate) fn operation_of_text(&self, text: &str) -> Option<(EffectiveId, &str)> {

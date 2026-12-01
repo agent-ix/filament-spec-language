@@ -923,8 +923,8 @@ fn a_terminal_stutter_loop_is_written_as_one_step() {
     let trace = &step["result"]["counterexample"];
     let prefix = trace["prefix"].as_array().expect("a prefix");
     assert_eq!(prefix.len(), 2, "{value}");
-    // FR-120: an operation is written as its identity text.
-    let inc = r#"{"node":"ix://example/config-version/ConfigVersion/inc","package":"example/config-version"}"#;
+    // FR-120: an operation is written as its `node` URI.
+    let inc = "ix://example/config-version/ConfigVersion/inc";
     for step in prefix {
         assert_eq!(step["transition"]["type"], "transition", "{value}");
         assert_eq!(step["transition"]["operation"], inc, "{value}");

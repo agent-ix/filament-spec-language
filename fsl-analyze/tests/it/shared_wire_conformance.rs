@@ -58,6 +58,52 @@ fn a_transition_identity_conforms_and_round_trips() {
     assert_eq!(serde_json::to_string(&read).expect("writes"), written);
 }
 
+// FSpec FR-181 and FR-120: a source operation is written as its declaration
+// key's `node` URI, the schema's qualified name. The context-free read holds
+// it as a name; the checked package's `OperationIdentities` restores the
+// declaration identity text, and an unknown URI is refused.
+#[trace("FSpec-FR-181", "FR-120-AC-40")]
+#[test]
+fn a_source_operation_is_written_as_its_node_uri_and_restored_by_the_package() {
+    let declaration =
+        r#"{"node":"ix://test/counters/Counter/increment","package":"test/counters"}"#;
+    let transition = ModelTransition::new(
+        declaration.to_owned(),
+        None,
+        Vec::new(),
+        quire_canonical::Limits::new(u64::MAX),
+    )
+    .expect("a canonical identity");
+    let written =
+        serde_json::to_string(&TransitionIdentity::borrowed(&transition)).expect("writes");
+    assert_eq!(
+        written,
+        r#"{"type":"transition","operation":"ix://test/counters/Counter/increment","receiver":null,"arguments":[]}"#
+    );
+    assert_valid(
+        &provider_definition("SourceTransitionIdentity"),
+        &instance(&written),
+        "SourceTransitionIdentity",
+    );
+    let blind: TransitionIdentity<'_> = serde_json::from_str(&written).expect("reads");
+    assert_ne!(blind.clone().into_model(), transition);
+    let package = fsl_replay::OperationIdentities::from_identity_texts([declaration]);
+    assert_eq!(
+        package
+            .restore(blind.clone().into_model())
+            .expect("restores"),
+        transition
+    );
+    let other = fsl_replay::OperationIdentities::from_identity_texts([
+        r#"{"node":"ix://test/counters/Counter/reset","package":"test/counters"}"#,
+    ]);
+    assert_eq!(
+        other.restore(blind.into_model()),
+        Err(fsl_replay::OperationRestoreRefusal::UnknownOperation),
+        "a URI no operation of the checked package has is refused"
+    );
+}
+
 // FSpec FR-413's claim-bound table, each of its four forms.
 #[trace("FSpec-FR-413")]
 #[test]

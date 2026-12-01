@@ -43,6 +43,7 @@ use crate::model_check::state_graph::{
 use crate::request::{ReplayRequest, ReplayRequestWire};
 use crate::result::{DisagreementCause, Verdict};
 use crate::witness::ReplaySource;
+use crate::written_operation::OperationIdentities;
 use filament_exact::Cancel;
 
 /// Replay a model-graph evidence request through FR-120's `ModelSystem`.
@@ -592,6 +593,7 @@ fn state_graph_subject<'a, 'p>(
             .collect(),
         timed,
         occurrences,
+        operations: OperationIdentities::from_identity_texts(system.operation_identity_texts()),
     }
 }
 
@@ -622,6 +624,7 @@ fn single_existential_subject<'a, 'p>(
             .collect(),
         timed,
         occurrences,
+        operations: OperationIdentities::from_identity_texts(system.operation_identity_texts()),
     })
 }
 

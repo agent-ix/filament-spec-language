@@ -150,6 +150,7 @@ pub mod value_check;
 mod witness;
 mod witness_entry_name;
 mod written_operation;
+pub use written_operation::{OperationIdentities, OperationRestoreRefusal};
 
 use fsl_package::{ModelIdentity, ObligationIdentity};
 
@@ -496,18 +497,18 @@ pub use outcome::{
     package_graph_undefined_occurrence, probabilistic_undefined_wire, probabilistic_wire,
     protocol_temporal_wire, read_outcome_diagnostics, read_outcome_document,
     read_task_temporal_counterexample, read_task_temporal_document, read_temporal_counterexample,
-    replay_model_trace_document, replay_task_product_trace, sampled_witness_wire, state_key_wire,
-    task_product_transition_wire, task_source_transition_wire, task_temporal_wire,
-    task_temporal_wire_with_queue_growth, task_transition_wire, temporal_wire, test_trace_wire,
-    ClauseRunNotAnItem, ConformanceClosureOutput, ConformanceGlobalOutput,
-    ConformanceMessageBoundOutput, ConformanceObligationOutput, ConformancePrefixOutput,
-    ConformanceProjectionOutput, ConformanceRecordingIdentity, ConformanceReplayOutput,
-    CounterexampleWireError, ExecuteResult, ItemCause, ItemLabel, OmittedWitness, Operation,
-    OutcomeDiagnostic, OutcomeDiagnosticRead, OutcomeDocument, OutcomeDocumentRead, OutcomeItem,
-    OutcomeItemError, OutcomeLocus, OutcomeReadError, OutcomeStage, OutcomeWriteError,
-    ParityReason, ProbabilisticValueSchema, ProtocolConformanceOutput, ProtocolWire,
-    ReadCounterexample, ResultLimit, ResultValue, SampledSpelling,
-    TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
+    read_temporal_counterexample_in, replay_model_trace_document, replay_task_product_trace,
+    sampled_witness_wire, state_key_wire, task_product_transition_wire,
+    task_source_transition_wire, task_temporal_wire, task_temporal_wire_with_queue_growth,
+    task_transition_wire, temporal_wire, test_trace_wire, ClauseRunNotAnItem,
+    ConformanceClosureOutput, ConformanceGlobalOutput, ConformanceMessageBoundOutput,
+    ConformanceObligationOutput, ConformancePrefixOutput, ConformanceProjectionOutput,
+    ConformanceRecordingIdentity, ConformanceReplayOutput, CounterexampleWireError, ExecuteResult,
+    ItemCause, ItemLabel, OmittedWitness, Operation, OutcomeDiagnostic, OutcomeDiagnosticRead,
+    OutcomeDocument, OutcomeDocumentRead, OutcomeItem, OutcomeItemError, OutcomeLocus,
+    OutcomeReadError, OutcomeStage, OutcomeWriteError, ParityReason, ProbabilisticValueSchema,
+    ProtocolConformanceOutput, ProtocolWire, ReadCounterexample, ResultLimit, ResultValue,
+    SampledSpelling, TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
     TemporalCounterexampleReadRefusal, TraceAlphabet, UnspelledMember, WitnessDeclarations,
     OUTCOME_FORMAT,
 };

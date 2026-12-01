@@ -365,25 +365,28 @@ mod tests {
     }
 
     // The identity text and the written `operation`, by hand from FR-120. A
-    // name that begins `ix://` is a name like any other.
+    // name that begins `ix://` is a name like any other, and a declaration
+    // identity is written as its `node` URI, which a context-free reader reads
+    // as that name.
     #[trace("TC-471", "FR-120-AC-39", "FR-120-AC-40")]
     #[test]
     fn a_transition_identity_reads_back_as_it_was_written() {
-        for (identity, operation) in [
+        for (identity, operation, read_back) in [
             (
                 r#"{"node":"ix://a/b/C/d","package":"a/b"}"#,
-                r#"{"node":"ix://a/b/C/d","package":"a/b"}"#,
+                "ix://a/b/C/d",
+                r#""ix://a/b/C/d""#,
             ),
-            (r#""tick""#, "tick"),
-            (r#""ix://a/b/C/d""#, "ix://a/b/C/d"),
+            (r#""tick""#, "tick", r#""tick""#),
+            (r#""ix://a/b/C/d""#, "ix://a/b/C/d", r#""ix://a/b/C/d""#),
         ] {
             let transition = model(identity);
             let wire =
                 serde_json::to_value(TransitionIdentity::borrowed(&transition)).expect("writes");
             assert_eq!(wire, written(json!(operation)));
             let read = TransitionIdentity::read(&wire).expect("reads").into_model();
-            assert_eq!(read.operation(), identity);
-            assert_eq!(read, transition);
+            assert_eq!(read.operation(), read_back);
+            assert_eq!(read, model(read_back));
         }
     }
 

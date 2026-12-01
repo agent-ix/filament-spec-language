@@ -31,8 +31,8 @@ pub use counterexample::{
     graph_evidence_wire_for_parameters, graph_undefined_occurrence, hyper_counterexample_wire,
     package_graph_undefined_occurrence, probabilistic_undefined_wire, probabilistic_wire,
     protocol_temporal_wire, read_task_temporal_counterexample, read_task_temporal_document,
-    read_temporal_counterexample, replay_model_trace_document, replay_task_product_trace,
-    sampled_witness_wire, state_key_wire, task_product_transition_wire,
+    read_temporal_counterexample, read_temporal_counterexample_in, replay_model_trace_document,
+    replay_task_product_trace, sampled_witness_wire, state_key_wire, task_product_transition_wire,
     task_source_transition_wire, task_temporal_wire, task_temporal_wire_with_queue_growth,
     task_transition_wire, temporal_wire, test_trace_wire, CounterexampleWireError,
     ProbabilisticValueSchema, ProtocolWire, ReadCounterexample, SampledSpelling,
@@ -4533,15 +4533,15 @@ mod tests {
     }
 
     /// FR-120-AC-40 (TC-471): the task-source writer writes a declaration
-    /// identity text as itself, and a name identity as the name unless the
-    /// name is spelled like an identity text.
+    /// identity text as its `node` URI, and a name identity as the name unless
+    /// the name is spelled like an identity text.
     #[trace("TC-471", "FR-120-AC-40", "FR-237-AC-10", "FSpec-FR-364-AC-23")]
     #[test]
     fn task_source_transition_wire_writes_the_declaration_identity_text() {
         for (identity, written) in [
             (
                 r#"{"node":"ix://test/timed/Call/send","package":"test/timed"}"#,
-                r#"{"node":"ix://test/timed/Call/send","package":"test/timed"}"#,
+                "ix://test/timed/Call/send",
             ),
             (r#"{"name":"send"}"#, r#"{"name":"send"}"#),
             (r#""tick""#, "tick"),

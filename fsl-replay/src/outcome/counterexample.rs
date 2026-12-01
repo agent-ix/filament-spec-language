@@ -3,6 +3,7 @@
 //! (FR-286 "Analyze items and their counterexamples"): FSpec FR-364's
 //! `TemporalCounterexample` over a model subject, and canonical assignments.
 
+use crate::written_operation::OperationIdentities;
 use crate::{TaskProductTransition, TaskTransitionIdentity};
 use filament_exact::{ObjectReference, Rational, Value};
 use filament_semantic_value::fairness::FairnessConstraint;
@@ -315,6 +316,23 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
 pub fn read_temporal_counterexample<T: Spelling + Clone + 'static>(
     document: &Json,
 ) -> Result<TemporalCounterexample<T>, TemporalCounterexampleReadRefusal> {
+    read_temporal_counterexample_in(document, &OperationIdentities::default())
+}
+
+/// [`read_temporal_counterexample`] for the checked package whose source
+/// operations are `operations`: a model step whose `operation` is the
+/// qualified-name URI of one of them is restored to that operation's
+/// declaration identity text (FR-120), which replay compares against. Any
+/// other `operation` is read as [`read_temporal_counterexample`] reads it.
+///
+/// # Errors
+/// As [`read_temporal_counterexample`].
+#[allow(private_bounds)] // The reader accepts only subject types with sealed FR-364 spellings.
+#[implements("FR-120-AC-40")]
+pub fn read_temporal_counterexample_in<T: Spelling + Clone + 'static>(
+    document: &Json,
+    operations: &OperationIdentities,
+) -> Result<TemporalCounterexample<T>, TemporalCounterexampleReadRefusal> {
     let model_alphabet = TypeId::of::<T>() == TypeId::of::<ModelTransition>();
     let read = read_document(document, model_alphabet)?;
     let task = read.counterexample;
@@ -340,8 +358,14 @@ pub fn read_temporal_counterexample<T: Spelling + Clone + 'static>(
                 },
             });
         };
+        let transition = operations.restore(transition.clone()).map_err(|_| {
+            TemporalCounterexampleReadRefusal::MalformedWire {
+                cause: "invalid-value",
+                pointer: format!("/prefix/{index}/transition/operation"),
+            }
+        })?;
         prefix.push(ModelStep {
-            transition: transition.clone(),
+            transition,
             post_state: step.post_state.clone(),
             delay: step.delay.clone(),
         });
@@ -1692,6 +1716,7 @@ pub enum ReadCounterexample {
 pub fn replay_model_trace_document(
     document: &Json,
     alphabet: TraceAlphabet,
+    operations: &OperationIdentities,
     replay: impl FnOnce(&ReadCounterexample) -> Result<bool, TemporalCounterexampleReadRefusal>,
 ) -> Result<bool, TemporalCounterexampleReadRefusal> {
     let read = match alphabet {
@@ -1704,7 +1729,9 @@ pub fn replay_model_trace_document(
                     recomputed: "queue-growth replay support is required".to_owned(),
                 });
             }
-            ReadCounterexample::Task(read.counterexample)
+            let mut counterexample = read.counterexample;
+            restore_task_operations(&mut counterexample, operations)?;
+            ReadCounterexample::Task(counterexample)
         }
         TraceAlphabet::Model => {
             if document.get("queue_growth").is_some() {
@@ -1713,10 +1740,48 @@ pub fn replay_model_trace_document(
                     pointer: "/queue_growth".to_owned(),
                 });
             }
-            ReadCounterexample::Model(read_temporal_counterexample::<ModelTransition>(document)?)
+            ReadCounterexample::Model(read_temporal_counterexample_in::<ModelTransition>(
+                document, operations,
+            )?)
         }
     };
     replay(&read)
+}
+
+/// Restore each source operation of a task-alphabet trace through `operations`:
+/// a source step and the `release` and `source_transition` of a task step name
+/// their operation by the `node` URI (FR-120), and replay compares the
+/// declaration identity text.
+#[implements("FR-120-AC-40")]
+fn restore_task_operations(
+    counterexample: &mut TemporalCounterexample<TaskProductTransition>,
+    operations: &OperationIdentities,
+) -> Result<(), TemporalCounterexampleReadRefusal> {
+    let restore = |transition: &mut ModelTransition, pointer: String| {
+        *transition = operations.restore(transition.clone()).map_err(|_| {
+            TemporalCounterexampleReadRefusal::MalformedWire {
+                cause: "invalid-value",
+                pointer,
+            }
+        })?;
+        Ok(())
+    };
+    for (index, step) in counterexample.prefix.iter_mut().enumerate() {
+        let at = format!("/prefix/{index}/transition");
+        match &mut step.transition {
+            TaskProductTransition::Source(transition) => {
+                restore(transition, format!("{at}/operation"))?;
+            }
+            TaskProductTransition::Task(identity) => {
+                restore(&mut identity.release, format!("{at}/release/operation"))?;
+                if let Some(source) = &mut identity.source_transition {
+                    restore(source, format!("{at}/source_transition/operation"))?;
+                }
+            }
+            TaskProductTransition::TerminalStutter => {}
+        }
+    }
+    Ok(())
 }
 
 /// The FSpec FR-364 task-counterexample spelling with an inductive
@@ -3038,13 +3103,23 @@ mod tests {
     }
 
     /// FR-120-AC-40 (TC-471): the temporal counterexample writes a source
-    /// step's declaration identity text as itself and a name identity as the
-    /// bare name, and its reader reads each back as the same identity.
+    /// step's declaration identity text as its `node` URI and a name identity
+    /// as the bare name. The reader of the checked package restores the
+    /// declaration identity text, refuses a URI the package has no operation
+    /// for, and the context-free reader reads the URI as a name.
     #[trace("TC-471", "FR-120-AC-40")]
     #[test]
     fn a_temporal_source_step_keeps_its_declaration_identity() {
         let object = r#"{"node":"ix://test/counters/Counter/increment","package":"test/counters"}"#;
-        for (identity, written) in [(object, object), (r#""tick""#, "tick")] {
+        let uri = "ix://test/counters/Counter/increment";
+        let package = OperationIdentities::from_identity_texts([object]);
+        let other = OperationIdentities::from_identity_texts([
+            r#"{"node":"ix://test/counters/Counter/reset","package":"test/counters"}"#,
+        ]);
+        for (identity, written, blind) in [
+            (object, uri, r#""ix://test/counters/Counter/increment""#),
+            (r#""tick""#, "tick", r#""tick""#),
+        ] {
             let mut found = counterexample(1, CounterexampleKind::Formula);
             found.prefix[0].transition = ModelTransition::new(
                 identity.to_owned(),
@@ -3061,17 +3136,37 @@ mod tests {
             let wire = temporal_wire(&found, None, None).expect("lasso spelling");
             assert_eq!(wire["loop"][0]["transition"]["operation"], written);
             let read = read_temporal_counterexample::<ModelTransition>(&wire).expect("reads");
-            assert_eq!(read.prefix[0].transition.operation(), identity);
+            assert_eq!(read.prefix[0].transition.operation(), blind);
+            let restored = read_temporal_counterexample_in::<ModelTransition>(&wire, &package)
+                .expect("the package restores");
+            assert_eq!(restored.prefix[0].transition.operation(), identity);
         }
+        let mut found = counterexample(1, CounterexampleKind::Formula);
+        found.prefix[0].transition = ModelTransition::new(
+            object.to_owned(),
+            None,
+            Vec::new(),
+            quire_canonical::Limits::new(u64::MAX),
+        )
+        .expect("a canonical transition");
+        let wire = temporal_wire(&found, None, None).expect("spelling");
+        assert_eq!(
+            read_temporal_counterexample_in::<ModelTransition>(&wire, &other),
+            Err(TemporalCounterexampleReadRefusal::MalformedWire {
+                cause: "invalid-value",
+                pointer: "/prefix/0/transition/operation".to_owned(),
+            }),
+            "a URI the checked package has no operation for is refused"
+        );
     }
 
     /// FR-120-AC-41 (TC-471): a scheduled identity of a witness scheduler
-    /// writes its identity text, and a name identity as the bare name.
+    /// writes its `node` URI, and a name identity as the bare name.
     #[trace("TC-471", "FR-120-AC-41")]
     #[test]
     fn a_scheduled_identity_writes_operation_by_the_one_rule() {
         let object = r#"{"node":"ix://a/b/C/d","package":"a/b"}"#;
-        for (identity, written) in [(object, object), (r#""tick""#, "tick")] {
+        for (identity, written) in [(object, "ix://a/b/C/d"), (r#""tick""#, "tick")] {
             let scheduled = fsl_eval::simulation::model::ScheduledIdentity {
                 operation: identity.to_owned(),
                 receiver: filament_exact::ObjectReference::new(
@@ -3742,21 +3837,27 @@ mod tests {
     fn emitted_model_trace_is_re_admitted_before_replay() {
         let found = counterexample(1, CounterexampleKind::Formula);
         let wire = temporal_wire(&found, None, None).expect("spelled");
-        assert!(
-            replay_model_trace_document(&wire, TraceAlphabet::Model, |_| Ok(true))
-                .expect("wire can be checked")
-        );
+        assert!(replay_model_trace_document(
+            &wire,
+            TraceAlphabet::Model,
+            &OperationIdentities::default(),
+            |_| Ok(true)
+        )
+        .expect("wire can be checked"));
 
         let mut changed = wire;
         changed["kind"] = json!("time-lock");
         let mut replayed = false;
-        assert!(
-            replay_model_trace_document(&changed, TraceAlphabet::Model, |_| {
+        assert!(replay_model_trace_document(
+            &changed,
+            TraceAlphabet::Model,
+            &OperationIdentities::default(),
+            |_| {
                 replayed = true;
                 Ok(true)
-            })
-            .is_err()
-        );
+            }
+        )
+        .is_err());
         assert!(!replayed, "mismatched wire must not reach replay");
     }
 

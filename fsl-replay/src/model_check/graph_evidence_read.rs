@@ -6,6 +6,7 @@
 //! route that produced the document.
 
 use filament_exact::{EffectiveId, ValueType};
+use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{
@@ -30,6 +31,7 @@ use crate::shared_wire::graph_evidence::{
 };
 use crate::shared_wire::RationalObject;
 use crate::spine::{ModelBindingRead, ModelStepRead, ModelTransitionRead};
+use crate::written_operation::OperationIdentities;
 
 /// A refusal of the evidence document, naming the member at `pointer`.
 pub(super) fn invalid(pointer: impl Into<String>) -> ReplayRefusal {
@@ -78,6 +80,25 @@ pub(super) struct EvidenceSubject<'a, 'p> {
     pub(super) parameters: Vec<(&'a str, EffectiveId)>,
     pub(super) timed: bool,
     pub(super) occurrences: OccurrenceTable<'a>,
+    /// The operations of the checked subject: a written transition names one
+    /// by its `node` URI (FR-120), and replay compares its declaration
+    /// identity text.
+    pub(super) operations: OperationIdentities,
+}
+
+impl EvidenceSubject<'_, '_> {
+    /// `transition` with its operation restored to the declaration identity
+    /// text of the subject's operation its URI names.
+    #[implements("FR-120-AC-40")]
+    fn restore(
+        &self,
+        transition: &ModelTransition,
+        pointer: &str,
+    ) -> Result<ModelTransition, ReplayRefusal> {
+        self.operations
+            .restore(transition.clone())
+            .map_err(|_| invalid(format!("{pointer}/operation")))
+    }
 }
 
 /// The evidence the RFC 8785 bytes `document` hold for `subject`.
@@ -311,7 +332,7 @@ fn step(
         .transpose()
         .map_err(|_| invalid(format!("{pointer}/delay")))?;
     Ok(ModelStep {
-        transition: transition.clone(),
+        transition: subject.restore(transition, &format!("{pointer}/transition"))?,
         post_state: written.post_state.clone().into_key(),
         delay,
     })
@@ -437,7 +458,9 @@ fn undefined(
         .transpose()?;
     let transition = match &at.transition {
         None => None,
-        Some(ModelTransitionRead::Transition(transition)) => Some(transition.clone()),
+        Some(ModelTransitionRead::Transition(transition)) => {
+            Some(subject.restore(transition, "/undefined/where/transition")?)
+        }
         Some(ModelTransitionRead::Task(_) | ModelTransitionRead::TerminalStutter) => {
             return Err(invalid("/undefined/where/transition"))
         }

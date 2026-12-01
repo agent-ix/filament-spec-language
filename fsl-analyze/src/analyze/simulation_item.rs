@@ -792,7 +792,7 @@ mod written_step_tests {
     #[test]
     fn a_trace_step_writes_a_name_identity_as_the_name() {
         let object = r#"{"node":"ix://a/b/C/d","package":"a/b"}"#;
-        for (identity, written) in [(r#""tick""#, "tick"), (object, object)] {
+        for (identity, written) in [(r#""tick""#, "tick"), (object, "ix://a/b/C/d")] {
             let transition = ModelTransition::new(
                 identity.to_owned(),
                 None,

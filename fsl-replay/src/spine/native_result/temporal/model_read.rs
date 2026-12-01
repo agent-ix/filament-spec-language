@@ -208,14 +208,20 @@ mod tests {
         Ok(counterexample)
     }
 
-    /// FR-267-AC-30, FR-120-AC-40: the model arm reads a source step's
-    /// declaration identity text as that identity, and a written name as
-    /// its JSON string.
+    /// FR-267-AC-30, FR-120-AC-40: the model arm reads a source step's written
+    /// `node` URI and a written name as that name's JSON string; resolving the
+    /// URI to a declaration identity text needs the checked package, which the
+    /// native result reader does not hold.
     #[test]
     #[trace("TC-1160", "FR-267-AC-30", "TC-471", "FR-120-AC-40")]
     fn a_source_step_reads_back_its_declaration_identity() {
-        let object = r#"{"node":"ix://test/counters/Counter/increment","package":"test/counters"}"#;
-        for (written, identity) in [(object, object), ("tick", r#""tick""#)] {
+        for (written, identity) in [
+            (
+                "ix://test/counters/Counter/increment",
+                r#""ix://test/counters/Counter/increment""#,
+            ),
+            ("tick", r#""tick""#),
+        ] {
             let mut value = model();
             value["prefix"][0]["transition"] = json!({"type": "transition", "operation": written,
                 "receiver": null, "arguments": []});

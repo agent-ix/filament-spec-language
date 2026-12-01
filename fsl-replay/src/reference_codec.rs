@@ -2139,7 +2139,7 @@ mod tests {
         let mut task_wire = carrier.encode_task_template(&template).unwrap();
         assert_eq!(
             task_wire["release"]["operation"],
-            r#"{"node":"ix://test/tasks/Task/keep","package":"test/tasks"}"#
+            "ix://test/tasks/Task/keep"
         );
         assert_eq!(task_wire["release"]["receiver"], wire);
         assert_eq!(task_wire["source_transition"]["arguments"][0], wire);
