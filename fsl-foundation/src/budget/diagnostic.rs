@@ -112,6 +112,7 @@ impl core::ops::DerefMut for DiagnosticMeter {
 impl DiagnosticMeter {
     /// Forward an already recorded signal to this owner without polling or
     /// adopting the signal's accounting/cancellation state.
+    #[implements("FR-226-AC-13")]
     pub fn observe_cancellation(&self, signal: &Cancel) {
         self.owner.observe_cancellation(signal);
     }
@@ -198,6 +199,7 @@ impl DiagnosticBudget {
     }
 
     /// Observe another cancellation signal without charging or tripping it.
+    #[implements("FR-226-AC-13")]
     pub fn observe_cancellation(&self, signal: &Cancel) {
         if let Some(cause) = signal.cause() {
             self.cancel(cause);

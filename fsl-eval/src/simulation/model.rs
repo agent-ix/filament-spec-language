@@ -1134,6 +1134,7 @@ type DiagnosticStopSlot =
     std::sync::Arc<std::sync::Mutex<Option<fsl_foundation::budget::BudgetStop>>>;
 impl EvaluationMeter<'_> {
     /// Preserve consumed counters while attaching the caller's cancellation.
+    #[implements("FR-226-AC-13")]
     pub fn with_cancel(mut self, cancel: filament_exact::Cancel) -> Self {
         if let Self::Diagnostic(meter) = &self {
             meter.observe_cancellation(&cancel);
@@ -1146,6 +1147,7 @@ impl EvaluationMeter<'_> {
 }
 impl std::ops::Deref for EvaluationMeter<'_> {
     type Target = filament_exact::Meter;
+    #[implements("FR-226-AC-13")]
     fn deref(&self) -> &Self::Target {
         match self {
             Self::Diagnostic(meter) => meter,
@@ -1155,6 +1157,7 @@ impl std::ops::Deref for EvaluationMeter<'_> {
     }
 }
 impl std::ops::DerefMut for EvaluationMeter<'_> {
+    #[implements("FR-226-AC-13")]
     fn deref_mut(&mut self) -> &mut Self::Target {
         match self {
             Self::Diagnostic(meter) => meter,
@@ -1201,6 +1204,7 @@ impl ModelSystem<'_> {
     ///
     /// # Panics
     /// A poisoned diagnostic-stop lock indicates an evaluator invariant failure.
+    #[implements("FR-226-AC-13")]
     pub fn take_diagnostic_stop(&self) -> Option<fsl_foundation::budget::BudgetStop> {
         self.diagnostic_budget.as_ref().and_then(|accounting| {
             accounting
@@ -1213,6 +1217,7 @@ impl ModelSystem<'_> {
 
     /// Diagnostic work keeps its grant's token even when an ordinary native
     /// caller supplies another signal. Reading that signal never trips it.
+    #[implements("FR-226-AC-13")]
     fn evaluation_cancel(
         &self,
         signal: Option<&filament_exact::Cancel>,
@@ -1272,6 +1277,7 @@ impl ModelSystem<'_> {
 
     /// Start the source adapter's single request evaluation session.
     /// A diagnostic system retains its explicit grant and shared work prefix.
+    #[implements("FR-226-AC-13")]
     pub fn share_evaluation_meter(&self, limits: ScalarLimits) {
         let meter = match &self.diagnostic_budget {
             Some(accounting) => filament_exact::Meter::clone(&accounting.budget.meter()),
@@ -1295,6 +1301,7 @@ impl ModelSystem<'_> {
     /// Native replay has its own evaluation allowance even after the search
     /// was cancelled. Its engine still enforces the independent replay bound.
     /// Diagnostic systems instead retain their diagnostic grant and token.
+    #[implements("FR-226-AC-13")]
     pub fn begin_plan_replay(&self, limits: ScalarLimits) {
         if self.diagnostic_budget.is_some() {
             self.share_evaluation_meter(limits);
@@ -1322,6 +1329,7 @@ impl ModelSystem<'_> {
 
     /// Share cancellation with expansion and every evaluation charge.
     /// Diagnostic systems observe the signal without adopting its token.
+    #[implements("FR-226-AC-13")]
     pub fn cancel_plan_with(&self, cancel: &filament_exact::Cancel) {
         let cancel = self
             .evaluation_cancel(Some(cancel))
@@ -1336,6 +1344,7 @@ impl ModelSystem<'_> {
         *meter = owned.with_cancel(cancel);
     }
     /// Acquire the evaluation meter for one non-nested expression evaluation.
+    #[implements("FR-226-AC-13")]
     pub fn evaluation_meter(&self) -> EvaluationMeter<'_> {
         if let Some(accounting) = &self.diagnostic_budget {
             EvaluationMeter::Diagnostic(Box::new(accounting.budget.meter()))

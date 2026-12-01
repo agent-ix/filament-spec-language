@@ -71,6 +71,7 @@ impl CandidateCount {
     /// A lazy visitor retains at most one invocation's outcome collection.
     /// Its caller gates invocation work; raw frame/result trials charge
     /// evaluation work and poll cancellation independently of plan work.
+    #[implements("FR-226-AC-13")]
     pub(super) fn visiting(
         cancel: Option<&filament_exact::Cancel>,
         system: &ModelSystem<'_>,
@@ -91,6 +92,7 @@ impl CandidateCount {
         }
     }
 
+    #[implements("FR-226-AC-13")]
     fn account_trials(&mut self, count: u64) -> Result<(), ExpansionStop> {
         if let Some(meter) = &self.request_meter {
             let result = meter.lock().expect("evaluation meter lock").charge(
@@ -109,6 +111,7 @@ impl CandidateCount {
         Ok(())
     }
 
+    #[implements("FR-226-AC-13")]
     fn remember_diagnostic_stop(&self, cause: fsl_foundation::budget::BudgetStop) {
         if let Some(stopped) = &self.diagnostic_stop {
             let mut first = stopped.lock().expect("diagnostic stop lock");
@@ -118,6 +121,7 @@ impl CandidateCount {
         }
     }
 
+    #[implements("FR-226-AC-13")]
     fn accounting_stop(&self, incomplete: filament_exact::Incomplete) -> ExpansionStop {
         use fsl_foundation::budget::BudgetStop;
 
@@ -157,6 +161,7 @@ impl CandidateCount {
         self.charge_count(u64::try_from(count).unwrap_or(u64::MAX))
     }
 
+    #[implements("FR-226-AC-13")]
     fn charge_count(&mut self, count: u64) -> Result<(), ExpansionStop> {
         self.poll_cancel()?;
         if let Some(max) = self.max.filter(|max| count > max.saturating_sub(self.used)) {
@@ -193,6 +198,7 @@ impl CandidateCount {
         budget
     }
 
+    #[implements("FR-226-AC-13")]
     fn poll_cancel(&self) -> Result<(), ExpansionStop> {
         if self
             .cancel
@@ -595,6 +601,7 @@ pub(super) fn walk_of<'s, 'a>(
 /// A source-plan walk does not retain the full node's invocation product.
 /// It sorts only one invocation's accounted outcomes before advancing.
 /// Operation order is supplied by admitted declarations.
+#[implements("FR-226-AC-13")]
 pub(super) fn visit_plan_candidates(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
@@ -839,6 +846,7 @@ struct ExpansionSelection<'s> {
 }
 
 #[implements("FR-752-AC-22", "FR-120-AC-5")]
+#[implements("FR-226-AC-13")]
 fn expand<'s>(
     system: &'s ModelSystem<'_>,
     state: &'s ModelSimState,

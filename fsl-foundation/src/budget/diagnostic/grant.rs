@@ -3,6 +3,7 @@
 
 use alloc::string::{String, ToString};
 use filament_exact::{Cancel, ScalarLimits};
+use ix_trace_rs::implements;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::DiagnosticBudget;
@@ -25,18 +26,21 @@ impl DiagnosticGrant {
     /// Create this request's owner once, then share its clones across items.
     /// This constructs no model or producer context and charges no verdict.
     #[must_use]
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-78")]
     pub fn budget(self, request: &Cancel) -> DiagnosticBudget {
         DiagnosticBudget::new(self.retained_bytes, self.scalar_limits, request)
     }
 }
 
 impl Serialize for DiagnosticGrant {
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-78")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         GrantWire::from(*self).serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for DiagnosticGrant {
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-78")]
     fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
         crate::serde_object::from_object::<D, GrantWire>(decoder).map(Self::from)
     }
@@ -47,12 +51,14 @@ impl<'de> Deserialize<'de> for DiagnosticGrant {
 struct Count(u64);
 
 impl Serialize for Count {
+    #[implements("FSpec-FR-331-AC-78")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&self.0.to_string())
     }
 }
 
 impl<'de> Deserialize<'de> for Count {
+    #[implements("FSpec-FR-331-AC-78")]
     fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
         let text = String::deserialize(decoder)?;
         let value = text.parse::<u64>().map_err(serde::de::Error::custom)?;
@@ -95,6 +101,7 @@ struct ScalarsWire {
 }
 
 impl From<DiagnosticGrant> for GrantWire {
+    #[implements("FSpec-FR-331-AC-78")]
     fn from(grant: DiagnosticGrant) -> Self {
         let limits = grant.scalar_limits;
         Self {
@@ -119,6 +126,7 @@ impl From<DiagnosticGrant> for GrantWire {
 }
 
 impl From<GrantWire> for DiagnosticGrant {
+    #[implements("FSpec-FR-331-AC-78")]
     fn from(grant: GrantWire) -> Self {
         let limits = grant.scalar_limits;
         Self {
