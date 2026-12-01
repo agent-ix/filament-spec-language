@@ -909,6 +909,8 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
         "the sibling's refusal contributes its severity"
     );
     crate::analyze_cli_support::assert_no_nested_node_ids(&limited.document);
+    fsl_replay::read_outcome_document(&limited.to_bytes().expect("outcome bytes"))
+        .expect("item-local graph stops retain the strict outcome shape");
 }
 
 #[trace("TC-3154", "FR-621-AC-31")]
@@ -955,6 +957,8 @@ fn an_unused_temporal_clock_selection_does_not_change_independent_items() {
     assert_eq!(unavailable["record"]["diagnostic"]["cause"], "missing-selection", "{unavailable}");
     assert_eq!(without.exit, with.exit);
     crate::analyze_cli_support::assert_no_nested_node_ids(&without.document());
+    fsl_replay::read_outcome_document(&serde_json::to_vec(&without.document()).expect("outcome bytes"))
+        .expect("mixed available and unavailable declarations retain the strict outcome shape");
 }
 
 /// FR-128-AC-15: over the Counter world, the closure lasso at the initial state
