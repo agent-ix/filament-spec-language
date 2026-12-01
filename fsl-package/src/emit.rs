@@ -8107,6 +8107,7 @@ struct EmitPackagePlan<'a> {
     limits: EmitLimits,
 }
 
+#[implements("FR-1052-AC-17")]
 fn emit_package_inner_with_probe(
     package: &CheckedPackage,
     regions: impl Fn(&Location) -> Option<SourceRegion>,
@@ -8811,6 +8812,20 @@ fn emit_package_nodes(
     let root = DefinitionRole::Root.identity();
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::PreLockGraphTemporal));
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::Lock));
+    if graph.assurance_profile_selected() {
+        let selection = CheckedSelection {
+            role: CheckedSelectionRole::AssuranceProfile,
+            definition: CheckedArtifactRef {
+                authority: "agent-ix".into(),
+                identity: fsl_semantics::check::AssuranceProfile::Certified
+                    .identity()
+                    .into(),
+            },
+        };
+        if !profile_selections.contains(&selection) {
+            profile_selections.push(selection);
+        }
+    }
     let lock = CheckedPackageLockV2 {
         sources: sources.into_iter().collect(),
         edition: edition.clone(),
