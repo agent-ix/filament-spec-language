@@ -4469,10 +4469,27 @@ fn enumerate_region_deadline(
             )?;
             continue;
         }
-        if matches!(watch, Watch::Residual { .. })
+        // A race over given draws, when some enabled operation draws one; an
+        // operation with a free delay is read by the region delay below.
+        let given_actions = if matches!(watch, Watch::Residual { .. })
             && matches!(claim.scheduler, fsl_semantics::check::ProbScheduler::Every)
         {
-            let actions = digital_enabled_actions(system, timed, &current.timed, claim, cancel)?;
+            Some(digital_enabled_actions(
+                system,
+                timed,
+                &current.timed,
+                claim,
+                cancel,
+            )?)
+            .filter(|actions| {
+                actions
+                    .iter()
+                    .any(|action| discrete_delay(system, &action.identity.operation).is_some())
+            })
+        } else {
+            None
+        };
+        if let Some(actions) = given_actions {
             let race = region_given_race(
                 system,
                 timed,
@@ -8136,8 +8153,12 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
             }
             let (left, right) = (&witness.paths[left], &witness.paths[right]);
             let steps = left.steps.len().min(right.steps.len());
-            charge_work(&mut meter, cancel, u64::try_from(steps).unwrap_or(u64::MAX).max(1))
-                .map_err(from_document)?;
+            charge_work(
+                &mut meter,
+                cancel,
+                u64::try_from(steps).unwrap_or(u64::MAX).max(1),
+            )
+            .map_err(from_document)?;
             Ok(run::apart(left, right))
         },
         limits.max_rational_bits,
