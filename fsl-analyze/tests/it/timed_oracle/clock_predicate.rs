@@ -495,6 +495,8 @@ fn bit_clock_document() -> Vec<u8> {
 /// no case place (a union case's `Clock` payload); each read is refused at
 /// the read. The `c.v != absent` vector reads the bit by a comparison, not by
 /// `present(c.v)` as AC-18 does.
+/// Every vector is refused by the presence/data path; the `!bit && !guarded`
+/// filter in `claim_clock_parts` is not independently exercised.
 #[trace("TC-709", "FR-254-AC-19")]
 #[test]
 fn a_claim_reading_a_bit_or_case_clock_place_is_refused() {
