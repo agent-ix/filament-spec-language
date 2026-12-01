@@ -56,6 +56,16 @@ pub(super) const RULES: &[RouteRule] = &[
         producer: &[],
     },
     RouteRule {
+        id: "protocol-capacities",
+        owner: "fsl_replay::model_check::replay::admit_protocol_capacities",
+        source: &[
+            "fsl_replay::model_check::replay::replay_protocol_trace",
+            "fsl_replay::model_check::replay::replay_protocol_trace_with_temporal_selections",
+        ],
+        package: &["fsl_replay::model_check::replay::replay_protocol_trace_from_package"],
+        producer: &[],
+    },
+    RouteRule {
         id: "state-graph-evidence",
         owner: "fsl_replay::model_check::graph_replay::replay_evidence",
         source: GRAPH_SOURCE,

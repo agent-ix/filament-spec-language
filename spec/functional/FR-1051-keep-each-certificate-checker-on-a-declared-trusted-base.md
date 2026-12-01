@@ -284,6 +284,7 @@ not caught by mutation; the false-claim corpus is the evidence against them.
   | model-trace | `model_check::replay::settle` | model trace replay |
   | model-trace-fairness | `model_check::replay::admit_replay_fairness` | model trace replay, including checked-source replay |
   | protocol-trace | `model_check::replay::ProtocolReplay::settle` | protocol trace replay |
+  | protocol-capacities | `model_check::replay::admit_protocol_capacities` | protocol trace replay |
   | state-graph-evidence | `model_check::graph_replay::replay_evidence` | state-graph replay |
   | state-graph-subject | `model_check::graph_replay::admit_subject_part` | state-graph replay |
   | state-graph-reading | `model_check::graph_replay::admit_graph_reading` | state-graph replay |
