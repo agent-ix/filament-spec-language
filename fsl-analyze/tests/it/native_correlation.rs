@@ -310,6 +310,106 @@ fn attempt_fixture(captures: &str, run: &str, owns: bool) -> Fixture {
     )
 }
 
+#[test]
+#[trace("TC-3215", "FR-1048-AC-1")]
+fn package_protocol_forms_correlated_recommendations_execute_and_filter() {
+    for (relationship, expected) in [("Owns", true), ("Other", false)] {
+        let run = format!(
+            "{} recommend Advice by w on M::Cell::touch contracts [] as (advice: Boolean)
+             related by {relationship} (k, k) {{ true }};",
+            attempt("related by Owns (k, k)", "true")
+        );
+        let fixture = attempt_fixture("", &run, true);
+        let graph = fixture.graph();
+        assert_eq!(has_step(&graph, StepKind::Recommend), expected);
+    }
+}
+
+fn weak_correlation_routes<M: fill::Explored + Clone>(fixture: &Fixture, memory: M) {
+    fixture.with_routes(true, |source, package| {
+        let source = ProtocolSystem::new(
+            ModelSystem::new(source.model.simulation.clone()).expect("source model"),
+            source,
+            memory.clone(),
+        )
+        .expect("source correlation supports this resolved memory model");
+        let package = ProtocolSystem::new_package(
+            ModelSystem::new(package.model.simulation.clone()).expect("package model"),
+            package,
+            memory,
+        )
+        .expect("package correlation supports the source form");
+        let workers = std::num::NonZeroUsize::new(1).expect("one worker");
+        let source_states = fill::reachable_with_workers(&source, workers).0;
+        let package_states = fill::reachable_with_workers(&package, workers).0;
+        assert_eq!(source_states.len(), package_states.len());
+        let mut sent = false;
+        let mut received = false;
+        for state in &source_states {
+            let counterpart = package_states
+                .iter()
+                .find(|other| other.key == state.key)
+                .expect("each source state has the same package state, queues and memory");
+            assert_eq!(state.steps.len(), counterpart.steps.len());
+            for (step, next) in &state.steps {
+                sent |= step.kind() == StepKind::Send;
+                received |= step.kind() == StepKind::Receive;
+                let (_, actual_next) = counterpart
+                    .steps
+                    .iter()
+                    .find(|(other, _)| other == step)
+                    .expect("same transition and message identity");
+                assert_eq!(source_states[*next].key, package_states[*actual_next].key);
+                assert_eq!(
+                    source
+                        .footprints(&state.state, &[step])
+                        .expect("source footprint"),
+                    package
+                        .footprints(&counterpart.state, &[step])
+                        .expect("package footprint"),
+                );
+            }
+        }
+        assert!(sent && received, "both channel actions really execute");
+    });
+}
+
+#[test]
+#[trace("TC-3215", "FR-1048-AC-8")]
+fn package_protocol_forms_weak_channel_correlation_inside_outside_and_beside_parallels() {
+    use fsl_eval::simulation::protocol::{Ra, Tso};
+    for model in ["sc", "tso", "ra"] {
+        for position in ["inside", "before", "after"] {
+            let correlated = controls(
+                "related by Owns ((if k.v = 0 then saved else k), k)",
+                "related by Owns ((if tx then saved else k), k)",
+            );
+            let idle = "check Idle using v { true };";
+            let inside = if position == "inside" {
+                correlated.as_str()
+            } else {
+                idle
+            };
+            let background = format!(
+                "parallel Background memory {model} {{ branch work sequence Work {{ {inside} }}
+                 branch idle sequence Other {{ check AlsoIdle using v {{ true }}; }} }}
+                 join all [work, idle];"
+            );
+            let run = match position {
+                "before" => format!("{correlated} {background}"),
+                "after" => format!("{background} {correlated}"),
+                _ => background,
+            };
+            let fixture = Fixture::new("capture saved: Reference<M::Cell> = k;", &run, true);
+            match model {
+                "tso" => weak_correlation_routes(&fixture, Tso::default()),
+                "ra" => weak_correlation_routes(&fixture, Ra::default()),
+                _ => weak_correlation_routes(&fixture, Sc),
+            }
+        }
+    }
+}
+
 // Attempt application keeps the first satisfying result for each poststate.
 // Distinct poststates therefore force both Boolean results to be candidates.
 const FLAG_RESULT_POSTSTATES: &str = "post FlagPost using v on M::Cell::flag { (self.v = 1 or self.v = 2) and result = (self.v = 1) }\n";

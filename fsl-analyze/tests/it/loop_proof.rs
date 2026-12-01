@@ -765,3 +765,44 @@ fn source_loop_proof_documents_settle_both_item_kinds() {
         bounded.document()
     );
 }
+
+#[test]
+#[trace("TC-3215", "FR-1048-AC-4")]
+fn package_protocol_forms_nonliteral_loop_proofs_preserve_both_items_and_replay() {
+    use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
+    use serde_json::json;
+
+    for (operation, termination) in [("dec", "proved"), ("touch", "refuted")] {
+        let ws = Workspace::new(&format!("package-protocol-forms-proof-{operation}"));
+        let body = loop_unit("got.left >= 0", "got.left", "got.left > 0", operation);
+        let mut documents = crate::fill::Documents::new();
+        documents.start("s0", &[("c", 2)]);
+        let path = request_over(
+            &ws,
+            &crate::fill::unit_text(&body),
+            &crate::fill::document(),
+            &documents.snapshots.into_values().collect::<Vec<_>>(),
+            json!({"subject": {"protocol": {"protocol": "P",
+            "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
+            "roles": {"w": {"type": "model-binding", "selection": "test/fill"}}}},
+            "items": [
+                {"claim": "P::Main::Retry", "temporal": {"item_kind": "loop-invariant"}},
+                {"claim": "P::Main::Retry", "temporal": {"item_kind": "loop-termination"}}
+            ]}),
+        );
+        let source = analyze(&path);
+        assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
+        assert_eq!(label(&source.item(1)), termination, "{}", source.document());
+        let package = crate::package_protocol_forms::package_without_sources(&ws, &path);
+        assert_eq!(package.exit, source.exit, "{}", package.document());
+        assert_eq!(package.document()["items"], source.document()["items"]);
+        if termination == "refuted" {
+            assert_eq!(package.item(1)["replay"]["reproduced"], true);
+        }
+        for index in 0..2 {
+            assert!(package.item(index)["request"]["temporal"]
+                .get("max_depth")
+                .is_none());
+        }
+    }
+}
