@@ -21,6 +21,33 @@ pub struct DiagnosticUsage {
     pub retained_bytes: u64,
 }
 
+/// Native warning completion, independent of the semantic verdict (FR-226).
+///
+/// Producers retain only validated warnings admitted by their diagnostic grant.
+/// The cause remains typed: native stops are not converted to Boolean failure
+/// or text. This carrier defines no wire spelling; shared provider encoding is
+/// a separate interface obligation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[must_use = "retain diagnostic completion and its cause with the warnings"]
+pub enum DiagnosticWarningStream<Warning, Cause> {
+    /// The producer exhausted the complete required diagnostic frontier.
+    Complete {
+        /// Every validated warning; empty is a completed no-shape result.
+        warnings: Vec<Warning>,
+        /// The actual admitted usage of the diagnostic owner.
+        usage: DiagnosticUsage,
+    },
+    /// The producer stopped before completing the required frontier.
+    Incomplete {
+        /// The validated prefix, possibly empty, with unchanged identities.
+        warnings: Vec<Warning>,
+        /// The original typed reason under diagnostic stop ownership.
+        cause: Cause,
+        /// The actual admitted usage; denied charges are not consumption.
+        usage: DiagnosticUsage,
+    },
+}
+
 /// Request cancellation observed when semantic verdict settlement finished.
 ///
 /// Later diagnostic activity has no authority to change this snapshot. Genuine
