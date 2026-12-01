@@ -880,6 +880,7 @@ fn a_drawn_delay_instant_is_not_a_predicate_position() {
             );
             assert_opposite_window_value_rejected(&world, &claim, &record, holds);
         }
+        assert_window_refutations(&world);
     }
 }
 
