@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native source metadata for the existing General region-key owner.
 
-use filament_exact::{Cancel, ObjectReference};
+use filament_exact::{Cancel, IntegerDecimalBudget, ObjectReference, Reservation};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyError, TimedSystem};
 use fsl_replay::{
