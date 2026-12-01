@@ -1305,6 +1305,60 @@ fn a_declared_interface_mismatch_the_provider_names_refutes_the_composition() {
     assert_eq!(run.exit, 10, "{document}");
 }
 
+/// FR-1044-AC-14, FR-940-AC-64: the package route independently recomputes
+/// the declared interface mismatch and admits the same provider witness as
+/// the source route, using only the byte-read handoff after source removal.
+#[trace("FR-1044-AC-14", "FR-940-AC-64")]
+#[test]
+fn a_package_provider_mismatch_matches_the_source_route() {
+    let ws = Workspace::new("compose-ac14-package-parity");
+    let path = request_for(
+        &ws,
+        &system(),
+        BOUNDED,
+        Some(json!([provided("SysAbsent"), provided("Sys")])),
+    );
+    let handoff = package_handoff(&ws, &path);
+
+    let source_seen = Seen::default();
+    let by_source = analyze_with_providers(
+        &path,
+        vec![composition_provider(
+            &source_seen,
+            mismatch_answer(|found| found),
+        )],
+    );
+    let package_seen = Seen::default();
+    std::fs::remove_file(ws.path("program.fsl")).expect("the unit source is removed");
+    let by_package = analyze_with_providers(
+        &handoff,
+        vec![composition_provider(
+            &package_seen,
+            mismatch_answer(|found| found),
+        )],
+    );
+
+    let source_document = by_source.document();
+    let package_document = by_package.document();
+    assert_eq!(package_document["items"], source_document["items"]);
+    assert_eq!(by_package.exit, by_source.exit);
+    assert_eq!(
+        label(&package_document["items"][0]),
+        "refuted",
+        "{package_document}"
+    );
+    assert_eq!(
+        package_document["items"][0]["counterexample"]["counterexample"]["type"],
+        "interface-mismatch",
+        "{package_document}"
+    );
+    assert_eq!(
+        package_seen.lock().expect("provider calls").as_slice(),
+        source_seen.lock().expect("provider calls").as_slice(),
+        "both routes send the same provider request"
+    );
+}
+
 /// FR-1044-AC-14, the recomputation seam: `SysMixed` has `weaker` at slot 3
 /// and `absent` at slot 4, and FSpec FR-492's reason-major order names the
 /// `absent` one. A provider's `weaker` witness at slot 3 is refused, and its

@@ -652,6 +652,7 @@ fn settle_package_run_inner(
     };
     let mut groups = Vec::new();
     let mut composition_claims: Vec<OccurrenceKey> = Vec::new();
+    let mut declared_mismatches = BTreeMap::new();
     let reads = ClaimReads {
         package,
         input: input.as_ref(),
@@ -776,6 +777,7 @@ fn settle_package_run_inner(
                     super::composition_item::select(&compositions, facts, index, selection);
                 if let ResolvedItem::Composition(claim) = &selected.item {
                     composition_claims.push(claim.claim.item.claim.clone());
+                    declared_mismatches.insert(index, facts.declared_mismatch.clone());
                 }
                 resolved.push(selected.item);
                 groups.push((index, selected.premises));
@@ -1085,6 +1087,7 @@ fn settle_package_run_inner(
             limits,
             family: &family,
             inputs: &premise_inputs,
+            declared_mismatches: &declared_mismatches,
         };
         for item in &negotiated {
             let route = routes.remove(&item.item.request_index);
@@ -3954,6 +3957,9 @@ struct WorkInputs<'w, 'a> {
     /// The model-check input of each premise item, which runs over its
     /// component package rather than the request's (FR-1044).
     inputs: &'w BTreeMap<RequestIndex, &'a PackageModelInput<'a>>,
+    /// Interface mismatches recomputed from each selected admitted package
+    /// composition for external-provider verdict admission.
+    declared_mismatches: &'w BTreeMap<RequestIndex, Option<fsl_replay::planner::InterfaceMismatch>>,
 }
 
 impl<'a> WorkInputs<'_, 'a> {
@@ -4009,6 +4015,12 @@ impl<'a> WorkInputs<'_, 'a> {
                                 form.premises.clone(),
                                 form.assumptions.clone(),
                                 form.components.clone(),
+                            )
+                            .with_declared_mismatch(
+                                self.declared_mismatches
+                                    .get(&item.request_index)
+                                    .cloned()
+                                    .flatten(),
                             ),
                         )
                     }

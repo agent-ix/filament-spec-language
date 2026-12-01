@@ -418,6 +418,7 @@ pub struct CompositionTarget {
     premises: Vec<serde_json::Value>,
     assumptions: Vec<Vec<usize>>,
     components: fsl_semantics::check::ComponentPackages,
+    declared_mismatch: Option<InterfaceMismatch>,
 }
 
 impl CompositionTarget {
@@ -435,7 +436,18 @@ impl CompositionTarget {
             premises,
             assumptions,
             components,
+            declared_mismatch: None,
         }
+    }
+
+    /// Carries the mismatch independently derived from the admitted package
+    /// declaration to verdict settlement.
+    pub(crate) fn with_declared_mismatch(
+        mut self,
+        declared_mismatch: Option<InterfaceMismatch>,
+    ) -> Self {
+        self.declared_mismatch = declared_mismatch;
+        self
     }
 
     /// The derived `assumptions`: one array per `component-guarantee` entry
@@ -1544,6 +1556,7 @@ pub(crate) fn settle_items(
 /// Settle a provider item from its verdict: a refusal of its target first,
 /// then the refusal its request settled, then the verdict, whose
 /// counterexample is replayed before it is anything but a candidate.
+#[implements("FR-1044-AC-14")]
 pub(crate) fn finish(
     work: ProviderWork<'_>,
     settled: Option<Result<ProviderVerdict, Refusal>>,
@@ -1559,7 +1572,7 @@ pub(crate) fn finish(
                 .iter()
                 .find(|composition| composition.node() == target.claim().node())
                 .and_then(interface_mismatch),
-            WorkPackage::Admitted(_) => None,
+            WorkPackage::Admitted(_) => target.declared_mismatch.clone(),
         },
         _ => None,
     };
