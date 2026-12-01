@@ -1430,6 +1430,7 @@ impl StateModel {
     /// own source model and the ascending declaration key of a domain package,
     /// then relationships in ascending declaration key. The model's name is its
     /// package identity.
+    #[implements("FSpec-FR-485-AC-15")]
     pub fn members_declaring(&self, context: &DeclarationKey) -> Option<StateModelMembers> {
         let view = self.views.iter().find(|view| {
             view.view.domain_package().records.iter().any(|record| {
@@ -1466,6 +1467,7 @@ impl StateModel {
     /// member type of the first population, in population declaration order, of
     /// the first selected model; with no population, the model's one root
     /// object type.
+    #[implements("FSpec-FR-485-AC-16")]
     pub fn initial_context(&self) -> Option<DeclarationKey> {
         let view = self.views.first()?;
         let records = &view.view.domain_package().records;
