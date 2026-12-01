@@ -212,6 +212,7 @@ pub enum ProtocolProofKind {
 }
 
 impl ProtocolProofKind {
+    #[implements("FR-1048-AC-4")]
     fn member(self) -> &'static str {
         match self {
             Self::Invariant => "proof.invariant",
