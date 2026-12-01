@@ -24,6 +24,7 @@ use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
 };
 
+use crate::analysis_view::AnalysisView;
 use crate::bare::BarePackage;
 use crate::bare_slot::BareSelectionFailure;
 use crate::checked_v2::wire_graph;
@@ -1527,6 +1528,71 @@ impl<'p> BarePackage<'p> {
             return Err(OccurrenceSourceRefusal::MissingRegion);
         }
         Ok(candidates)
+    }
+
+    /// Visit every source row for one exact holds slot from the admitted
+    /// consuming-use graph. Each row is resolved under the caller's original
+    /// native allowance; the claim and formula slot are both part of the root.
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67")]
+    pub fn visit_temporal_atom_sources_with_budget(
+        &self,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        position: usize,
+        budget: &mut NativeJoinBudget,
+        mut visit: impl FnMut(crate::occurrence_source::OccurrenceSource) -> bool,
+    ) -> Result<usize, crate::occurrence_source::UseSourceRefusal> {
+        use crate::occurrence_source::{OccurrenceSourceRefusal, UseSourceRefusal};
+        use filament_contract_model::{
+            CheckedUseLocationReadError, CheckedUseLocationRoot, CheckedUseLocationSlot,
+        };
+
+        let locus = native_row::start(budget, "temporal_atom_sources")?;
+        let declaration = self
+            .temporal_clause_node(claim.node())
+            .map_err(|_| OccurrenceSourceRefusal::UnknownNode)?;
+        let formula_ordinal =
+            u64::try_from(position).map_err(|_| OccurrenceSourceRefusal::UnknownOccurrence)?;
+        native_row::node(budget, locus, declaration)?;
+        native_row::items(budget, locus, 1)?;
+        let root = CheckedUseLocationRoot {
+            declaration: declaration.clone(),
+            occurrence: claim.origin().ordinal(),
+            slot: CheckedUseLocationSlot::Holds { formula_ordinal },
+        };
+
+        let mut selected = 0_usize;
+        loop {
+            let source = self.use_source(
+                crate::UseSourceCoordinate {
+                    root: &root,
+                    visit: u64::try_from(selected)
+                        .map_err(|_| OccurrenceSourceRefusal::UnknownOccurrence)?,
+                },
+                budget,
+            );
+            let source = match source {
+                Ok(source) => source,
+                Err(error)
+                    if selected != 0
+                        && matches!(
+                            &error,
+                            UseSourceRefusal::Source(OccurrenceSourceRefusal::Use(
+                                CheckedUseLocationReadError::MissingRow
+                            ))
+                        ) =>
+                {
+                    break;
+                }
+                Err(error) => return Err(error),
+            };
+            selected = selected
+                .checked_add(1)
+                .ok_or(OccurrenceSourceRefusal::UnknownOccurrence)?;
+            if !visit(source) {
+                break;
+            }
+        }
+        Ok(selected)
     }
 
     #[ix_trace_rs::string_edge]
