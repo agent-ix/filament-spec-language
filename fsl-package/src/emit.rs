@@ -6070,6 +6070,7 @@ pub fn emit_checked_with_protocol_results_and_temporal_selections_and_cancel_wit
     emit_checked_protocol_results_impl(package, selections, cancel, limits, probe)
 }
 
+#[implements("FR-869-AC-10")]
 fn emit_checked_protocol_results_impl(
     package: &CheckedPackage,
     selections: &[TemporalClockSelection],
@@ -6086,7 +6087,7 @@ fn emit_checked_protocol_results_impl(
         &ir_decodes,
         selections,
         limits,
-        !graph.protocol_order().is_empty(),
+        !graph.protocol_order().is_empty() || probe.repeated_read_index_rewrite(),
         None,
         probe,
     )
