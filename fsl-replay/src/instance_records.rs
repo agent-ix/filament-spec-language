@@ -25,6 +25,7 @@ impl InstanceRecord for StateGraphRecord {
         &self.value
     }
 
+    #[implements("FR-621-AC-25")]
     fn state_constraint(&self) -> bool {
         self.state_constraint
     }
