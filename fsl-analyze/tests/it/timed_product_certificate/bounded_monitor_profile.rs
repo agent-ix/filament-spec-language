@@ -530,9 +530,8 @@ fn rise_and_fall(rise_ms: u64, fall_ms: u64, invariants: &str, claims: &str) -> 
     timed_world::world(&package_document, super::PROFILES, &body)
 }
 
-#[trace("FR-204-AC-21")]
+#[trace("FR-204-AC-21", "FR-204-AC-47", "FR-921-AC-5")]
 #[test]
-#[ignore = "QSL-3608 Block C: an until window over two given (drawn) delays settles Incomplete(RouteUnavailableRegionMdp); un-ignore as part of QSL-3608 acceptance"]
 fn until_preserves_a_false_left_observation_before_same_time_right_target() {
     let claims = "\
         probabilistic OrderedUntil using ev on M over (c: M::Call) under every scheduler on origin { probability <= 0.01 [ holds(c.late) until[1 ms, 4 ms] holds(c.inflight) ] }\n";
@@ -559,7 +558,9 @@ fn until_preserves_a_false_left_observation_before_same_time_right_target() {
         &json!({ "late": { "boolean": true }, "inflight": { "boolean": false } }),
     );
     let record = settle(&world, "OrderedUntil");
-    assert_eq!(proved_value(&record), ratio(0, 1));
+    assert_eq!(proved_value(&record), ratio(0, 1), "{record:#?}");
+    assert!(accepted(&world, "OrderedUntil", &document(&record)));
+    assert_opposite_window_value_rejected(&world, "OrderedUntil", &record, false);
 }
 
 #[trace("FR-186-AC-7")]
@@ -826,14 +827,46 @@ fn a_window_claim_over_more_clocks_than_the_walk_holds_settles_without_a_verdict
 
 /// A drawn delay of 3 ms passes the window in one race edge, under every
 /// scheduler and under a workload.
-#[trace("FR-204-AC-21")]
+#[trace("FR-204-AC-21", "FR-204-AC-47", "FR-921-AC-5")]
 #[test]
-#[ignore = "QSL-3608 Block C: a window over a given (drawn) delay under every scheduler settles Incomplete(RouteUnavailableRegionMdp); under a workload this is QSL-3495 6.4"]
 fn a_drawn_delay_instant_is_not_a_predicate_position() {
     let delay = "delay M::Call::step ~ discrete { 3 ms: 1 };\n";
     for scheduler in ["under every scheduler", "under One"] {
-        assert_window_proofs(&empty_window_world(scheduler, "", delay));
+        let world = empty_window_world(scheduler, "", delay);
+        for (name, _, holds) in EMPTY_WINDOW {
+            let claim = format!("{name}{}", if holds { "Low" } else { "High" });
+            let record = settle(&world, &claim);
+            assert_eq!(
+                proved_value(&record),
+                ratio(i64::from(holds), 1),
+                "{scheduler}: {claim}: {record:#?}"
+            );
+            assert!(
+                accepted(&world, &claim, &document(&record)),
+                "{scheduler}: {claim}"
+            );
+            assert_opposite_window_value_rejected(&world, &claim, &record, holds);
+        }
     }
+}
+
+fn assert_opposite_window_value_rejected(
+    world: &World,
+    claim: &str,
+    record: &AnalyzeRecord,
+    holds: bool,
+) {
+    let mut forged = document(record);
+    for row in forged["values"].as_array_mut().expect("certificate values") {
+        row["value"] = json!({ "numerator": if holds { "0" } else { "1" }, "denominator": "1" });
+    }
+    assert!(
+        matches!(
+            check(world, claim, &forged),
+            Ok(ExactProbabilityCertificateCheck::Rejected(_))
+        ),
+        "{claim}: the independent checker rejects the opposite value"
+    );
 }
 
 /// A strict guard takes the region route, where `step` fires after 2 ms.

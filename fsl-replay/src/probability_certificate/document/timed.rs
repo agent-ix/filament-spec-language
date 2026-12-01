@@ -4471,9 +4471,7 @@ fn enumerate_region_deadline(
         }
         // A race over given draws, when some enabled operation draws one; an
         // operation with a free delay is read by the region delay below.
-        let given_actions = if matches!(watch, Watch::Residual { .. })
-            && matches!(claim.scheduler, fsl_semantics::check::ProbScheduler::Every)
-        {
+        let given_actions = if matches!(watch, Watch::Residual { .. }) {
             Some(digital_enabled_actions(
                 system,
                 timed,
@@ -5809,12 +5807,13 @@ fn discrete_delay(system: &ModelSystem<'_>, operation: &str) -> Option<Vec<(Rati
         })
 }
 
-/// The every-scheduler race over given draws for a nested-window region
+/// The race over given draws for a window region
 /// state. Each identity's delay is conditioned on that identity remaining
-/// enabled after the draw; the least draw fires, with ties retained for the
-/// scheduler's next choice.
+/// enabled after the draw; the least draw fires. A workload orders minimum
+/// ties by its weights; every-scheduler ties retain the next choice.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-204-AC-29")]
+#[implements("FR-204-AC-47")]
 fn region_given_race(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
