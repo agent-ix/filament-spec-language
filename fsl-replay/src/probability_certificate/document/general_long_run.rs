@@ -995,6 +995,13 @@ mod tests {
                     &cancel
                 )
                 .is_err());
+                altered[member] = Value::Null;
+                let bytes = super::super::canonical(&altered, limits().bytes).unwrap();
+                let mut meter = limits().accounting_meter(&cancel);
+                assert!(
+                    identity_with_budget(&bytes, limits(), &cancel, &mut meter, &mut 0).is_err(),
+                    "a forbidden null {member} is still a present outer member"
+                );
             }
             super::super::tests::assert_backend_provider_schema(&bytes);
             expected.certificate.components = envelope_document(
@@ -1103,5 +1110,42 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[trace("FR-921-AC-33", "FR-920-AC-12", "FSpec-FR-725-AC-15")]
+    #[test]
+    fn general_identity_header_leaves_objective_and_numerical_rows_for_original_instancing() {
+        use super::super::LongRunOptimization;
+        let cancel = Cancel::new();
+        let expected = envelope_document(
+            LongRunOptimization::Maximum,
+            ProbabilityLimitReading::Limsup,
+        );
+        let bytes =
+            write_general_long_run_probability_certificate(&expected, limits(), &cancel).unwrap();
+        let wire: Value = serde_json::from_slice(&bytes).unwrap();
+        for edit in [
+            (|wire: &mut Value| wire["values"][0]["value"] = json!({"not-a-rational":true}))
+                as fn(&mut Value),
+            |wire: &mut Value| wire["objective"] = json!(false),
+        ] {
+            let mut altered = wire.clone();
+            edit(&mut altered);
+            let bytes = super::super::canonical(&altered, limits().bytes).unwrap();
+            let mut meter = limits().accounting_meter(&cancel);
+            let mut storage = 0;
+            assert_eq!(
+                identity_with_budget(&bytes, limits(), &cancel, &mut meter, &mut storage).unwrap(),
+                expected.certificate.identity
+            );
+            assert!(
+                read_general_long_run_probability_certificate(&bytes, limits(), &cancel).is_err()
+            );
+        }
+        let mut altered = wire;
+        altered["invented_member"] = json!([]);
+        let bytes = super::super::canonical(&altered, limits().bytes).unwrap();
+        let mut meter = limits().accounting_meter(&cancel);
+        assert!(identity_with_budget(&bytes, limits(), &cancel, &mut meter, &mut 0).is_err());
     }
 }

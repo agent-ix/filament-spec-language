@@ -494,22 +494,22 @@ pub(super) fn records(
 }
 
 #[derive(Clone)]
-struct FairGraphAction {
-    identity: Option<fsl_eval::simulation::model::ScheduledIdentity>,
-    successors: Vec<usize>,
+pub(super) struct FairGraphAction {
+    pub(super) identity: Option<fsl_eval::simulation::model::ScheduledIdentity>,
+    pub(super) successors: Vec<usize>,
 }
 
-struct FairGraphState {
-    actions: Vec<FairGraphAction>,
-    enabled: Vec<fsl_eval::simulation::model::ScheduledIdentity>,
+pub(super) struct FairGraphState {
+    pub(super) actions: Vec<FairGraphAction>,
+    pub(super) enabled: Vec<fsl_eval::simulation::model::ScheduledIdentity>,
 }
 
 #[derive(Clone)]
-struct FairObligation {
-    operation: String,
-    kind: FairnessKind,
-    whole: bool,
-    identity: Option<fsl_eval::simulation::model::ScheduledIdentity>,
+pub(super) struct FairObligation {
+    pub(super) operation: String,
+    pub(super) kind: FairnessKind,
+    pub(super) whole: bool,
+    pub(super) identity: Option<fsl_eval::simulation::model::ScheduledIdentity>,
 }
 
 /// Independently expand a fair eventuality's concrete model graph and return
@@ -561,7 +561,7 @@ pub(super) fn non_target_fair_end_component_states(
 /// checker graph. When `exclude_targets` is true, accepting reachability
 /// states are omitted from the recurrent set.
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-1041-AC-6", "FSpec-FR-412-AC-5")]
+#[implements("FR-1041-AC-6", "FSpec-FR-412-AC-5", "FR-921-AC-33")]
 pub(super) fn fair_end_component_keys(
     system: &ModelSystem<'_>,
     graph: &CheckerGraph,
@@ -577,9 +577,9 @@ pub(super) fn fair_end_component_keys(
     storage: &mut u64,
     expand: Option<&std::collections::BTreeSet<ProbabilityProductKey>>,
 ) -> Result<Vec<Vec<ProbabilityProductKey>>, ProbabilityDocumentError> {
-    use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+    use filament_semantic_value::fairness::FairnessGranularity;
     use fsl_eval::simulation::model::{ModelKeyExpansionError, ScheduledIdentity};
-    use std::collections::{BTreeMap, BTreeSet, VecDeque};
+    use std::collections::{BTreeMap, BTreeSet};
 
     let captured = super::cyclic::CapturedStates::default();
     let expanded =
@@ -759,19 +759,71 @@ pub(super) fn fair_end_component_keys(
             .then_some(index)
         })
         .collect();
+    let fair_components = reconstructed_components(
+        &nodes,
+        &obligations,
+        universe,
+        limits,
+        cancel,
+        meter,
+        storage,
+    )?;
+    Ok(fair_components
+        .into_iter()
+        .map(|component| {
+            component
+                .into_iter()
+                .map(|index| keys[index].clone())
+                .collect()
+        })
+        .collect())
+}
+
+/// Refine source-reconstructed enabled/taken relations without enumerating
+/// another model graph. Callers derive every region's enabled identities.
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-1041-AC-6", "FR-921-AC-33", "FR-924-AC-10")]
+pub(super) fn reconstructed_components(
+    nodes: &[FairGraphState],
+    obligations: &[FairObligation],
+    universe: std::collections::BTreeSet<usize>,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<Vec<std::collections::BTreeSet<usize>>, ProbabilityDocumentError> {
+    use filament_semantic_value::fairness::FairnessKind;
+    use std::collections::VecDeque;
     let mut refinement = Admission {
         limits,
         cancel,
         meter,
         storage,
     };
-    let mut pending: VecDeque<_> = maximal_mecs(&nodes, universe, &mut refinement)?.into();
+    refinement.work(1)?;
+    for state in &universe {
+        refinement.work(1)?;
+        if *state >= nodes.len() {
+            return Err(ProbabilityDocumentError::Malformed);
+        }
+    }
+    for node in nodes {
+        for action in &node.actions {
+            for successor in &action.successors {
+                refinement.work(1)?;
+                if *successor >= nodes.len() {
+                    return Err(ProbabilityDocumentError::Malformed);
+                }
+            }
+        }
+    }
+    let mut pending: VecDeque<_> = maximal_mecs(nodes, universe, &mut refinement)?.into();
     let mut fair_components = Vec::new();
     while let Some(candidate) = pending.pop_front() {
         refinement.work(1)?;
         let mut rejected = false;
         let mut split = None;
-        for obligation in &obligations {
+        for obligation in obligations {
             refinement.work(1)?;
             let mut enabled = Vec::with_capacity(candidate.len());
             let mut any_enabled = false;
@@ -824,7 +876,7 @@ pub(super) fn fair_end_component_keys(
                 }
                 FairnessKind::Strong if any_enabled => {
                     let retained = retain_disabled_states(&candidate, &enabled, &mut refinement)?;
-                    split = Some(maximal_mecs(&nodes, retained, &mut refinement)?);
+                    split = Some(maximal_mecs(nodes, retained, &mut refinement)?);
                     break;
                 }
                 _ => {}
@@ -840,15 +892,7 @@ pub(super) fn fair_end_component_keys(
         }
     }
 
-    Ok(fair_components
-        .into_iter()
-        .map(|component| {
-            component
-                .into_iter()
-                .map(|index| keys[index].clone())
-                .collect()
-        })
-        .collect())
+    Ok(fair_components)
 }
 
 #[implements("FR-1041-AC-6")]
@@ -1120,6 +1164,74 @@ mod tests {
             edges: 1024,
             scalar_bits: 128,
             accounting,
+        }
+    }
+
+    #[trace("FR-1041-AC-6", "FR-921-AC-33")]
+    #[test]
+    fn general_fair_region_refinement_retains_weak_and_splits_strong_enabledness() {
+        let identity = fsl_eval::simulation::model::ScheduledIdentity {
+            operation: "B".into(),
+            receiver: filament_exact::ObjectReference::new(
+                crate::fixture_universe(1),
+                crate::fixture_effective(2),
+                filament_exact::ObjectId::new("receiver").unwrap(),
+            ),
+            arguments: Vec::new(),
+        };
+        let nodes = vec![
+            FairGraphState {
+                actions: vec![FairGraphAction {
+                    identity: None,
+                    successors: vec![1],
+                }],
+                enabled: vec![identity],
+            },
+            FairGraphState {
+                actions: vec![
+                    FairGraphAction {
+                        identity: None,
+                        successors: vec![0],
+                    },
+                    FairGraphAction {
+                        identity: None,
+                        successors: vec![1],
+                    },
+                ],
+                enabled: Vec::new(),
+            },
+        ];
+        let cancel = Cancel::new();
+        for (kind, expected) in [
+            (
+                FairnessKind::Weak,
+                vec![[0, 1]
+                    .into_iter()
+                    .collect::<std::collections::BTreeSet<_>>()],
+            ),
+            (
+                FairnessKind::Strong,
+                vec![[1].into_iter().collect::<std::collections::BTreeSet<_>>()],
+            ),
+        ] {
+            let obligation = FairObligation {
+                operation: "B".into(),
+                kind,
+                whole: true,
+                identity: None,
+            };
+            let mut meter = filament_exact::Meter::new(limits().accounting);
+            let result = reconstructed_components(
+                &nodes,
+                &[obligation],
+                [0, 1].into_iter().collect(),
+                limits(),
+                &cancel,
+                &mut meter,
+                &mut 0,
+            )
+            .unwrap();
+            assert_eq!(result, expected);
         }
     }
 

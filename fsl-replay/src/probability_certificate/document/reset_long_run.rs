@@ -376,7 +376,9 @@ pub fn write_reset_long_run_probability_certificate(
         LongRunOptimization::Maximum => "maximum",
         LongRunOptimization::Workload
         | LongRunOptimization::WorkloadMinimum
-        | LongRunOptimization::WorkloadMaximum => return Err(ProbabilityDocumentError::Unsupported),
+        | LongRunOptimization::WorkloadMaximum => {
+            return Err(ProbabilityDocumentError::Unsupported)
+        }
     };
     if !certificate.fairness.is_empty() {
         return Err(ProbabilityDocumentError::MalformedMember("fairness"));
@@ -1014,6 +1016,42 @@ fn source_scale(
     model: &fsl_semantics::check::TimedModel,
     cx: &mut Context<'_>,
 ) -> Result<u64, ProbabilityDocumentError> {
+    source_scale_with_budget(model, cx.limits, cx.cancel, &mut cx.meter, &mut cx.storage)
+}
+
+struct ScaleAdmission<'a> {
+    limits: ProbabilityDocumentLimits,
+    cancel: &'a Cancel,
+    meter: &'a mut filament_exact::Meter,
+    storage: &'a mut u64,
+}
+
+impl ScaleAdmission<'_> {
+    fn work(&mut self, count: u64) -> Result<(), ProbabilityDocumentError> {
+        super::timed::charge_work(self.meter, self.cancel, count)
+    }
+
+    fn reserve(&mut self, bytes: usize) -> Result<(), ProbabilityDocumentError> {
+        super::timed::reserve_storage(self.storage, bytes, self.limits)
+    }
+}
+
+/// The checker's existing Fresh-aware static traversal, shared only among
+/// checker projections. General adds its original claim and Given constants.
+#[implements("FR-921-AC-31", "FR-921-AC-33", "FSpec-FR-725-AC-19")]
+pub(super) fn source_scale_with_budget(
+    model: &fsl_semantics::check::TimedModel,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<u64, ProbabilityDocumentError> {
+    let mut cx = ScaleAdmission {
+        limits,
+        cancel,
+        meter,
+        storage,
+    };
     let mut scale = num_bigint::BigInt::from(1_u8);
     let mut parts: Vec<&fsl_semantics::check::ConvexPart> = Vec::new();
     for guard in model.guards() {

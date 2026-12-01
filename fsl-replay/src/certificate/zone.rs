@@ -477,6 +477,44 @@ impl<W: Exact> Zone<W> {
         (0..self.dim).any(|k| tighter(self.cell(k, k), &zero_le()))
     }
 
+    /// Close a nonempty strict cell topologically. An empty strict cell
+    /// contributes no boundary, even when relaxing its atoms would be nonempty.
+    /// The caller admits matrix storage before this operation.
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    pub(crate) fn nonempty_closed_hull<E>(
+        &self,
+        mut charge: impl FnMut(u64) -> Result<(), E>,
+    ) -> Result<Option<Self>, E> {
+        charge(1)?;
+        if self.is_empty() {
+            return Ok(None);
+        }
+        let dim = u64::try_from(self.dim).unwrap_or(u64::MAX);
+        charge(
+            dim.saturating_mul(dim)
+                .saturating_mul(dim)
+                .saturating_add(dim.saturating_mul(dim)),
+        )?;
+        let mut result = Self {
+            dim: self.dim,
+            cells: self
+                .cells
+                .iter()
+                .map(|cell| {
+                    cell.as_ref().map(|bound| {
+                        if bound.even() {
+                            bound.plus(&W::of(1))
+                        } else {
+                            bound.clone()
+                        }
+                    })
+                })
+                .collect(),
+        };
+        result.close();
+        Ok(Some(result))
+    }
+
     /// Canonical form by shortest-path closure; an empty zone takes the
     /// one empty form.
     pub fn close(&mut self) {

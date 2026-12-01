@@ -82,7 +82,12 @@ enum Realization {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(
+    deny_unknown_fields,
+    bound(
+        deserialize = "O: Deserialize<'de>, V: Deserialize<'de>, R: Deserialize<'de>, P: Deserialize<'de>, C: Deserialize<'de>"
+    )
+)]
 struct Envelope<
     O = Objective,
     V = WireValue,
@@ -94,15 +99,35 @@ struct Envelope<
     objective: O,
     kind: String,
     values: Vec<V>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "super::super::present_conditional_part",
+        skip_serializing_if = "Option::is_none"
+    )]
     ranking: Option<Vec<R>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "super::super::present_conditional_part",
+        skip_serializing_if = "Option::is_none"
+    )]
     policy: Option<Vec<P>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "super::super::present_conditional_part",
+        skip_serializing_if = "Option::is_none"
+    )]
     components: Option<Vec<C>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "super::super::present_conditional_part",
+        skip_serializing_if = "Option::is_none"
+    )]
     realization: Option<Realization>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "super::super::present_conditional_part",
+        skip_serializing_if = "Option::is_none"
+    )]
     conditional: Option<ProbabilityConditional>,
 }
 
