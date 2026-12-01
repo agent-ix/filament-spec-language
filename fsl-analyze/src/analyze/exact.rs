@@ -950,9 +950,9 @@ fn run_timed(
                             total_sum,
                         }) => match true_sum.div(total_sum) {
                             Some(value) => value,
-                            // A zero-weight window has no value; the timed
-                            // route has no undefined path yet (QSL-3683).
-                            None => return not_yet(),
+                            // The build settled a zero-weight window as an undefined
+                            // path before this product existed.
+                            None => return broken(),
                         },
                         _ => return broken(),
                     }
@@ -4060,11 +4060,7 @@ fn build_refusal(refusal: ProductRefusal, subject: SubjectLimits<'_>) -> EngineR
         Err(ProductRefusal::NotSimulated(fsl_eval::simulation::NotSimulated::RequiresBound(_))) => {
             EngineReport::Refused(Refusal::RequiresBound)
         }
-        Err(
-            ProductRefusal::NotStochastic { .. }
-            | ProductRefusal::RegionTie { .. }
-            | ProductRefusal::ZeroWeightWindow { .. },
-        ) => not_yet(),
+        Err(ProductRefusal::NotStochastic { .. } | ProductRefusal::RegionTie { .. }) => not_yet(),
         Err(ProductRefusal::WorkloadFreeDelays(refusal)) => {
             EngineReport::Refused(Refusal::Unsupported(refusal.code()))
         }

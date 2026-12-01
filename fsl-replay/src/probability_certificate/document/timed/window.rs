@@ -409,6 +409,9 @@ pub(super) struct WindowWatch<'a> {
     guard: Option<fsl_semantics::check::ActivationGuard<'a>>,
     /// The activation instance the guard is read for, set by `rebuild`.
     pub(super) instance: RefCell<Option<filament_exact::ObjectReference>>,
+    /// The decided states whose window has total weight 0: no value, so the
+    /// claim reads an undefined fraction there (FSpec FR-407-AC-28).
+    pub(super) undefined: RefCell<BTreeSet<ProbabilityProductKey>>,
     reward: Option<Rc<RewardMember>>,
     /// The time-lock value of every open state the enumerator reached, for
     /// the lock pre-pass.
@@ -595,6 +598,7 @@ pub(super) fn window_claim<'a>(
             reward,
             guard: claim.activation.guard(),
             instance: RefCell::new(None),
+            undefined: RefCell::new(BTreeSet::new()),
             open: RefCell::new(BTreeMap::new()),
         },
     }))
@@ -822,6 +826,12 @@ pub(super) fn settled(keyed: &Keyed) -> Result<Option<(Rational, bool)>, Probabi
         }
         Some(Payoff::Undefined) => Err(ProbabilityDocumentError::Unsupported),
     }
+}
+
+/// Whether a decided window state has no value: a complete weighted fraction
+/// of total weight 0 (FSpec FR-407-AC-28).
+pub(super) fn undefined_payoff(keyed: &Keyed) -> bool {
+    matches!(keyed.query.payoff(&keyed.window), Some(Payoff::Undefined))
 }
 
 /// What an open window state would pay were it a time-lock.
@@ -1215,6 +1225,10 @@ pub(super) fn check_with(
         system, claim, &measure, timed, scale, limits, None, cancel, meter, storage,
     );
     let (graph, terminals) = rebuilt?;
+    // A reachable window of total weight 0 has no value: no certificate prices it.
+    if !measure.watch.undefined.borrow().is_empty() {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
     let every = matches!(claim.scheduler, ProbScheduler::Every);
     // Over every scheduler a `>=` bound reads the minimum and a `<=` bound
     // the maximum (FSpec FR-420 "The race"); a workload states its own.
@@ -1440,6 +1454,9 @@ pub(in crate::probability_certificate) fn replay(
         &mut storage,
     )
     .map_err(from_document)?;
+    if !measure.watch.undefined.borrow().is_empty() {
+        return Err(unsupported());
+    }
     let scheduler = super::timed_scheduler_choices(&graph, witness)?;
     if witness.initial_key != graph.initial {
         return Err(Error::Refused);
@@ -1499,6 +1516,148 @@ pub(in crate::probability_certificate) fn replay(
     Ok(Replay::Reproduced(Box::new(
         crate::probability_certificate::ReproducedProbabilityWitness::reproduced(validated, mass),
     )))
+}
+
+/// FSpec FR-407-AC-28 and FR-411 "Undefined evaluation" on the digital window
+/// route: the claim reads a complete window of total weight 0, whose fraction
+/// is `0/0`. The witness's one path is replayed on the checker's own rebuild:
+/// its keys are edges of the graph under the witness scheduler, its last key
+/// is a state whose window has no value, and its stated delays run in one
+/// concrete run. Returns the path's mass, or `None` when the evidence does not
+/// reproduce.
+#[implements("FR-204-AC-28")]
+pub(in crate::probability_certificate) fn replay_undefined(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    witness: &crate::probability_certificate::ProbabilityUndefinedWitness,
+    limits: &crate::ExactProbLimits,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+) -> Result<Option<Rational>, crate::probability_certificate::ProbabilityWitnessError> {
+    use crate::probability_certificate::ProbabilityWitnessError as Error;
+    let unsupported = || Error::Graph(ExactProbabilityGraphError::UnsupportedClaimForm);
+    let from_document = |error: ProbabilityDocumentError| match error {
+        ProbabilityDocumentError::Limit { limit, bound, .. } => Error::Limit {
+            limit: limit.model_limit(),
+            value: bound,
+        },
+        ProbabilityDocumentError::Cancelled(cause) => {
+            Error::Graph(ExactProbabilityGraphError::Cancelled(cause))
+        }
+        ProbabilityDocumentError::Graph(error) => Error::Graph(error),
+        _ => unsupported(),
+    };
+    let evidence = &witness.path;
+    let [path] = evidence.paths.as_slice() else {
+        return Err(Error::Refused);
+    };
+    if !matches!(claim.activation, ClaimActivation::Origin) || evidence.instance.is_some() {
+        return Err(unsupported());
+    }
+    let timed = TimedSystem::for_subject(system, &claim.subject).map_err(|_| unsupported())?;
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
+    let route = super::admission::certificate_route(system, &timed, claim, document_limits, cancel)
+        .map_err(from_document)?;
+    if route != TimedProbabilityRoute::Digital {
+        return Err(unsupported());
+    }
+    let scale = super::certificate_scale(system, &timed, claim, route).map_err(from_document)?;
+    let mut storage = 0;
+    let measure = window_claim(system, claim, scale, document_limits, cancel, &mut storage)
+        .map_err(from_document)?
+        .ok_or_else(unsupported)?;
+    let binding = claim_binding(system, claim)
+        .map_err(|_| unsupported())?
+        .map(|binding| binding.reference);
+    if binding != evidence.binding {
+        return Err(Error::Refused);
+    }
+    let site = &witness.evaluation.site;
+    let steps = u64::try_from(path.steps.len()).unwrap_or(u64::MAX);
+    let last = path.steps.last();
+    let (_, final_state_key) = system
+        .state_key(
+            last.map_or(&evidence.initial, |step| &step.post),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .map_err(|_| Error::Refused)?;
+    let stamp = path
+        .steps
+        .iter()
+        .fold(int(0), |total, step| total.add(&step.elapsed));
+    if site.locus != crate::UndefinedLocus::FractionValue
+        || !matches!(
+            witness.evaluation.cause,
+            fsl_eval::temporal::UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
+        )
+        || site.position != steps
+        || site.state_key != final_state_key
+        || site.time.as_ref().is_none_or(|point| point.stamp != stamp)
+        || witness.product_state != last.map_or(&evidence.initial_key, |step| &step.post_key).clone()
+    {
+        return Ok(None);
+    }
+    let mut meter = work
+        .map_or_else(
+            || filament_exact::Meter::new(document_limits.accounting),
+            |scope| scope.meter(),
+        )
+        .with_cancel(cancel.clone());
+    let (graph, _) = rebuild(
+        system,
+        claim,
+        &measure,
+        &timed,
+        scale,
+        document_limits,
+        None,
+        cancel,
+        &mut meter,
+        &mut storage,
+    )
+    .map_err(from_document)?;
+    if !measure.watch.undefined.borrow().contains(&witness.product_state)
+        || evidence.initial_key != graph.initial
+    {
+        return Ok(None);
+    }
+    let chosen = super::timed_scheduler_choices(&graph, evidence)?;
+    let mut at = graph.initial.clone();
+    let mut mass = int(1);
+    for step in &path.steps {
+        let state = graph.states.get(&at).ok_or(Error::Refused)?;
+        let choice = match chosen.get(&at) {
+            Some(choice) => *choice,
+            None if state.choices.len() == 1 => 0,
+            None => return Ok(None),
+        };
+        let edges = state.choices.get(choice).ok_or(Error::Refused)?;
+        let probability = edges
+            .iter()
+            .filter(|edge| edge.target == step.post_key)
+            .fold(int(0), |total, edge| total.add(&edge.probability));
+        if probability <= int(0) {
+            return Ok(None);
+        }
+        mass = mass.mul(&probability);
+        at = step.post_key.clone();
+    }
+    let subject = super::run::RunSubject {
+        system,
+        timed: &timed,
+        claim,
+        binding: binding.as_ref(),
+        activation_binding: None,
+        route,
+        grid: scale,
+        bound: measure.watch.query.horizon,
+        window_horizon: Some(measure.watch.query.horizon),
+        steps: super::run::steps_watch(claim),
+    };
+    if !super::run::paths_run(&subject, evidence, &[0], cancel, &mut meter).map_err(from_document)? {
+        return Ok(None);
+    }
+    Ok(Some(mass))
 }
 
 /// FSpec FR-413 "Subsystem certificate" for a refuted window measure (a
@@ -2247,6 +2406,7 @@ mod tests {
             reward: None,
             guard: None,
             instance: RefCell::new(None),
+            undefined: RefCell::new(BTreeSet::new()),
             open: RefCell::new(BTreeMap::new()),
         };
         let mut terminals = BTreeMap::new();

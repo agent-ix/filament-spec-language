@@ -1886,7 +1886,12 @@ impl<'c> Builder<'_, '_, 'c> {
                 if self.partial {
                     let omitted = std::mem::take(&mut self.omitted);
                     let observed_goals = std::mem::take(&mut self.observed_goals);
-                    let product = self.finish(initial)?;
+                    let product = match self.finish(initial) {
+                        Err(ProductRefusal::ZeroWeightWindow { path }) => {
+                            return Ok(ProbBuild::Undefined(*path));
+                        }
+                        other => other?,
+                    };
                     let lower_product =
                         super::build::lower_completion(&product, omitted, &observed_goals);
                     Ok(ProbBuild::Partial {
@@ -1894,7 +1899,13 @@ impl<'c> Builder<'_, '_, 'c> {
                         lower_product,
                     })
                 } else {
-                    self.finish(initial).map(ProbBuild::Built)
+                    match self.finish(initial) {
+                        Ok(product) => Ok(ProbBuild::Built(product)),
+                        Err(ProductRefusal::ZeroWeightWindow { path }) => {
+                            Ok(ProbBuild::Undefined(*path))
+                        }
+                        Err(refusal) => Err(refusal),
+                    }
                 }
             }
             Err(Halt::Refusal(refusal)) => Err(refusal),
@@ -5720,9 +5731,8 @@ impl<'c> Builder<'_, '_, 'c> {
     /// and monitor, is decided `Accept` when its payoff is 1 for an event;
     /// for `mean of (fraction ...)` it is `Accept` when its value is its sums'
     /// `t/T` (kept in its key) and `Reject` when the time-lock makes it 0. A
-    /// zero-weight window has no value: the timed route has no undefined path
-    /// yet, so the build stops [`ProductRefusal::ZeroWeightWindow`] (FSpec
-    /// FR-421 "pending QSL-3683").
+    /// zero-weight window has no value: the build stops with its undefined path
+    /// [`ProductRefusal::ZeroWeightWindow`] (FSpec FR-407-AC-28, FR-411).
     #[implements("FR-204-AC-27", "FSpec-FR-407-AC-27")]
     fn finish_window(
         self,
@@ -5758,10 +5768,29 @@ impl<'c> Builder<'_, '_, 'c> {
             };
             let value = match payoff {
                 WindowPayoff::Value(value) => value,
+                // A window of total weight 0 is the fraction `t/T` with
+                // `t = T = 0`: the claim reads it undefined at this state.
                 WindowPayoff::Undefined => {
-                    return Err(ProductRefusal::ZeroWeightWindow {
-                        state: Box::new(node.key.clone()),
-                    });
+                    let (_, state_key) = self
+                        .system
+                        .state_key(
+                            &node.state.model,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
+                        .map_err(|_| fault("state-key-encodes"))?;
+                    let hit = Hit {
+                        read: UndefinedRead::FractionValue,
+                        cause: fsl_eval::temporal::UndefinedCause::Kernel(
+                            filament_exact::Undefined::DivisionByZero,
+                        ),
+                        state_key,
+                    };
+                    let Halt::Undefined(path) =
+                        self.undefined(Some(index), None, None, node.initial, node.key.clone(), hit)
+                    else {
+                        return Err(fault("zero-weight-window-is-undefined"));
+                    };
+                    return Err(ProductRefusal::ZeroWeightWindow { path });
                 }
             };
             let accept = if window.mean {

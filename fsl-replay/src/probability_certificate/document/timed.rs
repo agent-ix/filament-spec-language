@@ -3483,6 +3483,22 @@ fn enumerate_digital_deadline(
         if let (Watch::Window(window), Phase::Window(keyed)) = (watch, &current.phase) {
             // FR-920: a decided window state is terminal with its payoff; an
             // open one keeps its time-lock value for the lock pre-pass.
+            if window::undefined_payoff(keyed) {
+                // No value: the item reads an undefined fraction here, which
+                // only the undefined-path replay accepts.
+                window.undefined.borrow_mut().insert(key.clone());
+                insert_checker_state(
+                    key,
+                    CheckerState {
+                        terminal: Some(false),
+                        choices: Vec::new(),
+                    },
+                    &mut states,
+                    storage,
+                    limits,
+                )?;
+                continue;
+            }
             if let Some((value, accepting)) = window::settled(keyed)? {
                 terminals.insert(key.clone(), (value, accepting));
                 insert_checker_state(
@@ -7942,6 +7958,20 @@ pub(in crate::probability_certificate) fn is_window_claim(
     claim: &CheckedProbabilisticClaim,
 ) -> bool {
     window::claim_measure(claim).is_some()
+}
+
+/// FSpec FR-407-AC-28 and FR-411: the replay of a time-window measure's
+/// undefined path (FR-204 "Time-window measures"), the path's mass when it
+/// reproduces.
+pub(in crate::probability_certificate) fn replay_window_undefined(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    witness: &super::super::ProbabilityUndefinedWitness,
+    limits: &crate::ExactProbLimits,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+) -> Result<Option<Rational>, super::super::ProbabilityWitnessError> {
+    window::replay_undefined(system, claim, witness, limits, cancel, work)
 }
 
 /// FSpec FR-413's subsystem replay of a refuted time-window measure (FR-204

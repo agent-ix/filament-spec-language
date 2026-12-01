@@ -5771,19 +5771,41 @@ mod time_window_exact {
         assert_eq!(exact_settled(&leaky(STEPS_5)), refuted(ratio(1, 4)));
     }
 
-    /// FR-204-AC-28: a window of total weight 0 has no value, and the item
-    /// settles `unsupported`, `not-yet-implemented`, with no value (pending
-    /// QSL-3683).
-    #[trace("TC-709", "FR-204-AC-28")]
+    /// FSpec FR-407-AC-28 and FR-204-AC-28: over `[0 ms, 1 ms]` the window is
+    /// the position of `phase = 0` at stamp 0 alone, and `send` (no declared
+    /// cost, so 0) leaves it, so the weighted fraction is `0/0`: undefined, a
+    /// division by zero. Every run reads it, so the claim evaluates undefined
+    /// at a state of mass 1 and settles `refuted` (FR-411 "Undefined
+    /// evaluation"), with an undefined path of mass 1 at the fraction's value.
+    #[trace("TC-709", "FR-204-AC-28", "FSpec-FR-407-AC-28")]
     #[test]
-    fn exact_zero_weight_window_is_not_decided() {
+    fn exact_zero_weight_window_refutes_as_undefined() {
+        let world = send(
+            10,
+            "reward cost on M::Call::reply = 3;\n",
+            "mean of (fraction holds(c.phase = 1) over [0, 1 ms] weighted by cost) <= 0.25",
+        );
+        let record = settle(&world);
+        let terminal = record.terminal().expect("a refutation, not a typed stop");
+        assert_eq!(terminal.value(), &TerminalValue::Refuted);
+        let undefined = record
+            .probabilistic_counterexample
+            .as_ref()
+            .and_then(|token| token.undefined())
+            .expect("the undefined evidence");
+        assert_eq!(undefined.evaluation.site.locus, UndefinedLocus::FractionValue);
+        assert!(matches!(
+            undefined.evaluation.cause,
+            UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
+        ));
+        // One path reaches the read, and every run takes it: mass 1.
+        assert_eq!(undefined.path.paths.len(), 1);
         assert_eq!(
-            exact_settled(&send(
-                10,
-                "reward cost on M::Call::reply = 3;\n",
-                "mean of (fraction holds(c.phase = 1) over [0, 1 ms] weighted by cost) <= 0.25",
-            )),
-            ("unsupported/not-yet-implemented".to_owned(), None)
+            record
+                .probabilistic_counterexample
+                .as_ref()
+                .and_then(|token| token.mass().cloned()),
+            Some(ratio(1, 1))
         );
     }
 

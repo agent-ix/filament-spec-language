@@ -792,7 +792,10 @@ fn holds(
     let Some(reached_key) = key.as_ref().and_then(Keyed::read) else {
         return Ok(false);
     };
-    if let (Some(horizon), true) = (subject.window_horizon, post.window) {
+    // A time-window measure with no Steps watch (a fraction, an accumulation)
+    // keys its window clock in the claim member the same way.
+    let window_clock = post.window || (subject.steps.is_none() && post.claim_kind() == Some("window"));
+    if let (Some(horizon), true) = (subject.window_horizon, window_clock) {
         let Some(elapsed) = reached
             .claim
             .as_ref()

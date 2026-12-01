@@ -800,14 +800,14 @@ pub enum ProductRefusal {
         state: Box<ProbKey>,
     },
     /// A time-window fraction whose complete window weighs 0 in total, at a
-    /// reachable state: it has no value (FSpec FR-407-AC-28), and the timed
-    /// route has no undefined path yet, so the item stops `unsupported`,
-    /// `not-yet-implemented` (FSpec FR-421 "Time-window measures", pending
-    /// QSL-3683).
+    /// reachable state: it has no value (FSpec FR-407-AC-28) and the claim
+    /// reads it undefined (FSpec FR-411 "Undefined evaluation"). The build
+    /// turns this into [`ProbBuild::Undefined`] with the path to that state;
+    /// it is never a settled refusal.
     #[error("a time-window fraction weighs 0 in total")]
     ZeroWeightWindow {
-        /// The product key of the state.
-        state: Box<ProbKey>,
+        /// The path to the state whose window has no value.
+        path: Box<UndefinedPath>,
     },
     /// A tie at a race's least delay under every scheduler on the region
     /// route, whose tie decision states (FR-204 "Ties under every scheduler")
