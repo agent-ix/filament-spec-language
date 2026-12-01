@@ -190,6 +190,7 @@ pub fn compile_model_unit(
 /// Compile a model unit while retaining the complete-V1 diagnostic causes
 /// needed by command outcome projection.
 #[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-4")]
 pub fn compile_model_unit_with_causes(
     parsed: &FormsSource,
     limits: ModelNormalizationLimits,
@@ -297,6 +298,21 @@ pub fn compile_model_unit_with_causes(
                         object.name_span,
                         format!("object {} is declared more than once", object.name),
                     )]);
+                }
+                let mut member_names = std::collections::BTreeSet::new();
+                for (member_name, span) in &object.member_names {
+                    if !member_names.insert(member_name.as_str()) {
+                        return Err(vec![diagnostic(
+                            parsed,
+                            CompleteCode::AmbiguousDeclaration,
+                            CompleteCause::AmbiguousName,
+                            *span,
+                            format!(
+                                "member {member_name:?} is declared more than once on object {:?}",
+                                object.name
+                            ),
+                        )]);
+                    }
                 }
                 references.extend(object.relationship_targets.iter().cloned());
                 push_model_type(
@@ -1501,6 +1517,7 @@ struct ObjectRead {
     additional_types: Vec<Value>,
     /// Existing FCD constrained-field aliases and their authored type spans.
     inline_integers: Vec<(String, Span)>,
+    member_names: Vec<(String, Span)>,
     relationship_targets: Vec<(String, Span)>,
     links: ObjectLinks,
 }
@@ -1540,6 +1557,7 @@ struct MemberTarget {
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-4")]
 fn read_object(
     tokens: &[Token],
     mut index: usize,
@@ -1599,13 +1617,16 @@ fn read_object(
     let mut relationship_targets = Vec::new();
     let mut field_links = Vec::new();
     let mut operation_links = Vec::new();
+    let mut member_names = Vec::new();
     while tokens.get(index)?.text != "}" {
         let member_start = tokens.get(index)?.span.start;
         match tokens.get(index)?.text.as_str() {
             "relationship" => {
                 let start = index;
                 index += 1;
+                let relationship_name_span = tokens.get(index)?.span;
                 let relationship_name = tokens.get(index)?.text.clone();
+                member_names.push((relationship_name.clone(), relationship_name_span));
                 index += 1;
                 if tokens.get(index)?.text != ":" {
                     return None;
@@ -1656,11 +1677,14 @@ fn read_object(
                 }));
             }
             "operation" if tokens.get(index + 1).is_some_and(|next| next.text != ":") => {
-                let (operation, links, operation_clauses, next) =
+                let operation_name = tokens.get(index + 1)?;
+                member_names.push((operation_name.text.clone(), operation_name.span));
+                let (operation, links, operation_clauses, clause_member_names, next) =
                     read_operation(tokens, index, &name, package, parsed)?;
                 operation_links.push(links);
                 operations.push(operation);
                 clauses.extend(operation_clauses);
+                member_names.extend(clause_member_names);
                 index = next;
             }
             "occurs" => {
@@ -1670,13 +1694,17 @@ fn read_object(
                 index = skip_statement(tokens, index)?;
             }
             "invariant" => {
+                let clause_name = tokens.get(index + 1)?;
+                member_names.push((clause_name.text.clone(), clause_name.span));
                 let (clause, next) =
                     read_clause_declaration(tokens, index, &name, package, parsed, true)?;
                 clauses.push(clause);
                 index = next;
             }
             _ => {
+                let field_name_span = tokens.get(index)?.span;
                 let field_name = tokens.get(index)?.text.clone();
+                member_names.push((field_name.clone(), field_name_span));
                 index += 1;
                 if tokens.get(index)?.text != ":" {
                     return None;
@@ -1873,6 +1901,7 @@ fn read_object(
             wire,
             additional_types,
             inline_integers,
+            member_names,
             relationship_targets,
         },
         index,
@@ -2993,13 +3022,14 @@ fn read_multiplicity(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-4")]
 fn read_operation(
     tokens: &[Token],
     mut index: usize,
     owner: &str,
     package: &str,
     parsed: &FormsSource,
-) -> Option<(Value, OperationLink, Vec<Value>, usize)> {
+) -> Option<(Value, OperationLink, Vec<Value>, Vec<(String, Span)>, usize)> {
     let start = tokens.get(index)?.span.start;
     index += 1;
     let name = tokens.get(index)?.text.clone();
@@ -3105,6 +3135,7 @@ fn read_operation(
     let mut preconditions = Vec::new();
     let mut postconditions = Vec::new();
     let mut clauses = Vec::new();
+    let mut clause_member_names = Vec::new();
     if tokens.get(index)?.text == ";" {
         index += 1;
     } else {
@@ -3117,6 +3148,8 @@ fn read_operation(
             if member != "pre" && member != "post" {
                 return None;
             }
+            let clause_name = tokens.get(index + 1)?;
+            clause_member_names.push((clause_name.text.clone(), clause_name.span));
             let (clause, next) =
                 read_clause_declaration(tokens, index, owner, package, parsed, true)?;
             let clause_id = clause["clauseId"].as_str()?.to_owned();
@@ -3148,6 +3181,7 @@ fn read_operation(
             receiver_fields,
         },
         clauses,
+        clause_member_names,
         index,
     ))
 }
