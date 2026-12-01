@@ -177,11 +177,14 @@ enumerate that domain through the same value checker as the source route.
 It SHALL NOT reject the selected domain merely because it is a union.
 Unsupported payload domains retain the shared target's typed shape refusal.
 
-For a selected model tuple used as a union payload, the package world SHALL
+When a selected model tuple is used as a union payload, the package world SHALL
 retain the shared selected-type projection's witnessed tuple key and exact
-positional types under the invocation's native join allowance. Tuple values
-SHALL use that joined key; neither the world nor expression projection SHALL
-derive a replacement identity from the tuple's shape or name.
+positional types under the invocation's native join allowance.
+
+The package evaluator SHALL use that joined key for tuple values.
+
+The package world and expression projection SHALL NOT derive a replacement
+tuple identity from its shape or name.
 
 Source enum evaluation SHALL retain its declaration and member identities,
 authored ordered ranks and the source enum-member expression's runtime
