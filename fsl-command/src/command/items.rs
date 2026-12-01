@@ -5,6 +5,7 @@ use super::{
     output::NativeResult, prepare_run_bytes, RequestOverrides, Result, RunCause, RunError,
     RunLimits, RunResult,
 };
+use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
@@ -974,27 +975,72 @@ fn value_invariant_items(
     }
 }
 
-#[ix_trace_rs::string_edge]
-fn contains_each(value: &Value) -> bool {
-    match value {
-        Value::Object(object) => object
-            .iter()
-            .any(|(key, child)| key == "each" || contains_each(child)),
-        Value::Array(values) => values.iter().any(contains_each),
-        _ => false,
+/// Every member, at any depth, of the JSON `value` keyed `each`.
+struct EachMembers<'a> {
+    /// How many were found.
+    count: usize,
+    /// Whether to stop at the first.
+    first: bool,
+    values: std::marker::PhantomData<&'a Value>,
+}
+
+impl<'a> filament_walk::Walk for EachMembers<'a> {
+    type Node = &'a Value;
+    type Frame = ();
+    /// The first `each` member, when only the first is wanted.
+    type Stop = ();
+
+    #[ix_trace_rs::string_edge]
+    fn enter(
+        &mut self,
+        value: &'a Value,
+        children: &mut filament_walk::Children<'_, &'a Value>,
+    ) -> std::ops::ControlFlow<()> {
+        match value {
+            Value::Object(object) => {
+                for (key, child) in object {
+                    if key == "each" {
+                        self.count += 1;
+                        if self.first {
+                            return std::ops::ControlFlow::Break(());
+                        }
+                    }
+                    children.push(child);
+                }
+            }
+            Value::Array(values) => children.extend(values),
+            _ => {}
+        }
+        std::ops::ControlFlow::Continue(())
+    }
+
+    fn exit(&mut self, (): ()) -> std::ops::ControlFlow<()> {
+        std::ops::ControlFlow::Continue(())
     }
 }
 
-#[ix_trace_rs::string_edge]
+#[implements("FR-356-AC-10")]
+fn contains_each(value: &Value) -> bool {
+    filament_walk::walk(
+        &mut EachMembers {
+            count: 0,
+            first: true,
+            values: std::marker::PhantomData,
+        },
+        value,
+    )
+    .is_break()
+}
+
+#[implements("FR-356-AC-10")]
 fn each_count(value: &Value) -> usize {
-    match value {
-        Value::Object(object) => object
-            .iter()
-            .map(|(key, child)| usize::from(key == "each") + each_count(child))
-            .sum(),
-        Value::Array(values) => values.iter().map(each_count).sum(),
-        _ => 0,
-    }
+    let mut members = EachMembers {
+        count: 0,
+        first: false,
+        values: std::marker::PhantomData,
+    };
+    let _ = filament_walk::walk(&mut members, value);
+    members.count
 }
 
 fn find_selector(value: &Value) -> Option<&str> {
@@ -1448,5 +1494,33 @@ mod tests {
             sources: crate::Sources::default(),
         };
         assert!(!is_internal_item_failure(&refusal));
+    }
+
+    /// FR-356-AC-10: a 100,000-deep JSON value with one `each` member
+    /// innermost is walked on a 512 KiB stack, then drained iteratively.
+    #[trace("TC-3246", "FR-356-AC-10")]
+    #[test]
+    fn a_100000_deep_request_counts_its_one_each_on_a_small_stack() {
+        let found = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut value = json!({"each": {"population": "p"}});
+                for _ in 0..100_000 {
+                    value = serde_json::Value::Array(vec![value]);
+                }
+                let found = (each_count(&value), contains_each(&value));
+                fsl_foundation::walk::drop_children(&mut value, |value, pending| match value {
+                    serde_json::Value::Array(items) => pending.append(items),
+                    serde_json::Value::Object(members) => {
+                        pending.extend(std::mem::take(members).into_iter().map(|(_, v)| v));
+                    }
+                    _ => {}
+                });
+                found
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(found, (1, true));
     }
 }

@@ -29,6 +29,7 @@
 //! `#[cfg(test)]` spelled inside `cfg_attr` or `any(...)` is not recognized,
 //! so such code is scanned, which errs toward reporting it.
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
@@ -498,26 +499,54 @@ fn path_attribute(attrs: &[syn::Attribute]) -> Option<String> {
 /// Every file (and directory prefix) a `#[cfg(test)] mod x;` in `items`
 /// declares, resolved from `file`'s location; `dir` is the directory the
 /// current module's children live in.
+#[implements("FR-356-AC-10")]
 fn test_modules(file: &Path, dir: &Path, items: &[syn::Item], out: &mut BTreeSet<PathBuf>) {
-    for item in items {
-        let syn::Item::Mod(module) = item else {
-            continue;
-        };
-        let name = module.ident.to_string();
-        match (&module.content, has_cfg_test(&module.attrs)) {
-            (None, true) => {
-                if let Some(path) = path_attribute(&module.attrs) {
-                    let parent = file.parent().unwrap_or_else(|| Path::new(""));
-                    out.insert(normalize(&parent.join(path)));
-                } else {
-                    out.insert(dir.join(format!("{name}.rs")));
-                    out.insert(dir.join(&name));
+    /// The children directories of the open inline modules, innermost last.
+    struct TestModules<'p, 'o> {
+        file: &'p Path,
+        dirs: Vec<PathBuf>,
+        out: &'o mut BTreeSet<PathBuf>,
+    }
+    impl<'a> arch_lint::walk::ModuleItems<'a> for TestModules<'_, '_> {
+        fn item(&mut self, _: &'a syn::Item) {}
+
+        fn module(&mut self, module: &'a syn::ItemMod) -> bool {
+            let name = module.ident.to_string();
+            let Some(dir) = self.dirs.last() else {
+                return false;
+            };
+            match (&module.content, has_cfg_test(&module.attrs)) {
+                (None, true) => {
+                    if let Some(path) = path_attribute(&module.attrs) {
+                        let parent = self.file.parent().unwrap_or_else(|| Path::new(""));
+                        self.out.insert(normalize(&parent.join(path)));
+                    } else {
+                        self.out.insert(dir.join(format!("{name}.rs")));
+                        self.out.insert(dir.join(&name));
+                    }
+                    false
                 }
+                (Some(_), false) => {
+                    let child = dir.join(&name);
+                    self.dirs.push(child);
+                    true
+                }
+                _ => false,
             }
-            (Some((_, inner)), false) => test_modules(file, &dir.join(&name), inner, out),
-            _ => {}
+        }
+
+        fn exit_module(&mut self, _: &'a syn::ItemMod) {
+            self.dirs.pop();
         }
     }
+    arch_lint::walk::module_items(
+        items,
+        &mut TestModules {
+            file,
+            dirs: vec![dir.to_path_buf()],
+            out,
+        },
+    );
 }
 
 /// Parse every `.rs` file under each of `dirs` (relative to

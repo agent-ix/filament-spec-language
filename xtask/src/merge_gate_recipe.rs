@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::ops::ControlFlow;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -2436,41 +2437,82 @@ fn include_argument(arguments: &[proc_macro2::TokenTree]) -> Option<Include> {
 }
 
 /// Collects the includes and named files of `stream`, at any macro depth.
-#[ix_trace_rs::string_edge]
+#[implements("FR-356-AC-10")]
 fn collect_references(stream: proc_macro2::TokenStream, references: &mut References) {
-    let tokens = stream.into_iter().collect::<Vec<_>>();
-    for (index, token) in tokens.iter().enumerate() {
-        if let Some(value) = string_literal(token) {
-            references.names.extend(
-                value
-                    .split(['/', '\\'])
-                    .filter(|part| part.contains('.') && !matches!(*part, "." | ".."))
-                    .map(str::to_owned),
-            );
-            let relative = value
-                .trim_start_matches("./")
-                .trim_start_matches('/')
-                .trim_end_matches('/');
-            if relative.contains('/')
-                && !relative.contains(char::is_whitespace)
-                && !relative
-                    .split('/')
-                    .any(|part| matches!(part, "" | "." | ".."))
-            {
-                references.directories.insert(relative.to_owned());
-            }
-        }
-        if let proc_macro2::TokenTree::Group(group) = token {
-            collect_references(group.stream(), references);
-        }
+    let ControlFlow::Continue(()) =
+        arch_lint::walk::token_levels(stream, (), &mut ReferenceLevels(references));
+}
+
+/// [`collect_references`] one token level at a time: each token's string
+/// step, then a group's own references, then the include checks at it.
+struct ReferenceLevels<'r>(&'r mut References);
+
+impl ReferenceLevels<'_> {
+    /// The includes a macro call starting at `index` names.
+    fn includes(&mut self, tokens: &[proc_macro2::TokenTree], index: usize) {
         for name in ["include", "include_str", "include_bytes"] {
             if let Some(group) = macro_call(&tokens[index..], name) {
                 let arguments = group.stream().into_iter().collect::<Vec<_>>();
                 if let Some(include) = include_argument(&arguments) {
-                    references.includes.push(include);
+                    self.0.includes.push(include);
                 }
             }
         }
+    }
+}
+
+impl arch_lint::walk::TokenLevels for ReferenceLevels<'_> {
+    type Mode = ();
+    type Stop = std::convert::Infallible;
+
+    #[ix_trace_rs::string_edge]
+    fn visit(
+        &mut self,
+        tokens: &[proc_macro2::TokenTree],
+        from: usize,
+        (): &(),
+    ) -> ControlFlow<Self::Stop, arch_lint::walk::Next<()>> {
+        for (index, token) in tokens.iter().enumerate().skip(from) {
+            if let Some(value) = string_literal(token) {
+                self.0.names.extend(
+                    value
+                        .split(['/', '\\'])
+                        .filter(|part| part.contains('.') && !matches!(*part, "." | ".."))
+                        .map(str::to_owned),
+                );
+                let relative = value
+                    .trim_start_matches("./")
+                    .trim_start_matches('/')
+                    .trim_end_matches('/');
+                if relative.contains('/')
+                    && !relative.contains(char::is_whitespace)
+                    && !relative
+                        .split('/')
+                        .any(|part| matches!(part, "" | "." | ".."))
+                {
+                    self.0.directories.insert(relative.to_owned());
+                }
+            }
+            if let proc_macro2::TokenTree::Group(_) = token {
+                return ControlFlow::Continue(arch_lint::walk::Next::Descend {
+                    index,
+                    mode: (),
+                    resume: index + 1,
+                });
+            }
+            self.includes(tokens, index);
+        }
+        ControlFlow::Continue(arch_lint::walk::Next::Done)
+    }
+
+    fn after(
+        &mut self,
+        tokens: &[proc_macro2::TokenTree],
+        index: usize,
+        (): &(),
+    ) -> ControlFlow<Self::Stop> {
+        self.includes(tokens, index);
+        ControlFlow::Continue(())
     }
 }
 
@@ -2556,7 +2598,7 @@ fn root_walk(workspace_root: &Path, root: &str) -> Result<Arc<RootWalk>> {
     let (syntax, references) = parse_integration_file(&path)?;
     let directory = path.parent().unwrap_or(workspace_root);
     let mut walk = ModuleWalk::default();
-    let tests = walk.items(&syntax.items, directory, directory)?;
+    let tests = walk.items(syntax.items, directory, directory)?;
     let root_walk = Arc::new(RootWalk {
         files: walk.files.into(),
         tests,
@@ -2659,45 +2701,68 @@ fn target_roots(metadata: &driver::Metadata) -> Result<Vec<TargetRoot>> {
 struct ModuleWalk {
     modules: Vec<String>,
     files: Vec<ModuleFile>,
+    /// The module files open on the walk's current path, so that a
+    /// `#[path]` cycle is refused instead of walked forever.
+    open: BTreeSet<PathBuf>,
+}
+
+/// One open module of a [`ModuleWalk`].
+struct WalkModule {
+    /// The directory a `#[path]` in the module is relative to.
+    path_base: PathBuf,
+    /// The directory a module file without one lives in.
+    child_base: PathBuf,
+    /// The module's tests so far, its child modules' included.
+    tests: Vec<String>,
+    /// The module's own file and what it references, for an out-of-line
+    /// module.
+    file: Option<(PathBuf, References)>,
+    /// The file the module is written in: its own file, or for an inline
+    /// module its parent's; `None` in the root file.
+    source: Option<PathBuf>,
 }
 
 impl ModuleWalk {
     /// Returns the tests of `items`. A `#[path]` among them is relative to
     /// `path_base`, and a module without one is a file under `child_base`.
+    #[implements("FR-356-AC-10")]
     fn items(
         &mut self,
-        items: &[syn::Item],
+        items: Vec<syn::Item>,
         path_base: &Path,
         child_base: &Path,
     ) -> Result<Vec<String>> {
+        let root = WalkModule {
+            path_base: path_base.to_path_buf(),
+            child_base: child_base.to_path_buf(),
+            tests: Vec::new(),
+            file: None,
+            source: None,
+        };
         let mut tests = Vec::new();
-        for item in items {
-            let syn::Item::Mod(module) = item else {
-                collect_test_names(std::slice::from_ref(item), &mut self.modules, &mut tests);
-                continue;
-            };
-            let name = module.ident.to_string();
-            self.modules.push(name.clone());
-            if let Some((_, nested)) = &module.content {
-                let directory = child_base.join(&name);
-                tests.extend(self.items(nested, &directory, &directory)?);
-            } else {
-                tests.extend(self.file(module, &name, path_base, child_base)?);
-            }
-            self.modules.pop();
+        let mut visitor = ModuleWalkVisitor {
+            walk: self,
+            tests: &mut tests,
+        };
+        match arch_lint::walk::walk_modules(root, items, &mut visitor) {
+            ControlFlow::Continue(()) => Ok(tests),
+            ControlFlow::Break(error) => Err(error),
         }
-        Ok(tests)
     }
 
-    /// Reads the file of the out-of-line `module`, records it and its child
-    /// files, and returns its tests.
+    /// Reads the file of the out-of-line `module`, declared in `declaring`
+    /// (`None` for the root file), and returns it as an open module with its
+    /// items. A file already open on the walk's path is refused: the
+    /// declaration closes a `#[path]` cycle.
+    #[implements("FR-356-AC-10")]
     fn file(
         &mut self,
         module: &syn::ItemMod,
         name: &str,
+        declaring: Option<&Path>,
         path_base: &Path,
         child_base: &Path,
-    ) -> Result<Vec<String>> {
+    ) -> Result<(WalkModule, Vec<syn::Item>)> {
         let explicit = module.attrs.iter().find_map(path_attribute);
         // A `#[path]` file and a `mod.rs` own their directory; any other
         // module file keeps its children in a directory named after it.
@@ -2713,6 +2778,17 @@ impl ModuleWalk {
             }
         };
         let file = normalize_components(&file);
+        if self.open.contains(&file) {
+            let declaring = declaring.map_or_else(
+                || "the root file".to_owned(),
+                |declaring| declaring.display().to_string(),
+            );
+            return Err(Error::MergeGateRecipe(format!(
+                "{declaring} declares module `{name}` as {}, which is already open on \
+                 its module path: a `#[path]` cycle",
+                file.display()
+            )));
+        }
         let (syntax, references) = parse_integration_file(&file)?;
         let directory = file.parent().map(Path::to_path_buf).unwrap_or_default();
         let children = if owns_directory {
@@ -2720,14 +2796,90 @@ impl ModuleWalk {
         } else {
             directory.join(name)
         };
-        let tests = self.items(&syntax.items, &directory, &children)?;
-        self.files.push(ModuleFile {
-            path: file,
-            name: self.modules.join("::"),
-            tests: tests.clone(),
-            references,
-        });
-        Ok(tests)
+        self.open.insert(file.clone());
+        Ok((
+            WalkModule {
+                path_base: directory,
+                child_base: children,
+                tests: Vec::new(),
+                source: Some(file.clone()),
+                file: Some((file, references)),
+            },
+            syntax.items,
+        ))
+    }
+}
+
+/// [`ModuleWalk::items`]'s visitor: `tests` receives the root's tests.
+struct ModuleWalkVisitor<'w, 't> {
+    walk: &'w mut ModuleWalk,
+    tests: &'t mut Vec<String>,
+}
+
+impl arch_lint::walk::ModuleVisitor for ModuleWalkVisitor<'_, '_> {
+    type Ctx = WalkModule;
+    type Stop = Error;
+
+    fn module(
+        &mut self,
+        module: &syn::ItemMod,
+        inline: bool,
+        parent: &mut WalkModule,
+    ) -> ControlFlow<Error, arch_lint::walk::Entry<WalkModule>> {
+        let name = module.ident.to_string();
+        self.walk.modules.push(name.clone());
+        if inline {
+            let directory = parent.child_base.join(&name);
+            return ControlFlow::Continue(arch_lint::walk::Entry::Inline(WalkModule {
+                path_base: directory.clone(),
+                child_base: directory,
+                tests: Vec::new(),
+                file: None,
+                source: parent.source.clone(),
+            }));
+        }
+        match self.walk.file(
+            module,
+            &name,
+            parent.source.as_deref(),
+            &parent.path_base,
+            &parent.child_base,
+        ) {
+            Ok((child, items)) => ControlFlow::Continue(arch_lint::walk::Entry::File(child, items)),
+            Err(error) => ControlFlow::Break(error),
+        }
+    }
+
+    fn item(&mut self, item: syn::Item, module: &mut WalkModule) -> ControlFlow<Error> {
+        collect_test_names(
+            std::slice::from_ref(&item),
+            &mut self.walk.modules,
+            &mut module.tests,
+        );
+        ControlFlow::Continue(())
+    }
+
+    fn exit_module(
+        &mut self,
+        module: WalkModule,
+        parent: Option<&mut WalkModule>,
+    ) -> ControlFlow<Error> {
+        let Some(parent) = parent else {
+            *self.tests = module.tests;
+            return ControlFlow::Continue(());
+        };
+        if let Some((path, references)) = module.file {
+            self.walk.open.remove(&path);
+            self.walk.files.push(ModuleFile {
+                path,
+                name: self.walk.modules.join("::"),
+                tests: module.tests.clone(),
+                references,
+            });
+        }
+        self.walk.modules.pop();
+        parent.tests.extend(module.tests);
+        ControlFlow::Continue(())
     }
 }
 
@@ -3789,33 +3941,45 @@ fn module_name_filter(relative: &str, path: &str) -> Result<String> {
     Ok(format!("{}::", modules.join("::")))
 }
 
-#[ix_trace_rs::string_edge]
+/// Append the path below `modules` of every `#[test]` function in `items`
+/// and their inline modules to `names`.
+#[implements("FR-356-AC-10")]
 fn collect_test_names(items: &[syn::Item], modules: &mut Vec<String>, names: &mut Vec<String>) {
-    for item in items {
-        match item {
-            syn::Item::Fn(function)
+    struct Tests<'m, 'n> {
+        modules: &'m mut Vec<String>,
+        names: &'n mut Vec<String>,
+    }
+    impl<'a> arch_lint::walk::ModuleItems<'a> for Tests<'_, '_> {
+        #[ix_trace_rs::string_edge]
+        fn item(&mut self, item: &'a syn::Item) {
+            if let syn::Item::Fn(function) = item {
                 if function.attrs.iter().any(|attribute| {
                     attribute
                         .path()
                         .segments
                         .last()
                         .is_some_and(|segment| segment.ident == "test")
-                }) =>
-            {
-                let mut path = modules.clone();
-                path.push(function.sig.ident.to_string());
-                names.push(path.join("::"));
-            }
-            syn::Item::Mod(module) => {
-                if let Some((_, nested)) = &module.content {
-                    modules.push(module.ident.to_string());
-                    collect_test_names(nested, modules, names);
-                    modules.pop();
+                }) {
+                    let mut path = self.modules.clone();
+                    path.push(function.sig.ident.to_string());
+                    self.names.push(path.join("::"));
                 }
             }
-            _ => {}
+        }
+
+        fn module(&mut self, module: &'a syn::ItemMod) -> bool {
+            if module.content.is_none() {
+                return false;
+            }
+            self.modules.push(module.ident.to_string());
+            true
+        }
+
+        fn exit_module(&mut self, _: &'a syn::ItemMod) {
+            self.modules.pop();
         }
     }
+    arch_lint::walk::module_items(items, &mut Tests { modules, names });
 }
 
 #[implements("NFR-142-AC-9")]
@@ -6692,6 +6856,141 @@ mod tests {
                 .and_then(toml::Value::as_str)
                 == Some("run --locked -p xtask --"),
             "a fresh checkout must expose `cargo xtask`"
+        );
+    }
+
+    /// FR-356-AC-10: an `include!` inside 100,000 nested groups, lexed by
+    /// proc-macro2, is found on a 512 KiB stack.
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn an_include_under_100000_groups_is_found_on_a_small_stack() {
+        let includes = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let source = format!(
+                    "{}include!(\"x.rs\"){}",
+                    "(".repeat(100_000),
+                    ")".repeat(100_000)
+                );
+                let stream: proc_macro2::TokenStream = source.parse().expect("the groups lex");
+                let mut references = References::default();
+                collect_references(stream, &mut references);
+                references
+                    .includes
+                    .into_iter()
+                    .map(|include| include.path)
+                    .collect::<Vec<_>>()
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(includes, ["x.rs"]);
+    }
+
+    /// FR-356-AC-10: 2,000 nested inline modules whose innermost declares a
+    /// `#[path]` file that starts a chain of `mod a;` files, 2,000 files in
+    /// all, are walked on a 512 KiB stack: every file is recorded, children
+    /// before parents. With the chain's last file missing, the walk fails
+    /// at the file its last module declares.
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn a_2000_file_module_chain_walks_on_a_small_stack() {
+        const FILES: usize = 2_000;
+        let temp = tempfile::tempdir().expect("a temporary directory");
+        let base = temp.path().to_path_buf();
+        fs::write(base.join("root.rs"), "mod a;\n").expect("write the root file");
+        let mut directory = base.clone();
+        for index in 1..FILES {
+            let body = if index + 1 < FILES {
+                "mod a;\n"
+            } else {
+                "#[test]\nfn innermost() {}\n"
+            };
+            fs::write(directory.join("a.rs"), body).expect("write a chain file");
+            directory.push("a");
+            fs::create_dir_all(&directory).expect("create a chain directory");
+        }
+        let walk_from = move |base: PathBuf| {
+            std::thread::Builder::new()
+                .stack_size(512 * 1024)
+                .spawn(move || {
+                    let root: syn::ItemMod = syn::parse_str(&format!(
+                        "#[path = {:?}] mod a;",
+                        base.join("root.rs").display().to_string()
+                    ))
+                    .expect("the root declaration parses");
+                    let mut items = vec![syn::Item::Mod(root)];
+                    for _ in 0..FILES {
+                        let mut module: syn::ItemMod = syn::parse_quote!(
+                            mod m {}
+                        );
+                        module.content = Some((syn::token::Brace::default(), items));
+                        items = vec![syn::Item::Mod(module)];
+                    }
+                    let mut walk = ModuleWalk::default();
+                    walk.items(items, &base, &base)
+                        .map(|tests| {
+                            let depths: Vec<usize> = walk
+                                .files
+                                .iter()
+                                .map(|file| file.path.components().count())
+                                .collect();
+                            let chain = &depths[..depths.len().saturating_sub(1)];
+                            (
+                                walk.files.len(),
+                                chain.windows(2).all(|pair| pair[0] > pair[1]),
+                                walk.files
+                                    .last()
+                                    .is_some_and(|file| file.path.ends_with("root.rs")),
+                                tests.len(),
+                            )
+                        })
+                        .map_err(|error| error.to_string())
+                })
+                .expect("spawn the small-stack thread")
+                .join()
+                .expect("the small-stack thread finishes")
+        };
+        assert_eq!(walk_from(base.clone()), Ok((FILES, true, true, 1)));
+        let last = directory
+            .parent()
+            .expect("the last file's directory")
+            .join("a.rs");
+        fs::write(&last, "mod a;\n").expect("declare a missing module");
+        let error = walk_from(base).expect_err("the missing file fails the walk");
+        assert!(
+            error.starts_with("merge-gate-recipe: cannot read integration test file ")
+                && error.contains(&directory.join("a").join("mod.rs").display().to_string()),
+            "{error}"
+        );
+    }
+
+    /// A `#[path]` cycle across two files is refused, naming the file whose
+    /// declaration closes it, instead of being walked without end.
+    #[test]
+    #[trace("TC-3247", "FR-356-AC-10")]
+    fn a_two_file_path_cycle_is_refused_at_the_declaration_that_closes_it() {
+        let temp = tempfile::tempdir().expect("a temporary directory");
+        let base = temp.path().to_path_buf();
+        fs::write(base.join("a.rs"), "#[path = \"b.rs\"]\nmod b;\n").expect("write a.rs");
+        fs::write(base.join("b.rs"), "#[path = \"a.rs\"]\nmod a;\n").expect("write b.rs");
+        let root: syn::ItemMod = syn::parse_str(&format!(
+            "#[path = {:?}] mod a;",
+            base.join("a.rs").display().to_string()
+        ))
+        .expect("the root declaration parses");
+        let error = ModuleWalk::default()
+            .items(vec![syn::Item::Mod(root)], &base, &base)
+            .expect_err("the cycle is refused")
+            .to_string();
+        assert_eq!(
+            error,
+            format!(
+                "merge-gate-recipe: {} declares module `a` as {}, which is already open on \
+                 its module path: a `#[path]` cycle",
+                base.join("b.rs").display(),
+                base.join("a.rs").display()
+            )
         );
     }
 }
