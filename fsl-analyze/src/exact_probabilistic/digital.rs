@@ -92,7 +92,10 @@ pub(super) fn build<'s, 'a>(
         // (FR-202-AC-24, FR-196-AC-13).
         return match builder.run_symbolic().map(|(built, _)| built) {
             Err(shape @ ProductRefusal::TimedFormShape { .. }) => {
-                lattice_undefined(system, claim, limits, cancel, decided).ok_or(shape)
+                match lattice_undefined(system, claim, limits, cancel, decided)? {
+                    Some(undefined) => Ok(undefined),
+                    None => Err(shape),
+                }
             }
             other => other,
         };
@@ -115,20 +118,28 @@ pub(super) fn build<'s, 'a>(
 }
 
 /// The undefined read the lattice walk of an elapsed claim reaches, if any.
+/// The probe keeps the symbolic walk's work charge and working-bytes cap, and a
+/// stop it hits (cancellation or a limit) is the build's stop, not a miss.
 fn lattice_undefined(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     decided: Option<bool>,
-) -> Option<ProbBuild> {
-    let timed = TimedSystem::new(system, claim.subject.alias.as_str()).ok()?;
-    let mut builder = configured(system, timed, claim, limits, cancel, decided).ok()?;
+) -> Result<Option<ProbBuild>, ProductRefusal> {
+    let Ok(timed) = TimedSystem::for_subject(system, &claim.subject) else {
+        return Ok(None);
+    };
+    let Ok(mut builder) = configured(system, timed, claim, limits, cancel, decided) else {
+        return Ok(None);
+    };
     builder.symbolic_elapsed = false;
     builder.lattice_elapsed = false;
+    builder.lattice_probe = true;
     match builder.run() {
-        Ok(undefined @ ProbBuild::Undefined(_)) => Some(undefined),
-        _ => None,
+        Ok(undefined @ ProbBuild::Undefined(_)) => Ok(Some(undefined)),
+        Err(stop @ ProductRefusal::Stopped(_)) => Err(stop),
+        _ => Ok(None),
     }
 }
 
@@ -250,6 +261,7 @@ fn configured<'s, 'a, 'c>(
         observed_goals: Vec::new(),
         symbolic_elapsed,
         lattice_elapsed,
+        lattice_probe: false,
         source_mode: false,
         source_graph: None,
         working_bytes: Rc::new(Cell::new(0)),
@@ -1591,6 +1603,9 @@ struct Builder<'r, 'a, 'c> {
     observed_goals: Vec<usize>,
     symbolic_elapsed: bool,
     lattice_elapsed: bool,
+    /// The lattice walk probing for an undefined read after the symbolic walk
+    /// refused: it keeps the symbolic walk's work charge and byte cap.
+    lattice_probe: bool,
     source_mode: bool,
     source_graph: Option<Rc<elapsed_region::SourceGraph>>,
     working_bytes: Rc<Cell<u64>>,
@@ -1636,7 +1651,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 return Err(ProductRefusal::Stopped(ProductStop::Cancelled(cause)).into());
             }
         }
-        if self.symbolic_elapsed {
+        if self.symbolic_elapsed || self.lattice_probe {
             self.system
                 .fresh_meter()
                 .charge(
@@ -1661,7 +1676,7 @@ impl<'c> Builder<'_, '_, 'c> {
 
     #[implements("FR-877-AC-10")]
     fn check_working_bytes(&self, extra: u64) -> Step<()> {
-        if self.symbolic_elapsed
+        if (self.symbolic_elapsed || self.lattice_probe)
             && self
                 .working_bytes
                 .get()
@@ -2739,7 +2754,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 self.max_states,
             ));
         }
-        if self.symbolic_elapsed {
+        if self.symbolic_elapsed || self.lattice_probe {
             let bytes = u64::try_from(key.model.len())
                 .unwrap_or(u64::MAX)
                 .saturating_add(key.certificate_state.as_ref().map_or(0, |key| {
@@ -3052,7 +3067,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     self.max_transitions,
                 ));
             }
-            if self.symbolic_elapsed {
+            if self.symbolic_elapsed || self.lattice_probe {
                 let reserved = self.edge_working_bytes();
                 self.check_working_bytes(reserved)?;
                 self.working_bytes

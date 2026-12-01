@@ -56,9 +56,10 @@ pub(crate) fn build<'s, 'a>(
 ) -> Result<(ProbBuild, Option<Analysis>), ProductRefusal> {
     match configured(system, timed, claim, limits, cancel, Some(region))?.run_symbolic() {
         Err(shape @ ProductRefusal::TimedFormShape { .. }) => {
-            lattice_undefined(system, claim, limits, cancel, Some(region))
-                .map(|built| (built, None))
-                .ok_or(shape)
+            match lattice_undefined(system, claim, limits, cancel, Some(region))? {
+                Some(undefined) => Ok((undefined, None)),
+                None => Err(shape),
+            }
         }
         other => other,
     }
@@ -342,6 +343,7 @@ impl SourceGraph {
             observed_goals: Vec::new(),
             symbolic_elapsed: true,
             lattice_elapsed: builder.lattice_elapsed,
+            lattice_probe: false,
             source_mode: true,
             source_graph: None,
             working_bytes: builder.working_bytes.clone(),
