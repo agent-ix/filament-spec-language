@@ -368,6 +368,17 @@ fn package_protocol_forms_declaration_ordinals_include_templates_branches_and_ca
         actual, expected,
         "every admitted control retains its source declaration ordinal"
     );
+    for control in &form.controls {
+        let source = fixture
+            .protocol
+            .controls
+            .control(control.id)
+            .expect("the admitted ordinal names its source control");
+        assert_eq!(
+            control.path, source.path,
+            "static paths include every branch and case label"
+        );
+    }
     assert_eq!(
         form.controls
             .iter()

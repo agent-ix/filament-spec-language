@@ -767,6 +767,7 @@ pub fn protocol_execution_view<'p>(
         .cloned()
         .ok_or_else(|| missing(view.clause, "declaration.qualified_name"))?;
     let ordinals = declaration_ordinals(package, &view, &nodes)?;
+    let paths = control_site_paths(package, &name, view.clause)?;
     let mut controls = Vec::with_capacity(view.controls.len());
     for (index, id) in view.controls.iter().enumerate() {
         let node = nodes
@@ -777,7 +778,7 @@ pub fn protocol_execution_view<'p>(
             id: ordinals.get(*id).copied().unwrap_or(ProtocolNodeId(index)),
             node,
             operation: control_operation(node)?,
-            path: control_path(node, &protocol_path),
+            path: paths.get(*id).cloned().ok_or_else(|| missing(id, "run"))?,
             memory: control_memory(node)?,
             body: control_body(node)?,
         });
@@ -855,25 +856,6 @@ fn declaration_ordinals(
         .collect())
 }
 
-#[ix_trace_rs::string_edge]
-fn control_path(node: &CheckedSemanticNodeV2, protocol_path: &[String]) -> Vec<String> {
-    let Some(declaration) = node.declaration.as_ref() else {
-        return Vec::new();
-    };
-    let mut path: Vec<String> = declaration
-        .qualified_name
-        .iter()
-        .map(ToString::to_string)
-        .collect();
-    if path.starts_with(protocol_path) {
-        path.drain(..protocol_path.len());
-    }
-    if path.first().is_some_and(|part| part == "run") {
-        path.remove(0);
-    }
-    path
-}
-
 /// The control's slot-site path, including the labelled holders omitted
 /// from canonical declaration paths. The admitted run tree must give the
 /// control exactly one ancestry; no location row or source text supplies it.
@@ -887,6 +869,18 @@ pub(crate) fn control_site_path(
     protocol: &str,
     control: &CheckedNodeId,
 ) -> Result<Vec<String>, ViewRefusal> {
+    control_site_paths(package, protocol, control)?
+        .remove(control)
+        .ok_or_else(|| missing(control, "run"))
+}
+
+/// Every static control path, derived once from the admitted run topology.
+#[ix_trace_rs::string_edge]
+fn control_site_paths(
+    package: &CheckedPackageV2,
+    protocol: &str,
+    locus: &CheckedNodeId,
+) -> Result<BTreeMap<CheckedNodeId, Vec<String>>, ViewRefusal> {
     let index = Index::new(package);
     let mut clauses = index.nodes.values().copied().filter(|node| {
         has_form(node, WireTag::Protocol, WireForm::ProtocolClause)
@@ -895,13 +889,13 @@ pub(crate) fn control_site_path(
                     && declaration.qualified_name[0].as_ref() == protocol
             })
     });
-    let clause = clauses.next().ok_or_else(|| missing(control, "protocol"))?;
+    let clause = clauses.next().ok_or_else(|| missing(locus, "protocol"))?;
     if clauses.next().is_some() {
-        return Err(malformed(control, "protocol"));
+        return Err(malformed(locus, "protocol"));
     }
     let mut pending = vec![(single(clause, "run")?, Vec::new())];
     let mut seen = BTreeSet::new();
-    let mut selected = None;
+    let mut paths = BTreeMap::new();
     while let Some((id, mut path)) = pending.pop() {
         if !seen.insert(id) {
             return Err(malformed(&clause.node_id, "run"));
@@ -922,9 +916,7 @@ pub(crate) fn control_site_path(
             .last()
             .ok_or_else(|| missing(id, "declaration.qualified_name"))?;
         path.push(own.to_string());
-        if id == control {
-            selected = Some(path.clone());
-        }
+        paths.insert(id.clone(), path.clone());
         let operation = control_operation(node)?;
         match operation {
             ControlOperation::Parallel | ControlOperation::Choice => {
@@ -947,7 +939,7 @@ pub(crate) fn control_site_path(
             ),
         }
     }
-    selected.ok_or_else(|| missing(control, "run"))
+    Ok(paths)
 }
 
 #[ix_trace_rs::string_edge]
