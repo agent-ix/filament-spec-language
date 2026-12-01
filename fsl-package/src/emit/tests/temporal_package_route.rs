@@ -174,7 +174,7 @@ fn native_use_slot_corpus(
                         .node(key.clone())
                         .is_some_and(|node| match node.body() {
                             BodyTerm::Application(application) => {
-                                application.operation.identity == identity
+                                application.operation.identity() == identity
                             }
                             _ => false,
                         })
