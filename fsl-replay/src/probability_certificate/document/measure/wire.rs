@@ -74,7 +74,9 @@ impl<Str: Emit, M: Emit, F: Emit, T: Emit> Emit for WireObjective<Str, M, F, T> 
         member(writer, "measure", measure)?;
         member(writer, "optimization", optimization)?;
         member(writer, "fairness", fairness)?;
-        member(writer, "timed", timed)?;
+        if let Some(timed) = timed {
+            member(writer, "timed", timed)?;
+        }
         writer.end_object()
     }
 }
