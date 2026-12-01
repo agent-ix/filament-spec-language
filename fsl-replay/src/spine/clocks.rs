@@ -188,6 +188,11 @@ impl RequestClocks {
     /// The available selections for FR-621 item settlement. An absent
     /// configured selection is deferred to the item or artifact that needs
     /// it; supplied configurations retain the ordinary validation.
+    ///
+    /// # Errors
+    ///
+    /// Retains the ordinary reserved-name, wrong-kind and unused-member
+    /// refusals, and failures deriving a model subject's configuration.
     #[implements("FR-621-AC-31")]
     pub fn available_package_selections(
         &self,
