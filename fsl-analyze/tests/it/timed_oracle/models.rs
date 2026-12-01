@@ -9,7 +9,7 @@ pub(super) const PROFILES: &str = "profile ev = \"filament.temporal.timed/v1\";\
      profile inf = \"filament.temporal.infinite-trace/v1\";\n";
 
 /// `probabilistic name` over every scheduler.
-pub(super) fn every(name: &str, form: &str) -> String {
+pub(crate) fn every(name: &str, form: &str) -> String {
     format!(
         "probabilistic {name} using ev on M over (c: M::Call) under every scheduler on origin \
          {{ {form} }}\n"
@@ -33,7 +33,7 @@ pub(super) fn sampled(workload: &str, name: &str, form: &str) -> String {
 }
 
 /// The temporal declaration `name` of `formula`, which the falsifier reads.
-pub(super) fn formula(name: &str, formula: &str) -> String {
+pub(crate) fn formula(name: &str, formula: &str) -> String {
     format!(
         "temporal {name} using ev over (c: M::Call) clock \"model-time\" on origin \
          {{ {formula} }}\n"
@@ -213,7 +213,7 @@ pub(super) fn forced_third(third_guard: &str, phase_one: &str, claims: &str) -> 
 /// QSL-3445: `first` runs at a time `t` in [0, 1] ms, resets `x` and draws
 /// `lost`. When lost, `inflight` holds from `t` and `late` from 2 ms; when
 /// not, `inflight` holds from 1 ms and `late` from `t + 2` ms.
-pub(super) fn skew(claims: &str) -> World {
+pub(crate) fn skew(claims: &str) -> World {
     let document = with_lost(
         &timed_world::document(
             &["x", "y"],

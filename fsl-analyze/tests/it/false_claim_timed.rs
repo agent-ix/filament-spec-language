@@ -541,3 +541,26 @@ fn the_concrete_witness_run_of_a_window_key_is_read_on_the_model_clocks_only() {
     let witness = refuting_witness(&world, "Win");
     assert!(!witness.paths.is_empty(), "the reproduced witness is kept");
 }
+
+/// Seed QSL-3445 (FR-1051 seed table, R-17 timed product, digital), the
+/// analysis half. The reference half is `false_claim_corpus`'s QSL-3445 test:
+/// the claim's value is 0, below the 0.4 quantile, so it is false. Analysis
+/// refutes it and does not settle it `proved`. No certificate is built: the
+/// digital route declines the later-anchored elapsed form (ADR-038) and the
+/// region route refutes it with a witness, so a forged certificate for this
+/// claim has no check entry to be offered to (see QSL-3550's report).
+#[test]
+fn seed_qsl_3445_the_elapsed_quantile_is_refuted_and_never_proved() {
+    use crate::timed_oracle::models;
+    let measure = "elapsed from holds(c.inflight) until holds(c.late) within 4 ms";
+    let text = models::every("Quantile", &format!("quantile 0.4 of ({measure}) <= 1 ms"))
+        + &models::formula("Flying", "holds(c.inflight)")
+        + &models::formula("Late", "holds(c.late)");
+    let world = models::skew(&text);
+    let record = settle(&world, "Quantile");
+    assert!(!is_proved(&record));
+    assert!(matches!(
+        record.terminal().map(|terminal| terminal.value()),
+        Some(TerminalValue::Refuted)
+    ));
+}
