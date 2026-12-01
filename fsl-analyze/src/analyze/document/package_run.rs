@@ -3535,7 +3535,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 // FR-124: an opted-out subject has no item, so the source route
                 // writes none and settles `inapplicable-kind`
                 // (`SubjectReading::opted_out`).
-                if self.opts_out(name)? {
+                if model_opts_out(self.package, name)? {
                     return Ok(Resolution::Settled(invalid_kind(
                         index,
                         Some(name),
@@ -3564,24 +3564,6 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         self.deadlock_item(index, name, claim, selection)
     }
 
-    /// FR-124: whether the model `identity` declares `terminal any`, which
-    /// opts its subject out of the deadlock-freedom item.
-    #[implements("FR-124-AC-12")]
-    fn opts_out(&self, identity: &str) -> Result<bool, PackageRunError> {
-        Ok(self
-            .package
-            .terminal_declarations()
-            .map_err(|_| AnalyzeDocumentError::Fault)?
-            .iter()
-            .any(|terminal| {
-                terminal.model == identity
-                    && matches!(
-                        terminal.declaration,
-                        fsl_package::BareTerminalDeclaration::Any
-                    )
-            }))
-    }
-
     /// FR-173's derived item of the model subject `identity` that a hyper item
     /// names, as the source route's `append_hyper_subject_items` writes it:
     /// none when `resolved` already holds the model's item or the model opts
@@ -3596,7 +3578,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let written = resolved.iter().any(
             |item| matches!(item, ResolvedItem::Claim(written) if written.item.claim == claim),
         );
-        if written || self.opts_out(identity)? {
+        if written || model_opts_out(self.package, identity)? {
             return Ok(None);
         }
         let selection = deadlock_selection(identity.to_owned());
@@ -4613,22 +4595,27 @@ fn default_selections(
     );
     let read = model_read_identities(view, binding);
     if let [identity] = read.as_slice() {
-        let opted_out = view
-            .terminal_declarations()
-            .map_err(|_| AnalyzeDocumentError::Fault)?
-            .iter()
-            .any(|terminal| {
-                terminal.model == *identity
-                    && matches!(
-                        terminal.declaration,
-                        fsl_package::BareTerminalDeclaration::Any
-                    )
-            });
-        if !opted_out {
+        if !model_opts_out(view, identity)? {
             items.push(deadlock_selection(identity.clone()));
         }
     }
     Ok(items)
+}
+
+/// Whether the model `identity` declares `terminal any`, which opts its
+/// subject out of the deadlock-freedom item (FR-124).
+fn model_opts_out(view: &BarePackage<'_>, identity: &str) -> Result<bool, PackageRunError> {
+    Ok(view
+        .terminal_declarations()
+        .map_err(|_| AnalyzeDocumentError::Fault)?
+        .iter()
+        .any(|terminal| {
+            terminal.model == identity
+                && matches!(
+                    terminal.declaration,
+                    fsl_package::BareTerminalDeclaration::Any
+                )
+        }))
 }
 
 /// The selected model identities whose populations the subject's universes
