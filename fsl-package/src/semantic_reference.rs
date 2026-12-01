@@ -24,6 +24,8 @@ pub struct SemanticReferenceSupport<'a> {
 pub enum SemanticReferenceErrorCode {
     /// The reference or selected artifact wire version is not supported.
     UnsupportedVersion,
+    /// The artifact's semantic profile is not supported.
+    UnsupportedSemanticProfile,
     /// The consumer does not implement one of the reference's required features.
     UnsupportedFeature,
     /// The selected artifact kind does not match the requested role.
@@ -113,7 +115,7 @@ pub fn consume_semantic_reference(
         .is_some_and(|profile| !support.semantic_profiles.contains(profile))
     {
         return Err(refusal(
-            SemanticReferenceErrorCode::UnsupportedVersion,
+            SemanticReferenceErrorCode::UnsupportedSemanticProfile,
             "semantic profile is not supported",
         ));
     }
