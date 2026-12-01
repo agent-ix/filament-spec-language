@@ -504,6 +504,14 @@ fn package_protocol_forms_missing_declaration_regions_keep_legacy_physical_ids()
     // Keep expression/correlation provenance required by their own tables;
     // only this structural holder's optional declaration row is absent.
     let holder = control(&wire, &["Flow", "run", "Main"])["node_id"].clone();
+    let at = nodes(&wire)
+        .iter()
+        .position(|node| node["node_id"] == holder)
+        .expect("the structural holder");
+    wire["semantic_graph"]["nodes"][at]["occurrences"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|occurrence| occurrence["role"] != "declaration");
     let source_map = wire["source_map"].as_array_mut().unwrap();
     let original = source_map.len();
     source_map.retain(|entry| entry["node_id"] != holder || entry["role"] != "declaration");
