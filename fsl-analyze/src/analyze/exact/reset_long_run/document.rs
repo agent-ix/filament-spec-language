@@ -216,6 +216,11 @@ pub(super) fn document(
         },
         unit,
         scale: source.scale,
+        projection: if source.full_resets {
+            fsl_replay::ResetLongRunProjection::Reset
+        } else {
+            fsl_replay::ResetLongRunProjection::ObservedReset
+        },
         ranking,
         policy,
         realization: if anchors.is_empty() {

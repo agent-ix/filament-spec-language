@@ -45,7 +45,7 @@ pub(super) mod reset_long_run;
 pub use reset_long_run::{
     read_reset_long_run_probability_certificate, write_reset_long_run_probability_certificate,
     ResetLongRunAnchor, ResetLongRunControl, ResetLongRunDocument, ResetLongRunInterval,
-    ResetLongRunRealization, ResetLongRunScope, ResetLongRunSide,
+    ResetLongRunProjection, ResetLongRunRealization, ResetLongRunScope, ResetLongRunSide,
 };
 mod partial;
 pub(super) mod refutation;

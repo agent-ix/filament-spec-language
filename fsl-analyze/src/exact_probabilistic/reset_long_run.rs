@@ -91,7 +91,7 @@ pub(crate) struct MacroChoice {
     pub draws: Vec<Draw>,
 }
 
-/// One actual-operation position; all live clocks are exactly zero.
+/// One actual-operation position; the retained live clock ages are zero.
 pub(crate) struct ResetState {
     pub model: ModelSimState,
     pub key: Vec<u8>,
@@ -109,6 +109,8 @@ pub(crate) struct Source {
     pub initial: Vec<usize>,
     pub scale: u64,
     pub caps: Vec<u64>,
+    pub retained_fields: Vec<bool>,
+    pub full_resets: bool,
     pub tau: Option<Rational>,
     pub retained_bytes: u64,
 }
@@ -241,11 +243,14 @@ pub(crate) fn source(
         retained: 0,
     };
     let (scale, caps) = scale_and_caps(timed, &mut budget)?;
+    let retained_fields = observed_fields(system, timed, &mut budget)?;
     let mut result = Source {
         states: Vec::new(),
         initial: Vec::new(),
         scale,
         caps,
+        retained_fields,
+        full_resets: true,
         tau: None,
         retained_bytes: 0,
     };
@@ -504,6 +509,54 @@ pub(crate) fn source(
     Ok(result)
 }
 
+/// Canonical field dependency closure, independently derived from source
+/// declarations. Every placement of a retained field is handled by its owner.
+fn observed_fields(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    budget: &mut Admission<'_>,
+) -> BuildResult<Vec<bool>> {
+    budget.reserve(timed.model().clocks().len())?;
+    let mut retained = vec![false; timed.model().clocks().len()];
+    for constraint in super::digital::model_constraints(timed) {
+        budget.step()?;
+        *retained
+            .get_mut(constraint.clock().index())
+            .ok_or(BuildError::OutsideStage)? = true;
+    }
+    for (declaring, name, _) in system.operations() {
+        budget.step()?;
+        let declarations = system.input().operations.declared_by(declaring.clone());
+        let declaration = declarations
+            .iter()
+            .find(|operation| operation.name() == name)
+            .ok_or(BuildError::OutsideStage)?;
+        for (position, _) in declaration.clock_parameters() {
+            budget.step()?;
+            let range = timed.model().clock_parameters().iter().find(|range| {
+                range.position() == *position
+                    && range.operation().declaring == declaring
+                    && range.operation().declaration.name() == name
+            });
+            match range {
+                Some(range) => {
+                    for clock in range.range() {
+                        budget.step()?;
+                        *retained
+                            .get_mut(clock.index())
+                            .ok_or(BuildError::OutsideStage)? = true;
+                    }
+                }
+                None => retained.fill(true),
+            }
+        }
+    }
+    // The evaluator owns declared collection-write provenance and its
+    // backwards least fixed point; do not invent a second carry kernel.
+    timed.raise_by_carries(&mut retained);
+    Ok(retained)
+}
+
 fn intern(
     system: &ModelSystem<'_>,
     model: ModelSimState,
@@ -539,7 +592,12 @@ fn intern(
 }
 
 #[implements("FR-204-AC-43")]
-fn check_live_resets(timed: &TimedSystem<'_, '_>, step: &GuardedStep) -> BuildResult<()> {
+fn check_live_resets(
+    timed: &TimedSystem<'_, '_>,
+    step: &GuardedStep,
+    retained: &[bool],
+) -> BuildResult<bool> {
+    let mut full = true;
     for (at, place) in timed.places().iter().enumerate() {
         if timed.live(place, step.post())
             && !step
@@ -549,10 +607,17 @@ fn check_live_resets(timed: &TimedSystem<'_, '_>, step: &GuardedStep) -> BuildRe
                 .find(|(target, _)| *target == at)
                 .is_some_and(|(_, value)| value.is_zero())
         {
-            return Err(BuildError::OutsideStage);
+            full = false;
+            if retained
+                .get(place.clock().index())
+                .copied()
+                .ok_or(BuildError::OutsideStage)?
+            {
+                return Err(BuildError::OutsideStage);
+            }
         }
     }
-    Ok(())
+    Ok(full)
 }
 
 fn admissible(
@@ -626,7 +691,7 @@ fn law_at(
                 {
                     continue;
                 }
-                check_live_resets(timed, step)?;
+                source.full_resets &= check_live_resets(timed, step, &source.retained_fields)?;
                 budget.step()?;
                 let target = intern(system, post.clone(), source, known, budget)?;
                 budget.reserve(std::mem::size_of::<usize>())?;

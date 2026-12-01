@@ -15,12 +15,32 @@ pub struct ResetLongRunDocument {
     pub unit: filament_exact::NodeKey,
     /// Positive least common denominator of the source constants.
     pub scale: u64,
+    /// Independently reconstructed reset-position projection.
+    pub projection: ResetLongRunProjection,
     /// Proper transient continuation ranks, excluding committed and terminal keys.
     pub ranking: Vec<(ProbabilityProductKey, u64)>,
     /// Transient continuation, excluding committed and terminal keys.
     pub policy: Vec<LongRunPolicyRow>,
     /// Concrete endpoint realization for all selected scoped policies.
     pub realization: ResetLongRunRealization,
+}
+
+/// The closed source projection selected by a conditional delay-ratio document.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ResetLongRunProjection {
+    /// Every live source clock resets at each actual operation.
+    Reset,
+    /// Only the canonical observed-field closure contributes clock ages.
+    ObservedReset,
+}
+
+impl ResetLongRunProjection {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Reset => "reset-position/v1",
+            Self::ObservedReset => "observed-reset-position/v1",
+        }
+    }
 }
 
 /// The one document-level concrete realization.
@@ -428,7 +448,7 @@ pub fn write_reset_long_run_probability_certificate(
                     "limsup"
                 }
                 .into(),
-                projection: "reset-position/v1".into(),
+                projection: document.projection.as_str().into(),
             },
         },
         kind: "long-run".into(),
@@ -497,6 +517,11 @@ fn read_with_metadata(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
+    let projection = match timed.projection.as_str() {
+        "reset-position/v1" => ResetLongRunProjection::Reset,
+        "observed-reset-position/v1" => ResetLongRunProjection::ObservedReset,
+        _ => return Err(ProbabilityDocumentError::MalformedMember("projection")),
+    };
     let optimization = match objective.optimization.as_str() {
         "minimum" => LongRunOptimization::Minimum,
         "maximum" => LongRunOptimization::Maximum,
@@ -514,7 +539,6 @@ fn read_with_metadata(
     for (valid, member) in [
         (timed.route == "region", "route"),
         (timed.semantics == "directional-limits/v1", "semantics"),
-        (timed.projection == "reset-position/v1", "projection"),
         (
             timed.reading
                 == if optimization == LongRunOptimization::Minimum {
@@ -667,6 +691,7 @@ fn read_with_metadata(
         },
         unit,
         scale,
+        projection,
         ranking,
         policy,
         realization,
@@ -793,6 +818,7 @@ struct Context<'a> {
     meter: filament_exact::Meter,
     scope: filament_exact::WorkScope,
     storage: u64,
+    retained_fields: Vec<bool>,
 }
 
 impl<'a> Context<'a> {
@@ -812,6 +838,7 @@ impl<'a> Context<'a> {
             meter: scope.meter().with_cancel(cancel.clone()),
             scope,
             storage: 0,
+            retained_fields: Vec::new(),
         }
     }
     fn work(&mut self, count: u64) -> Result<(), ProbabilityDocumentError> {
@@ -1201,6 +1228,14 @@ fn key(
     let mut corners = Vec::new();
     for (index, place) in timed.places().iter().enumerate() {
         cx.work(1)?;
+        if !cx
+            .retained_fields
+            .get(place.clock().index())
+            .copied()
+            .ok_or_else(general_route)?
+        {
+            continue;
+        }
         let field = timed
             .model()
             .clock(place.clock())
@@ -1314,6 +1349,51 @@ fn source_caps(
                 .ok_or_else(general_route)
         })
         .collect()
+}
+
+/// Rebuild the canonical field closure from the original subject rather
+/// than trusting any supplied clock list or the producer's eligibility.
+fn observed_fields(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    cx: &mut Context<'_>,
+) -> Result<Vec<bool>, ProbabilityDocumentError> {
+    let count = timed.model().clocks().len();
+    cx.reserve(count)?;
+    let mut fields = vec![false; count];
+    for constraint in clock_constraints(timed) {
+        cx.work(1)?;
+        let entry = fields
+            .get_mut(constraint.clock().index())
+            .ok_or_else(general_route)?;
+        *entry = true;
+    }
+    for (owner, name, _) in system.operations() {
+        cx.work(1)?;
+        let declared = system.input().operations.declared_by(owner.clone());
+        let operation = declared
+            .iter()
+            .find(|operation| operation.name() == name)
+            .ok_or_else(general_route)?;
+        for (position, _) in operation.clock_parameters() {
+            cx.work(1)?;
+            if let Some(selection) = timed.model().clock_parameters().iter().find(|selection| {
+                selection.position() == *position
+                    && selection.operation().declaring == owner
+                    && selection.operation().declaration.name() == name
+            }) {
+                for clock in selection.range() {
+                    cx.work(1)?;
+                    *fields.get_mut(clock.index()).ok_or_else(general_route)? = true;
+                }
+            } else {
+                fields.fill(true);
+            }
+        }
+    }
+    // This is Replay's independent provenance traversal, not EN-5's mask.
+    crate::timed::follow_carries(timed, &mut fields);
+    Ok(fields)
 }
 
 fn same_law(left: &[DrawLaw], right: &[DrawLaw]) -> bool {
@@ -1475,7 +1555,14 @@ fn law_at(
                 }
                 for (place, value) in timed.places().iter().zip(reached.clocks().values()) {
                     cx.work(1)?;
-                    if timed.live(place, reached.discrete()) && !value.is_zero() {
+                    if cx
+                        .retained_fields
+                        .get(place.clock().index())
+                        .copied()
+                        .ok_or_else(general_route)?
+                        && timed.live(place, reached.discrete())
+                        && !value.is_zero()
+                    {
                         return Err(general_route());
                     }
                 }
@@ -1557,9 +1644,17 @@ fn source_graph(
     claim: &CheckedProbabilisticClaim,
     predicate: &fsl_semantics::check::CheckedPredicate,
     scale: u64,
+    projection: ResetLongRunProjection,
     cx: &mut Context<'_>,
 ) -> Result<Graph, ProbabilityDocumentError> {
     let caps = source_caps(timed, scale, cx)?;
+    cx.retained_fields = match projection {
+        ResetLongRunProjection::Reset => {
+            cx.reserve(timed.model().clocks().len())?;
+            vec![true; timed.model().clocks().len()]
+        }
+        ResetLongRunProjection::ObservedReset => observed_fields(system, timed, cx)?,
+    };
     let bindings = match &claim.over {
         None => vec![None],
         Some(over) => {
@@ -2696,7 +2791,15 @@ fn checked_subject(
         .scoped_probability_worker(cx.scope.clone(), cx.cancel)
         .map_err(|failure| worker_failure(failure, cx.cancel))?;
     let timed = TimedSystem::for_subject(&worker, &claim.subject).map_err(|_| general_route())?;
-    let graph = source_graph(&worker, &timed, claim, predicate, scale, cx)?;
+    let graph = source_graph(
+        &worker,
+        &timed,
+        claim,
+        predicate,
+        scale,
+        document.projection,
+        cx,
+    )?;
     if let Some(rejection) = validate_graph(&document, &graph, cx)? {
         return Ok(SubjectCheck::Rejected(rejection));
     }
@@ -2991,6 +3094,7 @@ mod tests {
             },
             unit: crate::fixture_node(2),
             scale: 1,
+            projection: ResetLongRunProjection::Reset,
             ranking: Vec::new(),
             policy: Vec::new(),
             realization: ResetLongRunRealization::Fixed,
@@ -3034,6 +3138,37 @@ mod tests {
             read_reset_long_run_probability_certificate(&bytes, limits(), &cancel).unwrap(),
             document
         );
+    }
+
+    #[trace("FR-920-AC-10", "FSpec-FR-725-AC-11")]
+    #[test]
+    fn both_reset_projection_discriminators_round_trip_without_new_members() {
+        let (mut document, _) = two_phase();
+        let cancel = Cancel::new();
+        for projection in [
+            ResetLongRunProjection::Reset,
+            ResetLongRunProjection::ObservedReset,
+        ] {
+            document.projection = projection;
+            let bytes =
+                write_reset_long_run_probability_certificate(&document, limits(), &cancel).unwrap();
+            super::super::tests::assert_backend_provider_schema(&bytes);
+            let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(
+                wire["objective"]["timed"]["projection"],
+                projection.as_str()
+            );
+            assert_eq!(
+                read_reset_long_run_probability_certificate(&bytes, limits(), &cancel).unwrap(),
+                document
+            );
+            wire["objective"]["timed"]["projection"] = json!("raw-regions/v1");
+            let wrong = crate::canonical_json(&wire).unwrap();
+            assert!(matches!(
+                read_reset_long_run_probability_certificate(&wrong, limits(), &cancel),
+                Err(ProbabilityDocumentError::MalformedMember("projection"))
+            ));
+        }
     }
 
     #[trace("FR-920-AC-7", "FR-920-AC-8", "FR-920-AC-9")]

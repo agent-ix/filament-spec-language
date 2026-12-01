@@ -489,6 +489,15 @@ fn product_key(
     let mut clocks = Vec::new();
     let mut coordinates = Vec::new();
     for (index, place) in timed.places().iter().enumerate() {
+        if !source.full_resets
+            && !source
+                .retained_fields
+                .get(place.clock().index())
+                .copied()
+                .ok_or(BuildError::OutsideStage)?
+        {
+            continue;
+        }
         let field = timed
             .model()
             .clock(place.clock())

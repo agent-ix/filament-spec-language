@@ -730,16 +730,107 @@ fn one_current_draw_preserves_both_feasible_post_choices_and_idle_payoffs() {
     }
 }
 
-#[trace("FR-204-AC-42", "FR-921-AC-25")]
+#[trace("FR-204-AC-48", "FR-196-AC-26", "FR-921-AC-30", "FSpec-FR-725-AC-10")]
 #[test]
-fn a_second_unreset_live_clock_requires_the_general_route() {
+fn an_unread_surviving_clock_has_the_same_exact_observed_reset_ratio() {
+    let claims = format!(
+        "{}{}",
+        claim("Lower", "on origin", ">= rational(1, 2)"),
+        claim("Upper", "on origin", "<= rational(3, 4)")
+    );
+    let world = two_phase(&["x", "y"], &[], "", &claims);
+    for (name, value) in [("Lower", ratio(1, 2)), ("Upper", ratio(3, 4))] {
+        let record = settle(&world, name);
+        assert_eq!(proved_value(&record), value, "{record:#?}");
+        let proof = document(&record);
+        assert_eq!(
+            proof["objective"]["timed"]["projection"],
+            "observed-reset-position/v1"
+        );
+        assert!(accepted(&world, name, &proof));
+        for key in document_keys(&proof) {
+            let clocks = key[4][1][4].as_array().expect("region clocks");
+            assert_eq!(clocks.len(), 1);
+            assert_eq!(clocks[0][0][1], "x");
+        }
+        let mut literal = proof.clone();
+        literal["objective"]["timed"]["projection"] = json!("reset-position/v1");
+        assert!(
+            !accepted(&world, name, &literal),
+            "literal reset still scans unreset y"
+        );
+    }
+}
+
+#[trace("FR-204-AC-48", "FR-196-AC-26", "FR-921-AC-30", "FSpec-FR-725-AC-12")]
+#[test]
+fn observed_reset_membership_excludes_an_unread_fully_reset_clock() {
+    let extra = "post UpZ using v on M::Call::up { self.z = 0 ms }\n\
+        post DownZ using v on M::Call::down { self.z = 0 ms }";
+    let world = two_phase(
+        &["x", "y", "z"],
+        &[],
+        extra,
+        &claim("Upper", "on origin", "<= rational(3, 4)"),
+    );
+    let record = settle(&world, "Upper");
+    assert_eq!(proved_value(&record), ratio(3, 4), "{record:#?}");
+    let proof = document(&record);
+    assert!(accepted(&world, "Upper", &proof));
+    let keys = document_keys(&proof);
+    for key in &keys {
+        let clocks = key[4][1][4].as_array().expect("region clocks");
+        assert_eq!(clocks.len(), 1);
+        assert_eq!(clocks[0][0][1], "x");
+    }
+    let mut extra_root = keys
+        .into_iter()
+        .find(|key| key[5][1] == "reset")
+        .expect("reset root");
+    let mut omitted_root = extra_root.clone();
+    omitted_root[4][1][4] = json!([]);
+    omitted_root[4][1][7] = json!([]);
+    let mut z = extra_root[4][1][4][0].clone();
+    z[0][1] = json!("z");
+    z[1] = json!("0");
+    z[2] = json!("1");
+    z[3] = json!("0");
+    extra_root[4][1][4].as_array_mut().unwrap().push(z);
+    extra_root[4][1][7].as_array_mut().unwrap().push(json!("0"));
+    for bad_root in [extra_root, omitted_root] {
+        let mut forged = proof.clone();
+        forged["values"].as_array_mut().unwrap().push(json!({
+            "state": URL_SAFE_NO_PAD.encode(serde_json::to_vec(&bad_root).unwrap()),
+            "value": {"numerator":"3", "denominator":"4"}
+        }));
+        forged["values"].as_array_mut().unwrap().sort_by_key(|row| {
+            URL_SAFE_NO_PAD
+                .decode(row["state"].as_str().unwrap())
+                .unwrap()
+        });
+        fsl_replay::read_reset_long_run_probability_certificate(
+            &serde_json::to_vec(&forged).unwrap(),
+            limits(),
+            &Cancel::new(),
+        )
+        .expect("the forged key is structurally well formed");
+        assert!(
+            !accepted(&world, "Upper", &forged),
+            "extra z or omitted observed x is outside the derived quotient"
+        );
+    }
+}
+
+#[trace("FR-204-AC-48", "FR-921-AC-30", "FSpec-FR-725-AC-10")]
+#[test]
+fn an_observed_surviving_clock_still_requires_the_general_route() {
     let world = two_phase(
         &["x", "y"],
         &[],
-        "",
-        &claim("Carry", "on origin", ">= rational(1, 2)"),
+        "pre ObserveY using v on M::Call::up { self.y >= 0 ms }",
+        &claim("Observed", "on origin", ">= rational(1, 2)"),
     );
-    incomplete(&settle(&world, "Carry"));
+    incomplete(&settle(&world, "Observed"));
 }
 
 #[trace("FR-204-AC-42", "FR-921-AC-25")]
