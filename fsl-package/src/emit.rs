@@ -8096,7 +8096,7 @@ fn clock_control_profile(
         .map(|(_, profile)| profile)
 }
 
-/// Keep the temporal semantics of emitted probability formulas in the
+/// Keep the temporal semantics of emitted probability claims in the
 /// existing lock selection rows; an unused profile alias selects nothing.
 #[implements("FR-940-AC-39", "FR-940-AC-58")]
 fn select_probability_formula_profiles(
@@ -8108,13 +8108,15 @@ fn select_probability_formula_profiles(
         .claims()
         .iter()
         .filter_map(|claim| {
-            matches!(
-                &claim.form,
-                fsl_semantics::check::ProbForm::Probability {
-                    event: fsl_semantics::check::Event::Formula { .. },
-                    ..
-                }
-            )
+            (claim.bounded_measure()
+                || matches!(
+                    &claim.form,
+                    fsl_semantics::check::ProbForm::LongRunFraction { .. }
+                        | fsl_semantics::check::ProbForm::Probability {
+                            event: fsl_semantics::check::Event::Formula { .. },
+                            ..
+                        }
+                ))
             .then_some((claim.profile.authority(), claim.profile.identity()))
         })
         .collect::<std::collections::BTreeSet<_>>();

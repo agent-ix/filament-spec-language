@@ -2659,19 +2659,72 @@ fn bounded_probability_projection_uses_its_profile_and_leaves_other_forms_pendin
             );
         }
     }
-    for (body, fact) in [
-        (
+    assert!(matches!(
+        projected_bounded_claim(
             "{ probability >= 0.5 [ holds(true) until[0,2] holds(false) ] }",
-            "probabilistic-bounded-formula",
+            None
         ),
-        (
-            "{ probability >= 0.5 [ steps from holds(true) until holds(false) within 2 <= 1 ] }",
-            "missing-claim-profile",
-        ),
+        Err(crate::BareClauseRefusal::Pending {
+            fact: "probabilistic-bounded-formula",
+            ..
+        })
+    ));
+}
+
+#[trace("FR-940-AC-39")]
+#[test]
+fn a_measure_event_reads_its_profile_and_preserves_missing_or_ambiguous_profiles() {
+    use fsl_semantics::check::TemporalProfile::{EventPositionFalseExtension, InfiniteTrace};
+    use fsl_semantics::check::{Event, PackageProbabilityClaimBody, ProbForm};
+    let body = "{ probability >= 0.5 [ steps from holds(true) until holds(false) within 2 <= 1 ] }";
+    let projected = projected_bounded_claim(body, None).unwrap();
+    assert_eq!(
+        projected.profile.identity(),
+        EventPositionFalseExtension.identity()
+    );
+    assert!(
+        matches!(projected.form, PackageProbabilityClaimBody::Projected { form }
+        if matches!(*form, ProbForm::Probability { event: Event::Compare { .. }, .. }))
+    );
+    for profiles in [
+        &[][..],
+        &[InfiniteTrace][..],
+        &[EventPositionFalseExtension, InfiniteTrace][..],
     ] {
-        assert!(
-            matches!(projected_bounded_claim(body, None), Err(crate::BareClauseRefusal::Pending { fact: actual, .. }) if actual == fact)
-        );
+        assert!(matches!(
+            projected_bounded_claim(body, Some(profiles)),
+            Err(crate::BareClauseRefusal::Pending {
+                fact: "probabilistic-measure-profile",
+                ..
+            })
+        ));
+    }
+}
+
+#[trace("FR-940-AC-39")]
+#[test]
+fn a_long_run_claim_retains_its_selected_event_position_profile() {
+    use fsl_semantics::check::TemporalProfile::{
+        EventPositionFalseExtension, InfiniteTrace, Timed,
+    };
+    let body = "{ long_run_fraction holds(true) >= 0.5 }";
+    let claim = projected_bounded_claim(body, None).unwrap();
+    assert_eq!(
+        claim.profile.identity(),
+        EventPositionFalseExtension.identity()
+    );
+    for profiles in [
+        &[][..],
+        &[Timed][..],
+        &[EventPositionFalseExtension, InfiniteTrace][..],
+    ] {
+        assert!(matches!(
+            projected_bounded_claim(body, Some(profiles)),
+            Err(crate::BareClauseRefusal::Pending {
+                fact: "probabilistic-measure-profile",
+                ..
+            })
+        ));
     }
 }
 

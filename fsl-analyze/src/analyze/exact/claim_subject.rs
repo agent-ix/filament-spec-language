@@ -14,6 +14,19 @@ use fsl_replay::{ClaimBinding, ExactProbabilityGraphError};
 use fsl_semantics::check::CheckedProbabilisticClaim;
 use ix_trace_rs::implements;
 
+/// Preserve the active source or package value owners when writing evidence.
+#[implements("FR-940-AC-39")]
+pub(super) fn value_schema<'a>(
+    input: &fsl_eval::simulation::model::ModelCheckInput<'a>,
+) -> fsl_replay::ProbabilisticValueSchema<'a> {
+    let schema =
+        fsl_replay::ProbabilisticValueSchema::new(input.types, input.variant_types, input.enums);
+    match input.enum_members {
+        Some(members) => schema.with_enum_members(members),
+        None => schema,
+    }
+}
+
 /// The claim's request-item identity: its occurrence node, no model, and its
 /// occurrence ordinal, which must fit a `u32`.
 ///
