@@ -3347,10 +3347,12 @@ fn contract_result(
                     if !undefined {
                         detail.replace(Some(contract_evidence(
                             system,
-                            &clause.context,
+                            ContractSite {
+                                context: &clause.context,
+                                declaring,
+                                operation,
+                            },
                             trace,
-                            declaring,
-                            operation,
                             &case.transition,
                             state,
                             None,
@@ -3491,10 +3493,12 @@ fn contract_result(
                     if failure.is_none() {
                         detail.replace(Some(contract_evidence(
                             system,
-                            &clause.context,
+                            ContractSite {
+                                context: &clause.context,
+                                declaring,
+                                operation,
+                            },
                             trace,
-                            declaring,
-                            operation,
                             &step.transition,
                             &states[index],
                             Some(&states[index + 1]),
@@ -3521,20 +3525,31 @@ fn contract_result(
     })
 }
 
+/// Where a contract clause is declared: the context object type and the
+/// operation (declaring type and name) it constrains.
+struct ContractSite<'a> {
+    context: &'a EffectiveId,
+    declaring: &'a EffectiveId,
+    operation: &'a str,
+}
+
 /// FSpec FR-485 "Counterexample" for the clause undefined at `pre`, applying
 /// `transition`: the states as FR-181 typed `record` values, the arguments
 /// beside their parameter declarations, and the typed result when a
 /// `post`-state was read.
 fn contract_evidence(
     system: &ModelSystem<'_>,
-    context: &EffectiveId,
+    site: ContractSite<'_>,
     trace: &ModelTrace,
-    declaring: &EffectiveId,
-    operation: &str,
     transition: &ModelTransition,
     pre: &ModelSimState,
     post: Option<&ModelSimState>,
 ) -> Result<ModelBasedTraceEvidence, ModelBasedTestError> {
+    let ContractSite {
+        context,
+        declaring,
+        operation,
+    } = site;
     let receiver = ModelSystem::transition_receiver(transition);
     let context = system
         .declaration_key_of_type(context)
