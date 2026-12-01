@@ -508,8 +508,9 @@ fn package_protocol_forms_missing_declaration_regions_keep_legacy_physical_ids()
     let original = source_map.len();
     source_map.retain(|entry| entry["node_id"] != holder || entry["role"] != "declaration");
     assert_eq!(source_map.len(), original - 1);
-    let Read::Verified { admitted, .. } = read_protocol(&wire) else {
-        panic!("the legacy package without optional source regions remains admitted");
+    let outcome = read_protocol(&wire);
+    let Read::Verified { admitted, .. } = outcome else {
+        panic!("the legacy package without optional source regions remains admitted: {outcome:?}");
     };
     let id = serde_json::from_value(clause(&wire)["node_id"].clone()).expect("the clause identity");
     let form = crate::protocol_view::protocol_execution_view(&admitted, &id)
