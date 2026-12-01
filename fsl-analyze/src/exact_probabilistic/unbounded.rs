@@ -9,6 +9,9 @@ use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as BigInteger;
 
+mod general;
+pub(crate) use general::decide_general_delay_long_run_mdp;
+
 /// The refinement meter of a caller that supplies none: FR-100's published
 /// default `work_units` allowance (FR-255), polling `cancel`.
 pub(crate) fn default_refinement_meter(cancel: &Cancel) -> Meter {
@@ -1674,15 +1677,32 @@ impl<'a> Graph<'a> {
     /// States from which some deterministic memoryless policy reaches target
     /// almost surely, via the standard nested attractor computation.
     fn almost_sure_reach(&self, target: &[bool]) -> Result<Vec<bool>, UnboundedError> {
+        self.almost_sure_reach_with_work(target, &mut || Ok(()))
+    }
+
+    fn almost_sure_reach_with_work(
+        &self,
+        target: &[bool],
+        work: &mut impl FnMut() -> Result<(), UnboundedError>,
+    ) -> Result<Vec<bool>, UnboundedError> {
+        if target.len() != self.product.states.len() {
+            return Err(UnboundedError::InvalidState);
+        }
         let mut candidate = vec![true; target.len()];
         loop {
             let mut attractor = target.to_vec();
             loop {
                 let mut next = attractor.clone();
                 for state in self.product.ids() {
+                    work()?;
                     let index = state.index();
                     if !candidate[index] || attractor[index] {
                         continue;
+                    }
+                    for choice in &self.choices[index] {
+                        for _ in &choice.edges {
+                            work()?;
+                        }
                     }
                     let can_progress = self.choices[index].iter().any(|choice| {
                         choice.edges.iter().all(|edge| candidate[edge.to.index()])
@@ -2824,6 +2844,42 @@ pub(crate) fn optimize_mec_fraction(
         if limit == 0 {
             return Err(UnboundedError::MaxPolicyIterations);
         }
+        // If every positive residence has the same letter, the ratio is
+        // fixed regardless of the number of transparent zero-time choices.
+        // Route to a positive internal edge rather than enumerating all
+        // policies of those dispatch and observation states.
+        let mut letter = None;
+        let mut progress = None;
+        let mut constant = true;
+        for (local, state) in component.iter().copied().enumerate() {
+            for action in &internal[local] {
+                for edge in &graph.choices[state][*action].edges {
+                    charge_refinement_work(meter, cancel)?;
+                    if weight.at(edge)?.is_zero() {
+                        continue;
+                    }
+                    if letter.is_some_and(|letter| letter != predicate[state]) {
+                        constant = false;
+                    }
+                    letter = Some(predicate[state]);
+                    progress.get_or_insert((state, *action));
+                }
+            }
+        }
+        if constant {
+            let (owner, action) = progress.ok_or(UnboundedError::ZeroWeightComponent)?;
+            let mut policy = vec![None; graph.product.states.len()];
+            policy[owner] = Some(action);
+            route_within_component_with_work(graph, component, &[owner], &mut policy, &mut || {
+                charge_refinement_work(meter, cancel)
+            })?;
+            return Ok((
+                if letter == Some(true) { one() } else { zero() },
+                policy,
+                vec![zero(); component.len()],
+                1,
+            ));
+        }
     }
     // A zero weighted denominator is a property of a recurrent component,
     // not of one arbitrarily selected policy. Detect the case before policy
@@ -3691,31 +3747,50 @@ fn route_within_component(
     ends: &[usize],
     policy: &mut [Option<usize>],
 ) -> Result<(), UnboundedError> {
+    route_within_component_with_work(graph, component, ends, policy, &mut || Ok(()))
+}
+
+fn route_within_component_with_work(
+    graph: &Graph<'_>,
+    component: &[usize],
+    ends: &[usize],
+    policy: &mut [Option<usize>],
+    work: &mut impl FnMut() -> Result<(), UnboundedError>,
+) -> Result<(), UnboundedError> {
     let members = component
         .iter()
         .copied()
         .collect::<std::collections::BTreeSet<_>>();
     let mut distance = vec![None; graph.product.states.len()];
     for end in ends {
+        work()?;
         distance[*end] = Some(0_usize);
     }
     loop {
         let mut changed = false;
         for state in component {
+            work()?;
             if distance[*state].is_some() {
                 continue;
             }
-            let nearest = graph.choices[*state]
-                .iter()
-                .filter(|choice| {
-                    choice
-                        .edges
-                        .iter()
-                        .all(|edge| members.contains(&edge.to.index()))
-                })
-                .flat_map(|choice| choice.edges.iter().map(|edge| edge.to.index()))
-                .filter_map(|target| distance[target].map(|value| value + 1))
-                .min();
+            let mut nearest = None;
+            for choice in &graph.choices[*state] {
+                let mut internal = true;
+                let mut candidate = None;
+                for edge in &choice.edges {
+                    work()?;
+                    internal &= members.contains(&edge.to.index());
+                    if let Some(next) = distance[edge.to.index()] {
+                        let next = next.checked_add(1).ok_or(UnboundedError::InvalidState)?;
+                        candidate = Some(candidate.map_or(next, |old: usize| old.min(next)));
+                    }
+                }
+                if internal {
+                    if let Some(candidate) = candidate {
+                        nearest = Some(nearest.map_or(candidate, |old: usize| old.min(candidate)));
+                    }
+                }
+            }
             if let Some(nearest) = nearest {
                 distance[*state] = Some(nearest);
                 changed = true;
@@ -3726,22 +3801,26 @@ fn route_within_component(
         }
     }
     for state in component {
+        work()?;
         if ends.contains(state) {
             continue;
         }
         let current_distance = distance[*state].ok_or(UnboundedError::InvalidState)?;
-        let action = graph.choices[*state]
-            .iter()
-            .position(|choice| {
-                choice
-                    .edges
-                    .iter()
-                    .all(|edge| members.contains(&edge.to.index()))
-                    && choice.edges.iter().any(|edge| {
-                        distance[edge.to.index()].is_some_and(|next| next < current_distance)
-                    })
-            })
-            .ok_or(UnboundedError::MissingAction)?;
+        let mut action = None;
+        for (index, choice) in graph.choices[*state].iter().enumerate() {
+            let mut internal = true;
+            let mut progresses = false;
+            for edge in &choice.edges {
+                work()?;
+                internal &= members.contains(&edge.to.index());
+                progresses |= distance[edge.to.index()].is_some_and(|next| next < current_distance);
+            }
+            if internal && progresses {
+                action = Some(index);
+                break;
+            }
+        }
+        let action = action.ok_or(UnboundedError::MissingAction)?;
         policy[*state] = Some(action);
     }
     Ok(())
@@ -3926,6 +4005,119 @@ mod tests {
             certificate_state: None,
         }));
         edge
+    }
+
+    #[trace("FR-924-AC-10")]
+    #[test]
+    fn general_elapsed_nonobserving_parent_is_exit_only() {
+        let mut wait = choice_edge(0, 0, one(), 0);
+        wait.elapsed = one();
+        let mut observed = choice_edge(1, 1, one(), 2);
+        observed.elapsed = one();
+        let product = graph(
+            ProductKind::Mdp,
+            vec![wait, choice_edge(0, 1, one(), 1), observed],
+        );
+        let cancel = Cancel::new();
+        let result = decide_general_delay_long_run_mdp(
+            &product,
+            &[true, false],
+            &[vec![1]],
+            UnboundedObjective::Max,
+            &ExactProbLimits::default(),
+            &cancel,
+            &mut default_refinement_meter(&cancel),
+        )
+        .expect("the unobserving positive wait must eventually leave");
+        assert_eq!(result.values, vec![ExtRational::Finite(zero()); 2]);
+        assert_eq!(result.components.len(), 1);
+        assert_eq!(result.components[0].states, vec![ProbStateId(1)]);
+        assert_eq!(result.policy.unwrap()[0], Some(1));
+    }
+
+    #[trace("FR-924-AC-10")]
+    #[test]
+    fn general_elapsed_covered_component_can_have_a_nonobserving_optimal_core() {
+        let mut wait = choice_edge(0, 0, one(), 0);
+        wait.elapsed = one();
+        let mut return_after_false_unit = choice_edge(1, 0, one(), 2);
+        return_after_false_unit.elapsed = one();
+        let product = graph(
+            ProductKind::Mdp,
+            vec![wait, choice_edge(0, 1, one(), 1), return_after_false_unit],
+        );
+        let cancel = Cancel::new();
+        let result = decide_general_delay_long_run_mdp(
+            &product,
+            &[true, false],
+            &[vec![0, 1]],
+            UnboundedObjective::Max,
+            &ExactProbLimits::default(),
+            &cancel,
+            &mut default_refinement_meter(&cancel),
+        )
+        .expect("the accepting cover, rather than its gain core, observes");
+        assert_eq!(result.values, vec![ExtRational::Finite(one()); 2]);
+        assert_eq!(result.components[0].rho, one());
+        assert_eq!(result.component_policy.unwrap()[0], Some(0));
+    }
+
+    #[trace("FR-924-AC-10", "FR-204-AC-45")]
+    #[test]
+    fn general_elapsed_parent_routes_to_the_extreme_accepting_child() {
+        let mut left = choice_edge(0, 0, one(), 0);
+        left.elapsed = one();
+        let mut right = choice_edge(1, 1, one(), 3);
+        right.elapsed = one();
+        let product = graph(
+            ProductKind::Mdp,
+            vec![
+                left,
+                choice_edge(0, 1, one(), 1),
+                choice_edge(1, 0, one(), 2),
+                right,
+            ],
+        );
+        let cancel = Cancel::new();
+        for (objective, expected, policy) in [
+            (UnboundedObjective::Min, zero(), vec![Some(0), Some(0)]),
+            (UnboundedObjective::Max, one(), vec![Some(1), Some(1)]),
+        ] {
+            let result = decide_general_delay_long_run_mdp(
+                &product,
+                &[false, true],
+                &[vec![0], vec![1]],
+                objective,
+                &ExactProbLimits::default(),
+                &cancel,
+                &mut default_refinement_meter(&cancel),
+            )
+            .expect("disjoint source MEC routing retains both accepting children");
+            assert_eq!(result.values, vec![ExtRational::Finite(expected); 2]);
+            assert_eq!(result.components.len(), 2);
+            assert_eq!(result.policy.unwrap(), policy);
+        }
+    }
+
+    #[trace("FR-924-AC-10")]
+    #[test]
+    fn general_elapsed_no_covered_continuation_has_no_invented_value() {
+        let mut wait = choice_edge(0, 0, one(), 0);
+        wait.elapsed = one();
+        let product = graph(ProductKind::Mdp, vec![wait]);
+        let cancel = Cancel::new();
+        assert_eq!(
+            decide_general_delay_long_run_mdp(
+                &product,
+                &[true],
+                &[],
+                UnboundedObjective::Max,
+                &ExactProbLimits::default(),
+                &cancel,
+                &mut default_refinement_meter(&cancel),
+            ),
+            Err(UnboundedError::InvalidState),
+        );
     }
 
     #[trace("FR-199-AC-9", "FR-924-AC-9")]

@@ -218,13 +218,21 @@ pub(super) fn conditioned_racers(
 /// Enumerate the entire current public vector, with the product of the
 /// original conditioned masses. Empty G is retained for all-free completion;
 /// no probability is introduced across any distinct free assignments.
-#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 pub(super) fn public_vectors(
     racers: &[Racer],
     budget: &mut Budget<'_>,
     mut emit: impl FnMut(Vec<(Schedule, u64)>, Rational, &mut Budget<'_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     if racers.iter().any(|racer| racer.support.is_empty()) {
+        return Err(unavailable());
+    }
+    budget.retain(racers.len().saturating_mul(std::mem::size_of::<&Racer>()))?;
+    let mut racers = racers.iter().collect::<Vec<_>>();
+    racers.sort_by(|left, right| left.schedule.cmp(&right.schedule));
+    if racers
+        .windows(2)
+        .any(|pair| pair[0].schedule == pair[1].schedule)
+    {
         return Err(unavailable());
     }
     budget.retain(racers.len().saturating_mul(std::mem::size_of::<usize>()))?;
@@ -266,8 +274,6 @@ pub(super) fn public_vectors(
     }
 }
 
-// Append to given.rs. The parent graph adds Payload::Operation.continuation
-// and uses these same draw/dispatch functions for singleton free firings too.
 use super::{
     DigitalTail, GeneralLongRunControl, Payload, PhysicalChoice, SourceAction, SourceGraph,
     SourceNode,
@@ -276,7 +282,6 @@ use crate::{ProbabilityProductKey, ProductAction};
 
 /// One automatic draw row, named by the native owner's first canonical
 /// Given representative. The row is not a fired operation or observation.
-#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 pub(super) fn draw_public(
     graph: &mut SourceGraph,
     key: &ProbabilityProductKey,

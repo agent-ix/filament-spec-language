@@ -5,6 +5,7 @@ mod activation;
 mod approximation;
 mod continuation;
 mod given;
+mod grid;
 mod law_cell;
 mod realization;
 
@@ -561,6 +562,15 @@ struct SourceNode {
     actions: Vec<SourceAction>,
 }
 
+impl SourceNode {
+    fn selected_action(&self, choice: &ProductAction) -> Result<&SourceAction, Error> {
+        self.actions
+            .iter()
+            .find(|action| &action.choice == choice)
+            .ok_or(Error::MalformedMember("policy"))
+    }
+}
+
 /// The independent graph remains private to Replay. A completed source graph
 /// is required before any document row or component can establish a bound.
 pub(super) struct SourceGraph {
@@ -581,6 +591,16 @@ struct AcceptingComponent {
 }
 
 impl SourceGraph {
+    fn check_source_keys<'a>(
+        &self,
+        offered: impl Iterator<Item = &'a ProbabilityProductKey>,
+    ) -> Result<(), Error> {
+        if !self.nodes.keys().eq(offered) {
+            return Err(Error::MalformedMember("values"));
+        }
+        Ok(())
+    }
+
     // Authored for insertion into the existing private SourceGraph impl after the
     // joint compile freeze. This file is not included in the shared worktree.
 
@@ -650,13 +670,7 @@ impl SourceGraph {
             return Err(Error::MalformedMember("conditional"));
         }
         let certificate = &document.certificate;
-        if !self
-            .nodes
-            .keys()
-            .eq(certificate.values.iter().map(|row| &row.state))
-        {
-            return Err(Error::MalformedMember("values"));
-        }
+        self.check_source_keys(certificate.values.iter().map(|row| &row.state))?;
         if !self
             .nodes
             .iter()
@@ -769,6 +783,7 @@ impl SourceGraph {
                 let LongRunPolicyChoice::Deterministic(choice) = choice else {
                     return Err(Error::MalformedMember("policy"));
                 };
+                node.selected_action(choice)?;
                 Some(choice)
             };
             let mut tight = None;
@@ -1093,6 +1108,7 @@ impl SourceGraph {
             let LongRunPolicyChoice::Deterministic(selected) = &row.choice else {
                 return Err(Error::MalformedMember("policy"));
             };
+            node.selected_action(selected)?;
             let mut chosen = None;
             for action in &node.actions {
                 if !action
@@ -2452,7 +2468,13 @@ mod tests {
         );
     }
 
-    #[trace("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+    #[trace(
+        "FR-196-AC-31",
+        "FR-921-AC-32",
+        "FR-921-AC-33",
+        "FSpec-FR-725-AC-16",
+        "FSpec-FR-725-AC-18"
+    )]
     #[test]
     fn general_given_source_publishes_whole_vectors_then_waits_and_keeps_original_due_ties() {
         let document = crate::timed_world::document(&["x"], &[("a", &[]), ("b", &[])]);
@@ -2493,6 +2515,9 @@ mod tests {
             meter: &mut meter,
             storage: &mut storage,
         };
+        let reconstructed_grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
+        assert_eq!(reconstructed_grid.scale, 1);
+        assert_eq!(reconstructed_grid.caps, vec![2]);
         let graph = enumerate_every(&timed, claim, 1, &[2], &mut budget).unwrap();
         let root = &graph.nodes[&graph.roots[0].1];
         assert_eq!(root.actions.len(), 1);
@@ -2522,6 +2547,152 @@ mod tests {
             vectors,
             BTreeSet::from([vec![1, 1], vec![1, 2], vec![2, 1], vec![2, 2]])
         );
+        let mut racers =
+            given::conditioned_racers(&root.frame, &timed, 1, &[2], &mut budget).unwrap();
+        let mut ordered = BTreeMap::new();
+        given::public_vectors(&racers, &mut budget, |vector, probability, _| {
+            ordered.insert(vector, probability);
+            Ok(())
+        })
+        .unwrap();
+        racers.reverse();
+        let mut reordered = BTreeMap::new();
+        given::public_vectors(&racers, &mut budget, |vector, probability, _| {
+            reordered.insert(vector, probability);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            ordered, reordered,
+            "original racer traversal order cannot alter canonical G or its joint law"
+        );
+        let actual_given = &automatic.successors[0].0;
+        let given_node = &graph.nodes[actual_given];
+        let GeneralLongRunControl::Given { given, .. } = &given_node.control else {
+            unreachable!()
+        };
+        for alias in [
+            ProductAction::Identity(given[1].0.clone()),
+            ProductAction::PostState(actual_given.clone()),
+        ] {
+            assert!(matches!(root.selected_action(&alias), Err(Error::MalformedMember("policy"))),
+                "another representative or a vector-selecting alias is not the original automatic row");
+        }
+        let mut forged_control = given_node.control.clone();
+        let GeneralLongRunControl::Given { given, .. } = &mut forged_control else {
+            unreachable!()
+        };
+        given[0].1 = 3;
+        let forged_law = given_node
+            .frame
+            .key(
+                &timed,
+                &[2],
+                1,
+                given_node.binding.as_ref(),
+                None,
+                &forged_control,
+                None,
+                DigitalTail::Running,
+                &mut budget,
+            )
+            .unwrap();
+        {
+            let mut admission = ProbabilityKeyAdmission::new(
+                budget.meter,
+                budget.storage,
+                limits.storage_bytes,
+                &cancel,
+            );
+            assert!(GeneralLongRunControl::from_key_with_budget(
+                &forged_law,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                &cancel
+            )
+            .is_ok());
+        }
+        let mut offered = graph
+            .nodes
+            .keys()
+            .filter(|key| *key != actual_given)
+            .collect::<Vec<_>>();
+        offered.push(&forged_law);
+        offered.sort();
+        assert!(matches!(graph.check_source_keys(offered.into_iter()), Err(Error::MalformedMember("values"))),
+            "a structurally valid unsampled Given3 cannot replace the independently reconstructed law");
+        let foreign_document = crate::timed_world::document(&["y"], &[("a", &[]), ("b", &[])]);
+        let foreign_body = body.replace("c.x", "c.y");
+        let foreign_world = crate::timed_world::world_with_source_identity(
+            &foreign_document,
+            crate::timed_hand_models::PROFILES,
+            &foreign_body,
+            "general-foreign-clock",
+        );
+        let foreign_system = foreign_world.system();
+        let foreign_claim = foreign_world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .find(|claim| claim.name == "Given")
+            .unwrap();
+        let foreign_timed =
+            TimedSystem::for_subject(&foreign_system, &foreign_claim.subject).unwrap();
+        let initial = foreign_timed.initial().remove(0);
+        let foreign_frame = Frame::initial(&foreign_timed, &initial, &[2], &mut budget).unwrap();
+        let foreign_binding = activation::references(
+            &foreign_system,
+            &foreign_claim.over.as_ref().unwrap().value_type,
+            &mut budget,
+        )
+        .unwrap()
+        .remove(0);
+        let (_, foreign_held) = activation::observation(
+            &foreign_frame,
+            &foreign_timed,
+            foreign_claim,
+            Some(&foreign_binding),
+            None,
+            1,
+            &mut budget,
+        )
+        .unwrap();
+        let foreign_key = foreign_frame
+            .key(
+                &foreign_timed,
+                &[2],
+                1,
+                Some(&foreign_binding),
+                None,
+                &GeneralLongRunControl::Ready { held: foreign_held },
+                None,
+                DigitalTail::Running,
+                &mut budget,
+            )
+            .unwrap();
+        {
+            let mut admission = ProbabilityKeyAdmission::new(
+                budget.meter,
+                budget.storage,
+                limits.storage_bytes,
+                &cancel,
+            );
+            assert!(GeneralLongRunControl::from_key_with_budget(
+                &foreign_key,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                &cancel
+            )
+            .is_ok());
+        }
+        assert!(!graph.nodes.contains_key(&foreign_key));
+        let mut offered = graph.nodes.keys().collect::<Vec<_>>();
+        offered.push(&foreign_key);
+        offered.sort();
+        assert!(matches!(graph.check_source_keys(offered.into_iter()), Err(Error::MalformedMember("values"))),
+            "a canonical native clock key from a foreign subject does not prove original source membership");
         let mut tied_posts = 0;
         for node in graph.nodes.values() {
             match &node.control {
@@ -2583,6 +2754,52 @@ mod tests {
         assert!(
             tied_posts > 0,
             "ties retain a second original due operation after the first actual post"
+        );
+    }
+    #[trace("FR-921-AC-31", "FR-922-AC-8", "FSpec-FR-725-AC-19")]
+    #[test]
+    fn general_grid_keeps_reset_and_given_denominators_out_of_constraint_caps() {
+        let document = crate::timed_world::document(&["x"], &[("read", &["x"])]);
+        let body = format!(
+            "{}\
+            pre Ready using v on M::Call::read {{ self.x > 0 ms }}\n\
+            post Reset using v on M::Call::read {{ self.x = 4500 us }}\n\
+            delay M::Call::read ~ discrete {{ 750 us: 1 }};\n\
+            probabilistic Grid using inf on M over (c: M::Call) under every scheduler on origin {{\
+            long_run_fraction holds(c.x <= 1 ms) weighted by delay <= rational(1, 2) }}\n",
+            crate::timed_world::DENSE
+        );
+        let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
+        let system = world.system();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .find(|claim| claim.name == "Grid")
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let cancel = filament_exact::Cancel::new();
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        limits.accounting = system.meter_limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
+        assert_eq!(
+            grid.scale, 4,
+            "9/2 reset and 3/4 Given support both remain on the original LCD"
+        );
+        assert_eq!(
+            grid.caps,
+            vec![5],
+            "only the largest compared constant1 seeds x's cap at scale4"
         );
     }
 }

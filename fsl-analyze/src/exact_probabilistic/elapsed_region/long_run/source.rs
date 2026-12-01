@@ -58,6 +58,125 @@ pub(super) struct Source {
     pub(super) dead: Vec<ProbStateId>,
 }
 
+impl Source {
+    /// Original enabledness is read before component restriction. An actual
+    /// post fires its full selected identity; draw and dispatch markers do not.
+    pub(super) fn accepting_components(
+        &self,
+        meter: &mut filament_exact::Meter,
+        cancel: &Cancel,
+    ) -> Result<Vec<Vec<usize>>, crate::exact_probabilistic::FairProductError> {
+        use crate::exact_probabilistic::fair::{
+            source_fair_components_with_meter, SourceFairObligation,
+        };
+        use crate::exact_probabilistic::unbounded::{charge_refinement_work, Graph};
+        let graph = Graph::new(&self.product)?;
+        let actual_observation = |edge: &ProbEdge| {
+            matches!(
+                self.positions[edge.from.index()].control,
+                GeneralLongRunControl::Operation { .. }
+            ) || matches!(edge.choice, ProductAction::IdleObserve)
+        };
+        for (index, edge) in self.product.edges.iter().enumerate() {
+            charge_refinement_work(meter, cancel)?;
+            if self.observations.contains(&index) != actual_observation(edge) {
+                return Err(crate::exact_probabilistic::FairProductError::InvalidForm);
+            }
+        }
+        let mut obligations = Vec::new();
+        for constraint in &self.product.fairness {
+            charge_refinement_work(meter, cancel)?;
+            let operation = self
+                .product
+                .fairness_operations
+                .iter()
+                .find(|mapping| &mapping.operation == constraint.operation())
+                .ok_or(crate::exact_probabilistic::FairProductError::MissingOperation)?;
+            let mut identities = BTreeSet::new();
+            if !constraint.is_whole() {
+                for enabled in &self.enabled {
+                    for identity in enabled {
+                        charge_refinement_work(meter, cancel)?;
+                        if identity.operation() == operation.text {
+                            identities.insert(identity);
+                        }
+                    }
+                }
+            }
+            let targets: Vec<Option<&ModelTransition>> = if constraint.is_whole() {
+                vec![None]
+            } else {
+                identities.into_iter().map(Some).collect()
+            };
+            for target in targets {
+                let matches = |identity: &ModelTransition| {
+                    identity.operation() == operation.text
+                        && target.is_none_or(|target| target == identity)
+                };
+                let mut enabled = Vec::new();
+                let mut fired = Vec::new();
+                for state in self.product.ids() {
+                    charge_refinement_work(meter, cancel)?;
+                    let mut active = false;
+                    for identity in &self.enabled[state.index()] {
+                        charge_refinement_work(meter, cancel)?;
+                        active |= matches(identity);
+                    }
+                    enabled.push(Some(active));
+                    let selected = self.positions[state.index()]
+                        .selected
+                        .as_ref()
+                        .is_some_and(matches);
+                    let mut actions = Vec::new();
+                    for choice in &graph.choices[state.index()] {
+                        let mut observed = false;
+                        for edge in &choice.edges {
+                            charge_refinement_work(meter, cancel)?;
+                            observed |= actual_observation(edge);
+                        }
+                        actions.push(selected && observed);
+                    }
+                    fired.push(actions);
+                }
+                obligations.push(SourceFairObligation {
+                    kind: constraint.kind(),
+                    enabled,
+                    fired,
+                });
+            }
+        }
+        let components =
+            source_fair_components_with_meter(&self.product, &obligations, meter, cancel)?;
+        let mut accepting = Vec::new();
+        for component in components {
+            let members: BTreeSet<_> = component.iter().copied().collect();
+            let mut elapsed = false;
+            let mut observed = false;
+            for state in &component {
+                for choice in &graph.choices[*state] {
+                    let mut internal = true;
+                    for edge in &choice.edges {
+                        charge_refinement_work(meter, cancel)?;
+                        internal &= members.contains(&edge.to.index());
+                    }
+                    if !internal {
+                        continue;
+                    }
+                    for edge in &choice.edges {
+                        charge_refinement_work(meter, cancel)?;
+                        elapsed |= edge.elapsed > zero();
+                        observed |= actual_observation(edge);
+                    }
+                }
+            }
+            if elapsed && observed {
+                accepting.push(component);
+            }
+        }
+        Ok(accepting)
+    }
+}
+
 #[derive(Debug)]
 pub(super) enum Error {
     Document(ProbabilityDocumentError),
@@ -1219,16 +1338,26 @@ mod tests {
         };
         let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
         let mut storage = 0;
-        let admission =
+        let mut admission =
             ProbabilityKeyAdmission::new(&mut meter, &mut storage, limits.storage_bytes, &cancel);
+        let grid = super::super::grid::derive(
+            &timed,
+            claim,
+            &fsl_replay::ExactProbLimits::default(),
+            &cancel,
+            &mut admission,
+        )
+        .expect("all original model and P constraints determine the grid");
+        assert_eq!(grid.scale, 1);
+        assert_eq!(grid.caps, vec![3]);
         let source = every_free_native(
             &system,
             &timed,
             claim,
             Some(instance),
             Some(&reference),
-            &[3],
-            1,
+            &grid.caps,
+            grid.scale,
             limits,
             &cancel,
             admission,
@@ -1295,6 +1424,38 @@ mod tests {
                     "every quiescent partial wait retains its original idle continuation"
                 );
             }
+        }
+        let accepting = source
+            .accepting_components(&mut meter, &cancel)
+            .expect("complete physical-region observation covers");
+        assert!(!accepting.is_empty());
+        assert!(
+            accepting.iter().all(|component| component
+                .iter()
+                .all(|state| !source.positions[*state].control.held())),
+            "a true virtual wait has no recurrent actual observation returning to true"
+        );
+        let predicate = source
+            .product
+            .labels
+            .iter()
+            .map(|labels| labels[0])
+            .collect::<Vec<_>>();
+        let solution = crate::exact_probabilistic::unbounded::decide_general_delay_long_run_mdp(
+            &source.product,
+            &predicate,
+            &accepting,
+            crate::exact_probabilistic::unbounded::UnboundedObjective::Max,
+            &fsl_replay::ExactProbLimits::default(),
+            &cancel,
+            &mut meter,
+        )
+        .expect("original observation acceptance removes the nonobserving true gain");
+        for (_, _, initial) in &source.product.initial {
+            assert_eq!(
+                solution.values[initial.index()],
+                crate::exact_probabilistic::unbounded::ExtRational::Finite(zero())
+            );
         }
     }
 }

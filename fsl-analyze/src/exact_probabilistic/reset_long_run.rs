@@ -829,60 +829,17 @@ fn scale_and_caps(
 ) -> BuildResult<(u64, Vec<u64>)> {
     let constants = super::digital::model_constraints(timed);
     let mut scale = BigInt::one();
-    let reset_values = timed
-        .model()
-        .resets()
-        .iter()
-        .flat_map(|reset| reset.resets().iter().map(|reset| reset.value()));
-    // Fresh clock components were cut out of the ordinary data literals.
-    // Their checked provenance remains relevant even on disabled writes.
-    let mut pending = Vec::new();
-    let mut fresh_values = Vec::new();
-    for resets in timed.model().resets() {
-        budget.step()?;
-        budget.reserve(
-            resets
-                .writes()
-                .len()
-                .saturating_mul(std::mem::size_of::<&Written>()),
-        )?;
-        pending.extend(resets.writes().iter().map(|write| write.written()));
-    }
-    while let Some(written) = pending.pop() {
-        budget.step()?;
-        match written {
-            Written::Fresh(values) => {
-                budget.reserve(
-                    values
-                        .len()
-                        .saturating_mul(std::mem::size_of::<&Rational>()),
-                )?;
-                fresh_values.extend(values.iter().map(|(_, value)| value));
-            }
-            Written::Literal { occurrences, .. } => {
-                budget.reserve(
-                    occurrences
-                        .len()
-                        .saturating_mul(std::mem::size_of::<&Written>()),
-                )?;
-                pending.extend(occurrences);
-            }
-            Written::Filter(inner) | Written::Flatten(inner) | Written::Convert(inner) => {
-                budget.reserve(std::mem::size_of::<&Written>())?;
-                pending.push(inner);
-            }
-            Written::Map { source, body } => {
-                budget.reserve(2_usize.saturating_mul(std::mem::size_of::<&Written>()))?;
-                pending.extend([&**source, &**body]);
-            }
-            Written::Field { .. } | Written::Element(_) => {}
+    let reset_values = source_reset_values_with_budget(timed, |bytes, work| {
+        budget.reserve(bytes)?;
+        for _ in 0..work {
+            budget.step()?;
         }
-    }
+        Ok::<_, BuildError>(())
+    })?;
     for value in constants
         .iter()
         .map(|constant| constant.bound())
         .chain(reset_values)
-        .chain(fresh_values)
     {
         budget.step()?;
         budget.scalar(value)?;
@@ -939,6 +896,74 @@ fn scale_and_caps(
         })
         .collect::<BuildResult<Vec<_>>>()?;
     Ok((scale, caps))
+}
+
+/// Every normalized authored reset, including disabled nested Fresh writes.
+/// This is the static source owner; callers fund each visit and retained slot.
+pub(crate) fn source_reset_values_with_budget<'t, E>(
+    timed: &'t TimedSystem<'_, '_>,
+    mut admit: impl FnMut(usize, u64) -> Result<(), E>,
+) -> Result<Vec<&'t Rational>, E> {
+    // Fresh clock components were cut out of the ordinary data literals.
+    // Their checked provenance remains relevant even on disabled writes.
+    let mut pending = Vec::new();
+    let mut fresh_values = Vec::new();
+    for resets in timed.model().resets() {
+        admit(0, 1)?;
+        for reset in resets.resets() {
+            admit(std::mem::size_of::<&Rational>(), 1)?;
+            fresh_values.reserve_exact(1);
+            fresh_values.push(reset.value());
+        }
+    }
+    for resets in timed.model().resets() {
+        admit(
+            resets
+                .writes()
+                .len()
+                .saturating_mul(std::mem::size_of::<&Written>()),
+            1,
+        )?;
+        pending.reserve_exact(resets.writes().len());
+        pending.extend(resets.writes().iter().map(|write| write.written()));
+    }
+    while let Some(written) = pending.pop() {
+        admit(0, 1)?;
+        match written {
+            Written::Fresh(values) => {
+                admit(
+                    values
+                        .len()
+                        .saturating_mul(std::mem::size_of::<&Rational>()),
+                    0,
+                )?;
+                fresh_values.reserve_exact(values.len());
+                fresh_values.extend(values.iter().map(|(_, value)| value));
+            }
+            Written::Literal { occurrences, .. } => {
+                admit(
+                    occurrences
+                        .len()
+                        .saturating_mul(std::mem::size_of::<&Written>()),
+                    0,
+                )?;
+                pending.reserve_exact(occurrences.len());
+                pending.extend(occurrences);
+            }
+            Written::Filter(inner) | Written::Flatten(inner) | Written::Convert(inner) => {
+                admit(std::mem::size_of::<&Written>(), 0)?;
+                pending.reserve_exact(1);
+                pending.push(inner);
+            }
+            Written::Map { source, body } => {
+                admit(2_usize.saturating_mul(std::mem::size_of::<&Written>()), 0)?;
+                pending.reserve_exact(2);
+                pending.extend([&**source, &**body]);
+            }
+            Written::Field { .. } | Written::Element(_) => {}
+        }
+    }
+    Ok(fresh_values)
 }
 
 fn zeros(clocks: usize) -> ClockValuation {

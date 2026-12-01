@@ -1046,6 +1046,7 @@ pub(super) fn source_scale_with_budget(
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
 ) -> Result<u64, ProbabilityDocumentError> {
+    let values = source_clock_constants_with_budget(model, limits, cancel, meter, storage)?;
     let mut cx = ScaleAdmission {
         limits,
         cancel,
@@ -1053,6 +1054,39 @@ pub(super) fn source_scale_with_budget(
         storage,
     };
     let mut scale = num_bigint::BigInt::from(1_u8);
+    for (_, value) in values {
+        cx.work(1)?;
+        scale = scale.lcm(value.denominator().as_big());
+        if scale.bits() > cx.limits.scalar_bits {
+            return Err(exceeded(
+                ProbabilityDocumentLimit::RationalBits,
+                cx.limits.scalar_bits,
+                scale.bits(),
+            ));
+        }
+    }
+    scale
+        .to_u64()
+        .filter(|scale| *scale > 0 && *scale <= MAX_COUNT)
+        .ok_or_else(general_route)
+}
+
+/// The original static provenance walk, retaining each normalized clock id
+/// for canonical source-grid closure. It visits disabled and absent Fresh
+/// constructors as well as direct guards, invariants and resets.
+pub(super) fn source_clock_constants_with_budget<'m>(
+    model: &'m fsl_semantics::check::TimedModel,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<Vec<(fsl_semantics::check::ClockId, &'m Rational)>, ProbabilityDocumentError> {
+    let mut cx = ScaleAdmission {
+        limits,
+        cancel,
+        meter,
+        storage,
+    };
     let mut parts: Vec<&fsl_semantics::check::ConvexPart> = Vec::new();
     for guard in model.guards() {
         cx.reserve(
@@ -1068,12 +1102,15 @@ pub(super) fn source_scale_with_budget(
     while let Some(part) = parts.get(next).copied() {
         cx.work(1)?;
         next += 1;
-        cx.reserve(
+        cx.reserve(part.clocks().len().saturating_mul(std::mem::size_of::<(
+            fsl_semantics::check::ClockId,
+            &Rational,
+        )>()))?;
+        values.extend(
             part.clocks()
-                .len()
-                .saturating_mul(std::mem::size_of::<&Rational>()),
-        )?;
-        values.extend(part.clocks().iter().map(|clock| clock.bound()));
+                .iter()
+                .map(|clock| (clock.clock(), clock.bound())),
+        );
         for family in part.families() {
             cx.reserve(
                 family
@@ -1089,20 +1126,31 @@ pub(super) fn source_scale_with_budget(
             invariant
                 .bounds()
                 .len()
-                .saturating_mul(std::mem::size_of::<&Rational>()),
+                .saturating_mul(std::mem::size_of::<(
+                    fsl_semantics::check::ClockId,
+                    &Rational,
+                )>()),
         )?;
-        values.extend(invariant.bounds().iter().map(|clock| clock.bound()));
+        values.extend(
+            invariant
+                .bounds()
+                .iter()
+                .map(|clock| (clock.clock(), clock.bound())),
+        );
     }
     let mut writes = Vec::new();
     for resets in model.resets() {
         cx.work(1)?;
-        cx.reserve(
+        cx.reserve(resets.resets().len().saturating_mul(std::mem::size_of::<(
+            fsl_semantics::check::ClockId,
+            &Rational,
+        )>()))?;
+        values.extend(
             resets
                 .resets()
-                .len()
-                .saturating_mul(std::mem::size_of::<&Rational>()),
-        )?;
-        values.extend(resets.resets().iter().map(|reset| reset.value()));
+                .iter()
+                .map(|reset| (reset.clock(), reset.value())),
+        );
         cx.reserve(
             resets
                 .writes()
@@ -1120,12 +1168,11 @@ pub(super) fn source_scale_with_budget(
         next_write += 1;
         match written {
             Written::Fresh(constants) => {
-                cx.reserve(
-                    constants
-                        .len()
-                        .saturating_mul(std::mem::size_of::<&Rational>()),
-                )?;
-                values.extend(constants.iter().map(|(_, value)| value));
+                cx.reserve(constants.len().saturating_mul(std::mem::size_of::<(
+                    fsl_semantics::check::ClockId,
+                    &Rational,
+                )>()))?;
+                values.extend(constants.iter().map(|(clock, value)| (*clock, value)));
             }
             Written::Literal { occurrences, .. } => {
                 cx.reserve(
@@ -1147,21 +1194,7 @@ pub(super) fn source_scale_with_budget(
             Written::Field { .. } | Written::Element(_) => {}
         }
     }
-    for value in values {
-        cx.work(1)?;
-        scale = scale.lcm(value.denominator().as_big());
-        if scale.bits() > cx.limits.scalar_bits {
-            return Err(exceeded(
-                ProbabilityDocumentLimit::RationalBits,
-                cx.limits.scalar_bits,
-                scale.bits(),
-            ));
-        }
-    }
-    scale
-        .to_u64()
-        .filter(|scale| *scale > 0 && *scale <= MAX_COUNT)
-        .ok_or_else(general_route)
+    Ok(values)
 }
 
 impl Context<'_> {

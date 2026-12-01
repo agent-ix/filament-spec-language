@@ -20,6 +20,9 @@ use crate::zone_check::{Bound, Dbm};
 #[path = "long_run/source.rs"]
 mod source;
 
+#[path = "long_run/grid.rs"]
+mod grid;
+
 /// The current live source coordinates, followed by COMMIT while a plan is
 /// active. Absent slots remain part of the complete wire key, but are never
 /// fed to the region successor as advancing zero clocks.

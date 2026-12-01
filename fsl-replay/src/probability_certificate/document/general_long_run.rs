@@ -704,7 +704,7 @@ mod tests {
         }
     }
 
-    #[trace("FR-920-AC-11", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
+    #[trace("FR-921-AC-32", "FR-920-AC-11", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
     #[test]
     fn all_seven_general_stages_round_trip_through_shared_keys_and_raw_post_states() {
         let ready_control = GeneralLongRunControl::Ready { held: true };
@@ -801,7 +801,7 @@ mod tests {
         assert_eq!(wire[4][1][5], json!(["commit", "2", "0", "0"]));
     }
 
-    #[trace("FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    #[trace("FR-921-AC-32", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
     #[test]
     fn general_controls_refuse_unknown_stages_arities_reordered_sets_and_wrong_reference_roles() {
         let ready = key(&GeneralLongRunControl::Ready { held: true });
@@ -871,7 +871,7 @@ mod tests {
         );
     }
 
-    #[trace("FR-920-AC-11", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
+    #[trace("FR-921-AC-32", "FR-920-AC-11", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
     #[test]
     fn general_activation_and_pending_draw_use_the_original_native_slots() {
         let origin = key(&GeneralLongRunControl::Ready { held: false });
@@ -960,7 +960,7 @@ mod tests {
         );
     }
 
-    #[trace("FR-920-AC-11", "FR-920-AC-2", "FSpec-FR-725-AC-14")]
+    #[trace("FR-921-AC-32", "FR-920-AC-11", "FR-920-AC-2", "FSpec-FR-725-AC-14")]
     #[test]
     fn general_commit_has_joint_fraction_ranks_and_the_last_sorted_corner_coordinate() {
         let mut source = boundary(&GeneralLongRunControl::Ready { held: true });
