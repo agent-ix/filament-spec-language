@@ -2597,21 +2597,36 @@ fn pair_population_weight_is_shared_across_all_binding_roots() {
     let built = product(&world, "AtLeast");
     assert_eq!(built.initial.len(), 2, "one product root per Node binding");
     for (_, _, start) in &built.initial {
+        // `choice` labels the race; the edge's `action` is the identity that
+        // fires. Different draws can give that action distinct target states,
+        // so assert the total mass per identity.
         let mut edges: Vec<(String, String, u64, Rational)> = Vec::new();
         for edge in built.edges.iter().filter(|edge| edge.from == *start) {
-            let ProductAction::Identity(identity) = &edge.choice else {
-                panic!("a race edge is an operation identity: {:?}", edge.choice);
-            };
+            let identity = edge
+                .action
+                .as_ref()
+                .expect("a race outcome applies one operation identity");
             let operation: serde_json::Value =
                 serde_json::from_str(&identity.operation).expect("an operation identity");
             let operation = operation["node"].as_str().expect("an operation node");
             let (clocks, _) = digital_clocks_of(&built.states[edge.to.index()]);
-            edges.push((
-                operation.to_owned(),
-                identity.receiver.object().as_str().to_owned(),
-                clocks[0],
-                edge.probability.clone(),
-            ));
+            let object = identity.receiver.object().as_str().to_owned();
+            if let Some((_, _, _, probability)) =
+                edges
+                    .iter_mut()
+                    .find(|(seen_operation, seen_object, delay, _)| {
+                        seen_operation == operation && seen_object == &object && *delay == clocks[0]
+                    })
+            {
+                *probability = probability.add(&edge.probability);
+            } else {
+                edges.push((
+                    operation.to_owned(),
+                    object,
+                    clocks[0],
+                    edge.probability.clone(),
+                ));
+            }
         }
         edges.sort();
         assert_eq!(
