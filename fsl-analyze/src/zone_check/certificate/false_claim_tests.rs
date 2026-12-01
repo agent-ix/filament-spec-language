@@ -279,28 +279,22 @@ fn seed_qsl_3478_the_reference_decides_clocks_above_the_maximum_constant() {
         .expect("the reference decides the state above the constant"));
 }
 
-/// R-26, `possible`: the claim `possible ReachThree { c.phase = 3 }` over the
-/// same model is false. Phase 3 is entered only by `one`, which needs `y >= 2
-/// ms` and `x <= 1 ms`. Each `first` runs at `y = t < 1 ms` and resets `x`, so
-/// when `y` reaches 2 ms `x = 2 - t > 1 ms`; with no `first`, `x = y = 2 ms`.
-/// So `one` is never enabled and no state of phase 3 is reachable. The
-/// analysis refutes the claim, and a certificate whose `ef_nodes` name every
-/// node (every node claimed to reach phase 3) is rejected by the check
-/// entry.
-#[trace("FR-1051-AC-16")]
+/// R-26, `possible` (not a forgery): the claim `possible ReachThree { c.phase = 3 }`
+/// over the same model is false. Phase 3 is entered only by `one`, which needs
+/// `y >= 2 ms` and `x <= 1 ms`. Each `first` runs at `y = t < 1 ms` and resets
+/// `x`, so when `y` reaches 2 ms `x = 2 - t > 1 ms`; with no `first`,
+/// `x = y = 2 ms`. So `one` is never enabled and no state of phase 3 is
+/// reachable. The analysis refutes the claim. A `possible` certificate keeps
+/// no `ef_nodes` (only `always possible` does), so naming every node changes
+/// nothing: the certificate is the producer's own, and the check entry decides
+/// the claim violated (it rejects the certificate `InitialMissing`: no
+/// initial node reaches phase 3). This is the R-28 situation and is recorded
+/// as not a forgery.
+#[trace("FR-1051")]
 #[test]
-fn r26_possible_forgery_naming_every_node_is_rejected() {
+fn r26_possible_certificate_of_the_refuted_claim_is_decided_violated() {
     let settled = settle("ReachThree");
     assert!(settled.refuted, "the analysis refutes the claim");
-    let (verdict, _) = &settled.forged;
-    let ZoneCertificateVerdict::Rejected(rejection) = verdict else {
-        panic!("the forged certificate was not rejected: {verdict:?}");
-    };
-    assert_eq!(
-        rejection.rule,
-        fsl_replay::CertificateRule::InitialMissing,
-        "{rejection:?}"
-    );
     assert_eq!(
         settled.honest.1,
         Some(StateGraphCertificateDecision::Violated),

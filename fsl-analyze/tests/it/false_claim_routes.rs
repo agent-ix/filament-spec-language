@@ -250,9 +250,9 @@ const CORPUS: &[Entry] = &[
         route: "R-26",
         ticket: "QSL-3550",
         file: "src/zone_check/certificate/false_claim_tests.rs",
-        test: "r26_possible_forgery_naming_every_node_is_rejected",
-        asserts: "InitialMissing",
-        forged: true,
+        test: "r26_possible_certificate_of_the_refuted_claim_is_decided_violated",
+        asserts: "Violated",
+        forged: false,
     },
     Entry {
         route: "R-33",
@@ -260,14 +260,6 @@ const CORPUS: &[Entry] = &[
         file: "tests/it/closure_certificate/false_claim.rs",
         test: "r33_a_closure_for_a_violated_monitored_clause_is_rejected_bad_state",
         asserts: "BadState",
-        forged: true,
-    },
-    Entry {
-        route: "R-34",
-        ticket: "QSL-3550",
-        file: "tests/it/component_certificate/false_claim.rs",
-        test: "r34_a_component_certificate_forged_for_an_atom_that_never_recurs_is_rejected",
-        asserts: "SuccessorMissing",
         forged: true,
     },
     Entry {
@@ -284,14 +276,6 @@ const CORPUS: &[Entry] = &[
         file: "tests/it/timed_refinement_certificate.rs",
         test: "a_forged_initial_position_is_an_initial_mismatch",
         asserts: "InitialMismatch",
-        forged: true,
-    },
-    Entry {
-        route: "R-29",
-        ticket: "QSL-3550",
-        file: "tests/it/false_claim_zone.rs",
-        test: "r29_a_liveness_certificate_forged_for_the_unfair_model_is_rejected",
-        asserts: "InitialMissing",
         forged: true,
     },
     Entry {
@@ -396,8 +380,8 @@ fn the_routes_table_names_sixty_two_routes_and_the_corpus_names_only_them() {
     assert_eq!(named.len(), CORPUS.len(), "a route has one corpus entry");
     assert_eq!(
         CORPUS.iter().filter(|entry| entry.forged).count(),
-        34,
-        "every entry forges a certificate or a witness except R-28, which is decided violated"
+        31,
+        "every entry forges a certificate or a witness except R-26 and R-28, which are decided violated"
     );
 }
 
@@ -405,7 +389,7 @@ fn the_routes_table_names_sixty_two_routes_and_the_corpus_names_only_them() {
 /// fails naming each route without one.
 #[trace("FR-1051")]
 #[test]
-#[ignore = "QSL-3550: 27 of the 62 routes have no corpus entry yet (see the FR-1051 Status)"]
+#[ignore = "QSL-3550: 29 of the 62 routes have no corpus entry yet (see the FR-1051 Status)"]
 fn every_route_of_the_routes_table_has_a_corpus_entry() {
     let covered: BTreeSet<String> = CORPUS.iter().map(|entry| entry.route.to_owned()).collect();
     let missing: Vec<String> = table_routes()

@@ -52,7 +52,10 @@ fn a_safety_certificate_rejects_an_unexpected_non_zeno_member() {
     );
 }
 
-pub(crate) fn verdict(world: &crate::timed_world::World, certificate: &Certificate) -> ZoneCertificateVerdict {
+pub(crate) fn verdict(
+    world: &crate::timed_world::World,
+    certificate: &Certificate,
+) -> ZoneCertificateVerdict {
     check(world, certificate, CertificateCheckLimits::default()).expect("the check runs")
 }
 

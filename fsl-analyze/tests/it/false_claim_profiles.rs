@@ -104,12 +104,14 @@ fn r3_an_expected_cost_below_its_hand_value_is_rejected_threshold_missed() {
 /// Hand derivation: from phase 0 only `step` is enabled; it reaches phase 1
 /// with 1/2 and otherwise stays, so the steps taken are geometric with mean
 /// 2, each costing 1 (the cost of `after`, 100, is paid only after the
-/// target and is not accumulated): the expected cost is 2. At most 2 holds
-/// and at most 1 is false.
+/// target and is not accumulated): the expected cost is 2. At most 5/2 holds
+/// and at most 3/2 is false (the tests use those two bounds; the value 2 is
+/// below the first and above the second).
 #[trace("FR-1051-AC-16")]
 #[test]
 fn r4_a_cyclic_expected_cost_below_its_hand_value_is_rejected_threshold_missed() {
-    let model = crate::cyclic_reward_certificate::model("1", 0, "x.phase = 1", "<= rational(5,2)", true);
+    let model =
+        crate::cyclic_reward_certificate::model("1", 0, "x.phase = 1", "<= rational(5,2)", true);
     let model = with_claims(
         model,
         "probabilistic FalseCost using inf on M over (x: M::Item) under Even on origin { expected accumulate cost until holds(x.phase = 1) <= rational(3,2) }\n",
@@ -149,7 +151,13 @@ fn r5_a_cyclic_eventual_above_its_hand_value_is_rejected_threshold_missed() {
         false,
         &claims_over(event, ">= rational(3,5)", ">= rational(7,10)"),
     );
-    forged_from_the_true_neighbour(&world, "cyclic-dtmc-eventual", "Holding", "Failing", ("3/5", "7/10"));
+    forged_from_the_true_neighbour(
+        &world,
+        "cyclic-dtmc-eventual",
+        "Holding",
+        "Failing",
+        ("3/5", "7/10"),
+    );
 }
 
 /// R-6, `cyclic-mdp-eventual/v1`: the same model with the second action `b`
@@ -168,7 +176,13 @@ fn r6_a_cyclic_mdp_eventual_above_its_hand_minimum_is_rejected_threshold_missed(
         true,
         &claims_over(event, ">= rational(1,5)", ">= rational(1,4)"),
     );
-    forged_from_the_true_neighbour(&world, "cyclic-mdp-eventual", "Holding", "Failing", ("1/5", "1/4"));
+    forged_from_the_true_neighbour(
+        &world,
+        "cyclic-mdp-eventual",
+        "Holding",
+        "Failing",
+        ("1/5", "1/4"),
+    );
 }
 
 /// R-7, `cyclic-dtmc-state-predicate/v1`: the R-5 model with the claim
@@ -231,11 +245,13 @@ fn r8_a_cyclic_mdp_always_above_its_hand_minimum_is_rejected_threshold_missed() 
 /// Hand derivation: the cost to phase 1 is 1 under `a` and `2 * 2 = 4` under
 /// `b` (geometric steps with mean 2); a scheduler cannot take the 100-cost
 /// `after` before phase 1. The greatest expected cost over every scheduler
-/// is 4: at most 4 holds and at most 3 is false.
+/// is 4: at most 9/2 holds and at most 7/2 is false (the value 4 is below the
+/// first and above the second).
 #[trace("FR-1051-AC-16")]
 #[test]
 fn r9_a_cyclic_mdp_expected_cost_below_its_hand_maximum_is_rejected_threshold_missed() {
-    let model = crate::cyclic_mdp_reward_certificate::model(0, "x.phase = 1", "<= rational(9,2)", false);
+    let model =
+        crate::cyclic_mdp_reward_certificate::model(0, "x.phase = 1", "<= rational(9,2)", false);
     let model = with_claims(
         model,
         "probabilistic FalseCost using inf on M over (x: M::Item) under every scheduler on origin { expected accumulate cost until holds(x.phase = 1) <= rational(7,2) }\n",
@@ -273,4 +289,3 @@ fn r10_a_bounded_fair_eventual_above_its_hand_minimum_is_rejected_threshold_miss
         ("19/20", "97/100"),
     );
 }
-

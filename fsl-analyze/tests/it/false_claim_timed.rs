@@ -571,11 +571,9 @@ fn seed_qsl_3445_the_elapsed_quantile_is_refuted_and_never_proved() {
 /// delivery. The claim is `probability >= bound` of `eventually[0 ms, 4 ms]
 /// holds(c.late)` (`late` is delivered) over every scheduler.
 fn retx_world(bound: &str) -> World {
-    let mut document: Value = serde_json::from_slice(&timed_world::document(
-        &["x"],
-        &[("send", &["late", "x"])],
-    ))
-    .expect("the timed fixture is JSON");
+    let mut document: Value =
+        serde_json::from_slice(&timed_world::document(&["x"], &[("send", &["late", "x"])]))
+            .expect("the timed fixture is JSON");
     document["types"][1]["operations"][0]["params"] = json!([{
         "identity": timed_world::ident("Call/send/lost"),
         "name": "lost",
@@ -610,9 +608,10 @@ fn retx_world(bound: &str) -> World {
 /// Hand derivation: each send is lost with 1/10; `send` needs `x >= 1` and
 /// the invariant forces it by `x = 2`, and it resets `x`, so the first send
 /// is at a time in [1, 2] and the second at least 1 ms and at most 2 ms
-/// later, within 4 ms in every schedule, while a third send would be at 5 ms
-/// or later. The least mass over schedulers delivering within the window is
-/// `1 - (1/10)^2 = 99/100`: at least 0.99 holds and at least 0.995 is
+/// later. The slowest schedule sends at 2 ms and 4 ms, so a third send would be
+/// at 6 ms, outside the window; faster schedules (sends at 1, 2, 3 ms) make
+/// more sends and deliver with greater mass. The least mass over schedulers
+/// is `1 - (1/10)^2 = 99/100`: at least 0.99 holds and at least 0.995 is
 /// false. The certificate built for the false claim holds the model's own
 /// values (self-consistent: every row meets its equation), whose initial
 /// value `99/100` misses 0.995; the check rejects it `ThresholdMissed`, and

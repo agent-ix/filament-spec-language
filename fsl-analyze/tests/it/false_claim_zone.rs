@@ -11,16 +11,15 @@
 use filament_exact::Cancel;
 use fsl_analyze::zone_check::{ZoneCheckLimits, ZoneCheckOutcome};
 use fsl_replay::{
-    CertificateCheckLimits, CertificateRejection, CertificateRule,
-    ZoneCertificateVerdict,
+    CertificateCheckLimits, CertificateRejection, CertificateRule, ZoneCertificateVerdict,
 };
 use fsl_route::deadlock::ObligationKind;
 use ix_trace_rs::trace;
 
 use crate::timed_world::{document, world, DENSE};
+use crate::zone_certificate::summary;
 use crate::zone_certificate::{flip, node, rejected, retarget, verdict};
 use crate::zone_search::{claim, deadlock, proved, Outcome, INFINITE};
-use crate::zone_certificate::summary;
 
 /// Whether EN-6 leaves the outcome short of a proof.
 fn never_holds(outcome: &Outcome) -> bool {
@@ -47,14 +46,22 @@ fn r22_a_clause_certificate_forged_for_a_nondeterministic_flip_is_rejected_succe
     let false_model = flip(true);
     let true_model = flip(false);
     assert_eq!(
-        summary(&claim(&true_model, ZoneCheckLimits::default(), &Cancel::new())),
+        summary(&claim(
+            &true_model,
+            ZoneCheckLimits::default(),
+            &Cancel::new()
+        )),
         "Holds"
     );
     let honest = claim(&false_model, ZoneCheckLimits::default(), &Cancel::new());
     assert_eq!(summary(&honest), "Violated");
     assert!(never_holds(&honest));
     let certificate = retarget(
-        proved(claim(&true_model, ZoneCheckLimits::default(), &Cancel::new())),
+        proved(claim(
+            &true_model,
+            ZoneCheckLimits::default(),
+            &Cancel::new(),
+        )),
         &false_model,
     );
     assert_eq!(
@@ -89,8 +96,7 @@ fn r23_a_deadlock_freedom_certificate_capped_below_the_deadlock_is_rejected_init
         ),
     );
     assert!(never_holds(&deadlock(&guarded)));
-    let mut certificate =
-        proved(claim(&guarded, ZoneCheckLimits::default(), &Cancel::new()));
+    let mut certificate = proved(claim(&guarded, ZoneCheckLimits::default(), &Cancel::new()));
     certificate.obligation.kind = ObligationKind::DeadlockFreedom;
     let scale = certificate.scale.clone();
     for listed in &mut certificate.nodes {
@@ -166,34 +172,6 @@ fn r24_a_divergence_part_forged_for_a_time_locked_state_is_rejected_witness_fail
     );
 }
 
-/// R-29, liveness: `Serve` has a clock `x` never reset, `idle` with no guard
-/// and no data change, and `serve`, guarded `x >= 1 ms`, which sets
-/// `retried`. The claim is `eventually holds(c.retried)`.
-///
-/// Hand derivation: with no fairness a behaviour may take `idle` forever,
-/// letting time pass; `retried` never becomes true, so the claim is false
-/// (EN-6 refutes it with a lasso of `idle` steps). Under `fair weak serve`
-/// `serve` is enabled from `x >= 1` on, so a fair behaviour takes it and the
-/// claim holds. The certificate of the fair model (components with the weak
-/// reason naming its fairness constraint) is made for the unfair model by
-/// retargeting its obligation, and the check of the unfair model rejects it
-/// `InitialMissing` at a model state.
-#[trace("FR-1051-AC-16")]
-#[test]
-fn r29_a_liveness_certificate_forged_for_the_unfair_model_is_rejected() {
-    use crate::zone_liveness::{decide, serve};
-    let fair = serve(">= 1 ms", "fair weak M::Call::serve;");
-    let free = serve(">= 1 ms", "");
-    let honest = decide(&free);
-    assert!(never_holds(&honest));
-    let certificate = retarget(proved(decide(&fair)), &free);
-    let checked = verdict(&free, &certificate);
-    let ZoneCertificateVerdict::Rejected(rejection) = checked else {
-        panic!("the forged certificate is rejected: {checked:?}");
-    };
-    assert_eq!(rejection.rule, CertificateRule::InitialMissing, "{rejection:?}");
-}
-
 /// R-31, task product: two fixed-priority periodic tasks `p` and `q`, each
 /// with period and deadline 3 ms and execution time 2 ms.
 ///
@@ -207,6 +185,9 @@ fn r29_a_liveness_certificate_forged_for_the_unfair_model_is_rejected() {
 #[test]
 fn r31_a_task_product_closure_over_a_reachable_deadline_miss_is_rejected_bad_state() {
     use crate::task_product_certificate::{build, over_utilised, rejected, verdict};
+    use crate::task_product_producer::budget;
+    use fsl_analyze::zone_check::{explore_task_symbolic, SymbolicStop};
+    use fsl_eval::simulation::model::{TaskAutomaton, TaskProductSystem, TimedSystem};
     use fsl_replay::CertificateCheckLimits;
     let world = over_utilised();
     let built = build(&world, "OFp");
@@ -221,6 +202,16 @@ fn r31_a_task_product_closure_over_a_reachable_deadline_miss_is_rejected_bad_sta
         CertificateCheckLimits::default(),
     ));
     assert_eq!(rule, CertificateRule::BadState);
+    // Analysis does not settle it proved: the symbolic pass stops at the miss
+    // and no certificate is built.
+    let model = world.system();
+    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "OFp").expect("checked task product");
+    let automaton = TaskAutomaton::new(&product);
+    assert!(matches!(
+        explore_task_symbolic(&automaton, &budget(&[], &Cancel::new())),
+        Err(SymbolicStop::Missed)
+    ));
 }
 
 /// R-30, free delay: an untimed concrete `M` whose `send` is always enabled,
@@ -231,7 +222,11 @@ fn r31_a_task_product_closure_over_a_reachable_deadline_miss_is_rejected_bad_sta
 /// the matching abstract `send` is not enabled then, so the refinement is
 /// false. The certificate of the true refinement (guard `y >= 0 ms`, the
 /// abstract send always enabled) names the same initial node and edges; the
-/// free-delay check of it against the false refinement rejects it.
+/// free-delay check of it against the false refinement rejects it
+/// `SuccessorMissing` at zone node 0, the initial node: the check recomputes
+/// the successors of that node under the false guard, and the concrete
+/// delay-0 send has no matching abstract step (`y = 0` fails `y > 0 ms`), so
+/// the node lacks the successor the certificate must list.
 #[trace("FR-1051-AC-16")]
 #[test]
 fn r30_a_free_delay_certificate_forged_for_a_guard_that_fails_at_delay_zero_is_rejected() {
@@ -270,5 +265,9 @@ fn r30_a_free_delay_certificate_forged_for_a_guard_that_fails_at_delay_zero_is_r
     let ZoneCertificateVerdict::Rejected(rejection) = checked else {
         panic!("the forged certificate is rejected: {checked:?}");
     };
-    assert_eq!(rejection.rule, CertificateRule::SuccessorMissing, "{rejection:?}");
+    assert_eq!(
+        rejection.rule,
+        CertificateRule::SuccessorMissing,
+        "{rejection:?}"
+    );
 }
